@@ -58,3 +58,18 @@ test("independent roots stay roots: no edge the lineage does not have", () => {
   const open = compactLineage(raw, "core", null, new Set(["fold:c@1"]));
   assert.deepEqual(open.widget.edges, [{ from: "c@1", to: "c@2" }]);
 });
+
+test("a bar of versions before the first shown one sits at their own first trial, not at trial 1", () => {
+  const raw = lineage(
+    [
+      node("a@1", 0, 212, "precheck_failed", "precheck_failed"),
+      node("a@2", 1, null, "unrun", "unrun"),
+      node("b@1", 2, 239, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 }),
+    ],
+    [{ from: "a@1", to: "a@2" }],
+  );
+  assert.deepEqual(compactLineage(raw, "core").foldBars.map((f) => [f.id, f.parentId, f.x]), [["fold:a@1", null, 212.35]]);
+  const unrun = lineage([node("u@1", 0, null, "unrun", "unrun"), node("u@2", 1, null, "unrun", "unrun"),
+    node("b@1", 2, 239, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 })], []);
+  assert.deepEqual(compactLineage(unrun, "core").foldBars.map((f) => f.x), [239.35], "never run: on the line's own span");
+});

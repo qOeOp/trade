@@ -72,7 +72,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
             ...shown.revisions.map((e) => edge(e, e.to === selected || e.from === selected, true))];
   }, [shown, foldBars, tree, selected]);
   const [box, size] = useSize();
-  const { left, top, right, bottom } = bounds(shown, inset);
+  const { left, top, right, bottom } = bounds(shown, foldBars, inset);
   const extent: [[number, number], [number, number]] = [[left, top], [Math.max(right, left + size.width), Math.max(bottom, top + size.height)]];
   const at = useCrosshair();
   const [pointer, setPointer] = useState<{ y: number; onVersion: boolean } | null>(null);
@@ -97,12 +97,12 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                      proOptions={{ hideAttribution: true }}
                      onInit={(flow) => {
                        const id = selection.get(), p = id ? positions.get(id) : undefined, r = box.current?.getBoundingClientRect();
-                       void flow.setViewport({ ...(p && r ? centredOn(shown, p, r.width, r.height, inset) : home(shown, inset)), zoom: 1 });
+                       void flow.setViewport({ ...(p && r ? centredOn(shown, foldBars, p, r.width, r.height, inset) : home(shown, foldBars, inset)), zoom: 1 });
                      }}
                      onNodeClick={(_, node) => { if (node.type === "version") select(node.id); }}
                      onNodeDoubleClick={(_, node) => { if (node.type === "version") openSource(node.id); }}>
-            <Backdrop widget={shown} inset={inset} />
-            <AxisDriver widget={shown} positions={positions} inset={inset} />
+            <Backdrop widget={shown} folds={foldBars} inset={inset} />
+            <AxisDriver widget={shown} folds={foldBars} positions={positions} inset={inset} />
             {at != null && <Crosshair x={x0 + at * UNIT} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
           {counts.all > counts.core && (

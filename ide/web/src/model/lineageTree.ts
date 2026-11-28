@@ -105,7 +105,12 @@ export function compactLineage(
 
   const nodes: LineageNode[] = [], rows: { id: string; row: number }[] = [], foldBars: FoldBar[] = [];
   const xById = new Map<string, number>();
-  let row = 0, lastX = 1;
+  const earliest = (ns: readonly LineageNode[]) => {
+    const xs = ns.flatMap((n) => (n.x == null ? [] : [n.x]));
+    return xs.length ? Math.min(...xs) : undefined;
+  };
+  // Before anything is placed, a bar sits on the line's own axis span, never at trial 1 far left of it.
+  let row = 0, lastX = earliest(lineage.nodes) ?? 1;
   const place = (n: LineageNode) => {
     if (n.x != null) { lastX = n.x; xById.set(n.id, n.x); }
     nodes.push({ ...n, row });
@@ -114,7 +119,8 @@ export function compactLineage(
   for (const seg of segments) {
     if (seg.kind === "node") { place(seg.node); continue; }
     const parentId = nearestKept(seg.nodes[0]!.id) ?? null;
-    const parentX = (parentId ? xById.get(parentId) : undefined) ?? lastX;
+    // A bar with no shown parent sits at its own versions' first trial, where they were tried.
+    const parentX = (parentId ? xById.get(parentId) : earliest(seg.nodes)) ?? lastX;
     foldBars.push({ id: seg.id, parentId, row, x: parentX + 0.35, expanded: seg.isOpen, nodes: seg.nodes, ...summarizeFold(seg.nodes) });
     rows.push({ id: seg.id, row: row++ });
     if (seg.isOpen) for (const n of seg.nodes) place(n);
