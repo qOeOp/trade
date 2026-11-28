@@ -1,1 +1,1 @@
-product-doctor gains a `journey` lens: each task the user names is walked in a browser as a tree of steps, finding longer paths, deciding numbers that are not prominent, data drawn twice or deciding nothing, and pages or components with no stated reader, data and order.
+- product-doctor gains a `journey` lens: each task the user names is walked in the IDE, on the audit's own server, as a tree of steps, finding longer paths than the data allows, deciding values that are not prominent, and what a task draws twice or never uses.

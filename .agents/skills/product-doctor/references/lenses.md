@@ -63,10 +63,10 @@ running, cut short and at a limit.
   draw the first page with status 200, so check which page was drawn; judge at realistic density.
 - **usability** [any]: keyboard, contrast, narrow screens, and a reader without context deciding
   from what is shown.
-- **journey** [desktop phone]: each task the user's words or `docs/plans/` name, walked in that browser
-  from where the user arrives as a tree of steps: clicks and waits to the number that decides; whether
-  that number is the most prominent on its page; what is drawn twice or decides nothing; a page or
-  component with no stated reader, data and order. A shorter path over data the product already has is a finding.
+- **journey** [desktop phone]: on its own server as in **pages**, each task the user's words or `docs/plans/`
+  name, walked from where the user arrives as a tree of steps: clicks and waits to what decides it (a number
+  or an action); whether that is the most prominent thing on its page; what the task draws twice or never
+  uses. A shorter path over data the product already has is a finding.
 - **agents** [any]: from transcripts, skills that did not fire, reports that claim more than was done,
   duplicated work.
 - **burden** [any]: what the user was asked, made to decode or wait for.
