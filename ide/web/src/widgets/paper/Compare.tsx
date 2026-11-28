@@ -18,6 +18,7 @@ const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   late_aggregate: "an aggregated bar reached the source late", bar_mismatch: "a live bar differed from the archive",
   metrics: "the metrics received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
+  unbooked_funding: "the paper account books no funding, so an entry sized from equity differed",
   warmup: "the warm-up differed from the archive", contract_terms: "the contract terms or fee rates differed", window_end: "at the stop", unexplained: "unexplained" };
 /** Why the connection reading Binance's send times was down (engine/kline_events.py). */
 const SIDE_DOWN: Record<SideDown, string> = { starting: "not connected yet", closed: "closed", silent: "silent", refused: "refused", error: "failed" };

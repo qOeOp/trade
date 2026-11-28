@@ -15,7 +15,11 @@ env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" uv run --frozen python -m engi
 The Sandbox takes the replay's account, fill model, book type and bar ordering, and the given maker and
 taker rates (the market's assumption, which a replay reads from its export receipts). The strategy sees
 the replay's cadence: the first MARK update of each minute and one funding update per settlement. The
-Sandbox settles no funding; `events.jsonl` records each settlement with the positions it applies to.
+Sandbox settles no funding; `events.jsonl` records each settlement with the positions it applies to. A source that
+sizes an entry from equity after a settlement it held a position over therefore sizes it from more (a cost) or less
+(income) than its replay, whose account books each settlement: `paper compare` attributes such a group, whose first
+difference is its entry's quantity in that direction, to `unbooked_funding` (#3717; rc7's Sandbox has no funding
+handler and no Python call adjusts its account).
 `STOP` in the output directory or `--duration-seconds` cancels the working orders, waits for the cancels and stops
 the node; positions stay open and are valued at their latest MARK in `summary.json`. SIGTERM or SIGINT does the
 same, except for a source that declares `PAPER_RECOVERY = 1` (below), or any other source while it holds a position
