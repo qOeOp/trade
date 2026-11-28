@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import { brief, plural } from "../../lib/format";
-import { coinsAt, level, into, MORE, type Color, type Node, type Size, type Snapshot } from "../../model/market";
+import { plural } from "../../lib/format";
+import { coinsAt, level, into, MORE, type Color, type Node, type Size } from "../../model/market";
 import { layout } from "../../model/treemap";
 import { hoverAt, ripple } from "../../model/ripple/layout";
 import { heldCount } from "../../model/marketLocal";
@@ -11,7 +11,7 @@ import { DropdownChoice } from "../../ui/Dropdown";
 import { HeatLegend } from "../../ui/HeatLegend";
 import { HeatTile } from "../../ui/HeatTile";
 import { Skeleton } from "../../ui/Missing";
-import { marketDown } from "./CoinsWindow";
+import { heldAge, marketDown } from "./CoinsWindow";
 import { TextButton } from "../../ui/TextButton";
 import { Empty } from "../../ui/Waiting";
 import { useNow } from "../../ui/hooks/useNow";
@@ -54,12 +54,6 @@ function Heatmap({ nodes, color, path, coin }: { nodes: readonly Node[]; color: 
   );
 }
 
-/** What a page drawing a held snapshot says while the overview service is offline: that, and how old the snapshot's prices are. */
-export function heldAge(snapshot: Snapshot | null, now: number): string {
-  const updated = snapshot?.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : NaN;
-  return Number.isFinite(updated) ? `Offline · prices from ${brief(now - updated)} ago` : "Offline · last prices held";
-}
-
 /** The Market page, in the editor's island: the whole perpetual market as a heatmap one level at a time,
  *  All showing the sectors, a sector its sub-sectors or coins, a sub-sector its coins (the unreadable
  *  tail folded into "+N more"). The island's
@@ -77,7 +71,7 @@ export function MarketPage() {
   const count = useMemo(() => (snapshot ? coinsAt(snapshot, path, size).length : 0), [snapshot, path, size]);
   const down = marketDown(service), now = useNow(10_000);
   if (down && (service === "absent" || !snapshot)) return <Empty title={down} />;
-  const held = service === "offline" ? heldAge(snapshot, now) : null;
+  const held = service === "offline" && snapshot ? heldAge(snapshot, now) : null;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The island's 12px inset less a breadcrumb's own 8px padding, so the first crumb's text sits on the inset. */}

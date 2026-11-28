@@ -12,6 +12,11 @@ export function duration(ms: number): string {
   const m = Math.max(0, Math.floor(ms / 60_000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
 }
+/** How long ago, in the largest whole unit: 12 s, 4 min, 3 h, 2 d. */
+export function ago(ms: number, now: number): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86_400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86_400)} d`;
+}
 /** A span of time without a zero part: 3h, 3h 12m, 2d, 46m. */
 export const brief = (ms: number) => duration(ms).replace(/ 0[hm]$/, "");
 /** The time between two moments (ms) as a clock to the minute shows them: 04:48:50 to 05:34:10 is 46m. */

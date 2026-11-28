@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { change, funding, price, ratio, usd } from "../../lib/format";
-import { capOf, coinsAt, type Coin } from "../../model/market";
+import { ago, change, funding, price, ratio, usd } from "../../lib/format";
+import { capOf, coinsAt, type Coin, type Snapshot } from "../../model/market";
 import { heldWords, type LocalContract } from "../../model/marketLocal";
 import { marketCoin, useMarketView, useOverviewService, useSnapshot } from "../../state/market";
 import { useMarketLocal } from "../../state/marketLocal";
@@ -42,6 +42,12 @@ const COLUMNS: Column<Row>[] = [
 /** What the Market windows say while the overview service is not to be had: not served or offline; null otherwise. */
 export const marketDown = (service: ReturnType<typeof useOverviewService>): string | null =>
   service === "absent" ? "Market data is not served by this IDE." : service === "offline" ? "Market data offline. Reconnecting automatically." : null;
+
+/** What a page drawing a held snapshot says while the overview service is offline: that, and how old its prices are. */
+export function heldAge(snapshot: Snapshot, now: number): string {
+  const updated = snapshot.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : NaN;
+  return Number.isFinite(updated) ? `Offline · prices from ${ago(updated, now)} ago` : "Offline · last prices held";
+}
 
 /** What a Market window shows before the overview's first snapshot: that the service is down, else `children`. */
 export function MarketPending({ children }: { children: ReactNode }) {
