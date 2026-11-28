@@ -30,7 +30,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
-import json
 import re
 import time
 from typing import Any
@@ -39,10 +38,10 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import history, protection
+from engine import history, live_commands as commands, protection
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
-from engine.live_records import contract as contract_id, keep, owned, strategy_ids
+from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, wire_id
 from engine.order_rules import GTD_LEAD_NS, native_cache
 
@@ -132,9 +131,7 @@ def open_entries(session) -> None:
     state.agreed = None
     state.notified -= {"held"}
     session.event("entries_opened", strict=False, reasons=reasons)
-    if session.pending_entries and session.account_observation is None:
-        from engine import live_commands as commands  # engine.live_commands imports this module
-        commands.start_observation(session, "entry")  # the held entries, in order, as any queued entry
+    commands.next_entry(session)  # the held entries, in order, as any queued entry
 
 
 def holdable(session, symbol: str | None = None) -> bool:
@@ -178,19 +175,12 @@ def deny(session, order, detail: str, held_ns: int | None = None, reason: str | 
 def denied_entries(session) -> set[str]:
     """The entries the gate denied in any start of this run: they stay DENIED in the native cache a resumed start
     reloads (engine.live_cache)."""
-    found = set(session.denied)
     try:
-        lines = (session.output / "events.jsonl").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return found
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict) and row.get("event") == "entry_denied" and isinstance(row.get("client_order_id"), str):
-            found.add(row["client_order_id"])
-    return found
+        rows = journal(session.output)
+    except (OSError, ValueError):
+        rows = []  # a damaged journal names no denial: each DENIED entry counts as a native failure
+    return set(session.denied) | {row["client_order_id"] for row in rows if row.get("event") == "entry_denied"
+                                  and isinstance(row.get("client_order_id"), str)}
 
 
 def deny_staged(session, reason: str, symbol: str | None = None) -> None:
@@ -204,9 +194,7 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
     if not chosen:
         return
     if session.pending_entries[0] is chosen[0]:  # the account check under way is for a denied entry
-        observation, session.account_observation = session.account_observation, None
-        if observation is not None:
-            observation.result.cancel()
+        commands.drop_observation(session)
     for pending in chosen:
         if pending not in session.pending_entries:
             continue  # gone while its source handled the denial before it: cancelled, or refused with the queue
@@ -216,12 +204,9 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
         except Exception as exc:
             # Not denied: this one and the rest are refused like any entry, and the run ends.
             refused(session, pending, getattr(exc, "code", type(exc).__name__), str(exc)[:1000])
-            from engine import live_commands as commands  # engine.live_commands imports this module
             commands.refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", reason)
             return
-    if session.pending_entries and session.account_observation is None and entries_open(session):
-        from engine import live_commands as commands  # engine.live_commands imports this module
-        commands.start_observation(session, "entry")  # the entries on other contracts, in order
+    commands.next_entry(session)  # the entries on other contracts, in order
 
 
 def deadline(order) -> int:
@@ -253,9 +238,7 @@ def hold(session, pending) -> None:
 
 def hold_queued(session) -> None:
     """The gate closed while entries waited for their account check: drop the check, hold the entries."""
-    observation, session.account_observation = session.account_observation, None
-    if observation is not None:
-        observation.result.cancel()
+    commands.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
 
@@ -278,7 +261,6 @@ def refused(session, pending, code: str, detail: str | None) -> None:
 def deny_queued(session, reason: str, detail: str | None = None) -> None:
     """Entries still waiting to be sent are refused like a new one, so the run ends."""
     if session.pending_entries:
-        from engine import live_commands as commands  # engine.live_commands imports this module
         commands.refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", detail or reason)
 
 
@@ -369,15 +351,24 @@ def rewarm(session) -> None:
     session.begin_stop("rewarming")
 
 
+def venue_legs(snapshot: dict) -> dict[tuple[str, str], Decimal]:
+    """Binance's position on each contract and Hedge side that holds one; another side, or a row that cannot be
+    judged, raises KeyError, TypeError, ValueError or ArithmeticError."""
+    legs: dict[tuple[str, str], Decimal] = {}
+    for row in snapshot["positions"]:
+        amount, side = abs(Decimal(row["positionAmt"])), row["positionSide"]
+        if amount:
+            leg = (row["symbol"], {"LONG": "LONG", "SHORT": "SHORT"}[side])
+            legs[leg] = legs.get(leg, Decimal(0)) + amount
+    return legs
+
+
 def position_differences(snapshot: dict, cache, manifest: dict) -> list[dict]:
     """The contracts of the run on which Binance's positions per side differ from the instance's own in the native
     cache. A read whose position rows cannot be judged raises KeyError, TypeError, ValueError or ArithmeticError."""
     strategies = strategy_ids(manifest)
-    venue = {symbol: {"LONG": Decimal(0), "SHORT": Decimal(0)} for symbol in strategies}
-    for row in snapshot["positions"]:
-        amount = Decimal(row["positionAmt"])
-        if row["symbol"] in venue and amount:
-            venue[row["symbol"]][row["positionSide"]] += abs(amount)
+    legs = venue_legs(snapshot)
+    venue = {symbol: {side: legs.get((symbol, side), Decimal(0)) for side in ("LONG", "SHORT")} for symbol in strategies}
     found = []
     for symbol, strategy in strategies.items():
         native = {"LONG": Decimal(0), "SHORT": Decimal(0)}
@@ -487,7 +478,6 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
 
 def tick(session, observer, now: float) -> None:
     """Drive the comparisons from the Observer's 1 s timer, after the run's start was verified."""
-    from engine import live_commands as commands
     state = session.connection
     if any(pending.deadline_ns is not None and time.time_ns() > pending.deadline_ns
            for pending in session.pending_entries):
@@ -659,13 +649,7 @@ def held_cover(snapshot: dict) -> dict:
     every position has its stops and nothing can add to one. `holding`: how many sides of contracts hold a position
     (none: only orders keep the account from flat)."""
     try:
-        held: dict[tuple[str, str], Decimal] = {}
-        for row in snapshot["positions"]:
-            amount = Decimal(row["positionAmt"])
-            if amount:
-                side = row["positionSide"] if row["positionSide"] in ("LONG", "SHORT") else \
-                    "LONG" if amount > 0 else "SHORT"
-                held[row["symbol"], side] = held.get((row["symbol"], side), Decimal(0)) + abs(amount)
+        held = venue_legs(snapshot)
         closing: dict[tuple[str, str], list[protection.Order]] = {}
         entries = []
         for row in (*snapshot["orders"], *snapshot["algo_orders"]):
@@ -727,9 +711,8 @@ def held_withdraw(session, cache, now: float) -> None:
     gets a native cancel through the run's registered identity, repeated while the order stays open
     (Session.cancel_open). An order at Binance the native cache does not hold cannot be cancelled from here; the
     account reads say whether any entry order is still working (held_verdict)."""
-    from engine.live_commands import pending_orders
     state = session.connection
-    for order in owned(lambda strategy_id: pending_orders(cache, strategy_id), session.manifest):
+    for order in owned(lambda strategy_id: commands.pending_orders(cache, strategy_id), session.manifest):
         if order.is_reduce_only:
             continue
         cid = str(order.client_order_id)
@@ -753,7 +736,6 @@ def held_tick(session, now: float) -> None:
     """A resumed run holding around an open position reads the account until it is flat (its exchange stops, or the
     user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
     that is not flat is judged for stops and working entries (held_verdict)."""
-    from engine import live_commands as commands
     state = session.connection
     if state.observation is None:
         if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
