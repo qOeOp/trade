@@ -138,8 +138,9 @@ class ReportTests(unittest.TestCase):
     def test_a_registered_run_reads_its_annual_return_with_the_declared_interval(self):
         with db.read_as_of(self.profile) as conn:
             found = comparison.annual_return_interval(conn, self.candidate["trial_id"])
-        self.assertLess(found["interval"][0], found["annual_return"])
-        self.assertLess(found["annual_return"], found["interval"][1])
+        point = runs.run_report(self.profile, self.candidate["trial_id"])["headline"]["annual_return"]["value"]
+        self.assertLess(found["interval"][0], point)
+        self.assertLess(point, found["interval"][1])
         self.assertEqual(found["coverage"], 0.95)
 
         report = runs.run_report(self.profile, self.control["trial_id"])

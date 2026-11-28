@@ -155,18 +155,18 @@ class PairedTests(unittest.TestCase):
 
 
 class SingleAndHolmTests(unittest.TestCase):
-    def test_the_single_series_gives_the_mean_sharpe_and_p_of_the_log_returns(self):
+    def test_the_single_series_gives_the_mean_and_p_of_the_log_returns_and_the_headline_sharpe(self):
         returns = [0.01, -0.005, 0.02, 0.0, -0.01, 0.015]
         found = comparison.single(returns, DESIGN, 3)
         logs = [math.log1p(value) for value in returns]
-        mean = sum(logs) / 6
-        deviation = math.sqrt(sum((value - mean) ** 2 for value in logs) / 5)
-        self.assertAlmostEqual(found["mean_daily_log"], mean, places=15)
-        self.assertAlmostEqual(found["sharpe_annualised"], mean / deviation * math.sqrt(365), places=12)
+        self.assertAlmostEqual(found["mean_daily_log"], sum(logs) / 6, places=15)
+        mean = sum(returns) / 6
+        deviation = math.sqrt(sum((value - mean) ** 2 for value in returns) / 5)
+        self.assertAlmostEqual(found["sharpe_365"], mean / deviation * math.sqrt(365), places=12)
         self.assertEqual(found["interval_coverage"], 1 - 0.05 / 3)
         self.assertTrue(0 < found["p_one_sided"] <= 1)
         flat = comparison.single([0.01] * 6, DESIGN, 1)
-        self.assertEqual((flat["p_one_sided"], flat["sharpe_annualised"]), (None, None))
+        self.assertEqual((flat["p_one_sided"], flat["sharpe_365"]), (None, None))
         self.assertEqual(refused(comparison.single, [0.01] * 3, DESIGN, 1).code, "COMPARISON_UNAVAILABLE")
         self.assertEqual(refused(comparison.single, [0.01] * 6, DESIGN, 0).code, "COMPARISON_UNAVAILABLE")
 
