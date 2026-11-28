@@ -215,7 +215,7 @@ def _ledger_init(args):
 def _ledger_service(args):
     from ledger import service
     if args.action == "check":
-        return service.check(db.profile(args.ledger, holds=None))  # each database its own schema
+        return service.check(db.profile(args.ledger, holds=None), args.controllers)  # each database its own schema
     if args.action == "run":
         if not (args.service_root and args.data_dir and args.backup_root):
             raise refuse("USAGE_ERROR", "ledger service run needs --service-root, --data-dir and --backup-root")
@@ -325,7 +325,8 @@ COMMANDS = [
          option("--readers", type=Path, help="run: a directory for the reader-only service.json of "
                 "containers that only read"),
          option("--controllers", type=Path, help="run: a directory for the Paper controller's service.json "
-                "and profiles (its accounts and the research reader only)"),
+                "and profiles (its accounts and the research reader only); check: also read both databases with "
+                "that service.json's accounts, as the Paper controller does"),
          option("--setup", metavar="HOST:PORT", help="run: how the IDE reaches this service's first-start "
                 "port, opened only while there is no service.json")),
     command(ledger_mirror, "ledger", "mirror", "serve a public research replica and a separate Paper execution database",

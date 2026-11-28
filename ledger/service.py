@@ -473,9 +473,15 @@ def serve(action: str, process: subprocess.Popen, publishing: bool = True,
     return {"action": action, "server_exit": code}, 0 if code in (0, -signal.SIGTERM, -signal.SIGINT) else 1
 
 
-def check(ledger: db.LedgerProfile) -> dict:
+def check(ledger: db.LedgerProfile, controllers: Path | None = None) -> dict:
     """ledger service check: the ledger read with its reader account at the schema version this code reads
-    (the container's healthcheck)."""
+    (the container's healthcheck). With `controllers`, also both databases with the accounts of
+    `<controllers>/service.json`, as the Paper controller reads them: a start writes that file last, after it made
+    the Paper database, so until then (or while it still holds a previous service's accounts) the check fails."""
     with db.read_as_of(ledger) as conn:
         commit = conn.resolved_commit
+    if controllers is not None:
+        for name, holds in ((LEDGER, "research"), (PAPER, "paper")):
+            with db.read_as_of(db.LedgerProfile(name, name, Path(controllers), kind=None, holds=holds)):
+                pass
     return {"action": "check", "running": True, "ledger_commit": commit}
