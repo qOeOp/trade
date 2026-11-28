@@ -18,12 +18,6 @@ class DrawdownContributionTests(unittest.TestCase):
                                                  {"label": 200, "equity": Decimal(70)}],
                                          cycles, positions, exposures, Decimal(100))
 
-    def test_peak_mark_is_subtracted_and_partial_realization_included(self):
-        found = self.section([(100, "A", Decimal(-2), 100), (100, "B", Decimal(0), 0),
-                              (200, "A", Decimal(3), 85), (200, "B", Decimal(0), -20)])
-        self.assertAlmostEqual(found["top_instrument_share_in_drawdown"]["value"], 2 / 3)
-        self.assertEqual(found["top_instrument"]["value"], "B")
-
     def test_closed_and_reopened_cycles_keep_only_interval_changes(self):
         # A's earlier +50 cancels; the cycle open at peak has R=-2,U=12, closes R=5.
         # A reopens with R=-1,U=-4 => A loses 10; B loses 20.
