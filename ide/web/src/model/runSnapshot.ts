@@ -26,12 +26,12 @@ const ms = (ns: string | number | null | undefined) => (ns == null || ns === "" 
 const at = (row: LiveEventRow) => ms(row.ts_event ?? row.observed_ns);
 const num = (v: string | null | undefined) => (v == null ? null : amount(v));
 
-/** The latest row of each key, in the rows' own time order. */
-function latest(rows: readonly LiveEventRow[], key: (row: LiveEventRow) => string | null | undefined): LiveEventRow[] {
+/** The latest row of each key, in the rows' own time order; `merged`, each field from the latest row that carries it. */
+function latest(rows: readonly LiveEventRow[], key: (row: LiveEventRow) => string | null | undefined, merged = false): LiveEventRow[] {
   const found = new Map<string, LiveEventRow>();
   for (const row of [...rows].sort((a, b) => (at(a) || 0) - (at(b) || 0))) {
     const k = key(row);
-    if (k) found.set(k, row);
+    if (k) found.set(k, merged ? { ...found.get(k), ...row } : row);
   }
   return [...found.values()];
 }
@@ -65,20 +65,15 @@ const stopsFor = (h: Held, working: readonly Working[]) => {
 /** How far a stop's trigger is from the mark, as a share of the mark. */
 export const away = (trigger: number | null, mark: number | null) => (trigger === null || mark === null || !mark ? null : Math.abs(trigger - mark) / mark);
 
-/** The orders whose latest native event has not ended them. An order's side, type, quantity, price and trigger
- *  come from its latest event that carries each: Nautilus's OrderSubmitted and OrderAccepted carry only ids and
- *  times, and OrderUpdated carries the amended quantity, price and trigger. */
+/** The orders whose latest native event has not ended them. Each fact comes from the order's latest event that
+ *  carries it: Nautilus's OrderSubmitted and OrderAccepted carry only ids and times, and OrderUpdated the amended
+ *  quantity, price and trigger (live/views.py leaves a key out when the native event has none). */
 export function liveWorking(run: LiveRun): Working[] {
-  const orders = run.orders ?? [], key = (r: LiveEventRow) => r.client_order_id;
-  const fact = <K extends keyof LiveEventRow>(id: string, field: K) =>
-    orders.filter((o) => key(o) === id && o[field] !== undefined).sort((a, b) => (at(a) || 0) - (at(b) || 0)).at(-1)?.[field];
-  return latest(orders, key).flatMap((r) => {
-    if (ENDED.has(r.event_type)) return [];
-    const id = r.client_order_id!, side = fact(id, "order_side");
-    return [{ key: id, symbol: symbolOf(r.instrument_id), buy: side == null ? null : side === "BUY", qty: num(fact(id, "quantity")),
-      type: (fact(id, "order_type") ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(fact(id, "trigger_price")),
-      price: num(fact(id, "price")), reduceOnly: false }];
-  });
+  return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => ENDED.has(r.event_type) ? [] : [{
+    key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
+    qty: num(r.quantity), type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(r.trigger_price), price: num(r.price),
+    reduceOnly: false,
+  }]);
 }
 
 /** A Live run now: what it holds (marked at the overview's price, each with its stop), its working orders split into
