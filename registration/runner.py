@@ -75,20 +75,15 @@ def runner_inputs(runner_argv: list[str]) -> dict:
     """Window (UTC ns), selection, lifecycle bundle and execution from existing runner flags. Like the runner's own
     parser, no option is read from an abbreviation, and the contracts are chosen explicitly."""
     parser = _RunnerParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--start", required=True)
-    parser.add_argument("--trade-start")
-    parser.add_argument("--end", required=True)
     scope = parser.add_mutually_exclusive_group(required=True)  # as `paper start` declares them
     scope.add_argument("--symbols", nargs="+")
     scope.add_argument("--universe", choices=("pool",))
     parser.add_argument("--lifecycle-bundle")
-    parser.add_argument("--execution", default="bars")  # the runtime owns validation of this value
     parser.add_argument("--trade-ticks", action="store_true")
-    parser.add_argument("--metrics", action="store_true")
     # The rest is the runner's, parsed with its own options (no abbreviations, no help): refused here before registration fixes it.
     for action in config.build_parser()._actions:
         if action.dest != "help" and action.option_strings[0] not in parser._option_string_actions:
-            action.required = False  # the inputs the entry writes, refused as reserved where the entry writes them
+            action.required = action.required and action.dest not in ("market_root", "market_day")  # the entry writes these
             parser._add_action(action)
     known = parser.parse_args(runner_argv)
     if known.trade_ticks and known.execution != "quotes":
