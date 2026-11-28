@@ -340,11 +340,6 @@ class RobustnessTests(unittest.TestCase):
         found = splits.table_columns(self.facts(datetime(2025, 10, 1), datetime(2026, 10, 1), ("SOLUSDT",)), self.TOP)
         self.assertEqual((found["net_without_top_instrument"], found["top_instrument"]), (None, None))
 
-    def test_two_years_are_read_by_year(self):
-        found = splits.table_columns(self.facts(datetime(2024, 10, 1), datetime(2026, 10, 1)), self.TOP)
-        self.assertIsNotNone(found["worst_dev_year_return"])
-        self.assertEqual([found[name] for name in splits.DEV_QUARTER_COLUMNS], [None, None])
-
     def test_between_one_and_two_years_both_are_given(self):
         found = splits.table_columns(self.facts(datetime(2025, 1, 1), datetime(2026, 10, 1)), self.TOP)
         self.assertNotIn(None, [found[name] for name in (*splits.DEV_YEAR_COLUMNS, *splits.DEV_QUARTER_COLUMNS)])

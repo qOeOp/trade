@@ -215,28 +215,30 @@ def paired(left: Sequence, right: Sequence, design: dict, grid_points: int) -> d
 
 
 def single(returns: Sequence, design: dict, family_size: int = 1) -> dict:
-    """The single-series circular block bootstrap of an out-of-sample window's daily log returns: the
-    mean and annualized Sharpe ratio with basic intervals, a studentized interval of the mean, the
-    one-sided p of a mean not above zero; no verdict."""
+    """The single-series circular block bootstrap of an out-of-sample window's daily returns: the mean
+    log return with basic and studentized intervals and the one-sided p of a mean not above zero, and
+    the headline's Sharpe ratio (`measures.sharpe_365`, on simple returns) with a basic interval on the
+    same resamples; no verdict."""
     register.validate_design(design)
     if not isinstance(family_size, int) or isinstance(family_size, bool) or family_size < 1:
         raise refuse("COMPARISON_UNAVAILABLE", "family_size must be a positive integer", missing=("family_size",))
-    values = np.log1p(_series(returns, "returns"))
+    simple = _series(returns, "returns")
+    values = np.log1p(simple)
     days = len(values)
     _two_blocks(days, design["block_days"])
     alpha = design["alpha"] / family_size
     observed = float(values.mean())
-    deviation = _deviation(values)
-    sharpe = observed / deviation * math.sqrt(365) if deviation > 0 else None
+    sharpe = measures.sharpe_365(simple.tolist())
     outer = _outer(values, design["block_days"], design["resamples"], design["seed"], alpha)
     limitations = list(SINGLE_LIMITATIONS)
     if outer["p"] is None:
         limitations.append("DEGENERATE_SE: the bootstrap standard error is zero; p is empty")
     sharpe_interval = None
     if sharpe is not None:
-        spread = _deviation(values[outer["indices"]], axis=1)
+        resampled = simple[outer["indices"]]
+        spread = _deviation(resampled, axis=1)
         if np.all(spread > 0):
-            ratios = outer["means"] / spread * math.sqrt(365)
+            ratios = resampled.mean(axis=1) / spread * math.sqrt(365)
             s_low, s_high = np.quantile(ratios, [alpha / 2, 1 - alpha / 2])
             sharpe_interval = [2 * sharpe - float(s_high), 2 * sharpe - float(s_low)]
         else:
@@ -244,7 +246,7 @@ def single(returns: Sequence, design: dict, family_size: int = 1) -> dict:
     studentized, degenerate = _studentized(values, outer, design, alpha, limitations)
     return {"method": design["method"], "days": days, "mean_daily_log": observed,
             "mean_log_basic_interval": outer["basic"],
-            "mean_log_studentized_interval": studentized, "sharpe_annualised": sharpe, "sharpe_interval": sharpe_interval,
+            "mean_log_studentized_interval": studentized, "sharpe_365": sharpe, "sharpe_interval": sharpe_interval,
             "p_one_sided": outer["p"], "interval_coverage": 1 - alpha,
             "degenerate_nested_samples": degenerate, "predeclared_alpha": design["alpha"],
             "predeclared_minimum_effect": design["minimum_effect"], "design": dict(design),
@@ -320,8 +322,8 @@ def _grid_run(conn: db.LedgerConnection, registration_id: int, trial_id: int) ->
 
 
 def annual_return_interval(conn: db.LedgerConnection, trial_id: int) -> dict | None:
-    """The annual return of a registered run with the block-bootstrap interval of its registration's declared
-    design, on the trial's trading window; computed when read, no verdict. None for a run whose registration
+    """The block-bootstrap interval of a registered run's annual return (the point is the headline's), by its
+    registration's declared design on the trial's trading window; computed when read, no verdict. None for a run whose registration
     declares no design (no control), or for a run with no registration."""
     design_id = (conn.one("SELECT r.comparison_design_id FROM trial t JOIN research_registration r ON "
                           "r.registration_id = t.research_registration_id WHERE t.trial_id = %s", (trial_id,))
@@ -336,9 +338,8 @@ def annual_return_interval(conn: db.LedgerConnection, trial_id: int) -> dict | N
         return None
     means = _outer(values, block, resamples, design["seed"], alpha)["means"]
     low, high = np.quantile(np.exp(365 * means) - 1, [alpha / 2, 1 - alpha / 2])
-    return {"annual_return": math.exp(365 * float(values.mean())) - 1, "interval": [float(low), float(high)],
-            "coverage": 1 - alpha, "days": days, "block_days": block, "resamples": resamples, "seed": design["seed"],
-            "limitations": list(SINGLE_LIMITATIONS)}
+    return {"interval": [float(low), float(high)], "coverage": 1 - alpha, "days": days, "block_days": block,
+            "resamples": resamples, "seed": design["seed"], "limitations": list(SINGLE_LIMITATIONS)}
 
 
 def gather(conn: db.LedgerConnection, plan: Mapping, trial_id: int, *, checker: Mapping | None = None,

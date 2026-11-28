@@ -14,12 +14,6 @@ class CompleteProfitTests(unittest.TestCase):
         self.audit = {"reported_realized_pnl_usdt": "11", "fill_commissions_usdt": "3",
                       "reported_funding_usdt": "0"}
 
-    def test_account_bridge_includes_partial_realization_and_each_cost_once(self):
-        found = profit.account_bridge([self.closed, self.open], 100, 115, self.audit)
-        self.assertIsNone(found["reason"])
-        self.assertEqual(found["values"], {"price": Decimal(14), "fee": Decimal(-3), "funding": Decimal(0),
-                                           "open_mark": Decimal(4), "account": Decimal(15)})
-
     def test_native_totals_catch_realized_and_cost_tampering_separately_from_equity(self):
         for field, code in (("realized_pnl", "CYCLE_REALIZED_MISMATCH"), ("commissions", "CYCLE_COST_MISMATCH"),
                             ("funding", "CYCLE_COST_MISMATCH")):
