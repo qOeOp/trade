@@ -1,7 +1,8 @@
 """If this fails, a run compared with its replay (Paper or Live) is misjudged: an order filled in pieces counts
 as several, an exit lands in another position's group, concurrent positions or a scale-out's exits are paired across
 each other and read as differences or a look-ahead suspect, a difference is called unexplained while a known product
-cause (a missing, late or differing live bar, the warm-up, the contract terms or fee rates, the window's end, Live's entry gate) applies,
+cause (a missing, late or differing live bar, the warm-up, the contract terms or fee rates, the window's end, Live's entry gate,
+funding Paper's account did not book) applies,
 the causes are not tried in their order, a difference the replay did not make alone is a look-ahead suspect, a later
 difference is taken for a cause of its own, or a warm-up the archive repeats exactly reads as different."""
 
@@ -21,6 +22,7 @@ from replay import comparison, rerun
 MINUTE = comparison.MINUTE_NS
 START = 1_792_949_160 * 10**9  # 2026-10-25T17:26:00Z
 BTC = "BTCUSDT-PERP.BINANCE"
+LOT = {"BTCUSDT": {"size_increment": "0.001"}}
 
 
 def close_of(i: int) -> int:
@@ -63,7 +65,7 @@ def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 4
     events = [sent(i) for i in range(minutes) if i not in unknown]
     run = {"bars": bars, "kline_events": events, "events": run_events,
            **{key: context.pop(key) for key in ("warmup", "terms", "fees", "settlements",
-                                                                                   "gate", "metrics") if key in context}}
+                                                                                   "gate", "metrics", "unbooked") if key in context}}
     return comparison.compare(run, replay_events, {"BTCUSDT": archived(minutes)}, None, START, START + minutes * MINUTE,
                              **context)
 
@@ -387,6 +389,31 @@ class Attribution(unittest.TestCase):
         group = self.replay_only(gate={"refused": [close_of(5) + 2 * 10**9]})
         self.assertEqual((group["cause"], group["look_ahead_suspect"]), ("entry_gate", False))
         self.assertEqual(self.replay_only(gate={"refused": [close_of(9)]})["cause"], "unexplained")
+
+    def test_funding_papers_account_did_not_book_explains_a_later_entrys_size_in_its_direction(self):
+        """#3717: the Sandbox books no settlement, a replay books each, so an equity-sized entry after a cost is larger
+        on Paper's side (a 1 bps settlement of a 100 ETH long at 2500: 4 steps of 0.001 at 0.4 x equity)."""
+        cost = [{"settlement_ns": close_of(3), "funding": Decimal("-25")}]
+        replay = bracket("r", close_of(10), close_of(10), "R", qty="15.976")
+        group = compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay, unbooked=cost, terms=LOT)["groups"][0]
+        self.assertEqual((group["orders"][0]["class"], group["cause"], group["evidence"]["unbooked_funding"],
+                          group["look_ahead_suspect"]), ("quantity", "unbooked_funding", "-25", False))
+        # Controls: Live (its account books funding), the other direction, a settlement after the decision, another class.
+        for run, unbooked in ((bracket("p", close_of(10), close_of(10), "P", qty="15.980"), ()),
+                              (bracket("p", close_of(10), close_of(10), "P", qty="15.970"), cost),
+                              (bracket("p", close_of(10), close_of(10), "P", qty="15.980"),
+                               [{"settlement_ns": close_of(11), "funding": Decimal("-25")}]),
+                              (bracket("p", close_of(10), close_of(10), "P", qty="15.976", px="100.5"), cost),
+                              # More than an entry of at most 3 x equity moves with 25 USDT at 100 (0.75 + a step).
+                              (bracket("p", close_of(10), close_of(10), "P", qty="16.728"), cost)):
+            with self.subTest(unbooked=unbooked, qty=run[0]["quantity"], px=run[0]["price"]):
+                self.assertEqual(compared(run, replay, unbooked=unbooked, terms=LOT)["groups"][0]["cause"], "unexplained")
+        income = [{"settlement_ns": close_of(3), "funding": Decimal("25")}]
+        self.assertEqual(compared(bracket("p", close_of(10), close_of(10), "P", qty="15.970"), replay,
+                                  unbooked=income, terms=LOT)["groups"][0]["cause"], "unbooked_funding")
+        # Without the contract's size increment the bound is unknown: no attribution.
+        self.assertEqual(compared(bracket("p", close_of(10), close_of(10), "P", qty="16.727"), replay,
+                                  unbooked=cost)["groups"][0]["cause"], "unexplained")
 
     def test_a_fill_only_the_replay_made_is_a_suspect_and_what_follows_is_its_consequence(self):
         run = bracket("p", close_of(1), close_of(1), "P") + bracket("p2", close_of(20), close_of(20), "P2")

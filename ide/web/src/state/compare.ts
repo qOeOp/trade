@@ -11,7 +11,7 @@ const POLL_MS = 3000;
 /** An order pair's first difference: its stage and class (replay/comparison.py _row). */
 export type Stage = "decision" | "fill" | "fee" | "funding";
 export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only";
-export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | "metrics" | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unexplained" | "consequence";
+export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | "metrics" | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
 type Fill = { ts: string; ts_ns: number; qty: string; px: string; commission: string };
 type OrderSide = { order: string; type: string; init: string; init_ns: number; qty: string; price: string | null; trigger: string | null; status: string; fill: Fill | null };
 export type OrderRow = {
@@ -28,7 +28,8 @@ export type Group = {
   evidence?: { missing_bars: number; late_bars: number; late_aggregate_bars: number; unknown_bars: number; side_down_bars: number; side_down_reasons: SideDown[];
                published_late_bars: number;
                publication_delay_ms: string | null; early_bars: number; early_lead_ms: string | null; differing_bars: number;
-               missing_metrics: number; late_metrics: number; differing_metrics: number; first: string | null; warmup: boolean; terms: string[] };
+               missing_metrics: number; late_metrics: number; differing_metrics: number; first: string | null; warmup: boolean; terms: string[];
+               unbooked_funding: string | null };
 };
 /** The group counts are null when the replay wrote no order events. */
 type Summary = {
@@ -52,7 +53,7 @@ type ContractBars = { archive: number; live: number; missing_bars: number; late_
 type ContractMetrics = { archive: number; live: number; missing_metrics: number; late_metrics: number; differing_metrics: number;
                          live_only_metrics: number; missing: string[]; late: string[]; live_only: string[];
                          differing: { at: string; fields: Record<string, [string | null, string | null]> }[] };
-/** comparison.json (run-comparison@2026-11-24.1); `groups` is null when the replay wrote no order events. */
+/** comparison.json (run-comparison@2026-11-29.1); `groups` is null when the replay wrote no order events. */
 type Result = {
   kind: "paper" | "live"; paper_id?: number; window: { start: string; end: string }; market_day: string; image_ref: string;
   /** "rest": a preliminary comparison, the minutes after `preliminary.market_day` read from Binance's public REST. */

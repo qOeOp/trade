@@ -101,11 +101,13 @@ def interruptions(lines: list[dict], held: int) -> dict[str, list[tuple[int, int
 def parts(lines: list[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
           held: int | None = None) -> dict:
     """The run's own parts of the record replay.comparison.run_record reads with its journal's market rows: its
-    processes' starts, order events and equity path with the funding `settled`, when each minute's snapshot was
-    taken, when it was `held`, the interruptions it was held over and when it was paused."""
+    processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
+    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused."""
     return {"side_starts": [line["wall_ns"] for line in lines if line["kind"] in ("started", "resumed")
                             and isinstance(line.get("wall_ns"), int)],
             "events": [line for line in lines if line["kind"] == "order"], "settlements": settled,
+            # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
+            "unbooked": settled,
             "equity": run_journal.equity_path(lines, settled)[0],
             "taken": {line["minute_ns"]: line["wall_ns"] for line in lines
                       if line["kind"] == "snapshot" and isinstance(line.get("minute_ns"), int)

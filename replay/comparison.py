@@ -25,9 +25,13 @@ Each group's first difference since its contract's previous agreeing group takes
 knows, in this order (user 2026-11-12): a live bar missing, a live bar late, an aggregated bar the source received
 late (user 2026-11-21), a live bar unlike the archive's, a
 warm-up unlike the archive's (while the difference falls within the warm-up's reach), contract terms or fee rates
-unlike the replay's, a lone group at the window's end, Live's entry gate, or a Paper run held after an interruption
+unlike the replay's, a lone group at the window's end, Live's entry gate, a Paper run held after an interruption
 (its source without the recovery protocol: from the first `resumed` on it sends no entry and withdraws those it had;
-user 2026-11-17) while the group was open. Only when none applies is it unexplained, and only an
+user 2026-11-17) while the group was open, or funding Paper's account did not book (`unbooked`: the Sandbox settles
+none, while a replay books each settlement into its balance, so an entry sized from equity after one differs): the
+group's first difference is its entry's quantity, larger on the run's side when the funding settled before it was a
+cost and smaller when it was income (#3717). Live's account books funding at Binance, so for Live it never applies. Only
+when none applies is it unexplained, and only an
 unexplained difference that the replay made alone (a group or an order only the replay had) is a look-ahead
 suspect. Once the paths part, the positions they trade from differ, so each later difference up to the next
 agreeing group is a consequence of that first one.
@@ -59,18 +63,19 @@ from pathlib import Path
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.history import bucket_end
 from engine.kline_events import LATE_NS, received
+from engine.order_rules import ENTRY_EQUITY_MULTIPLE
 from ledger import metrics
 from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences, price_places,
                            replay_equity)
 
 
-FORMAT = "run-comparison@2026-11-24.1"
+FORMAT = "run-comparison@2026-11-29.1"
 ON_TIME_NS = MINUTE_NS  # a decision or fill within one bar of its counterpart is on time
 PAIR_NS = 10 * MINUTE_NS  # an uncalibrated example value: entries further apart are different trades
 ROLES = {"ENTRY": "entry", "STOP_LOSS": "stop", "TAKE_PROFIT": "target"}
 BAR_FIELDS = ("open", "high", "low", "close", "volume")
 CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", "metrics", "warmup", "contract_terms",
-          "window_end", "entry_gate", "held")  # in this order
+          "window_end", "entry_gate", "held", "unbooked_funding")  # in this order
 METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
                   "count_long_short_ratio")
 METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes after ts_event (market.export)
@@ -353,8 +358,8 @@ DIGEST = ("bars", "first_ts_event", "last_ts_event", "sha256")
 def run_record(market: Iterable[Mapping], **run) -> dict:
     """A run as compare reads it: from its rows the market rows (engine.realtime.MarketRows: Paper's journal, Live's
     evidence pack; other rows are passed over), and `run`'s own parts as given: side_starts (its processes' starts),
-    events (its native order events), settlements, equity, taken, terms, fees, and Paper's held, interrupted and
-    paused or Live's gate."""
+    events (its native order events), settlements, equity, taken, terms, fees, and Paper's held, interrupted, paused
+    and unbooked (its settlements: its account booked none) or Live's gate."""
     rows = list(market)
     warmup: dict[str, dict[str, dict]] = {}
     for row in rows:
@@ -548,16 +553,38 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
         for row in group["orders"] if row["replay"] for decided in gate.get("refused", ()))
 
 
+def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | None) -> Decimal | None:
+    """The funding the run's account did not book before the group's entry was decided (settlements: {settlement_ns,
+    funding}), when the group's first difference is that entry's quantity and differs the way that funding moves an
+    equity-sized entry: larger on the run's side after a cost (negative funding), smaller after income, by no more
+    notional than an entry of at most ENTRY_EQUITY_MULTIPLE times equity moves with it, plus one quantity step of
+    rounding (`step`, the contract's size increment; unknown, None). Else None."""
+    row = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
+    if (row is None or step is None or row["class"] != "quantity" or row["role"] != "entry"
+            or None in (row["run"]["qty"], row["replay"]["qty"])):
+        return None
+    owed = sum((item["funding"] for item in unbooked
+                if item.get("funding") is not None and item["settlement_ns"] <= row["run"]["init_ns"]), Decimal(0))
+    run_qty, replay_qty = Decimal(row["run"]["qty"]), Decimal(row["replay"]["qty"])
+    price = Decimal(row["run"]["price"] or row["run"]["trigger"] or 0)
+    within = abs(run_qty - replay_qty) * price <= ENTRY_EQUITY_MULTIPLE * abs(owed) + step * price
+    return owed if owed != 0 and (run_qty > replay_qty) == (owed < 0) and price > 0 and within else None
+
+
 def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[str, dict],
               contract: Mapping[str, dict], start: int, end: int, gate: Mapping | None = None,
               metered: Mapping[str, dict] | None = None, held: int | None = None,
-              interrupted: Mapping[str, list[tuple[int, int]]] | None = None) -> list[dict]:
+              interrupted: Mapping[str, list[tuple[int, int]]] | None = None,
+              unbooked: Iterable[Mapping] = (), steps: Mapping[str, Decimal] | None = None) -> list[dict]:
     """Each group pair with its cause when it differs (CAUSES, in order; else unexplained), whether it is a
     look-ahead suspect, or the earlier difference it follows. `held`: when a Paper run of a source without the
     recovery protocol was first held (engine.paper_session; its first `resumed`): from then on it sent no entry and
     withdrew those it had, so a group that reaches past it may differ for that. `interrupted`: per contract, the
     [from, to) of the interruptions it was held over (paper.compare.interruptions); for a group reaching past `held`,
-    the bars missing there are the hold's, not `missing_bar` evidence (every resume misses at least one)."""
+    the bars missing there are the hold's, not `missing_bar` evidence (every resume misses at least one).
+    `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
+    (_unbooked_size)."""
+    unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
     empty: dict = {"missing": [], "late": [], "unknown": [], "side_down": {}, "sent": {}, "early": {}, "differing": {},
@@ -596,6 +623,8 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         evidence["warmup"] = bool(warm and not warm["same"] and first < start + warm["reach_ns"])
         item = contract.get(symbol) or {"differs": [], "fees": []}
         evidence["terms"] = item["differs"] + (item["fees"] if group["stage"] == "fee" else [])
+        owed = _unbooked_size(group, unbooked, (steps or {}).get(symbol))
+        evidence["unbooked_funding"] = text(owed)
         known = {"missing_bar": evidence["missing_bars"] > 0, "late_bar": evidence["late_bars"] > 0,
                  "late_aggregate": evidence["late_aggregate_bars"] > 0,
                  "bar_mismatch": evidence["differing_bars"] > 0,
@@ -603,7 +632,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "warmup": evidence["warmup"],
                  "contract_terms": bool(evidence["terms"]),
                  "window_end": _alone(group, ("run_only", "replay_only")) and last >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
-                 "held": held is not None and last >= held}
+                 "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known[name]), "unexplained")
         early = [inputs["early"][close] for close in _within(inputs["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
@@ -670,7 +699,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
             archived_metrics: Mapping | None = None, archived_marks: Mapping | None = None) -> dict:
     """A run against its replay. `run`: {bars, warmup ({instrument: {period: digest}}), metrics (rows received and
     unsubscribes), late_aggregates (late_aggregate rows), events (native order events), settlements (funding), equity
-    ([(minute, value)]), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
+    ([(minute, value)]), unbooked (the settlements its account did not book: Paper's), taken ({minute: the run clock when it took that value}, equity_differences), terms ({symbol:
     terms}), fees ({symbol: {maker, taker}})}.
     `archived_marks`: {symbol: {minute: the archive's MARK close}}, for equity mark-rounding attribution (mark_rounding).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
@@ -731,7 +760,9 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
         mine, theirs = run_funding(run.get("settlements") or []), replay_funding(reports)
         compared = attribute([compare_group(a, b, mine, theirs) for a, b in pair(groups(run_orders), groups(replay_orders))],
                              found, warmed, contract, start, end, run.get("gate"), metered, run.get("held"),
-                             run.get("interrupted"))
+                             run.get("interrupted"), run.get("unbooked") or (),
+                             {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
+                              if item.get("size_increment") is not None})
         summary |= {"replay_orders": len(replay_orders),
                     "replay_fills": sum(bool(item["filled"]) for item in replay_orders),
                     "groups": len(compared),
