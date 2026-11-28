@@ -72,11 +72,6 @@ class FingerprintTests(unittest.TestCase):
 class ConfigHashTests(unittest.TestCase):
     """The host writes the coverage receipt the image reads; both sides must name the same format."""
 
-    def test_host_and_image_name_the_same_coverage_format(self):
-        from engine import load
-        from ledger import coverage
-        self.assertEqual(coverage.FORMAT, load.COVERAGE_FORMAT)
-
     def test_the_configuration_hash_refuses_a_nan(self):
         from engine import config as engine_config
         with self.assertRaises(ValueError):

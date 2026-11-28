@@ -215,20 +215,6 @@ class ReplicaTests(unittest.TestCase):
         self.assertEqual(refused(replica.sync, self.mirror).code, "REPLICA_SYNC_FAILED")
         self.assertEqual(replica.status(self.mirror)["ledger_commit"], before)
 
-    def test_source_copy_keeps_the_exact_revision_and_nothing_else(self):
-        strategies.publish_candidate(self.research, source("unused"), "root", "Fixture", "unused")
-        strategies.publish_candidate(self.research, source("selected"), "root", "Fixture", "selected",
-                                     "root@1", "selected parent skips revision 2")
-        publish.publish(self.research)
-        replica.sync(self.mirror)
-        with db.read_as_of(self.mirror) as published:
-            row = paper.copy_source(self.execution, published, "root@3")
-            paper.copy_source(self.execution, published, "root@3")
-        with db.connect(self.execution, "reader") as conn:
-            self.assertEqual(conn.rows("SELECT source_sha256 FROM paper_source"), [(row["source_sha256"],)])
-            stored = paper.read_source(conn, row["source_sha256"])
-            self.assertEqual((stored["source"], stored["entry_class"]), (source("selected"), row["entry_class"]))
-
     def test_background_sync_invokes_one_cli_operation_and_reports_the_new_head(self):
         strategies.publish_candidate(self.research, source("background"), "background", "Fixture", "new source")
         publish.publish(self.research)

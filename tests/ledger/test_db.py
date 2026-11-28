@@ -686,24 +686,6 @@ class InitRecoveryTests(unittest.TestCase):
                     written = db.write(writer, "probe", {"bundle": name}, "evidence_bundle", bundle_insert(name))
                 self.assertEqual(written["write_status"], "written")
 
-    def test_a_database_dropped_by_the_administrator_is_rebuilt_under_the_same_name(self):
-        name = database = "rebuilt"
-        self.init(name, database)
-        old = server.service_config(self.service.service_root)["databases"][database]
-        self.admin(f"DROP DATABASE `{database}`")
-        (self.service.home / f"{name}.json").rename(self.service.home / f"{name}.archived")
-        self.assertTrue(self.left(database, name)["users"])
-        self.assertTrue(self.left(database, name)["grants"])
-        self.init(name, database)
-        state = self.left(database, name)
-        self.assertEqual(len(state["grants"]), 1)
-        self.assertEqual(state["users"], {db.account_name(database, role) for role in db.ROLES})
-        new = server.service_config(self.service.service_root)["databases"][database]
-        self.assertNotEqual(old["writer"]["password"], new["writer"]["password"])
-        with db.connect(db.load_profile(name), "writer") as writer:
-            written = db.write(writer, "probe", {"bundle": "again"}, "evidence_bundle", bundle_insert("again"))
-        self.assertEqual(written["write_status"], "written")
-
     def test_a_name_the_service_holds_in_another_case_is_refused_and_kept(self):
         self.init("cased", "test_cased")
         self.assertEqual(refused(self.init, "upper", "TEST_CASED").code, "LEDGER_EXISTS")

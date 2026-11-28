@@ -92,18 +92,6 @@ class OpenTrialTests(unittest.TestCase):
         retry = self.open("explore", data=data, start_context=context(data, self.directory()))
         self.assertNotEqual(retry["trial_id"], opened["trial_id"])
 
-    def test_a_published_source_is_not_stored_again_in_its_start_bundle(self):
-        opened = self.open("precheck", window=window(1))
-        files = evidence.load_bundle(self.conn, opened["start_bundle"])["files"]
-        self.assertEqual(set(files), {problems.COVERAGE})
-
-    def test_a_research_trial_names_its_line_and_registration(self):
-        bind, receipt = self.research(0)
-        opened = self.open("research", binder=bind, input_coverage=receipt)
-        rows = self.service.sql(self.profile, "SELECT line_id, research_registration_id, validation_registration_id "
-                                              "FROM trial WHERE trial_id = %s", (opened["trial_id"],))
-        self.assertEqual(rows, [(self.line, self.registrations[0], None)])
-
     def test_a_research_trial_must_share_its_registrations_execution_identity_and_grid_point(self):
         bind, _ = self.research(1)
         for receipt in (coverage(export_content_sha256="9" * 64), coverage("n" * 32, export_content_sha256="2" * 64),

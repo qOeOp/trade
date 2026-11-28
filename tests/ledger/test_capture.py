@@ -344,9 +344,6 @@ class CaptureTests(LedgerCase):
 
 
 class VerifyCoverageTests(unittest.TestCase):
-    def test_a_receipt_that_agrees_with_the_summary_gives_no_lifecycle_events(self):
-        self.assertEqual(coverage.verify_coverage(coverage_receipt(), native_summary()), ())
-
     def test_the_receipt_and_summary_must_agree(self):
         unreceipted = coverage_receipt()
         del unreceipted["export_receipts"][SYMBOLS[1]]

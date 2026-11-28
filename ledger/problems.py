@@ -31,47 +31,22 @@ PRE_STRATEGY_STAGES = frozenset({"execution_binding", "load", "inputs"})
 PRE_STRATEGY_REPLAY_CODES = frozenset({"WARMUP_INSUFFICIENT", "NO_ACTIVE_INSTRUMENT"})
 OVERFLOW_STAGE = "receipt_overflow"  # engine.strategy.OVERFLOW_STAGE: the failures beyond the itemised records
 
-REASONS: dict[str, str] = {
-    "EXECUTION_NOT_COMPLETED": "The replay was interrupted or failed on the host before it completed.",
-    "EXECUTION_CAPTURE_LIMIT": "The execution capture exceeded its size limit; only recovery material was kept.",
-    "NATIVE_NOT_EXITED": "The native runner never started or never exited.",
-    "NATIVE_EXIT_NONZERO": "The native runner exited nonzero.",
-    "AUDIT_NOT_RUN": "The independent audit did not run.",
-    "AUDIT_EXIT_NONZERO": "The independent audit exited nonzero.",
-    "AUDIT_RESULT_MISSING": "The audit result audit/audit.json is missing.",
-    "AUDIT_RESULT_UNREADABLE": "The audit result is not a JSON object.",
-    "AUDIT_FINDINGS": "The independent audit found a problem or did not pass.",
-    "RUNTIME_FAILURE_UNREADABLE": "The runtime failure receipts are not JSON lines.",
-    "RUNTIME_FAILURE_MALFORMED": "A runtime failure receipt lacks its stage or exception type.",
-    "RUNTIME_FAILURE_RECORDED": "The runner recorded a runtime failure.",
-    "RUNNER_REFUSED": "The runner refused before the strategy traded; its refusal code is the cause.",
-    "RUNTIME_FAILURES_NOT_ITEMISED": "The runner recorded more distinct failures than it itemises.",
-    "SUMMARY_MISSING": "The native summary is missing.",
-    "SUMMARY_INCOMPLETE": "The native summary lacks a field the sealed report needs.",
-    "SOURCE_MISMATCH": "The native summary names another source.",
-    "RUNTIME_MISMATCH": "The native summary names another runtime identity.",
-    "CONFIG_MISMATCH": "The native summary names another effective configuration.",
-    "RUNNER_INTEGRITY_FAILED": "The runner's own integrity checks failed.",
-    "FINGERPRINT_FAILED": "The in-image semantic fingerprint stage failed or wrote no readable fingerprint.",
-    "FINGERPRINT_MISSING": "The run has no semantic fingerprint: the stage never ran.",
-    "NATIVE_REPORT_MISSING": "A native report a passed run needs is missing.",
-    "NATIVE_REPORT_UNREADABLE": "A native report exists but does not parse.",
-    "METRICS_UNREADABLE": "A native value the sealed report needs cannot be read.",
-    "INPUTS_CHANGED": "The exported inputs changed during the replay.",
-    "COVERAGE_RECEIPT_INVALID": "The sealed coverage receipt is malformed.",
-    "COVERAGE_MISMATCH": "The coverage receipt and the native summary differ.",
-    "LIFECYCLE_NATIVE_COUNT_INVALID": "The native lifecycle counts are malformed.",
-    "LIFECYCLE_BUNDLE_MISSING": "Instruments have native lifecycle events but the inputs no lifecycle bundle.",
-    "LIFECYCLE_COVERAGE_MISMATCH": "The coverage receipt's window, format or market day differs from the summary.",
-    "LIFECYCLE_COUNT_MISMATCH": "Receipt, episode and native lifecycle counts disagree.",
-    "LIFECYCLE_EVENT_INVALID": "An exported lifecycle event is not a valid native event.",
-    "LIFECYCLE_DUPLICATE_EVENT": "A lifecycle termination repeats.",
-}
+REASONS = frozenset({
+    "EXECUTION_NOT_COMPLETED", "EXECUTION_CAPTURE_LIMIT", "NATIVE_NOT_EXITED", "NATIVE_EXIT_NONZERO", "AUDIT_NOT_RUN",
+    "AUDIT_EXIT_NONZERO", "AUDIT_RESULT_MISSING", "AUDIT_RESULT_UNREADABLE", "AUDIT_FINDINGS",
+    "RUNTIME_FAILURE_UNREADABLE", "RUNTIME_FAILURE_MALFORMED", "RUNTIME_FAILURE_RECORDED", "RUNNER_REFUSED",
+    "RUNTIME_FAILURES_NOT_ITEMISED", "SUMMARY_MISSING", "SUMMARY_INCOMPLETE", "SOURCE_MISMATCH", "RUNTIME_MISMATCH",
+    "CONFIG_MISMATCH", "RUNNER_INTEGRITY_FAILED", "FINGERPRINT_FAILED", "FINGERPRINT_MISSING",
+    "NATIVE_REPORT_MISSING", "NATIVE_REPORT_UNREADABLE", "METRICS_UNREADABLE", "INPUTS_CHANGED",
+    "COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", "LIFECYCLE_NATIVE_COUNT_INVALID", "LIFECYCLE_BUNDLE_MISSING",
+    "LIFECYCLE_COVERAGE_MISMATCH", "LIFECYCLE_COUNT_MISMATCH", "LIFECYCLE_EVENT_INVALID", "LIFECYCLE_DUPLICATE_EVENT",
+})
 
 
 def reason(code: str, message: str, locator=None) -> dict:
     """One failure reason {code, message, locator}; an uncatalogued code is a KeyError."""
-    REASONS[code]
+    if code not in REASONS:
+        raise KeyError(code)
     return {"code": code, "message": message, "locator": locator}
 
 

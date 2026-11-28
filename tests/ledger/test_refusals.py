@@ -48,12 +48,12 @@ class RefusalTests(unittest.TestCase):
                 self.assertIn(code, CATALOGUE)
                 self.assertTrue(CATALOGUE[code] and all(action.strip() for action in CATALOGUE[code]))
 
-    def test_every_failure_reason_given_has_a_meaning(self):
+    def test_every_failure_reason_given_is_catalogued(self):
         codes = literal_codes(("reason",))
         self.assertTrue(codes)
         for code, sites in codes.items():
             with self.subTest(code=code, sites=sites):
-                self.assertTrue(REASONS[code].strip())
+                self.assertIn(code, REASONS)
 
     def test_a_refusal_has_a_stable_shape_and_the_catalogue_repairs(self):
         raised = refuse("BUNDLE_EXISTS", "bundle x exists", missing=("x",))

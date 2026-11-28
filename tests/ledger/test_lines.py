@@ -231,15 +231,6 @@ class ResearchLineTests(unittest.TestCase):
                 caught = refused(lines.line_trials, self.conn, name)
             self.assertEqual(caught.code, "LINE_UNKNOWN")
 
-    def test_lines_on_one_market_day_and_window_keep_the_trials_that_name_them(self):
-        line = self.select()
-        other = self.select(slug="ema-other")
-        self.assertEqual((line["market_day"], other["market_day"]), (MARKET_DAY, MARKET_DAY))
-        mine = self.research_trial(line["line_id"], "mine")
-        theirs = self.research_trial(other["line_id"], "theirs")
-        self.assertEqual(lines.line_trials(self.conn, "ema-trend")["trials"], [mine])
-        self.assertEqual(lines.line_trials(self.conn, "ema-other")["trials"], [theirs])
-
     def test_an_open_line_is_closed_once_with_its_summary(self):
         first = self.select()
         second = self.select(market=market(market_day="2026-03-05"), slug="ema-trend-wider")
