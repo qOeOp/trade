@@ -152,8 +152,9 @@ class _LiveConfigured(history.Warming, metrics.Feed, unsent.Waiting):
     def _unsent_holds(self, instrument_id) -> bool:
         return instrument_id == contract(self._live_symbol)
 
-    def _unsent_check(self) -> None:
+    def _unsent_check(self, kind: str) -> bool:
         commands.require_connection(self._live)
+        return False
 
     def _unsent_refuse(self) -> None:
         """A cancel the order rules refuse, of an entry that waits unsent, ends the run: none may be sent after it."""

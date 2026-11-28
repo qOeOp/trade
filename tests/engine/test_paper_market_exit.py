@@ -45,7 +45,7 @@ class MarketExitTests(Clocked):
         path.write_text(SOURCE)
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
         self.changed: list[str] = []
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, JAN, "SOURCE-001",
+        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
                                    paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN,
                                    entry_terms=lambda _: (None, self.changed))
         self.engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
@@ -246,18 +246,18 @@ class MarketExitTests(Clocked):
         self.release()
         self.feed(self.now + MINUTE)
         self.source.submit_order(waiting)
-        session = SimpleNamespace(exiting=mock.Mock(return_value="an order cannot wait for T"), callback=nullcontext)
+        session = SimpleNamespace(command=mock.Mock(return_value="an order cannot wait for T"), callback=nullcontext)
         with mock.patch.object(paper, "SESSION", session):
             self.on_next_bar(lambda source: source.market_exit())
             self.feed(self.now + 2 * MINUTE)
-        session.exiting.assert_called_once_with()
+        session.command.assert_called_once_with("exit")
         self.assertFalse(self.source.is_exiting())
         self.assertEqual(len(self.engine.cache.positions_open()), 1)
         self.assertEqual([order.client_order_id for order in self.engine.cache.orders_open()],
                          [resting.client_order_id])
         self.assertEqual([item.canceled for item in paper_terms.QUEUE], [False])
         # The same call without the refusal exits (control).
-        session.exiting.return_value = None
+        session.command.return_value = None
         with mock.patch.object(paper, "SESSION", session):
             self.on_next_bar(lambda source: source.market_exit())
             self.release()
@@ -276,7 +276,7 @@ class MarketExitTests(Clocked):
         self.source.submit_order(resting)
         self.release()
         self.feed(self.now + MINUTE)
-        session = SimpleNamespace(exiting=mock.Mock(return_value=None), commanded=mock.Mock(return_value=False),
+        session = SimpleNamespace(command=mock.Mock(return_value=None),
                                   submitted=mock.Mock(return_value=False), callback=nullcontext)
         for name, command in (("exit", lambda source: source.market_exit()),
                               ("close", lambda source: source.close_position(held)),

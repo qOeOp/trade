@@ -557,13 +557,13 @@ class PauseTests(unittest.TestCase):
             self.assertIsNone(paper._PaperConfigured.submit_order(source, found))  # type: ignore[arg-type]
         session.submitted.assert_called_once_with(found)
         # Nor does a cancel or a position close the session refuses.
-        session = SimpleNamespace(commanded=mock.Mock(return_value="refused"))
+        session = SimpleNamespace(command=mock.Mock(return_value="refused"))
+        source._unsent_check = functools.partial(paper._PaperConfigured._unsent_check, source)
         with mock.patch.object(paper, "SESSION", session):
             for name, args in (("cancel_order", ("O-1",)), ("cancel_orders", (["O-1"],)),
                                ("cancel_all_orders", (IID,)), ("close_position", (object(),))):
                 self.assertIsNone(getattr(paper._PaperConfigured, name)(source, *args), name)
-        self.assertEqual(session.commanded.call_args_list[-1], mock.call(close=True))
-        self.assertEqual(session.commanded.call_count, 4)
+        self.assertEqual(session.command.call_args_list, [mock.call("cancel")] * 3 + [mock.call("close")])
 
     def test_an_entry_waiting_when_the_recovery_is_refused_is_not_sent(self):
         """Once the recovery is refused nothing more is sent (engine.paper_session.Session.submitted): the tick that
@@ -591,17 +591,17 @@ class PauseTests(unittest.TestCase):
 
     def test_a_stop_cancels_past_the_gate_on_the_sources_commands(self):
         """A STOP that comes before a refused back-fill's refusal is journalled still cancels: the runner's cancel is
-        not the source's (engine.paper_session.Session.commanded)."""
+        not the source's (engine.paper_session.Session.command)."""
         self.orders.append(self.working("ACCEPTED"))
         paper.STOP.set()
         paper.STOP_REASON[:] = ["STOP_FILE"]
         session = SimpleNamespace(ready=True, supported=True, held=False, saved={"sources": {}},
                                   refused="an order cannot wait for T",
-                                  commanded=mock.Mock(return_value="an order cannot wait for T"))
+                                  command=mock.Mock(return_value="an order cannot wait for T"))
         with mock.patch.object(paper, "SESSION", session), mock.patch.object(paper, "journal"):
             self.recorder.on_stop_timer(None)
         self.cancel.assert_called_once_with(self.source, IID)
-        session.commanded.assert_not_called()
+        session.command.assert_not_called()
 
     def test_a_held_runs_stop_cancels_through_its_holder(self):
         """A holder is the runner's own strategy, not an OrderRules source: the stop cancels through it (the
@@ -719,7 +719,7 @@ class HolderTests(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
-        self.inputs = paper.PaperInputs(str(IID), DAY, DAY, "R1-BTCUSDT", None, DAY)  # type: ignore[arg-type]
+        self.inputs = paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY)  # type: ignore[arg-type]
         self.orders: list = []
         self.clock = mock.Mock(timestamp_ns=mock.Mock(return_value=DAY))
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
@@ -971,7 +971,7 @@ class PlanTests(unittest.TestCase):
         with mock.patch.object(membership_months, "episode_membership", side_effect=lambda intervals, _: intervals):
             planned = paper.plan(["BTCUSDT"], membership, DAY, DAY)
             self.assertEqual(list(planned[0].universe_membership), [(DAY, DAY + 2 * DAY_NS)])
-            self.assertEqual((planned[0].instrument_id, planned[0].trade_start_ns), ("BTCUSDT-PERP.BINANCE", DAY))
+            self.assertEqual((planned[0].instrument_id, planned[0].input_start_ns), ("BTCUSDT-PERP.BINANCE", DAY))
             raised = refused(paper.plan, ["ETHUSDT"], membership, DAY, DAY, error=Refusal)
         self.assertEqual(raised.code, "PAPER_NOT_IN_UNIVERSE")
 
@@ -1050,7 +1050,7 @@ class EntryTermsTests(unittest.TestCase):
         for patcher in (mock.patch.object(paper.OrderRules, "submit_order", self.sent),
                         mock.patch.object(paper, "SESSION", None), mock.patch.object(paper, "journal", self.journal),
                         mock.patch.object(paper, "denied_exiting", lambda *_: False),
-                        mock.patch.object(paper.paper_terms, "violation", lambda *_: None),
+                        mock.patch.object(paper, "violation", lambda *_: None),
                         mock.patch("time.sleep")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1220,7 +1220,7 @@ class EntryTermsTests(unittest.TestCase):
             self.assertEqual(paper.paper_terms.QUEUE, [])
         self.journal.assert_not_called()
 
-    def cancelled(self, answer, known=None):
+    def cancelled(self, answer, known=None, refused=None):
         order, native = SimpleNamespace(is_reduce_only=False, client_order_id="O-1"), mock.Mock(return_value=None)
         source = self.source()
         with mock.patch.object(klines, "get_json", return_value=answer), \
@@ -1231,7 +1231,8 @@ class EntryTermsTests(unittest.TestCase):
                 mock.patch.object(paper.paper_terms.unsent, "cancel") as ended:
             paper._PaperConfigured.submit_order(source, order)  # type: ignore[arg-type]
             source.cancel_order("O-1")  # type: ignore[arg-type]
-            self.tick()
+            with mock.patch.object(paper, "SESSION", SimpleNamespace(command=lambda _: refused)):
+                self.tick()
         self.sent.assert_not_called()
         return ended, native
 
@@ -1242,6 +1243,11 @@ class EntryTermsTests(unittest.TestCase):
 
     def test_a_cancelled_resubmission_cancels_the_order_the_native_cache_holds(self):
         ended, native = self.cancelled(self.exchange("0.10"), known=object())
+        ended.assert_not_called()
+        native.assert_called_once_with("O-1", None, None)
+
+    def test_a_cancel_made_before_a_refused_recovery_still_ends_the_order_the_native_cache_holds(self):
+        ended, native = self.cancelled(self.exchange("0.10"), known=object(), refused="refused")
         ended.assert_not_called()
         native.assert_called_once_with("O-1", None, None)
 
@@ -1286,7 +1292,7 @@ class SandboxConfigTests(unittest.TestCase):
         holder per contract, never the source."""
         account = SimpleNamespace(id="SANDBOX-001", balance_total=lambda _: paper.Money(Decimal(1000),
                                                                                        paper.Currency.from_str("USDT")))
-        planned = [paper.PaperInputs(str(IID), DAY, DAY, "R1-BTCUSDT", None, DAY)]  # type: ignore[arg-type]
+        planned = [paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY)]  # type: ignore[arg-type]
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
         # A source with the protocol whose checkpoint has the account and no state was held by an earlier recovery
         # (Session.hold): it is held again.

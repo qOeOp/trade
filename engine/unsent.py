@@ -36,8 +36,9 @@ class Waiting:
     hold; before the order rules (OrderRules comes after this class). The mode gives the store: `_unsent_held`, the held
     orders of every instance, each with whether it is this instance's; `_unsent_cancel`, which cancels this
     instance's held entries that match and gives their client order IDs; `_unsent_holds`, whether an instrument is this
-    instance's contract. `_unsent_check` runs before each path, and `_unsent_refuse` when a cancel the order rules refuse
-    reaches a held entry."""
+    instance's contract. `_unsent_check(kind)` runs before each path (`cancel`, `exit`) and drops the command when true
+    (Paper's recovery gate; Live raises there), and `_unsent_refuse` when a cancel the order rules refuse reaches a
+    held entry."""
 
     def _unsent_held(self) -> list[tuple[Any, bool]]:
         raise NotImplementedError
@@ -48,8 +49,8 @@ class Waiting:
     def _unsent_holds(self, instrument_id) -> bool:
         raise NotImplementedError
 
-    def _unsent_check(self) -> None:
-        pass
+    def _unsent_check(self, kind: str) -> bool:
+        return False
 
     def _unsent_refuse(self) -> None:
         pass
@@ -67,7 +68,8 @@ class Waiting:
         return super()._runner_foreign(ids) + [str(order.client_order_id) for order in found]  # type: ignore[misc]
 
     def cancel_order(self, client_order_id, client_id=None, params=None):
-        self._unsent_check()
+        if self._unsent_check("cancel"):
+            return None
         if params:
             self._unsent_refused(lambda order: order.client_order_id == client_order_id)
         elif self._unsent_cancel(lambda order: order.client_order_id == client_order_id):
@@ -75,7 +77,8 @@ class Waiting:
         return super().cancel_order(client_order_id, client_id, params)  # type: ignore[misc]
 
     def cancel_orders(self, client_order_ids, client_id=None, params=None):
-        self._unsent_check()
+        if self._unsent_check("cancel"):
+            return None
         ids = list(client_order_ids)
         if params:
             self._unsent_refused(lambda order: order.client_order_id in ids)
@@ -87,7 +90,8 @@ class Waiting:
         return super().cancel_orders(ids, client_id, params)  # type: ignore[misc]
 
     def cancel_all_orders(self, instrument_id, order_side=None, client_id=None, strategy_only=True, params=None):
-        self._unsent_check()
+        if self._unsent_check("cancel"):
+            return None
         if params or not strategy_only:
             self._unsent_refused(lambda order: order.instrument_id == instrument_id)
         elif self._unsent_holds(instrument_id):
@@ -98,7 +102,8 @@ class Waiting:
     def market_exit(self):
         """The native exit cancels the orders in its cache; the held entries are the source's working orders too. A
         call natively ignored (not running, or exiting already) cancels none."""
-        self._unsent_check()
+        if self._unsent_check("exit"):
+            return None
         if Strategy.is_running(self) and not Strategy.is_exiting(self):  # type: ignore[arg-type]
             self._unsent_cancel(lambda order: True)
         return super().market_exit()  # type: ignore[misc]
