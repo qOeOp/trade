@@ -59,8 +59,9 @@ def _schema(*columns) -> pa.Schema:
 INSTRUMENT = Table(_schema(
     ("symbol", STRING, False), ("observed_at", INT, False), ("terms_source", STRING, False),
     ("price_increment", STRING, False), ("size_increment", STRING, False), ("min_quantity", STRING, True),
-    ("max_quantity", STRING, True), ("min_notional", STRING, True), ("min_price", STRING, True),
-    ("max_price", STRING, True), ("classification", STRING, True)), ("symbol", "observed_at"), "observed_at", "single")
+    ("max_quantity", STRING, True), ("max_market_quantity", STRING, True), ("min_notional", STRING, True),
+    ("min_price", STRING, True), ("max_price", STRING, True), ("classification", STRING, True)),
+    ("symbol", "observed_at"), "observed_at", "single")
 BAR = Table(_schema(
     ("symbol", STRING, False), ("price_type", STRING, False), ("ts_open", INT, False), ("open", INT, False),
     ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
@@ -101,7 +102,7 @@ def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
     if table == "instrument":
         inferred = pc.equal(c("terms_source"), "inferred")
         empty = pc.and_kleene(*[pc.is_null(c(name)) for name in ("min_quantity", "max_quantity")])
-        for name in ("min_notional", "min_price", "max_price", "classification"):
+        for name in ("max_market_quantity", "min_notional", "min_price", "max_price", "classification"):
             empty = pc.and_kleene(empty, pc.is_null(c(name)))
         return [("terms_source in (exchange_info, inferred)", pc.is_in(c("terms_source"),
                                                                         pa.array(["exchange_info", "inferred"]))),
@@ -433,7 +434,15 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
             stats = reader.metadata.row_group(group).column(reader.schema_arrow.get_field_index("symbol")).statistics
             if stats is not None and stats.has_min_max and not any(stats.min <= name <= stats.max for name in names):
                 continue
-        batch = reader.read_row_group(group, columns=columns)
+        held = reader.schema_arrow.names
+        batch = reader.read_row_group(group, columns=None if columns is None else [n for n in columns if n in held])
+        # A nullable column the file predates (added to the table after the file was written) reads as null.
+        absent = [field for field in table.schema if field.nullable and field.name not in held
+                  and (columns is None or field.name in columns)]
+        if absent:
+            for field in absent:
+                batch = batch.append_column(field, pa.nulls(batch.num_rows, field.type))
+            batch = batch.select([name for name in (columns or table.schema.names) if name in batch.schema.names])
         keep = None
         if start_ms is not None or end_ms is not None:
             times = _times(table, batch.column(table.time))

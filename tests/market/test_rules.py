@@ -144,9 +144,15 @@ class SourceTests(unittest.TestCase):
         observed, listed = sources.rest_exchange_info()
         self.assertEqual(observed, T0 + 3_600_000)
         self.assertEqual({key: listed[0][key] for key in ("symbol", "price_increment", "size_increment",
-                                                          "contract_type", "underlying_type")},
+                                                          "contract_type", "underlying_type", "max_quantity",
+                                                          "max_market_quantity")},
                          {"symbol": "BTCUSDT", "price_increment": "0.01", "size_increment": "0.001",
-                          "contract_type": "PERPETUAL", "underlying_type": "COIN"})
+                          "contract_type": "PERPETUAL", "underlying_type": "COIN", "max_quantity": "1000",
+                          "max_market_quantity": "120"})
+        # A contract without MARKET_LOT_SIZE has no known market orders' cap
+        self.exchange.info[0]["filters"] = [entry for entry in self.exchange.info[0]["filters"]
+                                            if entry["filterType"] != "MARKET_LOT_SIZE"]
+        self.assertIsNone(sources.rest_exchange_info()[1][0]["max_market_quantity"])
         del self.exchange.info[0]["filters"]
         assert_refused(self, "SOURCE_SHAPE", sources.rest_exchange_info)
 
@@ -483,6 +489,15 @@ class WriterTests(unittest.TestCase):
         assert_refused(self, "TERMS_INVALID", build, 2, price_increment="0")
         assert_refused(self, "TERMS_INVALID", build, 2, min_price="9999999")
         assert_refused(self, "UNSUPPORTED_QUOTE", build, 2, symbol="BTCUSDC")
+        # The market orders' cap rides in the instrument's info, which the replay's margins keep (engine.with_margins)
+        from engine.run import with_margins
+        made, _ = instrument.build_instrument("BTCUSDT", {**terms, "max_market_quantity": "120"}, 2,
+                                              "BTCUSDT-PERP.BINANCE", on_grid=True)
+        self.assertEqual((made.info, with_margins(made, ("0.2", "0.1")).info), ({"max_market_quantity": "120"},) * 2)
+        made, _ = instrument.build_instrument("BTCUSDT", terms, 2, "BTCUSDT-PERP.BINANCE", on_grid=True)
+        self.assertEqual(made.info, {})
+        assert_refused(self, "TERMS_INVALID", build, 2, max_market_quantity="0")
+        assert_refused(self, "TERMS_INVALID", build, 2, max_market_quantity="0.0001")
 
     def test_a_tick_written_with_trailing_zeros_widens_to_the_prices_decimals_off_its_grid(self):
         # 币安人生USDT: exchangeInfo ticks '0.0001000' since 2026-06-10; its history before trades on 0.00001

@@ -53,8 +53,8 @@ def seed(profile: dict, *, month: str, through: str, terms: list[tuple[str, dict
         if terms:
             written.append(merged(market, "instrument", None, None, store.instrument_batch(
                 [(symbol, observed_at, {"terms_source": "exchange_info", **item, "min_quantity": "0.001",
-                                        "max_quantity": "1000", "min_notional": "5", "min_price": "0.01",
-                                        "max_price": "1000000", "classification": classification})
+                                        "max_quantity": "1000", "max_market_quantity": None, "min_notional": "5",
+                                        "min_price": "0.01", "max_price": "1000000", "classification": classification})
                  for symbol, item in sorted(terms)])))
         settlements = sorted((symbol, at, rate) for symbol, rows in (funding or {}).items() for at, rate in rows)
         if settlements:

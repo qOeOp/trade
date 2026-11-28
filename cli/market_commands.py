@@ -328,7 +328,8 @@ per ratio left empty), missing_rows (five-minute rows the held days lack), missi
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
 observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info or
-inferred), price_increment, size_increment, min_quantity, max_quantity, min_notional, min_price,
+inferred), price_increment, size_increment, min_quantity, max_quantity (LOT_SIZE), max_market_quantity
+(MARKET_LOT_SIZE; null when not observed), min_notional, min_price,
 max_price (null for inferred terms)."""),
     command(market_bars, "market", "bars", "one contract's stored bars and funding at a market day", (
         "bar, funding and instrument at --market-day (reader), through the exporter's own reads "
