@@ -12,7 +12,7 @@ from unittest.mock import patch
 from deploy import live_configuration, live_demo
 from deploy.release_host import durable_json
 from engine.live_errors import LiveRefusal
-from live import authority, control, inventory, runs, state
+from live import authority, control, credentials, inventory, runs, state
 from tests.helpers import refused
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
@@ -152,10 +152,9 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn(str(self.file.parent / "root") + ",readonly", " ".join(run))
 
     def test_a_selected_version_holding_the_key_is_kept_and_a_busy_one_too(self):
-        directory = self.work / "live-demo/root/credentials/demo"
-        directory.mkdir(parents=True)
-        (directory / ("e" * 32 + ".json")).write_text(json.dumps({"api_key": KEY, "api_secret": SECRET}))
-        listing = {"credentials": {"demo": [{"credential_ref": "e" * 32, "selected": True, "available": True}]}}
+        with state.existing(self.work / "live-demo/root", exclusive=True) as root:
+            credentials.save_locked(root, "demo", "e" * 32, KEY, SECRET)  # as the control's credential_save
+            listing = {"credentials": credentials.listing_locked(root)}
         docker = FakeDocker([])
         self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, (KEY, SECRET)),
                          {"key": "unchanged", "credential_ref": "e" * 32})
