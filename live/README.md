@@ -407,7 +407,8 @@ An Agent runs demo trials with no step from the user on the workstation's own De
 workstation's compose runs, with its own private root under `$TRADE_DATA/live-demo`, never the release host's, so a
 demo run never takes the real account's slot. It has no release binding; its authority is its own snapshot
 (`live-demo-v1`), and it saves, removes and binds only `demo` keys and prepares and launches only `demo` runs
-(`LIVE_DEMO_ONLY`).
+(`LIVE_DEMO_ONLY`). It runs as the release host's control does (root, every capability dropped but
+`DAC_READ_SEARCH`), checked on Docker Desktop for macOS; its socket sits on a named volume.
 
 ```sh
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key

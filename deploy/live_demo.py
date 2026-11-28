@@ -62,9 +62,9 @@ def demo_key(path: Path) -> tuple[str, str]:
     return found[NAMES[0]], found[NAMES[1]]
 
 
-def install(directory: Path, values: dict[str, str]) -> Path:
+def install(directory: Path, values: dict[str, str]) -> tuple[Path, bool]:
     """The control's snapshot, reader profiles, socket directory and custody root with its account lock (created once,
-    never repaired); returns the snapshot."""
+    never repaired); returns the snapshot and whether it was (re)written."""
     if not directory.is_absolute() or directory.resolve() != directory:
         raise RuntimeError(f"{directory} must be an absolute path without symlinks")
     runtime, market = values.get("TRADE_RUNTIME_IMAGE", ""), Path(values["TRADE_DATA"]) / "market"
@@ -84,10 +84,11 @@ def install(directory: Path, values: dict[str, str]) -> Path:
     value = {"format": LOCAL, "root": str(root), "research_ledger": str(directory / READER),
              "market_root": str(market), "runtime": runtime, "socket": str(socket / "control.sock")}
     file = directory / "configuration.json"
-    if not file.exists() or json.loads(file.read_text()) != value:
+    changed = not file.exists() or json.loads(file.read_text()) != value
+    if changed:
         durable_json(file, value, mode=0o600)
     local_snapshot(file)
-    return file
+    return file, changed
 
 
 def command(file: Path) -> list[str]:
@@ -113,13 +114,14 @@ def run_args(name: str, service: str, file: Path) -> list[str]:
             service, *command(file)]
 
 
-def start(docker: Docker, name: str, service: str, file: Path) -> None:
-    """Keep a running control of this image, command and snapshot; replace any other of this name (its runs stay in
-    the root, and the new control's maintenance takes them up)."""
+def start(docker: Docker, name: str, service: str, file: Path, changed: bool) -> None:
+    """Keep a running control of this image, command and snapshot; replace any other of this name, and one whose
+    snapshot `changed` (it would refuse every effect: authority.Local), its runs staying in the root for the new
+    control's maintenance."""
     found = docker.inspect("container", [name]) if docker.result("container", "inspect", name).returncode == 0 else []
     if found:
         item = found[0]
-        same = item["Config"]["Image"] == service and item["Config"]["Cmd"] == command(file)
+        same = not changed and item["Config"]["Image"] == service and item["Config"]["Cmd"] == command(file)
         if same and item["State"]["Running"]:
             return
         if same:
@@ -207,8 +209,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         print(json.dumps(answer))
         return 0 if answer["body"].get("ok") is True else 1
     key = demo_key(args.keys or main_checkout() / ".env")  # before anything starts: a missing key starts nothing
-    file = install(directory, values)
-    start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file)
+    file, changed = install(directory, values)
+    start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file, changed)
     saved = save_key(docker, args.name, file, ready(docker, args.name, file), key)
     print(json.dumps({"name": args.name, "configuration": str(file), **saved}))
     return 0

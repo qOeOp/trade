@@ -40,8 +40,8 @@ class LocalAuthorityTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
-        self.file = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
-                                                               "TRADE_RUNTIME_IMAGE": RUNTIME})
+        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
         self.scope = authority.from_file(self.file, None)
         self.root = self.scope.root
         clear = patch.object(inventory, "require_clear", lambda root: None)
@@ -114,8 +114,19 @@ class LauncherTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
-        self.file = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
-                                                               "TRADE_RUNTIME_IMAGE": RUNTIME})
+        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
+
+    def test_a_rewritten_snapshot_replaces_the_running_control(self):
+        values = {"TRADE_DATA": str(self.work), "TRADE_RUNTIME_IMAGE": RUNTIME}
+        self.assertEqual(live_demo.install(self.work / "live-demo", values), (self.file, False))
+        file, changed = live_demo.install(self.work / "live-demo", {**values, "TRADE_RUNTIME_IMAGE": RUNTIME[:-1] + "c"})
+        self.assertTrue(changed)
+        running = [{"Config": {"Image": SERVICE, "Cmd": live_demo.command(file)}, "State": {"Running": True}}]
+        docker = FakeDocker([])
+        with patch.object(docker, "inspect", return_value=running):
+            live_demo.start(docker, "n", SERVICE, file, changed)
+        self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm", "run", "run"])
 
     def test_only_the_two_demo_names_are_read(self):
         keys = self.work / ".env"
