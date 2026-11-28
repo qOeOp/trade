@@ -199,7 +199,7 @@ Positions are in research units, never pixels.
 | `scatter` | `targets` and `points` (research runs: annual return, max drawdown, eligibility, status) |
 | `table` | `targets` and `rows`: one per version with its role, status, prediction, first trial, research-run count and the last run's readings |
 | `notes` | `items`: plain notes (the graph's `gaps`) |
-| `candidate-detail` | `default` and `items`: the graph's candidate records (without their source) with `prediction_class` |
+| `candidate-detail` | `default` (the recommended version; without one, the version of the latest research run, else the first) and `items`: the graph's candidate records (without their source) with `prediction_class` |
 | `sources` | `items`: each version's `id`, `parent` (null when it is not in the graph) and `source` (null when the graph holds none), by id |
 
 `status` is one of `recommended`, `meets_targets`, `below_targets`, `masked`, `precheck_failed`,
