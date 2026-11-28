@@ -83,7 +83,10 @@ class CompareReportsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             reference = _replay(root / "reference", None)
-            self.assertTrue(compare_reports(reference, _replay(root / "rerun", None))["passed"])
+            recompressed = _replay(root / "recompressed", None)
+            exposures = recompressed / "exposures.csv.gz"
+            exposures.write_bytes(gzip.compress(gzip.decompress(exposures.read_bytes()), compresslevel=1, mtime=0))
+            self.assertTrue(compare_reports(reference, recompressed)["passed"])  # same rows, other gzip bytes
             for file, (old, new) in changes.items():
                 with self.subTest(file=file):
                     candidate = _replay(root / file, None)

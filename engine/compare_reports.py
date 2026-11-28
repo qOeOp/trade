@@ -13,7 +13,8 @@ A source without UUID client order IDs keeps its IDs compared; trade IDs, which 
 derives without the client order ID, are compared. The account and returns stay strict: every
 column, in the engine's row order, unmasked. Every funding adjustment and the summary's account
 metrics must match too, and so must the order event history, the exposures and the fill volumes, by
-their semantic fingerprint (engine.compare), which every replay's image already seals. Read only.
+the rows and hash of their semantic fingerprint (engine.compare), which every replay's image already
+seals; it keeps position IDs, so a runner that only renumbers HEDGING positions fails there. Read only.
 """
 
 import argparse
@@ -32,7 +33,7 @@ from engine.native_csv import dict_reader
 
 
 TABLES = ("orders", "fills", "positions", "account", "returns_series")
-# The tables compared by their whole semantic fingerprint (rows and hashes): the replay's seal covers them.
+# The tables compared by their semantic fingerprint (engine.compare): the replay's seal covers them.
 FINGERPRINTED = ("order_events", "exposures", "fill_volumes")
 # Columns left out: identifiers numbered by the runner, and the raw event lists (funding is compared on its own).
 VOLATILE = {
@@ -196,8 +197,10 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
     funding = _funding(reference, tables["positions"][0].rows), _funding(candidate, tables["positions"][1].rows)
     compared = {name: _table(name, left, right) for name, (left, right) in tables.items()}
     prints = _fingerprint(reference), _fingerprint(candidate)
-    fingerprinted = {name: {"reference": prints[0][name], "candidate": prints[1][name],
-                            "equal": prints[0][name] == prints[1][name]} for name in FINGERPRINTED}
+    # Rows and their hash only: the file hash of exposures also covers its gzip bytes, which a new zlib may change.
+    fingerprinted = {name: {"reference": (a := {key: prints[0][name][key] for key in ("rows", "sha256")}),
+                            "candidate": (b := {key: prints[1][name][key] for key in ("rows", "sha256")}),
+                            "equal": a == b} for name in FINGERPRINTED}
     funding_mismatches = [{"index": index, "reference": list(a) if a else None, "candidate": list(b) if b else None}
                           for index, (a, b) in enumerate(zip(funding[0] + [None] * (len(funding[1]) - len(funding[0])),
                                                              funding[1] + [None] * (len(funding[0]) - len(funding[1])),
