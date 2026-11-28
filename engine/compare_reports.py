@@ -12,7 +12,9 @@ out, and each table is sorted by all its remaining columns, time first, before r
 A source without UUID client order IDs keeps its IDs compared; trade IDs, which the pinned Nautilus
 derives without the client order ID, are compared. The account and returns stay strict: every
 column, in the engine's row order, unmasked. Every funding adjustment and the summary's account
-metrics must match too. Read only.
+metrics must match too, and so must the order event history, the exposures and the fill volumes, by
+the rows and hash of their semantic fingerprint (engine.compare), which every replay's image already
+seals; it keeps position IDs, so a runner that only renumbers HEDGING positions fails there. Read only.
 """
 
 import argparse
@@ -20,16 +22,19 @@ import ast
 import csv
 import hashlib
 import json
+import zlib
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import NamedTuple
 
-from engine.compare import RANDOM
+from engine.compare import RANDOM, TABLES as FINGERPRINT_TABLES, report_fingerprint
 from engine.config import Refusal
 from engine.native_csv import dict_reader
 
 
 TABLES = ("orders", "fills", "positions", "account", "returns_series")
+# The tables compared by their semantic fingerprint (engine.compare): the replay's seal covers them.
+FINGERPRINTED = ("order_events", "exposures", "fill_volumes")
 # Columns left out: identifiers numbered by the runner, and the raw event lists (funding is compared on its own).
 VOLATILE = {
     "orders": {"init_id", "venue_order_id", "position_id"},
@@ -125,6 +130,13 @@ def _funding(directory: Path, positions: list[dict[str, str]]) -> list[tuple[str
     return sorted(result)
 
 
+def _fingerprint(directory: Path) -> dict:
+    try:
+        return report_fingerprint(directory)
+    except (OSError, EOFError, UnicodeDecodeError, ValueError, KeyError, TypeError, csv.Error, zlib.error) as exc:
+        raise Refusal("REPORT_TABLE_UNREADABLE", f"{directory}: {exc!r}") from exc
+
+
 def _metric_equal(left, right, tolerance: Decimal) -> bool:
     """Equal within the tolerance; an undefined reading (no trades) matches only itself."""
     if left is None or right is None:
@@ -174,7 +186,8 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
     if reference.resolve() == candidate.resolve():
         raise Refusal("SAME_REPORT_DIRECTORY", f"{reference} and {candidate} are one directory")
     for directory in (reference, candidate):
-        missing = [name for name in (*(f"{table}.csv" for table in TABLES), "summary.json")
+        missing = [name for name in (*(f"{table}.csv" for table in TABLES),
+                                     *(FINGERPRINT_TABLES[table][0] for table in FINGERPRINTED), "summary.json")
                    if not (directory / name).is_file()]
         if missing:
             raise Refusal("REPORT_DIR_MISSING", f"{directory} lacks {', '.join(missing)}")
@@ -183,6 +196,11 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
     tables = {name: (_rows(reference, name), _rows(candidate, name)) for name in TABLES}
     funding = _funding(reference, tables["positions"][0].rows), _funding(candidate, tables["positions"][1].rows)
     compared = {name: _table(name, left, right) for name, (left, right) in tables.items()}
+    prints = _fingerprint(reference), _fingerprint(candidate)
+    # Rows and their hash only: the file hash of exposures also covers its gzip bytes, which a new zlib may change.
+    fingerprinted = {name: {"reference": (a := {key: prints[0][name][key] for key in ("rows", "sha256")}),
+                            "candidate": (b := {key: prints[1][name][key] for key in ("rows", "sha256")}),
+                            "equal": a == b} for name in FINGERPRINTED}
     funding_mismatches = [{"index": index, "reference": list(a) if a else None, "candidate": list(b) if b else None}
                           for index, (a, b) in enumerate(zip(funding[0] + [None] * (len(funding[1]) - len(funding[0])),
                                                              funding[1] + [None] * (len(funding[0]) - len(funding[1])),
@@ -198,11 +216,13 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
         all(table["counts"][0] == table["counts"][1] and table["column_match"] and table["mismatch_count"] == 0
             for table in compared.values())
         and not funding_mismatches
+        and all(table["equal"] for table in fingerprinted.values())
         and all(metric["within_tolerance"] for metric in metrics.values())
     )
     return {
         "passed": passed,
         "tables": compared,
+        "fingerprinted": fingerprinted,
         "funding_adjustments": {"counts": [len(funding[0]), len(funding[1])], "mismatch_count": len(funding_mismatches),
                                 "first_mismatches": funding_mismatches[:FIRST_MISMATCHES]},
         "metrics": metrics,
