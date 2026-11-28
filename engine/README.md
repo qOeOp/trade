@@ -548,6 +548,9 @@ uv run --frozen python -m cli.main ledger service stop --ledger "$LEDGER"
 The comparator pairs orders, fills and positions by content: client order IDs are fresh UUIDs every
 run and HEDGING position IDs depend on the runner, so it masks every UUID, leaves out position and
 venue order IDs and sorts each table by its remaining columns; the account and returns stay strict.
+The order event history, exposures and fill volumes must have equal semantic fingerprints
+(`engine.compare`, the replay's seal), which keep position IDs: a runner change that only renumbers
+HEDGING positions fails there.
 When the contract changes, the source must accept both constructors, and the reference runs from a
 checkout of the reference commit, whose `replay explore` passes that runner its own arguments. Inspect orders, fills, positions, fees, funding
 adjustments, account rows, returns and per-coin diagnostics, plus each run's audit. A clean exit is

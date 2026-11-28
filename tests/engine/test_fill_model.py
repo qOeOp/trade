@@ -24,7 +24,7 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine.audit import audit
 from engine.config import parse_window, utc_text
-from engine.report import write_native_reports
+from engine.report import EXPOSURES, ExposureWriter, write_native_reports
 from engine.run import ACCOUNT_CONTRACT, Replay, add_venue
 from market.instrument import ASSUMED
 
@@ -149,6 +149,7 @@ def audited_replay(output: Path, count: int = 12) -> dict:
                                                     "catalog_path": output.parent}],
                                  {"market_day": "c" * 32, "engine_version": importlib.metadata.version("nautilus_trader")},
                                  window, ACCOUNT_CONTRACT, [], count)
+        ExposureWriter(output / EXPOSURES).close()  # the runner's observer writes it; this engine has none
         (output.parent / "input-coverage.json").write_text(json.dumps({
             "format": "execution-input-coverage-v1", "input_identity": {"market_day": "c" * 32},
             "effective_config": {"start": window.start, "trade_start": window.trade_start, "end": window.end},

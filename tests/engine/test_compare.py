@@ -1,5 +1,6 @@
 """Native parity comparison of two replays."""
 
+import gzip
 import json
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 
+from engine.compare import TABLES as FINGERPRINT_TABLES
 from engine.compare_reports import compare_reports
 from engine.config import Refusal
 from tests.helpers import refused, write_csv
@@ -19,6 +21,11 @@ def _replay(root: Path, sharpe) -> Path:
         (root / f"{name}.csv").write_text(header + "\n")
     (root / "account.csv").write_text("ts_event,total\n2026-01-01,100000\n")
     (root / "returns_series.csv").write_text("ts_event_ns,native_return\n0,0.0\n")
+    (root / "order_events.jsonl.gz").write_bytes(gzip.compress(json.dumps(
+        {"type": "OrderInitialized", "client_order_id": "O-1", "ts_event": 0}).encode() + b"\n", mtime=0))
+    (root / "exposures.csv.gz").write_bytes(gzip.compress(
+        b"ts_event_ns,position_id,notional_value,unrealized_pnl,realized_pnl\n0,P,5 USDT,0 USDT,0 USDT\n", mtime=0))
+    (root / "fill_volumes.csv").write_text("event_id,ts_event_ns,bar_volume\nE-1,0,10\n")
     (root / "summary.json").write_text(json.dumps({
         "engine_version": "2.0.0rc3", "final_equity_usdt": "100000.00000000", "net_change_usdt": "0E-8",
         "period_return": "0E-8", "annual_return": "0E-8", "sharpe_365": sharpe, "closed_trades": 0, "winning_trades": 0}))
@@ -69,6 +76,27 @@ class CompareReportsTests(unittest.TestCase):
         self.assertEqual({name for name, table in different["tables"].items() if table["mismatch_count"]}, {"fills"})
         self.assertEqual(different["tables"]["fills"]["first_mismatches"][0]["fields"]["last_px"],
                          {"reference": "104.00", "candidate": "104.10"})
+
+    def test_a_difference_only_in_order_events_exposures_or_fill_volumes_fails(self):
+        changes = {"order_events.jsonl.gz": ("OrderInitialized", "OrderUpdated"), "exposures.csv.gz": ("5 USDT", "6 USDT"),
+                   "fill_volumes.csv": (",10", ",11")}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            reference = _replay(root / "reference", None)
+            self.assertTrue(compare_reports(reference, _replay(root / "rerun", None))["passed"])
+            for file, (old, new) in changes.items():
+                with self.subTest(file=file):
+                    candidate = _replay(root / file, None)
+                    path = candidate / file
+                    if file.endswith(".gz"):
+                        text = gzip.decompress(path.read_bytes()).decode()
+                        path.write_bytes(gzip.compress(text.replace(old, new).encode(), mtime=0))
+                    else:
+                        path.write_text(path.read_text().replace(old, new))
+                    found = compare_reports(reference, candidate)
+                    self.assertFalse(found["passed"])
+                    self.assertEqual([name for name, table in found["fingerprinted"].items() if not table["equal"]],
+                                     [name for name, (table_file, _) in FINGERPRINT_TABLES.items() if table_file == file])
 
     def test_empty_tables_preserve_nonvolatile_schema_differences(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -151,3 +179,6 @@ class CompareReportsTests(unittest.TestCase):
             self.assertEqual(code(left, right), "REPORT_TABLE_UNREADABLE")  # no last_qty or last_px to sort by
             (right / "fills.csv").unlink()
             self.assertEqual(code(left, right), "REPORT_DIR_MISSING")
+            whole, partial = _replay(root / "c", None), _replay(root / "d", None)
+            (partial / "fill_volumes.csv").unlink()
+            self.assertEqual(code(whole, partial), "REPORT_DIR_MISSING")
