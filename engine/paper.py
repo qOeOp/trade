@@ -110,7 +110,7 @@ from nautilus_trader.trading import Strategy
 from engine import history, metrics, paper_terms, strategy as strategy_runtime
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint, protection
-from engine.order_rules import MARKET_CAP, OrderRules, denied_exiting, set_caps
+from engine.order_rules import MARKET_CAP, OrderRules, denied_exiting, set_caps, violation
 from engine.fill import fill_model
 from engine.paper_redis import CacheUnavailable, NativeCache
 from engine.paper_session import Session, declares_recovery, in_flight, unrestorable
@@ -299,7 +299,7 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
         args = (iid, BarType.from_str(f"{iid}-1-MINUTE-LAST-EXTERNAL"))
         strategy_id = StrategyId(inputs.strategy_id)
         kwargs = dict(
-            trade_start_ns=inputs.trade_start_ns,
+            trade_start_ns=inputs.input_start_ns,
             execution_bar_minutes=EXECUTION_BAR_MINUTES,
             strategy_id=strategy_id,
             universe_membership=inputs.universe_membership,  # a Membership, growing month by month
@@ -335,7 +335,9 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
         """An entry of a contract outside its membership now is not sent and the journal records it; the run goes
         on and the contract only reduces (coverage U9). An order on a back-filled bar that cannot wait for T is not
         sent either: the recovery is refused (engine.paper_session.Session.submitted). Any other entry waits for its
-        terms read, unless Nautilus denies it (engine.paper_terms). The order rules see every order sent."""
+        terms read, unless Nautilus denies it or the order rules refuse it now (rule 8 during the warm-up: refused at
+        once, as in a replay, as Live checks an entry before its account read; engine.paper_terms). The order rules
+        see every order sent."""
         now = NOW()
         if not order.is_reduce_only and not self._paper_membership.member_at(now):
             journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
@@ -344,32 +346,22 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
         if SESSION and SESSION.submitted(order):
             return None
         send = functools.partial(super().submit_order, order, position_id, client_id, params)
-        if order.is_reduce_only or not self._paper_entry_terms or denied_exiting(self, order):
+        if (order.is_reduce_only or not self._paper_entry_terms or denied_exiting(self, order)
+                or violation(self, order, position_id, client_id, params)):
             return send()
         return self._paper_wait(order, send, position_id, client_id, params)
 
-    def cancel_order(self, client_order_id, client_id=None, params=None):
-        return None if SESSION and SESSION.commanded() else super().cancel_order(client_order_id, client_id, params)
-
-    def cancel_orders(self, client_order_ids, client_id=None, params=None):
-        return None if SESSION and SESSION.commanded() else super().cancel_orders(client_order_ids, client_id, params)
-
-    def cancel_all_orders(self, instrument_id, order_side=None, client_id=None, strategy_only=True, params=None):
-        return None if SESSION and SESSION.commanded() else super().cancel_all_orders(
-            instrument_id, order_side, client_id, strategy_only, params)
+    def _unsent_check(self, kind: str) -> bool:
+        """The recovery's gate on the source's cancels and market exit (engine.paper_session.Session.command)."""
+        return bool(SESSION and SESSION.command(kind))
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None, reduce_only=None,
                        quote_quantity=None, params=None):
-        """A close on a back-filled bar is a MARKET order the recovery refuses; after a refusal no cancel or close is sent
-        (engine.paper_session.Session.commanded). A market exit is native past these overrides (Session.exiting)."""
-        if SESSION and SESSION.commanded(close=True):
+        """A close on a back-filled bar is a MARKET order the recovery refuses; after a refusal none is sent
+        (engine.paper_session.Session.command)."""
+        if SESSION and SESSION.command("close"):
             return None
         return super().close_position(position, client_id, tags, time_in_force, reduce_only, quote_quantity, params)
-
-    def market_exit(self):
-        if SESSION and SESSION.exiting():
-            return None
-        return super().market_exit()
 
     def subscribe_bars(self, bar_type, *args, **kwargs):
         if SESSION and (SESSION.ready or args or kwargs):
@@ -408,8 +400,7 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
 @dataclass
 class PaperInputs:
     instrument_id: str
-    trade_start_ns: int
-    input_start_ns: int
+    input_start_ns: int  # the run's input start: the replay's trade start and input start alike
     strategy_id: str
     universe_membership: Membership
     warm_at: int  # T of this process's warm-up: the input start, or for a recovery the first minute it can be
@@ -885,7 +876,7 @@ class Recorder(DataActor):
 
     @staticmethod
     def _cancel_all() -> None:
-        """The runner's own cancel, past the gate on the source's commands (Session.commanded): a STOP cancels even
+        """The runner's own cancel, past the gate on the source's commands (Session.command): a STOP cancels even
         after a refused back-fill whose refusal has not been journalled yet. A held run's holder is the runner's own
         strategy, without that gate."""
         for iid, strategy in strategy_runtime.STRATEGIES.items():
@@ -927,7 +918,7 @@ def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, mont
         if not any(low <= start_ns < high for low, high in intervals):
             raise Refusal("PAPER_NOT_IN_UNIVERSE", f"{symbol}: the universe does not hold it at the input start "
                                                    f"{utc_text(start_ns)}")
-        planned.append(PaperInputs(instrument_id(symbol), start_ns, start_ns, strategy_id(symbol),
+        planned.append(PaperInputs(instrument_id(symbol), start_ns, strategy_id(symbol),
                                    Membership(symbol, intervals, end, months), warm_at, fetch, read_metrics,
                                    entry_terms))
     return planned

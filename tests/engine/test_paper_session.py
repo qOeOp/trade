@@ -473,12 +473,12 @@ class BackfillTests(unittest.TestCase):
         session.handing, session.refused = ("back-filled 15-MINUTE bar", bars[2].ts_event - DELAY, [], IID), "an earlier order's refusal"
         self.assertEqual(session.submitted(quiet), "an earlier order's refusal", "after a refusal nothing more is sent")
         session.handing = None
-        self.assertEqual((session.submitted(quiet), session.commanded(), session.commanded(close=True)),
+        self.assertEqual((session.submitted(quiet), session.command("cancel"), session.command("close")),
                          ("an earlier order's refusal",) * 3, "nor on a live bar, nor a cancel or close")
         # A position close on a back-filled bar is a MARKET order; a cancel there is sent.
         session.handing, session.refused = ("back-filled 15-MINUTE bar", bars[2].ts_event - DELAY, [], IID), None
-        self.assertIsNone(session.commanded())
-        self.assertIn("a position close is a MARKET order", session.commanded(close=True))
+        self.assertIsNone(session.command("cancel"))
+        self.assertIn("a position close is a MARKET order", session.command("close"))
         self.assertIn("back-filled 15-MINUTE bar", session.refused)
 
     def test_a_source_subscribed_to_another_contracts_aggregation_gets_its_back_filled_bars_too(self):
@@ -567,19 +567,19 @@ class BackfillTests(unittest.TestCase):
                 found: list = []
                 with mock.patch.dict(strategy_runtime.STRATEGIES, {}, clear=True), \
                         mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
-                    session.start(lambda: found.append(session.exiting()))
+                    session.start(lambda: found.append(session.command("exit")))
                 self.assertIs(session.ready, not refuses)
                 self.assertEqual(session.refused, found[0])
                 if refuses:
                     self.assertIn("a market exit begun before the back-fill ended", found[0])
-                    self.assertEqual(session.commanded(close=True), found[0], "nothing more is sent")
+                    self.assertEqual(session.command("close"), found[0], "nothing more is sent")
                 else:
                     self.assertIsNone(found[0])
         # Once the back-fill has ended and the recovery is ready, an exit begins.
         session.since, session.ready = {"15-MINUTE": T}, True
-        self.assertIsNone(session.exiting())
+        self.assertIsNone(session.command("exit"))
         session.handing = ("back-filled 15-MINUTE bar", T, [], IID)
-        self.assertIn("a position close is a MARKET order", session.exiting())
+        self.assertIn("a position close is a MARKET order", session.command("exit"))
 
     def test_a_cut_waits_for_the_bar_of_a_bucket_that_ended(self):
         with mock.patch("engine.paper_session.time.time_ns", return_value=T):

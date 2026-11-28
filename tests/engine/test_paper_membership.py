@@ -99,7 +99,7 @@ class RunningPaperTests(Clocked):
             registry.clear()
             self.addCleanup(registry.clear)
         membership = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, JAN, "SOURCE-001", membership, JAN)
+        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN)
         engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                      logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(engine.dispose)
