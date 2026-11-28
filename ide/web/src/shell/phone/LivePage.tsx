@@ -15,10 +15,10 @@ import { useTimeZone } from "../../state/timeZone";
 import { pnlClass, textClass } from "../../theme/roles";
 import { EquityLine, type Level } from "../../widgets/phone/EquityLine";
 import { LossTrack } from "./LossTrack";
-import { ago, clock, FillLine, keep, since, StopLine, UnresolvedNotice, Version } from "./RunCards";
+import { clock, FillLine, keep, since, StopLine, UnresolvedNotice, Version } from "./RunCards";
 import { PhoneTop } from "./PhoneTop";
 import { StopSheet } from "./StopSheet";
-import { MISSING } from "../../lib/format";
+import { ago, MISSING } from "../../lib/format";
 
 /** A Live run's page: the account now and its line against the budget and the loss threshold, the loss used, what it
  *  holds and its working orders as their native events last say, a few facts, and Request stop… at the foot, which

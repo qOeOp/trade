@@ -12,7 +12,7 @@ import { openRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { LossTrack } from "./LossTrack";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
-import { MISSING } from "../../lib/format";
+import { ago, MISSING } from "../../lib/format";
 
 export const clock = (ms: number, zone: TimeZone) => `${clockTime(ms, zone)} ${zoneOffset(ms, zone)}`;
 /** A moment with its day (MM-DD) when it is not today's: 11-09 03:12 UTC. */
@@ -20,11 +20,6 @@ export const since = (ms: number, zone: TimeZone, now = Date.now()) =>
   displayDay(ms, zone) === displayDay(now, zone) ? clock(ms, zone) : `${displayDay(ms, zone).slice(5)} ${clock(ms, zone)}`;
 /** A phrase whose words stay on one line: its spaces made non-breaking. */
 export const keep = (text: string) => text.replace(/ /g, "\u00a0");
-/** How long ago, in the largest whole unit: 12 s, 4 min, 3 h, 2 d. */
-export function ago(ms: number, now: number): string {
-  const s = Math.max(0, Math.round((now - ms) / 1000));
-  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86_400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86_400)} d`;
-}
 
 /** A version's name, its revision faint, as the desktop's run picker writes it. */
 export const Version = ({ name }: { name: string | null }) => {

@@ -7,10 +7,11 @@ import { createLiveCommands, newLiveRunId, type LiveRequest } from "../lib/liveT
 import { polled } from "../lib/polled";
 import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 
-export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions }>({ view: LIVE_UNAVAILABLE, actions: {} });
+/** `read` is false until the first read of Live has answered or failed, so that state is not taken for a failed read. */
+export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions; read: boolean }>({ view: LIVE_UNAVAILABLE, actions: {}, read: false });
 export const useLiveTrading = () => useAtom(liveTrading);
 let home: LiveHomeDto | null = null, readError: string | null = null, readCode: string | null = null, commandNotice: string | null = null;
-let reading: Promise<void> | null = null, started = false;
+let reading: Promise<void> | null = null, started = false, read = false;
 const reviews = new Map<string, LiveRunDto>(), requests = new Map<string, LiveRequest>(), inspecting = new Map<string, Promise<void>>();
 const safeError = (error: unknown) => error instanceof LiveApiError ? error : new LiveApiError("LIVE_UNAVAILABLE", "Live observations are unavailable. Previously received facts may be stale.");
 const recordError = (error: LiveApiError) => {
@@ -66,7 +67,7 @@ function publish(): void {
   const retained = home ? { stop: writes.stop, maintain: home.maintenance_enabled ? writes.maintain : undefined,
     resend: writes.resend } : {};
   liveTrading.set({ view, actions: { ...(home?.write_enabled && !readError ? writes : {}), ...retained, ...(home && !readError ? notifyWrites : {}),
-    refresh: refreshLiveTrading, inspect: inspectLiveRun } });
+    refresh: refreshLiveTrading, inspect: inspectLiveRun }, read });
 }
 
 async function readLiveHome(): Promise<void> {
@@ -79,6 +80,7 @@ async function readLiveHome(): Promise<void> {
       if (failed.code === "AUTH_REQUIRED") sessionRequired.set(true);
       readError = `${failed.code} · ${failed.message}${home ? " Showing previously received facts." : ""}`;
     }
+    read = true;
     publish();
   })();
   try { await reading; } finally { reading = null; }
