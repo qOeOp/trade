@@ -285,6 +285,23 @@ class RunTests(unittest.TestCase):
         server.stop(process)
         self.assertEqual(refused(self.start, controllers=self.service_root).code, "USAGE_ERROR")
 
+    def test_the_release_host_check_passes_only_once_paper_answers_with_the_controller_s_accounts(self):
+        """#3861: a new data generation reads both databases with the controller's accounts as soon as the ledger
+        answers healthy, and a start writes them after the research ledger already answers."""
+        controllers = self.root / "controllers"
+        process, config = self.start(controllers=controllers)
+        ledger = db.load_profile("research")
+        self.assertEqual(service.check(ledger, controllers)["ledger_commit"], service.check(ledger)["ledger_commit"])
+        written = json.loads((controllers / "service.json").read_text(encoding="utf-8"))
+        stale = {**written, "databases": {**written["databases"], "paper": {
+            role: {**account, "password": "a previous service's"} for role, account in
+            written["databases"]["paper"].items()}}}
+        profiles.private_write(controllers / "service.json", stale)  # left by the previous generation's mirror
+        service.check(ledger)  # the research ledger already answers
+        self.assertEqual(refused(service.check, ledger, controllers).code, "LEDGER_PERMISSION")
+        (controllers / "service.json").unlink()
+        self.assertEqual(refused(service.check, ledger, controllers).code, "LEDGER_UNKNOWN")
+
     def test_readers_never_replace_the_service_file(self):
         process, _ = self.start()
         server.stop(process)

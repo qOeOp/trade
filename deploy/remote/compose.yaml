@@ -16,7 +16,10 @@ services:
     logging: *journald
     ports: !reset []
     healthcheck:
-      test: [CMD, python, -m, cli.main, ledger, service, check, --ledger, research]
+      # Paper's accounts too, as its controller reads them: the mirror writes them last at its start, and a new data
+      # generation's start step reads both databases with them as soon as `up --wait` returns (deploy/generation.py).
+      test: [CMD, python, -m, cli.main, ledger, service, check, --ledger, research,
+             --controllers=/var/lib/trade-controllers]
     mem_limit: ${TRADE_LEDGER_MEMORY:-2g}
     memswap_limit: ${TRADE_LEDGER_MEMORY:-2g}
     command:
