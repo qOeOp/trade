@@ -489,7 +489,8 @@ def rest_exchange_info() -> tuple[int, list[dict]]:
 
 
 def contract_terms(item: dict) -> dict:
-    """One exchangeInfo contract's status, type, assets, terms (its filters verbatim) and onboard time (ms; a
+    """One exchangeInfo contract's status, type, assets, terms (its filters verbatim; `max_quantity` is LOT_SIZE's, the
+    limit orders' cap, and `max_market_quantity` MARKET_LOT_SIZE's, the market orders' cap) and onboard time (ms; a
     relisted contract's is its latest listing)."""
     try:
         filters = {entry["filterType"]: entry for entry in item["filters"]}
@@ -500,6 +501,7 @@ def contract_terms(item: dict) -> dict:
                  "underlying_sub_types": list(item.get("underlyingSubType") or ()),
                  "price_increment": price["tickSize"], "size_increment": lot["stepSize"],
                  "min_quantity": lot.get("minQty"), "max_quantity": lot.get("maxQty"),
+                 "max_market_quantity": (filters.get("MARKET_LOT_SIZE") or {}).get("maxQty"),
                  "min_notional": (filters.get("MIN_NOTIONAL") or {}).get("notional"),
                  "min_price": price.get("minPrice"), "max_price": price.get("maxPrice"),
                  "onboard_date": item.get("onboardDate")}

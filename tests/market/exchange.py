@@ -101,6 +101,8 @@ class Exchange:
                           "filters": [{"filterType": "PRICE_FILTER", "tickSize": tick, "minPrice": "0.01",
                                        "maxPrice": "1000000"},
                                       {"filterType": "LOT_SIZE", "stepSize": step, "minQty": step, "maxQty": "1000"},
+                                      {"filterType": "MARKET_LOT_SIZE", "stepSize": step, "minQty": step,
+                                       "maxQty": "120"},
                                       {"filterType": "MIN_NOTIONAL", "notional": "5"}]})
 
     def put(self, key: str, data: bytes) -> None:

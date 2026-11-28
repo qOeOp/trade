@@ -163,7 +163,8 @@ class ImportTests(unittest.TestCase):
                                          "uncovered_intervals_ms": [[day_ms(date(2025, 2, 9)), DELISTED + DAY]]})
         terms = {key: value for key, value in bbb["terms"].items() if key != "observed_at"}
         self.assertEqual(terms, {"terms_source": "exchange_info", "price_increment": "0.01", "size_increment": "0.001",
-                                 "min_quantity": "0.001", "max_quantity": "1000", "min_notional": "5",
+                                 "min_quantity": "0.001", "max_quantity": "1000", "max_market_quantity": "120",
+                                 "min_notional": "5",
                                  "min_price": "0.01", "max_price": "1000000"})
         market = files.open_market(self.profile, "reader")  # the row an export of the market day trades on
         self.assertEqual(bbb["terms"]["observed_at"], instrument.terms(market, found["market_day"], "BBBUSDT")["observed_at"])
@@ -669,6 +670,16 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual(instrument.terms(market, market_day, "BTCUSDT")["observed_at"], rebuilt)
         before_listing = date(2024, 12, 31).isoformat()
         assert_refused(self, "UNKNOWN_SYMBOL", instrument.terms, market, before_listing, "BTCUSDT")
+
+    def test_terms_written_before_the_market_cap_read_it_as_null_until_a_follow_observes_it(self):
+        profile, found, _ = self.database(months=(JAN,))
+        market = files.open_market(profile, "reader")
+        held = pq.read_table(market.root / "instrument.parquet")
+        pq.write_table(held.drop_columns(["max_market_quantity"]), market.root / "instrument.parquet")
+        self.assertEqual(rows(profile, "instrument", ["BTCUSDT"])["max_market_quantity"].to_pylist(), [None])
+        with serving(found):
+            store.import_month(profile, FEB, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+        self.assertEqual(rows(profile, "instrument", ["BTCUSDT"])["max_market_quantity"].to_pylist(), [None, "120"])
 
     def write_terms(self, market, rows) -> None:
         table = pa.Table.from_pylist(rows, schema=files.TABLES["instrument"].schema)

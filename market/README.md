@@ -84,7 +84,10 @@ that costs.
   days a monthly archive lacks, then public REST for what no archive holds yet. A minute two sources
   both hold must agree on every field. Minutes no source holds stay missing and are reported.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change; a
-  contract that left exchangeInfo before its first import gets `inferred` increments.
+  contract that left exchangeInfo before its first import gets `inferred` increments. `max_quantity` is
+  `LOT_SIZE`'s cap (limit orders), `max_market_quantity` `MARKET_LOT_SIZE`'s (market orders; the order rules hold
+  market-type entries to it). A nullable column a file predates reads as null, so rows observed before
+  `max_market_quantity` existed hold no cap.
 
 ## Complete aggTrades
 

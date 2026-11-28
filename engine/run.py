@@ -28,8 +28,7 @@ from nautilus_trader.common import CacheConfig, DataActor, LoggerConfig, LogLeve
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
-    StandardMarginModel,
-    CryptoPerpetual,
+    StandardMarginModel, CryptoPerpetual,
     AccountType,
     Bar,
     BarType,
@@ -53,7 +52,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import report, strategy as strategy_runtime
 from engine.fill import fill_model
-from engine.order_rules import OrderRules
+from engine.order_rules import MARKET_CAP, OrderRules, set_caps
 from engine.config import (
     ACCOUNT_CONTRACT,
     AccountContract,
@@ -767,7 +766,7 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
         size_increment=made.size_increment, ts_event=made.ts_event, ts_init=made.ts_init, multiplier=made.multiplier,
         lot_size=made.lot_size, max_quantity=made.max_quantity, min_quantity=made.min_quantity,
         max_notional=made.max_notional, min_notional=made.min_notional, max_price=made.max_price,
-        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]))
+        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]), info=made.info)
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
@@ -822,6 +821,7 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
                                 f"{'; '.join(missing)}")
     for row in rows:
         engine.add_instrument(with_margins(row["instrument"], rates))
+    set_caps({str(row["instrument_id"]): (row["instrument"].info or {}).get(MARKET_CAP) for row in rows})
     OBSERVERS.clear()
     SHUTDOWN.clear()
     strategy_runtime.begin_run(output_dir, {kind: {str(row["instrument_id"]) for row in rows if count in row["counts"]}

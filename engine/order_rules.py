@@ -34,6 +34,10 @@ contract at once (user, 2026-11-11).
    docs/plans/cross-line-fusion-20261111.zh.md, 5.1).
 8. No order, close or market exit before the strategy's warm-up has ended and the runner has called its on_start
    (WARMING).
+9. A STOP_MARKET entry, the one market-type entry rule 1 allows, holds at most the contract's market orders' cap,
+   Binance's MARKET_LOT_SIZE maxQty in the run's terms (MARKET_CAPS, from the market's terms at the run's market day;
+   none known, no check): Nautilus has one max_quantity, LOT_SIZE's, for every order type (#3552). Exits are not
+   checked until Binance is shown to apply the cap to a reduce-only order.
 
 The source cannot name submit_order_list, bracket, add_exec_algorithm or close_all_positions at all
 (engine.load.FORBIDDEN_ORDER_APIS).
@@ -67,6 +71,8 @@ TRAILING_OFFSETS = frozenset({None, TrailingOffsetType.NO_TRAILING_OFFSET, Trail
 VENUE = "BINANCE"
 WARMING: set[str] = set()  # the strategy IDs whose warm-up has not ended (engine.run)
 CONTRACTS: dict[str, Any] = {}  # strategy ID -> its instance's own InstrumentId (engine.history.Warming._warming_setup)
+MARKET_CAP = "max_market_quantity"  # the terms' name of the market orders' cap (market.instrument.TERMS)
+MARKET_CAPS: dict[str, Decimal] = {}  # instrument ID -> its market orders' cap (set_caps, rule 9)
 
 MARKET_EXIT_TAG = "MARKET_EXIT"  # the native exit's own orders: rc7 does not deny an order that carries it
 MARKET_EXIT_DENIAL = "MARKET_EXIT_IN_PROGRESS"  # Nautilus's reason for an entry it denies during a market exit
@@ -149,6 +155,9 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
         return "an entry is a LIMIT or STOP_MARKET order"
     if position_id is not None:
         return "an entry opens a position; it names none"
+    cap = MARKET_CAPS.get(str(order.instrument_id))
+    if order.order_type == OrderType.STOP_MARKET and cap is not None and order.quantity.as_decimal() > cap:
+        return f"a STOP_MARKET entry holds at most the market orders' cap {cap} (MARKET_LOT_SIZE)"
     equity = usdt_equity(source)
     found = exposure(cache, order) if equity is not None else None
     if equity is None or found is None:
@@ -157,6 +166,13 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
         return (f"the strategy's exposure on the contract with this entry is at most {ENTRY_EQUITY_MULTIPLE} times "
                 "USDT equity")
     return None
+
+
+def set_caps(caps: dict[str, str | None]) -> None:
+    """The run's market orders' caps (rule 9), in place of an earlier run's: instrument ID -> its terms'
+    max_market_quantity, None when not known."""
+    MARKET_CAPS.clear()
+    MARKET_CAPS.update({iid: Decimal(cap) for iid, cap in caps.items() if cap is not None})
 
 
 def stops_held(cache, position_id, order=None) -> Decimal:

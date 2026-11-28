@@ -43,8 +43,8 @@ def terms(symbol: str, at: int) -> pa.RecordBatch:
     nothing = pa.array([None], pa.string())
     return pa.record_batch({"symbol": [symbol], "observed_at": [at], "terms_source": ["inferred"],
                             "price_increment": ["0.1"], "size_increment": ["0.001"], "min_quantity": nothing,
-                            "max_quantity": nothing, "min_notional": nothing, "min_price": nothing,
-                            "max_price": nothing, "classification": nothing})
+                            "max_quantity": nothing, "max_market_quantity": nothing, "min_notional": nothing,
+                            "min_price": nothing, "max_price": nothing, "classification": nothing})
 
 
 def rows_of(table: str, **columns) -> pa.RecordBatch:

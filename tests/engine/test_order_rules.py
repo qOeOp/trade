@@ -351,6 +351,23 @@ class OrderRuleTests(unittest.TestCase):
         breaches, orders = replay(steps("0.300"))
         self.assertEqual((codes(breaches), [row["type"] for row in orders].count("STOP_MARKET")), (["ORDER_RULE"], 1))
 
+    def test_a_stop_entry_holds_at_most_the_market_orders_cap(self):
+        # The run's terms cap market orders at 1.000 (MARKET_LOT_SIZE); a limit entry and a reduce-only stop exit are
+        # not held to it
+        order_rules.MARKET_CAPS[str(INSTRUMENT_ID)] = Decimal("1.000")
+        self.addCleanup(order_rules.MARKET_CAPS.clear)
+
+        def entry(quantity):
+            return {2: lambda s: s.submit_order(s.order_factory.stop_market(
+                INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str(quantity), Price.from_str("120.00")))}
+        breaches, orders = replay(entry("1.000"))
+        self.assertEqual((breaches, [row["type"] for row in orders]), ([], ["STOP_MARKET"]))
+        breaches, orders = replay(entry("1.001"))
+        self.assertEqual((codes(breaches), orders), (["ORDER_RULE"], []))
+        breaches, orders = replay({2: lambda s: s.submit_order(s.limit(quantity="2.000", price="99.50")),
+                                   4: lambda s: s.submit_order(s.stop("2.000"), position_id=s.position_id)})
+        self.assertEqual((breaches, sorted(row["type"] for row in orders)), ([], ["LIMIT", "STOP_MARKET"]))
+
     def test_an_exit_needs_its_position(self):
         cases = {
             "no position": {2: lambda s: s.submit_order(s.stop(), position_id=s.position_id)},

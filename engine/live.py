@@ -38,6 +38,7 @@ from engine.live_cache import LiveCache
 from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
 from engine.live_records import contract, journal, keep, write_json
 from engine.live_commands import pending_orders
+from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import ENDED_EVENTS, Session
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
@@ -288,6 +289,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         require_account_mode(snapshot, manifest)
     # Metrics of the run's contracts come from REST (engine.metrics.Feed); trades are served nowhere in Live.
     strategy_runtime.begin_run(args.output, {"Metrics": {str(contract(symbol)) for symbol in manifest["symbols"]}})
+    set_caps({str(contract(symbol)): terms.get(MARKET_CAP) for symbol, terms in manifest["market"]["terms"].items()})
     with Signals(lambda _: session.interrupt_requested.set()):
         cache = LiveCache(args.output, resume=args.mode == "reconcile" or resuming)
         session.cache_guard = cache

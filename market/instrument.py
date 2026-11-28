@@ -14,8 +14,8 @@ from market import files, universe
 from shared.refusals import refuse
 
 
-TERMS = ("price_increment", "size_increment", "min_quantity", "max_quantity", "min_notional", "min_price",
-         "max_price")
+TERMS = ("price_increment", "size_increment", "min_quantity", "max_quantity", "max_market_quantity", "min_notional",
+         "min_price", "max_price")
 SNAPSHOT = ("symbol", "observed_at", "terms_source", *TERMS)
 QUOTE = "USDT"
 # Account terms Binance does not publish per contract (uncalibrated example values).
@@ -77,7 +77,11 @@ def build_instrument(symbol: str, terms: dict, price_precision: int, native_id: 
     from nautilus_trader.model import CryptoPerpetual, Currency, InstrumentId, Money, Price, Quantity, Symbol
     if not _positive(terms.get("price_increment")) or not _positive(terms.get("size_increment")):
         raise refuse("TERMS_INVALID", f"{symbol}: the increments are not positive decimal strings", missing=(symbol,))
-    for low, high in (("min_quantity", "max_quantity"), ("min_price", "max_price")):
+    if terms.get("max_market_quantity") is not None and not _positive(terms["max_market_quantity"]):
+        raise refuse("TERMS_INVALID", f"{symbol}: max_market_quantity is not a positive decimal string",
+                     missing=(symbol,))
+    for low, high in (("min_quantity", "max_quantity"), ("min_quantity", "max_market_quantity"),
+                      ("min_price", "max_price")):
         if terms.get(low) is not None and terms.get(high) is not None and Decimal(terms[low]) > Decimal(terms[high]):
             raise refuse("TERMS_INVALID", f"{symbol}: {low} {terms[low]} exceeds {high} {terms[high]}",
                          missing=(symbol,))
@@ -109,7 +113,11 @@ def build_instrument(symbol: str, terms: dict, price_precision: int, native_id: 
         min_notional=(Money(float(Decimal(terms["min_notional"])), usdt) if terms.get("min_notional") is not None
                       else None),
         max_price=optional("max_price", Price.from_str), min_price=optional("min_price", Price.from_str),
-        margin_init=Decimal(ASSUMED["margin_init"]), margin_maint=Decimal(ASSUMED["margin_maint"]))
+        margin_init=Decimal(ASSUMED["margin_init"]), margin_maint=Decimal(ASSUMED["margin_maint"]),
+        # Nautilus has one max_quantity for every order type; the market orders' cap rides along for the replay's
+        # order rules (engine.order_rules.MARKET_CAPS)
+        info=({"max_market_quantity": terms["max_market_quantity"]} if terms.get("max_market_quantity") is not None
+              else None))
     record = {"terms_source": terms["terms_source"], "terms_observed_at": terms["observed_at"],
               "price_precision": price_precision,
               "price_precision_widened": Decimal(increment) != Decimal(terms["price_increment"]),

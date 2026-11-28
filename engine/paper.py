@@ -110,7 +110,7 @@ from nautilus_trader.trading import Strategy
 from engine import history, metrics, paper_terms, strategy as strategy_runtime
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint, protection
-from engine.order_rules import OrderRules, denied_exiting
+from engine.order_rules import MARKET_CAP, OrderRules, denied_exiting, set_caps
 from engine.fill import fill_model
 from engine.paper_redis import CacheUnavailable, NativeCache
 from engine.paper_session import Session, declares_recovery, in_flight, unrestorable
@@ -119,9 +119,7 @@ from engine.cadence import Cadence
 from engine.realtime import MarketRows, node_base
 from engine.config import (ACCOUNT_CONTRACT, EXECUTION_BAR_MINUTES, atomic, MINUTE_NS, Refusal, instrument_id, leverage_of,
                            runtime_source_metadata, utc_text)
-from engine.load import (
-    LoadedStrategy, diagnostics, load_strategy, read_universe, strategy_id, strategy_metadata,
-)
+from engine.load import LoadedStrategy, diagnostics, load_strategy, read_universe, strategy_id, strategy_metadata
 from engine import membership as membership_months
 
 EXECUTION = "paper-bars"
@@ -1178,6 +1176,7 @@ def _main(args) -> bool:
                     recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
             journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
+        set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=SESSION),
                        read_metrics=functools.partial(metrics.read, proxy_url=args.proxy_url),
