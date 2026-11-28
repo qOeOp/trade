@@ -1,0 +1,222 @@
+"""A workstation's Demo-only Live control: Binance Demo Trading with the Demo key the main checkout's `.env` names
+(live/README.md, Demo; docs/plans/live-demo-local-control-20261129.zh.md).
+
+    python3 -m deploy.live_demo up                         # start the control, save the .env Demo key
+    python3 -m deploy.live_demo request GET /api/live      # the Live page's HTTP API; a POST body on stdin
+    python3 -m deploy.live_demo down                       # stop and remove the control; its root and runs stay
+
+The control is the release host's `live serve` on the service image the workstation's compose runs, without a release
+binding: its own snapshot, root and socket under `$TRADE_DATA/live-demo` (authority.Local), and it admits only `demo`
+(LIVE_DEMO_ONLY). `up` reads only BINANCE_DEMO_API_KEY and BINANCE_DEMO_API_SECRET from the key file and hands them to
+the control's `credential_save` of `demo` on stdin, the path the Live page's save takes: never argv, the Docker
+environment, a log or the output. A selected Demo version already holding that key is kept.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import time
+
+from .live_configuration import LOCAL, READER, RUNTIME, local_snapshot
+from .release_host import READERS, UNPRIVILEGED, durable_json
+from .update import NETWORK, Docker, read_env
+
+
+NAME = "trade-live-demo"
+NAMES = ("BINANCE_DEMO_API_KEY", "BINANCE_DEMO_API_SECRET")
+READY_SECONDS = 180
+# Run in the control's container: one request to its socket, the body from stdin (ide.research_graph.live_proxy).
+REQUEST = ("import json,sys;from pathlib import Path;from ide.research_graph.live_proxy import UnixConnection;"
+           "body=sys.stdin.buffer.read();c=UnixConnection(Path(sys.argv[1]));"
+           "c.request(sys.argv[2],sys.argv[3],body=body,headers={'Content-Type':'application/json'});"
+           "r=c.getresponse();sys.stdout.write(json.dumps({'status':r.status,'body':json.loads(r.read())}))")
+
+
+def main_checkout() -> Path:
+    """The main checkout (a worktree's too), whose `.env` and `deploy/.env` the workstation uses."""
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=Path(__file__).parent,
+                            capture_output=True, text=True, check=True).stdout.strip()
+    return Path(common).parent
+
+
+def demo_key(path: Path) -> tuple[str, str]:
+    """The two Demo names of `path` alone; no other line's value is kept, a production key's included."""
+    found: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        name, equals, value = line.strip().removeprefix("export ").partition("=")
+        name = name.strip()
+        if not equals or name not in NAMES:
+            continue
+        if name in found:
+            raise RuntimeError(f"{path} names {name} twice")
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        found[name] = value
+    if any(not found.get(name) for name in NAMES):
+        raise RuntimeError(f"{path} names no nonempty {' and '.join(NAMES)}")
+    return found[NAMES[0]], found[NAMES[1]]
+
+
+def install(directory: Path, values: dict[str, str]) -> Path:
+    """The control's snapshot, reader profiles, socket directory and custody root with its account lock (created once,
+    never repaired); returns the snapshot."""
+    if not directory.is_absolute() or directory.resolve() != directory:
+        raise RuntimeError(f"{directory} must be an absolute path without symlinks")
+    runtime, market = values.get("TRADE_RUNTIME_IMAGE", ""), Path(values["TRADE_DATA"]) / "market"
+    if not RUNTIME.fullmatch(runtime):
+        raise RuntimeError("deploy/.env names no TRADE_RUNTIME_IMAGE by digest (deploy/README.md, Image versions)")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root, socket = directory / "root", directory / "socket"
+    if not os.path.lexists(root):
+        staged = directory / "root.new"
+        staged.mkdir(mode=0o700)
+        os.close(os.open(staged / "account.lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+        os.rename(staged, root)
+    socket.mkdir(mode=0o700, exist_ok=True)
+    for name in ("research", "paper"):  # what the release host writes beside its research reader (release_host.py)
+        durable_json(directory / "profiles" / f"{name}.json", {"name": name, "holds": name, "kind": None,
+                                                                 "database": name, "service": "/run/trade/ledger-readers"})
+    value = {"format": LOCAL, "root": str(root), "research_ledger": str(directory / READER),
+             "market_root": str(market), "runtime": runtime, "socket": str(socket / "control.sock")}
+    file = directory / "configuration.json"
+    if not file.exists() or json.loads(file.read_text()) != value:
+        durable_json(file, value, mode=0o600)
+    local_snapshot(file)
+    return file
+
+
+def command(file: Path) -> list[str]:
+    return ["python", "-m", "cli.main", "live", "serve", "--configuration", str(file)]
+
+
+def run_args(name: str, service: str, file: Path) -> list[str]:
+    """The release host's Live control container (deploy/live_host.py common), on this snapshot's own paths."""
+    value = local_snapshot(file)
+    directory, root, market = file.parent, Path(value["root"]), Path(value["market_root"])
+    socket = Path(value["socket"]).parent
+    return ["run", "-d", "--name", name, "--init", "--restart", "unless-stopped", "--memory", "768m",
+            "--cpus", "0.75", "--user", "0:0", *UNPRIVILEGED, "--cap-add", "DAC_READ_SEARCH",
+            "--network", NETWORK, "--env", "TRADE_DOLT_HOST=ledger", "--env", "HOME=/tmp",
+            "--env", "DOCKER_CONFIG=/tmp/docker-public", "--env", "DOCKER_HOST=unix:///var/run/docker.sock",
+            "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock",
+            "--mount", f"type=bind,src={directory},dst={directory},readonly",
+            "--mount", f"type=bind,src={root},dst={root}",
+            # A volume: a Unix socket on a Docker Desktop host directory refuses its chmod (live/serve.py listener).
+            "--mount", f"type=volume,src={name}-socket,dst={socket}",
+            "--mount", f"type=volume,src={READERS},dst=/run/trade/ledger-readers,readonly",
+            "--mount", f"type=bind,src={market},dst={market},readonly",
+            service, *command(file)]
+
+
+def start(docker: Docker, name: str, service: str, file: Path) -> None:
+    """Keep a running control of this image, command and snapshot; replace any other of this name (its runs stay in
+    the root, and the new control's maintenance takes them up)."""
+    found = docker.inspect("container", [name]) if docker.result("container", "inspect", name).returncode == 0 else []
+    if found:
+        item = found[0]
+        same = item["Config"]["Image"] == service and item["Config"]["Cmd"] == command(file)
+        if same and item["State"]["Running"]:
+            return
+        if same:
+            docker("start", name)
+            return
+        docker("stop", "--time", "30", name)
+        docker("rm", name)
+    # The socket's volume private (0700), as the listener requires of its directory.
+    docker("run", "--rm", "--user", "0:0", "--mount", f"type=volume,src={name}-socket,dst=/socket",
+           "--entrypoint", "chmod", service, "0700", "/socket")
+    docker(*run_args(name, service, file))
+
+
+def request(docker: Docker, name: str, file: Path, method: str, path: str, body: bytes = b"") -> dict:
+    """One request to the control's socket, made inside its container: {status, body}."""
+    socket = local_snapshot(file)["socket"]
+    result = docker.run(["docker", "exec", "-i", name, "python", "-c", REQUEST, socket, method, path],
+                        input=body, capture_output=True, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"the Demo control did not answer {method} {path}")
+    return json.loads(result.stdout)
+
+
+def ready(docker: Docker, name: str, file: Path) -> dict:
+    deadline = time.monotonic() + READY_SECONDS
+    while True:
+        try:
+            answer = request(docker, name, file, "GET", "/api/live")
+            if answer["status"] == 200 and answer["body"]["ok"] is True:
+                return answer["body"]["data"]
+        except (RuntimeError, ValueError, KeyError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"the Demo control did not answer in {READY_SECONDS} s; see `docker logs {name}`")
+        time.sleep(3)
+
+
+def save_key(docker: Docker, name: str, file: Path, listing: dict, key: tuple[str, str]) -> dict:
+    """The Demo key as the selected `demo` version: kept when the selected one already holds it, else saved as the
+    Live page saves one. The values reach only the control's stdin and are never returned."""
+    selected = next((row for row in listing["credentials"]["demo"] if row["selected"] and row["available"]), None)
+    if selected is not None:
+        stored = Path(local_snapshot(file)["root"]) / "credentials" / "demo" / (selected["credential_ref"] + ".json")
+        if json.loads(stored.read_bytes()) == {"api_key": key[0], "api_secret": key[1]}:
+            return {"key": "unchanged", "credential_ref": selected["credential_ref"]}
+    body = {"request_id": "demo-env-" + secrets.token_hex(8), "environment": "demo",
+            "api_key": key[0], "api_secret": key[1]}
+    answer = request(docker, name, file, "POST", "/api/live/credentials", json.dumps(body).encode())
+    if answer["body"].get("ok") is True:
+        return {"key": "saved", "credential_ref": answer["body"]["data"]["credential_ref"]}
+    code = answer["body"].get("error", {}).get("code")
+    if code == "LIVE_CREDENTIAL_BUSY" and selected is not None:  # a run still holds the selected version
+        return {"key": "kept", "credential_ref": selected["credential_ref"], "code": code}
+    raise RuntimeError(f"the Demo control refused the .env Demo key ({code})")
+
+
+def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python3 -m deploy.live_demo", description=__doc__.split("\n\n")[0])
+    parser.add_argument("action", choices=("up", "request", "down"))
+    parser.add_argument("method", nargs="?", help="request: GET or POST")
+    parser.add_argument("path", nargs="?", help="request: the API path, such as /api/live")
+    parser.add_argument("--env", type=Path, help="the compose env file (default: the main checkout's deploy/.env)")
+    parser.add_argument("--keys", type=Path, help="the file naming the Demo key (default: the main checkout's .env)")
+    parser.add_argument("--state", type=Path, help="the control's directory (default: $TRADE_DATA/live-demo)")
+    parser.add_argument("--name", default=NAME, help=f"the control's container (default: {NAME})")
+    args = parser.parse_args(argv)
+    docker = docker or Docker()
+    values = read_env(args.env or main_checkout() / "deploy/.env")
+    if not values.get("TRADE_DATA") or not values.get("TRADE_SERVICE_IMAGE"):
+        raise RuntimeError("deploy/.env names no TRADE_DATA or TRADE_SERVICE_IMAGE (deploy/README.md)")
+    directory = args.state or Path(values["TRADE_DATA"]) / "live-demo"
+    file = directory / "configuration.json"
+    if args.action == "down":
+        if docker.result("container", "inspect", args.name).returncode == 0:
+            docker("stop", "--time", "30", args.name)
+            docker("rm", args.name)
+        docker("volume", "rm", "--force", args.name + "-socket")
+        print(json.dumps({"name": args.name, "state": "removed"}))
+        return 0
+    if args.action == "request":
+        if args.method not in ("GET", "POST") or not args.path or not args.path.startswith("/api/live"):
+            parser.error("request takes GET or POST and a /api/live path")
+        body = sys.stdin.buffer.read() if args.method == "POST" else b""
+        answer = request(docker, args.name, file, args.method, args.path, body)
+        print(json.dumps(answer))
+        return 0 if answer["body"].get("ok") is True else 1
+    key = demo_key(args.keys or main_checkout() / ".env")  # before anything starts: a missing key starts nothing
+    file = install(directory, values)
+    start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file)
+    saved = save_key(docker, args.name, file, ready(docker, args.name, file), key)
+    print(json.dumps({"name": args.name, "configuration": str(file), **saved}))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"live_demo: {exc}", file=sys.stderr)
+        sys.exit(1)

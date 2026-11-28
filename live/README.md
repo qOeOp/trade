@@ -3,7 +3,8 @@
 `python -m engine.live` is a separate, credential-bearing Binance USD-M entry point. It does not use
 the Paper Sandbox account, delayed callbacks, fee model, funding adjustments or checkpoint protocol.
 A run is prepared, started and reconciled only from the Live page, through the paired control
-([Live on this host](../deploy/remote/README.md#live-on-this-host)), with a credential saved there. It uses a private
+([Live on this host](../deploy/remote/README.md#live-on-this-host)), with a credential saved there, or, for
+Binance Demo Trading only, through a workstation's Demo-only control ([Demo on a workstation](#demo-on-a-workstation)). It uses a private
 execution directory and never writes an execution into the research ledger or Paper database. Every effect requires
 the release's own control snapshot and current release authority. All installed keys share one durable run/reconcile
 slot.
@@ -382,7 +383,7 @@ keeps (`config.environment`). Each environment keeps its own saved key versions 
 `credentials/<environment>/`; saving one never replaces the other, and a run binds a version of its own environment
 only (`LIVE_CREDENTIAL_CHANGED` for the other's). The venue refuses the other environment's key as well: a demo key
 in a live run at the key check on `api.binance.com` (`LIVE_KEY_UNVERIFIED`), a live key in a demo run at its first
-signed read on `demo-fapi` (`LIVE_ACCOUNT_UNAVAILABLE`). Demo keys come from Binance Demo Trading's API Management.
+signed read on `demo-fapi` (`LIVE_ACCOUNT_UNAVAILABLE`). Demo keys come from Binance Demo Trading's API Management. On a workstation an Agent's Demo key comes from `.env` ([below](#demo-on-a-workstation)).
 
 A demo run goes through the same preparation, admission and runner as a live one: the closing history test, the
 replay evidence at its wallet, the Paper reconciliation, the account modes, `TERMS_CHANGED`, the clock and every
@@ -398,6 +399,30 @@ order rule. Only these differ:
 - It is labelled Demo on the Live page, in Telegram (`Demo run …`) and in the daily summary, which reports demo runs
   in their own section. `live compare` and the daily comparison run as for a live run, but demo's prices and funding
   are not the archive's: the comparison says so (`note`) and is never evidence that Live and the replay agree.
+
+### Demo on a workstation
+
+An Agent runs demo trials with no step from the user on the workstation's own Demo-only control
+([design](../docs/plans/live-demo-local-control-20261129.zh.md)): the same `live serve` on the service image the
+workstation's compose runs, with its own private root under `$TRADE_DATA/live-demo`, never the release host's, so a
+demo run never takes the real account's slot. It has no release binding; its authority is its own snapshot
+(`live-demo-v1`), and it saves, removes and binds only `demo` keys and prepares and launches only `demo` runs
+(`LIVE_DEMO_ONLY`).
+
+```sh
+python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
+python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
+python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
+```
+
+`up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
+a production key's included) and hands them on stdin to the control's `credential_save` of `demo`, the path the
+Live page's save takes; a selected Demo version already holding them is kept, and one a run still holds stays
+selected. It prints the selected version's `credential_ref`, which a preparation names. The value never reaches
+argv, the Docker environment, a log or the output, and is stored only in the root's credential store. The release
+host's control never reads `.env`, and a `live` run binds only a version saved under `credentials/live/`. Then an
+Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
+with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the

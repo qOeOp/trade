@@ -17,9 +17,10 @@ Stop and ask before any of these:
   `engine.live` runner). An Agent builds and changes Live code but never starts a `live` run, places,
   changes or cancels a real order, reads or saves an exchange credential, or changes account
   settings; each real-account trial needs its own scope from the user, who starts it. An Agent may
-  run Live trials on Binance Demo Trading (the `demo` environment, `live/README.md` "Demo"): the
-  user saves the demo key and the Agent never reads, prints or stores it; a demo comparison is never
-  evidence that Live and the replay agree. Faults and long runs are tested offline against the
+  run Live trials on Binance Demo Trading (the `demo` environment, `live/README.md` "Demo") with the
+  Demo key the product loads from the main checkout's `.env` (`python3 -m deploy.live_demo up`, a
+  workstation control that admits only `demo`); the Agent never reads, prints or stores the value;
+  a demo comparison is never evidence that Live and the replay agree. Faults and long runs are tested offline against the
   loopback venue (`tests/live_loopback/`), not on an account. Paper
   (`engine.paper`: Binance public data, Nautilus Sandbox fills, no credential) needs no authority,
   and research never uses a credential.

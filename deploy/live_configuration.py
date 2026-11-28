@@ -10,6 +10,9 @@ import stat
 # state, and the market directory the Web reads. A snapshot adds the release's runtime digest and the control's socket.
 HOST_FIELDS = frozenset({"root", "research_ledger", "market_root"})
 CONTROL = "live-control-v2"
+# A workstation's Demo-only control (deploy/live_demo.py): its snapshot is its own directory's, never a release's.
+LOCAL = "live-demo-v1"
+RELEASE_STATE = Path("/var/lib/trade-release")
 ROOT = "live-root"  # beside live/, whose revision directories pruning removes
 READER = "profiles/research.json"  # the reader profile every release tick writes (deploy/release_host.py)
 RUNTIME = re.compile(r"ghcr\.io/qoeop/trade-runtime@sha256:[0-9a-f]{64}\Z")
@@ -50,5 +53,20 @@ def snapshot(path: Path, socket: Path) -> dict:
             or not RUNTIME.fullmatch(value["runtime"]) or value["socket"] != str(socket)
             or value["root"] != str(state / ROOT) or value["research_ledger"] != str(state / READER)):
         raise RuntimeError("Live configuration cache does not match its release")
+    absolute(value["market_root"])
+    return value
+
+
+def local_snapshot(path: Path) -> dict:
+    """The snapshot at `<directory>/configuration.json` of a workstation's Demo-only control; its root, socket and
+    reader are that directory's own, and no release state holds it."""
+    value = read_object(path)
+    directory = path.parent
+    if (set(value) != HOST_FIELDS | {"format", "runtime", "socket"}
+            or value["format"] != LOCAL or not isinstance(value["runtime"], str)
+            or not RUNTIME.fullmatch(value["runtime"]) or value["socket"] != str(directory / "socket/control.sock")
+            or value["root"] != str(directory / "root") or value["research_ledger"] != str(directory / READER)
+            or directory == RELEASE_STATE or RELEASE_STATE in directory.parents):
+        raise RuntimeError("Live Demo configuration does not match its directory")
     absolute(value["market_root"])
     return value
