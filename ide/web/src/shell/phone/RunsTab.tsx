@@ -40,7 +40,7 @@ function Notices() {
 
 /** The Runs tab, the phone's front page: every Live run and paper run still going as a card, each opening its page. */
 function Home() {
-  const { view } = useLiveTrading(), listing = usePaperRuns(), service = usePaperService(), now = useNow(5000);
+  const { view, read } = useLiveTrading(), listing = usePaperRuns(), service = usePaperService(), now = useNow(5000);
   const live = shownLive(view.runs), runs = listing?.runs ?? [];
   const going = runs.filter((r) => ACTIVE.has(r.state)), sealed = runs.length - going.length;
   const running = view.runs.filter((r) => r.running).length;
@@ -49,10 +49,10 @@ function Home() {
       <PhoneTop title="Runs" />
       <PhonePage>
         <Notices />
-        <PhoneHeading title="Live" aside={view.availability === "unavailable" && !view.runs.length ? "Not connected" : count(running, "running")} />
+        <PhoneHeading title="Live" aside={!read ? "Reading" : view.availability === "unavailable" && !view.runs.length ? "Not connected" : count(running, "running")} />
         <div className="space-y-2 px-3">
           {live.map((r) => <LiveCard key={r.id} run={r} now={now} />)}
-          {!live.length && <p className="text-dense text-fg-faint">No Live run. A run starts from the desktop.</p>}
+          {read && !live.length && <p className="text-dense text-fg-faint">No Live run. A run starts from the desktop.</p>}
         </div>
         <PhoneHeading title="Paper" aside={service === "absent" ? "Not served" : `${count(going.length, "running")} · ${count(sealed, "sealed")}`} />
         <div className="space-y-2 px-3 pb-4">

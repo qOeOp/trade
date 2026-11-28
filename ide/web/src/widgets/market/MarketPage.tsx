@@ -1,6 +1,6 @@
 import { useMemo, useState, type MouseEvent } from "react";
-import { plural } from "../../lib/format";
-import { coinsAt, level, into, MORE, type Color, type Node, type Size } from "../../model/market";
+import { brief, plural } from "../../lib/format";
+import { coinsAt, level, into, MORE, type Color, type Node, type Size, type Snapshot } from "../../model/market";
 import { layout } from "../../model/treemap";
 import { hoverAt, ripple } from "../../model/ripple/layout";
 import { heldCount } from "../../model/marketLocal";
@@ -14,6 +14,7 @@ import { Skeleton } from "../../ui/Missing";
 import { marketDown } from "./CoinsWindow";
 import { TextButton } from "../../ui/TextButton";
 import { Empty } from "../../ui/Waiting";
+import { useNow } from "../../ui/hooks/useNow";
 import { useSize } from "../../ui/hooks/useSize";
 
 const SIZES = [{ value: "marketCap", label: "Market cap" }, { value: "volume24h", label: "Volume 24h" }, { value: "oi", label: "Open interest" }] as const;
@@ -53,10 +54,16 @@ function Heatmap({ nodes, color, path, coin }: { nodes: readonly Node[]; color: 
   );
 }
 
+/** What a page drawing a held snapshot says while the overview service is offline: that, and how old the snapshot's prices are. */
+export function heldAge(snapshot: Snapshot | null, now: number): string {
+  const updated = snapshot?.sources.quotes?.updated ? Date.parse(snapshot.sources.quotes.updated) : NaN;
+  return Number.isFinite(updated) ? `Offline · prices from ${brief(now - updated)} ago` : "Offline · last prices held";
+}
+
 /** The Market page, in the editor's island: the whole perpetual market as a heatmap one level at a time,
  *  All showing the sectors, a sector its sub-sectors or coins, a sub-sector its coins (the unreadable
  *  tail folded into "+N more"). The island's
- *  header has the path, what the tiles' area and colour follow, and the colour scale; its foot names the
+ *  header has the path (and, while the service is offline, how old the held prices are), what the tiles' area and colour follow, and the colour scale; its foot names the
  *  sources, as CoinGecko asks. */
 const TILES = ["col-span-2 row-span-2", "col-span-1 row-span-2", "col-span-1 row-span-1", "col-span-1 row-span-1",
   "col-span-1 row-span-1", "col-span-1 row-span-1", "col-span-2 row-span-1"] as const;
@@ -68,13 +75,15 @@ export function MarketPage() {
   const labels = useMemo(() => path.map((p, i) => (p === MORE && snapshot ? level(snapshot, path.slice(0, i), size, color).at(-1)?.name ?? "More" : p)),
                          [snapshot, path, size, color]);
   const count = useMemo(() => (snapshot ? coinsAt(snapshot, path, size).length : 0), [snapshot, path, size]);
-  const down = marketDown(service);
+  const down = marketDown(service), now = useNow(10_000);
   if (down && (service === "absent" || !snapshot)) return <Empty title={down} />;
+  const held = service === "offline" ? heldAge(snapshot, now) : null;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The island's 12px inset less a breadcrumb's own 8px padding, so the first crumb's text sits on the inset. */}
       <div className="flex h-(--header-h) shrink-0 items-center gap-x-3 pr-3 pl-1 text-dense">
         <Breadcrumbs items={crumbs(path, labels)} />
+        {held !== null && <span className="shrink-0 whitespace-nowrap text-misses-fg">{held}</span>}
         <span className="shrink-0 whitespace-nowrap text-fg-faint">{snapshot ? `${plural(nodes.length, path.length ? "tile" : "sector")} · ${plural(count, "contract")}` : <Skeleton className="w-28" />}</span>
         <span className="ml-auto flex items-center gap-3">
           <DropdownChoice<Size> name="Size" label="Tile size" options={SIZES} value={size} onChange={marketSize.set} />

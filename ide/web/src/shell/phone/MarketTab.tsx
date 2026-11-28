@@ -20,6 +20,7 @@ import { usePaperRuns } from "../../state/paper";
 import { pnlClass } from "../../theme/roles";
 import { ago } from "./RunCards";
 import { PhoneTop } from "./PhoneTop";
+import { heldAge } from "../../widgets/market/MarketPage";
 
 const FIXED = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 type Yours = { where: string; held: Held };
@@ -60,7 +61,8 @@ export function MarketTab() {
   const g = snapshot?.global;
   return (
     <>
-      <PhoneTop title="Market" aside={updated !== null && Number.isFinite(updated) ? `Updated ${ago(updated, now)} ago` : undefined} />
+      <PhoneTop title="Market" aside={snapshot && service === "offline" ? <span className="text-misses-fg">{heldAge(snapshot, now)}</span>
+        : updated !== null && Number.isFinite(updated) ? `Updated ${ago(updated, now)} ago` : undefined} />
       <PhonePage>
         {!snapshot ? (
           service === "absent" ? <p className="p-4 text-dense text-fg-faint">Market data is not served by this IDE.</p>
