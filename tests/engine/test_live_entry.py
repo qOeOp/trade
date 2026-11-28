@@ -534,6 +534,8 @@ class NativeEntryTests(unittest.TestCase):
         self.session.node.handle().stop.assert_called_once()
         self.assertTrue(self.session.native_flat)
         self.assertTrue(self.session.failed and self.session.native_order_failure)  # a denial fails the run, as before
+        initialized = [row for row in self.read_events("order") if row["native"]["type"] == "OrderInitialized"]
+        self.assertEqual(len(initialized), len(self.engine.cache.orders()))  # each order's first event is journaled too
         self.assertEqual(self.read_events("unresolved"), [])
 
     def test_an_interruption_withdraws_entries_and_keeps_the_position_and_its_stop(self):

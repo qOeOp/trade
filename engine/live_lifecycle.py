@@ -15,7 +15,7 @@ from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, owned
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
-from engine.live_source import native_event, resend_close
+from engine.live_source import record_native
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
 # trims and reads whole at each start: every 10 s that is about 2.6 GB a year, every 60 s about 0.45 GB. Each entry's
@@ -75,21 +75,10 @@ class Closer(Strategy):
         self.session = session
 
     def on_order_event(self, event):
-        if type(event).__name__ in {"OrderDenied", "OrderRejected"}:
-            self.session.native_order_failure = self.session.failed = True
-            resend_close(self.session, self.cache, event)
-        self.record("order", event)
+        record_native(self.session, self, "order", event, stop=False)  # its stop begins once it is verified
 
     def on_position_event(self, event):
-        self.record("position", event)
-
-    def record(self, kind: str, event) -> None:
-        try:
-            payload = native_event(event)
-        except Exception:
-            self.session.failed = self.session.journal_failed = True
-        else:
-            self.session.event(kind, native=payload, strict=False)
+        record_native(self.session, self, "position", event, stop=False)
 
 
 class Observer(Strategy):
@@ -134,14 +123,8 @@ class Observer(Strategy):
         if session.connection_failed:
             return
         if event.state == SocketState.DISCONNECTED and not session.account_verified:
-            # The start was not verified: nothing was admitted. A start again ends as an interruption (the owner,
-            # 2026-11-25), or goes on ending as one; a stop or failure that came first keeps ending the run.
-            if session.armed_ns is not None and session.check_storage():
-                if not session.observe_stop_intent():
-                    session.give_back("venue_disconnected")
-                if session.interrupting:
-                    return
-            session.lose_connection("venue_disconnected")
+            if not session.give_back("venue_disconnected"):  # the start was not verified: nothing was admitted
+                session.lose_connection("venue_disconnected")
         else:
             live_connection.on_socket_state(session, event)
 
@@ -190,12 +173,9 @@ class Observer(Strategy):
                 try:
                     snapshot = commands.observed_account(session, "connected")
                 except Refusal as exc:
-                    if session.armed_ns is None or exc.code not in UNREAD:
+                    if exc.code not in UNREAD or not session.give_back("connected_account_unverified"):
                         raise
-                    # A start again whose connected read failed or is overdue (the owner, 2026-11-24). `live logs`
-                    # shows the line.
-                    print(str(exc), file=sys.stderr)
-                    session.give_back("connected_account_unverified")
+                    print(str(exc), file=sys.stderr)  # `live logs` shows the line
                     return
                 if snapshot is None:
                     return
@@ -298,10 +278,7 @@ def venue_held(session, positions: list) -> dict | None:
         snapshot = commands.observed_account(session, "stop")
         if snapshot is None:
             return None
-        legs: dict[tuple[str, str], Decimal] = {}
-        for row in snapshot["positions"]:
-            leg = (row["symbol"], row["positionSide"])
-            legs[leg] = legs.get(leg, Decimal(0)) + abs(Decimal(row["positionAmt"]))
+        legs = live_connection.venue_legs(snapshot)
         held = {}
         for position in positions:
             leg = (symbol_of(position.instrument_id), "LONG" if position.side == PositionSide.LONG else "SHORT")

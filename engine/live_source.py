@@ -218,6 +218,26 @@ def resend_close(session, cache, event) -> None:
     session.exits.discard(position)
 
 
+def record_native(session, owner, kind: str, event, *, stop: bool) -> None:
+    """Journal an instance's native order or position event. A denial the entry gate did not make, or a rejection,
+    fails the run (and, with `stop`, begins its stop); a close that never reached Binance is sent again."""
+    name = type(event).__name__
+    if kind == "order" and name in {"OrderDenied", "OrderRejected"} and not (
+            stop and name == "OrderDenied" and str(event.client_order_id) in session.denied):
+        session.native_order_failure = session.failed = True
+        if stop:
+            session.begin_stop("native_order_failure")
+        resend_close(session, native_cache(owner), event)  # read only here: a dispatching cache is borrowed
+    try:
+        payload = native_event(event)
+    except Exception:
+        session.failed = session.journal_failed = True
+        if stop:
+            session.begin_stop("native_event_encoding")
+    else:
+        session.event(kind, native=payload, strict=False)
+
+
 def native_event(event) -> dict:
     encoder = getattr(event, "to_dict", None)
     if callable(encoder):
@@ -331,19 +351,8 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
             callbacks[name] = _own_denial(callbacks[name], hook)
     for name in ("on_order_event", "on_position_event"):
         original = callbacks.get(name)
-        def wrapped(self, event, _original=original, _name=name):
-            if _name == "on_order_event" and type(event).__name__ in {"OrderDenied", "OrderRejected"} and not (
-                    type(event).__name__ == "OrderDenied" and str(event.client_order_id) in self._live.denied):
-                self._live.native_order_failure, self._live.failed = True, True
-                self._live.begin_stop("native_order_failure")
-                resend_close(self._live, native_cache(self), event)
-            try:
-                payload = native_event(event)
-            except Exception:
-                self._live.failed, self._live.journal_failed = True, True
-                self._live.begin_stop("native_event_encoding")
-            else:
-                self._live.event("order" if _name == "on_order_event" else "position", native=payload, strict=False)
+        def wrapped(self, event, _original=original, _kind=name[3:-6]):
+            record_native(self._live, self, _kind, event, stop=True)
             if _original:
                 return _original(self, event)
         callbacks[name] = wrapped

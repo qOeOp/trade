@@ -96,15 +96,26 @@ def start_observation(session: Session, purpose: str) -> None:
             session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
 
 
+def drop_observation(session: Session) -> None:
+    """Drop the outstanding account observation; an HTTP request already running is not cancelled."""
+    observation, session.account_observation = session.account_observation, None
+    if observation is not None:
+        observation.result.cancel()
+
+
+def next_entry(session: Session) -> None:
+    """While entries are open, the first entry still waiting takes its own account check."""
+    if session.pending_entries and session.account_observation is None and live_connection.entries_open(session):
+        start_observation(session, "entry")
+
+
 def discard_observation(session: Session, code: str = "LIVE_ENTRY_STOPPED", detail: str | None = None) -> None:
     """Drop the outstanding observation and every entry still waiting to be sent; each is journaled as refused."""
-    observation, session.account_observation = session.account_observation, None
+    drop_observation(session)
     for pending in [*session.pending_entries, *session.source_canceled]:
         live_connection.refused(session, pending, code, detail)
     session.pending_entries.clear()
     session.source_canceled.clear()
-    if observation is not None:
-        observation.result.cancel()  # Does not cancel an already running HTTP request.
 
 
 def refuse_entries(session: Session, code: str, detail: str | None = None) -> None:
@@ -205,9 +216,7 @@ def cancel_unsent(session: Session, match: Callable[[Any], bool]) -> set:
     client order IDs, and those of matching ones already waiting for that end."""
     found = [pending for pending in session.pending_entries if match(pending.order)]
     if found and found[0] is session.pending_entries[0]:  # the account check under way is for a cancelled entry
-        observation, session.account_observation = session.account_observation, None
-        if observation is not None:
-            observation.result.cancel()
+        drop_observation(session)
     session.pending_entries[:] = [pending for pending in session.pending_entries if pending not in found]
     session.source_canceled += found
     return {pending.order.client_order_id for pending in session.source_canceled if match(pending.order)}
@@ -237,8 +246,7 @@ def end_canceled(session: Session, observer: Strategy) -> None:
             live_connection.refused(session, pending, code, str(exc)[:1000])
             refuse_entries(session, code, str(exc))
             return
-    if session.pending_entries and session.account_observation is None and live_connection.entries_open(session):
-        start_observation(session, "entry")
+    next_entry(session)
 
 
 def dispatch_entry(session: Session) -> None:
@@ -290,8 +298,7 @@ def dispatch_entry(session: Session) -> None:
             session.pending_entries.pop(0)
             session.account_observation = None
             live_connection.deny(session, pending.order, "entry_clock_skew", pending.held_ns(), reason="clock")
-            if session.pending_entries and session.account_observation is None:
-                start_observation(session, "entry")
+            next_entry(session)
             return
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this
@@ -302,8 +309,7 @@ def dispatch_entry(session: Session) -> None:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
         pending.submit(pending.order, client_id=pending.client_id)
-        if session.pending_entries and session.account_observation is None:
-            start_observation(session, "entry")
+        next_entry(session)
     except Exception as exc:
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.
