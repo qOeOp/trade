@@ -143,6 +143,11 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(widgets["lineage"]["trail"], [{"candidate": "a@1", "x0": 4.5, "judgments": [4.5]}],
                          "the version it was is still on the trail")
         self.assertEqual(widgets["candidate-detail"]["default"], "b@1", "#3865: without one, the latest research run's version")
+        opened = copy.deepcopy(graph)
+        opened["candidates"].append({"id": "c@1", "parent": "b@1", "created_at": "2026-01-01T13:00:00",
+                                     "trials": [{"trial_id": 6, "purpose": "research", "status": None}]})
+        self.assertEqual(next(w for w in layout.build_view(opened)["widgets"] if w["type"] == "candidate-detail")["default"],
+                         "b@1", "a research trial still open or killed has no run")
         unrun = copy.deepcopy(graph)
         for c in unrun["candidates"]:
             c["trials"] = [t for t in c["trials"] if t["purpose"] != "research"]

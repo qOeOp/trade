@@ -205,8 +205,10 @@ def build_view(graph: dict) -> dict:
         streak -= 1
     held_since = gap(recs[streak]["at"]) if current else None
     runs = [t for c in candidates for t in research_runs(c)]
-    # Without a recommendation the line opens on the version of its latest research run, not one never replayed.
-    latest_run_version = max(((t["trial_id"], c["id"]) for c in candidates for t in research_runs(c)), default=(0, None))[1]
+    # Without a recommendation the line opens on the version of its latest research run (one that ran, as in last_run),
+    # not one never replayed.
+    latest_run_version = max(((t["trial_id"], c["id"]) for c in candidates for t in research_runs(c)
+                              if t.get("status", "") is not None), default=(0, None))[1]
     best = last_run(next(c for c in candidates if c["id"] == current)) if current else {}
     prediction_of = {n["id"]: n["prediction"] for n in nodes}
     priority = next((e for e in reversed(graph["events"]) if e["kind"] in PRIORITY_KINDS), None)
