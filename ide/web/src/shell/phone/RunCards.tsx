@@ -3,7 +3,7 @@ import type { PaperRun } from "../../lib/paperApi";
 import { clockTime, displayDay, zoneOffset, type TimeZone } from "../../lib/time";
 import { heldGap, heldGapLine, type HeldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
-import { away, liveHeld, liveSnapshot, paperEquity, paperHeld, paperIssues, type Fill } from "../../model/runSnapshot";
+import { away, liveSnapshot, paperEquity, paperHeld, paperIssues, unresolvedLine, type Fill } from "../../model/runSnapshot";
 import { Amount, Change, HeldLine, PhoneCard, PhoneNotice, Side } from "../../ui/PhoneParts";
 import { health } from "../../widgets/runs/RunTile";
 import { textClass } from "../../theme/roles";
@@ -39,13 +39,7 @@ export const FillLine = ({ fill, zone }: { fill: Fill; zone: TimeZone }) => (
 
 /** A Live run left unresolved: what it left open and where to deal with it (the phone does not close it). */
 export function UnresolvedNotice({ run }: { run: LiveRun }) {
-  const held = liveHeld(run);
-  return (
-    <PhoneNotice tone="fail">
-      {run.environment === "demo" ? "Demo" : "Live"} run {run.candidate} is unresolved{held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : ""}.
-      Reconcile it on the desktop, or close it in the Binance app.
-    </PhoneNotice>
-  );
+  return <PhoneNotice tone="fail">{unresolvedLine(run)}. Reconcile it on the desktop, or close it in the Binance app.</PhoneNotice>;
 }
 
 /** A held position's protection: each stop's trigger (nearest first) and how far the nearest is from the mark, or

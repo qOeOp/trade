@@ -5,7 +5,7 @@
 // order's latest event while it has not ended. Paper's come from the listing (paper/serve.py held()).
 import type { LiveEventRow } from "../lib/liveTradingDto";
 import { plural } from "../lib/format";
-import { amount, symbolOf, type Listing, type PaperRun } from "../lib/paperApi";
+import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/paperApi";
 import { START } from "./chain";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";
 import type { LiveRun } from "./liveTrading";
@@ -65,13 +65,20 @@ const stopsFor = (h: Held, working: readonly Working[]) => {
 /** How far a stop's trigger is from the mark, as a share of the mark. */
 export const away = (trigger: number | null, mark: number | null) => (trigger === null || mark === null || !mark ? null : Math.abs(trigger - mark) / mark);
 
-/** The orders whose latest native event has not ended them. */
+/** The orders whose latest native event has not ended them. An order's side, type, quantity, price and trigger
+ *  come from its latest event that carries each: Nautilus's OrderSubmitted and OrderAccepted carry only ids and
+ *  times, and OrderUpdated carries the amended quantity, price and trigger. */
 export function liveWorking(run: LiveRun): Working[] {
-  return latest(run.orders ?? [], (r) => r.client_order_id).flatMap((r) => ENDED.has(r.event_type) ? [] : [{
-    key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
-    qty: num(r.quantity), type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(r.trigger_price), price: num(r.price),
-    reduceOnly: false,
-  }]);
+  const orders = run.orders ?? [], key = (r: LiveEventRow) => r.client_order_id;
+  const fact = <K extends keyof LiveEventRow>(id: string, field: K) =>
+    orders.filter((o) => key(o) === id && o[field] !== undefined).sort((a, b) => (at(a) || 0) - (at(b) || 0)).at(-1)?.[field];
+  return latest(orders, key).flatMap((r) => {
+    if (ENDED.has(r.event_type)) return [];
+    const id = r.client_order_id!, side = fact(id, "order_side");
+    return [{ key: id, symbol: symbolOf(r.instrument_id), buy: side == null ? null : side === "BUY", qty: num(fact(id, "quantity")),
+      type: (fact(id, "order_type") ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(fact(id, "trigger_price")),
+      price: num(fact(id, "price")), reduceOnly: false }];
+  });
 }
 
 /** A Live run now: what it holds (marked at the overview's price, each with its stop), its working orders split into
@@ -115,6 +122,12 @@ export function liveStatus(run: LiveRun): LiveStatus {
   if (run.ended) return { word: "Ended", tone: "masked" };
   return { word: state ? state.replace(/_/g, " ") : "Unknown", tone: "misses" };
 }
+
+/** A Live run left unresolved, in words: "Live run rsi@1 is unresolved and left BTCUSDT long 0.002 open". */
+export const unresolvedLine = (run: LiveRun) => {
+  const held = liveHeld(run);
+  return `${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate} is unresolved${held.length ? ` and left ${held.map((h) => `${h.symbol} ${h.long ? "long" : "short"} ${fixed(h.qty)}`).join(", ")} open` : ""}`;
+};
 
 /** The Runs button's dot, on the desktop's stripe and the phone's tab: red while a Live run is unresolved or holds a
  *  position it cannot show a stop for, or the paper daemon does not answer; green while a Live or paper run runs. */

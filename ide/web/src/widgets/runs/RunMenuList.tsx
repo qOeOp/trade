@@ -7,6 +7,7 @@ import { TextButton } from "../../ui/TextButton";
 import { Icon } from "../../icons/Icon";
 import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
+import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { showLiveRun } from "../../state/liveWorkspace";
 import { usePaperRuns, usePaperService } from "../../state/paper";
@@ -16,11 +17,12 @@ import { textClass } from "../../theme/roles";
 import { RunList, runOrder } from "../paper/RunPicker";
 
 type Kind = "live" | "paper";
-type Phase = "all" | "active" | "waiting" | "ended";
-// A live run executes, has ended, or was prepared and not started; a paper run runs or is sealed.
-const livePhase = (r: LiveRun): Phase => (r.running ? "active" : r.ended ? "ended" : "waiting");
+type Phase = "all" | "unresolved" | "active" | "waiting" | "ended";
+// A live run is left unresolved (it ran and the account waits to be reconciled), executes, has ended, or was
+// prepared and not started; a paper run runs or is sealed.
+const livePhase = (r: LiveRun): Phase => (liveStatus(r).word === "Unresolved" ? "unresolved" : r.running ? "active" : r.ended ? "ended" : "waiting");
 const PHASES: Record<Kind, readonly [Phase, string][]> = {
-  live: [["all", "All"], ["active", "Running"], ["waiting", "Not started"], ["ended", "Ended"]],
+  live: [["all", "All"], ["unresolved", "Unresolved"], ["active", "Running"], ["waiting", "Not started"], ["ended", "Ended"]],
   paper: [["all", "All"], ["active", "Running"], ["ended", "Sealed"]],
 };
 
@@ -32,7 +34,7 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
 export function RunMenuList({ close }: { close: () => void }) {
   const paper = usePaperRuns()?.runs ?? [], service = usePaperService(), { run, liveRun, stage } = useShown();
   const { view } = useLiveTrading(), now = useNow();
-  const [kind, setKind] = useState<Kind>(stage === "live" ? "live" : "paper"), [phase, setPhase] = useState<Phase>("all"), [query, setQuery] = useState("");
+  const [kind, setKind] = useState<Kind>(stage === "live" || view.runs.some((r) => livePhase(r) === "unresolved") ? "live" : "paper"), [phase, setPhase] = useState<Phase>("all"), [query, setQuery] = useState("");
   const order = runOrder(paper, now);
   const paperPhase = (state: string): Phase => (ACTIVE.has(state) ? "active" : "ended");
   const counts = (k: Kind, p: Phase) => k === "live" ? view.runs.filter((r) => p === "all" || livePhase(r) === p).length
