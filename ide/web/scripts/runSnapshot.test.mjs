@@ -99,3 +99,15 @@ test("a position protected by two working stops keeps both triggers, nearest the
   assert.deepEqual(s.held.map((h) => h.stops), [[75880, 77000]]);
   assert.deepEqual(s.stops.map((o) => o.key).sort(), ["S-1", "S-2"]);
 });
+
+test("an accepted stop keeps the side and trigger its earlier events gave, and an amendment's trigger wins", () => {
+  const stop = { client_order_id: "S-9" };
+  const orders = [row("OrderInitialized", T, { ...stop, order_side: "SELL", order_type: "STOP_MARKET", trigger_price: "75239.9", quantity: "0.002" }),
+    row("OrderSubmitted", T + 100, stop), row("OrderAccepted", T + 200, stop)];
+  const long = [row("PositionOpened", T - 1000, { position_id: "P-9", side: "LONG", signed_qty: "0.002", avg_px_open: "76000" })];
+  const s = liveSnapshot(run({ orders, positions: long }));
+  assert.deepEqual(s.stops.map((o) => [o.key, o.buy, o.type, o.trigger, o.qty]), [["S-9", false, "stop market", 75239.9, 0.002]]);
+  assert.deepEqual(s.held[0].stops, [75239.9], "the accepted stop protects the long");
+  const amended = liveSnapshot(run({ orders: [...orders, row("OrderUpdated", T + 300, { ...stop, trigger_price: "75500", quantity: "0.002" })], positions: long }));
+  assert.deepEqual(amended.held[0].stops, [75500]);
+});
