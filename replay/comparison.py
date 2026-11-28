@@ -63,6 +63,7 @@ from pathlib import Path
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.history import bucket_end
 from engine.kline_events import LATE_NS, received
+from engine.order_rules import ENTRY_EQUITY_MULTIPLE
 from ledger import metrics
 from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences, price_places,
                            replay_equity)
@@ -552,31 +553,37 @@ def _gated(group: Mapping, gate: Mapping) -> bool:
         for row in group["orders"] if row["replay"] for decided in gate.get("refused", ()))
 
 
-def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping]) -> Decimal | None:
+def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | None) -> Decimal | None:
     """The funding the run's account did not book before the group's entry was decided (settlements: {settlement_ns,
     funding}), when the group's first difference is that entry's quantity and differs the way that funding moves an
-    equity-sized entry: larger on the run's side after a cost (negative funding), smaller after income. Else None."""
+    equity-sized entry: larger on the run's side after a cost (negative funding), smaller after income, by no more
+    notional than an entry of at most ENTRY_EQUITY_MULTIPLE times equity moves with it, plus one quantity step of
+    rounding (`step`, the contract's size increment; unknown, None). Else None."""
     row = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
-    if row is None or row["class"] != "quantity" or row["role"] != "entry" or None in (row["run"]["qty"], row["replay"]["qty"]):
+    if (row is None or step is None or row["class"] != "quantity" or row["role"] != "entry"
+            or None in (row["run"]["qty"], row["replay"]["qty"])):
         return None
     owed = sum((item["funding"] for item in unbooked
                 if item.get("funding") is not None and item["settlement_ns"] <= row["run"]["init_ns"]), Decimal(0))
-    larger = Decimal(row["run"]["qty"]) > Decimal(row["replay"]["qty"])
-    return owed if owed != 0 and larger == (owed < 0) else None
+    run_qty, replay_qty = Decimal(row["run"]["qty"]), Decimal(row["replay"]["qty"])
+    price = Decimal(row["run"]["price"] or row["run"]["trigger"] or 0)
+    within = abs(run_qty - replay_qty) * price <= ENTRY_EQUITY_MULTIPLE * abs(owed) + step * price
+    return owed if owed != 0 and (run_qty > replay_qty) == (owed < 0) and price > 0 and within else None
 
 
 def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[str, dict],
               contract: Mapping[str, dict], start: int, end: int, gate: Mapping | None = None,
               metered: Mapping[str, dict] | None = None, held: int | None = None,
               interrupted: Mapping[str, list[tuple[int, int]]] | None = None,
-              unbooked: Iterable[Mapping] = ()) -> list[dict]:
+              unbooked: Iterable[Mapping] = (), steps: Mapping[str, Decimal] | None = None) -> list[dict]:
     """Each group pair with its cause when it differs (CAUSES, in order; else unexplained), whether it is a
     look-ahead suspect, or the earlier difference it follows. `held`: when a Paper run of a source without the
     recovery protocol was first held (engine.paper_session; its first `resumed`): from then on it sent no entry and
     withdrew those it had, so a group that reaches past it may differ for that. `interrupted`: per contract, the
     [from, to) of the interruptions it was held over (paper.compare.interruptions); for a group reaching past `held`,
     the bars missing there are the hold's, not `missing_bar` evidence (every resume misses at least one).
-    `unbooked`: the settlements a Paper run's account did not book (_unbooked_size)."""
+    `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
+    (_unbooked_size)."""
     unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
@@ -616,7 +623,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         evidence["warmup"] = bool(warm and not warm["same"] and first < start + warm["reach_ns"])
         item = contract.get(symbol) or {"differs": [], "fees": []}
         evidence["terms"] = item["differs"] + (item["fees"] if group["stage"] == "fee" else [])
-        owed = _unbooked_size(group, unbooked)
+        owed = _unbooked_size(group, unbooked, (steps or {}).get(symbol))
         evidence["unbooked_funding"] = text(owed)
         known = {"missing_bar": evidence["missing_bars"] > 0, "late_bar": evidence["late_bars"] > 0,
                  "late_aggregate": evidence["late_aggregate_bars"] > 0,
@@ -753,7 +760,9 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
         mine, theirs = run_funding(run.get("settlements") or []), replay_funding(reports)
         compared = attribute([compare_group(a, b, mine, theirs) for a, b in pair(groups(run_orders), groups(replay_orders))],
                              found, warmed, contract, start, end, run.get("gate"), metered, run.get("held"),
-                             run.get("interrupted"), run.get("unbooked") or ())
+                             run.get("interrupted"), run.get("unbooked") or (),
+                             {symbol: Decimal(str(item["size_increment"])) for symbol, item in (run.get("terms") or {}).items()
+                              if item.get("size_increment") is not None})
         summary |= {"replay_orders": len(replay_orders),
                     "replay_fills": sum(bool(item["filled"]) for item in replay_orders),
                     "groups": len(compared),
