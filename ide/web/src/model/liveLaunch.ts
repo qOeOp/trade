@@ -109,7 +109,8 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   const wallet = venue?.wallet ?? null, available = venue?.available ?? null, budget = wallet === null ? null : cashFloor(wallet);
   const funds = wallet !== null && available !== null ? Math.min(Number(wallet), Number(available)) : null;
   const evidence = source?.read === "found" && launchSymbols(source, edits) ? source.evidence : null;
-  const unbacked = evidence?.state === "missing" && /^(LIVE_EVIDENCE_|$)/.test(check?.code ?? "");
+  // Only a refusal Live names as the evidence blames the missing replay; with no code the cause is unknown (#3919).
+  const missing = evidence?.state === "missing", unbacked = missing && !!check?.code?.startsWith("LIVE_EVIDENCE_");
   return [
     { id: "key", label: "API key", value: credential ? `${demo ? "Binance Demo" : "Binance Futures"} · ${credential.ref.slice(0, 8)}` : null,
       source: demo ? "Demo key saved in Settings" : "Live key saved in Settings", editable: false,
@@ -123,7 +124,8 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
         ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
         : check?.state === "failed" ? check.code ? refusalText(check.code)
-        : "Live refused the account. Its reason shows here once Live has kept the check's output, if the runner named a known one; the run's logs on the server (live logs) hold every line."
+        : "Live refused the account for a reason it did not name; the run's logs on the server (live logs) hold every line."
+          + (missing ? " Separately, no replay backs the candidate yet (Strategy: Replay evidence)." : "")
         : check?.state === "running" ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." },
     flag("trading", "Trading enabled", venue?.canTrade, true, "Binance reports trading disabled for this account."),
     flag("hedge", "Hedge mode", venue?.hedgeMode, true, "Live needs hedge mode. Turn it on in Binance Futures preferences."),

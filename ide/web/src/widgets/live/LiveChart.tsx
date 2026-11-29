@@ -3,10 +3,9 @@ import { ChartSkeleton } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
 import { fetchMinutes, type FetchedMinutes } from "../../lib/minutesApi";
 import type { JournalLine } from "../../lib/paperApi";
-import { liveChart } from "../../model/liveChart";
-import { heldGap } from "../../model/liveHeld";
+import { liveChart, liveLevel } from "../../model/liveChart";
 import type { Held, PriceLine } from "../../model/paper";
-import { liveHeld, liveSnapshot } from "../../model/runSnapshot";
+import { liveSnapshot } from "../../model/runSnapshot";
 import type { LiveRun } from "../../model/liveTrading";
 import { CandleChart } from "../paper/CandleChart";
 
@@ -23,13 +22,7 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   const [read, setRead] = useState<{ key: string; got: FetchedMinutes } | null>(null);
   // The last window read whole: kept drawn while the next is read, and when a read fails.
   const [drawn, setDrawn] = useState<{ head: string; bars: JournalLine[] } | null>(null);
-  // The position and its protective stops as the run's native events last leave them (as LiveHoldings lists them),
-  // marked No stop where the latest check of the stops at Binance found it without one.
-  const held = useMemo<Held | null>(() => {
-    if (!plan) return null;
-    const mine = liveHeld(run).find((h) => h.symbol === plan.symbol && h.entry !== null), gap = mine && heldGap(run.heldAlert, mine.symbol, mine.long);
-    return mine ? { long: mine.long, quantity: gap ? Number(gap.position) || mine.qty : mine.qty, average: mine.entry!, pnl: null, ...gap ? { warn: "No stop" } : {} } : null;
-  }, [run.heldAlert, run.positions, plan?.symbol]);
+  const held = useMemo<Held | null>(() => (plan ? liveLevel(run, plan.symbol) : null), [run.heldAlert, run.positions, run.ended, plan?.symbol]);
   const stops = useMemo<PriceLine[]>(() => {
     if (!plan) return NONE;
     return liveSnapshot(run).stops.filter((o) => o.symbol === plan.symbol).map((o) =>

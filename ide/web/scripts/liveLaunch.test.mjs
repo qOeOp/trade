@@ -137,16 +137,17 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy: Replay evidence).");
   assert.equal(model.startBlocker({ ...input, source: source(found) }), null);
   assert.equal(model.ready(cols), false);
-  // Live reads the account, then refuses the check for want of evidence: the wallet is shown, the reason says why.
-  const failed = columns(view(), checked({ hostState: "preflight_failed", accountCheck: { state: "failed", readAt: null } }), { source: missing });
+  // A failed check with no code is not blamed on the missing replay: the cause is unnamed, the missing replay a separate fact (#3919).
+  const failed = columns(view(), checked({ hostState: "preflight_failed", accountCheck: { state: "failed", readAt: null, code: null } }), { source: missing });
   assert.equal(row(failed, "wallet").value, "100");
-  assert.match(row(failed, "check").reason, /no replay backs the candidate yet/);
+  assert.match(row(failed, "check").reason, /^Live refused the account for a reason it did not name;.* Separately, no replay backs the candidate yet/);
+  assert.doesNotMatch(row(failed, "check").reason, /then stopped/);
   // A condition Live refuses before it looks at evidence is named, not blamed on the missing replay (#3908).
   const clock = columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: "LIVE_CLOCK" } }), { source: missing });
   assert.equal(row(clock, "check").reason, model.refusalText("LIVE_CLOCK"));
   const evidenceCode = columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: "LIVE_EVIDENCE_MISSING" } }), { source: missing });
   assert.match(row(evidenceCode, "check").reason, /no replay backs the candidate yet/);
-  assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: null } })), "check").reason, /Live refused the account\. Its reason shows here/);
+  assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: null } })), "check").reason, /^Live refused the account for a reason it did not name; [^.]*\.$/);
   // Once Live has kept the check's output, the row says which condition failed, not a list of guesses (#3891).
   assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: "LIVE_MARGIN_MODE" } })), "check").reason, /cross margin/);
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const { liveChart } = await namespace("model/liveChart.ts");
+const model = await namespace("model/liveChart.ts"), { liveChart } = model;
 const { chartLevels } = await namespace("widgets/paper/chartLevels.ts");
 
 const MIN = 60_000, T = Date.UTC(2026, 10, 6, 20, 3), ns = (ms) => String(BigInt(ms) * 1_000_000n);
@@ -52,4 +52,15 @@ test("a position the stop check found without its stop is a level on the contrac
   assert.deepEqual(parts({ long: true, quantity: 0.002, average: 75_893, pnl: null, warn: "No stop" }), [["Long", "up"], ["0.002", "fg"], ["No stop", "fail"]]);
   assert.deepEqual(parts({ long: true, quantity: 0.002, average: 75_893, pnl: null }), [["Long", "up"], ["0.002", "fg"]], "no warning, as every other chart draws it");
   assert.equal(level({ long: true, quantity: 0.002, average: 75_893, pnl: null, warn: "No stop" }).price, 75_893);
+});
+
+test("a Hedge pair's level names the leg the capsule shows: the one without its stop, else the first (#3949)", () => {
+  const { liveLevel } = model;
+  const pos = (id, ms, side, qty, px) => ({ event_type: "PositionOpened", ts_event: ns(ms), observed_ns: ns(ms), instrument_id: "BTCUSDT-PERP.BINANCE", position_id: id, side, signed_qty: qty, avg_px_open: px });
+  const pair = run({ running: true, positions: [pos("P1", T, "LONG", "0.002", "75000"), pos("P2", T + 1000, "SHORT", "-0.001", "75100")] });
+  const gap = (side) => ({ word: "Holding, no stop", tone: "fail", body: "", note: null, gaps: [{ symbol: "BTCUSDT", side, position: "0.001", stops: "0" }] });
+  assert.deepEqual(liveLevel({ ...pair, heldAlert: gap("SHORT") }, "BTCUSDT"), { long: false, quantity: 0.001, average: 75100, pnl: null, warn: "No stop" });
+  assert.deepEqual(liveLevel({ ...pair, heldAlert: gap("LONG") }, "BTCUSDT"), { long: true, quantity: 0.001, average: 75000, pnl: null, warn: "No stop" });
+  assert.deepEqual(liveLevel(pair, "BTCUSDT"), { long: true, quantity: 0.002, average: 75000, pnl: null });
+  assert.equal(liveLevel({ ...pair, ended: true }, "BTCUSDT"), null, "an ended run holds no level");
 });
