@@ -89,6 +89,12 @@ def live_compare_daily(args):
     return daily.run(args.root, args.market_root, args.today)
 
 
+def live_wallet_replay(args):
+    from live import wallet_replay
+    return wallet_replay.replay_one(args.root, args.research_ledger, args.market_root, args.research_at, args.trial_id,
+                                    args.balance, args.runtime)
+
+
 def live_paper_compare(args):
     from live import reconcile
     from paper import compare
@@ -212,4 +218,19 @@ COMMANDS = [
         "returned as the reason, never raised"), ROOT,
          option("--paper-ledger", required=True, type=Path, help="the Paper database's reader profile"),
          MARKET_ROOT, option("--paper-id", required=True, type=int, help="the sealed Paper run")),
+    command(live_wallet_replay, "live", "wallet-replay", "replay a sealed research run of a candidate from a wallet's "
+         "balance on Live's execution image for Live admission (the control's replay container; live.wallet_replay)", (
+        "one sealed run at a research commit through the research reader profile (--research-ledger); the market "
+        "directory (--market-root); the execution image (--runtime)",
+        "wallet-replay.lock and wallet-replay-tmp/ under the root (the working directory, removed after); never a "
+        "database, credential, order or venue connection",
+        "trial_id, starting_balance_usdt, status (passed: the replay's audit passed; invalid), problems, market_day, "
+        "headline",
+        "LIVE_RECORD_UNAVAILABLE (the root); LIVE_DIRECTORY (wallet-replay-tmp); LIVE_CONFIG (the balance); the "
+        "replay's own refusals"), ROOT,
+         option("--research-ledger", required=True, type=Path, help="the research ledger's reader profile"),
+         MARKET_ROOT, option("--research-at", required=True, help="the research commit the run is read at"),
+         option("--trial-id", required=True, type=int, help="the sealed research run"),
+         option("--balance", required=True, help="the starting balance in USDT, the wallet's"),
+         option("--runtime", required=True, help="the execution image")),
 ]

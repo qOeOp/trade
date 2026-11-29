@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 from engine.live_errors import LiveRefusal
 from shared.http import send_json, trusted
 from live import authority, configuration, control, credentials, daily, notify, reconcile, release, runs, state
+from live import wallet_replay
 
 
 MAX_BODY = 64 * 1024
@@ -33,6 +34,7 @@ ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]{0,8})"
 SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
 LEVERAGE = r"[1-9][0-9]{0,2}"  # a run's leverage as the page types it; control.evidence_view bounds it
+WALLET = r"[0-9]{1,13}(?:\.[0-9]{1,2})?"  # a wallet balance in USDT a replay starts from; wallet_replay.balance bounds it
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -99,11 +101,16 @@ def write_route(path: str) -> tuple[str, str | None]:
 
 
 def read(config: configuration.Configuration, path: str, *, binding: release.Binding | None = None,
-         evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None) -> dict:
+         evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
+         replays: wallet_replay.WalletReplays | None = None, start: bool = False) -> dict:
+    """A GET's answer; `start` (a POST from the page, live_proxy's same-origin and token check) is the only way to the
+    `/wallet/<W>` path, which starts a replay at that wallet."""
     if path == "/api/live":
         return control.listing(config, binding=binding)
     match = re.fullmatch(CANDIDATE + r"(?:/(history)|/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
-                         + SYMBOLS + "))?", path)
+                         + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
+    if match and bool(match[9]) != start:
+        raise configuration.fail()
     if match:
         ref = f"{match[1]}@{match[2]}"
         if match[3]:
@@ -115,17 +122,20 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
         if match[6]:
             if evidence is None:  # read only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
+            if match[9] and replays is None:  # replayed only by the serving control, in the background
+                raise state.fail("LIVE_RECORD_UNAVAILABLE", "the serving Live control replays at the wallet")
             return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[8]).split(",")),
-                                         match[7])
+                                         match[7], replays, match[9])
         return control.candidate(config, ref)
-    match = re.fullmatch(r"/api/live/runs/" + RUN, path)
+    match = None if start else re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
         return control.run_view(config, match[1])
     raise configuration.fail()
 
 
 def handler(config_file: Path, config: configuration.Configuration, *, binding: release.Binding | None = None,
-            evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None):
+            evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
+            replays: wallet_replay.WalletReplays | None = None):
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status: int, value: dict):
             with suppress(OSError):
@@ -139,7 +149,8 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
 
         def do_GET(self):
             try:
-                result = read(config, self.route(), binding=binding, evidence=evidence, reconciliation=reconciliation)
+                result = read(config, self.route(), binding=binding, evidence=evidence, reconciliation=reconciliation,
+                              replays=replays)
                 self.answer(200, {"ok": True, "data": result})
             except Exception as exc:
                 code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
@@ -147,7 +158,8 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
 
         def do_POST(self):
             try:
-                action, target = write_route(self.route())
+                path = self.route()
+                action, target = ("wallet", None) if "/wallet/" in path else write_route(path)
                 lengths = self.headers.get_all("Content-Length", [])
                 if (self.headers.get("Transfer-Encoding") or len(lengths) != 1
                         or not lengths[0].isascii() or not lengths[0].isdigit()
@@ -160,6 +172,15 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                 body = decode(data)
             except Exception:
                 self.answer(400, control.error("LIVE_CONFIG"))
+                return
+            if action == "wallet":  # the serving control starts it in the background; no command process
+                try:
+                    found = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
+                                 replays=replays, start=True)
+                    self.answer(200, {"ok": True, "data": found})
+                except Exception as exc:
+                    self.answer(400 if not isinstance(exc, LiveRefusal) or exc.code == "LIVE_CONFIG" else 409,
+                                control.error(exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"))
                 return
             status, result = command(config_file, action, target, body, binding=binding)
             self.answer(status, result)
@@ -187,7 +208,8 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 @contextmanager
 def listener(config: configuration.Configuration, config_file: Path, *, binding: release.Binding | None = None,
-             evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None):
+             evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
+             replays: wallet_replay.WalletReplays | None = None):
     directory = state.private_directory(config.socket.parent)
     # This empty process lease protects only this socket inode. Account operations still
     # use the original account.lock, never this lease or a second lifecycle mutex.
@@ -211,7 +233,7 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
                 raise configuration.fail()
             config.socket.unlink()
         server = Server(str(config.socket), handler(config_file, config, binding=binding, evidence=evidence,
-                                                    reconciliation=reconciliation))
+                                                    reconciliation=reconciliation, replays=replays))
         os.chmod(config.socket, 0o600)
         identity = config.socket.stat().st_ino
         try:
@@ -266,6 +288,8 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     evidence = control.Evidence()
     # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
     reconciliation = reconcile.Reconciliation()
+    # Asked by the page (a wallet to replay at) and by preparation (wallet_replay.ask); each replay in its own container.
+    replays = wallet_replay.WalletReplays()
 
     def reader():
         # Its own thread: reading replay evidence runs the execution image's probe, never delaying a request.
@@ -285,7 +309,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     previous = {}
     try:
         with listener(config, config_file, binding=binding, evidence=evidence,
-                      reconciliation=reconciliation) as server:
+                      reconciliation=reconciliation, replays=replays) as server:
             worker = threading.Thread(target=maintain)
             sender = threading.Thread(target=notifier)
             checker = threading.Thread(target=reader, daemon=True)

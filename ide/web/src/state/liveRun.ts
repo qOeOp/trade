@@ -83,17 +83,30 @@ export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | nul
 }
 
 /** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control
- *  and asked again while it is checking (or did not answer); null until a found candidate, valid contracts and a valid
- *  leverage are given. Only replays at the run's leverage back it (live/runs.py _evidence). */
-export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null, leverage: string | null): LiveEvidenceRead | null {
+ *  and asked again while it is checking, replaying from a wallet, or did not answer; null until a found candidate, valid
+ *  contracts and a valid leverage are given. Only replays at the run's leverage back it (live/runs.py _evidence).
+ *  `replay` asks once (a POST: only this page starts one) for a replay from that wallet balance (live/wallet_replay.py); `n` asks again for the same one. */
+export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null, leverage: string | null,
+  replay: { wallet: string; n: number } | null = null): LiveEvidenceRead | null {
   const candidate = source?.read === "found" ? source.candidate : null;
-  const key = candidate && symbols && leverage ? `${candidate}/${leverage}/${symbols.join(",")}` : null;
+  const base = candidate && symbols && leverage ? `${candidate}/${leverage}/${symbols.join(",")}` : null;
+  const key = base && replay ? `${base}/wallet/${replay.wallet}#${replay.n}` : base;
   const [found, setFound] = useState<{ key: string; evidence: LiveEvidenceRead } | null>(null);
   useEffect(() => {
-    if (!key || !candidate || !symbols || !leverage) return;
-    const ask = () => liveApi<LiveEvidenceReadDto>(`${candidatePath(candidate)}/evidence/${leverage}/${symbols.join(",")}`).catch(() => null);
-    return polled(ask, (read) => read?.state === "checking" ? CHECKING_MS : !read || read.state === "unknown" ? UNKNOWN_MS : null,
-      (read) => setFound({ key, evidence: read ? liveEvidencePresentation(read) : { state: "unknown", replays: [], tolerance: "0" } })).stop;
+    if (!key || !base || !candidate || !symbols || !leverage) return;
+    const path = `${candidatePath(candidate)}/evidence/${leverage}/${symbols.join(",")}`;
+    let wallet = replay?.wallet ?? null, refusal: string | null = null;
+    const ask = async (): Promise<LiveEvidenceReadDto | null> => {
+      if (wallet !== null) {
+        const at = wallet;
+        wallet = null;  // asked once: later asks only read how it goes
+        try { return await liveApi<LiveEvidenceReadDto>(`${path}/wallet/${at}`, { body: {} }); } catch (error) { refusal = error instanceof LiveApiError ? error.code : "LIVE_RECORD_UNAVAILABLE"; }
+      }
+      return liveApi<LiveEvidenceReadDto>(path).catch(() => null);
+    };
+    return polled(ask, (read) => read?.state === "checking" || read?.wallet_replays?.some((item) => item.state === "replaying") ? CHECKING_MS
+      : !read || read.state === "unknown" ? UNKNOWN_MS : null,
+      (read) => setFound({ key, evidence: read ? liveEvidencePresentation(read, refusal) : { state: "unknown", replays: [], tolerance: "0", walletRefusal: refusal } })).stop;
   }, [key]);
   return key && found?.key === key ? found.evidence : key ? { state: "checking", replays: [], tolerance: "0" } : null;
 }

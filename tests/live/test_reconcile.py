@@ -255,7 +255,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.failure(1, "", "a warning\n" + refusal + "\n"),
                          "LIVE_RECORD_UNAVAILABLE: the root cannot be read")
         self.assertEqual(self.failure(137, "", "Traceback (most recent call last):\n  MemoryError\n"),
-                         "the comparison container exited with status 137")
+                         "the container exited with status 137")
         self.assertEqual(self.failure(0, "not json"), "the comparison container returned no result for its run")
         timeout = subprocess.TimeoutExpired("docker", reconcile.daily.CONTAINER_SECONDS)
         self.assertEqual(self.failure(ran=timeout), "the comparison container ran longer than 6 hours")

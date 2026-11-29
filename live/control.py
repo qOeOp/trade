@@ -15,6 +15,7 @@ from engine.live_venue import EVIDENCE_TOLERANCE
 from ledger import db, paper as paper_records
 from shared.errors import Refusal
 from live import admission, authority, configuration, credentials, key, notify, reconcile, release, runs, state, views
+from live import wallet_replay
 
 
 REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
@@ -56,6 +57,8 @@ MESSAGES = {
     "LIVE_NOTIFY_UNCONFIGURED": "Save a Telegram bot token first.",
     "LIVE_NOTIFY_STORE": "The private notification settings are unavailable.",
     "LIVE_NOTIFY_BUSY": "Another Live control is sending notifications. Try again in a moment.",
+    "LIVE_REPLAY_BUSY": "Live is replaying another candidate or balance. Ask again once it ends.",
+    "LIVE_REPLAY_BASE_MISSING": "No passed sealed run of this candidate on these contracts at this leverage to replay at the wallet.",
 }
 
 
@@ -139,14 +142,25 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
-                  leverage: str) -> dict:
+                  leverage: str, replays: wallet_replay.WalletReplays | None = None, wallet: str | None = None) -> dict:
     """The replay evidence of `ref` at the research head on `symbols` at `leverage`, read in the background
-    (Evidence)."""
+    (Evidence), with the control's replays at a wallet (`replays`, live.wallet_replay): `wallet` asks for one at that
+    balance, started in the background. A passed one counts as found evidence, as preparation counts it."""
     if not is_leverage(leverage):
         raise configuration.fail()
     head = candidate(config, ref)
-    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols), leverage)),
-            "research_at": head["research_at"]}
+    key = (head["research_at"], head["source_sha256"], tuple(symbols), leverage)
+    result = {**evidence.request(config, key), "research_at": head["research_at"],
+              "source_sha256": head["source_sha256"], "wallet_replays": []}
+    if replays is not None:
+        at = (head["source_sha256"], tuple(symbols), leverage)
+        attempts = replays.start(config, head["research_at"], at, wallet) if wallet is not None else replays.view(at)
+        passed = [{"trial_id": item["trial_id"], "starting_balance_usdt": item["starting_balance_usdt"]}
+                  for item in attempts if item["state"] == "passed"]
+        if passed and result["state"] in ("found", "missing"):
+            result.update(state="found", replays=[*result["replays"], *passed])
+        result["wallet_replays"] = attempts
+    return result
 
 
 def history_view(config: configuration.Configuration, ref: str) -> dict:
@@ -210,6 +224,12 @@ def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
     return state.encode(membership)
 
 
+def _rescaled(config: configuration.Configuration, ref: str, leverage: str):
+    """Preparation's replays at a wallet: this runs in `live web-command`, so it asks the serving control
+    (evidence_view)."""
+    return lambda source_sha256, symbols: wallet_replay.ask(config, ref, source_sha256, symbols, leverage)
+
+
 def _prepare(config: configuration.Configuration, root: Path, body: dict, request_id: str) -> None:
     """Prepare body's run: the candidate at the research head, the chosen contracts, their membership and the run
     settings, frozen in its manifest. Sent again, a published run is returned as it is (runs.prepared_locked), never
@@ -224,7 +244,8 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
         research_at = reader.resolved_commit
     manifest = runs.prepare_locked(root, run_id, research, research_at, candidate, symbols,
                                    _universe(config, symbols), path, config.runtime, **settings,
-                                   market_root=config.market_root, request_id=request_id, credential_ref=ref)
+                                   market_root=config.market_root, request_id=request_id, credential_ref=ref,
+                                   rescaled=_rescaled(config, candidate, settings["leverage"]))
     # A failed review cannot open a venue connection.
     runs.review(research, manifest)
 

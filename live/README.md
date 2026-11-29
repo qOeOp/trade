@@ -47,9 +47,14 @@ still check the account, so the wallet a replay must start near is read before t
 account observation, makes every other check and then refuses `LIVE_EVIDENCE_MISSING`; its start (`run`) is refused
 `LIVE_EVIDENCE_MISSING` by the control before any key or container, and by the runner too, so a run is prepared again
 once a replay exists (decided 2026-11-21, `docs/plans/live-wallet-read-first-20261121.zh.md`). In `preflight` and `run`
-the runner then needs one that started within 10% of the USDT wallet it observes, or refuses `LIVE_EVIDENCE_BALANCE`. To back a run, replay the candidate at the wallet: `candidate export`,
-then `replay explore` of that file with `--starting-balance` the wallet and the run's `--symbols`, inside the
-window of one of its research trials.
+the runner then needs one that started within 10% of the USDT wallet it observes, or refuses `LIVE_EVIDENCE_BALANCE`. To back a run, the launch page's Replay at wallet
+asks the serving control to replay the newest passed sealed run of the source on exactly the run's symbols in `bars` at
+the run's leverage by its own recorded identity, changing only the starting balance (the wallet the account check read,
+to the cent below) and the image (the execution image), in a child container of its own image (`live wallet-replay`,
+`live/wallet_replay.py`; one at a time). Nothing is stored: the control holds each attempt and its audit's outcome in
+memory and the page shows them; preparation asks the control and records a passed one as an `evidence` entry naming
+that sealed run, at the wallet's balance, on the execution image, after checking the sealed run would back the run
+itself (2026-11-29, "Keep gates, add buttons").
 Last, `start` needs a reconciled Paper run of the source (`live/reconcile.py`; preparation and the account check do
 not, so the wallet is read while Paper runs): a sealed run whose status is
 `complete`, of the same `source_sha256` on the same contract set, whose image reports Live's replay code, not held after

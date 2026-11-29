@@ -5,6 +5,7 @@ import { selectedCredential, type LiveCredential, type LiveEnvironment, type Liv
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
 import { historyBlocker, historyRow, targetRow } from "./liveHistory";
 import { paperRow } from "./livePaper";
+import { walletRow } from "./liveWallet";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 /** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
 export type Mark = "pass" | "fail" | "wait" | "shown";
@@ -31,7 +32,6 @@ export type LaunchInput = {
   targets: { max_drawdown?: number | null; annual_return?: number | null } | null;
 };
 const CHECK = "Account check", NO_VERSION = "Select a version in the research graph.";
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =>
   edits[id] ?? view.planFields.find((field) => field.id === id)?.value ?? null;
 /** The value of each run setting as this page would prepare it. */
@@ -86,7 +86,7 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
         unit: evidence.state === "found" ? `at ${replays} USDT` : null,
         mark: evidence.state === "found" ? "pass" : evidence.state === "missing" ? "fail" : "wait",
         reason: evidence.state === "found" ? `Passed replays of this source on these contracts at ${leverage}×, on the execution image's replay code.`
-          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger.`
+          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. Check account reads the wallet; Live then replays the candidate's sealed run from it (Account: Replay at wallet).`
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
     // Paper reconciles source and contracts only (live/control.py paper_view): the leverage does not hold it back.
@@ -110,10 +110,6 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   const funds = wallet !== null && available !== null ? Math.min(Number(wallet), Number(available)) : null;
   const evidence = source?.read === "found" && launchSymbols(source, edits) ? source.evidence : null;
   const unbacked = evidence?.state === "missing" && /^(LIVE_EVIDENCE_|$)/.test(check?.code ?? "");
-  const found = evidence?.state === "found" ? evidence : null, tolerance = found ? Number(found.tolerance) : 0;
-  const nearest = wallet !== null && found?.replays.length
-    ? found.replays.reduce((best, row) => Math.abs(Number(row.balance) - Number(wallet)) < Math.abs(Number(best.balance) - Number(wallet)) ? row : best) : null;
-  const near = nearest !== null && wallet !== null && Math.abs(Number(nearest.balance) - Number(wallet)) <= tolerance * Number(wallet);
   return [
     { id: "key", label: "API key", value: credential ? `${demo ? "Binance Demo" : "Binance Futures"} · ${credential.ref.slice(0, 8)}` : null,
       source: demo ? "Demo key saved in Settings" : "Live key saved in Settings", editable: false,
@@ -145,13 +141,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       reason: budget === null ? notYet ?? closed ?? "Set from the wallet the account check reads."
         : funds === null || Number(budget) > funds ? "More than the USDT the wallet has available. Add USDT at Binance."
         : "Each entry needs this much USDT in the wallet and available, a last line should the drawdown brake fail." },
-    { id: "near", label: "Replay at wallet", source: "Replay evidence and the wallet", editable: false, required: Boolean(found),
-      value: nearest ? nearest.balance : null, unit: nearest ? "USDT" : null,
-      mark: !found ? "shown" : wallet === null ? "wait" : near ? "pass" : "fail",
-      reason: !found ? closed ?? "Compared once replay evidence of the candidate on these contracts is found."
-        : wallet === null ? `A replay must start within ${percent(tolerance)} of the wallet; compared after the account check.`
-        : near ? `Within ${percent(tolerance)} of the wallet.`
-        : `No replay started within ${percent(tolerance)} of the ${wallet} USDT wallet. The Agent replays the candidate at the wallet.` },
+    walletRow(evidence, wallet, closed),
   ];
 }
 

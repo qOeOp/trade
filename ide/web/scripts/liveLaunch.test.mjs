@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as React from "react";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveTrading"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveTrading", "model/liveWallet"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -131,7 +131,7 @@ test("the Demo switch binds the demo key alone, never the live one, and checks n
 test("missing replay evidence fails its row and holds back Start, not the account check, which shows the wallet (G-69)", () => {
   const missing = source({ state: "missing", replays: [], tolerance: "0.1" }), cols = columns(view(), checked(), { source: missing });
   assert.equal(row(cols, "evidence").mark, "fail");
-  assert.match(row(cols, "evidence").reason, /The Agent runs one at your wallet's balance/);
+  assert.match(row(cols, "evidence").reason, /Check account reads the wallet; Live then replays the candidate's sealed run from it \(Account: Replay at wallet\)/);
   const input = { view: view(), source: missing, edits: {}, checked: null, reading: null, targets: null, environment: "live" };
   assert.equal(model.checkBlocker(input, true), null, "the check reads the wallet a replay must start near");
   assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy: Replay evidence).");
@@ -223,8 +223,37 @@ test("the account rows answer from the check: modes, funds, and a replay that st
   assert.equal(row(columns(view()), "budget").mark, "wait");
   const far = columns(view(), checked({ venue: { ...checked().venue, wallet: "200", available: "200" } }));
   assert.equal(row(far, "near").mark, "fail");
-  assert.match(row(far, "near").reason, /within 10\.0% of the 200 USDT wallet\. The Agent replays/);
+  assert.match(row(far, "near").reason, /within 10\.0% of the 200 USDT wallet\. Live can replay the candidate's sealed run from it\./);
   assert.equal(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null } })), "withdraw").mark, "fail");
+});
+
+test("a replay from the wallet: offered once the wallet is read and no replay is near it, then said as it goes (live/wallet_replay.py)", async () => {
+  const wallet = await namespace("model/liveWallet.ts", { sources: [], packages: [] });
+  const item = (state, over = {}) => ({ trialId: 12, balance: "200.00", state, problems: [], reason: null, annualReturn: null, maxDrawdown: null, ...over });
+  const far = { ...found, wallet: [] }, missing = { state: "missing", replays: [], tolerance: "0.1", wallet: [] };
+  assert.equal(wallet.walletAction(far, null), false, "not before the account check reads the wallet");
+  assert.equal(wallet.walletAction(far, "200"), true, "95 USDT is not near a 200 USDT wallet");
+  assert.equal(wallet.walletAction(missing, "200"), true, "nor is no replay at all");
+  assert.equal(wallet.walletAction(far, "100"), false, "near: nothing to replay");
+  assert.equal(wallet.walletAction({ ...far, wallet: [item("replaying")] }, "200"), false, "one runs already");
+  assert.equal(wallet.replayBalance("200.129999"), "200.12", "the wallet to the cent below");
+  const row = (evidence, at = "200") => wallet.walletRow(evidence, at, null);
+  assert.match(row(missing).reason, /^No replay of the candidate on these contracts\. Live can replay its sealed run from the 200 USDT wallet\.$/);
+  assert.equal(row(missing).mark, "shown", "nothing is compared before any replay");
+  const running = row({ ...missing, wallet: [item("replaying")] });
+  assert.deepEqual([running.mark, running.required], ["wait", true]);
+  assert.match(running.reason, /^Live is replaying sealed run 12 from 200\.00 USDT on the execution image\./);
+  const invalid = row({ ...far, wallet: [item("invalid", { problems: ["AUDIT_FAILED"] })] });
+  assert.equal(invalid.mark, "fail");
+  assert.match(invalid.reason, /did not pass its audit \(AUDIT_FAILED\); it backs no run\.$/);
+  assert.match(row({ ...far, wallet: [item("failed", { reason: "the replay container exited 1: boom" })] }).reason, /Live could not replay sealed run 12 from 200\.00 USDT: the replay container exited 1: boom\./);
+  assert.match(row({ ...far, walletRefusal: "LIVE_REPLAY_BASE_MISSING" }).reason, /No passed sealed run of this candidate on these contracts at this leverage/);
+  const passed = row({ ...found, replays: [...found.replays, { trialId: 12, balance: "200.00" }], wallet: [item("passed", { annualReturn: 0.2, maxDrawdown: 0.1 })] });
+  assert.deepEqual([passed.mark, passed.value], ["pass", "200.00"]);
+  assert.match(passed.reason, /^Within 10\.0% of the wallet\. Replayed sealed run 12 from 200\.00 USDT: its audit passed, 20\.0% a year, drawdown 10\.0%\.$/);
+  // A run records the replays found when it was prepared: one found later changes the key, so the page prepares anew.
+  assert.notEqual(wallet.evidenceKey(found), wallet.evidenceKey({ ...found, replays: [...found.replays, { trialId: 12, balance: "200.00" }] }));
+  assert.equal(wallet.evidenceKey(missing), "");
 });
 
 test("targets are shown with their answer but never hold back the start; another run on the account does", () => {
@@ -267,7 +296,7 @@ const named = (tree, name) => all(tree).find((node) => node.type?.name === name)
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("the first click arms the start in place; the second starts the checked run with its source as the confirmation", async () => {
-  const state = { draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: true }, shown: [] }, calls = [];
+  const state = { draft: { version: "rsi@4", edits: {}, preparedId: "web-check", backed: "12@95" }, shown: [] }, calls = [];
   const render = await page(state);
   const actions = { prepare: async (input) => { calls.push(["prepare", input.candidate, input.symbols, input.values.duration_seconds]); return { outcome: "effect_recorded", target: { run_id: "web-new" } }; },
     preflight: async (id) => { calls.push(["preflight", id]); return { outcome: "effect_recorded", target: { run_id: id } }; },
@@ -286,11 +315,11 @@ test("the first click arms the start in place; the second starts the checked run
   assert.deepEqual(state.shown, ["web-check"]);
 
   // A run checked before replay evidence existed records none (G-69): with evidence found now, a new one is prepared.
-  state.draft = { ...state.draft, backed: false }; calls.length = 0; state.shown.length = 0;
+  state.draft = { ...state.draft, backed: "" }; calls.length = 0; state.shown.length = 0;
   named(render(props), "LiveLaunchStart").props.start();
   await settle();
   assert.deepEqual(calls, [["prepare", "rsi@4", ["BTCUSDT"], "8100"], ["start", "web-new", HASH]]);
-  assert.equal(state.draft.backed, true);
+  assert.equal(state.draft.backed, "12@95");
   state.draft = { ...state.draft, preparedId: "web-check" }; state.shown.length = 0;
 
   // Other contracts prepare a run on them first; a refused start is said plainly and shows no run.

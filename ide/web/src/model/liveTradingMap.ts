@@ -162,5 +162,8 @@ export function liveSourcePresentation(candidate: string, read: LiveCandidateDto
     : { candidate, read: "found", sourceHash: read.source_sha256, entryClass: read.entry_class, lastSymbols: read.last_symbols, evidence };
 }
 
-export const liveEvidencePresentation = (found: LiveEvidenceReadDto): LiveEvidenceRead => ({ state: found.state, tolerance: found.tolerance,
-  replays: found.replays.map((row) => ({ trialId: row.trial_id, balance: row.starting_balance_usdt })) });
+export const liveEvidencePresentation = (found: LiveEvidenceReadDto, walletRefusal: string | null = null): LiveEvidenceRead => ({ state: found.state, tolerance: found.tolerance,
+  replays: found.replays.map((row) => ({ trialId: row.trial_id, balance: row.starting_balance_usdt })), walletRefusal,
+  wallet: (found.wallet_replays ?? []).map((item) => ({ trialId: item.trial_id, balance: item.starting_balance_usdt, state: item.state, reason: item.reason,
+    problems: item.problems.map((problem) => typeof problem === "string" ? problem : problem.code ?? "unnamed"),
+    annualReturn: item.headline?.annual_return ?? null, maxDrawdown: item.headline?.mark_max_drawdown ?? null })) });

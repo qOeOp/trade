@@ -22,7 +22,13 @@ export type LiveHistoryRead = {
   state: "checking" | "passed" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
   missing: readonly string[];
 };
-export type LiveEvidenceRead = { state: "checking" | "found" | "missing" | "unknown"; replays: readonly { trialId: number; balance: string }[]; tolerance: string };
+export type LiveEvidenceRead = { state: "checking" | "found" | "missing" | "unknown"; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
+  /** The serving control's replays from a wallet (live/wallet_replay.py), oldest first, and its refusal of the last ask. */
+  wallet?: readonly LiveWalletReplay[]; walletRefusal?: string | null };
+/** One replay of a sealed run from a wallet's balance: replaying, passed (its audit), invalid (it did not), or failed
+ *  (it could not run); its audit's problem codes, why it failed, and its headline when it passed. */
+export type LiveWalletReplay = { trialId: number; balance: string; state: "replaying" | "passed" | "invalid" | "failed";
+  problems: readonly string[]; reason: string | null; annualReturn: number | null; maxDrawdown: number | null };
 /** The version selected in the research graph as Live reads it at the research head, for the launch page; preparation
  *  reads it again. `read`: reading (no answer yet), found, absent (no candidate Live can run) or unknown (no answer). */
 export type LiveSource = {

@@ -111,8 +111,8 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
                 "reason": unreconciled(result)}
 
 
-def _failure(done: subprocess.CompletedProcess) -> str:
-    """Why a comparison container ended without a result: the refusal cli.main printed last on its standard error
+def failure(done: subprocess.CompletedProcess) -> str:
+    """Why a child container (daily.child) ended without a result: the refusal cli.main printed last on its standard error
     ("CODE: message", at most 300 characters), else its exit status."""
     text = (done.stderr or "").strip()
     try:
@@ -121,7 +121,7 @@ def _failure(done: subprocess.CompletedProcess) -> str:
         refusal = None
     if isinstance(refusal, dict) and isinstance(refusal.get("code"), str):
         return f"{refusal['code']}: {refusal.get('message')}"[:300]
-    return f"the comparison container exited with status {done.returncode}"
+    return f"the container exited with status {done.returncode}"
 
 
 def launch(config: configuration.Configuration, paper_id: int) -> dict:
@@ -138,7 +138,7 @@ def launch(config: configuration.Configuration, paper_id: int) -> dict:
         return {"paper_id": paper_id, "market_day": None, "retry": False,
                 "reason": "the Live control runs outside a container and compares no Paper run"}
     if done.returncode != 0:
-        raise ComparisonFailed(_failure(done))
+        raise ComparisonFailed(failure(done))
     try:
         value = json.loads(done.stdout)
     except ValueError:
@@ -284,19 +284,25 @@ class _Connection(http.client.HTTPConnection):
         self.sock.connect(str(self._path))
 
 
-def ask(config: configuration.Configuration, candidate: str, symbols: list[str]) -> dict:
-    """The serving control's answer for `candidate` (strategy_id@revision) on `symbols` (control.paper_view)."""
-    strategy_id, revision = candidate.rsplit("@", 1)
+def get(config: configuration.Configuration, path: str) -> dict:
+    """The serving control's answer to GET `path` (a ValueError for none; an OSError or HTTPException for a socket
+    that does not answer)."""
     connection = _Connection(config.socket)
     try:
-        connection.request("GET", f"/api/live/candidates/{quote(strategy_id)}/{revision}/paper/"
-                                  + ",".join(quote(symbol) for symbol in symbols))
+        connection.request("GET", path)
         body = json.loads(connection.getresponse().read())
     finally:
         connection.close()
     if not isinstance(body, dict) or body.get("ok") is not True or not isinstance(body.get("data"), dict):
-        raise ValueError("the Live control gave no Paper reconciliation")
+        raise ValueError("the Live control gave no answer")
     return body["data"]
+
+
+def ask(config: configuration.Configuration, candidate: str, symbols: list[str]) -> dict:
+    """The serving control's answer for `candidate` (strategy_id@revision) on `symbols` (control.paper_view)."""
+    strategy_id, revision = candidate.rsplit("@", 1)
+    return get(config, f"/api/live/candidates/{quote(strategy_id)}/{revision}/paper/"
+                       + ",".join(quote(symbol) for symbol in symbols))
 
 
 def run_reconciled(config: configuration.Configuration, manifest: Mapping) -> None:

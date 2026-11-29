@@ -11,6 +11,7 @@ import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiv
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { LivePaperAction } from "./LivePaperAction";
+import { evidenceKey, replayBalance, walletAction } from "../../model/liveWallet";
 import { activeRun, usePaperRuns } from "../../state/paper";
 
 // A prepared run that has not traded may still start (live/runs.py REPEATABLE).
@@ -31,7 +32,12 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
     liveDraft.set({ ...base, ...change(base) });
   };
   const read = useLiveSource(version), symbols = launchSymbols(read, edits);
-  const history = useLiveHistory(read), evidence = useLiveEvidence(read, symbols, launchLeverage(view, edits)), paper = useLivePaper(read, symbols);
+  // A replay from the wallet the account check read, asked from the Replay at wallet row (live/wallet_replay.py).
+  // It belongs to the version, contracts and leverage it was asked for: another choice asks nothing.
+  const leverage = launchLeverage(view, edits), asking = `${read?.candidate}/${leverage}/${symbols?.join()}`;
+  const [replay, setReplay] = useState<{ wallet: string; n: number; asking: string } | null>(null);
+  const history = useLiveHistory(read), paper = useLivePaper(read, symbols);
+  const evidence = useLiveEvidence(read, symbols, leverage, replay?.asking === asking ? replay : null);
   // This version's unsealed Paper run, which the Paper reconciliation row offers to open instead of starting one.
   const paperListing = usePaperRuns(), unsealed = read?.read === "found" ? activeRun(paperListing, read.candidate) : undefined;
   const paperActive = unsealed ? { paperId: unsealed.paper_id, same: symbols !== null && unsealed.symbols.join() === symbols.join() } : null;
@@ -64,16 +70,16 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   /** Send again from the card: a preparation Live then answers becomes the run this page checks. */
   const sendAgain = async (id: string) => {
     const receipt = await actions.resend?.(id), run = receipt?.outcome === "effect_recorded" && receipt.action === "prepare" ? receipt.target.run_id : null;
-    if (run) update(() => ({ preparedId: run, backed: source?.evidence?.state === "found" })); else answer(receipt, receipt?.action === "start" ? "start" : "check");
+    if (run) update(() => ({ preparedId: run, backed: evidenceKey(source?.evidence) })); else answer(receipt, receipt?.action === "start" ? "start" : "check");
   };
   /** The run to check or start: the one this page prepared, while it has not traded and holds this candidate, these
    *  contracts and settings, or a new one prepared now (local only: it freezes the candidate at the research head, the
    *  contracts, key and settings, and connects to nothing). */
   const prepared = async (at: "check" | "start"): Promise<string | null> => {
     if (!source || source.read !== "found" || !symbols || !actions.prepare) return null;
-    // A run prepared before replay evidence existed records none and never starts: once evidence is found, prepare anew.
-    const evidence = source.evidence?.state === "found";
-    if (checked && STARTABLE.has(checked.hostState ?? "") && preparedWith(checked, source.candidate, symbols, environment, values) && (backed || !evidence)) return checked.id;
+    // A run records the replays found when it was prepared: once others are found (a replay from the wallet), prepare anew.
+    const evidence = evidenceKey(source.evidence);
+    if (checked && STARTABLE.has(checked.hostState ?? "") && preparedWith(checked, source.candidate, symbols, environment, values) && backed === evidence) return checked.id;
     const receipt = await actions.prepare({ candidate: source.candidate, symbols, environment, values });
     const id = receipt.outcome === "effect_recorded" ? receipt.target.run_id ?? null : null;
     if (id) update(() => ({ preparedId: id, backed: evidence })); else answer(receipt, at);
@@ -104,6 +110,7 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
 
   const blocker = checkBlocker(input, Boolean(actions.prepare && actions.preflight));
   const running = checked?.accountCheck?.state === "running";
+  const wallet = checked?.venue?.wallet ?? null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
     {(closed || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
@@ -114,7 +121,9 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @3xl:flex-row @3xl:overflow-hidden">
       <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
         actions={{ paper: <LivePaperAction candidate={source?.candidate ?? null} symbols={symbols} paper={paper} unsealed={unsealed ?? null} /> }} />
-      <LiveLaunchColumn column={columns[1]!} index={1} closed={closed} busy={running}>
+      <LiveLaunchColumn column={columns[1]!} index={1} closed={closed} busy={running}
+        actions={{ near: wallet !== null && walletAction(source?.evidence ?? null, wallet) && <TextButton size="form" disabled={busy || running}
+          onClick={() => setReplay({ wallet: replayBalance(wallet), n: (replay?.n ?? 0) + 1, asking })}>Replay from {replayBalance(wallet)} USDT</TextButton> }}>
         <div className="flex flex-wrap items-center gap-2">
           <LiveEnvironmentSwitch disabled={busy || running} />
           <FormButton disabled={blocker !== null || busy || running} onClick={check}>
