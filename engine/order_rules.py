@@ -34,10 +34,12 @@ contract at once (user, 2026-11-11).
    docs/plans/cross-line-fusion-20261111.zh.md, 5.1).
 8. No order, close or market exit before the strategy's warm-up has ended and the runner has called its on_start
    (WARMING).
-9. A STOP_MARKET entry, the one market-type entry rule 1 allows, holds at most the contract's market orders' cap,
-   Binance's MARKET_LOT_SIZE maxQty in the run's terms (MARKET_CAPS, from the market's terms at the run's market day;
-   none known, no check): Nautilus has one max_quantity, LOT_SIZE's, for every order type (#3552). Exits are not
-   checked until Binance is shown to apply the cap to a reduce-only order.
+9. A market-type order (MARKET_TYPES: a STOP_MARKET entry, a reduce-only exit, the MARKET close of close_position
+   and each of market_exit's) holds at most the contract's market orders' cap, Binance's MARKET_LOT_SIZE maxQty in
+   the run's terms (MARKET_CAPS, from the market's terms at the run's market day; none known, no check): Nautilus has
+   one max_quantity, LOT_SIZE's, for every order type (#3552). Binance Demo refused a reduce-only MARKET and STOP_MARKET
+   above it at placement (-4005, #3869); MARKET_IF_TOUCHED and TRAILING_STOP_MARKET, market-type algo orders like
+   STOP_MARKET, were not sent there and are held to it alike (#3938). A limit-type order is not.
 
 The source cannot name submit_order_list, bracket, add_exec_algorithm or close_all_positions at all
 (engine.load.FORBIDDEN_ORDER_APIS).
@@ -73,6 +75,8 @@ WARMING: set[str] = set()  # the strategy IDs whose warm-up has not ended (engin
 CONTRACTS: dict[str, Any] = {}  # strategy ID -> its instance's own InstrumentId (engine.history.Warming._warming_setup)
 MARKET_CAP = "max_market_quantity"  # the terms' name of the market orders' cap (market.instrument.TERMS)
 MARKET_CAPS: dict[str, Decimal] = {}  # instrument ID -> its market orders' cap (set_caps, rule 9)
+MARKET_TYPES = frozenset({OrderType.MARKET, OrderType.STOP_MARKET, OrderType.MARKET_IF_TOUCHED,
+                          OrderType.TRAILING_STOP_MARKET})  # rule 9's: Binance fills each at market
 
 MARKET_EXIT_TAG = "MARKET_EXIT"  # the native exit's own orders: rc7 does not deny an order that carries it
 MARKET_EXIT_DENIAL = "MARKET_EXIT_IN_PROGRESS"  # Nautilus's reason for an entry it denies during a market exit
@@ -139,6 +143,8 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
             return "a GTD order expires on a whole second: Live cannot send a fraction of one"
         if order.expire_time - clock.timestamp_ns() < GTD_LEAD_NS:
             return "a GTD order expires at least 605 seconds after it is submitted"
+    if order.order_type in MARKET_TYPES and (capped := over_cap(order.instrument_id, order.quantity.as_decimal())):
+        return f"a {order.order_type.name} order {capped}"
     cache = native_cache(source)
     if order.is_reduce_only:
         position = cache.position(position_id) if position_id is not None else None
@@ -155,9 +161,6 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
         return "an entry is a LIMIT or STOP_MARKET order"
     if position_id is not None:
         return "an entry opens a position; it names none"
-    cap = MARKET_CAPS.get(str(order.instrument_id))
-    if order.order_type == OrderType.STOP_MARKET and cap is not None and order.quantity.as_decimal() > cap:
-        return f"a STOP_MARKET entry holds at most the market orders' cap {cap} (MARKET_LOT_SIZE)"
     equity = usdt_equity(source)
     found = exposure(cache, order) if equity is not None else None
     if equity is None or found is None:
@@ -165,6 +168,15 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
     if found > ENTRY_EQUITY_MULTIPLE * equity:
         return (f"the strategy's exposure on the contract with this entry is at most {ENTRY_EQUITY_MULTIPLE} times "
                 "USDT equity")
+    return None
+
+
+def over_cap(instrument_id, quantity: Decimal) -> str | None:
+    """Rule 9's reason when a market-type order of `quantity` on the contract is above its market orders' cap, or
+    None."""
+    cap = MARKET_CAPS.get(str(instrument_id))
+    if cap is not None and quantity > cap:
+        return f"holds at most the market orders' cap {cap} (MARKET_LOT_SIZE)"
     return None
 
 
@@ -279,12 +291,17 @@ class OrderRules:
             return self._runner_rule("a strategy closes only its own open position, by a base-quantity reduction")
         if time_in_force not in (None, TimeInForce.GTC, TimeInForce.IOC, TimeInForce.FOK):
             return self._runner_rule(f"Live cannot send a {time_in_force.name} MARKET order")
+        if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
+            return self._runner_rule(f"{position.id}: a MARKET close {found}")
         return super().close_position(position, client_id, tags, time_in_force, True, False)  # type: ignore[misc]
 
     def market_exit(self):
         # The native exit sends its MARKET closes past submit_order and closes again every 100 ms (rule 8).
         if str(_strategy_id(self)) in WARMING:
             return self._runner_rule("no market exit before the warm-up has ended and on_start has run")
+        for position in native_cache(self).positions_open(strategy_id=_strategy_id(self)):
+            if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
+                return self._runner_rule(f"{position.id}: a market exit's MARKET close {found}")
         return super().market_exit()  # type: ignore[misc]
 
     def close_all_positions(self, *args, **kwargs):

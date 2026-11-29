@@ -16,6 +16,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, owned
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
 from engine.live_source import record_native
+from engine.order_rules import over_cap
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
 # trims and reads whole at each start: every 10 s that is about 2.6 GB a year, every 60 s about 0.45 GB. Each entry's
@@ -296,10 +297,16 @@ def venue_held(session, positions: list) -> dict | None:
 
 def close_held(session, position, held: dict) -> None:
     """Close `position` in full, or only what Binance still held of it (venue_held); what it no longer holds is
-    journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full."""
+    journalled once as `venue_closed` and not closed again. A position venue_held did not see closes in full. A close
+    above the market orders' cap, which Binance refuses (order rule 9), is not sent: it is journalled `close_over_cap`
+    and the run fails once the other positions are closed (STOP_GRACE_SECONDS)."""
     owner = session.owner(position.strategy_id)
     session.exits.add(str(position.id))
     key = str(position.id)
+    if capped := over_cap(position.instrument_id, held.get(key, position.quantity.as_decimal())):
+        session.failed = True
+        session.event("close_over_cap", strict=False, position_id=key, reason=capped)
+        return
     if key not in held or held[key] == position.quantity.as_decimal():
         owner.close_position(position, reduce_only=True)  # the native engine owns the order and its fills
         return
