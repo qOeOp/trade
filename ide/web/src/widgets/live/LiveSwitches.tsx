@@ -20,8 +20,10 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
   run: LiveRun; view: LiveView; symbol: string | null; onView: (view: LiveView) => void; onSymbol: (symbol: string) => void;
 }) {
   const reading = liveReading(run.equity), symbols = run.symbols ?? [];
-  const held = liveHeld(run), side = (s: string) => { const h = held.find((p) => p.symbol === s); return h ? (h.long ? "LONG" : "SHORT") : null; };
-  const warn = (s: string) => (held.some((h) => h.symbol === s && heldGap(run.heldAlert, s, h.long)) ? "No stop" : undefined);
+  // A contract held both ways (Hedge) shows one leg: the one without its stop when there is one, so No stop names it.
+  const held = liveHeld(run), legs = (s: string) => held.filter((h) => h.symbol === s), bare = (s: string) => legs(s).find((h) => heldGap(run.heldAlert, s, h.long));
+  const side = (s: string) => { const h = bare(s) ?? legs(s)[0]; return h ? (h.long ? "LONG" : "SHORT") : null; };
+  const warn = (s: string) => (bare(s) ? "No stop" : undefined);
   const coinOf = (s: string): Coin => ({ symbol: s, side: side(s), warn: warn(s) });
   const traded = new Set((run.orders ?? []).filter((o) => o.event_type === "OrderFilled").map((o) => symbolOf(o.instrument_id)));
   const groups = coinGroups(symbols, side, (s) => traded.has(s), warn);

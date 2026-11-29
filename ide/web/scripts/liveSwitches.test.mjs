@@ -23,8 +23,8 @@ test("a Hedge pair's capsule holds the leg still open and warns for either leg w
   assert.match(capsule({ positions: [long, short, pos("PositionClosed", T + 2000, { position_id: "P2", side: "FLAT", signed_qty: "0" })] }), /BTCUSDT\s+LONG/,
     "a short opened and closed after the long leaves the long held");
   const gap = (side) => ({ word: "No stop", tone: "fail", body: "", gaps: [{ symbol: "BTCUSDT", side, position: "0.001", stops: "0" }] });
-  assert.match(capsule({ positions: [long, short], heldAlert: gap("SHORT") }), /No stop/);
-  assert.match(capsule({ positions: [long, short], heldAlert: gap("LONG") }), /No stop/);
+  assert.match(capsule({ positions: [long, short], heldAlert: gap("SHORT") }), /BTCUSDT SHORT No stop/, "No stop beside the leg that lacks it");
+  assert.match(capsule({ positions: [long, short], heldAlert: gap("LONG") }), /BTCUSDT LONG No stop/);
   assert.doesNotMatch(capsule({ positions: [long, short, pos("PositionClosed", T + 2000, { position_id: "P2", side: "FLAT", signed_qty: "0" })], ended: true, running: false }), /LONG|SHORT/,
     "an ended run holds no side");
 });
