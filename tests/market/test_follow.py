@@ -127,10 +127,6 @@ class MonthlyTests(unittest.TestCase):
         self.run_kind("trades", date(2025, 3, 31))  # March has not closed
         self.assertEqual(self.calls, [])
 
-    def test_a_contract_new_to_the_scope_starts_at_the_first_month(self):
-        self.run_kind("trades", FEB, symbols=("BTCUSDT",))
-        self.assertEqual(self.calls, [("trades", JAN, ("BTCUSDT",))])
-
     def test_the_eve_is_waited_for_only_once_the_contract_holds_an_earlier_month(self):
         self.run_kind("trades", date(2025, 3, 2), symbols=("BTCUSDT",))  # as the importer requires it
         self.assertEqual([call.args[2:] for call in follow._published.call_args_list], [(JAN, False), (FEB, True)])

@@ -1,5 +1,5 @@
 """What an export takes from each contract's whole stored history (`market.contract_history`, `market.daily_bars`,
-`market.data_end_stops`, `market.trade_halts`): the daily warm-up, the price grid's divisors and the first and last stored bars, from one
+`market.trade_halts`): the daily warm-up, the price grid's divisors and the first and last stored bars, from one
 read of each `bar` month file for every contract at once (a file holds every contract and whole UTC days, so each file
 is one task and a contract's days derive file by file), and where a contract's stored trades stop and resume."""
 
@@ -151,14 +151,14 @@ def daily_bars(market: files.Market, market_day: str, symbol: str, low_ms: int, 
                             grid=False)[symbol]["daily"][0]
 
 
-# market.data_end_stops
+# market.trade_halts
 
-QUIET_DAYS = 7  # a contract counts as stopped when it trades no more for this long, up to its next trade or the market day's end
+QUIET_DAYS = 7  # a contract counts as halted when it trades no more for this long, up to its next trade or the market day's end
 
 
-def _traded(market: files.Market, entry: files.DataFile, symbols: set[str], low: int | None, high: int) -> pa.Table:
+def _traded(market: files.Market, entry: files.DataFile, symbols: set[str], high: int) -> pa.Table:
     """The (symbol, ts_open) of the traded minutes (volume above zero: only LAST has volume) of `symbols` in one bar
-    file that open in [low, high), from the row groups that may hold them and only the columns this needs."""
+    file that open before `high`, from the row groups that may hold them and only the columns this needs."""
     source = files.file_source(market, entry)
     reader = pq.ParquetFile(source if isinstance(source, str) else pa.BufferReader(source))
     column, names, found = reader.schema_arrow.get_field_index("symbol"), sorted(symbols), []
@@ -167,52 +167,17 @@ def _traded(market: files.Market, entry: files.DataFile, symbols: set[str], low:
         if stats is not None and stats.has_min_max and not any(stats.min <= name <= stats.max for name in names):
             continue
         rows = reader.read_row_group(group, columns=["symbol", "ts_open", "volume"])
-        keep = pc.and_(pc.greater(rows.column("volume"), 0), pc.less(rows.column("ts_open"), high))
-        if low is not None:
-            keep = pc.and_(keep, pc.greater_equal(rows.column("ts_open"), low))
-        rows = rows.filter(keep)
+        rows = rows.filter(pc.and_(pc.greater(rows.column("volume"), 0), pc.less(rows.column("ts_open"), high)))
         found.append(rows.filter(pc.is_in(rows.column("symbol"), pa.array(names))).select(["symbol", "ts_open"]))
     return pa.concat_tables(found) if found else pa.table({"symbol": pa.array([], pa.string()),
                                                            "ts_open": pa.array([], pa.int64())})
 
 
-def data_end_stops(market: files.Market, market_day: str, symbols: list[str], end_ms: int) -> dict[str, int]:
-    """market.data_end_stops: {symbol: stop in ms} for each contract that is stopped at `end_ms`: its last traded LAST
-    minute (volume above zero) closing before `end_ms` is followed by at least QUIET_DAYS without a trade, up to its
-    next stored trade or the market day's end; the stop is that minute's close. Only the files around `end_ms` are
-    read, and earlier ones for the contracts that did not trade there."""
-    stop_ms, quiet = files.day_end("bar", market_day), QUIET_DAYS * DAY
-    end_ms = min(end_ms, stop_ms + MINUTE)  # nothing after the market day is read
-    cut = end_ms - MINUTE
-    last: dict[str, int] = {}
-    following: dict[str, int] = {}
-    for entry in files.entries(market, "bar", None, end_ms - quiet, min(end_ms + quiet, stop_ms)):
-        rows = _traded(market, entry, set(symbols), end_ms - quiet, min(end_ms + quiet, stop_ms))
-        for found, aggregate, part in ((last, "max", rows.filter(pc.less(rows.column("ts_open"), cut))),
-                                       (following, "min", rows.filter(pc.greater_equal(rows.column("ts_open"), cut)))):
-            grouped = part.group_by("symbol").aggregate([("ts_open", aggregate)])
-            for symbol, opened in zip(grouped.column("symbol").to_pylist(),
-                                      grouped.column(f"ts_open_{aggregate}").to_pylist(), strict=True):
-                found[symbol] = (max if aggregate == "max" else min)(found.get(symbol, opened), opened)
-    pending = set(symbols) - set(last)
-    for entry in reversed(files.entries(market, "bar", None, None, end_ms - quiet)):
-        if not pending:
-            break
-        grouped = _traded(market, entry, pending, None, min(cut, end_ms - quiet)).group_by("symbol").aggregate(
-            [("ts_open", "max")])
-        last.update(zip(grouped.column("symbol").to_pylist(), grouped.column("ts_open_max").to_pylist(), strict=True))
-        pending -= set(last)
-    return {symbol: opened + MINUTE for symbol, opened in sorted(last.items())
-            if min(following.get(symbol, stop_ms), stop_ms) - (opened + MINUTE) >= quiet}
-
-
-# market.trade_halts
-
 def _halts_job(job: tuple[files.Market, files.DataFile, set[str], int]) -> dict[str, tuple[int, int, list]]:
     """{symbol: (first traded minute, last traded minute, halts between)} of one bar file, trades opening before the
     end; a symbol's rows are in time order within the file."""
     market, entry, symbols, end_ms = job
-    rows = _traded(market, entry, symbols, None, end_ms)
+    rows = _traded(market, entry, symbols, end_ms)
     codes = pc.dictionary_encode(rows.column("symbol")).combine_chunks()
     if isinstance(codes, pa.ChunkedArray):
         codes = codes.chunk(0)
@@ -225,14 +190,15 @@ def _halts_job(job: tuple[files.Market, files.DataFile, set[str], int]) -> dict[
     return found
 
 
-def trade_halts(market: files.Market, market_day: str, symbols: list[str], end_ms: int,
-                pool: ProcessPoolExecutor | None = None) -> dict[str, list[tuple[int, int]]]:
-    """market.trade_halts: {symbol: [(stop, resumption)] in ms} of the LAST trades stored through `market_day` that open
-    before `end_ms`: each span of at least QUIET_DAYS between two consecutive traded minutes, from the first's close to the second's open.
-    Missing minutes count like minutes without volume: no position is carried over a span without data either."""
-    end_ms = min(end_ms, files.day_end("bar", market_day))
+def trade_halts(market: files.Market, market_day: str, symbols: list[str],
+                pool: ProcessPoolExecutor | None = None) -> dict[str, list[tuple[int, int | None]]]:
+    """market.trade_halts: {symbol: [(stop, resumption or None)] in ms} of the LAST trades stored through `market_day`:
+    each span of at least QUIET_DAYS between two consecutive traded minutes, from the first's close to the second's
+    open, and after the last traded minute up to the market day's end (resumption None). Missing minutes count like
+    minutes without volume: no position is carried over a span without data either."""
+    end_ms = files.day_end("bar", market_day)
     jobs = [(market, entry, set(symbols), end_ms) for entry in files.entries(market, "bar", None, None, end_ms)]
-    found: dict[str, list[tuple[int, int]]] = {}
+    found: dict[str, list[tuple[int, int | None]]] = {}
     last: dict[str, int] = {}
     for part in pool.map(_halts_job, jobs) if pool is not None else map(_halts_job, jobs):  # in time order
         for symbol, (first, latest, inside) in part.items():
@@ -241,4 +207,7 @@ def trade_halts(market: files.Market, market_day: str, symbols: list[str], end_m
             if inside:
                 found.setdefault(symbol, []).extend(inside)
             last[symbol] = latest
+    for symbol, latest in last.items():
+        if end_ms - latest - MINUTE >= QUIET_DAYS * DAY:
+            found.setdefault(symbol, []).append((latest + MINUTE, None))
     return found

@@ -71,7 +71,7 @@ The runner takes the strategy reference, the inputs, the window and the account,
 The export holds the stored one-minute LAST bars, one MARK price update per one-minute MARK bar,
 funding updates, every complete daily LAST bar before `--end` and, with a lifecycle bundle, the window's
 native `InstrumentStatus` (PRE_CLOSE, CLOSE) and `InstrumentClose` events; a contract whose stored trades stopped
-and that no bundle lists gets one CLOSE status at its last traded minute's close (market `history.data_end_stops`). The runner checks that
+and that no bundle lists gets one CLOSE status at its last traded minute's close (market `history.trade_halts`). The runner checks that
 the engine consumed exactly the exported counts. There is no second matching or account engine.
 
 A source declares `WARMUP = {period: bars}` (`warmup.py`), keyed by Binance kline period (1, 3, 5, 15, 30

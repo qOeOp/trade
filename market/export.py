@@ -120,8 +120,8 @@ def split_episodes(symbol: str, episodes: list[dict] | None, series_: dict, star
 def trading_spans(symbol: str, halts: list[tuple[int, int]], stop: int | None, start_ns: int, end_ns: int
                   ) -> tuple[list[dict], list[tuple[int, int | None]]]:
     """market.trading_spans: (derived episodes, the daily warm-up cut of each piece) of a contract no bundle lists, from
-    where its stored trades halted and resumed before the window's end (market.trade_halts) and where they are stopped
-    at it (market.data_end_stops). Only the spans of trading that meet the window [start_ns, end_ns) become pieces: one
+    where its stored trades halted and resumed before the window's end and where they are halted at it
+    (market.trade_halts). Only the spans of trading that meet the window [start_ns, end_ns) become pieces: one
     stays the contract itself, several are numbered in time order. A span's daily warm-up starts with the span."""
     edges = [0, *(resumed for _, resumed in halts)]
     # A resumption in the window's last minute ends the span `stop` names: the newest span has traded since.
@@ -635,7 +635,7 @@ def exporter_sha256() -> str:
 def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]) -> str:
     """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
     `end_ms` reads: a month filled in later changes what a market day holds, and the stat is all this costs. Of bar an
-    export reads every file through the market day (contract_history, data_end_stops), so those after `end_ms` count too,
+    export reads every file through the market day (contract_history, trade_halts), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
     row held before (store._import), so no import changes what the market day reads of it."""
     stops = {table: min(files.day_end(table, market_day), end_ms)
@@ -696,13 +696,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
     try:
         if jobs:
             missed = [job["symbol"] for job in jobs]
-            # A contract no bundle lists whose stored trades stopped ends at its stop (market.data_end_stops).
-            # One that halted and traded again before the window's end is split there (market.trade_halts).
             unlisted = [symbol for symbol in missed if symbol not in (episodes or {})]
-            # Unsplit, only one that never traded again stopped: asked at the market day's end, not the window's.
-            stops_at = end_ns // 1_000_000 if split_halts else files.day_end("bar", market_day) + MINUTE
-            stops = {symbol: stop for symbol, stop in history.data_end_stops(market, market_day, unlisted, stops_at).items()
-                     if stop < end_ns // 1_000_000}
             months: dict[str, list] = {symbol: [] for symbol in missed}
             for month, member in universe.months_of(market, market_day):
                 if member in months:
@@ -712,8 +706,16 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
             # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
             # mount, refuses (EINVAL, measured).
             with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context("spawn")) as pool:
-                halts = history.trade_halts(market, market_day, unlisted, end_ns // 1_000_000, pool) \
-                    if split_halts else {}
+                # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
+                # good, at the market day's end) and, split, is split where they halted and traded again before it.
+                end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE
+                point = min(end_ms, closes) if split_halts else closes
+                halts: dict[str, list[tuple[int, int]]] = {}
+                stops: dict[str, int | None] = {}
+                for symbol, spans in history.trade_halts(market, market_day, unlisted, pool).items():
+                    halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
+                    stops[symbol] = next((stop for stop, up in spans
+                                          if stop < end_ms and (up is None or up >= point - MINUTE)), None)
                 for job in jobs:
                     symbol = job["symbol"]
                     if symbol in (episodes or {}):
