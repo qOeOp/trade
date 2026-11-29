@@ -57,9 +57,11 @@ class StageCommandTests(unittest.TestCase):
             self.assertEqual(caught.code, code)
 
 
-    def test_a_stage_has_its_memory_limit_without_swap_and_is_kept_for_its_exit_state(self):
+    def test_a_stage_is_offline_with_its_memory_limit_without_swap_and_is_kept_for_its_exit_state(self):
         command = self.command([(self.root / "audit", "/reports", False)])
         self.assertEqual(command[:4], ["docker", "run", "--name", "replay-x-trial-1-audit"])
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertIn("noexec", command[command.index("--tmpfs") + 1].split(":", 1)[1].split(","))
         memory = command.index("--memory")
         self.assertEqual(command[memory:memory + 4], ["--memory", "16g", "--memory-swap", "16g"])
         self.assertNotIn("--rm", command)

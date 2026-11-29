@@ -219,21 +219,12 @@ def _history(scratch: Path) -> tuple[Path, str]:
     return clone, "main"
 
 
-def _on_main(revision: str, where: Path, main: str) -> bool:
-    check = ("merge-base", "--is-ancestor", revision, main)
+def _holds(where: Path, fetch: str, *check: str) -> bool:
+    """Whether git `check` passes in this history, after fetching `fetch` from origin when it does not yet (GitHub
+    serves a commit by its hash when any branch or pull request ref reaches it)."""
     if _git(*check, cwd=where).returncode == 0:
         return True
-    _git("fetch", "--quiet", "origin", "main", cwd=where)
-    return _git(*check, cwd=where).returncode == 0
-
-
-def _known(revision: str, where: Path) -> bool:
-    """Whether the commit is in this history, fetched by its hash from origin when it is not yet (GitHub serves
-    a commit reachable from any branch or pull request ref)."""
-    check = ("cat-file", "-e", f"{revision}^{{commit}}")
-    if _git(*check, cwd=where).returncode == 0:
-        return True
-    _git("fetch", "--quiet", "origin", revision, cwd=where)
+    _git("fetch", "--quiet", "origin", fetch, cwd=where)
     return _git(*check, cwd=where).returncode == 0
 
 
@@ -293,10 +284,10 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
                      missing=(REVISION_LABEL,))
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
-        if on_main and not _on_main(revision, where, main):
+        if on_main and not _holds(where, "main", "merge-base", "--is-ancestor", revision, main):
             raise refuse(code, f"runtime image revision {revision} is not on origin/main; merge first, then replay "
                                "with the main image")
-        if not on_main and not _known(revision, where):
+        if not on_main and not _holds(where, revision, "cat-file", "-e", f"{revision}^{{commit}}"):
             raise refuse(code, f"runtime image revision {revision} is in no history of origin")
         config_path = LAYOUT["source_paths"]["config_source_sha256"]
         config = _git("show", f"{revision}:{config_path}", cwd=where)
