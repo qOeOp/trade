@@ -69,7 +69,8 @@ test("the candidate is the selected version: none selected, one Live cannot run,
   assert.match(row(none, "candidate").reason, /Select a version in the research graph/);
   assert.match(model.checkBlocker({ view: view(), source: null, edits: {}, environment: "live" }, true), /Select a version/);
   const absent = source(null, { read: "absent", sourceHash: null, entryClass: null, lastSymbols: null });
-  assert.equal(row(columns(view(), null, { source: absent }), "source").mark, "fail");
+  const lone = row(columns(view(), null, { source: absent }), "source");
+  assert.deepEqual([lone.required, lone.mark, lone.reason], [false, "shown", null], "the source is shown only: the Candidate row holds its gate");
   assert.match(row(columns(view(), null, { source: absent }), "candidate").reason, /does not hold it, or its source does not load/);
   assert.match(model.checkBlocker({ view: view(), source: absent, edits: {}, environment: "live" }, true), /cannot run live/);
   const reading = source(null, { read: "reading", sourceHash: null, entryClass: null, lastSymbols: null });

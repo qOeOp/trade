@@ -65,8 +65,9 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
   return [
     { id: "candidate", label: "Candidate", value: source?.candidate ?? null, source: "Version selected in the research graph", editable: false,
       required: true, mark: found ? "shown" : waiting ? "wait" : "fail", reason: found ? null : missing },
+    // Found with the candidate, so shown only: the Candidate row holds the gate and says why.
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
-      editable: false, required: true, mark: found ? "shown" : waiting ? "wait" : "fail", reason: found ? `Entry class ${found.entryClass}` : missing },
+      editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
     { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? "Last research replay of this candidate" : "",
       editable: true, required: true, mark: symbols ? "pass" : "fail",
       reason: closed ?? (contracts === null ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
