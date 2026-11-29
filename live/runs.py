@@ -352,14 +352,13 @@ def _candidate(research: db.LedgerProfile, research_at: str, candidate: str) -> 
 
 
 def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-              inspection: dict, runner_args: list[str], leverage: str | None) -> list[dict]:
+              inspection: dict, runner_args: list[str], leverage: str) -> list[dict]:
     """The replays at research_at that back running this source live: on exactly Live's instruments, in the bars
     environment, either a passed sealed run or a completed explore whose audit passed (`replay explore` of the
     candidate at the wallet's balance) trading only inside the window of a research trial of this source in any
     environment (a window it already saw: no new exposure, no holdout spent), on an image whose replay code
     (admission.REPLAY_CODE) equals this execution image's. A sealed run on other replay code still counts through an
-    explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083);
-    None, for the page before the user picks one, lists them at any."""
+    explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083)."""
     from ledger import execution
     from registration import reproduction
     with db.read_as_of(research, research_at) as reader:
@@ -404,7 +403,7 @@ def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, 
         except (KeyError, TypeError):
             continue
         matching = next((ref for ref in dict.fromkeys(images) if same_code(ref)), None)
-        if matching is not None and leverage in (None, traded):
+        if matching is not None and leverage == traded:
             balance = Decimal(row["starting_balance"]).normalize()
             result.append({"trial_id": row["trial_id"], "starting_balance_usdt": format(balance, "f"),
                            "image_ref": matching})
@@ -418,12 +417,12 @@ def _describe(symbols: list[str]) -> list[str]:
 
 
 def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-                    runtime: str) -> list[dict]:
-    """The replays prepare_locked would record for this source (_evidence), read ahead so the page can show them
-    before a run is prepared. Read only; preparation still checks again and refuses as before."""
+                    runtime: str, leverage: str) -> list[dict]:
+    """The replays prepare_locked would record for this source at `leverage` (_evidence), read ahead so the page can
+    show them before a run is prepared. Read only; preparation still checks again and refuses as before."""
     describe = _describe(symbols)
     inspection = image.inspect_runtime(image.resolve(runtime), describe)
-    return _evidence(research, research_at, source_sha256, symbols, inspection, describe, None)
+    return _evidence(research, research_at, source_sha256, symbols, inspection, describe, leverage)
 
 
 def _settings(root: Path, run_id: str, environment: str, drawdown_brake: str, duration_seconds: int | None,

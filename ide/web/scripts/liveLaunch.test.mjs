@@ -140,6 +140,11 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   // Once Live has kept the check's output, the row says which condition failed, not a list of guesses (#3891).
   assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: "LIVE_MARGIN_MODE" } })), "check").reason, /cross margin/);
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");
+  // Evidence is read at the leverage typed, as preparation reads it (#3892): none is asked while it is not one.
+  assert.equal(model.launchLeverage(view(), { leverage: "5" }), "5");
+  assert.match(row(columns(view(), null, { source: missing, edits: { leverage: "5" } }), "evidence").reason, /at 5× leverage/);
+  assert.equal(model.launchLeverage(view(), { leverage: "126" }), null);
+  assert.equal(row(columns(view(), null, { source: source(null), edits: { leverage: "126" } }), "evidence").reason, "Waits for a valid leverage.");
 });
 
 test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", () => {

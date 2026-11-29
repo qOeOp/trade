@@ -29,7 +29,8 @@ MAX_BODY = 64 * 1024
 RUN, REF = ("(" + pattern.pattern.removesuffix(r"\Z") + ")" for pattern in (state.RUN_ID, credentials.REF))
 ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 # A candidate strategy_id/revision (configuration.CANDIDATE), and contracts as SYMBOL,SYMBOL… in the path's
-# percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded.
+# percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded;
+# replay evidence is read at a run's leverage, given after the contracts.
 CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]{0,8})"
 SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
@@ -101,19 +102,21 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
          evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None) -> dict:
     if path == "/api/live":
         return control.listing(config, binding=binding)
-    match = re.fullmatch(CANDIDATE + r"(?:/(evidence|paper)/(" + SYMBOLS + "))?", path)
+    match = re.fullmatch(CANDIDATE + r"(?:/(evidence|paper)/(" + SYMBOLS + r")(?:/([0-9]{1,3}))?)?", path)
     if match:
         ref = f"{match[1]}@{match[2]}"
         if match[3] is None:
             return control.candidate(config, ref)
         symbols = configuration.symbols(unquote(match[4]).split(","))
+        if (match[3] == "evidence") != configuration.is_leverage(match[5]):  # a leverage with evidence alone
+            raise configuration.fail()
         if match[3] == "paper":
             if reconciliation is None:  # derived only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "Paper runs are compared by the serving Live control")
             return control.paper_view(config, reconciliation, ref, symbols)
         if evidence is None:  # read only by the serving control, in the background
             raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
-        return control.evidence_view(config, evidence, ref, symbols)
+        return control.evidence_view(config, evidence, ref, symbols, match[5])
     match = re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
         return control.run_view(config, match[1])

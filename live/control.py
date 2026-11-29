@@ -96,12 +96,12 @@ def run_view(config: configuration.Configuration, run_id: str, *, review: bool =
     return result
 
 
-# What replay evidence is read for: a research commit, a source hash and the contracts, in the run's order.
-EvidenceKey = tuple[str, str, tuple[str, ...]]
+# What replay evidence is read for: a research commit, a source hash, the contracts in the run's order and the leverage.
+EvidenceKey = tuple[str, str, tuple[str, ...], str]
 
 
 class Evidence:
-    """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts) the page asked about,
+    """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts, leverage) the page asked about,
     read in the background so the page shows it before a run is prepared. Display only: preparation reads it again
     and refuses as before. At a fixed research commit and execution image a found or missing answer stays; an unknown
     one (an image or ledger unreadable) is read again after RETRY_NS. The LIMIT most recently asked keys are kept."""
@@ -153,10 +153,10 @@ class Evidence:
                         self._reading = False  # under the lock: a key asked after this starts its own read
                         return
                 done.add(key)
-                research_at, source_sha256, symbols = key
+                research_at, source_sha256, symbols, leverage = key
                 try:
                     rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols),
-                                                config.runtime)
+                                                config.runtime, leverage)
                     found = {"state": "found" if rows else "missing", "replays": [
                         {"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
                         for row in rows]}
@@ -182,10 +182,11 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
             "entry_class": found["entry_class"], "last_symbols": last["symbols"] if last else None}
 
 
-def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str]) -> dict:
-    """The replay evidence of `ref` at the research head on `symbols`, read in the background (Evidence)."""
+def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
+                  leverage: str) -> dict:
+    """The replay evidence of `ref` at the research head on `symbols` at `leverage`, read in the background (Evidence)."""
     head = candidate(config, ref)
-    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols))),
+    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols), leverage)),
             "research_at": head["research_at"]}
 
 

@@ -66,14 +66,16 @@ export function useLiveSource(version: string | null): LiveSource | null {
   return liveSourcePresentation(version, !candidate ? "absent" : read?.candidate === candidate ? read.found : "reading", null);
 }
 
-/** The candidate's replay evidence on `symbols` at the research head, asked of the serving Live control and asked
- *  again while it is checking (or did not answer); null until a found candidate and valid contracts are given. */
-export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null): LiveEvidenceRead | null {
-  const candidate = source?.read === "found" ? source.candidate : null, key = candidate && symbols ? `${candidate}/${symbols.join(",")}` : null;
+/** The candidate's replay evidence on `symbols` at `leverage` (the run's) at the research head, asked of the serving
+ *  Live control and asked again while it is checking (or did not answer); null until a found candidate, valid contracts
+ *  and a valid leverage are given. */
+export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null, leverage: string | null): LiveEvidenceRead | null {
+  const candidate = source?.read === "found" ? source.candidate : null;
+  const key = candidate && symbols && leverage ? `${candidate}/${symbols.join(",")}/${leverage}` : null;
   const [found, setFound] = useState<{ key: string; evidence: LiveEvidenceRead } | null>(null);
   useEffect(() => {
-    if (!key || !candidate || !symbols) return;
-    const ask = () => liveApi<LiveEvidenceReadDto>(`${candidatePath(candidate)}/evidence/${symbols.join(",")}`).catch(() => null);
+    if (!key || !candidate || !symbols || !leverage) return;
+    const ask = () => liveApi<LiveEvidenceReadDto>(`${candidatePath(candidate)}/evidence/${symbols.join(",")}/${leverage}`).catch(() => null);
     return polled(ask, (read) => read?.state === "checking" ? CHECKING_MS : !read || read.state === "unknown" ? UNKNOWN_MS : null,
       (read) => setFound({ key, evidence: read ? liveEvidencePresentation(read) : { state: "unknown", replays: [], tolerance: "0" } })).stop;
   }, [key]);
