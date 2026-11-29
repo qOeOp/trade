@@ -146,6 +146,11 @@ class MonthlyTests(unittest.TestCase):
         _, memory = self.run_kind("trades", late)
         self.assertEqual(memory.skipped, {("trades", "ETHUSDT"): [FEB]})
         self.assertEqual(self.calls[:2], [("trades", FEB, ("BTCUSDT",)), ("trades", MAR, ("BTCUSDT", "ETHUSDT"))])
+        self.unpublished.add(("ETHUSDT", MAR))  # the month after is not out either: only the age passes February over
+        for today, skipped in ((late - timedelta(days=1), {}), (late, {("trades", "ETHUSDT"): [FEB]})):
+            self.holding("trades", JAN)
+            _, memory = self.run_kind("trades", today)
+            self.assertEqual(memory.skipped, skipped, today)
 
     def test_a_month_not_out_is_passed_over_once_the_closed_month_after_it_is_wholly_out(self):
         self.holding("trades", JAN)
