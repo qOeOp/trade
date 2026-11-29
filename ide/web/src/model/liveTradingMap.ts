@@ -16,7 +16,7 @@ function accountCheck(run: LiveRunDto): LiveAccountCheck | null {
   return {
     state: run.host.state === "preflight_complete" && run.host.exit_code === 0 ? "passed"
       : run.host.state === "preflight_failed" ? "failed" : run.host.state === "running" ? "running" : "unknown",
-    readAt: Number.isFinite(date.getTime()) ? date.toISOString() : null,
+    readAt: Number.isFinite(date.getTime()) ? date.toISOString() : null, code: run.host.refusal ?? null,
   };
 }
 

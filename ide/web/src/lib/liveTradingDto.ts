@@ -47,7 +47,9 @@ export type LiveRunDto = {
   run_id: string; source: { source_sha256: string | null; entry_class: string | null }; candidate: Candidate;
   runtime: { digest: string | null; platform: "linux/amd64" | "linux/arm64" | null }; symbols: string[] | null;
   config: { environment: LiveEnvironment | null; drawdown_brake: string | null; duration_seconds: string | null; leverage: string | null };
-  host: { state: string | null; mode: "preflight" | "run" | "reconcile" | null; account_owned: boolean | null; exit_code: number | null };
+  host: { state: string | null; mode: "preflight" | "run" | "reconcile" | null; account_owned: boolean | null; exit_code: number | null;
+    /** A failed account check's refusal code, from its kept output (live/views.py _refusal); null when not known. */
+    refusal: string | null };
   stop_requested: boolean | null;
   terminal: { event: "clean_stop" | "reconciled_flat" | "venue_flat" | "reconcile_stopped" | "unresolved"; observed_ns: string | null; source_failed: boolean | null; event_ref: { source: string; cursor: string } } | null;
   custody: { released: boolean | null; release_reason: "never_armed" | "native_and_venue_flat" | "venue_flat" | null; archived: boolean | null };

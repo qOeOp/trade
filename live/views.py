@@ -237,6 +237,25 @@ def _failures(path: Path) -> list[dict] | None:
     return failure_records(raw) if len(raw) <= MAX_BYTES else None
 
 
+def _refusal(directory: Path, container) -> str | None:
+    """Why a failed account check refused, from the runner's output the control keeps once it is ended (runs._recycle,
+    as `live logs` reads it): the code of its last line, which engine.live main prints, if it is a known one."""
+    name = _text(container)
+    if name is None or (directory / "containers").is_symlink():
+        return None
+    try:
+        fd = os.open(runs._log_file(directory, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return None
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
+            last = stream.read().decode(errors="replace").strip().rsplit("\n", 1)[-1]
+    except OSError:
+        return None
+    code = last.split(":", 1)[0]
+    return code if code in REFUSALS else None
+
+
 def _recheck(sample: _Sample, *, journal=False):
     fresh = _sample(sample.path, sample.source, journal=journal)
     if (sample.status, sample.cursor) != (fresh.status, fresh.cursor):
@@ -514,6 +533,8 @@ def run_view(root: Path, run_id: str) -> dict:
         latest_launch_ns = (latest_launch.get("observed_ns") if latest_launch else 0) if lifecycle is not None else None
         if type(latest_launch_ns) is not int:
             latest_launch_ns = None
+        host_view["refusal"] = _refusal(directory, latest_launch.get("container")) \
+            if latest_launch and host_view["state"] == "preflight_failed" else None
         archived = None
         if lifecycle is not None:
             last_resource = next((row["event"] for row in reversed(lifecycle)
