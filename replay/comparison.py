@@ -79,6 +79,9 @@ CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", "metrics"
 METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
                   "count_long_short_ratio")
 METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes after ts_event (market.export)
+# A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list of
+# bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
+BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
@@ -587,8 +590,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     unbooked = list(unbooked)
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
-    empty: dict = {"missing": [], "late": [], "unknown": [], "side_down": {}, "sent": {}, "early": {}, "differing": {},
-                   "late_aggregate": []}
+    empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
     for group in compared:
         symbol = symbol_of(group["instrument"])
         first, last = _span(group)
@@ -680,9 +682,10 @@ def replay_funding(reports: Path | None) -> dict[str, Decimal]:
 
 # The whole comparison
 
-def _published_late(item: Mapping) -> int:
-    """The live bars Binance sent more than LATE_NS after their close: evidence, never a cause."""
-    return sum(delay > LATE_NS for delay in item["sent"].values())
+def _bar_counts(item: Mapping) -> dict[str, int]:
+    """A contract's complete count of each of BAR_KINDS: evidence; `published_late` is never a cause."""
+    return {f"{kind}_bars": sum(delay > LATE_NS for delay in item["sent"].values()) if kind == "published_late"
+            else len(item[kind]) for kind in BAR_KINDS}
 
 
 def _listed_metrics(item: Mapping) -> dict:
@@ -712,15 +715,12 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     metered = compare_metrics(run.get("metrics") or [], archived_metrics or {}, end)
     contract = terms(sorted(archive), run.get("terms") or {}, traded_terms(replay_terms or {}, reports), run.get("fees"),
                      replay_fees)
+    counts = {symbol: _bar_counts(item) for symbol, item in found.items()}
     inputs = {symbol: {"bars": {**{key: item[key] for key in ("archive", "live")},
                                 # The lists stop at LISTED; the counts are complete.
-                                "missing_bars": len(item["missing"]), "late_bars": len(item["late"]),
-                                "unknown_bars": len(item["unknown"]), "side_down_bars": len(item["side_down"]),
-                                "published_late_bars": _published_late(item),
-                                "early_bars": len(item["early"]), "differing_bars": len(item["differing"]),
+                                **counts[symbol],
                                 "missing": [utc_text(close) for close in item["missing"][:LISTED]],
                                 "late": [utc_text(close) for close in item["late"][:LISTED]],
-                                "late_aggregate_bars": len(item["late_aggregate"]),
                                 "late_aggregate": [{"bar_type": kind, "bucket_end": utc_text(closed),
                                                     "late_ms": text(Decimal(late) / MILLISECOND_NS)}
                                                    for closed, kind, late in item["late_aggregate"][:LISTED]],
@@ -739,14 +739,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
               for symbol, item in found.items()}
     run_orders = orders(run.get("events") or [])
     summary: dict = {"run_orders": len(run_orders), "run_fills": sum(bool(item["filled"]) for item in run_orders),
-               "missing_bars": sum(len(item["missing"]) for item in found.values()),
-               "late_bars": sum(len(item["late"]) for item in found.values()),
-               "late_aggregate_bars": sum(len(item["late_aggregate"]) for item in found.values()),
-               "unknown_bars": sum(len(item["unknown"]) for item in found.values()),
-               "side_down_bars": sum(len(item["side_down"]) for item in found.values()),
-               "published_late_bars": sum(_published_late(item) for item in found.values()),
-               "early_bars": sum(len(item["early"]) for item in found.values()),
-               "differing_bars": sum(len(item["differing"]) for item in found.values()),
+               **{f"{kind}_bars": sum(item[f"{kind}_bars"] for item in counts.values()) for kind in BAR_KINDS},
                **{f"{kind}_metrics": sum(len(item[kind]) for item in metered.values())
                   for kind in ("missing", "late", "differing")},
                "warmup_differs": sum(not item["same"] for item in warmed.values()),

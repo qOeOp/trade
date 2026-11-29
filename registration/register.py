@@ -578,9 +578,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         parsed = runner.runner_inputs(list(runner_argv))
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
-                                                     include_quotes=parsed["execution"] == "quotes",
-                                                     include_trades=parsed.get("trade_ticks", False),
-                                                     include_metrics=parsed.get("metrics", False))
+                                                     **parsed["tracks"])
         try:
             inspection = seams.current.inspect_runtime(identity, list(runner_argv), exported)
         finally:  # the identity is taken; the fresh export and its membership file are not kept
