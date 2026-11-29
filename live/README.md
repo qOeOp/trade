@@ -50,14 +50,15 @@ once a replay exists (decided 2026-11-21, `docs/plans/live-wallet-read-first-202
 the runner then needs one that started within 10% of the USDT wallet it observes, or refuses `LIVE_EVIDENCE_BALANCE`. To back a run, replay the candidate at the wallet: `candidate export`,
 then `replay explore` of that file with `--starting-balance` the wallet and the run's `--symbols`, inside the
 window of one of its research trials.
-Last, preparation needs a reconciled Paper run of the source (`live/reconcile.py`): a sealed run whose status is
+Last, `start` needs a reconciled Paper run of the source (`live/reconcile.py`; preparation and the account check do
+not, so the wallet is read while Paper runs): a sealed run whose status is
 `complete`, of the same `source_sha256` on the same contract set, whose image reports Live's replay code, not held after
 an interruption, whose `paper compare` on the archive (never the preliminary REST minutes) has at least one order
 group that agrees with its replay, no group of cause `unexplained`, no look-ahead suspect and no unexplained equity
 minute. Leverage need not match and no duration is required. Nothing is stored: the serving control lists the runs through the Paper reader profile
 each release writes beside the research reader (`profiles/paper.json`) and compares each in a child container of its
-own image (`live paper-compare`), keeping the answer in memory, so a restart derives it again. Preparation runs in
-`live web-command` and asks the serving control over its socket
+own image (`live paper-compare`), keeping the answer in memory, so a restart derives it again. A run's first start runs
+in `live web-command` and, before any key or container, asks the serving control over its socket
 (`GET /api/live/candidates/<strategy>/<revision>/paper/<SYMBOLS>`); until the answer is reconciled it refuses
 `LIVE_PAPER_UNRECONCILED` with the reason: no matching run, the comparison not done yet (the first ask starts it; a
 run the market does not cover yet is compared again an hour later), or the check that failed.

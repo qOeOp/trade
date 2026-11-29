@@ -270,7 +270,7 @@ class RequireTests(unittest.TestCase):
         self.assertEqual(caught.code, "LIVE_PAPER_UNRECONCILED")
         return caught.message
 
-    def test_preparation_is_refused_until_the_serving_control_holds_a_reconciled_run(self):
+    def test_a_start_is_refused_until_the_serving_control_holds_a_reconciled_run(self):
         self.assertIn("has not finished comparing", self.refusal(), "no control answers")
         self.serve(None)
         self.assertIn("has not finished comparing", self.refusal(), "a control that does not compare Paper runs")

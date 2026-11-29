@@ -4,7 +4,7 @@
 import { selectedCredential, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
 import { historyBlocker, historyRow, targetRow } from "./liveHistory";
-import { paperBlocker, paperRow } from "./livePaper";
+import { paperRow } from "./livePaper";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 /** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
 export type Mark = "pass" | "fail" | "wait" | "shown";
@@ -196,9 +196,9 @@ export function launchColumns(input: LaunchInput): LaunchColumn[] {
 export const ready = (columns: readonly LaunchColumn[]): boolean =>
   columns.every((column) => column.rows.every((row) => !row.required || (row.value !== null && (row.mark === "pass" || row.mark === "shown"))));
 
-/** What the account check needs first: Live taking actions, a candidate, contracts, a key and a reconciled Paper run.
- *  Not replay evidence: the check reads the wallet a replay must start near, so it runs before there is one (Live then
- *  refuses the check at its end, and the start, LIVE_EVIDENCE_MISSING; startBlocker). */
+/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts and a key.
+ *  Not replay evidence (the check reads the wallet a replay must start near; startBlocker) nor a reconciled Paper run:
+ *  Live refuses only the start for those, and their required rows hold Start back (#3894). */
 export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | null {
   const closed = unavailableReason(input.view), source = input.source;
   if (closed) return closed;
@@ -208,8 +208,7 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   const history = historyBlocker(source.history);
   if (history) return history;
   if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
-  if (!selectedCredential(input.view, input.environment)) return `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
-  return paperBlocker(source.paper ?? null);
+  return selectedCredential(input.view, input.environment) ? null : `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
 }
 
 /** Why Start stays shut beyond the columns' rows: no replay of the candidate on these contracts yet. */

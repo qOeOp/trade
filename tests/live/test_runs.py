@@ -659,7 +659,7 @@ class LiveCustodyTests(LiveFixture):
                                  b"{}", self.credentials, IDENTITY["image_ref"], environment="live",
                                  drawdown_brake="0.15", duration_seconds=60, memory="2g", leverage="3",
                                  market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-unloadable",
-                                 reconciled=lambda *_: None, error=LiveRefusal)
+                                 error=LiveRefusal)
             self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
             self.assertFalse(state.directory(self.root, "unloadable").exists())
             self.assertEqual(list((self.root / "staging").iterdir()), [])  # a refusal leaves nothing staged
@@ -674,7 +674,7 @@ class LiveCustodyTests(LiveFixture):
             caught = refused(runs.prepare_locked, root, "declared-run", object(), "a" * 32, "original@2", ["BTCUSDT"],
                              b"{}", self.credentials, IDENTITY["image_ref"], environment="live", drawdown_brake="0.15",
                              duration_seconds=60, memory="2g", leverage="3", market_root=Path("unused"),
-                             credential_ref="a" * 32, request_id="prepare-declared", reconciled=lambda *_: None,
+                             credential_ref="a" * 32, request_id="prepare-declared",
                              error=LiveRefusal)
         self.assertEqual(caught.code, "LIVE_IDENTITY_CHANGED")
         self.assertFalse(state.directory(self.root, "declared-run").exists())
