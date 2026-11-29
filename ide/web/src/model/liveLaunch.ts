@@ -196,10 +196,9 @@ export function launchColumns(input: LaunchInput): LaunchColumn[] {
 export const ready = (columns: readonly LaunchColumn[]): boolean =>
   columns.every((column) => column.rows.every((row) => !row.required || (row.value !== null && (row.mark === "pass" || row.mark === "shown"))));
 
-/** What the account check needs first: Live taking actions, a candidate, contracts and a key. Not replay evidence: the
- *  check reads the wallet a replay must start near, so it runs before there is one (Live then refuses the check at its
- *  end, and the start, LIVE_EVIDENCE_MISSING; startBlocker). Not a reconciled Paper run either: Live refuses only the
- *  start LIVE_PAPER_UNRECONCILED, and the Paper row, required, holds Start back (#3894). */
+/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts and a key.
+ *  Not replay evidence (the check reads the wallet a replay must start near; startBlocker) nor a reconciled Paper run:
+ *  Live refuses only the start for those, and their required rows hold Start back (#3894). */
 export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | null {
   const closed = unavailableReason(input.view), source = input.source;
   if (closed) return closed;
