@@ -10,9 +10,9 @@ import { bounds, UNIT } from "./geometry";
  *  the ruler marks (dashed: a change of approach, solid: a line decision). The recommendation is not drawn
  *  here: a version's mark says it is recommended, and the toolbar's Recommended menu lists the versions it
  *  rested on in turn. Portalled into the viewport, not a node. */
-export function Backdrop({ widget, folds, inset }: { widget: LineageWidget; folds: readonly FoldBar[]; inset: number }) {
+export function Backdrop({ widget, folds, inset, head }: { widget: LineageWidget; folds: readonly FoldBar[]; inset: number; head: number }) {
   const viewport = useStore((s) => s.domNode?.querySelector(".react-flow__viewport") ?? null);
-  const { left, top, right, bottom } = bounds(widget, folds, inset);
+  const { left, top, right, bottom } = bounds(widget, folds, inset, head);
   const width = right - left, height = bottom - top;
   const X = (t: number) => t * UNIT - left;
   const scope = widget.axis.scope_start;

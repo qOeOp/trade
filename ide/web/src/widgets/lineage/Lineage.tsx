@@ -72,7 +72,10 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
             ...shown.revisions.map((e) => edge(e, e.to === selected || e.from === selected, true))];
   }, [shown, foldBars, tree, selected]);
   const [box, size] = useSize();
-  const { left, top, right, bottom } = bounds(shown, foldBars, inset);
+  // The fold summary floats over the canvas's top edge on one line (its count truncates in a narrow canvas);
+  // a row kept free above row 0 keeps it off that row.
+  const head = counts.all > counts.core ? ROW : 0;
+  const { left, top, right, bottom } = bounds(shown, foldBars, inset, head);
   const extent: [[number, number], [number, number]] = [[left, top], [Math.max(right, left + size.width), Math.max(bottom, top + size.height)]];
   const at = useCrosshair();
   const [pointer, setPointer] = useState<{ y: number; onVersion: boolean } | null>(null);
@@ -97,25 +100,25 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
                      proOptions={{ hideAttribution: true }}
                      onInit={(flow) => {
                        const id = selection.get(), p = id ? positions.get(id) : undefined, r = box.current?.getBoundingClientRect();
-                       void flow.setViewport({ ...(p && r ? centredOn(shown, foldBars, p, r.width, r.height, inset) : home(shown, foldBars, inset)), zoom: 1 });
+                       void flow.setViewport({ ...(p && r ? centredOn(shown, foldBars, p, r.width, r.height, inset, head) : home(shown, foldBars, inset, head)), zoom: 1 });
                      }}
                      onNodeClick={(_, node) => { if (node.type === "version") select(node.id); }}
                      onNodeDoubleClick={(_, node) => { if (node.type === "version") openSource(node.id); }}>
-            <Backdrop widget={shown} folds={foldBars} inset={inset} />
-            <AxisDriver widget={shown} folds={foldBars} positions={positions} inset={inset} />
+            <Backdrop widget={shown} folds={foldBars} inset={inset} head={head} />
+            <AxisDriver widget={shown} folds={foldBars} positions={positions} inset={inset} head={head} />
             {at != null && <Crosshair x={x0 + at * UNIT} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
           {counts.all > counts.core && (
-            <div className="absolute right-3 top-2 z-10 flex items-center gap-1.5 rounded-control border border-line bg-island/90 px-2 py-0.5 text-small text-fg-faint shadow-popup backdrop-blur-xs">
-              <span>{shown.nodes.length} of {counts.all} shown{hiddenCount > 0 ? ` (${hiddenCount} folded)` : ""}</span>
-              <span>·</span>
+            <div className="absolute right-3 top-2 z-10 flex max-w-[calc(100%-24px)] items-center gap-1.5 whitespace-nowrap rounded-control border border-line bg-island/90 px-2 py-0.5 text-small text-fg-faint shadow-popup backdrop-blur-xs">
+              <span className="min-w-0 truncate">{shown.nodes.length} of {counts.all} shown{hiddenCount > 0 ? ` (${hiddenCount} folded)` : ""}</span>
+              <span className="shrink-0">·</span>
               {(mode !== "core" || expanded.size > 0) && (
-                <TextButton size="text" onClick={fold}>
+                <TextButton size="text" className="shrink-0" onClick={fold}>
                   Fold unpassed
                 </TextButton>
               )}
               {hiddenCount > 0 && (
-                <TextButton size="text" onClick={unfold}>
+                <TextButton size="text" className="shrink-0" onClick={unfold}>
                   Expand all
                 </TextButton>
               )}

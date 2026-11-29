@@ -19,27 +19,28 @@ const foldWidth = (f: FoldBar) => 160 + f.rangeLabel.length * 7.5;
 /** The canvas's content in canvas pixels: from the first drawn version's or fold bar's cell and first row to
  *  the last row's stripe, and right to the end of the last trial or of the longest-reaching version name or
  *  fold bar. Nothing is drawn or panned beyond it, so the canvas never opens on empty trials past the content,
- *  and a fold bar of versions before the first shown one stays in reach. */
-export function bounds(widget: LineageWidget, folds: readonly FoldBar[], inset = UNIT / 2) {
+ *  and a fold bar of versions before the first shown one stays in reach. `head` is room kept above the first
+ *  row for what floats over the canvas's top edge, so nothing in that row sits under it. */
+export function bounds(widget: LineageWidget, folds: readonly FoldBar[], inset = UNIT / 2, head = 0) {
   const trials = widget.trials.map((t) => t.x);
   const placed = [...widget.nodes.flatMap((n) => n.x == null ? [] : [n.x]), ...folds.map((f) => f.x)];
   // The ruler also holds old prechecks; a trial without a version at it must not open an empty span.
   const first = placed.length ? Math.min(...placed) : 0;
   const last = Math.max(widget.axis.max, ...trials);
   const names = [...widget.nodes.flatMap((n) => n.x == null ? [] : [n.x * UNIT + lineWidth(n.id)]), ...folds.map((f) => f.x * UNIT + foldWidth(f))];
-  return { left: first * UNIT - inset, top: -ROW / 2, right: Math.max((last + 0.5) * UNIT, ...names) + UNIT, bottom: (widget.rows.length - 0.5) * ROW };
+  return { left: first * UNIT - inset, top: -ROW / 2 - head, right: Math.max((last + 0.5) * UNIT, ...names) + UNIT, bottom: (widget.rows.length - 0.5) * ROW };
 }
 
 /** The pan that puts the content's top-left corner at the canvas's. */
-export function home(widget: LineageWidget, folds: readonly FoldBar[], inset = UNIT / 2) {
-  const { left, top } = bounds(widget, folds, inset);
+export function home(widget: LineageWidget, folds: readonly FoldBar[], inset = UNIT / 2, head = 0) {
+  const { left, top } = bounds(widget, folds, inset, head);
   return { x: -left, y: -top };
 }
 
 /** The pan that centres a version's mark and the name to its right in a canvas of `width` × `height`,
  *  clamped so nothing beyond the content shows: content smaller than the canvas stays at its top-left. */
-export function centredOn(widget: LineageWidget, folds: readonly FoldBar[], mark: { x: number; y: number }, width: number, height: number, inset = UNIT / 2) {
-  const { left, top, right, bottom } = bounds(widget, folds, inset);
+export function centredOn(widget: LineageWidget, folds: readonly FoldBar[], mark: { x: number; y: number }, width: number, height: number, inset = UNIT / 2, head = 0) {
+  const { left, top, right, bottom } = bounds(widget, folds, inset, head);
   const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(Math.min(low, high), v));
   return { x: clamp(Math.max(inset, width / 2 - 200) - mark.x, width - right, -left), y: clamp(height / 2 - mark.y, height - bottom, -top) };
 }
