@@ -129,12 +129,12 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm", "run", "run"])
 
     def test_only_the_two_demo_names_are_read(self):
-        keys = self.work / ".env"
-        keys.write_text(f"BINANCE_API_KEY=production-key\n# BINANCE_API_SECRET=production-secret\n"
-                        f"BINANCE_DEMO_API_KEY={KEY}\nexport BINANCE_DEMO_API_SECRET='{SECRET}'\n")
-        self.assertEqual(live_demo.demo_key(keys), (KEY, SECRET))
-        keys.write_text("BINANCE_API_KEY=production-key\nBINANCE_API_SECRET=production-secret\n")
-        message = str(refused(lambda: live_demo.demo_key(keys), error=RuntimeError))
+        keys = Path("/nonexistent/.env")  # only named in messages: the launcher reads the file, demo_key parses it
+        text = (f"BINANCE_API_KEY=production-key\n# BINANCE_API_SECRET=production-secret\n"
+                f"BINANCE_DEMO_API_KEY={KEY}\nexport BINANCE_DEMO_API_SECRET='{SECRET}'\n")
+        self.assertEqual(live_demo.demo_key(text, keys), (KEY, SECRET))
+        text = "BINANCE_API_KEY=production-key\nBINANCE_API_SECRET=production-secret\n"
+        message = str(refused(lambda: live_demo.demo_key(text, keys), error=RuntimeError))
         self.assertNotIn("production", message)
 
     def test_the_key_reaches_only_the_controls_stdin(self):

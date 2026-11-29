@@ -43,22 +43,22 @@ def main_checkout() -> Path:
     return Path(common).parent
 
 
-def demo_key(path: Path) -> tuple[str, str]:
-    """The two Demo names of `path` alone; no other line's value is kept, a production key's included."""
+def demo_key(text: str, source: Path) -> tuple[str, str]:
+    """The two Demo names of `source`'s `text` alone; no other line's value is kept, a production key's included."""
     found: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         name, equals, value = line.strip().removeprefix("export ").partition("=")
         name = name.strip()
         if not equals or name not in NAMES:
             continue
         if name in found:
-            raise RuntimeError(f"{path} names {name} twice")
+            raise RuntimeError(f"{source} names {name} twice")
         value = value.strip()
         if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         found[name] = value
     if any(not found.get(name) for name in NAMES):
-        raise RuntimeError(f"{path} names no nonempty {' and '.join(NAMES)}")
+        raise RuntimeError(f"{source} names no nonempty {' and '.join(NAMES)}")
     return found[NAMES[0]], found[NAMES[1]]
 
 
@@ -208,7 +208,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         answer = request(docker, args.name, file, args.method, args.path, body)
         print(json.dumps(answer))
         return 0 if answer["body"].get("ok") is True else 1
-    key = demo_key(args.keys or main_checkout() / ".env")  # before anything starts: a missing key starts nothing
+    keys = args.keys or main_checkout() / ".env"
+    key = demo_key(keys.read_text(), keys)  # before anything starts: a missing key starts nothing
     file, changed = install(directory, values)
     start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file, changed)
     saved = save_key(docker, args.name, file, ready(docker, args.name, file), key)
