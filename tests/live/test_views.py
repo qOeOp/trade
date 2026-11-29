@@ -121,6 +121,29 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(result["orders"][0]["event_ref"]["cursor"].rsplit(":", 1)[1], "1")  # its line in the journal
         self.assertEqual(result["terminal"]["event_ref"]["cursor"].rsplit(":", 1)[1], "53")
 
+    def test_a_working_order_and_an_open_position_keep_their_facts_after_leaving_the_row_window(self):
+        def order(client, event, **fields):
+            self.native("order", native={"type": event, "client_order_id": client, **fields})
+        self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1})
+        self.native("position", native={"type": "PositionOpened", "position_id": "gone", "signed_qty": 0.1})
+        self.native("position", native={"type": "PositionClosed", "position_id": "gone", "signed_qty": 0})
+        order("stop", "OrderInitialized", order_side="SELL", order_type="STOP_MARKET", trigger_price="3000")
+        order("stop", "OrderAccepted")
+        order("stop", "OrderUpdated", trigger_price="3100")
+        order("stop", "OrderUpdated", quantity="0.1")
+        order("done", "OrderInitialized", order_side="BUY")
+        order("done", "OrderCanceled")
+        for n in range(3):
+            order(f"o{n}", "OrderFilled", order_side="BUY")
+            self.native("position", native={"type": "PositionChanged", "position_id": "btc", "signed_qty": n + 1})
+        with patch.object(views, "MAX_ROWS", 3):
+            result = views.run_view(self.root, self.run_id)
+        self.assertEqual([(row.get("client_order_id"), row["event_type"]) for row in result["orders"]],
+                         [("stop", "OrderInitialized"), ("stop", "OrderUpdated"), ("stop", "OrderUpdated"),
+                          ("o0", "OrderFilled"), ("o1", "OrderFilled"), ("o2", "OrderFilled")])
+        self.assertEqual(result["orders"][1]["trigger_price"], "3100")
+        self.assertEqual([row["position_id"] for row in result["positions"]], ["eth", "btc", "btc", "btc"])
+
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
         self.native("entries_checking", reasons=["unverified"])

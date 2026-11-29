@@ -36,6 +36,9 @@ ORDER_EVENTS = frozenset({"OrderInitialized", "OrderDenied", "OrderEmulated", "O
                          "OrderPendingUpdate", "OrderPendingCancel", "OrderModifyRejected", "OrderCancelRejected",
                          "OrderUpdated", "OrderFilled"})
 POSITION_EVENTS = frozenset({"PositionOpened", "PositionChanged", "PositionClosed"})
+# What ends an order or position for the views (runSnapshot.ts), and the facts they show of one not ended.
+ENDED = frozenset({"OrderFilled", "OrderCanceled", "OrderRejected", "OrderExpired", "OrderDenied", "PositionClosed"})
+SHOWN = ("instrument_id", "order_side", "order_type", "quantity", "price", "trigger_price", "time_in_force")
 OBSERVATION_PREFIXES = {"preflight": ("preflight",), "started": ("connected-account",),
                         "reconciled": ("connected-account",), "held": ("connected-account",), "entry_verified": ("entry-account",),
                         "clean_stop": ("final-account",), "reconciled_flat": ("final-account",),
@@ -278,6 +281,8 @@ def _native_rows(rows, sample: _Sample, kind: str):
     if rows is None:
         return None
     allowed = ORDER_EVENTS if kind == "order" else POSITION_EVENTS
+    owner = "client_order_id" if kind == "order" else "position_id"
+    latest: dict[str, dict[str, int]] = {}
     result = []
     for index, row in enumerate(rows):
         native = row.get("native")
@@ -307,7 +312,12 @@ def _native_rows(rows, sample: _Sample, kind: str):
         # A fill event is a fill, not proof that the entire order is FILLED. These
         # are event rows; never sum fills or synthesize current order/position state.
         result.append(item)
-    return result[-MAX_ROWS:]
+        if item.get(owner) is not None:
+            latest.setdefault(item[owner], {}).update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
+    # A run never ends: an order or position not ended keeps, beyond the last rows, its latest row and the latest
+    # carrying each fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none.
+    kept = {i for found in latest.values() if result[found[""]]["event_type"] not in ENDED for i in found.values()}
+    return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i in kept]
 
 
 def _minute_results(rows):
