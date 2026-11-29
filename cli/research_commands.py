@@ -785,7 +785,7 @@ COMMANDS = [
         "{veto {whole_years, profitable_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
         "years_meeting_targets, meets_targets}, holdout {annual_return, mark_max_drawdown, meets_targets, "
         "deflated_sharpe (at the participant count), deflated_sharpe_with_prior_trials (at the participants plus "
-        "holdout_prior_trials, same variance; null without that count)}, meets_targets, judged_on (veto and holdout, holdout, or null), missing [veto YEAR, "
+        "holdout_prior_trials, same variance; null without that count)}, meets_targets, judged_on (veto and holdout, veto, holdout, or null), missing [veto YEAR, "
         "control, holdout or targets]} or null when the control does not reproduce}], discount {trials (the participants), trials_with_prior (plus holdout_prior_trials), holdouts_with_returns, daily_sharpe_variance (of "
         "their per-day holdout Sharpe ratios)}, holdout_prior_trials {trials, instruments, by_line [{line, purpose, "
         "trials}]} (the earlier searches of the holdout: counted trials of any purpose and line on the line's "
@@ -804,7 +804,7 @@ COMMANDS = [
         "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
         "market) without a history run yet, a whole veto year whose run is invalid or missing or lacks a reading, "
         "a part veto year without a passed run (a passed one is read in no summary), a control without a run, a holdout without a countable reading and a line without targets are named in "
-        "missing, and with anything missing meets_targets and judged_on are null, whatever the holdout's own verdict. "
+        "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
         "LINE_UNKNOWN; MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,

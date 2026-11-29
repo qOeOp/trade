@@ -155,6 +155,26 @@ class VerdictTests(unittest.TestCase):
         unknown = self.summary(self.cell("veto", None, 0.1), self.cell("veto", 0.4, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(unknown), (None, None, ["veto 2020"]), "a passed year without its annual return")
 
+    def test_a_part_decided_short_of_the_targets_decides_whatever_is_missing(self):
+        """#3895 (owner 2026-11-29, "Approve both"): three-valued `and`. The issue's probe: a veto year whose run is
+        invalid and a holdout at -6.8% a year and 23.7% drawdown against 20% / 15% is falsified on the holdout, not
+        undecided; the control, the veto year read, is falsified on both."""
+        targets = {"max_drawdown": 0.15, "annual_return": 0.2}
+        losing = self.cell("holdout", -0.068, 0.237)
+        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), losing, targets=targets)),
+                         (False, "holdout", ["veto 2021-01"]))
+        self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.3, 0.1, label="2021-01"), losing, targets=targets)),
+                         (False, "veto and holdout", []))
+        self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), losing, targets=targets, control=False)),
+                         (None, None, ["veto 2021-01", "control"]), "a control yet to run may void the row")
+        failing = self.cell("veto", 0.4, 0.5)
+        self.assertEqual(self.verdict(self.summary(failing, {**self.HOLDOUT, "measures": None})),
+                         (False, "veto", ["holdout"]))
+        self.assertEqual(self.verdict(self.summary(failing, {**losing, "short": True}, targets=targets)),
+                         (False, "veto", ["holdout"]))
+        self.assertEqual(self.verdict(self.summary(self.unread("2020"), losing, targets=None)),
+                         (None, None, ["veto 2020", "targets"]), "without targets nothing is decided")
+
     def test_a_part_veto_year_without_a_passed_run_leaves_the_verdict_undecided(self):
         """20261120-01: the first veto year starts after the market's first day plus warm-up; its run sealed invalid
         (UNPROTECTED_POSITION) was neither read nor missing, so the holdout alone decided."""

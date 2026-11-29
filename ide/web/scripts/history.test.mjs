@@ -105,7 +105,7 @@ test("an undecided verdict says what it lacks, in the API's order; the veto tip 
   assert.equal(h.listed(["a"]), "a");
   assert.equal(h.listed(["a", "b", "c"]), "a, b and c");
   const year = summary({ missing: ["veto 2022", "control"] });
-  assert.equal(h.combinedTip(year), "Undecided: no reading of the 2022 veto year and the control run. A verdict needs every reading it is defined on");
+  assert.equal(h.combinedTip(year), "Undecided: no reading of the 2022 veto year and the control run. A verdict needs every reading it is defined on, unless a part already falls short");
   assert.equal(h.vetoTip(year), "No verdict: no readings for the 2022 veto year, so the veto years are not judged");
   const control = summary({ missing: ["control"] });
   assert.match(h.combinedTip(control), /no reading of the control run/);
@@ -116,6 +116,11 @@ test("a decided verdict keeps its tips; without the field the old words stand", 
   assert.equal(h.combinedTip(summary({ meets_targets: true, judged_on: "holdout", missing: [] })), "On the holdout alone: no whole veto year counts");
   assert.equal(h.combinedTip(summary({ meets_targets: true, judged_on: "veto and holdout", missing: [] })), "On the veto years and the holdout");
   assert.equal(h.combinedTip(summary()), "Nothing countable to judge");
+  // #3895: a part short of the targets decides, whatever is missing.
+  assert.equal(h.combinedTip(summary({ meets_targets: false, judged_on: "holdout", missing: ["veto 2021-01"] })),
+    "Short of the targets on the holdout, which no reading of the 2021-01 veto year can change");
+  assert.equal(h.combinedTip(summary({ meets_targets: false, judged_on: "veto", missing: ["holdout"] })),
+    "Short of the targets on the veto years, which no reading of a countable holdout can change");
   assert.equal(h.vetoTip(summary({ veto: { whole_years: 0 } })), "No whole veto year to judge");
 });
 

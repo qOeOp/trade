@@ -59,11 +59,13 @@ export function vetoTip(s: HistorySummary): string {
   return s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
 }
 
-/** The combined verdict's hover: what it read, or, undecided, what it lacks (`missing`): the holdout's own verdict then
- *  does not make the row meet the targets. */
+/** The combined verdict's hover: what it read, or, with readings missing (`missing`), the part already short of the
+ *  targets that decides it (#3895), else that it is undecided: the holdout's own pass then does not make the row meet
+ *  the targets. */
 export function combinedTip(s: HistorySummary): string {
   const lacks = missingWords(s.missing);
-  if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on`;
+  if (lacks.length && s.meets_targets === false) return `Short of the targets on the ${s.judged_on === "holdout" ? "holdout" : s.judged_on === "veto" ? "veto years" : "veto years and the holdout"}, which no reading of ${listed(lacks)} can change`;
+  if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a part already falls short`;
   return s.judged_on === "holdout" ? "On the holdout alone: no whole veto year counts" : s.judged_on ? "On the veto years and the holdout" : "Nothing countable to judge";
 }
 
@@ -97,7 +99,7 @@ export function headerOrder(column: string, metric: Metric): Order | null {
   return column === "Median" ? "median" : column === "Meeting" ? "meeting" : null;
 }
 
-/** A row with no edge, hidden unless asked for (3.7, P3): the combined verdict rejects it (so it lacks no reading) and
+/** A row with no edge, hidden unless asked for (3.7, P3): the combined verdict rejects it (a missing reading included: #3895) and
  *  neither part outside the development period made money: its whole veto years' median annual return (when the test
  *  has whole years) and its holdout's annual return are each at most 0. A row the verdict meets, leaves undecided or
  *  voids (no summary) is never hidden. */
