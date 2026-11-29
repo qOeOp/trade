@@ -1,5 +1,5 @@
-// Render the real main toolbar, Runs picker, stage actions and action group together. Only
-// unrelated widgets and command primitives are marked; no Paper or Live command is invoked.
+// Render the real main toolbar, Runs picker, stage actions and action group together, and the Runs page's stage
+// tabs before its chart. Only unrelated widgets and command primitives are marked; no Paper or Live command is invoked.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -147,4 +147,26 @@ test("Live actions keep the exact selected run target and never dispatch a tradi
   click(useRunActions());
   assert.deepEqual(opened, [{ review: "fixture-live-run" }, "credentials"]);
   assert.doesNotMatch(render("live", { live: false }), /Review run/);
+});
+
+test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
+  let page, backtest = { kind: "reading" };
+  const pageGraph = loader({ stubs: {
+    "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
+    "state/paper": { usePaperService: () => "present" },
+    "state/atom": { useAtom: () => null },
+    "state/runData": { useRunData: () => null },
+    "state/stage": { paperTab: {} },
+    "state/shown": { useShown: () => page, useTargets: () => ({}) },
+    "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) },
+    "widgets/paper/ChartCard": { ChartCard: () => createElement("p", null, "chart") },
+    "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
+    "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
+  }, sources: ["widgets/paper/RunsPage"] });
+  const { RunsPage } = await pageGraph.namespace("widgets/paper/RunsPage.tsx");
+  const draw = (shown) => { page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
+  assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*Reading the backtest/, "while the backtest is read");
+  assert.match(draw({ version: "v@1" }), /data-stages="false false"[^]*Nothing to draw/, "with no chart to draw");
+  assert.match(draw({ version: "v@1", run: paperRun, stage: "paper" }), /data-stages="false true"[^]*Reading the paper runs/);
+  assert.doesNotMatch(draw({ version: null }), /data-stages/, "no version, no stages");
 });
