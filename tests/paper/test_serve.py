@@ -742,7 +742,8 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response)[1]["exceptions"], 4)
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": b'{"status": "invalid"}', serve.FAILURES: (json.dumps(FAILURE) + "\n").encode(),
+                "seal.json": b'{"status": "invalid"}',  # a capture keeps the file's tail: its first line is cut
+                serve.FAILURES: (json.dumps(FAILURE)[40:] + "\n" + json.dumps(FAILURE) + "\n").encode(),
                 "recovery/dump.rdb": b"the recovery dump", "runner.log": b"the runner's log"})
         read: list[str] = []
 
