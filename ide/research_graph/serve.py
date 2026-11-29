@@ -13,8 +13,8 @@ the container's memory has room for their peak (`HEAVY` for a read of research d
 or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
 a page without `at` is open the head is read every `poll` seconds (a research mirror's from its controller, the
-only place a Sync moves it, so no product process runs per read); when it moves, each open page's
-graph is fetched once at the new head, the latest only. Graphs are asked for in one queue, oldest first: one draw
+only place a Sync moves it, so no product process runs per read); when it moves, each open page's graph is fetched
+once at the new head, the latest only. Graphs are asked for in one queue, oldest first, an open page's first: one draw
 runs at a time, and a question about a kept graph never waits behind it. A graph is spared its draw when `research
 unchanged` says a named line's graph drawn at another commit is the same at the new one: the live graph this server
 holds of the line (kept under the new commit), or the one a page's browser kept (`have`, with the `build` that drew
@@ -614,12 +614,12 @@ class Hub:
         return view
 
     def _next(self) -> Job | None:
-        """The oldest job that may start: a question at any time, a draw while no other runs (the caller holds the lock)."""
-        drawing = any(job.have is None for job in self.running)
-        return next((job for job in self.jobs if job.have is not None or not drawing), None)
+        """The oldest job that may start, an open page's first: a question any time, a draw while none runs (lock held)."""
+        drawing, asked = any(job.have is None for job in self.running), {self._client_key(c) for c in self.clients}
+        return min((j for j in self.jobs if j.have or not drawing), key=lambda j: j.key not in asked, default=None)
 
     def work(self) -> None:
-        """Run jobs, oldest first. `serve` runs two, so a question about a kept graph never waits behind a draw."""
+        """Run jobs in `_next`'s order. `serve` runs two, so a question about a kept graph never waits behind a draw."""
         while True:
             with self.lock:
                 while (job := self._next()) is None:

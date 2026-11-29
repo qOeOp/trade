@@ -206,6 +206,19 @@ class HubTests(unittest.TestCase):
         until(lambda: len(self.product.drawn) == 2)
         self.assertEqual([key.line for key in self.hub.views], ["asked", "current"])
 
+    def test_a_line_a_page_asks_for_after_the_head_moves_is_drawn_before_the_open_lines(self):
+        self.product.listed = [{"name": f"open-{n}", "closed": False} for n in range(4)]
+        self.product.release = threading.Event()
+        self.addCleanup(self.product.release.set)
+        lines, draw = [], self.product.graph
+        self.product.graph = lambda commit, line, since: lines.append(line) or draw(commit, line, since)
+        self.hub.refresh(wait=True)
+        until(lambda: len(self.hub.running) == 1)
+        self.hub.join(serve.Client("asked", None, None))
+        self.product.release.set()
+        until(lambda: len(self.product.drawn) == 5)
+        self.assertEqual(lines[1], "asked", "the asked line waits only for the draw already running")
+
     def test_a_slow_head_read_does_not_hold_a_page(self):
         until(lambda: self.hub.view(None, None, None)[0] == 200)
         self.product.hold, self.product.head = threading.Event(), "b" * 32
