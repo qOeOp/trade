@@ -13,8 +13,9 @@ export type LiveFact = { label: string; value: string | null; format?: "nanoseco
 export type LiveEvidence = { source: string; cursor: string | null; observedNs: string | null; complete: boolean | null; readNs?: string; state?: string };
 /** Replay evidence of a candidate on chosen contracts, read ahead of preparation. */
 /** Whether a sealed Paper run of the source on the contracts matches its replay, as the serving Live control last
- *  compared (live/reconcile.py): checking until it knows, unknown while it does not answer. */
-export type LivePaperRead = { state: "checking" | "reconciled" | "unreconciled" | "unknown"; paperId: number | null; reasons: readonly string[] };
+ *  compared (live/reconcile.py): checking until it knows, failed when the comparison or the read failed (said in reasons),
+ *  unknown while it does not answer. */
+export type LivePaperRead = { state: "checking" | "reconciled" | "unreconciled" | "failed" | "unknown"; paperId: number | null; reasons: readonly string[] };
 /** The candidate's closing history test as preparation reads it (report.history.decision): passed or falsified on
  *  `line`; undecided with what it lacks; checking or unknown before an answer. */
 export type LiveHistoryRead = {

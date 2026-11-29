@@ -45,6 +45,10 @@ UNCOVERED = "the market does not cover the run's minutes yet"
 NOT_READ = "the serving Live control has not finished comparing this candidate's Paper runs"
 
 
+class ComparisonFailed(Exception):
+    """A comparison container that ended without a result; the message says why (_failure)."""
+
+
 def unreconciled(result: Mapping) -> str | None:
     """Why a `paper compare` result (its comparison.json) does not reconcile the run, or None when it does."""
     summary = result.get("summary") or {}
@@ -132,9 +136,23 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
             shutil.rmtree(attempt, ignore_errors=True)
 
 
+def _failure(done: subprocess.CompletedProcess) -> str:
+    """Why a comparison container ended without a result: the refusal cli.main printed last on its standard error
+    ("CODE: message", at most 300 characters), else its exit status."""
+    text = (done.stderr or "").strip()
+    try:
+        refusal = json.loads(text[text.rfind("\n{") + 1:])
+    except ValueError:
+        refusal = None
+    if isinstance(refusal, dict) and isinstance(refusal.get("code"), str):
+        return f"{refusal['code']}: {refusal.get('message')}"[:300]
+    return f"the comparison container exited with status {done.returncode}"
+
+
 def launch(config: configuration.Configuration, paper_id: int) -> dict:
     """Run `live paper-compare` of one run in a child container of this control's image (daily.launch_argv) and read
-    its result; outside a container (the control run by hand) it compares nothing."""
+    its result; outside a container (the control run by hand) it compares nothing. ComparisonFailed when the container
+    ends without one."""
     argv = ["live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
             "--market-root", str(config.market_root), "--paper-id", str(paper_id)]
     identity = os.environ.get("HOSTNAME", "")
@@ -150,9 +168,14 @@ def launch(config: configuration.Configuration, paper_id: int) -> dict:
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "stop", name], capture_output=True, timeout=120, check=False)
         raise
-    value = json.loads(done.stdout)
+    if done.returncode != 0:
+        raise ComparisonFailed(_failure(done))
+    try:
+        value = json.loads(done.stdout)
+    except ValueError:
+        value = None
     if not isinstance(value, dict) or value.get("paper_id") != paper_id:
-        raise ValueError("the Paper comparison container returned no result for its run")
+        raise ComparisonFailed("the comparison container returned no result for its run")
     return value
 
 
@@ -163,7 +186,9 @@ class Reconciliation:
     """The Paper reconciliation of each (source, contracts) asked about, derived in the background and held in memory
     only. Each run's comparison is kept for the control's life, except one that was not done (the market did not
     cover the run yet, a refusal a later comparison can pass), which is compared again after RETRY_NS; the runs
-    matching a key are listed again at every check, so a run sealed later counts. The LIMIT most recently asked keys
+    matching a key are listed again at every check, so a run sealed later counts. A comparison that failed
+    (ComparisonFailed) is also compared again after RETRY_NS; until then, and when the runs cannot be read at all, the
+    key is `failed` with the reason, not `checking`. The LIMIT most recently asked keys
     are kept."""
 
     RETRY_NS = 3600 * 1_000_000_000
@@ -220,8 +245,8 @@ class Reconciliation:
         for key in keys:
             try:
                 answer = self.answer(config, key)
-            except Exception as exc:
-                answer = {"state": "checking", "paper_id": None,
+            except Exception as exc:  # asked again at the next request
+                answer = {"state": "failed", "paper_id": None,
                           "reasons": [f"the Paper runs could not be read now ({type(exc).__name__})"]}
             with self._lock:
                 if key in self._answers:
@@ -244,17 +269,24 @@ class Reconciliation:
             return {"state": "unreconciled", "paper_id": None,
                     "reasons": ["no sealed, complete Paper run of this source on these contracts runs Live's replay "
                                 "code"]}
-        reasons, waiting = [], False
+        reasons, waiting, failed = [], False, False
         for row in found:
             result = self._compared.get(row["paper_id"])
             if result is None or (result["retry"] and time.monotonic_ns() - result["at"] >= self.RETRY_NS):
-                result = {**self._compare(config, row["paper_id"]), "at": time.monotonic_ns()}
+                try:
+                    result = self._compare(config, row["paper_id"])
+                except ComparisonFailed as exc:
+                    result = {"paper_id": row["paper_id"], "market_day": None, "retry": True, "failed": True,
+                              "reason": f"the comparison failed: {exc}"}
+                result = {**result, "at": time.monotonic_ns()}
                 self._compared[row["paper_id"]] = result
             if result["reason"] is None:
                 return {"state": "reconciled", "paper_id": row["paper_id"], "reasons": []}
-            waiting = waiting or result["retry"]
+            failed = failed or result.get("failed", False)
+            waiting = waiting or (result["retry"] and not result.get("failed"))
             reasons.append(f"Paper run {row['paper_id']}: {result['reason']}")
-        return {"state": "checking" if waiting else "unreconciled", "paper_id": None, "reasons": reasons}
+        return {"state": "checking" if waiting else "failed" if failed else "unreconciled", "paper_id": None,
+                "reasons": reasons}
 
 
 class _Connection(http.client.HTTPConnection):

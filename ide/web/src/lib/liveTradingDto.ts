@@ -12,7 +12,7 @@ type LiveCredentialDto = {
 };
 /** Whether a Paper run of the candidate's source on chosen contracts reconciles with its replay, as the serving control
  *  last compared (live/control.py paper_view, GET /candidates/<id>/<rev>/paper/<SYM,SYM>). Preparation asks it again. */
-export type LivePaperReadDto = { state: "checking" | "reconciled" | "unreconciled"; paper_id: number | null; reasons: string[]; source_sha256: string };
+export type LivePaperReadDto = { state: "checking" | "reconciled" | "unreconciled" | "failed"; paper_id: number | null; reasons: string[]; source_sha256: string };
 /** A candidate's closing history test at the research head, as preparation reads it (live/control.py history_view,
  *  GET /candidates/<id>/<rev>/history). Preparation checks it again. */
 export type LiveHistoryReadDto = {

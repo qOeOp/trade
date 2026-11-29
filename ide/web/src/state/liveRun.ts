@@ -110,7 +110,7 @@ export function useLivePaper(source: LiveSource | null, symbols: readonly string
     const ask = () => liveApi<LivePaperReadDto>(`${candidatePath(candidate)}/paper/${symbols.join(",")}`).then((read): LivePaperRead =>
       read.source_sha256 !== hash ? { state: "checking", paperId: null, reasons: [] } : { state: read.state, paperId: read.paper_id, reasons: read.reasons },
       (): LivePaperRead => ({ state: "unknown", paperId: null, reasons: [] }));
-    return polled(ask, (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" ? UNRECONCILED_MS : null,
+    return polled(ask, (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" || read.state === "failed" ? UNRECONCILED_MS : null,
       (paper) => setFound({ key, paper })).stop;
   }, [key]);
   return key && found?.key === key ? found.paper : key ? { state: "checking", paperId: null, reasons: [] } : null;

@@ -202,6 +202,11 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(active(true), /Paper run 9 runs this version on these contracts\. Stop it on its run page to seal it; Live compares it once the market covers its minutes\.$/);
   assert.match(active(false), /Paper run 9 runs this version on other contracts; a version runs once at a time\./);
   assert.equal(blocker("unreconciled"), "Needs a reconciled Paper run first (Strategy: Paper reconciliation).", "names the row, which may sit below the column's fold");
+  // A comparison that failed says so, with its reason, instead of "Checking" for ever (#3912).
+  const failed = row(paper("failed", ["Paper run 3: the comparison failed: the comparison container exited with status 137"]), "paper");
+  assert.deepEqual([failed.value, failed.mark], ["Failed", "fail"]);
+  assert.match(failed.reason, /^Paper run 3: the comparison failed: the comparison container exited with status 137\. Live compares again/);
+  assert.equal(blocker("failed"), "The Paper comparison failed (Strategy: Paper reconciliation).");
   assert.equal(row(paper("unknown"), "paper").mark, "wait");
   assert.equal(model.ready(paper("checking")), false);
 });
