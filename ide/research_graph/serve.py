@@ -691,8 +691,6 @@ class Hub:
             key = self._client_key(client)
             if key is not None:
                 self._want(key, client.at is not None, client.have)
-            client.sent = client.pending = self.state(key, client.at is None, client.have)
-            client.ready.set()
             self._notify()
 
     def leave(self, client: Client) -> None:
@@ -940,7 +938,6 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.end_headers()
                 while chunk := response.read1(65536):
                     self.wfile.write(zipper.compress(chunk) + zipper.flush(zlib.Z_SYNC_FLUSH) if zipper else chunk)
-                    self.wfile.flush()
                 if zipper:
                     self.wfile.write(zipper.flush())
             except (OSError, http.client.HTTPException):
@@ -1100,7 +1097,6 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                     message = client.take(HEARTBEAT)
                     data = f"data: {json.dumps(message)}\n\n" if message else ": heartbeat\n\n"
                     self.wfile.write(data.encode())
-                    self.wfile.flush()
             except OSError:
                 pass  # the page went away
             finally:

@@ -24,7 +24,7 @@ OVERSIZED = {
     "engine/audit.py": 1099,
     "engine/paper.py": 1244,
     "engine/run.py": 938,
-    "ide/research_graph/serve.py": 1134,
+    "ide/research_graph/serve.py": 1130,
     "ledger/metrics.py": 994,
     "paper/serve.py": 882,
     "report/status.py": 886,

@@ -1,13 +1,11 @@
 """The DoltHub button can sync only the configured replica through the existing page/CSRF boundary."""
-import http.client
-from contextlib import closing
 import json
 import re
 import threading
 import unittest
 from unittest import mock
 
-from tests.research_graph.test_serve import FakeProduct, POLL, serve
+from tests.research_graph.test_serve import FakeProduct, ask, serve, started
 from ledger import replica
 
 
@@ -16,24 +14,16 @@ class ResearchSyncTests(unittest.TestCase):
         self.sync = mock.Mock()
         self.sync.status.return_value = {"state": "idle", "ledger_commit": "a" * 32}
         self.sync.request.return_value = {"state": "syncing"}
-        self.upstream = serve.Server(("127.0.0.1", 0), replica.handler(self.sync, frozenset()))
+        self.upstream = started(self, replica.handler(self.sync, frozenset()))
         host = f"127.0.0.1:{self.upstream.server_port}"
         self.upstream.RequestHandlerClass = replica.handler(self.sync, frozenset({host}))
-        threading.Thread(target=self.upstream.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.upstream.server_close)
-        self.addCleanup(self.upstream.shutdown)
         with mock.patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            self.http = serve.Server(("127.0.0.1", 0), serve.handler(
+            self.http = started(self, serve.handler(
                 serve.Hub(FakeProduct(), "build"), frozenset({"ide.test"}), research=f"http://{host}"))
-        threading.Thread(target=self.http.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.http.server_close)
-        self.addCleanup(self.http.shutdown)
 
     def call(self, method, path, body=None, **headers):
-        with closing(http.client.HTTPConnection(*self.http.server_address, timeout=5)) as connection:
-            connection.request(method, path, body, headers={"Host": "ide.test", **headers})
-            response = connection.getresponse()
-            return response.status, response.read()
+        response = ask(self, self.http, method, path, body, **{"Host": "ide.test", **headers})
+        return response.status, response.read()
 
     def test_the_mirror_syncs_on_its_own_until_stopped(self):
         stop, calls = threading.Event(), []

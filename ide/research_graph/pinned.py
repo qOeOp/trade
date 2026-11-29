@@ -29,7 +29,7 @@ class Pinned:
             try:
                 value = json.dumps(read(), ensure_ascii=False).encode()
                 with self.lock:
-                    self.size += len(value) - len(self.values.pop(key, b""))
+                    self.size += len(value)
                     self.values[key] = value
                     while self.size > self.limit and len(self.values) > 1:
                         self.size -= len(self.values.popitem(last=False)[1])
