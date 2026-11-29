@@ -8,7 +8,7 @@ import { namespace } from "./load.mjs";
 
 const { EquityLegend } = await namespace("widgets/paper/EquityLegend.tsx", { stubs: { "state/timeZone": { useTimeZone: () => "UTC" } } });
 
-function legend(scale, more = {}) {
+function legend(scale, more = {}, markup = false) {
   const equity = 98814.839189912, open = -1179.88, costs = 15.48834 - 10.207529912;
   const point = { time: 1793851860, value: equity * scale, peak: 100000 * scale, pace: null, stretch: 0 };
   const props = {
@@ -16,7 +16,8 @@ function legend(scale, more = {}) {
     reading: { balance: (equity - open) * scale, before: (equity + costs) * scale, hold: null, exposure: null, margin: null },
     hold: null, onHold() {}, starting: 100000, replayed: new Map(), step: 60, many: false, ret: undefined, aside: null,
   };
-  return renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(EquityLegend, { ...props, ...more }))).split(/<[^>]*>/).join("");
+  const html = renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(EquityLegend, { ...props, ...more })));
+  return markup ? html : html.split(/<[^>]*>/).join("");
 }
 
 test("20261106-02: normalized and unscaled charts show the same real paper equity and open profit", () => {
@@ -38,4 +39,15 @@ test("the legend keeps to the readings of the moment and of the lines drawn", ()
 test("a hold or basket that is not to be had keeps its name", () => {
   const text = legend(1, { holdNote: "No daily bars of BTCUSDT from 2022-01-01 to 2024-10-01 in this deployment's market.", basketNote: "MARKET_RETURNS_INCOMPLETE: no basket return on 2022-01-01" });
   assert.match(text, /hold-/); assert.match(text, /basket-/);
+});
+
+test("an amount or return that reads as zero is neither gain nor loss (#3945)", () => {
+  const point = { time: 1793851860, value: 100000.004, peak: 100000.004, pace: null, stretch: 0 };
+  const html = legend(1, { point, minutes: [point], reading: { balance: 100000.005, before: 100000, hold: null, exposure: null, margin: null }, many: true, ret: -0.00000001 }, true);
+  for (const [name, text] of [["open", "0.00"], ["day", "0.00%"], ["Paper return", "0.00%"]]) {
+    const at = name === "Paper return" ? html.match(/<span data-rank="1" class="([^"]*)">0\.00%<\/span>/)
+      : html.match(new RegExp(`${name}</span><span class="([^"]*)">${text.replace(".", "\\.")}</span>`));
+    assert.ok(at, `${name} reads ${text}`);
+    assert.equal(at[1], "text-fg-muted", `${name} is neutral`);
+  }
 });

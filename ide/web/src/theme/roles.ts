@@ -36,8 +36,12 @@ export const textClass = (role: TextRole | DataRole) => TEXT_CLASS[role];
 /** The Tailwind background class of a data role, for its status dot. */
 const DOT_CLASS: Record<DataRole, string> = { recommended: "bg-recommended", meets: "bg-meets", misses: "bg-misses", fail: "bg-fail", masked: "bg-masked" };
 export const dotClass = (role: DataRole) => DOT_CLASS[role];
-/** The class of a signed amount's text: profit, loss, or the secondary colour at zero or unknown. */
-export const pnlClass = (n: number | null | undefined) => (n == null || n === 0 ? "text-fg-muted" : n > 0 ? "text-pnl-up" : "text-pnl-down");
+/** The class of a signed amount's text: profit, loss, or the secondary colour at zero or unknown. Given the
+ *  `digits` its text is rounded to, an amount that reads as zero there takes the zero's colour (#3945). */
+export const pnlClass = (n: number | null | undefined, digits?: number) => {
+  const r = n == null || digits === undefined ? n : +n.toFixed(digits);
+  return r == null || r === 0 ? "text-fg-muted" : r > 0 ? "text-pnl-up" : "text-pnl-down";
+};
 
 let probe: { element: HTMLSpanElement; context: CanvasRenderingContext2D } | null = null;
 const hex = (n: number) => Math.round(n).toString(16).padStart(2, "0");

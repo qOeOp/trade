@@ -15,6 +15,10 @@ import type { EquityPoint } from "./equityLayers";
 import type { Placed } from "./equityStretches";
 
 const signedPct = (r: number) => `${signed(r * 100, 2)}%`;
+/** A return `r` in percent, coloured as its rounded text reads: one that shows 0.00% is neither gain nor loss. */
+const Pct = ({ r, rank }: { r: number; rank?: number }) => <span data-rank={rank} className={pnlClass(r * 100, 2)}>{signedPct(r)}</span>;
+/** An amount to the cent, coloured as its rounded text reads. */
+const Signed = ({ n }: { n: number }) => <span className={pnlClass(n, 2)}>{signed(n, 2)}</span>;
 const Value = ({ name, rank, children }: { name: string; rank: number; children: ReactNode }) => <span data-rank={rank}><span className="mr-1 text-fg-faint">{name}</span>{children}</span>;
 
 /** A line that is not to be had: its name, off, and a missing value, why on hover and to a screen reader. */
@@ -30,7 +34,7 @@ function About({ s, minutes }: { s: Placed; minutes: readonly EquityPoint[] }) {
   return (
     <>
       <span className="text-fg">{s.label}</span><span data-rank={1}>{dateTime(s.from * 1000, zone, "minute")} – {dateTime(s.to * 1000, zone, "minute")}</span>
-      <span data-rank={1} className={pnlClass(end - s.starting)}>{signedPct(end / s.starting - 1)}</span>
+      <Pct rank={1} r={end / s.starting - 1} />
       <Value name="max drawdown" rank={2}>{fixed(deepestDrawdown(own, s.starting) * 100, 2)}%</Value>
       <span data-rank={3} className="text-fg-faint">{s.selected ? "shown" : "click to show"}</span>
     </>
@@ -65,16 +69,16 @@ export function EquityLegend({ name, point, stretch, named, minutes, offline, re
             <span className="text-fg-faint" title={`${point.day ? "UTC daily interval · " : ""}${dateTime(point.time * 1000, zone, "minute")} → ${dateTime((point.time + (point.day ? DAY_S : step)) * 1000, zone, "minute")}`}>{during(point.time, point.day ? DAY_S : step, zone)}</span>
             <span className="font-medium">{stretch && stretch.scale !== 1 && <span className="mr-1 font-normal text-fg-faint">normalized</span>}{fixed(point.value, 2)}</span>
             {own !== null && stretch && (stretch.scale !== 1
-              ? <Value name="paper" rank={1}>{fixed(own, 2)} <span className={pnlClass(own - stretch.starting)}>{signedPct(own / stretch.starting - 1)}</span></Value>
-              : <span data-rank={1} className={pnlClass(own - stretch.starting)}>{signedPct(own / stretch.starting - 1)}</span>)}
-            {!stretch && <span data-rank={1} className={pnlClass(point.value - starting)}>{signedPct(point.value / starting - 1)}</span>}
-            {hold !== null && <span data-rank={1} className="inline-flex items-center"><TextButton size="inline" active={hold} onClick={onHold} aria-label="Buy and hold line" title={`${hold ? "Hide" : "Show"} buy and hold: the run's contracts bought in equal shares at its start, never rebalanced, price only (no fees or funding)`} className="mr-1 px-0.5">hold</TextButton>{reading?.hold != null && <span className={pnlClass(reading.hold - base)}>{signedPct(reading.hold / base - 1)}</span>}</span>}
+              ? <Value name="paper" rank={1}>{fixed(own, 2)} <Pct r={own / stretch.starting - 1} /></Value>
+              : <Pct rank={1} r={own / stretch.starting - 1} />)}
+            {!stretch && <Pct rank={1} r={point.value / starting - 1} />}
+            {hold !== null && <span data-rank={1} className="inline-flex items-center"><TextButton size="inline" active={hold} onClick={onHold} aria-label="Buy and hold line" title={`${hold ? "Hide" : "Show"} buy and hold: the run's contracts bought in equal shares at its start, never rebalanced, price only (no fees or funding)`} className="mr-1 px-0.5">hold</TextButton>{reading?.hold != null && <Pct r={reading.hold / base - 1} />}</span>}
             {hold === null && holdNote !== null && <Unavailable name="hold" label="Buy and hold line" note={holdNote} />}
-            {basket != null && <span data-rank={1} className="inline-flex items-center"><TextButton size="inline" active={basket} onClick={onBasket} aria-label="Basket line" title={`${basket ? "Hide" : "Show"} basket: the market's equal-weight daily returns over the run's days, compounded, price only (no fees or funding).${basketNote ? ` ${basketNote}` : ""}`} className="mr-1 px-0.5">basket</TextButton>{reading?.basket != null && <span className={pnlClass(reading.basket - base)}>{signedPct(reading.basket / base - 1)}</span>}</span>}
+            {basket != null && <span data-rank={1} className="inline-flex items-center"><TextButton size="inline" active={basket} onClick={onBasket} aria-label="Basket line" title={`${basket ? "Hide" : "Show"} basket: the market's equal-weight daily returns over the run's days, compounded, price only (no fees or funding).${basketNote ? ` ${basketNote}` : ""}`} className="mr-1 px-0.5">basket</TextButton>{reading?.basket != null && <Pct r={reading.basket / base - 1} />}</span>}
             {basket === null && basketNote !== null && <Unavailable name="basket" label="Basket line" note={basketNote} />}
             {replayed.has(point.minute ?? point.time) && <Value name="replay" rank={2}>{fixed(replayed.get(point.minute ?? point.time)!, 2)}</Value>}
-            {reading?.balance != null && <Value name="open" rank={3}><span className={pnlClass(point.value - reading.balance)}>{signed((point.value - reading.balance) / (stretch?.scale ?? 1), 2)}</span></Value>}
-            {many && ret != null && <Value name="day" rank={5}><span className={pnlClass(ret)}>{signedPct(ret)}</span></Value>}
+            {reading?.balance != null && <Value name="open" rank={3}><Signed n={(point.value - reading.balance) / (stretch?.scale ?? 1)} /></Value>}
+            {many && ret != null && <Value name="day" rank={5}><Pct r={ret} /></Value>}
             {dd >= 0.005 && <Value name="below peak" rank={4}>{fixed(dd, 2)}%</Value>}
           </>}
       </div>

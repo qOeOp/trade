@@ -7,6 +7,7 @@ import type { LiveEventRow } from "../lib/liveTradingDto";
 import { plural } from "../lib/format";
 import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/paperApi";
 import { START } from "./chain";
+import { heldGap } from "./liveHeld";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";
 import type { LiveRun } from "./liveTrading";
 import type { Coin } from "./market";
@@ -45,6 +46,14 @@ export function liveHeld(run: LiveRun): Held[] {
     if (r.event_type === "PositionClosed" || r.side === "FLAT" || signed === 0) return [];
     return [{ key: r.position_id!, symbol: symbolOf(r.instrument_id), long: signed > 0, qty: Math.abs(signed), entry: num(r.avg_px_open), mark: null, pnl: null, stops: [] }];
   });
+}
+
+/** The leg of `symbol` a Live run's pages show, the capsule and the chart's level alike (#3949): of a contract held both
+ *  ways (Hedge), the one the latest check found without its stop when there is one, so No stop names it; else the first. */
+export function shownLeg(run: LiveRun, symbol: string): { held: Held; bare: boolean } | null {
+  const legs = liveHeld(run).filter((h) => h.symbol === symbol), bare = legs.find((h) => heldGap(run.heldAlert, symbol, h.long));
+  const held = bare ?? legs[0];
+  return held ? { held, bare: !!bare } : null;
 }
 
 /** Positions marked at the overview's Binance price where they have no mark of their own: the mark and the

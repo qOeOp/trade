@@ -2,8 +2,10 @@
 // keeps no equity or bar series, so the window is read from the run's observations: its first native
 // event or account observation to its terminal one, or now while it runs.
 import { symbolOf } from "../lib/paperApi";
+import { heldGap } from "./liveHeld";
 import type { LiveRun } from "./liveTrading";
-import type { Fill } from "./paper";
+import type { Fill, Held } from "./paper";
+import { shownLeg } from "./runSnapshot";
 
 type LiveChart = { symbol: string; from: number; to: number; running: boolean; fills: Fill[]; places: number; size: number };
 
@@ -33,4 +35,13 @@ export function liveChart(run: LiveRun, now: number, symbol: string | null = run
   return { symbol, from, to, running, fills: shown,
            places: Math.max(1, ...own.flatMap((o) => [o.last_px, o.price, o.trigger_price]).map(decimals)),
            size: Math.max(0, ...own.flatMap((o) => [o.last_qty, o.quantity]).map(decimals)) };
+}
+
+/** The position level of `run`'s contract `symbol` as the run's native events last leave it (as LiveHoldings lists them):
+ *  the leg the capsule shows (shownLeg), marked No stop where the latest check of the stops at Binance found it without one. */
+export function liveLevel(run: LiveRun, symbol: string): Held | null {
+  const mine = shownLeg(run, symbol)?.held;
+  if (!mine || mine.entry === null) return null;
+  const gap = heldGap(run.heldAlert, mine.symbol, mine.long);
+  return { long: mine.long, quantity: gap ? Number(gap.position) || mine.qty : mine.qty, average: mine.entry, pnl: null, ...gap ? { warn: "No stop" } : {} };
 }
