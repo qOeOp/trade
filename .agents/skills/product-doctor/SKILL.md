@@ -82,7 +82,8 @@ only some do) with `doctor.py scope` before any evidence, harm its objects alone
    passes you probe yourself; no agent is briefed with them.
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe`, whose control
    must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
-   (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`). Only
+   (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
+   copy is a commit of a worktree of this repository, its `--tree`. Only
    `shown` proves code's behaviour; otherwise say unverified. Findings of use, words or growth (**value**,
    **size**, **delivery**, **agents**, **burden**, **governance**) are claimed from located counts, quotes or a
    removal run and refuted from their sources; those passes judge, not only count. A help call or a script alone is
@@ -102,7 +103,7 @@ only some do) with `doctor.py scope` before any evidence, harm its objects alone
    recorded claims and never go to a refuter), and try to break each: first
    who calls it and whether normal use reaches the trigger; then whether a README, docstring, `docs/plans/` file or
    test states it on purpose (not enough alone against a step 5 claim); then a run of its own (code's behaviour
-   through `doctor.py probe --refutes`). Confirmed, by design (cite where; not when its stated reason no longer
+   through `doctor.py probe --refutes`, a removal or count by `doctor.py run` under the claim's subject). Confirmed, by design (cite where; not when its stated reason no longer
    holds), false, duplicate or undecided; reading alone leaves code's behaviour undecided. Confirmed reaches an
    issue; report its count and the overturned ones. A defect is minor when it takes a hand-damaged file, or a call
    that nothing in the product makes.
@@ -116,5 +117,5 @@ only some do) with `doctor.py scope` before any evidence, harm its objects alone
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
    need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
-   markets and containers go; then, with each probe in its issue, stop the audit's own processes and remove its
-   copies.
+   markets and containers go; then, with each probe in its issue, stop what the audit started outside `doctor.py run`
+   by the PIDs it kept, and remove its copies.
