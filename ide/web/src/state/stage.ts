@@ -1,17 +1,26 @@
 // What the Runs page shows of the selected version (state/selection.ts): the stage picked, the research
 // replay its backtest draws and the paper run picked (model/stage.ts), each kept per version for the session, so going back to a version finds
-// them as they were; and what the chart shows of the run: "equity", or a contract (null until the page
+// them as they were (the stage also through a reload of the browser tab, so Live is not redrawn as a backtest first); and what the chart shows of the run: "equity", or a contract (null until the page
 // picks one). The trades follow the chart: a contract's alone, or all on Equity.
 import { lineOf, runHref, trialHref } from "../lib/lines";
 import type { PaperRun } from "../lib/paperApi";
 import type { Stage } from "../model/stage";
+import { tabStorage } from "../lib/storage";
 import { atom } from "./atom";
 import { researchLines } from "./researchLines";
 import { deselect, hasView, isKnown, select, selection } from "./selection";
 
 import type { RunChoice as Choice } from "../model/runSelection";
-/** Per version (the empty key: no version selected). */
-export const choices = atom<ReadonlyMap<string, Choice>>(new Map());
+/** Per version (the empty key: no version selected); each one's stage kept for the browser tab. */
+const STAGES = "rg-stages";
+const kept = (): [string, Choice][] => {
+  try {
+    const read: unknown = JSON.parse(tabStorage.get(STAGES) ?? "{}");
+    return Object.entries(read ?? {}).filter(([, stage]) => stage === "backtest" || stage === "paper" || stage === "live").map(([version, stage]) => [version, { stage }]);
+  } catch { return []; }
+};
+export const choices = atom<ReadonlyMap<string, Choice>>(new Map(kept()));
+choices.subscribe(() => tabStorage.set(STAGES, JSON.stringify(Object.fromEntries([...choices.get()].flatMap(([version, choice]) => choice.stage ? [[version, choice.stage]] : [])))));
 export const paperTab = atom<string | null>(null);
 
 const keyOf = (version: string | null) => version ?? "";
