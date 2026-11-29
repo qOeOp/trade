@@ -37,9 +37,9 @@ contract at once (user, 2026-11-11).
 9. A market-type order (MARKET_TYPES: a STOP_MARKET entry, a reduce-only exit, the MARKET close of close_position
    and each of market_exit's) holds at most the contract's market orders' cap, Binance's MARKET_LOT_SIZE maxQty in
    the run's terms (MARKET_CAPS, from the market's terms at the run's market day; none known, no check): Nautilus has
-   one max_quantity, LOT_SIZE's, for every order type (#3552). Binance Demo refused a reduce-only MARKET and STOP_MARKET
-   above it at placement (-4005, #3869); MARKET_IF_TOUCHED and TRAILING_STOP_MARKET, market-type algo orders like
-   STOP_MARKET, were not sent there and are held to it alike (#3938). A limit-type order is not.
+   one max_quantity, LOT_SIZE's, for every order type (#3552). Binance Demo refused a reduce-only MARKET, STOP_MARKET
+   and TRAILING_STOP_MARKET above it at placement (-4005, #3869); MARKET_IF_TOUCHED, a market-type algo order like
+   STOP_MARKET, was not sent there and is held to it alike (#3938). A limit-type order is not.
 
 The source cannot name submit_order_list, bracket, add_exec_algorithm or close_all_positions at all
 (engine.load.FORBIDDEN_ORDER_APIS).

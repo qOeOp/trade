@@ -435,11 +435,13 @@ with the same checks (closing history test, replay evidence, Paper reconciliatio
 `probe` (`live demo-probe`, `live/demo_probe.py`) asks Binance which order rules it applies to reduce-only exits
 above a contract's market cap (`MARKET_LOT_SIZE.maxQty`, #3869), with no run: under the control's account lock and
 with its selected Demo key, it places a limit entry above the cap, a reduce-only MARKET close, the entry again and a
-reduce-only STOP_MARKET of the whole position two ticks under the price, waits up to 15 minutes for the stop to
-trigger, then cancels what is left and closes any position with reduce-only limits. Each order is at most 100 USDT at
-the mark; the contract must hold nothing and no Demo run may hold the account. It prints each request (no timestamp
-or signature) and Binance's answer, at placement and at trigger, and writes nothing else. Any environment but `demo`,
-and any control but this one, is refused (`LIVE_DEMO_ONLY`, `LIVE_RELEASE_UNAVAILABLE`).
+reduce-only STOP_MARKET of the whole position two ticks under the price, then, while the position is held, a
+reduce-only TRAILING_STOP_MARKET of the same quantity (0.1% callback); it waits up to 15 minutes for each placed stop
+to trigger and cancels it if it did not, then cancels what is left and closes any position with reduce-only limits.
+Each order is at most 100 USDT at the mark; the contract must hold nothing and no Demo run may hold the account. It
+prints each request (no timestamp or signature) and Binance's answer, at placement and at trigger, and writes nothing
+else. Any environment but `demo`, and any control but this one, is refused (`LIVE_DEMO_ONLY`,
+`LIVE_RELEASE_UNAVAILABLE`).
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the

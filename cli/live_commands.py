@@ -137,7 +137,8 @@ COMMANDS = [
          "workstation's Demo-only control; live.demo_probe)", (
         "the Demo-only control's snapshot (deploy/live_demo.py) and its selected Demo key, under its account lock",
         "on Binance Demo Trading only: a limit entry above the contract's market cap, a reduce-only MARKET close, the "
-        "entry again, a reduce-only STOP_MARKET of the whole position near the price, then cancellation and a "
+        "entry again, a reduce-only STOP_MARKET of the whole position near the price, then a reduce-only "
+        "TRAILING_STOP_MARKET of the same quantity, then cancellation and a "
         "reduce-only limit close of what is left; each order at most 100 USDT at the mark; nothing in any database or "
         "the private root",
         "symbol, quantity, terms, steps [{step, sent {method, path, params}, status, answer} or the order or "
