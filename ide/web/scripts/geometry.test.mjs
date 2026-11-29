@@ -17,6 +17,14 @@ test("a line opens at its own content, however far along the axis it starts", ()
   assert.ok(mark.x + viewport.x >= 16 && mark.x + viewport.x <= 64,
     "the first mark sits near the left edge even in a wide canvas");
   assert.equal(viewport.y, 15);
+  // The fold summary floats at the canvas's top edge (8px down, 22px tall): with its row kept, row 0 opens
+  // below it, however narrow the canvas, and no pan brings row 0 back under it.
+  for (const width of [307, 1600]) {
+    const at = centredOn(widget, [], mark, width, 800, UNIT / 2, ROW);
+    assert.equal(at.y, home(widget, [], UNIT / 2, ROW).y);
+    assert.ok(mark.y + at.y - NODE_HALF >= 8 + 22, "row 0 sits below the fold summary");
+    assert.equal(bounds(widget, [], UNIT / 2, ROW).top + at.y, 0, "nothing above the kept row can be panned in");
+  }
 });
 
 test("panning and return-to-start use the same content boundary", () => {
