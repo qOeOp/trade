@@ -241,14 +241,15 @@ def _summary(cells: list[dict], targets: dict | None, control: bool, planned: It
     """The veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto).
     `missing` names what the combined verdict lacks, in the order veto years, `control` (no control run: `control`
     False), `holdout`, and `targets` for a line without any. The combination is a three-valued `and` (#3895, owner
-    2026-11-29): with anything missing, a part decided short of the targets still decides it (meets_targets False,
-    judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; otherwise it is
-    undecided (meets_targets and judged_on None). With nothing missing `judged_on` names what it read: both, or the
+    2026-11-29): with a reading missing, a part decided short of the targets still decides it (meets_targets False,
+    judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; but not without a
+    control run, which may yet void the row (line_history); otherwise it is undecided (meets_targets and judged_on
+    None). With nothing missing `judged_on` names what it read: both, or the
     holdout alone when the test has no whole veto year."""
     (veto, years), (holdout, held) = _veto(cells, targets, planned), _holdout(cells, targets)
     missing = [*years, *([] if control else ["control"]), *held, *(["targets"] if targets is None else [])]
     short = [name for name, part in (("veto", veto), ("holdout", holdout)) if part["meets_targets"] is False]
-    if missing and short:
+    if missing and short and control:
         meets, judged = False, " and ".join(short)
     elif missing:
         meets, judged = None, None

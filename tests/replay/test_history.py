@@ -166,7 +166,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(self.summary(self.cell("veto", 0.3, 0.1, label="2021-01"), losing, targets=targets)),
                          (False, "veto and holdout", []))
         self.assertEqual(self.verdict(self.summary(self.unread("2021-01"), losing, targets=targets, control=False)),
-                         (False, "holdout", ["veto 2021-01", "control"]), "no control run changes no reading")
+                         (None, None, ["veto 2021-01", "control"]), "a control yet to run may void the row")
         failing = self.cell("veto", 0.4, 0.5)
         self.assertEqual(self.verdict(self.summary(failing, {**self.HOLDOUT, "measures": None})),
                          (False, "veto", ["holdout"]))
