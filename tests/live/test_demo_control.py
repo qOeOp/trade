@@ -9,10 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from decimal import Decimal
+
 from deploy import live_configuration, live_demo
 from deploy.release_host import durable_json
 from engine.live_errors import LiveRefusal
-from live import authority, control, credentials, inventory, runs, state
+from live import authority, control, credentials, demo_probe, inventory, runs, state
 from tests.helpers import refused
 
 RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
@@ -162,6 +164,59 @@ class LauncherTests(unittest.TestCase):
         busy = {"status": 409, "body": {"ok": False, "error": {"code": "LIVE_CREDENTIAL_BUSY"}}}
         docker = FakeDocker([busy])
         self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, ("other-key", SECRET))["key"], "kept")
+
+
+class FakeVenue:
+    """Binance Demo Trading for the probe: MEMEUSDT-like terms, fills every limit at once, refuses a MARKET order above
+    the market cap (-4005) and triggers a stop at its first read."""
+
+    TERMS = {"symbols": [{"symbol": "MEMEUSDT", "filters": [
+        {"filterType": "LOT_SIZE", "maxQty": "10000000", "stepSize": "1"},
+        {"filterType": "MARKET_LOT_SIZE", "maxQty": "100000", "stepSize": "1"},
+        {"filterType": "PRICE_FILTER", "tickSize": "0.0000001"}]}]}
+
+    def __init__(self, mark="0.00028"):
+        self.mark, self.position, self.sent = mark, Decimal(0), []
+
+    def get(self, path, **params):
+        return {"/fapi/v1/exchangeInfo": self.TERMS, "/fapi/v1/premiumIndex": {"markPrice": self.mark},
+                "/fapi/v1/ticker/price": {"price": self.mark}, "/fapi/v1/accountConfig": {"dualSidePosition": False},
+                "/fapi/v3/positionRisk": [{"positionAmt": str(self.position)}], "/fapi/v1/openOrders": [],
+                "/fapi/v1/openAlgoOrders": [], "/fapi/v1/order": {"status": "FILLED"},
+                "/fapi/v1/algoOrder": {"algoStatus": "FINISHED", "actualOrderId": ""}}[path]
+
+    def send(self, method, path, params):
+        self.sent.append((method, path, params))
+        if path == "/fapi/v1/order" and params["type"] == "MARKET" and Decimal(params["quantity"]) > 100000:
+            return {"sent": {}, "status": 400, "answer": {"code": -4005, "msg": "Quantity greater than max quantity."}}
+        if path == "/fapi/v1/order":
+            self.position += Decimal(params["quantity"]) * (1 if params["side"] == "BUY" else -1)
+            return {"sent": {}, "status": 200, "answer": {"orderId": len(self.sent), "status": "FILLED"}}
+        return {"sent": {}, "status": 200, "answer": {"algoId": 7}}
+
+
+class DemoProbeTests(unittest.TestCase):
+    def test_any_other_environment_is_refused_before_the_key_or_the_venue(self):
+        with patch.object(demo_probe, "DemoOrders", side_effect=AssertionError("sent")), \
+                patch.object(authority, "local", side_effect=AssertionError("locked")):
+            for environment in ("live", "testnet", ""):
+                self.assertEqual(refused(lambda: demo_probe.probe(Path("/nonexistent"), environment, "MEMEUSDT",
+                                                                  "150000"), error=LiveRefusal).code, "LIVE_DEMO_ONLY")
+
+    def test_a_quantity_over_the_ceiling_or_within_the_market_cap_sends_nothing(self):
+        for mark, quantity in (("0.001", "150000"), ("0.00028", "100000"), ("0.00028", "150000.5")):
+            venue = FakeVenue(mark)
+            self.assertEqual(refused(lambda: demo_probe.run(venue, "MEMEUSDT", Decimal(quantity)),
+                                     error=LiveRefusal).code, "LIVE_DEMO_PROBE")
+            self.assertEqual(venue.sent, [])
+
+    def test_every_exit_is_reduce_only_and_the_account_ends_flat(self):
+        venue = FakeVenue()
+        result = demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None)
+        orders = [(params.get("type"), params.get("reduceOnly")) for method, path, params in venue.sent
+                  if method == "POST"]
+        self.assertEqual(orders, [("LIMIT", None), ("MARKET", "true"), ("STOP_MARKET", "true"), ("LIMIT", "true")])
+        self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
 
 
 if __name__ == "__main__":

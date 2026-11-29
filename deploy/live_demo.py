@@ -4,6 +4,7 @@
     python3 -m deploy.live_demo up                         # start the control, save the .env Demo key
     python3 -m deploy.live_demo request GET /api/live      # the Live page's HTTP API; a POST body on stdin
     python3 -m deploy.live_demo down                       # stop and remove the control; its root and runs stay
+    python3 -m deploy.live_demo probe MEMEUSDT 150000      # the reduce-only order probe (live.demo_probe)
 
 The control is the release host's `live serve` on the service image the workstation's compose runs, without a release
 binding: its own snapshot, root and socket under `$TRADE_DATA/live-demo` (authority.Local), and it admits only `demo`
@@ -178,11 +179,22 @@ def save_key(docker: Docker, name: str, file: Path, listing: dict, key: tuple[st
     raise RuntimeError(f"the Demo control refused the .env Demo key ({code})")
 
 
+def probe(docker: Docker, name: str, file: Path, symbol: str, quantity: str) -> tuple[dict, int]:
+    """`live demo-probe` in the control's container, on its own snapshot and selected Demo key: its JSON result, or
+    its refusal, and its exit status."""
+    result = docker.result("exec", name, "python", "-m", "cli.main", "live", "demo-probe", "--configuration", str(file),
+                           "--environment", "demo", "--symbol", symbol, "--quantity", quantity)
+    try:
+        return json.loads(result.stdout if result.returncode == 0 else result.stderr), result.returncode
+    except ValueError:
+        raise RuntimeError(f"the Demo control ran no probe; see `docker logs {name}`") from None
+
+
 def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m deploy.live_demo", description=__doc__.split("\n\n")[0])
-    parser.add_argument("action", choices=("up", "request", "down"))
-    parser.add_argument("method", nargs="?", help="request: GET or POST")
-    parser.add_argument("path", nargs="?", help="request: the API path, such as /api/live")
+    parser.add_argument("action", choices=("up", "request", "down", "probe"))
+    parser.add_argument("method", nargs="?", help="request: GET or POST; probe: the symbol")
+    parser.add_argument("path", nargs="?", help="request: the API path, such as /api/live; probe: the quantity")
     parser.add_argument("--env", type=Path, help="the compose env file (default: the main checkout's deploy/.env)")
     parser.add_argument("--keys", type=Path, help="the file naming the Demo key (default: the main checkout's .env)")
     parser.add_argument("--state", type=Path, help="the control's directory (default: $TRADE_DATA/live-demo)")
@@ -208,6 +220,12 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         answer = request(docker, args.name, file, args.method, args.path, body)
         print(json.dumps(answer))
         return 0 if answer["body"].get("ok") is True else 1
+    if args.action == "probe":
+        if not args.method or not args.path:
+            parser.error("probe takes a symbol and a quantity")
+        found, code = probe(docker, args.name, file, args.method, args.path)
+        print(json.dumps(found))
+        return code
     keys = args.keys or main_checkout() / ".env"
     key = demo_key(keys.read_text(), keys)  # before anything starts: a missing key starts nothing
     file, changed = install(directory, values)

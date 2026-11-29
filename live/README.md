@@ -414,6 +414,7 @@ demo run never takes the real account's slot. It has no release binding; its aut
 python3 -m deploy.live_demo up                       # start or keep the control; save the .env Demo key
 python3 -m deploy.live_demo request GET /api/live    # the Live page's API; a POST body on stdin
 python3 -m deploy.live_demo down                     # stop and remove the control; its root and runs stay
+python3 -m deploy.live_demo probe MEMEUSDT 150000    # the reduce-only order probe below
 ```
 
 `up` reads only `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from the main checkout's `.env` (no other line,
@@ -424,6 +425,15 @@ argv, the Docker environment, a log or the output, and is stored only in the roo
 host's control never reads `.env`, and a `live` run binds only a version saved under `credentials/live/`. Then an
 Agent prepares (`POST /api/live/runs`), preflights and starts (`POST /api/live/runs/<run>/<action>`) as the page does,
 with the same checks (closing history test, replay evidence, Paper reconciliation on this workstation's Paper runs).
+
+`probe` (`live demo-probe`, `live/demo_probe.py`) asks Binance which order rules it applies to reduce-only exits
+above a contract's market cap (`MARKET_LOT_SIZE.maxQty`, #3869), with no run: under the control's account lock and
+with its selected Demo key, it places a limit entry above the cap, a reduce-only MARKET close, the entry again and a
+reduce-only STOP_MARKET of the whole position two ticks under the price, waits up to 15 minutes for the stop to
+trigger, then cancels what is left and closes any position with reduce-only limits. Each order is at most 100 USDT at
+the mark; the contract must hold nothing and no Demo run may hold the account. It prints each request (no timestamp
+or signature) and Binance's answer, at placement and at trigger, and writes nothing else. Any environment but `demo`,
+and any control but this one, is refused (`LIVE_DEMO_ONLY`, `LIVE_RELEASE_UNAVAILABLE`).
 
 Use demo to rehearse the start path, orders, stops, restarts, stops and reconciliation before the real account
 ([trial checklist](../docs/plans/live-real-account-trial-0.5.zh.md)); fees and funding actually charged, the
