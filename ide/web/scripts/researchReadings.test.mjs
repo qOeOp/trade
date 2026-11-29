@@ -94,6 +94,27 @@ test("a paper run whose stream has sent its first batch but no readings shows mi
   assert.match(render(), /class="skeleton\b/, "before the stream's first batch its readings pulse");
 });
 
+test("#3867: the desktop line menu says a closed line has no recommendation, an open one none yet", async () => {
+  const line = (name, closed) => ({ name, closed, dev_start: "2021-01-01", dev_end: "2023-12-31", targets: null });
+  const { ResearchLines } = await loader({ stubs: {
+    "model/view": { useView: () => ({ line: { name: "open-line" } }) },
+    "lib/lines": { lineHref: (_, name) => `?line=${name}` },
+    "state/researchLines": { readResearchLines: empty },
+    "state/researchReadings": { followReadings: empty, useLineReadings: () => ({ lines: { "open-line": null, "closed-line": null }, read: true }) },
+    "ui/Dropdown": { DropdownGrid: pass, DropdownGridLabel: pass, DropdownGridPlaceholder: pass, DropdownGridSeparator: empty,
+                     DropdownItem: pass, DropdownLabel: pass, DropdownGridLink: ({ children }) => createElement("a", null, children) },
+  } }).namespace("shell/toolbar/ResearchLines.tsx");
+  const index = { lines: [line("open-line", false), line("closed-line", true)], loaded: true, loading: false, error: null };
+  globalThis.window = { location: { href: "http://ide/", search: "" } };
+  let html;
+  try { html = renderToStaticMarkup(createElement(ResearchLines, { index })); } finally { delete globalThis.window; }
+  const rows = html.split("<a>").slice(1);
+  const row = (name) => rows.find((r) => r.includes(`>${name}<`));
+  assert.match(row("open-line"), /No recommendation yet/);
+  assert.match(row("closed-line"), /No recommendation</);
+  assert.doesNotMatch(row("closed-line"), /No recommendation yet/, "a closed line takes no more research");
+});
+
 test("Detail calls every hook whether waiting for the first view or showing a loaded line", async () => {
   let view = { line: { name: "" }, targets: null }, statusReads = 0, stageReads = 0;
   const { Detail } = await loader({ stubs: {

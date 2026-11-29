@@ -34,12 +34,12 @@ function Value({ value, target, higher, name }: { value: number | null; target: 
 }
 
 /** The recommendation's cells: version, annual return, max drawdown; the wording of the phone's Research tab. */
-function Recommendation({ r, targets, reading }: { r: LineReading | null | undefined; targets: Targets | null; reading: boolean }) {
+function Recommendation({ r, targets, reading, closed }: { r: LineReading | null | undefined; targets: Targets | null; reading: boolean; closed: boolean }) {
   if (r === undefined) {
     const cell = reading ? <Skeleton /> : <Missing />;
     return <><span className={VERSION}>{cell}</span><span className={NUMBER}>{cell}</span><span className={NUMBER}>{cell}</span></>;
   }
-  if (r === null) return <span className={`${VERSION} col-span-3 text-fg-faint`}>No recommendation yet</span>;
+  if (r === null) return <span className={`${VERSION} col-span-3 text-fg-faint`}>{closed ? "No recommendation" : "No recommendation yet"}</span>;
   const [name, revision] = r.recommended.split("@");
   const version = <span className={`${VERSION} font-mono text-fg-muted`}>{name}{revision !== undefined && <span className="text-fg-faint">@{revision}</span>}</span>;
   if (r.eligible === false) return <>{version}<span className={`${NUMBER} col-span-2 text-misses-fg`}
@@ -87,7 +87,7 @@ export function ResearchLines({ index }: { index: LineIndex }) {
         {rows.map((item) => <DropdownGridLink key={item.name} href={lineHref(window.location.href, item.name)} current={item.name === line.name}>
           <span title={item.name} className={`${NAME} block max-w-[22ch] truncate font-mono ${item.closed ? "text-fg-muted" : ""}`}>{item.name}</span>
           <span className={`${DEV} text-fg-faint`} title={byMonth ? `${item.dev_start} → ${item.dev_end}` : undefined}>{when(item)}</span>
-          <Recommendation r={readings[item.name]} targets={item.targets ?? null} reading={!read} />
+          <Recommendation r={readings[item.name]} targets={item.targets ?? null} reading={!read} closed={item.closed} />
         </DropdownGridLink>)}
       </div>)}
     </DropdownGrid>}
