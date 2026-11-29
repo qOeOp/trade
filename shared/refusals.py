@@ -208,7 +208,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Witness
     "NOT_REGISTRATION_COMMIT": ("Pass the commit that added the validation registration (`ledger witness`).",),
     "WITNESS_INVALID": ("Run `ledger witness` again to request a new token.",),
-    "WITNESS_UNAVAILABLE": ("Run `ledger witness` again before the validation window starts.",),
     # Registration (registration/register.py)
     "REGISTRATION_INVALID": ("Fix the field the message names (its description is quoted), then run "
                              "`registration add` again.",),
@@ -217,9 +216,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RESEARCH_LINE_REQUIRED": ("Select a research line with `line select`, then register.",),
     "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`); replay a "
                         "validation only inside its registered window after it has ended.",),
-    "CONFIG_MISMATCH": ("Publish the grid for the probed runtime contract. For validation, keep the original "
-                        "registration's account terms; later research cannot replace that baseline. If terms "
-                        "must change, stop and ask the user about a new future-window registration.",),
+    "CONFIG_MISMATCH": ("For validation, keep the original registration's account terms; later research cannot "
+                        "replace that baseline. If terms must change, stop and ask the user about a new "
+                        "future-window registration.",),
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
                                "actually consumed this source; such a rebuild on another image cites a new precheck "
                                "on that image. Without retry_of only the cited precheck is exempt, so a new precheck "
