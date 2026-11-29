@@ -534,6 +534,23 @@ class LiveViewTests(LiveViewFixture):
         self.assertFalse(result["complete"])
         self.assertEqual(before, self.files())
 
+    def test_a_failed_account_check_shows_the_known_code_of_its_kept_output_only(self):
+        state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="preflight", container="runner")
+        state.append(self.directory / "lifecycle.jsonl", "recycled", self.run_id, state="preflight_failed", exit_code=2)
+        state.private_directory(self.directory / "containers")
+        log = runs._log_file(self.directory, "runner")
+        for text, code in (("SECRET_STDOUT\nLIVE_MARGIN_MODE: the trial requires cross margin on SECRET\n", "LIVE_MARGIN_MODE"),
+                           ("LIVE_FUNDS: earlier\nSECRET_CODE: printed last\n", None), ("", None)):
+            with self.subTest(code=code, text=text):
+                log.write_text(text)
+                result = views.run_view(self.root, self.run_id)
+                self.assertEqual((result["host"]["state"], result["host"]["refusal"]), ("preflight_failed", code))
+                self.assertNotIn("SECRET", json.dumps(result))
+        self.assertIsNone(views._refusal(self.directory, "../inputs/manifest.json"))  # never outside the kept output
+        log.unlink()
+        log.symlink_to(self.directory / "inputs" / "manifest.json")
+        self.assertIsNone(views.run_view(self.root, self.run_id)["host"]["refusal"])
+
     def test_native_appearing_between_reads_is_changed_not_stable_missing(self):
         (self.directory / "out" / "events.jsonl").unlink()
         original = views._sample

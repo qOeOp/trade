@@ -3,6 +3,7 @@ import { dateTime, utcInstant } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { Icon } from "../../icons/Icon";
 import type { LiveAccountCheck as AccountCheck } from "../../model/liveTrading";
+import { refusalText } from "../../model/liveLaunch";
 import { Spinner } from "../../ui/Spinner";
 
 const TEXT = {
@@ -32,7 +33,8 @@ export function LiveAccountCheck({ check, compact = false, startAvailable = fals
       <span aria-hidden="true" className="flex shrink-0">{MARK[check.state]}</span>{title}
     </p>
     {!compact && <p className="text-fg-muted">{check.state === "passed" && !startAvailable
-      ? "Starting is currently unavailable. Wait, then refresh observations for the latest service status." : detail}</p>}
+      ? "Starting is currently unavailable. Wait, then refresh observations for the latest service status."
+      : check.state === "failed" && check.code ? refusalText(check.code) : detail}</p>}
     <p className="text-fg-faint">{check.readAt ? <>Last read · <time dateTime={check.readAt}>{dateTime(utcInstant(check.readAt), zone)}</time></> : "Read time unknown"}</p>
   </div>;
 }

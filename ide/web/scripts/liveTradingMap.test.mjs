@@ -95,6 +95,8 @@ test("an account check is derived only from the preflight process exit, never an
     native.host = { ...native.host, mode, state, exit_code };
     assert.equal(liveRunPresentation(native).accountCheck?.state ?? null, expected);
   }
+  native.host = { ...native.host, mode: "preflight", state: "preflight_failed", exit_code: 2, refusal: "LIVE_CLOCK" };
+  assert.equal(liveRunPresentation(native).accountCheck?.code, "LIVE_CLOCK");
 });
 
 test("a run is ended only in the host's ended states; an unresolved or unreported run can still be stopped", () => {

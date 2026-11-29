@@ -2,7 +2,7 @@
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
-import { contractsOf, unavailableReason } from "./liveLaunchText";
+import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
 import { paperBlocker, paperRow } from "./livePaper";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 /** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
@@ -123,8 +123,8 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
         ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
-        : check?.state === "failed"
-        ? "Live refused the account: a mode, the margin type or leverage, the key's permissions or the funds. The rows here show what it observed; Requests has the rest."
+        : check?.state === "failed" ? check.code ? refusalText(check.code)
+        : "Live refused the account. Its reason shows here once Live has kept the check's output, if the runner named a known one; the run's logs on the server (live logs) hold every line."
         : check?.state === "running" ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." },
     flag("trading", "Trading enabled", venue?.canTrade, true, "Binance reports trading disabled for this account."),
     flag("hedge", "Hedge mode", venue?.hedgeMode, true, "Live needs hedge mode. Turn it on in Binance Futures preferences."),
