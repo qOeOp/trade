@@ -5,11 +5,13 @@ import { LiveLaunchColumn } from "./LiveLaunchColumn";
 import { LiveLaunchStart } from "./LiveLaunchStart";
 import { LiveNoReply } from "./LiveNoReply";
 import { TextButton } from "../../ui/TextButton";
-import { checkBlocker, startBlocker, launchColumns, launchSymbols, launchValues, ready, refusalText, unavailableReason } from "../../model/liveLaunch";
+import { checkBlocker, startBlocker, launchColumns, launchLeverage, launchSymbols, launchValues, ready, refusalText, unavailableReason } from "../../model/liveLaunch";
 import { preparedWith, type LiveRequest, type LiveTradingActions, type LiveTradingView } from "../../model/liveTrading";
-import { useLaunchReading, useLiveEvidence, useLivePaper, useLiveSource } from "../../state/liveRun";
+import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiveSource } from "../../state/liveRun";
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
+import { LivePaperAction } from "./LivePaperAction";
+import { activeRun, usePaperRuns } from "../../state/paper";
 
 // A prepared run that has not traded may still start (live/runs.py REPEATABLE).
 const STARTABLE = new Set(["prepared", "preflight_complete", "preflight_failed"]);
@@ -29,7 +31,11 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
     liveDraft.set({ ...base, ...change(base) });
   };
   const read = useLiveSource(version), symbols = launchSymbols(read, edits);
-  const evidence = useLiveEvidence(read, symbols), paper = useLivePaper(read, symbols), source = read && { ...read, evidence, paper };
+  const history = useLiveHistory(read), evidence = useLiveEvidence(read, symbols, launchLeverage(view, edits)), paper = useLivePaper(read, symbols);
+  // This version's unsealed Paper run, which the Paper reconciliation row offers to open instead of starting one.
+  const paperListing = usePaperRuns(), unsealed = read?.read === "found" ? activeRun(paperListing, read.candidate) : undefined;
+  const paperActive = unsealed ? { paperId: unsealed.paper_id, same: symbols !== null && unsealed.symbols.join() === symbols.join() } : null;
+  const source = read && { ...read, evidence, paper, history, paperActive };
   const checked = view.runs.find((run) => run.id === preparedId) ?? null;
   const { reading, targets } = useLaunchReading(source?.candidate ?? null);
   const environment = useLiveEnvironment();
@@ -106,7 +112,8 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
       {unknown && <LiveNoReply request={unknown} view={view} resend={actions.resend && sendAgain} />}
     </div>}
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto @3xl:flex-row @3xl:overflow-hidden">
-      <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit} />
+      <LiveLaunchColumn column={columns[0]!} index={0} closed={closed} edit={busy ? undefined : edit}
+        actions={{ paper: <LivePaperAction candidate={source?.candidate ?? null} symbols={symbols} paper={paper} unsealed={unsealed ?? null} /> }} />
       <LiveLaunchColumn column={columns[1]!} index={1} closed={closed} busy={running}>
         <div className="flex flex-wrap items-center gap-2">
           <LiveEnvironmentSwitch disabled={busy || running} />

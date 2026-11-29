@@ -21,7 +21,7 @@ const SAID: Record<Mark, string> = { pass: "met", fail: "not met", wait: "not an
 
 /** One row: its label and value on a line (an editable value on a blue underline, the rest greyed), then where the value
  *  comes from (nothing for a value typed here) and, when it fails or waits, why and who can change that. */
-function Row({ row, closed, edit, busy }: { row: LaunchRow; closed: boolean; edit?: (id: string, value: string) => void; busy: boolean }) {
+function Row({ row, closed, edit, busy, action }: { row: LaunchRow; closed: boolean; edit?: (id: string, value: string) => void; busy: boolean; action?: ReactNode }) {
   const open = row.editable && !closed && edit;
   const tone = closed ? "text-fg-faint" : row.value === null ? "text-fg-faint" : "text-fg-muted";
   const invalid = row.mark === "fail";
@@ -50,14 +50,16 @@ function Row({ row, closed, edit, busy }: { row: LaunchRow; closed: boolean; edi
       </div>
       {(row.source || row.reason) && <p className="text-small text-fg-faint">{row.source}
         {row.reason && <>{row.source && " · "}<span className={invalid && row.required && !closed ? "text-fail-fg" : "text-fg-muted"}>{row.reason}</span></>}</p>}
+      {action && !closed && <div className="flex flex-wrap gap-2">{action}</div>}
     </div>
   </li>;
 }
 
 /** A column of the launch page: its number and title, how many of its start conditions are met, its rows, and its
- *  own actions at the foot. */
-export function LiveLaunchColumn({ column, index, closed, edit, busy = false, children }: {
-  column: LaunchColumn; index: number; closed: boolean; edit?: (id: string, value: string) => void; busy?: boolean; children?: ReactNode;
+ *  own actions at the foot; `actions` puts a row's own action under its reason (keyed by the row's id). */
+export function LiveLaunchColumn({ column, index, closed, edit, busy = false, actions, children }: {
+  column: LaunchColumn; index: number; closed: boolean; edit?: (id: string, value: string) => void; busy?: boolean;
+  actions?: Readonly<Record<string, ReactNode>>; children?: ReactNode;
 }) {
   const conditions = column.rows.filter((row) => row.required && row.mark !== "shown");
   const met = conditions.filter((row) => row.mark === "pass").length;
@@ -68,7 +70,7 @@ export function LiveLaunchColumn({ column, index, closed, edit, busy = false, ch
       {conditions.length > 0 && <span className="ml-auto shrink-0 text-small text-fg-faint tabular-nums">{met} of {conditions.length} met</span>}
     </header>
     <ul className="min-h-0 flex-1 px-3 @3xl:overflow-y-auto">
-      {column.rows.map((row) => <Row key={row.id} row={row} closed={closed} edit={edit} busy={busy} />)}
+      {column.rows.map((row) => <Row key={row.id} row={row} closed={closed} edit={edit} busy={busy} action={actions?.[row.id]} />)}
     </ul>
     {/* One row of controls and one short line, its height kept so the footers' top rules line up across columns. */}
     {children && <footer className="flex min-h-[calc(var(--form-h)+var(--size-small)*1.4+var(--spacing)*5)] shrink-0 flex-col gap-1 border-t border-line px-3 py-2">{children}</footer>}

@@ -371,48 +371,66 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
             "rows": rows, "without_economic_evidence": without}
 
 
-def verdict(source_sha256: str, tested: list[dict]) -> dict:
-    """The closing history test's verdict on one source from the readings (line_history) of the lines that tested it
-    (`tested`): {line, judged_on} of a line that judged it meeting the targets, else a refusal. CANDIDATE_FALSIFIED
-    when a line judged it not meeting them (meets_targets false); HISTORY_UNDECIDED when no line decided it, its
-    `missing` naming per line what the verdict lacks: the summary's `missing`, `control` for a control that does not
-    reproduce the research run (no summary), `economic evidence` for a source the test no longer judges; or
-    `line history` when no line has a history trial of it."""
+def decision(source_sha256: str, tested: list[dict]) -> dict:
+    """The closing history test's decision on one source from the readings (line_history) of the lines that tested it
+    (`tested`): {state, line, candidate, judged_on, missing}. `falsified` names the first line that judged it
+    not meeting the targets (meets_targets false); else `passed` names the first
+    line that judged it meeting them; else `undecided`, its `missing` naming per line what the verdict lacks: the
+    summary's `missing`, `control` for a control that does not reproduce the research run (no summary), `economic
+    evidence` for a source the test no longer judges; or `line history` when no line has a history trial of it."""
     undecided: list[str] = []
     passed = None
     for found in tested:
         row = next((row for row in found["rows"] if row["source_sha256"] == source_sha256), None)
+        summary = row["summary"] if row else None
+        decided = summary is not None and summary["meets_targets"] is not None
         if row is None:
             undecided.append(f"{found['line']}: economic evidence")
-        elif row["summary"] is None:
+        elif summary is None:
             undecided.append(f"{found['line']}: control")
-        elif row["summary"]["meets_targets"] is False:
-            raise refuse("CANDIDATE_FALSIFIED", f"{row['candidate']} does not meet the targets of {found['line']} in "
-                                                f"its closing history test (judged on the {row['summary']['judged_on']})",
-                         missing=(found["line"],))
-        elif row["summary"]["meets_targets"] is None:
-            undecided += [f"{found['line']}: {item}" for item in row["summary"]["missing"]]
-        elif passed is None:
-            passed = {"line": found["line"], "judged_on": row["summary"]["judged_on"]}
-    if passed is None:
-        missing = tuple(undecided) or ("line history",)
+        elif not decided:
+            undecided += [f"{found['line']}: {item}" for item in summary["missing"]]
+        if row is not None and summary is not None and decided and (summary["meets_targets"] is False or passed is None):
+            reading = {"state": "passed" if summary["meets_targets"] else "falsified", "line": found["line"],
+                       "candidate": row["candidate"], "judged_on": summary["judged_on"], "missing": []}
+            if reading["state"] == "falsified":
+                return reading
+            passed = reading
+    return passed or {"state": "undecided", "line": None, "candidate": None, "judged_on": None,
+                      "missing": undecided or ["line history"]}
+
+
+def verdict(source_sha256: str, tested: list[dict]) -> dict:
+    """decision() as a check: {line, judged_on} of a line that judged the source meeting the targets, else
+    CANDIDATE_FALSIFIED (one judged it not meeting them) or HISTORY_UNDECIDED (none decided it; `missing` says what)."""
+    found = decision(source_sha256, tested)
+    if found["state"] == "falsified":
+        raise refuse("CANDIDATE_FALSIFIED", f"{found['candidate']} does not meet the targets of {found['line']} in its "
+                                            f"closing history test (judged on the {found['judged_on']})",
+                     missing=(found["line"],))
+    if found["state"] == "undecided":
+        missing = tuple(found["missing"])
         raise refuse("HISTORY_UNDECIDED", "the closing history test has not decided this candidate: "
                                           + "; ".join(missing), missing=missing)
-    return passed
+    return {"line": found["line"], "judged_on": found["judged_on"]}
 
 
-def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -> dict:
-    """verdict() over every line with a history trial of this source, read on `conn` with the test planned on
-    `market`'s days (market_days, read only when such a line exists): a validation registration takes only a
-    candidate that its line's closing history test decided and did not falsify (20261120-05, user 2026-11-21)."""
+def tested_lines(conn: db.LedgerConnection, source_sha256: str, market) -> list[dict]:
+    """line_history of every line with a history trial of this source, read on `conn` with the test planned on
+    `market`'s days (market_days, read only when such a line exists)."""
     named = [line_id for (line_id,) in conn.rows(
         "SELECT DISTINCT line_id FROM trial WHERE purpose = 'history' AND source_sha256 = %s ORDER BY line_id",
         (source_sha256,))]
-    tested = []
-    if named:
-        checker, records, days = availability.check_identity(), precheck.review_records(conn), market_days(market)
-        tested = [line_history(conn, line_id, None, checker, records, days) for line_id in named]
-    return verdict(source_sha256, tested)
+    if not named:
+        return []
+    checker, records, days = availability.check_identity(), precheck.review_records(conn), market_days(market)
+    return [line_history(conn, line_id, None, checker, records, days) for line_id in named]
+
+
+def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -> dict:
+    """verdict() over tested_lines(): a validation registration takes only a candidate that its line's closing
+    history test decided and did not falsify (20261120-05, user 2026-11-21)."""
+    return verdict(source_sha256, tested_lines(conn, source_sha256, market))
 
 
 def research_history(ledger, market, at: str | None = None, line: str | None = None) -> dict:

@@ -9,11 +9,12 @@ import re
 import threading
 import time
 
+from engine.config import is_leverage
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_venue import EVIDENCE_TOLERANCE
 from ledger import db, paper as paper_records
 from shared.errors import Refusal
-from live import authority, configuration, credentials, key, notify, reconcile, release, runs, state, views
+from live import admission, authority, configuration, credentials, key, notify, reconcile, release, runs, state, views
 
 
 REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
@@ -96,8 +97,8 @@ def run_view(config: configuration.Configuration, run_id: str, *, review: bool =
     return result
 
 
-# What replay evidence is read for: a research commit, a source hash and the contracts, in the run's order.
-EvidenceKey = tuple[str, str, tuple[str, ...]]
+# What replay evidence is read for: a research commit, a source hash, the contracts in the run's order and its leverage.
+EvidenceKey = tuple[str, str, tuple[str, ...], str]
 
 
 class Evidence:
@@ -153,10 +154,10 @@ class Evidence:
                         self._reading = False  # under the lock: a key asked after this starts its own read
                         return
                 done.add(key)
-                research_at, source_sha256, symbols = key
+                research_at, source_sha256, symbols, leverage = key
                 try:
                     rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols),
-                                                config.runtime)
+                                                config.runtime, leverage)
                     found = {"state": "found" if rows else "missing", "replays": [
                         {"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
                         for row in rows]}
@@ -182,10 +183,22 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
             "entry_class": found["entry_class"], "last_symbols": last["symbols"] if last else None}
 
 
-def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str]) -> dict:
-    """The replay evidence of `ref` at the research head on `symbols`, read in the background (Evidence)."""
+def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
+                  leverage: str) -> dict:
+    """The replay evidence of `ref` at the research head on `symbols` at `leverage`, read in the background
+    (Evidence)."""
+    if not is_leverage(leverage):
+        raise configuration.fail()
     head = candidate(config, ref)
-    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols))),
+    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols), leverage)),
+            "research_at": head["research_at"]}
+
+
+def history_view(config: configuration.Configuration, ref: str) -> dict:
+    """`ref`'s closing history test at the research head, as preparation reads it (live.admission.unfalsified):
+    {state: passed | falsified | undecided, line, missing, research_at}."""
+    head = candidate(config, ref)
+    return {**admission.history(_profile(config), head["research_at"], head["source_sha256"], config.market_root),
             "research_at": head["research_at"]}
 
 

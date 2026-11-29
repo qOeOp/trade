@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as React from "react";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveLaunchText", "model/livePaper", "model/liveTrading"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveTrading"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -13,7 +13,8 @@ const config = [{ label: "Drawdown brake", value: "0.15" }, { label: "Duration (
 const found = { state: "found", replays: [{ trialId: 12, balance: "95" }], tolerance: "0.1" };
 // The selected version as the Live control read it: found at the research head, its last research replay on BTCUSDT.
 const reconciled = { state: "reconciled", paperId: 7, reasons: [] };
-const source = (evidence, over = {}) => ({ candidate: "rsi@4", read: "found", sourceHash: HASH, entryClass: "Rsi", lastSymbols: ["BTCUSDT"], evidence, paper: reconciled, ...over });
+const passed = { state: "passed", line: "rsi", judgedOn: "holdout", missing: [] };
+const source = (evidence, over = {}) => ({ candidate: "rsi@4", read: "found", sourceHash: HASH, entryClass: "Rsi", lastSymbols: ["BTCUSDT"], evidence, paper: reconciled, history: passed, ...over });
 const key = { ref: "abcdef0123456789", savedAt: null, selected: true, available: true, runIds: [] };
 const view = (over = {}) => ({ availability: "ready", notice: null, reason: null, credentials: { live: [key], demo: [] },
   planFields: fields, runs: [], requests: [], notify: { configured: true, lastSentNs: null, lastError: null, dropped: 0 }, ...over });
@@ -66,6 +67,10 @@ test("where Live is not answering every column is still drawn, each row failing 
 test("the candidate is the selected version: none selected, one Live cannot run, or one still being read holds back the check", () => {
   const none = columns(view(), null, { source: null });
   assert.equal(row(none, "candidate").mark, "fail");
+  // The Strategy count keeps the Candidate as a condition whether it is met or not (#3904).
+  const counted = (cols) => cols[0].rows.filter((item) => item.required && item.mark !== "shown");
+  assert.equal(counted(none).length, counted(columns(view())).length);
+  assert.equal(row(columns(view()), "candidate").mark, "pass");
   assert.match(row(none, "candidate").reason, /Select a version in the research graph/);
   assert.match(model.checkBlocker({ view: view(), source: null, edits: {}, environment: "live" }, true), /Select a version/);
   const absent = source(null, { read: "absent", sourceHash: null, entryClass: null, lastSymbols: null });
@@ -142,7 +147,39 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");
 });
 
-test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", () => {
+test("the closing history test is the first Strategy row: only a passed one opens the check, and it says why not", () => {
+  const history = (over) => columns(view(), null, { source: source(found, { history: { ...passed, ...over } }) });
+  const blocker = (over) => model.checkBlocker({ view: view(), source: source(found, { history: { ...passed, ...over } }), edits: {}, environment: "live" }, true);
+  assert.equal(history({}).find((column) => column.title === "Strategy").rows[1].id, "history");
+  assert.deepEqual([row(history({}), "history").mark, row(history({}), "history").required], ["pass", true]);
+  assert.equal(blocker({}), null);
+  const falsified = row(history({ state: "falsified" }), "history");
+  assert.equal(falsified.mark, "fail");
+  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it misses the targets\. .*select another version/);
+  assert.match(blocker({ state: "falsified" }), /\(Strategy: Closing history test\)/);
+  const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"] }), "history");
+  assert.deepEqual([none.mark, none.value], ["fail", "Undecided"]);
+  assert.match(none.reason, /No closing history test of it yet\. The Agent runs line history/);
+  assert.match(row(history({ state: "undecided", missing: ["a holdout window", "a stop"] }), "history").reason, /^Not decided: a holdout window; a stop\./);
+  for (const state of ["checking", "unknown"]) {
+    assert.equal(row(history({ state }), "history").mark, "wait");
+    assert.match(blocker({ state }), /Waiting for the closing history test/);
+  }
+  assert.equal(model.ready(history({ state: "undecided" })), false);
+  assert.match(row(columns(view(), null, { source: source(found), targets: { max_drawdown: 0.2, annual_return: 0.3 }, reading: { max_drawdown: 0.1, annual_return: 0.5 } }), "Annual return").reason,
+    /development period\. Shown only: the closing history test decides/);
+});
+
+test("replay evidence is read at the run's leverage, and waits for a valid one", () => {
+  const cols = columns(view(), null, { edits: { leverage: "0" } });
+  assert.deepEqual([row(cols, "evidence").mark, row(cols, "evidence").reason], ["fail", "Waits for a valid leverage."]);
+  assert.notEqual(row(cols, "paper").reason, "Waits for a valid leverage.", "Paper reconciliation does not depend on the leverage");
+  assert.match(row(columns(view(), null, { edits: { leverage: "5" } }), "evidence").reason, / at 5×, /);
+  assert.equal(model.launchLeverage(view(), { leverage: "126" }), null);
+  assert.equal(model.launchLeverage(view(), {}), "3");
+});
+
+test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", async () => {
   const paper = (state, reasons = []) => columns(view(), null, { source: source(found, { paper: { state, paperId: state === "reconciled" ? 7 : null, reasons } }) });
   const blocker = (state, reasons = []) => model.checkBlocker({ view: view(), source: source(found, { paper: { state, paperId: null, reasons } }), edits: {}, environment: "live" }, true);
   assert.deepEqual([row(paper("reconciled"), "paper").value, row(paper("reconciled"), "paper").mark], ["Paper 7", "pass"]);
@@ -153,7 +190,17 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(blocker("checking"), /Waiting for the Paper reconciliation/);
   const none = row(paper("unreconciled", ["Paper run 3: the run was held after an interruption"]), "paper");
   assert.deepEqual([none.value, none.mark], ["None", "fail"]);
-  assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run the candidate in Paper/);
+  assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
+  // The row's action (widgets/live/LivePaperAction.tsx): start a Paper run here, or open the version's unsealed one and
+  // say what remains, never a second run of the version.
+  const paperModel = await namespace("model/livePaper.ts", { sources: [], packages: [] });
+  const read = (state) => ({ state, paperId: null, reasons: [] });
+  assert.deepEqual(["reconciled", "unknown", "checking", "unreconciled"].map((state) => paperModel.paperAction(read(state), null)), [null, null, "start", "start"]);
+  assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
+  assert.equal(paperModel.paperAction(null, null), null, "nothing before Live answers");
+  const active = (same) => row(columns(view(), null, { source: source(found, { paper: read("unreconciled"), paperActive: { paperId: 9, same } }) }), "paper").reason;
+  assert.match(active(true), /Paper run 9 runs this version on these contracts\. Stop it on its run page to seal it; Live compares it once the market covers its minutes\.$/);
+  assert.match(active(false), /Paper run 9 runs this version on other contracts; a version runs once at a time\./);
   assert.equal(blocker("unreconciled"), "Needs a reconciled Paper run first (Strategy: Paper reconciliation).", "names the row, which may sit below the column's fold");
   assert.equal(row(paper("unknown"), "paper").mark, "wait");
   assert.equal(model.ready(paper("checking")), false);
@@ -196,9 +243,11 @@ async function page(state) {
   };
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
     react: hooks, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
-    "widgets/live/LiveNoReply": { LiveNoReply: () => null },
+    "widgets/live/LiveNoReply": { LiveNoReply: () => null }, "widgets/live/LivePaperAction": { LivePaperAction: () => null },
+    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined },
     "state/liveRun": { useLaunchReading: () => ({ reading: null, targets: null }),
-      useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols) => read && symbols ? found : null,
+      useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,
+      useLiveHistory: (read) => read ? passed : null,
       useLivePaper: (read, symbols) => read && symbols ? reconciled : null },
     "state/liveWorkspace": { FRESH_DRAFT: { version: null, edits: {}, preparedId: null }, liveDraft: { get: () => state.draft, set: (next) => { state.draft = next; } },
       useLiveDraft: () => state.draft, openLiveCredentials: () => {}, showLiveRun: (id) => state.shown.push(id),

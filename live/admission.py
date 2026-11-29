@@ -29,12 +29,24 @@ def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str
     with the test planned on the market directory `market_root` (report.history.require_unfalsified, the check
     validation registration makes; 20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged not
     meeting them, LIVE_HISTORY_UNDECIDED for one it has not decided."""
-    from report import history
-    market = {"name": "live", "holds": "market", "root": str(market_root)}
+    from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:
-            history.require_unfalsified(reader, source_sha256, market)
+            closing.require_unfalsified(reader, source_sha256, _market(market_root))
         except Refusal as exc:
             if exc.code in ("CANDIDATE_FALSIFIED", "HISTORY_UNDECIDED"):
                 raise state.fail(f"LIVE_{exc.code}", exc.message) from None
             raise
+
+
+def history(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> dict:
+    """The decision unfalsified() refuses on, for the launch page to show before preparation
+    (report.history.decision): {state: passed | falsified | undecided, line, candidate, judged_on, missing}."""
+    from report import history as closing
+    with db.read_as_of(research, research_at) as reader:
+        return closing.decision(source_sha256, closing.tested_lines(reader, source_sha256, _market(market_root)))
+
+
+def _market(market_root: Path) -> dict:
+    """The market profile of the directory Live mounts, which the closing history test is planned on."""
+    return {"name": "live", "holds": "market", "root": str(market_root)}
