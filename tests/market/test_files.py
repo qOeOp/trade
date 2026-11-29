@@ -186,6 +186,17 @@ class Commits(Directory):
                     ("metrics", FEB_1, "BTCUSDT", [metrics("BTCUSDT", [FEB + 9 * DAY])])])
         self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 2, 10))
 
+    def test_a_contract_whose_trades_ended_with_its_metrics_holds_nothing_back(self):
+        """#3977: a delisted contract's last metrics day is its last bar day; one still trading holds the head back."""
+        self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 2 * DAY, 1),
+                                                ("ETHUSDT", "LAST", FEB + 9 * DAY, 1)])]),
+                    ("metrics", FEB_1, "BTCUSDT", [metrics("BTCUSDT", [FEB + 9 * DAY])]),
+                    ("metrics", FEB_1, "DELUSDT", [metrics("DELUSDT", [FEB + 2 * DAY])])])
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(files.latest_day(market), date(2025, 2, 10))
+        self.write([("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 4 * DAY])])])
+        self.assertEqual(files.latest_day(market), date(2025, 2, 5))
+
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)
         self.write([("bar", JAN_1, None, [bars([("BTCUSDT", "LAST", clock.day_ms(last), 1)])])])

@@ -50,7 +50,7 @@ rows before the end of D, the universe its months through that of D + 1 (a month
 data is imported the next day and its terms observed then). With no market day named, the latest is the earlier of the last
 complete days of the bars and the followed metrics. A month's last day
 waits for the next month's members, so that market day's membership never changes. A market day after that is `MARKET_DAY_UNRESOLVED`. A contract counts as followed when it holds a metrics file in the table's newest month or the one before it, whatever
-imported it; `market follow` keeps each such contract current, so a manual `market import-metrics` of another contract
+imported it, and has a LAST bar after its last metrics day once the bars have moved past that day (a delisted contract's metrics end with its bars); `market follow` keeps each such contract current, so a manual `market import-metrics` of another contract
 holds the latest day back only until the follower's next round. A late metrics day or late-imported quote month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
 shows it: the same inputs give the same rows, and any difference is visible rather than silently kept apart. That fingerprint
 covers what a replay reads (`registration.export_fingerprint`): the data files' bytes, a receipt's assumed fees and
@@ -74,7 +74,7 @@ that costs.
   terms rows (a delisting contract reported SETTLING without a contract type) are recorded and never
   reclassify it. A symbol Binance gives to another contract, one whose `onboardDate` is after that
   observation, is classified anew from the month it lists in (`universe.contract_in_month`); a month the two
-  contracts share is imported only when both are eligible. A premarket contract stays excluded when it graduates.
+  contracts share is imported only when both are eligible, and a month that is not imported has no member of that symbol. A premarket contract stays excluded when it graduates.
   The months before a non-coin's `onboardDate` (an equity with a coin's old symbol) are an earlier contract's,
   classified by name and imported where it has LAST minutes; its terms are `inferred` from its own trades, and
   replays of its bars use them.

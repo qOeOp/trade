@@ -419,7 +419,8 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(export.native_symbol("BTCUSDT"), "BTCUSDT-PERP.BINANCE")
         self.assertEqual(export.native_symbol("1000PEPEUSDT", 2), "1000PEPEUSDT-E2-PERP.BINANCE")
         self.assertEqual(export.native_symbol("币安人生USDT"), "XE5B881E5AE89E4BABAE7949FUSDT-PERP.BINANCE")
-        assert_refused(self, "SYMBOL_SHAPE", export.native_symbol, "BTC-USDT")
+        for name in ("BTC-USDT", "BTC/USDT", "BTC_USDT"):
+            assert_refused(self, "SYMBOL_SHAPE", export.native_symbol, name)
         assert_refused(self, "SYMBOL_SHAPE", export.native_symbol, "ETHBTC")
         assert_refused(self, "EPISODE_INDEX", export.native_symbol, "BTCUSDT", 0)
 

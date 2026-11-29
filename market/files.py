@@ -334,8 +334,8 @@ def bar_months_through(market: Market) -> dict[date, date]:
 
 def followed_metrics(market: Market) -> dict[str, date]:
     """{contract: its last day} of the contracts whose metrics are followed, those holding a file in the table's newest
-    month or the one before it (the newer may not have begun for every contract). market.follow keeps each current,
-    whichever import added it."""
+    month or the one before it (the newer may not have begun for every contract) that still trade after that day: a
+    delisted contract's metrics end with its bars. market.follow keeps each current, whichever import added it."""
     held = entries(market, "metrics")
     if not held:
         return {}
@@ -346,7 +346,27 @@ def followed_metrics(market: Market) -> dict[str, date]:
         if moment is not None:
             symbol = str(entry.symbol)
             latest[symbol] = max(latest.get(symbol, clock.ms_day(moment)), clock.ms_day(moment))
-    return latest
+    bars = last_day(market, "bar")
+    lagging = {symbol: day for symbol, day in latest.items() if bars is not None and day < bars}
+    traded = _traded_after(market, lagging)
+    return {symbol: day for symbol, day in latest.items() if symbol not in lagging or symbol in traded}
+
+
+def _traded_after(market: Market, days: dict[str, date]) -> set[str]:
+    """The contracts of `days` ({contract: day}) holding a LAST bar after their day."""
+    if not days:
+        return set()
+    since = clock.day_ms(min(days.values()) + timedelta(days=1))
+    found: set[str] = set()
+    for entry in entries(market, "bar", None, since):
+        for batch in file_batches(file_source(market, entry), BAR, sorted(days), since, None,
+                                  ["symbol", "price_type", "ts_open"]):
+            last = pa.table(batch.filter(pc.equal(batch.column("price_type"), "LAST"))).group_by("symbol").aggregate(
+                [("ts_open", "max")])
+            found.update(symbol for symbol, moment in zip(last.column("symbol").to_pylist(),
+                                                          last.column("ts_open_max").to_pylist(), strict=True)
+                         if moment >= clock.day_ms(days[symbol] + timedelta(days=1)))
+    return found
 
 
 def _metrics_day(market: Market) -> date | None:
