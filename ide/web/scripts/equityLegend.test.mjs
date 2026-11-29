@@ -23,7 +23,7 @@ test("20261106-02: normalized and unscaled charts show the same real paper equit
   for (const scale of [1, 1.2229, 0.8]) {
     const text = legend(scale);
     assert.match(text, /98,814\.84/);
-    assert.match(text, /open-1,179\.88/);
+    assert.match(text, /open−1,179\.88/, "a loss takes the true minus, as every other signed amount");
     assert.equal(text.includes("normalized"), scale !== 1);
   }
 });

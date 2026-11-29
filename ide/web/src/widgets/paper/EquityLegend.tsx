@@ -73,7 +73,7 @@ export function EquityLegend({ name, point, stretch, named, minutes, offline, re
             {basket != null && <span data-rank={1} className="inline-flex items-center"><TextButton size="inline" active={basket} onClick={onBasket} aria-label="Basket line" title={`${basket ? "Hide" : "Show"} basket: the market's equal-weight daily returns over the run's days, compounded, price only (no fees or funding).${basketNote ? ` ${basketNote}` : ""}`} className="mr-1 px-0.5">basket</TextButton>{reading?.basket != null && <span className={pnlClass(reading.basket - base)}>{signedPct(reading.basket / base - 1)}</span>}</span>}
             {basket === null && basketNote !== null && <Unavailable name="basket" label="Basket line" note={basketNote} />}
             {replayed.has(point.minute ?? point.time) && <Value name="replay" rank={2}>{fixed(replayed.get(point.minute ?? point.time)!, 2)}</Value>}
-            {reading?.balance != null && <Value name="open" rank={3}><span className={pnlClass(point.value - reading.balance)}>{fixed((point.value - reading.balance) / (stretch?.scale ?? 1), 2)}</span></Value>}
+            {reading?.balance != null && <Value name="open" rank={3}><span className={pnlClass(point.value - reading.balance)}>{signed((point.value - reading.balance) / (stretch?.scale ?? 1), 2)}</span></Value>}
             {many && ret != null && <Value name="day" rank={5}><span className={pnlClass(ret)}>{signedPct(ret)}</span></Value>}
             {dd >= 0.005 && <Value name="below peak" rank={4}>{fixed(dd, 2)}%</Value>}
           </>}
