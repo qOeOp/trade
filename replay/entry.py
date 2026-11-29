@@ -123,10 +123,7 @@ def _export(market, at: str | None, runner_argv: list[str], fresh: bool, researc
     runner = registration_runner.runner_inputs(list(runner_argv))
     return runner, registration_inputs.market_inputs(market, at, runner["window"], runner["selection"],
                                                      runner.get("lifecycle_bundle"), fresh, research,
-                                                     include_quotes=runner["execution"] == "quotes",
-                                                     include_trades=runner.get("trade_ticks", False),
-                                                     include_metrics=runner.get("metrics", False),
-                                                     membership_end=membership_end)
+                                                     membership_end=membership_end, **runner["tracks"])
 
 
 def _prepare(workdir: Path, source: bytes, entry_class: str, source_sha256: str, identity: Mapping,
@@ -405,12 +402,10 @@ def _check_window(ledger: db.LedgerProfile, market, at: str | None, line: str | 
     _, latest = source.days(market_day)
     covered = None
     if line is None:
-        given = {"include_quotes": inputs["execution"] == "quotes", "include_trades": inputs["trade_ticks"],
-                 "include_metrics": inputs["metrics"]}
         symbols = inputs["selection"].get("symbols")
         covered = lines.covered_from(None if symbols is None else list(symbols), source.universe_month(market_day),
                                      [source.track_months(market_day, table) for key, table in lines.TRACKS.items()
-                                      if given[key]])
+                                      if inputs["tracks"][key]])
     with db.connect(ledger, "reader") as conn:
         lines.check_replay_window(conn, line, inputs["window"]["trade_start"], inputs["window"]["end"], latest,
                                   covered)

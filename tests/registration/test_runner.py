@@ -16,14 +16,14 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(parsed["window"]["start"], parsed["window"]["trade_start"])
         self.assertEqual(parsed["window"]["end"] - parsed["window"]["start"], 32 * 86_400 * 10**9)
         self.assertEqual((parsed["selection"], parsed["lifecycle_bundle"]), ({"symbols": ["AAAUSDT", "BBBUSDT"]}, None))
-        self.assertEqual(parsed["execution"], "bars")
+        self.assertFalse(parsed["tracks"]["include_quotes"])
         universe = runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--trade-start",
                                                 "2026-01-01T00:00:00Z", "--end", "2026-02-01T00:00:00Z",
                                                 "--universe", "pool", "--lifecycle-bundle", "lifecycle-x"])
         self.assertEqual((universe["selection"], universe["lifecycle_bundle"]), ({"universe": True}, "lifecycle-x"))
         self.assertEqual(runner.runner_inputs(["--start", "2025-12-31T00:00:00Z", "--end",
-                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes"])["execution"],
-                         "quotes")
+                                                      "2026-02-01T00:00:00Z", "--universe", "pool", "--execution=quotes"])["tracks"]["include_quotes"],
+                         True)
         for bad in ("2025-12-31T00:00:00", "2025-13-01T00:00:00Z", "yesterday"):
             with self.subTest(time=bad):
                 caught = refused(runner.runner_inputs, ["--start", bad, "--end", "2026-02-01T00:00:00Z",
@@ -59,8 +59,8 @@ class RunnerTests(unittest.TestCase):
     def test_trade_ticks_are_the_entry_s_and_need_the_quote_environment(self):
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
         quotes = ["--execution", "quotes", "--initial-margin", "0.05", "--maintenance-margin", "0.025"]
-        self.assertFalse(runner.runner_inputs(window + quotes)["trade_ticks"])
-        self.assertTrue(runner.runner_inputs(["--trade-ticks", *window, *quotes])["trade_ticks"])
+        self.assertFalse(runner.runner_inputs(window + quotes)["tracks"]["include_trades"])
+        self.assertTrue(runner.runner_inputs(["--trade-ticks", *window, *quotes])["tracks"]["include_trades"])
         for argv in (["--trade-ticks", *window], ["--trade-ticks", *window, "--execution", "bars"]):
             self.assertEqual(refused(runner.runner_inputs, argv).code, "TRADE_TICKS_NEED_QUOTES")
         argv, _ = runner.container_runner_args([*window[:4], "--trade-ticks", *quotes, *window[4:]],
@@ -72,8 +72,8 @@ class RunnerTests(unittest.TestCase):
     def test_metrics_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
         from engine import config
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]
-        self.assertFalse(runner.runner_inputs(window)["metrics"])
-        self.assertTrue(runner.runner_inputs([*window[:4], "--metrics", *window[4:]])["metrics"])
+        self.assertFalse(runner.runner_inputs(window)["tracks"]["include_metrics"])
+        self.assertTrue(runner.runner_inputs([*window[:4], "--metrics", *window[4:]])["tracks"]["include_metrics"])
         argv, _ = runner.container_runner_args([*window[:4], "--metrics", *window[4:]],
                                               {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"],
                                                "root": "/x", "membership_file": "/x/membership.json"})

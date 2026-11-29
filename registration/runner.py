@@ -72,7 +72,7 @@ class _RunnerParser(argparse.ArgumentParser):
 
 
 def runner_inputs(runner_argv: list[str]) -> dict:
-    """Window (UTC ns), selection, lifecycle bundle and execution from existing runner flags. Like the runner's own
+    """Window (UTC ns), selection, lifecycle bundle and exported tracks from existing runner flags. Like the runner's own
     parser, no option is read from an abbreviation, and the contracts are chosen explicitly."""
     parser = _RunnerParser(add_help=False, allow_abbrev=False)
     scope = parser.add_mutually_exclusive_group(required=True)  # as `paper start` declares them
@@ -97,8 +97,10 @@ def runner_inputs(runner_argv: list[str]) -> dict:
         raise refuse("WINDOW_INVALID", f"runner arguments: {exc}", expected="UTC as YYYY-MM-DDTHH:MM:SSZ") from exc
     window = {"start": start, "trade_start": start if trade_start is None else trade_start, "end": end}
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
-    return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle,
-            "execution": known.execution, "trade_ticks": known.trade_ticks, "metrics": known.metrics}
+    # The tracks registration.inputs.market_inputs exports beside the bars, by its keyword arguments.
+    tracks = {"include_quotes": known.execution == "quotes", "include_trades": known.trade_ticks,
+              "include_metrics": known.metrics}
+    return {"window": window, "selection": selection, "lifecycle_bundle": known.lifecycle_bundle, "tracks": tracks}
 
 
 # The product checkout

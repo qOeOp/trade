@@ -441,7 +441,7 @@ def technical_directory_report(directory: Path) -> dict:
     order funnel, with no return, drawdown, ratio, win rate or cost measure. What a precheck gives its author,
     who has not yet registered the predictions such a measure would test."""
     _, sealed = _directory_sealed(directory)
-    return {"directory": str(directory), "product_commit": metrics.product_commit(),
+    return {"directory": str(directory), "product_commit": availability.report_revision(),
             "populations": sealed["populations"], "activity": sealed["activity"],
             "order_funnel": sealed["order_funnel"], "plans": plans(sealed), "limitations": [UNVERIFIED]}
 
@@ -457,7 +457,7 @@ def directory_report(directory: Path, account: bool = False) -> dict:
         reasons.append("AUDIT_FAILED: the directory's audit result did not pass")
     value = {"economic_evidence_available": not reasons, "reasons": reasons, "checker": availability.check_identity(),
              "unverified": UNVERIFIED, "limitations": [UNVERIFIED]}
-    output = {"directory": str(directory), "exploration": True, "product_commit": metrics.product_commit(),
+    output = {"directory": str(directory), "exploration": True, "product_commit": availability.report_revision(),
               "populations": sealed["populations"], "activity": sealed["activity"],
               "order_funnel": sealed["order_funnel"], "plans": plans(sealed), "headline": None,
               "slices": None, "drawdown": None, "capital": None, "cost_basis": None}
