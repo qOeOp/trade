@@ -125,6 +125,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
+          && (!check.code || check.code === "LIVE_EVIDENCE_MISSING" || check.code === "LIVE_EVIDENCE_BALANCE")
         ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
         : check?.state === "failed" ? check.code ? refusalText(check.code)
         : "Live refused the account. Its reason shows here once Live has kept the check's output, if the runner named a known one; the run's logs on the server (live logs) hold every line."
