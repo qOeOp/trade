@@ -173,7 +173,7 @@ test("the closing history test is the first Strategy row: only a passed one open
 test("replay evidence is read at the run's leverage, and waits for a valid one", () => {
   const cols = columns(view(), null, { edits: { leverage: "0" } });
   assert.deepEqual([row(cols, "evidence").mark, row(cols, "evidence").reason], ["fail", "Waits for a valid leverage."]);
-  assert.equal(row(cols, "paper").reason, "Waits for a valid leverage.");
+  assert.notEqual(row(cols, "paper").reason, "Waits for a valid leverage.", "Paper reconciliation does not depend on the leverage");
   assert.match(row(columns(view(), null, { edits: { leverage: "5" } }), "evidence").reason, / at 5×, /);
   assert.equal(model.launchLeverage(view(), { leverage: "126" }), null);
   assert.equal(model.launchLeverage(view(), {}), "3");
