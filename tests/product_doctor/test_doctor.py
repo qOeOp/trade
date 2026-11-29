@@ -90,9 +90,14 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("| none |", self.call("report", "--tree", "HEAD"))
         row = self.probed(text.replace("(2), 4", "(3), 6"), "--tree", self.broken, "--refutes")
         self.assertEqual((row["kind"], row["verdict"]), ("refutation", "shown"))
-        text = self.call("report", "--tree", "HEAD")
-        self.assertIn("Shown: 1 of 1 probed.", text)
-        self.assertIn("Shown by a refuter's own probe too: 1.", text)
+        said = self.call("report", "--tree", "HEAD")
+        self.assertIn("Shown: 1 of 1 probed;", said)
+        self.assertIn("Shown by a refuter's own probe too: 1.", said)
+        held = "from shop import price\ndef probe(): return price.total(2), 2\ndef control(): return price.total(0), 1\n"
+        self.assertEqual(self.probed(held, "--tree", self.broken, "--refutes")["verdict"], "absent")
+        said = self.call("report", "--tree", "HEAD")
+        self.assertIn("| f | overturned |", said)
+        self.assertIn("Shown: 0 of 1 probed; overturned by a refuter's own probe: 1.", said)
 
     def test_a_probe_that_crashes_exits_or_hangs_proves_nothing(self):
         for body in ("raise KeyError('prediction')", "raise SystemExit(0)", "__import__('os')._exit(0)",
