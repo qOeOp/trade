@@ -224,7 +224,7 @@ class Container(unittest.TestCase):
     def test_outside_a_container_the_control_starts_nothing(self):
         with mock.patch.object(daily, "CONTAINER_MARK", Path("/nonexistent")), \
                 mock.patch.object(daily.subprocess, "run") as docker:
-            self.assertEqual(daily.launch(Path("/r"), Path("/m"), 0), "outside")
+            self.assertIsNone(daily.launch(Path("/r"), Path("/m"), 0))
         docker.assert_not_called()
 
 

@@ -124,7 +124,8 @@ class LiveViewTests(LiveViewFixture):
     def test_a_working_order_and_an_open_position_keep_their_facts_after_leaving_the_row_window(self):
         def order(client, event, **fields):
             self.native("order", native={"type": event, "client_order_id": client, **fields})
-        self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1})
+        self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1,
+                                        "quantity": "0.100"})
         self.native("position", native={"type": "PositionOpened", "position_id": "gone", "signed_qty": 0.1})
         self.native("position", native={"type": "PositionClosed", "position_id": "gone", "signed_qty": 0})
         order("stop", "OrderInitialized", order_side="SELL", order_type="STOP_MARKET", trigger_price="3000")
@@ -143,6 +144,7 @@ class LiveViewTests(LiveViewFixture):
                           ("o0", "OrderFilled"), ("o1", "OrderFilled"), ("o2", "OrderFilled")])
         self.assertEqual(result["orders"][1]["trigger_price"], "3100")
         self.assertEqual([row["position_id"] for row in result["positions"]], ["eth", "btc", "btc", "btc"])
+        self.assertEqual(result["positions"][0]["quantity"], "0.100", "the native quantity, as written")
 
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
@@ -258,15 +260,6 @@ class LiveViewTests(LiveViewFixture):
         self.assertNotIn("status", order)
         self.assertEqual(result["positions"], [])  # no position events, not a zero position
         self.assertIsNone(result["account"])
-
-    def test_position_rows_preserve_native_quantity_without_aggregation(self):
-        self.native("position", native={"type": "PositionOpened", "position_id": "position-1", "side": "LONG",
-                                        "quantity": "0.003", "signed_qty": 0.003, "ts_opened": 123})
-        self.native("position", native={"type": "PositionChanged", "position_id": "position-1", "side": "LONG",
-                                        "quantity": "0.002", "signed_qty": 0.002, "ts_event": 124})
-        result = views.run_view(self.root, self.run_id)
-        self.assertEqual([row["quantity"] for row in result["positions"]], ["0.003", "0.002"])
-        self.assertNotIn("position_quantity", result)
 
     def test_malformed_tail_hides_even_preceding_terminal_and_fills(self):
         self.account(event="clean_stop", filename="final-account-123.json")

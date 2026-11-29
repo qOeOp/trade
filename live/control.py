@@ -7,7 +7,6 @@ import hashlib
 from datetime import date, datetime
 from pathlib import Path
 import re
-import threading
 import time
 
 from engine.config import is_leverage
@@ -102,75 +101,30 @@ def run_view(config: configuration.Configuration, run_id: str, *, review: bool =
 EvidenceKey = tuple[str, str, tuple[str, ...], str]
 
 
-class Evidence:
+class Evidence(reconcile.Asked):
     """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts) the page asked about,
-    read in the background so the page shows it before a run is prepared. Display only: preparation reads it again
-    and refuses as before. At a fixed research commit and execution image a found or missing answer stays; an unknown
-    one (an image or ledger unreadable) is read again after RETRY_NS. The LIMIT most recently asked keys are kept."""
+    read in the background (reconcile.Asked) so the page shows it before a run is prepared. Display only: preparation
+    reads it again and refuses as before. At a fixed research commit and execution image a found or missing answer
+    stays; an unknown one (an image or ledger unreadable) is read again after RETRY_NS."""
 
     RETRY_NS = 300 * 1_000_000_000
-    LIMIT = 32
 
     def __init__(self) -> None:
-        self._found: dict[EvidenceKey, dict | None] = {}  # None: asked, not read yet
-        self._lock = threading.Lock()
-        self._reading = False
+        super().__init__(self._read, lambda found, age: found["state"] == "unknown" and age >= self.RETRY_NS,
+                         {"state": "checking", "replays": [], "tolerance": str(EVIDENCE_TOLERANCE)})
 
-    def view(self, key: EvidenceKey) -> dict:
-        """The answer for `key`; a key not asked before is asked now and is "checking" until check() reads it."""
-        with self._lock:
-            found = self._found.pop(key, None)
-            self._found[key] = found  # the most recently asked last
-            while len(self._found) > self.LIMIT:
-                del self._found[next(iter(self._found))]
-        state_, replays = (found["state"], found["replays"]) if found else ("checking", [])
-        return {"state": state_, "replays": replays, "tolerance": str(EVIDENCE_TOLERANCE)}
-
-    def request(self, config: configuration.Configuration, key: EvidenceKey) -> dict:
-        """view(), and a read of the asked keys started now unless one is under way (check() takes later keys too)."""
-        result = self.view(key)
-        with self._lock:
-            idle = not self._reading
-        if result["state"] == "checking" and idle:
-            threading.Thread(target=self.check, args=(config,), daemon=True).start()
-        return result
-
-    def _due(self, done: set) -> EvidenceKey | None:
-        now = time.monotonic_ns()
-        return next((key for key, found in self._found.items() if key not in done and (
-            found is None or (found["state"] == "unknown" and now - found["at"] >= self.RETRY_NS))), None)
-
-    def check(self, config: configuration.Configuration) -> None:
-        """Read each asked key not answered yet, and an unknown answer RETRY_NS old, once; one reader at a time."""
-        with self._lock:
-            if self._reading:
-                return
-            self._reading = True
-        done: set = set()
+    @staticmethod
+    def _read(config: configuration.Configuration, key: EvidenceKey) -> dict:
+        research_at, source_sha256, symbols, leverage = key
         try:
-            while True:
-                with self._lock:
-                    key = self._due(done)
-                    if key is None:
-                        self._reading = False  # under the lock: a key asked after this starts its own read
-                        return
-                done.add(key)
-                research_at, source_sha256, symbols, leverage = key
-                try:
-                    rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols),
-                                                config.runtime, leverage)
-                    found = {"state": "found" if rows else "missing", "replays": [
-                        {"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
-                        for row in rows]}
-                except Exception:
-                    found = {"state": "unknown", "replays": []}
-                with self._lock:
-                    if key in self._found:
-                        self._found[key] = {**found, "at": time.monotonic_ns()}
-        except BaseException:
-            with self._lock:
-                self._reading = False
-            raise
+            rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols), config.runtime,
+                                        leverage)
+        except Exception:
+            rows = None
+        return {"state": "unknown" if rows is None else "found" if rows else "missing",
+                "tolerance": str(EVIDENCE_TOLERANCE), "replays": [
+                    {"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
+                    for row in rows or []]}
 
 
 def candidate(config: configuration.Configuration, ref: str) -> dict:
@@ -325,7 +279,10 @@ def _credential_ref(request_id: str) -> str:
 def _require_unused(root: Path, request_id: str, action: str, target: dict) -> None:
     """A request ID names one operation: the effect rows it already made (a preparation or launch row, or a saved
     version) must be this action's on this target, else LIVE_REQUEST_CONFLICT."""
-    for run_id, row in runs.request_rows(root, request_id):
+    made_rows = ((run_id, row) for run_id in runs.listed(root) for row in runs.host_events(root / "runs" / run_id))
+    for run_id, row in made_rows:
+        if row.get("request_id") != request_id:
+            continue
         made = "prepare" if row["event"] == "prepared" else next(
             (name for name, mode in LAUNCHES.items() if mode == row.get("mode")), None)
         if made != action or run_id != target.get("run_id"):

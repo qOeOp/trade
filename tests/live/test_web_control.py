@@ -421,7 +421,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual(status, 503, "only the serving control reads evidence")
             evidence = control.Evidence()
             with patch.object(evidence, "request", wraps=evidence.request) as asked, \
-                    patch.object(control.threading, "Thread") as thread:
+                    patch.object(control.reconcile.threading, "Thread") as thread:
                 found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT",
                                    evidence=evidence)
             self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],

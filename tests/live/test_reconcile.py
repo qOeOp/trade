@@ -217,6 +217,18 @@ class CompareOneTests(unittest.TestCase):
         self.assertEqual(self.run_one(), {"paper_id": 7, "market_day": None, "retry": False,
                                           "reason": "the run was held after an interruption"})
 
+    def test_a_stop_never_waits_behind_a_comparison(self):
+        """#3915: the comparison held account.lock shared for up to 6 h, so runs.stop's exclusive hold waited."""
+        compare, held = self.compare, []
+
+        def comparing(*args):
+            with reconcile.state.lock(self.root / "account.lock", blocking=False) as free:
+                held.append(free)
+            return compare(*args)
+        self.compare = comparing
+        self.run_one()
+        self.assertEqual(held, [True])
+
 
 class LaunchTests(unittest.TestCase):
     """The control reads the comparison container's exit and output: a refusal, a crash or a timeout is a failed
@@ -228,7 +240,7 @@ class LaunchTests(unittest.TestCase):
         with patch.object(reconcile.daily, "CONTAINER_MARK", Path(__file__)), \
                 patch.dict(os.environ, {"HOSTNAME": "control"}), \
                 patch.object(reconcile.daily, "launch_argv", return_value=["docker", "run", "--name", "child"]), \
-                patch.object(reconcile.subprocess, "run", side_effect=[inspected, ran, None]):
+                patch.object(reconcile.daily.subprocess, "run", side_effect=[inspected, ran, None]):
             return reconcile.launch(config(Path("/unused")), 7)
 
     def failure(self, *args, **kwargs) -> str:
@@ -245,7 +257,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(self.failure(137, "", "Traceback (most recent call last):\n  MemoryError\n"),
                          "the comparison container exited with status 137")
         self.assertEqual(self.failure(0, "not json"), "the comparison container returned no result for its run")
-        timeout = subprocess.TimeoutExpired("docker", reconcile.CONTAINER_SECONDS)
+        timeout = subprocess.TimeoutExpired("docker", reconcile.daily.CONTAINER_SECONDS)
         self.assertEqual(self.failure(ran=timeout), "the comparison container ran longer than 6 hours")
 
 

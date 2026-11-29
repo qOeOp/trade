@@ -225,27 +225,22 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
-    directory = config.root / "runs"
-    if not directory.is_dir() or directory.is_symlink():
-        return
-    for path in sorted(directory.iterdir()):
-        if not state.RUN_ID.fullmatch(path.name) or not path.is_dir() or path.is_symlink() or runs.earlier(path):
-            continue
+    for run_id in runs.listed(config.root):
         try:
             scope = authority.retained(config, binding)
             with scope.mutation(maintenance=True) as root:
-                observed = runs.observe_locked(root, path.name)
+                observed = runs.observe_locked(root, run_id)
                 if observed["state"] in ("running", "interrupted") and observed.get("mode") == "run":
                     # the next month's membership, before a start reads it (engine.membership); until it is written
                     # the runner denies entries on the contract, and the next pass retries
                     with suppress(Exception):
-                        runs.write_months_locked(root, path.name, config.market_root, time.time_ns())
+                        runs.write_months_locked(root, run_id, config.market_root, time.time_ns())
                 if observed["state"] == "interrupted":
-                    control.restart_interrupted_locked(root, path.name, time.time_ns())
+                    control.restart_interrupted_locked(root, run_id, time.time_ns())
                 elif observed["state"] == "running" and observed["mode"] == "run":
-                    control.check_key_locked(root, path.name, time.monotonic())
+                    control.check_key_locked(root, run_id, time.monotonic())
                 elif observed["state"] != "running":
-                    runs.maintain_locked(root, path.name)
+                    runs.maintain_locked(root, run_id)
         except Exception:
             pass  # Unknown remains retained; the page can request explicit maintenance.
 

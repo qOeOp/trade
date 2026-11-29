@@ -459,7 +459,12 @@ def _account(sample: _Sample | None, reference, native_rows, latest_launch_ns):
 
 
 def run_view(root: Path, run_id: str) -> dict:
-    """Read one run. Invalid root/run-id uses existing Live refusals; damaged facts become unknown.
+    return observed(root, run_id)[0]
+
+
+def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
+    """Read one run, and its own stop reason (runs.stop_reason) from the host status the view read, for the notifier
+    only: never in the browser-safe view. Invalid root/run-id uses existing Live refusals; damaged facts become unknown.
 
     No lifecycle command, credential reader, or account client is invoked. Docker
     inspection is delegated to the existing read-only host observation.
@@ -583,4 +588,4 @@ def run_view(root: Path, run_id: str) -> dict:
                          "complete": host_stable, "state": "complete" if host_stable else "unknown"})
         result["evidence"] = evidence
         result["complete"] = all(row["complete"] for row in evidence)
-        return result
+        return result, host.get("stop_reason") if host else None

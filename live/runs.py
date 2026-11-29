@@ -93,14 +93,12 @@ def host_events(directory: Path) -> list[dict]:
     return state.events(directory / "lifecycle.jsonl")
 
 
-def request_rows(root: Path, request_id: str) -> list[tuple[str, dict]]:
-    """The preparation and launch rows `request_id` made, with their run IDs: what a request sent again is compared
-    with (runs.earlier: no other run is read)."""
+def listed(root: Path) -> list[str]:
+    """The IDs of the account's runs of this version (earlier: no other is read); anything else under runs/ is skipped."""
     directory = root / "runs"
-    if not directory.is_dir():
-        return []
-    return [(item.name, row) for item in sorted(directory.iterdir()) if not earlier(item)
-            for row in host_events(item) if row.get("request_id") == request_id]
+    return [] if not directory.is_dir() or directory.is_symlink() else sorted(
+        path.name for path in directory.iterdir() if state.RUN_ID.fullmatch(path.name) and path.is_dir()
+        and not path.is_symlink() and not earlier(path))
 
 
 def latest_launch(directory: Path) -> dict | None:

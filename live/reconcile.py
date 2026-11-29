@@ -18,16 +18,12 @@ why, until the answer is reconciled.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
-import fcntl
+from typing import Any
 import http.client
 import json
-import os
 from pathlib import Path
-import shutil
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 from urllib.parse import quote
@@ -40,7 +36,6 @@ from live import admission, configuration, daily, runs, state
 
 TMP = "paper-compare-tmp"
 LOCK = "paper-compare.lock"
-CONTAINER_SECONDS = 6 * 3600  # the control stops a comparison container still running after this
 UNCOVERED = "the market does not cover the run's minutes yet"
 NOT_READ = "the serving Live control has not finished comparing this candidate's Paper runs"
 
@@ -88,52 +83,32 @@ def matching(paper_ledger: Path, source_sha256: str, symbols: list[str]) -> list
             for row in sorted(found, key=lambda row: -row["paper_id"])]
 
 
-@contextmanager
-def _exclusive(root: Path):
-    descriptor = os.open(root / LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "r+") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)  # one comparison at a time; a second waits
-        yield
-
-
 def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int, *,
                 compare: Callable[..., dict], held_since: Callable[[list[dict]], int | None]) -> dict:
     """live paper-compare: {paper_id, market_day, reason (None: reconciled), retry (the comparison was not done, such
     as when the market does not cover the run yet)} of one sealed Paper run, compared in a new working directory under
-    paper-compare-tmp/, removed after. `compare` and `held_since` are paper.compare's (Paper sits beside Live in the
-    package layers, so the command line passes them)."""
+    paper-compare-tmp/ (daily.working), one comparison at a time. `compare` and `held_since` are paper.compare's
+    (Paper sits beside Live in the package layers, so the command line passes them)."""
     from ledger import paper as records, run_journal
-    root = Path(root).expanduser().absolute()
     profile = _paper(paper_ledger)
-    with state.reading(root) as root, _exclusive(root):
-        scratch = root / TMP
-        if scratch.is_symlink():
-            raise state.fail("LIVE_DIRECTORY", "the Paper comparison's working directory is a symbolic link")
-        scratch.mkdir(mode=0o700, exist_ok=True)
-        for path in scratch.iterdir():  # what a stopped comparison left
-            if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path, ignore_errors=True)
-        attempt = Path(tempfile.mkdtemp(prefix="paper-", dir=scratch))
-        os.environ["TMPDIR"] = str(attempt)  # the stage containers mount what the replay writes here
-        tempfile.tempdir = None
+    with state.reading(Path(root).expanduser().absolute()) as root:
+        pass  # the account lock is never held through a comparison, which a STOP would wait behind (#3915)
+    with state.lock(root / LOCK), daily.working(root, TMP, "paper-") as attempt:
+        with db.connect(profile, "reader") as conn:
+            lines = run_journal.sealed_journal(records.paper_files(conn, paper_id, "events/"))
+        if held_since(lines) is not None:
+            return {"paper_id": paper_id, "market_day": None, "retry": False,
+                    "reason": "the run was held after an interruption"}
         try:
-            with db.connect(profile, "reader") as conn:
-                lines = run_journal.sealed_journal(records.paper_files(conn, paper_id, "events/"))
-            if held_since(lines) is not None:
-                return {"paper_id": paper_id, "market_day": None, "retry": False,
-                        "reason": "the run was held after an interruption"}
-            try:
-                found = compare(profile, {"holds": "market", "root": str(market_root)}, None, paper_id,
-                                attempt / "compare")
-            except Refusal as exc:  # the comparison was not done: compared again after RETRY_NS, unless the sealed
-                # run holds no interval to compare, which no later comparison changes
-                return {"paper_id": paper_id, "market_day": None, "retry": exc.code != "PAPER_COMPARE_EMPTY",
-                        "reason": UNCOVERED if exc.code == "COMPARE_UNCOVERED" else f"{exc.code}: {exc.message}"}
-            result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
-            return {"paper_id": paper_id, "market_day": result["market_day"], "retry": False,
-                    "reason": unreconciled(result)}
-        finally:
-            shutil.rmtree(attempt, ignore_errors=True)
+            found = compare(profile, {"holds": "market", "root": str(market_root)}, None, paper_id,
+                            attempt / "compare")
+        except Refusal as exc:  # the comparison was not done: compared again after RETRY_NS, unless the sealed
+            # run holds no interval to compare, which no later comparison changes
+            return {"paper_id": paper_id, "market_day": None, "retry": exc.code != "PAPER_COMPARE_EMPTY",
+                    "reason": UNCOVERED if exc.code == "COMPARE_UNCOVERED" else f"{exc.code}: {exc.message}"}
+        result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
+        return {"paper_id": paper_id, "market_day": result["market_day"], "retry": False,
+                "reason": unreconciled(result)}
 
 
 def _failure(done: subprocess.CompletedProcess) -> str:
@@ -150,24 +125,18 @@ def _failure(done: subprocess.CompletedProcess) -> str:
 
 
 def launch(config: configuration.Configuration, paper_id: int) -> dict:
-    """Run `live paper-compare` of one run in a child container of this control's image (daily.launch_argv) and read
-    its result; outside a container (the control run by hand) it compares nothing. ComparisonFailed when the container
-    ends without one."""
-    argv = ["live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
-            "--market-root", str(config.market_root), "--paper-id", str(paper_id)]
-    identity = os.environ.get("HOSTNAME", "")
-    if not daily.CONTAINER_MARK.exists() or not identity:
+    """Run `live paper-compare` of one run in a comparison container (daily.child) and read its result; outside a
+    container (the control run by hand) it compares nothing. ComparisonFailed when the container ends without one."""
+    try:
+        done = daily.child("trade-live-paper", [
+            "live", "paper-compare", "--root", str(config.root), "--paper-ledger", str(config.paper_ledger),
+            "--market-root", str(config.market_root), "--paper-id", str(paper_id)])
+    except subprocess.TimeoutExpired:
+        raise ComparisonFailed(f"the comparison container ran longer than {daily.CONTAINER_SECONDS // 3600} hours") \
+            from None
+    if done is None:
         return {"paper_id": paper_id, "market_day": None, "retry": False,
                 "reason": "the Live control runs outside a container and compares no Paper run"}
-    found = json.loads(subprocess.run(["docker", "inspect", "--type", "container", identity], capture_output=True,
-                                      text=True, timeout=60, check=True).stdout)[0]
-    command = daily.launch_argv(found, "trade-live-paper", argv)
-    name = command[command.index("--name") + 1]
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=CONTAINER_SECONDS, check=False)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "stop", name], capture_output=True, timeout=120, check=False)
-        raise ComparisonFailed(f"the comparison container ran longer than {CONTAINER_SECONDS // 3600} hours") from None
     if done.returncode != 0:
         raise ComparisonFailed(_failure(done))
     try:
@@ -179,78 +148,93 @@ def launch(config: configuration.Configuration, paper_id: int) -> dict:
     return value
 
 
-Key = tuple[str, tuple[str, ...]]  # a source hash and the contracts, in the run's order
+class Asked:
+    """Answers to the keys the page asked about, derived in the background by one reader at a time and held in memory
+    only: `answer(config, key)` derives one, `again(found, age_ns)` says whether an answer is derived again, and
+    `waiting` is the answer until then. A key asked while a read runs is answered by that read. The LIMIT most
+    recently asked keys are kept."""
 
-
-class Reconciliation:
-    """The Paper reconciliation of each (source, contracts) asked about, derived in the background and held in memory
-    only. Each run's comparison is kept for the control's life, except one that was not done (the market did not
-    cover the run yet, a refusal a later comparison can pass), which is compared again after RETRY_NS; the runs
-    matching a key are listed again at every check, so a run sealed later counts. A comparison that failed
-    (ComparisonFailed) is also compared again after RETRY_NS; until then, and when the runs cannot be read at all, the
-    key is `failed` with the reason, not `checking`. The LIMIT most recently asked keys
-    are kept."""
-
-    RETRY_NS = 3600 * 1_000_000_000
     LIMIT = 32
 
-    def __init__(self, compare: Callable[[configuration.Configuration, int], dict] = launch,
-                 replay_code: Callable[[str, list[str]], dict | None] = admission.replay_code) -> None:
-        self._compare, self._replay_code = compare, replay_code
-        self._answers: dict[Key, dict | None] = {}
-        self._compared: dict[int, dict] = {}
-        self._codes: dict[tuple[str, tuple[str, ...]], dict | None] = {}  # a digest-pinned image's code never changes
+    def __init__(self, answer: Callable[[configuration.Configuration, Any], dict],
+                 again: Callable[[dict, int], bool], waiting: dict) -> None:
+        self._answer, self._again, self._waiting = answer, again, waiting
+        self._found: dict[Any, tuple[dict, int] | None] = {}  # (answer, when), or None: asked, not read yet
         self._lock = threading.Lock()
         self._reading = False
 
-    def view(self, key: Key) -> dict:
+    def view(self, key) -> dict:
+        """The answer for `key`; the key is now the most recently asked."""
         with self._lock:
-            found = self._answers.pop(key, None)
-            self._answers[key] = found
-            while len(self._answers) > self.LIMIT:
-                del self._answers[next(iter(self._answers))]
-        return found or {"state": "checking", "paper_id": None, "reasons": [NOT_READ]}
+            found = self._found.pop(key, None)
+            self._found[key] = found
+            while len(self._found) > self.LIMIT:
+                del self._found[next(iter(self._found))]
+        return dict(found[0] if found else self._waiting)
 
-    def request(self, config: configuration.Configuration, key: Key) -> dict:
-        """view(), and a check of the asked keys started now unless one is under way."""
+    def request(self, config: configuration.Configuration, key) -> dict:
+        """view(), and a read started now unless one is under way (check)."""
         result = self.view(key)
         with self._lock:
             idle = not self._reading
-            if idle:
-                self._reading = True
         if idle:
-            threading.Thread(target=self._run, args=(config,), daemon=True).start()
+            threading.Thread(target=self.check, args=(config,), daemon=True).start()
         return result
 
-    def _run(self, config: configuration.Configuration) -> None:
-        """check() until no asked key is left unanswered: a key asked while a check ran (view() holds it as None)
-        is answered without another request, and the check is marked done under the same lock that tells."""
-        done = False
-        try:
-            while not done:
-                self.check(config)
-                with self._lock:
-                    done = None not in self._answers.values()
-                    if done:
-                        self._reading = False
-        finally:
-            if not done:
-                with self._lock:
-                    self._reading = False
-
     def check(self, config: configuration.Configuration) -> None:
-        """Answer every asked key once."""
+        """Answer each asked key that is unanswered or due again, once; one reader at a time."""
         with self._lock:
-            keys = list(self._answers)
-        for key in keys:
-            try:
-                answer = self.answer(config, key)
-            except Exception as exc:  # asked again at the next request
-                answer = {"state": "failed", "paper_id": None,
-                          "reasons": [f"the Paper runs could not be read now ({type(exc).__name__})"]}
+            if self._reading:
+                return
+            self._reading = True
+        done: set = set()
+        try:
+            while True:
+                with self._lock:
+                    now = time.monotonic_ns()
+                    key = next((key for key, found in self._found.items() if key not in done and (
+                        found is None or self._again(found[0], now - found[1]))), None)
+                    if key is None:
+                        self._reading = False  # under the lock: a key asked after this starts its own read
+                        return
+                done.add(key)
+                answer = self._answer(config, key)
+                with self._lock:
+                    if key in self._found:
+                        self._found[key] = (answer, time.monotonic_ns())
+        except BaseException:
             with self._lock:
-                if key in self._answers:
-                    self._answers[key] = answer
+                self._reading = False
+            raise
+
+
+Key = tuple[str, tuple[str, ...]]  # a source hash and the contracts, in the run's order
+
+
+class Reconciliation(Asked):
+    """The Paper reconciliation of each (source, contracts) asked about (Asked): every read answers every asked key
+    again, listing the runs matching it again, so a run sealed later counts. Each run's comparison is kept for the
+    control's life, except one that was not done (the market did not cover the run yet, a refusal a later comparison
+    can pass), which is compared again after RETRY_NS. A comparison that failed (ComparisonFailed) is also compared
+    again after RETRY_NS; until then, and when the runs cannot be read at all, the key is `failed` with the reason,
+    not `checking`."""
+
+    RETRY_NS = 3600 * 1_000_000_000
+
+    def __init__(self, compare: Callable[[configuration.Configuration, int], dict] = launch,
+                 replay_code: Callable[[str, list[str]], dict | None] = admission.replay_code) -> None:
+        super().__init__(self._answered, lambda found, age: True,
+                         {"state": "checking", "paper_id": None, "reasons": [NOT_READ]})
+        self._compare, self._replay_code = compare, replay_code
+        self._compared: dict[int, dict] = {}
+        self._codes: dict[tuple[str, tuple[str, ...]], dict | None] = {}  # a digest-pinned image's code never changes
+
+    def _answered(self, config: configuration.Configuration, key: Key) -> dict:
+        try:
+            return self.answer(config, key)
+        except Exception as exc:  # asked again at the next read
+            return {"state": "failed", "paper_id": None,
+                    "reasons": [f"the Paper runs could not be read now ({type(exc).__name__})"]}
 
     def _code(self, image_ref: str, symbols: tuple[str, ...]) -> dict | None:
         found = self._codes.get((image_ref, symbols))

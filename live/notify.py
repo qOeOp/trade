@@ -186,16 +186,12 @@ def _source_name(run: dict) -> str:
 def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     """The browser-safe view of each retained run not yet closed (views.run_view), with its source name and safe stop
     reason."""
-    directory = config.root / "runs"
-    if directory.is_symlink() or not directory.is_dir():
-        return []
     result = []
-    for path in sorted(directory.iterdir()):
-        if path.name in skip or not state.RUN_ID.fullmatch(path.name) or runs.earlier(path):
+    for run_id in runs.listed(config.root):
+        if run_id in skip:
             continue
         try:
-            run = views.run_view(config.root, path.name)
-            reason = runs.stop_reason(path)
+            run, reason = views.observed(config.root, run_id)
         except Exception:
             continue  # unknown this tick; never a reason to stop the others
         run["source_name"] = _source_name(run)
