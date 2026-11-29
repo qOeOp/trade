@@ -9,7 +9,7 @@ import { ACTIVE } from "../../model/chain";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveStatus } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
-import { showLiveRun } from "../../state/liveWorkspace";
+import { openLiveLaunch, showLiveRun } from "../../state/liveWorkspace";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { useShown } from "../../state/shown";
 import { chooseRun } from "../../state/stage";
@@ -28,8 +28,8 @@ const PHASES: Record<Kind, readonly [Phase, string][]> = {
 
 /** The toolbar picker of runs to show. On top, beside its title, a box finding a run by version or ID
  *  (Enter shows the first match); under it the list it shows (Live or Paper, the shown stage's first) and its
- *  phases, each with its count; under them the runs, grouped by version. A live run is set up from the Live
- *  stage of a chosen version, not here. Both lists, whole, are also laid out unseen and zero high, so the
+ *  phases, each with its count; under them the runs, grouped by version. A live run is set up on the Live stage's
+ *  launch page, which an empty Live list opens for the selected version. Both lists, whole, are also laid out unseen and zero high, so the
  *  picker is as wide as the wider of them and switching lists, phases or searching never changes its width. */
 export function RunMenuList({ close }: { close: () => void }) {
   const paper = usePaperRuns()?.runs ?? [], service = usePaperService(), { run, liveRun, stage } = useShown();
@@ -54,6 +54,7 @@ export function RunMenuList({ close }: { close: () => void }) {
         </TextButton>)}
       </div>)}
       {!live.length && <p className="px-3 py-2 text-small text-fg-faint">{view.runs.length ? "No live run matches" : "No live runs available"}</p>}
+      {!view.runs.length && <TextButton size="form" onClick={() => { openLiveLaunch(); close(); }} className="mx-3 mb-2">New live run</TextButton>}
     </div>;
   };
   const paperList = (shown: typeof order, q: string) => paper.length

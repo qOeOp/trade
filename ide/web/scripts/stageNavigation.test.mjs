@@ -4,9 +4,10 @@ import { createContext } from "node:vm";
 import { loader } from "./load.mjs";
 
 const paper = { paper_id: 7, candidate: "paper@1", symbols: ["BTCUSDT"] };
-async function navigation({ backtest = false, address } = {}) {
+async function navigation({ backtest = false, address, tab = new Map() } = {}) {
   const location = new URL(address ?? `https://fixture.invalid/?line=line-a&at=snapshot&run=7${backtest ? "&stage=backtest" : ""}#paper@1`);
-  const saved = new Map(), handlers = {}, window = { location, addEventListener: (name, handler) => { handlers[name] = handler; }, localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) } };
+  const saved = new Map(), handlers = {}, window = { location, addEventListener: (name, handler) => { handlers[name] = handler; }, localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    sessionStorage: { getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: (key) => tab.delete(key) } };
   const context = createContext({ URL, URLSearchParams, window,
     history: { replaceState: (_state, _title, path) => { const { assign } = window.location; window.location = new URL(path, window.location.href); window.location.assign = assign; } },
     fetch: () => { throw new Error("Navigation cannot submit or read a service"); },
@@ -152,4 +153,16 @@ test("an address that names no version, or one the line holds, has nothing missi
     h.arriveResearch();
     assert.deepEqual([h.selected.selection.get(), h.selected.missing.get()], [shown, null]);
   }
+});
+
+test("the stage chosen for a version survives a reload of the browser tab; a tab without storage starts on the default", async () => {
+  const tab = new Map(), address = "https://fixture.invalid/?line=line-a&at=snapshot#live@1";
+  const first = await navigation({ address, tab });
+  first.selected.initSelection(new Set(["paper@1", "live@1"]), "live@1");
+  first.stage.chooseStage("live");
+  const reloaded = await navigation({ address, tab });
+  reloaded.selected.initSelection(new Set(["paper@1", "live@1"]), "live@1");
+  assert.equal(reloaded.choice().stage, "live");
+  tab.set("rg-stages", "{not json");
+  assert.equal((await navigation({ address, tab })).choice().stage, undefined);
 });
