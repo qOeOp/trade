@@ -195,7 +195,7 @@ class InstalledAuthorityTests(unittest.TestCase):
         start = lambda: launch(self.root, "original", Path("/fake-never-read"), "run", scope=self.scope)
         # Real custody folding refuses even without a currently discoverable container. The credential
         # version is not under test here (test_credentials).
-        with patch.object(runs, "_bound_credential"), patch.object(runs, "_credentials"), \
+        with patch.object(runs, "_credentials"), \
                 patch.object(runs, "inspect_runner", return_value=None):
             self.refused(start, "LIVE_ACCOUNT_OWNED")
         retained_files = {path.relative_to(self.root): path.read_bytes()

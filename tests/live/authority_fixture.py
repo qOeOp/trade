@@ -66,11 +66,17 @@ def inject_cli(test, home):
 
 
 def prepare(*args, scope, **kwargs):
-    """The locked preparation the paired control runs, with the installed admission."""
+    """The locked preparation the paired control runs (control._prepare), with the installed admission: a run
+    already published is returned as it is."""
+    import inspect
     from live import runs
     with scope.serialized(args[0]) as root:
         scope.admit_locked(root)
-        return runs.prepare_locked(root, *args[1:], **kwargs)
+        bound = inspect.signature(runs.prepare_locked).bind(root, *args[1:], **kwargs).arguments
+        prior = runs.prepared_locked(root, bound["run_id"], bound["request_id"], bound["candidate"], bound["symbols"],
+                                     bound["credential_ref"], **{name: bound[name] for name in (
+                                         "environment", "drawdown_brake", "duration_seconds", "memory", "leverage")})
+        return prior if prior is not None else runs.prepare_locked(root, *args[1:], **kwargs)
 
 
 def launch(root, run_id, credentials, mode, *, scope, reconciled=lambda *_: None):

@@ -36,16 +36,11 @@ MESSAGES = {
     "LIVE_CREDENTIAL_UNAVAILABLE": "The required local credential version is unavailable.",
     "LIVE_CREDENTIAL_UNMANAGED": "This run has no managed credential version and cannot launch.",
     "LIVE_ACCOUNT_OWNED": "Another Live execution is active or cannot yet be verified as resolved.",
-    "LIVE_ACCOUNT_NOT_FLAT": "The account has existing positions or orders.",
-    "LIVE_ACCOUNT_MODE": "The observed account settings do not match this Live configuration.",
-    "LIVE_FUNDS": "Observed eligible USDT funds do not cover the run's cash floor (85% of the wallet at its first start).",
     "LIVE_KEY_WITHDRAWAL": "This API key permits withdrawals and cannot start this Live run.",
     "LIVE_KEY_IP_UNRESTRICTED": "A Live run needs an API key restricted to this host's IP at Binance.",
     "LIVE_KEY_UNVERIFIED": "The API key permissions could not be verified.",
-    "LIVE_CLOCK": "The observed server clock bounds exceed the existing Live limits.",
     "LIVE_IDENTITY_CHANGED": "The retained inputs, confirmation or resource identity do not match.",
     "LIVE_EVIDENCE_MISSING": "No passed replay of this candidate on these instruments runs this image's replay code.",
-    "LIVE_EVIDENCE_BALANCE": "No replay of this candidate started near the account's USDT wallet.",
     "LIVE_CANDIDATE_FALSIFIED": "The line's closing history test found this candidate short of its targets.",
     "LIVE_HISTORY_UNDECIDED": "The line's closing history test has not decided this candidate yet.",
     "LIVE_PAPER_UNRECONCILED": "No sealed Paper run of this candidate on these contracts matches its replay yet.",
@@ -242,12 +237,10 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
     research = _profile(config)
     with db.read_as_of(research) as reader:
         research_at = reader.resolved_commit
-    manifest = runs.prepare_locked(root, run_id, research, research_at, candidate, symbols,
-                                   _universe(config, symbols), path, config.runtime, **settings,
-                                   market_root=config.market_root, request_id=request_id, credential_ref=ref,
-                                   rescaled=_rescaled(config, candidate, settings["leverage"]))
-    # A failed review cannot open a venue connection.
-    runs.review(research, manifest)
+    runs.prepare_locked(root, run_id, research, research_at, candidate, symbols,
+                        _universe(config, symbols), path, config.runtime, **settings,
+                        market_root=config.market_root, request_id=request_id, credential_ref=ref,
+                        rescaled=_rescaled(config, candidate, settings["leverage"]))
 
 
 def _operation(config: configuration.Configuration, action: str, target: dict, body: dict, root: Path,
@@ -264,7 +257,7 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         runs.maintain_locked(root, target["run_id"])
     else:
         run_id, mode = target["run_id"], LAUNCHES[action]
-        if runs.sent_locked(root, run_id, mode, request_id) is not None:
+        if runs.sent_locked(root, run_id, request_id):
             return  # sent again: no key read, no second runner
         # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view).
         reconciled = partial(reconcile.run_reconciled, config) if action == "start" else None

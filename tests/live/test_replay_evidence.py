@@ -80,7 +80,7 @@ class ReplayEvidenceTests(LiveFixture):
         manifest = self.prepare(run_id, **options)
         self.assertEqual(manifest["evidence"], [])
         self.assertEqual(refused(require_evidence, wallet("100"), manifest, error=LiveRefusal).code, "LIVE_EVIDENCE_MISSING")
-        with patch.object(runs, "_bound_credential", side_effect=AssertionError("key read")):
+        with patch.object(runs, "_credentials", side_effect=AssertionError("key read")):
             return refused(launch, self.root, run_id, self.credentials, "run", scope=self.scope, error=LiveRefusal).code
 
     def explore(self, symbols=("AAAUSDT",), days=2, **capture_options) -> int:
@@ -142,7 +142,7 @@ class ReplayEvidenceTests(LiveFixture):
             raise state.fail("LIVE_PAPER_UNRECONCILED", "no sealed, complete Paper run of this source")
         self.explore()  # replay evidence that backs the run
         self.assertTrue(self.prepare("no-paper")["evidence"])
-        with patch.object(runs, "_bound_credential", side_effect=AssertionError("key read")), \
+        with patch.object(runs, "_credentials", side_effect=AssertionError("key read")), \
                 patch.object(runs.host_runtime, "checked", side_effect=AssertionError("container")):
             for reconciled in (unreconciled, None):
                 self.assertEqual(refused(launch, self.root, "no-paper", self.credentials, "run", scope=self.scope,

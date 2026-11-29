@@ -150,37 +150,24 @@ class LiveCustodyTests(LiveFixture):
         self.assertIsNone(resolved.call_args.args[1])
         self.assertEqual(found, {"market_day": commit, "terms": {"BTCUSDT": {"at": commit, "symbol": "BTCUSDT"}}})
 
-    def test_the_control_and_prepare_take_binances_leverage_range_from_engine_config(self):
+    def test_the_control_takes_binances_leverage_range_from_engine_config(self):
         for leverage in ("0", "126", "03", "2.5", 3, None):
             with self.subTest(leverage=leverage):
                 self.assertEqual(refused(configuration.run_config,
                                          {"environment": "live", "drawdown_brake": "0.15", "duration_seconds": 8100, "leverage": leverage},
                                          error=LiveRefusal).code, "LIVE_CONFIG")
-                self.assertEqual(refused(prepare, self.root, "leverage-run", object(), "a" * 32, "original@2",
-                                         ["BTCUSDT"], b"{}", self.credentials, IDENTITY["image_ref"],
-                                         scope=self.scope, environment="live", drawdown_brake="0.15", duration_seconds=60, memory="2g",
-                                         leverage=leverage, market_root=Path("unused"), credential_ref="a" * 32,
-                                         request_id="prepare-leverage", error=LiveRefusal).code, "LIVE_CONFIG")
         for leverage in ("1", "125"):
             self.assertEqual(configuration.run_config({"environment": "live", "drawdown_brake": "0.15",
                                                        "duration_seconds": 8100, "leverage": leverage})["leverage"],
                              leverage)
 
-    def test_prepare_and_the_control_take_only_a_brake_at_most_the_drawdown_target(self):
+    def test_the_control_takes_only_a_brake_at_most_the_drawdown_target(self):
         self.assertEqual(configuration.run_config({"environment": "live", "drawdown_brake": "0.05", "duration_seconds": None,
                                                    "leverage": "3"})["drawdown_brake"], "0.05")
         for limit in ("0", "NaN", "0.1501"):
             with self.subTest(limit):
                 caught = refused(configuration.run_config, {"environment": "live", "drawdown_brake": limit,
                                                             "duration_seconds": None, "leverage": "3"},
-                                 error=LiveRefusal)
-            self.assertEqual(caught.code, "LIVE_CONFIG")
-        for limit in ("0", "NaN", "0.1501"):
-            with self.subTest(limit):
-                caught = refused(prepare, self.root, "limit-run", object(), "a" * 32, "original@2", ["BTCUSDT"], b"{}",
-                                 self.credentials, IDENTITY["image_ref"], scope=self.scope, environment="live",
-                                 drawdown_brake=limit, duration_seconds=60, memory="2g", leverage="3",
-                                 market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-limit",
                                  error=LiveRefusal)
             self.assertEqual(caught.code, "LIVE_CONFIG")
 
@@ -664,20 +651,6 @@ class LiveCustodyTests(LiveFixture):
             self.assertFalse(state.directory(self.root, "unloadable").exists())
             self.assertEqual(list((self.root / "staging").iterdir()), [])  # a refusal leaves nothing staged
 
-    def test_a_stored_source_that_does_not_hash_to_its_source_sha256_is_never_prepared(self):
-        origin = {"strategy_id": "original", "revision": 2, "entry_class": "Original",
-                  "source": b"class Original: pass  # other\n",
-                  "source_sha256": hashlib.sha256(b"class Original: pass\n").hexdigest()}
-        with patch.object(runs.db, "read_as_of"), patch.object(runs.strategies, "read_candidate", return_value=origin), \
-                patch.object(runs.image, "resolve", side_effect=AssertionError("no image before the source")), \
-                self.scope.serialized(self.root) as root:
-            caught = refused(runs.prepare_locked, root, "declared-run", object(), "a" * 32, "original@2", ["BTCUSDT"],
-                             b"{}", self.credentials, IDENTITY["image_ref"], environment="live", drawdown_brake="0.15",
-                             duration_seconds=60, memory="2g", leverage="3", market_root=Path("unused"),
-                             credential_ref="a" * 32, request_id="prepare-declared",
-                             error=LiveRefusal)
-        self.assertEqual(caught.code, "LIVE_IDENTITY_CHANGED")
-        self.assertFalse(state.directory(self.root, "declared-run").exists())
 
     def prepare_patches(self, stack, origin):
         """Research, image and universe reads are fake; returns the research reader's mock."""

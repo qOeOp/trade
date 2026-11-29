@@ -9,7 +9,7 @@ up its containers and network; its directory remains the execution record.
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import hashlib
 from datetime import UTC, datetime
 import os
@@ -18,7 +18,7 @@ import re
 import shutil
 from typing import Any
 
-from engine.config import Refusal as EngineRefusal, is_leverage
+from engine.config import Refusal as EngineRefusal
 from engine.live_errors import LiveRefusal
 from engine.live_stop import first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
@@ -26,7 +26,7 @@ from ledger import db, strategies
 from shared.errors import Refusal
 from runtime import image
 from live import host as host_runtime
-from live import admission, configuration, key, state
+from live import admission, key, state
 
 
 VALIDATION_NOTE = ("status is the bound run's audit status (unbound, bound, passed, invalid), no verdict on returns: "
@@ -302,28 +302,6 @@ def _credentials(path: Path, binding: str | None = None) -> str:
     return found.binding
 
 
-def _positive(value: str, name: str) -> str:
-    try:
-        amount = Decimal(value)
-        if not amount.is_finite() or amount <= 0:
-            raise ValueError
-        return str(amount)
-    except (InvalidOperation, ValueError) as exc:
-        raise state.fail("LIVE_CONFIG", f"{name} must be a finite positive decimal") from exc
-
-
-def _bound_credential(root: Path, run_id: str, directory: Path, path: Path, mode: str) -> dict | None:
-    """A prepared run launches only with its own managed credential version (credentials.run_path_locked)."""
-    prepared = next((row for row in host_events(directory) if row.get("event") == "prepared"), None)
-    if prepared is None:
-        return None
-    from live import credentials as credential_store
-    expected = credential_store.run_path_locked(root, run_id, mode)
-    if path.resolve() != expected.resolve():
-        raise state.fail("LIVE_CREDENTIAL_CHANGED", "the prepared run requires its original credential version file")
-    return prepared
-
-
 # The refusals of ledger.strategies.read_runnable that say the reference names no candidate a run can load.
 NOT_RUNNABLE = frozenset({"BAD_REF", "UNKNOWN_CANDIDATE", "SOURCE_SIZE", "ENTRY_CLASS_INVALID", "SOURCE_SYNTAX",
                           "ENTRY_CLASS_NOT_UNIQUE"})
@@ -343,10 +321,7 @@ def runnable(reader: db.LedgerConnection, candidate: str) -> dict:
 def _candidate(research: db.LedgerProfile, research_at: str, candidate: str) -> dict:
     """The candidate at research_at; Live runs its own source and nothing else (no adapted file)."""
     with db.read_as_of(research, research_at) as reader:
-        found = runnable(reader, candidate)
-    if hashlib.sha256(found["source"]).hexdigest() != found["source_sha256"]:
-        raise state.fail("LIVE_IDENTITY_CHANGED", "the candidate's stored source does not hash to its source_sha256")
-    return found
+        return runnable(reader, candidate)
 
 
 def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
@@ -425,16 +400,8 @@ def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256:
 
 def _settings(root: Path, run_id: str, environment: str, drawdown_brake: str, duration_seconds: int | None,
               memory: str, leverage: str) -> dict:
-    """A run's settings as its manifest records them, checked."""
-    if duration_seconds is not None and (isinstance(duration_seconds, bool) or not isinstance(duration_seconds, int)
-                                         or duration_seconds < 1):
-        raise state.fail("LIVE_CONFIG", "duration-seconds must be a positive integer, or absent to run until stopped")
-    brake = _positive(drawdown_brake, "drawdown-brake")
-    if Decimal(brake) > Decimal(configuration.BRAKE_DEFAULT):
-        raise state.fail("LIVE_CONFIG", f"the drawdown brake can only be tighter than {configuration.BRAKE_DEFAULT}")
-    if not is_leverage(leverage):
-        raise state.fail("LIVE_CONFIG", "leverage must be an integer from 1 to 125")
-    return {"environment": configuration.environment(environment), "drawdown_brake": brake,
+    """A run's settings as its manifest records them, as configuration.run_config checked them."""
+    return {"environment": environment, "drawdown_brake": drawdown_brake,
             "duration_seconds": duration_seconds, "memory": memory, "leverage": leverage,
             "proxy_url": f"http://{host_runtime.resource_names(root, run_id)['egress']}:3128"}
 
@@ -476,15 +443,10 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
     research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
     run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Everything is written
-    under staging/<run_id>, then renamed into runs/ whole: a preparation cut short is redone by the same request, and a
-    published one is returned as it is (prepared_locked)."""
-    settings = {"environment": environment, "drawdown_brake": drawdown_brake, "duration_seconds": duration_seconds,
-                "memory": memory, "leverage": leverage}
-    configuration.symbols(symbols)
+    under staging/<run_id>, then renamed into runs/ whole: a preparation cut short is redone by the same request. The
+    control checked the request (configuration.run_config, configuration.symbols) and that no run of `run_id` was
+    published (prepared_locked) under the same account lock."""
     config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
-    prior = prepared_locked(root, run_id, request_id, candidate, symbols, credential_ref, **settings)
-    if prior is not None:
-        return prior
     if not db.COMMIT_HASH.fullmatch(research_at):
         raise state.fail("LIVE_RESEARCH_COMMIT", "Live requires the exact full research commit")
     binding = _credentials(credentials)
@@ -603,17 +565,12 @@ def _network(root: Path, run_id: str, directory: Path, manifest: dict) -> dict:
     return names
 
 
-def sent_locked(root: Path, run_id: str, mode: str, request_id: str) -> dict | None:
-    """The answer to a launch `request_id` already made of this run (a request sent again), which is not made twice;
-    None when it made none."""
+def sent_locked(root: Path, run_id: str, request_id: str) -> bool:
+    """Whether launch `request_id` was already made of this run (a request sent again), which is not made twice. A
+    request ID already used for another mode or run was refused before (control._require_unused)."""
     directory, _ = read_manifest(root, run_id)
-    sent = next((row for row in host_events(directory)
-                 if row["event"] == "launch_requested" and row.get("request_id") == request_id), None)
-    if sent is None:
-        return None
-    if sent["mode"] != mode:
-        raise state.fail("LIVE_REQUEST_CONFLICT", "request-id already launched this run in another mode")
-    return {"run_id": run_id, "mode": mode, "write_status": "replayed"}
+    return any(row["event"] == "launch_requested" and row.get("request_id") == request_id
+               for row in host_events(directory))
 
 
 def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, request_id: str | None = None,
@@ -623,8 +580,6 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     recycled, nothing new is launched: it may still be alive."""
     if mode not in ("preflight", "run", "reconcile"):
         raise state.fail("LIVE_MODE", "unknown Live operation")
-    if request_id is not None and (replayed := sent_locked(root, run_id, mode, request_id)) is not None:
-        return replayed
     directory, manifest = read_manifest(root, run_id)
     if mode == "run" and not manifest["evidence"]:
         raise state.fail("LIVE_EVIDENCE_MISSING", EVIDENCE_MISSING)
@@ -632,7 +587,6 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         if reconciled is None:  # live.reconcile.run_reconciled, asked at a first start only (#3894)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "a first start must ask for the Paper reconciliation")
         reconciled(manifest)
-    _bound_credential(root, run_id, directory, credentials, mode)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
     if recorded and recorded["state"] not in REPEATABLE and mode != "run":
