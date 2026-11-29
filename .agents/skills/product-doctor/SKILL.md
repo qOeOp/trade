@@ -109,8 +109,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
-   and documented repairs it touches still worked. A remedy that relaxes a refusal, test bar or CI gate is an
-   `authority` item: ask the user.
+   and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, or changes a test
+   bar or CI gate, is an `authority` item: ask the user; adding a missing guard is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim but for `SECURITY.md`'s rows, spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
