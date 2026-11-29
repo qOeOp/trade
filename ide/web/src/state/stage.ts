@@ -112,8 +112,7 @@ function forgetWanted(): void {
 
 /** Once the view is shown and the runs are listed (`runs`, null until they are): picks the run the address
  *  names, if no newer user selection has superseded it, and drops it from the address; true when it picked one,
- *  for the caller to show the Runs page over the one remembered. Not on a phone: it opens the run itself
- *  (state/phone.ts) and keeps it in the address. */
+ *  for the desktop to show the Runs page over the one remembered (a phone opens the run itself, state/phone.ts). */
 export function pickWanted(runs: readonly PaperRun[] | null): boolean {
   if (wanted === null || runs === null || !hasView()) return false;
   const run = runs.find((r) => r.paper_id === wanted);

@@ -24,11 +24,7 @@ const SHOWN = 20;  // the latest orders a phone lists; every one is on the deskt
 import { PhoneTop } from "./PhoneTop";
 
 /** When a paper run started and, once sealed, stopped, in ms: a sealed run's listing has no readings, its seal has both. */
-const span = (run: PaperRun) => {
-  const started = run.readings?.started_ns ?? run.seal?.started_ns ?? null, stopped = run.seal?.stopped_ns ?? null;
-  return { start: started !== null ? started / 1e6 : null, stop: stopped !== null ? stopped / 1e6 : null };
-};
-
+const ms = (ns: number | null | undefined) => (ns != null ? ns / 1e6 : null), span = (run: PaperRun) => ({ start: ms(run.readings?.started_ns ?? run.seal?.started_ns), stop: ms(run.seal?.stopped_ns) });
 /** The desktop's targets card for a paper run, from its listing: the max drawdown against the limit (now: on the
  *  listing's outline of the path), the return against what the minimum annual return asks for by now (by its stop,
  *  once sealed), and the annual return once it has run 30 days. */

@@ -22,7 +22,6 @@ export function app(hosts: ReadonlySet<string>, reads: Reads, minutes: Minutes) 
       response.end(text);
     };
     if (!hosts.has(request.headers.host ?? "")) return send(403, { code: "FORBIDDEN", message: "requests come through the page's server" });
-    // A target that cannot parse as a URL (such as `//[x`) is answered, not thrown: a throw here ends the process.
     const target = request.url ?? "/";
     if (!URL.canParse(target, "http://overview")) return send(400, { code: "BAD_REQUEST", message: "the request target is not a URL path" });
     const url = new URL(target, "http://overview"), path = url.pathname;
