@@ -345,11 +345,10 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
             return None
         if SESSION and SESSION.submitted(order):
             return None
-        send = functools.partial(super().submit_order, order, position_id, client_id, params)
         if (order.is_reduce_only or not self._paper_entry_terms or denied_exiting(self, order)
                 or violation(self, order, position_id, client_id, params)):
-            return send()
-        return self._paper_wait(order, send, position_id, client_id, params)
+            return super().submit_order(order, position_id, client_id, params)
+        return self._paper_wait(order, position_id, client_id, params)
 
     def _unsent_check(self, kind: str) -> bool:
         """The recovery's gate on the source's cancels and market exit (engine.paper_session.Session.command)."""

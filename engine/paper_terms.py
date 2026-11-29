@@ -25,7 +25,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import klines, unsent
 from engine.config import terms_changed, venue_inactive, venue_terms
-from engine.order_rules import native_cache
+from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
 ENTRY_GATE = ExecAlgorithmId("PAPER-GATE")  # ends an entry its source cancelled while it waited (engine.unsent)
@@ -140,17 +140,23 @@ class Waiting(unsent.Waiting):
     _paper_instrument_id: str
     _paper_entry_terms: Any
     _runner_orders_allowed: Any
+    _runner_submit_held: Any
 
-    def _paper_wait(self, order, send, *args) -> None:
-        queue(self._paper_entry_terms, self._paper_instrument_id, order, send, lambda: self._paper_end(order, *args))
+    def _paper_wait(self, order, *args) -> None:
+        """Queue an entry. Its order rules run again when it is sent or ended, a GTD order's lead counted from now,
+        when the source submits it, as a replay counts it (engine.order_rules rule 5)."""
+        submitted_ns = strategy_ns(self)
+        queue(self._paper_entry_terms, self._paper_instrument_id, order,
+              lambda: self._runner_submit_held(submitted_ns, order, *args),
+              lambda: self._paper_end(submitted_ns, order, *args))
 
-    def _paper_end(self, order, position_id, client_id, params) -> None:
+    def _paper_end(self, submitted_ns, order, position_id, client_id, params) -> None:
         """End a cancelled entry. An unsent order keeps the order rules too, as in a replay, which checks it before
         its cancel. The source's cancel passed the recovery's gate when it was made, so its end does not meet the
         gate again (unsent.Waiting._unsent_check)."""
         if native_cache(self).order(order.client_order_id) is not None:  # an order the source submitted before
             super(unsent.Waiting, self).cancel_order(order.client_order_id, None, None)  # type: ignore[misc]
-        elif self._runner_orders_allowed(order, position_id, client_id, params):
+        elif self._runner_orders_allowed(order, position_id, client_id, params, submitted_ns):
             assert CANCELLER is not None  # add_gate's
             unsent.cancel(CANCELLER, order, ENTRY_GATE)
 
