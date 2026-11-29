@@ -123,15 +123,19 @@ class DoctorTests(unittest.TestCase):
         self.assertIn(self.broken, self.probed(head, "--tree", self.broken)["main"]["observed"])  # a checkout, for git
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
         (self.home / "wait.py").write_text("import time\ndef probe(): time.sleep(60)\n")
+        hooks, adding = self.home / "hooks", self.home / "adding"
+        hooks.mkdir()
+        (hooks / "post-checkout").write_text(f"#!/bin/sh\ntouch '{adding}'\nsleep 3\n")  # holds the add
+        (hooks / "post-checkout").chmod(0o755)
+        self.git("config", "core.hooksPath", str(hooks))
         stopped = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "w", self.home / "wait.py",
                                     "--tree", self.broken])
-        for _ in range(300):
-            if len(self.git("worktree", "list").splitlines()) > 1:
-                break
-            time.sleep(0.1)
-        stopped.terminate()
+        while not adding.exists() and stopped.poll() is None:
+            time.sleep(0.05)
+        stopped.terminate()  # during the add
         stopped.wait(timeout=30)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
+        self.git("config", "--unset", "core.hooksPath")
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 

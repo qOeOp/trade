@@ -123,8 +123,13 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
     with tempfile.TemporaryDirectory(prefix="doctor-tree-") as name:
         root = Path(name).resolve() / "tree"
-        git("worktree", "add", "--quiet", "--detach", str(root), rev)
         try:
+            # A stop during the add would leave a worktree without its .git, which no `remove` takes: it waits.
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
+            try:
+                git("worktree", "add", "--quiet", "--detach", str(root), rev)
+            finally:
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
             for path in reverted:
                 (root / path).unlink(missing_ok=True)
             before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
