@@ -71,11 +71,14 @@ class DoctorTests(unittest.TestCase):
     def test_a_probe_proves_a_defect_only_against_a_control_that_answers_otherwise(self):
         text = "from shop import price\ndef probe(): return price.total(2), 4\n"
         controlled = text + "def control(): return price.total(0), 0\n"
+        long = ("from shop import price\npad = 'x' * 500\ndef probe(): return pad + str(price.total(2)), pad + '4'\n"
+                "def control(): return pad + str(price.total(0)), pad + '0'\n")
         for source, tree, found in ((text, self.broken, "uncontrolled"), (controlled, self.broken, "shown"),
                                     (controlled, self.fixed, "indiscriminate"),
                                     (text + "def control(): return price.total(2), 4\n", self.broken, "indiscriminate"),
                                     (text + "def control(): return 2, 2\n", self.broken, "indiscriminate"),
-                                    (text + "def control(): raise KeyError('x')\n", self.broken, "broken")):
+                                    (text + "def control(): raise KeyError('x')\n", self.broken, "broken"),
+                                    (long, self.broken, "shown")):  # whole readings told apart, not their shown start
             with self.subTest(found=found):
                 self.assertEqual(self.probed(source, "--tree", tree)["verdict"], found)
         row = self.probed(text, "--tree", self.broken, "--control-tree", self.fixed, "--before", self.broken)
@@ -116,6 +119,19 @@ class DoctorTests(unittest.TestCase):
         self.commit({"shop/price.py": "def total(n): return 7\n"})
         text = "from shop import price\ndef probe(): return price.total(2), 4\n"
         self.assertEqual(self.probed(text, "--tree", self.broken)["main"]["observed"], "2")
+        head = "import subprocess\ndef probe(): return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True), ''\n"
+        self.assertIn(self.broken, self.probed(head, "--tree", self.broken)["main"]["observed"])  # a checkout, for git
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        (self.home / "wait.py").write_text("import time\ndef probe(): time.sleep(60)\n")
+        stopped = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "w", self.home / "wait.py",
+                                    "--tree", self.broken])
+        for _ in range(300):
+            if len(self.git("worktree", "list").splitlines()) > 1:
+                break
+            time.sleep(0.1)
+        stopped.terminate()
+        stopped.wait(timeout=30)
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 
@@ -180,6 +196,8 @@ class DoctorTests(unittest.TestCase):
                 time.sleep(0.1)
         self.call("run", "gates", "shop:failed", "--", "sh", "-c", "echo done")
         self.assertFalse(doctor.rows(self.evidence)[-1]["stopped_in_group"])
+        self.call("run", "gates", "shop:failed", "--", "bash", "-c", "false | tail -1")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 1)  # a pipe does not hide what failed in it
         pid = self.home / "pid"
         stopped = subprocess.Popen([sys.executable, SPEC.origin, "run", str(self.evidence), "gates", "shop:partial", "--",
                                     "sh", "-c", f"sleep 60 & echo $! > {pid}; wait"], start_new_session=True)
