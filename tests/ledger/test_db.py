@@ -503,30 +503,28 @@ class OwnerTests(unittest.TestCase):
 from ledger import server
 from tests.ledger.dolt import Service
 service = Service()
-print(server.server_pid(service.ledger().service_root), service.root, flush=True)
+print(service.ledger().service_root, service.root, flush=True)
 sys.stdin.read()
 """
 
     def test_a_killed_test_process_takes_its_service_along(self):
-        environment = {key: value for key, value in os.environ.items() if key != server.OWNER}
+        # The child is its own owner; server.OWNER spelled out, so a tree without it fails here rather than errs.
+        environment = {key: value for key, value in os.environ.items() if key != "TRADE_LEDGER_SERVICE_OWNER"}
         owner = subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         assert owner.stdout is not None
-        pid, root = owner.stdout.readline().split()
+        service_root, root = owner.stdout.readline().split()
+        pid = server.server_pid(Path(service_root))
+        assert pid is not None
         owner.kill()
         owner.wait()
         self.addCleanup(shutil.rmtree, root, True)
         deadline = time.monotonic() + 15
-        while server_running(int(pid), root) and time.monotonic() < deadline:
+        while server.server_pid(Path(service_root)) and time.monotonic() < deadline:
             time.sleep(0.2)
-        if server_running(int(pid), root):
-            os.kill(int(pid), signal.SIGTERM)  # the server this test started, by its process ID
+        if server.server_pid(Path(service_root)):
+            os.kill(pid, signal.SIGTERM)  # the server this test started, by its process ID
             self.fail(f"Dolt server {pid} outlived the killed process that started it")
-
-
-def server_running(pid: int, root: str) -> bool:
-    found = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "args="], capture_output=True, text=True, check=False)
-    return "sql-server" in found.stdout and root in found.stdout
 
 
 class UnansweredServiceTests(unittest.TestCase):
