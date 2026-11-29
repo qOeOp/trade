@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -164,13 +165,26 @@ class DoctorTests(unittest.TestCase):
         row = doctor.rows(self.evidence)[-1]
         self.assertLess(time.monotonic() - began, 30)
         left = int((self.evidence / row["output"]).read_text())
-        self.assertTrue(row["left_running"])
+        self.assertTrue(row["stopped_in_group"])
         with self.assertRaises(ProcessLookupError):
             for _ in range(50):  # until its new parent has reaped it
                 os.kill(left, 0)
                 time.sleep(0.1)
         self.call("run", "gates", "shop:failed", "--", "sh", "-c", "echo done")
-        self.assertFalse(doctor.rows(self.evidence)[-1]["left_running"])
+        self.assertFalse(doctor.rows(self.evidence)[-1]["stopped_in_group"])
+        pid = self.home / "pid"
+        stopped = subprocess.Popen([sys.executable, SPEC.origin, "run", str(self.evidence), "gates", "shop:partial", "--",
+                                    "sh", "-c", f"sleep 60 & echo $! > {pid}; wait"], start_new_session=True)
+        for _ in range(300):
+            if pid.exists() and pid.read_text().strip():
+                break
+            time.sleep(0.1)
+        os.killpg(stopped.pid, signal.SIGTERM)  # as a terminal or a harness stops a job
+        stopped.wait(timeout=30)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(50):
+                os.kill(int(pid.read_text()), 0)
+                time.sleep(0.1)
 
     def test_everything_recorded_is_a_full_audit(self):
         for item, subjects in doctor.items().items():
