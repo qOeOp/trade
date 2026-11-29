@@ -350,21 +350,20 @@ def _candidate(research: db.LedgerProfile, research_at: str, candidate: str) -> 
 
 
 def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
-              inspection: dict, runner_args: list[str], leverage: str) -> list[dict]:
+              inspection: dict, runner_args: list[str], leverage: str, rescaled=([], "")) -> list[dict]:
     """The replays at research_at that back running this source live: on exactly Live's instruments, in the bars
     environment, either a passed sealed run or a completed explore whose audit passed (`replay explore` of the
     candidate at the wallet's balance) trading only inside the window of a research trial of this source in any
     environment (a window it already saw: no new exposure, no holdout spent), on an image whose replay code
     (admission.REPLAY_CODE) equals this execution image's. A sealed run on other replay code still counts through an
-    explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083)."""
+    explore that reproduces it on matching code. Only replays at `leverage` (their effective configuration's) back a run at it (re-judge C-083).
+    `rescaled`: the control's passed replays at a wallet and their image (live.wallet_replay), for a passed sealed run."""
     from ledger import execution
     from registration import reproduction
     with db.read_as_of(research, research_at) as reader:
         rows = reader.dicts("SELECT t.trial_id, t.purpose, t.execution, t.image_ref, t.starting_balance, t.trade_start, "
-                            "t.trade_end, r.status FROM trial t "
-                            "LEFT JOIN run r ON r.trial_id = t.trial_id "
-                            "WHERE t.source_sha256 = %s ORDER BY t.trial_id",
-                            (source_sha256,))
+                            "t.trade_end, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+                            "WHERE t.source_sha256 = %s ORDER BY t.trial_id", (source_sha256,))
         instruments: dict[int, set] = {}
         for trial_id, symbol in reader.rows("SELECT i.trial_id, i.symbol FROM trial_instrument i "
                                             "JOIN trial t ON t.trial_id = i.trial_id WHERE t.source_sha256 = %s",
@@ -402,9 +401,10 @@ def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, 
             continue
         matching = next((ref for ref in dict.fromkeys(images) if same_code(ref)), None)
         if matching is not None and leverage == traded:
-            balance = Decimal(row["starting_balance"]).normalize()
-            result.append({"trial_id": row["trial_id"], "starting_balance_usdt": format(balance, "f"),
-                           "image_ref": matching})
+            balance = format(Decimal(row["starting_balance"]).normalize(), "f")
+            result.append({"trial_id": row["trial_id"], "starting_balance_usdt": balance, "image_ref": matching})
+        if row["status"] == "passed" and leverage == traded:  # {trial_id, starting_balance_usdt} each (live.wallet_replay.ask)
+            result += [{**item, "image_ref": rescaled[1]} for item in rescaled[0] if item["trial_id"] == row["trial_id"]]
     return result
 
 
@@ -471,11 +471,13 @@ def _clear_staging(staging: Path) -> None:
 def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
                     symbols: list[str], universe: bytes, credentials: Path, runtime: str, *,
                     environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
-                    leverage: str, market_root: Path, credential_ref: str, request_id: str) -> dict:
+                    leverage: str, market_root: Path, credential_ref: str, request_id: str,
+                    rescaled: Callable = lambda *_: []) -> dict:
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
     research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
-    run (launch_locked). Everything is written under staging/<run_id>, then renamed into runs/ whole: a preparation cut
-    short is redone by the same request, and a published one is returned as it is (prepared_locked)."""
+    run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Everything is written
+    under staging/<run_id>, then renamed into runs/ whole: a preparation cut short is redone by the same request, and a
+    published one is returned as it is (prepared_locked)."""
     settings = {"environment": environment, "drawdown_brake": drawdown_brake, "duration_seconds": duration_seconds,
                 "memory": memory, "leverage": leverage}
     configuration.symbols(symbols)
@@ -505,7 +507,8 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
         admission.unfalsified(research, research_at, found["source_sha256"], market_root)
         # Recorded, possibly none: a run without it may still check the account (and read the wallet a replay must
         # start near), but never starts (launch_locked, engine.live_venue.require_evidence).
-        evidence = _evidence(research, research_at, found["source_sha256"], symbols, inspection, describe, leverage)
+        wallet = (rescaled(found["source_sha256"], symbols), identity["image_ref"])
+        evidence = _evidence(research, research_at, found["source_sha256"], symbols, inspection, describe, leverage, wallet)
         market = _market_terms(market_root, symbols)
         key = hashlib.sha256(run_id.encode()).hexdigest()[:12]
         manifest = {"format": MANIFEST_FORMAT, "run_id": run_id, "research_at": research_at,

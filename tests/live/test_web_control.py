@@ -425,7 +425,8 @@ class LiveWebControlTests(unittest.TestCase):
                 found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT",
                                    evidence=evidence)
             self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
-                                     "research_at": self.HEAD})
+                                     "research_at": self.HEAD, "source_sha256": self.origin()["source_sha256"],
+                                     "wallet_replays": []})
             self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
                                                        ("ETHUSDT", "BTCUSDT"), "5"))
             thread.assert_called_once()  # a new key starts its read now, not at the next background pass

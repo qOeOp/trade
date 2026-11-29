@@ -356,20 +356,22 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 # Replays that are no trial
 
 def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
-                      output: Path, name: str, timeout: float | None = None, membership_end: int | None = None) -> dict:
+                      output: Path, name: str, timeout: float | None = None, membership_end: int | None = None,
+                      research: db.LedgerProfile | None = None) -> dict:
     """Replay a source into `output` (a new temporary directory) as every replay does (pinned image, exported
     inputs, probed configuration, coverage receipt, runner and auditor), but as no trial: nothing reaches a
-    ledger. Only replay.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
-    source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26).
-    `name` prefixes the stage containers; `membership_end` is where the strategy's membership ends
-    (registration.inputs.market_inputs)."""
+    ledger. replay.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
+    source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
+    live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
+    `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
+    is read from (registration.inputs.market_inputs)."""
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
     exported = None
     try:
         # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
         # directory persists.
-        _, exported = _export(market, at, runner_argv, True, None, membership_end)
+        _, exported = _export(market, at, runner_argv, True, research, membership_end)
         inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
         _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
                                    inspection, exported, runner_argv)

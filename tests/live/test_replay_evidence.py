@@ -197,6 +197,56 @@ class QuoteResearchEvidenceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(BINARY, SKIP)
+class WalletReplayEvidenceTests(unittest.TestCase):
+    """live.wallet_replay (user 2026-11-29, "Keep gates, add buttons"): the serving control re-scales a passed sealed
+    run of the source on Live's contracts at Live's leverage to the wallet, and preparation records its passed replay at
+    that balance on the execution image; one naming any other trial records nothing."""
+
+    def setUp(self):
+        self.world = World("live-evidence-wallet")
+        self.addCleanup(self.world.close)
+        self.source = source("root")
+        review = self.world.prechecked(self.source)
+        registered = self.world.register(self.world.body(["rsi@1"], {"rsi@1": review}, comparison=None))
+        self.sealed = self.world.research_trial(registered["registration_id"], self.source)
+        capture(self.world.conn, self.sealed, self.source, purpose="research")
+        self.world.seal_run(self.sealed)
+        self.sha, self.symbols = hashlib.sha256(self.source).hexdigest(), ["AAAUSDT", "BBBUSDT"]  # the run's contracts
+
+    def evidence(self, trial_id: int, leverage: str = "3") -> list[dict]:
+        rescaled = ([{"trial_id": trial_id, "starting_balance_usdt": "250"}], "live@sha256:" + "e" * 64)
+        with patch.object(runs.admission, "replay_code", return_value={**CODE, "audit_source_sha256": "4" * 64}):
+            rows = runs._evidence(self.world.profile, db.head_commit(self.world.conn), self.sha, self.symbols, CODE,
+                                  [], leverage, rescaled)
+        return [row for row in rows if row["starting_balance_usdt"] == "250"]
+
+    def test_a_passed_replay_at_the_wallet_backs_the_run_at_that_balance_on_the_execution_image(self):
+        from live import wallet_replay
+        with db.read_as_of(self.world.profile, db.head_commit(self.world.conn)) as reader:
+            self.assertEqual(wallet_replay.base(reader, self.sha, self.symbols, "3"), self.sealed)
+            self.assertIsNone(wallet_replay.base(reader, self.sha, self.symbols, "5"), "another leverage")
+            self.assertIsNone(wallet_replay.base(reader, self.sha, ["AAAUSDT"], "3"), "other contracts")
+        # The sealed run itself ran other replay code, so only the re-scaled replay backs the run.
+        self.assertEqual(self.evidence(self.sealed), [{"trial_id": self.sealed, "starting_balance_usdt": "250",
+                                                      "image_ref": "live@sha256:" + "e" * 64}])
+        self.assertEqual(self.evidence(self.sealed, leverage="5"), [], "at another leverage")
+        self.assertEqual(self.evidence(self.sealed + 1000), [], "a trial that is no passed sealed run of the source")
+
+    def test_the_replay_at_the_wallet_changes_only_the_sealed_runs_starting_balance(self):
+        from ledger import metrics
+        from live import wallet_replay
+        from replay import reproduce
+        with db.read_as_of(self.world.profile, db.head_commit(self.world.conn)) as reader:
+            stored = metrics.load_run(reader, self.sealed)
+        trial = stored["trial"]
+        _, own, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"], trial["trade_end"])
+        _, argv = wallet_replay.runner_argv(stored, "250")
+        at = own.index("--starting-balance") + 1
+        self.assertEqual((own[at], argv[at]), ("100000", "250"))
+        self.assertEqual(argv[:at] + argv[at + 1:], own[:at] + own[at + 1:], "the window, contracts and leverage stay")
+
+
+@unittest.skipUnless(BINARY, SKIP)
 class CandidateReadTests(unittest.TestCase):
     """control.candidate: the page's candidate at the research head and its last research replay's contracts, the
     ones Paper offers (ledger.paper.last_research_symbols)."""

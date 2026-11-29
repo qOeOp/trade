@@ -25,6 +25,9 @@ export type LiveHistoryReadDto = {
 export type LiveEvidenceReadDto = {
   state: "checking" | "found" | "missing" | "unknown";
   replays: { trial_id: number; starting_balance_usdt: string }[]; tolerance: string; research_at: string;
+  /** live/wallet_replay.py WalletReplays.view: the control's replays from a wallet, oldest first. */
+  wallet_replays?: { trial_id: number; starting_balance_usdt: string; state: "replaying" | "passed" | "invalid" | "failed";
+    problems: ({ code?: string } | string)[]; reason: string | null; headline: { annual_return?: number | null; mark_max_drawdown?: number | null } | null }[];
 };
 /** The candidate at the research head as a run of it would be prepared now (live/control.py candidate,
  *  GET /candidates/<id>/<rev>), and the contracts of its last research replay, which the page offers. */

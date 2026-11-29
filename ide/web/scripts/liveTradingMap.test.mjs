@@ -18,7 +18,14 @@ test("the launch page's candidate keeps Live's read, or why there is none, and i
   const read = { candidate: "retest@1", research_at: "head", source_sha256: "actual", entry_class: "Actual", last_symbols: ["BTCUSDT"] };
   const evidence = liveEvidencePresentation({ state: "found", tolerance: "0.1", research_at: "head",
     replays: [{ trial_id: 7, starting_balance_usdt: "95.000000000000000001" }] });
-  assert.deepEqual(evidence, { state: "found", tolerance: "0.1", replays: [{ trialId: 7, balance: "95.000000000000000001" }] });
+  assert.deepEqual(evidence, { state: "found", tolerance: "0.1", replays: [{ trialId: 7, balance: "95.000000000000000001" }], wallet: [], walletRefusal: null });
+  // The control's replays from a wallet (live/wallet_replay.py): the audit's problem codes and the headline it read.
+  const replayed = liveEvidencePresentation({ state: "missing", tolerance: "0.1", research_at: "head", replays: [], wallet_replays: [
+    { trial_id: 7, starting_balance_usdt: "250", state: "invalid", problems: [{ code: "AUDIT_FAILED" }], reason: null, headline: null },
+    { trial_id: 7, starting_balance_usdt: "260", state: "passed", problems: [], reason: null, headline: { annual_return: 0.2, mark_max_drawdown: 0.1 } }] }, "LIVE_REPLAY_BUSY");
+  assert.deepEqual(replayed.wallet.map((item) => [item.state, item.problems, item.annualReturn, item.maxDrawdown]),
+    [["invalid", ["AUDIT_FAILED"], null, null], ["passed", [], 0.2, 0.1]]);
+  assert.equal(replayed.walletRefusal, "LIVE_REPLAY_BUSY");
   assert.deepEqual(liveSourcePresentation("retest@1", read, evidence),
     { candidate: "retest@1", read: "found", sourceHash: "actual", entryClass: "Actual", lastSymbols: ["BTCUSDT"], evidence });
   for (const state of ["reading", "absent", "unknown"]) assert.deepEqual(liveSourcePresentation("retest@1", state, evidence),
