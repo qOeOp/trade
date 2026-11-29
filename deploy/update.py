@@ -170,12 +170,10 @@ def removable(images: list[dict], kept: set[str]) -> list[dict]:
     and any other image with no name at all (dangling)."""
     out = []
     for image in images:
-        # Docker before 28 (classic store) gives null, not [], for an image with no tag or no digest.
-        repo_tags, repo_digests = image.get("RepoTags") or [], image.get("RepoDigests") or []
-        names = [*repo_tags, *repo_digests]
+        names = [*(image.get("RepoTags") or []), *(image.get("RepoDigests") or [])]  # null before Docker 28
         ours = all(name.startswith(REPOSITORIES) for name in names)  # true of a dangling image too
         # The containerd image store lists repo@digest names among RepoTags too: they are not tags.
-        tags = [tag.rsplit(":", 1)[1] for tag in repo_tags if "@" not in tag]
+        tags = [tag.rsplit(":", 1)[1] for tag in image.get("RepoTags") or [] if "@" not in tag]
         if ours and image["Id"] not in kept and all(tag.startswith("pr-") for tag in tags):
             out.append(image)
     return out
