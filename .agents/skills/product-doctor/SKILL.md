@@ -33,10 +33,12 @@ A change before it merges, in a fresh session given only its base, branch and de
 every caller of that; list the states the changed code can meet, and exercise those its tests do not. A claim is a
 `doctor.py probe --tree BRANCH --control-tree BASE`: `shown` means the base reads otherwise, so the change made it and
 it is fixed before the merge; a reading the base shares predates the change and becomes an issue (step 8).
-`doctor.py recheck COMMIT --tree BRANCH` says whether its own tests fail without it. State its net lines, product and
-tests apart, and the mechanisms, branches and tests it adds and removes; growth a smaller change avoids is a finding,
-shown by that change on a scratch copy passing the same probes; on a file in `scan --days 28`'s `fixed_files`, that
-change is first a restatement of the file. Report nothing unproven; stop at the change's reach.
+`doctor.py recheck COMMIT --tree BRANCH` says whether its own tests fail without it. State `doctor.py net BASE --tree
+BRANCH` and the mechanisms, branches and tests the change adds and removes. A `fix` or `refactor` whose product code
+`grows` is `shown`, the `net` row its proof, unless its description names why no smaller change holds; it is fixed by a
+removal in the mechanism it touches. Other growth a smaller change avoids is a finding, shown by that change on a
+scratch copy passing the same probes; on a file in `scan --days 28`'s `fixed_files`, that change is first a
+restatement of the file. Report nothing unproven; stop at the change's reach.
 
 ## Themed audit
 
