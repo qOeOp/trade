@@ -7,6 +7,7 @@ export function unavailableReason(view: LiveTradingView): string | null {
   const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : null);
   if (code === null) return null;
   return {
+    LIVE_READING: "Reading Live.",
     LIVE_UNAVAILABLE: "Live is not answering for this IDE. Refresh in a moment; if it stays away, check the Live service on the server.",
     AUTH_REQUIRED: "Your sign-in has expired. Sign in again; runs on the server continue.",
     LIVE_RELEASE_UNAVAILABLE: "Live is switching to a new release and takes no new runs for now. Wait, then refresh.",
