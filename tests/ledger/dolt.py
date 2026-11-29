@@ -131,7 +131,7 @@ class Service:
                 server.stop_service(self.service_root)
         finally:
             self._environment.stop()
-            shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.root, ignore_errors=True)  # kept while a server that did not stop may still use it
 
 
 def market(market_day: str = MARKET_DAY, latest_complete_day=None, universe_rule: str | None = "usdt-perp-listed30d-v1",

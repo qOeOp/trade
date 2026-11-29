@@ -5,8 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import signal
 import socket
+import subprocess
+import sys
 import stat
 import tempfile
 import threading
@@ -490,6 +495,35 @@ class ServerPidTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name, \
                 patch.object(Path, "unlink", side_effect=OSError(30, "Read-only file system")):
             self.assertIsNone(server.server_pid(Path(name)))
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class OwnerTests(unittest.TestCase):
+    OWNER = """import sys
+from ledger import server
+from tests.ledger.dolt import Service
+service = Service()
+print(service.ledger().service_root, service.root, flush=True)
+sys.stdin.read()
+"""
+
+    def test_a_killed_test_process_takes_its_service_along(self):
+        # The child is its own owner; server.OWNER spelled out, so a tree without it fails here rather than errs.
+        environment = {key: value for key, value in os.environ.items() if key != "TRADE_LEDGER_SERVICE_OWNER"}
+        with subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+            assert owner.stdout is not None
+            service_root, root = owner.stdout.readline().split()
+            pid = server.server_pid(Path(service_root))
+            owner.kill()
+        assert pid is not None
+        self.addCleanup(shutil.rmtree, root, True)
+        deadline = time.monotonic() + 15
+        while server.server_pid(Path(service_root)) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        if server.server_pid(Path(service_root)):
+            os.kill(pid, signal.SIGTERM)  # the server this test started, by its process ID
+            self.fail(f"Dolt server {pid} outlived the killed process that started it")
 
 
 class UnansweredServiceTests(unittest.TestCase):
