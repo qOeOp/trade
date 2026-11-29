@@ -2,7 +2,7 @@ import { DAY_S, dateTime } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import type { ReactNode } from "react";
 import { MISSING } from "../../lib/format";
-import { fixed } from "../../lib/paperApi";
+import { fixed, signed } from "../../lib/paperApi";
 import type { Reading } from "../../model/equityReadings";
 import { deepestDrawdown } from "../../model/joined";
 import { Tip } from "../../ui/Tip";
@@ -14,9 +14,7 @@ import { downRow, type Down } from "./downLook";
 import type { EquityPoint } from "./equityLayers";
 import type { Placed } from "./equityStretches";
 
-const number = (n: number, d: number) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/^-/, "−");
-// Signed from the rounded figure, as lib/format's: what rounds to zero is 0.00%, unsigned.
-const signedPct = (r: number) => { const v = +(r * 100).toFixed(2) || 0; return `${v > 0 ? "+" : ""}${number(v, 2)}%`; };
+const signedPct = (r: number) => `${signed(r * 100, 2)}%`;
 const Value = ({ name, rank, children }: { name: string; rank: number; children: ReactNode }) => <span data-rank={rank}><span className="mr-1 text-fg-faint">{name}</span>{children}</span>;
 
 /** A line that is not to be had: its name, off, and a missing value, why on hover and to a screen reader. */
@@ -33,7 +31,7 @@ function About({ s, minutes }: { s: Placed; minutes: readonly EquityPoint[] }) {
     <>
       <span className="text-fg">{s.label}</span><span data-rank={1}>{dateTime(s.from * 1000, zone, "minute")} – {dateTime(s.to * 1000, zone, "minute")}</span>
       <span data-rank={1} className={pnlClass(end - s.starting)}>{signedPct(end / s.starting - 1)}</span>
-      <Value name="max drawdown" rank={2}>{number(deepestDrawdown(own, s.starting) * 100, 2)}%</Value>
+      <Value name="max drawdown" rank={2}>{fixed(deepestDrawdown(own, s.starting) * 100, 2)}%</Value>
       <span data-rank={3} className="text-fg-faint">{s.selected ? "shown" : "click to show"}</span>
     </>
   );
@@ -77,7 +75,7 @@ export function EquityLegend({ name, point, stretch, named, minutes, offline, re
             {replayed.has(point.minute ?? point.time) && <Value name="replay" rank={2}>{fixed(replayed.get(point.minute ?? point.time)!, 2)}</Value>}
             {reading?.balance != null && <Value name="open" rank={3}><span className={pnlClass(point.value - reading.balance)}>{fixed((point.value - reading.balance) / (stretch?.scale ?? 1), 2)}</span></Value>}
             {many && ret != null && <Value name="day" rank={5}><span className={pnlClass(ret)}>{signedPct(ret)}</span></Value>}
-            {dd >= 0.005 && <Value name="below peak" rank={4}>{number(dd, 2)}%</Value>}
+            {dd >= 0.005 && <Value name="below peak" rank={4}>{fixed(dd, 2)}%</Value>}
           </>}
       </div>
       {aside && <div className="ml-auto flex min-w-0 max-w-[50%] shrink-0 items-center gap-x-3 text-fg-faint *:truncate @max-md/page:ml-0 @max-md/page:max-w-none @max-md/page:flex-wrap @max-md/page:whitespace-normal">{aside}</div>}
