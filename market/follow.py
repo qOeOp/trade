@@ -280,40 +280,34 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
     pending: dict[str, date] = {symbol: following(held[symbol], first, memory.skipped.get((kind, symbol), ()))
                                 for symbol in symbols if not memory.stop(kind, symbol)}
 
-    def pass_over(symbol: str, month: date) -> None:
-        memory.skipped.setdefault((kind, symbol), []).append(month)
-        pending[symbol] = _after(month, memory.skipped[(kind, symbol)])
+    def past(symbol: str, month: date) -> None:
+        """The contract holds the month or passes it over: its next is the month after, past the skipped ones."""
+        pending[symbol] = _after(month, memory.skipped.get((kind, symbol), ()))
 
     while pending:
         month = min(pending.values())
         if clock.next_month(month) > today:
             return
-        due = [symbol for symbol, value in pending.items() if value == month]
         ready = []
-        for symbol in due:
-            if trades is not None:
-                if month in trades[symbol]:
-                    ready.append(symbol)
-                elif any(later > month for later in trades[symbol]):
-                    pass_over(symbol, month)
-                else:
-                    del pending[symbol]  # waits for the month's aggTrades
-                continue
-            earlier = any(held_month < month for held_month in held[symbol])
+        for symbol in [symbol for symbol, value in pending.items() if value == month]:
             try:
-                published = _published(cache, symbol, month, earlier)
-                overtaken = not published and _overtaken(cache, symbol, month, today, earlier)
+                if trades is not None:  # quotes read the month's aggTrades: out once held, passed by once a later is
+                    out, passed = month in trades[symbol], any(later > month for later in trades[symbol])
+                else:
+                    earlier = any(held_month < month for held_month in held[symbol])
+                    out = _published(cache, symbol, month, earlier)
+                    passed = not out and _overtaken(cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
                 if not _stop(kind, symbol, exc, memory):
                     entries[symbol]["retry"] = _refusal(exc)
-                del pending[symbol]
-                continue
-            if published:
+                out = passed = False
+            if out:
                 ready.append(symbol)
-            elif overtaken:
-                pass_over(symbol, month)
+            elif passed:
+                memory.skipped.setdefault((kind, symbol), []).append(month)
+                past(symbol, month)
             else:
-                del pending[symbol]
+                del pending[symbol]  # waits for the archives or the month's aggTrades, or retries next round
         groups = [ready] if kind == "trades" and ready else [[symbol] for symbol in ready]
         while groups:
             group = groups.pop(0)
@@ -321,7 +315,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                 for item in _import(kind, profile, month, cache, group, log):
                     entries[item["symbol"]]["rows"] += item["rows"]
                     held[item["symbol"]].add(month)
-                    pending[item["symbol"]] = _after(month, memory.skipped.get((kind, item["symbol"]), ()))
+                    past(item["symbol"], month)
             except Exception as exc:
                 if len(group) > 1:
                     # Contracts written before the refusal keep their files: read which, then one call each.
@@ -329,7 +323,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                     for symbol in group:
                         if month in found[symbol]:
                             held[symbol].add(month)
-                            pending[symbol] = _after(month, memory.skipped.get((kind, symbol), ()))
+                            past(symbol, month)
                         else:
                             groups.append([symbol])
                     continue
@@ -339,7 +333,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                     groups.append(group)
                     continue
                 if action == "skip":
-                    pending[symbol] = _after(month, memory.skipped[(kind, symbol)])
+                    past(symbol, month)
                     continue
                 del pending[symbol]
                 if not _stop(kind, symbol, exc, memory):

@@ -326,7 +326,7 @@ class ImportTests(unittest.TestCase):
         root = tempdir(self.addCleanup, prefix="market-export-test-")
         done = export.export_catalogs(self.profile, day, scope, start, end, root=root)
         self.assertIsNotNone(done["receipts"]["CCCUSDT"]["pieces"][0]["episode"])
-        with patch.object(history, "data_end_stops", side_effect=AssertionError("bars read on a cache hit")), \
+        with patch.object(history, "trade_halts", side_effect=AssertionError("bars read on a cache hit")), \
                 patch.object(universe, "months_of", side_effect=AssertionError("members read on a cache hit")):
             again = export.export_catalogs(self.profile, day, scope, start, end, root=root)
             self.assertEqual((again["cached"], again["receipts"]), (2, done["receipts"]))
@@ -481,9 +481,13 @@ class ImportTests(unittest.TestCase):
         last = list(run.market_events(rows, start, end))[-1]
         self.assertEqual((type(last).__name__, last.action.name, last.ts_event),
                          ("InstrumentStatus", "CLOSE", DELISTED * 1_000_000))
-        # A window that ends by the stop gets no termination; one after it gets the termination and no bar.
-        self.assertEqual(history.data_end_stops(files.open_market(self.profile, "reader"), day, ["CCCUSDT"],
-                                                DELISTED), {})
+        # The stop is a halt that lasts to the market day's end; a window that ends by it gets no termination, one
+        # after it gets the termination and no bar.
+        self.assertEqual(history.trade_halts(files.open_market(self.profile, "reader"), day, ["CCCUSDT"]),
+                         {"CCCUSDT": [(DELISTED, None)]})
+        by_stop = export.export_catalogs(self.profile, day, ["CCCUSDT"], start, DELISTED * 1_000_000, fresh=True)
+        self.addCleanup(shutil.rmtree, by_stop["root"], True)
+        self.assertIsNone(by_stop["receipts"]["CCCUSDT"]["pieces"][0]["episode"])
         after = export.export_catalogs(self.profile, day, ["CCCUSDT"], ns(date(2025, 2, 20)), ns(date(2025, 2, 25)),
                                        fresh=True)
         self.addCleanup(shutil.rmtree, after["root"], True)

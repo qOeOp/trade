@@ -59,7 +59,7 @@ DERIVED_REASON = "data-end"
 
 def derived_episode(symbol: str, instrument_id: str, stop_ns: int | None, start_ns: int = 0) -> dict:
     """market.derived_episode: a contract's termination without evidence, at the close of its last traded minute
-    (market.data_end_stops, market.trade_halts): one InstrumentStatus CLOSE, no settlement price, no listing clock and
+    (market.trade_halts): one InstrumentStatus CLOSE, no settlement price, no listing clock and
     no source. Every episode of an evidence bundle cites a source, so an empty `sources` marks a derived one. After a
     halt `start_ns` is the first trade's minute; without `stop_ns` it trades on and has no event."""
     return {"symbol": symbol, "instrument_id": instrument_id, "start_ns": start_ns, "sources": [],
