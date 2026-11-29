@@ -76,7 +76,7 @@ export type LiveRun = {
 };
 export type LiveTradingView = {
   availability: "unavailable" | "ready"; notice: string | null;
-  /** Why new actions are refused now, as a code (a failed read, or the service's write reason); null when they are
+  /** Why new actions are refused now, as a code (not read yet, a failed read, or the service's write reason); null when they are
    *  accepted. The launch page words it plainly. */
   reason?: string | null;
   /** Each environment's saved key versions: saving or removing one never touches the other's. */

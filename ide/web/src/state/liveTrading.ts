@@ -9,7 +9,7 @@ import type { LiveHomeDto, LiveRunDto } from "../lib/liveTradingDto";
 
 /** `read` is false, and the view's reason `LIVE_READING`, until the first read of Live has answered or failed, so that
  *  state is not taken for a failed read. */
-export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions; read: boolean }>({ view: { ...LIVE_UNAVAILABLE, reason: "LIVE_READING" }, actions: {}, read: false });
+export const liveTrading = atom<{ view: LiveTradingView; actions: LiveTradingActions; read: boolean }>({ view: { ...LIVE_UNAVAILABLE, reason: "LIVE_READING", notice: "Reading Live." }, actions: {}, read: false });
 export const useLiveTrading = () => useAtom(liveTrading);
 let home: LiveHomeDto | null = null, readError: string | null = null, readCode: string | null = null, commandNotice: string | null = null;
 let reading: Promise<void> | null = null, started = false, read = false;

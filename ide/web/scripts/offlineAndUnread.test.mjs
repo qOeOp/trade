@@ -39,6 +39,7 @@ test("the desktop launch page reads Live before its first read, not that it is n
   const { namespace } = loader({ stubs: {} });
   const { liveTrading } = await namespace("state/liveTrading.ts"), { unavailableReason } = await namespace("model/liveLaunchText.ts");
   assert.equal(unavailableReason(liveTrading.get().view), "Reading Live.");
+  assert.equal(liveTrading.get().view.notice, "Reading Live.");  // the Live dialogs' notice
   assert.match(unavailableReason({ ...liveTrading.get().view, reason: "LIVE_UNAVAILABLE" }), /not answering/);
 });
 
