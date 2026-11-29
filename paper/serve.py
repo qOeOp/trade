@@ -340,31 +340,15 @@ class Daemon:
                 universe is not None or not isinstance(symbols, list) or not symbols
                 or not all(isinstance(s, str) and SYMBOL.fullmatch(s) for s in symbols))):
             raise Failure(400, "USAGE_ERROR", "symbols are Binance symbols such as BTCUSDT, or universe is pool")
-        if operation and (prior := self.start_result(operation)["run"]):
-            if prior["candidate"] != candidate or (symbols != prior["symbols"] if symbols else not runs.retry_of(
-                    self.profile, operation, universe and profiles.market(self.market), self.research_profile)):
-                raise Failure(409, "OP_ID_CONFLICT", "this start operation already names another candidate or contracts")
-            return prior
-        with db.read_as_of(self.research_profile) as source:
-            published = strategies.read_candidate(source, candidate)
-            research_at = source.resolved_commit
-            last = records.last_research_symbols(source, published["source_sha256"])
-        if symbols is None and universe is None:
-            if last is None:
-                raise Failure(409, "NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
-            symbols = last["symbols"]
         with self.lock:
             if candidate in self.starting:
                 raise Failure(409, "PAPER_RUN_ACTIVE", f"{candidate} is already starting")
             self.starting.add(candidate)
         try:
-            scope = ["--universe", "pool"] if universe else ["--symbols", *(symbols or [])]
-            market = self.market_args()
+            scope = ["--universe", "pool"] if universe else ["--symbols", *symbols] if symbols else []
             runtime = ["--runtime", self.runtime] if self.runtime else []
-            research_options = ["--research-ledger", self.research, "--research-at", research_at]
-            return self.cli("start", "--candidate", candidate, *scope, *market, *runtime,
-                            *(["--op-id", operation] if operation else []),
-                            *research_options)
+            return self.cli("start", "--candidate", candidate, *scope, *self.market_args(), *runtime,
+                            *(["--op-id", operation] if operation else []), "--research-ledger", self.research)
         finally:
             with self.lock:
                 self.starting.discard(candidate)

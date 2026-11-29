@@ -1,5 +1,6 @@
 """Remote controls retain run identity, bound log access, and preserve the existing HTTP boundary."""
 from contextlib import contextmanager
+import threading
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,9 +8,12 @@ import unittest
 import tempfile
 from unittest import mock
 
+from cli import paper_commands
+from cli.main import build_parser
 from ledger import db, paper as records
 from paper import runs, serve
 from tests.paper.test_serve import request, server
+from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.helpers import refused
 
@@ -69,25 +73,17 @@ class StartIdentityTests(unittest.TestCase):
                                       ("market day gone", mock.Mock(side_effect=gone), True)):
             with self.subTest(name), mock.patch.object(db, "connect", connection), \
                     mock.patch.object(records, "paper_start_of", return_value=ROW), \
-                    mock.patch.object(runs, "selection", side_effect=chose), \
-                    mock.patch("shared.profiles.market", return_value={}):
+                    mock.patch.object(runs, "selection", side_effect=chose):
                 profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-                daemon = serve.Daemon.__new__(serve.Daemon)
-                daemon.profile, daemon.market, daemon.research_profile = profile, None, None
-                daemon.start_result = mock.Mock(return_value={"run": {**ROW, "candidate": "a@1", "state": "accepted"}})
-                body = {"candidate": "a@1", "universe": "pool", "op_id": OP}
+                start = (runs.start.__wrapped__, profile, {}, None, "a@1", None, None)
                 if replayed:
-                    found = runs.start.__wrapped__(profile, {}, None, "a@1", None, None, op_id=OP, research=mock.Mock())
+                    found = start[0](*start[1:], op_id=OP, research=mock.Mock(), pool=True)
                     self.assertEqual(found["write_status"], "replayed")
-                    self.assertEqual(daemon.start(body)["paper_id"], 8)
                 else:
-                    caught = refused(runs.start.__wrapped__, profile, {}, None, "a@1", None, None, op_id=OP,
-                                     research=mock.Mock())
+                    caught = refused(*start, op_id=OP, research=mock.Mock(), pool=True)
                     self.assertEqual(caught.code, "OP_ID_CONFLICT")
-                    caught = refused(daemon.start, body, error=serve.Failure)
-                    self.assertEqual((caught.status, caught.body["code"]), (409, "OP_ID_CONFLICT"))
 
-    def test_http_retry_precedes_mutable_default_selection(self):
+    def test_a_default_retry_replays_a_start_a_research_replay_of_its_source_chose(self):
         # A start naming no contracts replays a run whose contracts a research replay of its source gave (a later
         # replay changing the default, or one the host's copy had not yet seen, does not matter); an operation first
         # used for other contracts conflicts, and a ledger holding no such replay cannot tell.
@@ -100,14 +96,33 @@ class StartIdentityTests(unittest.TestCase):
                     mock.patch.object(db, "read_as_of", connection), \
                     mock.patch.object(records, "paper_start_of", return_value={**ROW, "source_sha256": "s" * 64}), \
                     mock.patch.object(records, "research_symbols", side_effect=ran):
-                daemon = serve.Daemon.__new__(serve.Daemon)
-                daemon.profile, daemon.research_profile = mock.Mock(), mock.Mock()
-                daemon.start_result = mock.Mock(return_value={"run": {**ROW, "candidate": "a@1", "state": "accepted"}})
+                profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
+                start = (runs.start.__wrapped__, profile, {}, None, "a@1", None, None)
                 if replayed:
-                    self.assertEqual(daemon.start({"candidate": "a@1", "op_id": OP})["paper_id"], 8)
+                    self.assertEqual(start[0](*start[1:], op_id=OP, research=mock.Mock())["paper_id"], 8)
                 else:
-                    caught = refused(daemon.start, {"candidate": "a@1", "op_id": OP}, error=serve.Failure)
-                    self.assertEqual((caught.status, caught.body["code"]), (409, "OP_ID_CONFLICT"))
+                    self.assertEqual(refused(*start, op_id=OP, research=mock.Mock()).code, "OP_ID_CONFLICT")
+
+    def test_the_page_and_the_command_line_decide_a_retry_alike(self):
+        """The page's start decided a retry itself and replayed a start declared at another leverage that `paper start`
+        conflicts (#3936); it forwards every start, and the command line decides."""
+        daemon = serve.Daemon.__new__(serve.Daemon)
+        daemon.lock, daemon.starting, daemon.market, daemon.runtime, daemon.research = threading.Lock(), set(), None, None, "r"
+        daemon.profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
+
+        def cli(*argv):
+            args = build_parser().parse_args(["paper", *argv])
+            try:
+                return paper_commands.paper_start(args)
+            except Refusal as exc:
+                raise serve.Failure.refused(exc.as_dict()) from exc
+        daemon.cli = cli
+        with mock.patch.object(runs, "start", runs.start.__wrapped__), \
+                mock.patch.object(db, "connect", connection), mock.patch.object(db, "profile"), \
+                mock.patch.object(paper_commands.profiles, "market", return_value={}), \
+                mock.patch.object(records, "paper_start_of", return_value={**ROW, "config": {**ROW["config"], "leverage": "2"}}):
+            caught = refused(daemon.start, {"candidate": "a@1", "symbols": ["BTCUSDT"], "op_id": OP}, error=serve.Failure)
+            self.assertEqual((caught.status, caught.body["code"]), (409, "OP_ID_CONFLICT"))
 
     def test_stop_intent_survives_controller_state_loss(self):
         with tempfile.TemporaryDirectory() as root:

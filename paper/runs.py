@@ -319,24 +319,23 @@ def scope_retry(prior: dict, contracts) -> bool:
     return not known
 
 
-def retry_of(profile: db.LedgerProfile, op_id: str, market: dict | None, research: db.LedgerProfile) -> bool:
-    """scope_retry for the start `op_id` declared in the Paper database `profile`: of the pool of `market`, else of
-    the HTTP default, a research replay of its source on the research ledger `research`."""
-    with db.connect(profile, "reader") as conn:
-        prior = records.paper_start_of(conn, op_id)
-    if prior is not None and market is not None:
+def retry_of(prior: dict, market: dict | None, research: db.LedgerProfile) -> bool:
+    """scope_retry for the declared start `prior`: of the pool of `market`, else of the default, a research replay of
+    its source on the research ledger `research`."""
+    if market is not None:
         return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at)[2]])
     with db.read_as_of(research) as source:
-        return prior is not None and scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
+        return scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
 
 
 @serialized
 def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           runtime: str | None, duration_seconds: int | None = None,
           op_id: str | None = None, *, research: db.LedgerProfile, research_at: str | None = None,
-          leverage: str = ACCOUNT_CONTRACT["default_leverage"]) -> dict:
+          leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
-    default its head), declare one run of it at a Binance leverage and start its containers; returns at once."""
+    default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
+    contracts of its last research replay, and start its containers; returns at once."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
@@ -347,7 +346,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         if prior is not None:
             if (prior["config"].get("candidate") != candidate or prior["config"]["leverage"] != leverage
                     or (symbols != prior["symbols"] if symbols is not None
-                        else not retry_of(profile, prior["op_id"], market, research))):
+                        else not retry_of(prior, market if pool else None, research))):
                 raise refuse("OP_ID_CONFLICT",
                              "this start operation already names another candidate, leverage or contracts")
             return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
@@ -357,6 +356,10 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         # Every refusal that needs no write comes before the source copy, so a refused start leaves the Paper
         # database as it was (write_status not_written is then true).
         runnable = strategies.read_runnable(source, candidate)
+        if symbols is None and not pool:
+            if (last := records.last_research_symbols(source, runnable["source_sha256"])) is None:
+                raise refuse("NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
+            symbols = last["symbols"]
         unnamed = unnamed_recovery(runnable["source"])
         if unnamed:
             raise refuse("PAPER_RECOVERY_UNDECLARED",
