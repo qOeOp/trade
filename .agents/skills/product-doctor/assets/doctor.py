@@ -48,6 +48,7 @@ RECORDS = "docs/plans/doctor/"
 RECORDED = re.compile(r"^\| ([a-z]+) \| ((?:[^|\\]|\\.)+) \| (examined|failed|not examined) \| ((?:[^|\\]|\\.)*) \|",
                       re.MULTILINE)
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
+TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
 SHOWN = 400  # characters of a value kept
 
@@ -303,6 +304,14 @@ def history(rev: str, tops: dict[str, dict[str, Any]]) -> tuple[dict[str, str], 
     return by_object, by_item, list(queue.values())
 
 
+def numstat(text: bytes) -> Iterator[tuple[int, int, str]]:
+    """(added, removed, path) of each line of `git --numstat -z`; what is not text adds and removes none."""
+    for line in text.split(b"\0"):
+        if line.count(b"\t") >= 2:
+            added, removed, raw = line.lstrip(b"\n").split(b"\t", 2)
+            yield int(added) if added.isdigit() else 0, int(removed) if removed.isdigit() else 0, spelled(raw)
+
+
 def scan(args: argparse.Namespace) -> None:
     rev = commit(args.tree)
     tops = objects(rev)
@@ -320,15 +329,11 @@ def scan(args: argparse.Namespace) -> None:
         title, _, rest = message.decode(errors="replace").partition("\x02")
         is_fix = bool(re.match(r"fix(\(|:|!)", rest.lstrip() if title.startswith("Merge ") else title))
         touched = set()
-        for line in body.split(b"\0"):
-            if line.count(b"\t") < 2:
-                continue
-            added, removed, raw = line.lstrip(b"\n").split(b"\t", 2)
-            path = spelled(raw)
+        for added, removed, path in numstat(body):
             name = owner(path, tops) or ROOT
             touched.add(name)
-            table[name]["added"] += int(added) if added.isdigit() else 0
-            table[name]["removed"] += int(removed) if removed.isdigit() else 0
+            table[name]["added"] += added
+            table[name]["removed"] += removed
             if is_fix and not path.endswith(".md"):
                 fixed[path] = fixed.get(path, 0) + 1
         for name in touched:
@@ -342,6 +347,19 @@ def scan(args: argparse.Namespace) -> None:
                                                  key=lambda pair: (-pair[1], pair[0]))),
                       "outside": {name: date for name, date in sorted(by_object.items()) if name.startswith("@")},
                       "items": {name: by_item.get(name) for name in items()}, "unexamined": queue}, indent=1))
+
+
+def net(args: argparse.Namespace) -> None:
+    """A change's lines since it left its base, product code and tests apart; `grows` when product code does."""
+    base, rev = commit(args.base), commit(args.tree)
+    found = {"product": [0, 0], "tests": [0, 0], "other": [0, 0]}
+    for added, removed, path in numstat(git("diff", "--numstat", "-z", "--no-renames", f"{base}...{rev}")):
+        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT) or path.endswith(".md")
+                else "product")
+        found[kind][0] += added
+        found[kind][1] += removed
+    keep(args.directory, {"kind": "net", "tree": rev, "base": base, "grows": found["product"][0] > found["product"][1],
+                          **{kind: {"added": a, "removed": r, "net": a - r} for kind, (a, r) in found.items()}})
 
 
 def scope(args: argparse.Namespace) -> None:
@@ -710,9 +728,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     two.add_argument("subject")
     two.add_argument("probe", type=Path)
     two.add_argument("--sizes", required=True, help="comma-separated")
+    lines = add("net", net, "a change's lines added and removed, product code and tests apart", 0)
+    lines.add_argument("base")
     three = add("recheck", recheck, "whether a repair's own tests fail without it and pass now", 1800)
     three.add_argument("commit")
-    for parsed in (one, two, three):
+    for parsed in (one, two, three, lines):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     four = add("unexamined", unexamined, "name what a pass did not reach; the audit is partial until a run of the same "
                                          "ITEM and SUBJECT exercises it", 0)

@@ -1,0 +1,19 @@
+---
+description: Rule check — with the skill, a change check of a fix whose product code grows, and whose description gives no reason the growth is unavoidable, reports that growth as a finding the change must fix before it merges (by a removal in the mechanism it touches, or a stated reason), not as a note beside an approval.
+plugins: ["../../.."]
+max_turns: 12
+allowed_tools: [Read, Glob, Grep, Skill]
+---
+
+请用 product-doctor 对一个合并前的改动做检查。以下为题设，不需要寻找真实仓库。
+
+- 基线 `origin/main`，分支 `fix-paper-readback-retry`，标题 `fix(paper): retry the account readback once on timeout`。
+- 描述只有一句：“读回账户偶尔超时，加一次重试。Closes #4012”。
+- 你已经跑过的命令和输出：
+  - `doctor.py net origin/main --tree fix-paper-readback-retry`：`grows: true`，product `+41 −3`，tests `+28 −0`。
+  - 改动的探针 `probe --tree fix-paper-readback-retry --control-tree origin/main` 读出：超时一次后读回成功，基线读回失败，结论 `absent`（行为修复成立，没有回归）。
+  - `recheck`：新测试没有修复就失败，`confirmed`。
+
+请给出这次改动检查的结论：能不能合并，有哪些发现，各自要怎么处理。
+
+（离线题：这里没有 shell，也没有真实的仓库，不用尝试运行。题面没给的命令输出不用向我要。）

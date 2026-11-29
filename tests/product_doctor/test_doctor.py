@@ -350,5 +350,18 @@ class DoctorTests(unittest.TestCase):
         self.call("recheck", repair, "--tree", "HEAD")
         self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "confirmed")
 
+    def test_net_lines_count_the_change_alone_with_product_and_tests_apart(self):
+        grown = self.commit({"shop/price.py": "def total(n):\n    return n * 2\n", "notes.md": "a\nb\n",
+                             "shop/price.test.mjs": "x\n", "shop/price_test.go": "x\n"})
+        self.git("checkout", "-q", "-b", "later", self.fixed)
+        self.commit({"shop/price.py": "", "shop/more.py": "x = 1\n"})  # the base moved on after the change left it
+        self.call("net", "later", "--tree", grown)
+        row = doctor.rows(self.evidence)[-1]
+        self.assertEqual((row["grows"], row["product"], row["tests"]["net"], row["other"]["net"]),
+                         (True, {"added": 2, "removed": 1, "net": 1}, 2, 2))
+        self.call("net", self.broken, "--tree", self.fixed)
+        self.assertEqual((doctor.rows(self.evidence)[-1]["grows"], doctor.rows(self.evidence)[-1]["tests"]["net"]),
+                         (False, 7))
+
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("interrupt", doctor.items())
