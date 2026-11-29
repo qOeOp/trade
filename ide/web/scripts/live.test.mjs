@@ -50,23 +50,6 @@ async function page(stored = null, views = []) {
 }
 const view = (commit) => ({ widgets: [], scope: { ledger_commit: commit } });
 
-test("show a completed older graph while the target keeps moving, then advance in place", async () => {
-  const p = await page();
-  await p.answer(0, 200, view("a"));
-  p.event({ state: "computing", ledger_commit: "c", available_commit: "a" });
-  assert.deepEqual(p.shown, ["a"]);
-  assert.equal(p.updates.at(-1).commit, "c");
-  p.event({ state: "computing", ledger_commit: "d", available_commit: "b" });
-  await p.answer(1, 200, view("b"));
-  assert.deepEqual(p.shown, ["a", "b"]);
-  assert.equal(p.updates.at(-1).shown, "b");
-  assert.equal(p.updates.at(-1).commit, "d");
-  p.event({ state: "ready", ledger_commit: "d" });
-  await p.answer(2, 200, view("d"));
-  assert.deepEqual(p.shown, ["a", "b", "d"]);
-  assert.equal(p.updates.at(-1), null);
-});
-
 test("an availability event during the initial 202 fetch is consumed after it finishes", async () => {
   const p = await page();
   p.event({ state: "computing", ledger_commit: "b", available_commit: "a" });

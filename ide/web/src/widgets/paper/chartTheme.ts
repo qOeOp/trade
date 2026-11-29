@@ -3,6 +3,7 @@ import { clockTime, dateTime, displayDay, timeFormatter, zoneOffset, TIME_ZONE_L
 // Selected display time on the axis and in the crosshair label, the design's crosshair and gridlines. Read again when
 // the theme changes (chart.applyOptions), since canvas colours are fixed values.
 import { ColorType, CrosshairMode, LineStyle, TickMarkType, type ChartOptions, type DeepPartial, type Time, type TimeScaleOptions } from "lightweight-charts";
+import { fixed } from "../../lib/paperApi";
 import { canvasColor, canvasTint } from "../../theme/roles";
 
 /** Display formatting only: chart data and UTC candle boundaries keep their original epochs. */
@@ -24,13 +25,7 @@ export const tick = (time: Time, type: TickMarkType, zone: TimeZone = "UTC"): st
   return clockTime(ms, zone);
 };
 
-const formats = new Map<number, Intl.NumberFormat>();
-// One formatter a number of places, kept: making one costs forty times its use.
-const number = (places: number) => {
-  let f = formats.get(places);
-  if (!f) formats.set(places, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: places, maximumFractionDigits: places })));
-  return (x: number) => f.format(x);
-};
+const number = (places: number) => (x: number) => fixed(x, places) ?? "";
 /** A series' price format: thousands separators and `places` decimals (81,190.50), the axis ticks with
  *  `ticks` decimals. Set on each series, since a chart-wide formatter would also take over the series on
  *  scales of their own (volume, exposure). */
