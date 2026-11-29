@@ -79,7 +79,7 @@ CAUSES = ("missing_bar", "late_bar", "late_aggregate", "bar_mismatch", "metrics"
 METRICS_VALUES = ("sum_open_interest", "count_toptrader_long_short_ratio", "sum_toptrader_long_short_ratio",
                   "count_long_short_ratio")
 METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes after ts_event (market.export)
-# A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list of
+# A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list or dict of
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
 BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
