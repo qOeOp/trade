@@ -804,8 +804,7 @@ COMMANDS = [
         "needs every reading it is defined on: a veto year the test plans (one with something to trade on the "
         "market) without a history run yet, a whole veto year whose run is invalid or missing or lacks a reading, "
         "a part veto year without a passed run (a passed one is read in no summary), a control without a run, a holdout without a countable reading and a line without targets are named in "
-        "missing; with anything missing, a part short of the targets still decides (meets_targets false, judged_on veto, "
-        "holdout or veto and holdout), else meets_targets and judged_on are null, whatever the holdout's own pass. "
+        "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
         "LINE_UNKNOWN; MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
