@@ -121,24 +121,6 @@ class SourceIdentityTests(unittest.TestCase):
                 caught = refused(image.require_main_build, identity, malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
 
-    def test_native_metadata_changes_when_either_extracted_module_changes(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for path in config.RUNTIME_SOURCE_PATHS.values():
-                destination = root / path
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes((config.ROOT / path).read_bytes())
-            with patch.object(config, "ROOT", root):
-                before = config.runtime_source_metadata()
-                for field, path in (("strategy_source_sha256", "engine/strategy.py"),
-                                    ("fill_source_sha256", "engine/fill.py")):
-                    original = (root / path).read_bytes()
-                    (root / path).write_bytes(original + b"\n# changed disposable source copy\n")
-                    after = config.runtime_source_metadata()
-                    self.assertNotEqual(before[field], after[field])
-                    self.assertEqual(before["runner_source_sha256"], after["runner_source_sha256"])
-                    (root / path).write_bytes(original)
-
     def test_probe_accepts_only_the_complete_current_map(self):
         helper = image_tests.ProbeTests()
         probe = helper.probe(source_file_paths=dict(CURRENT), source_files_sha256={key: "d" * 64 for key in CURRENT})

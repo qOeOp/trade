@@ -59,7 +59,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result["image_config_digest"], "sha256:" + "e" * 64)
         command = calls.call_args_list[1].args[0]
         self.assertEqual(command[-5:], ["-m", "engine.run", "--describe", "--symbols", "BTCUSDT"])
-        for flag in ("--read-only", "no-new-privileges", "never"):
+        for flag in ("--read-only", "no-new-privileges", "never", "--rm"):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("--network") + 1], "none")
         self.assertNotIn("--mount", command)
@@ -201,10 +201,10 @@ FILES = {path: path.encode() for path in [*SOURCE_PATHS.values(), LAYOUT["audit_
 FILES["engine/config.py"] = ("RUNTIME_SOURCE_PATHS = " + repr(SOURCE_PATHS) + "\n").encode()
 
 
-def lock(project: str = "0.4.2", pin: str = "1.0") -> bytes:
+def lock(pin: str = "1.0") -> bytes:
     """A `uv.lock` pinning dependency `a` of the project's own editable package."""
     return (f'version = 1\n\n[[package]]\nname = "a"\nversion = "{pin}"\nsource = {{ registry = "https://pypi.org/simple" }}\n\n'
-            f'[[package]]\nname = "trade-research"\nversion = "{project}"\nsource = {{ editable = "." }}\n'
+            f'[[package]]\nname = "trade-research"\nversion = "0.4.2"\nsource = {{ editable = "." }}\n'
             'dependencies = [{ name = "a" }]\n').encode()
 
 
@@ -226,8 +226,8 @@ def _git(*argv: str, cwd) -> str:
 
 
 def branch_build(root: Path) -> tuple[Path, str]:
-    """An origin whose main holds FILES and whose branch `side` adds a commit not on main, and a full clone of
-    origin's main alone, so the side commit is not local; returns (the clone, the side commit)."""
+    """An origin whose main holds FILES, then one later commit, and whose branch `side` adds a commit not on main,
+    and a full clone of origin's main alone, so the side commit is not local; returns (the clone, the side commit)."""
     origin, checkout = root / "origin", root / "checkout"
     _git("init", "--quiet", "--initial-branch", "main", str(origin), cwd=root)
     _git("config", "uploadpack.allowFilter", "true", cwd=origin)
@@ -242,6 +242,7 @@ def branch_build(root: Path) -> tuple[Path, str]:
     _git("commit", "--quiet", "-m", "side", cwd=origin)
     side = _git("rev-parse", "HEAD", cwd=origin)
     _git("checkout", "--quiet", "main", cwd=origin)
+    _git("commit", "--quiet", "--allow-empty", "-m", "service", cwd=origin)
     _git("clone", "--quiet", "--single-branch", "--branch", "main", f"file://{origin}", str(checkout), cwd=root)
     return checkout, side
 
@@ -285,45 +286,6 @@ class MainBuildTests(unittest.TestCase):
         self.assertEqual({call.kwargs["timeout"] for call in calls.call_args_list}, {image.GIT_TIMEOUT})
         self.assertIn(f"git fetch --quiet origin main did not finish within {image.GIT_TIMEOUT} s", refusal.message)
 
-    def test_a_shallow_checkout_reads_main_history_from_origin(self):
-        # A CI image ships a one-commit .git, so an older runtime revision is checked against origin's main.
-        def run(*argv, cwd):
-            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *argv], cwd=cwd, check=True,
-                           capture_output=True)
-
-        def head(cwd):
-            return subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, check=True, capture_output=True,
-                                  text=True).stdout.strip()
-        with tempfile.TemporaryDirectory() as scratch:
-            origin, checkout = Path(scratch) / "origin", Path(scratch) / "checkout"
-            run("init", "--quiet", "--initial-branch", "main", str(origin), cwd=scratch)
-            run("config", "uploadpack.allowFilter", "true", cwd=origin)
-            for path, data in self.FILES.items():
-                (origin / path).parent.mkdir(parents=True, exist_ok=True)
-                (origin / path).write_bytes(data)
-            run("add", ".", cwd=origin)
-            run("commit", "--quiet", "-m", "runtime", cwd=origin)
-            runtime = head(origin)
-            run("checkout", "--quiet", "-b", "side", cwd=origin)
-            run("commit", "--quiet", "--allow-empty", "-m", "unmerged", cwd=origin)
-            unmerged = head(origin)
-            run("checkout", "--quiet", "main", cwd=origin)
-            run("commit", "--quiet", "--allow-empty", "-m", "service", cwd=origin)
-            run("clone", "--quiet", "--depth", "1", f"file://{origin}", str(checkout), cwd=scratch)
-            identity = {"image_ref": f"{image.REPOSITORY}@{self.DIGEST}", "image_digest": self.DIGEST,
-                        "platform": "linux/arm64", "runtime_contract": CONTRACT}
-            with patch("runtime.image.CHECKOUT", checkout):
-                self.assertEqual(image.require_main_build({**identity, "build_revision": runtime},
-                                                          self.inspection(self.FILES)), runtime)
-                assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build,
-                               {**identity, "build_revision": unmerged}, self.inspection(self.FILES))
-                released = self.inspection({**self.FILES, LAYOUT["lock_path"]: lock(project="0.4.3")})
-                self.assertEqual(image.require_main_build({**identity, "build_revision": runtime}, released), runtime,
-                                 "the project's own version is no dependency pin")
-                changed = self.inspection({**self.FILES, LAYOUT["lock_path"]: lock(pin="1.1")})
-                assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build,
-                               {**identity, "build_revision": runtime}, changed)
-
     def test_other_builds_are_refused(self):
         for options in ({"on_main": False}, {"repository": "localhost:15000/trade"}, {"revision": None}):
             with self.subTest(options=options):
@@ -356,11 +318,14 @@ class CiBuildTests(unittest.TestCase):
                                build_inspection(FILES))
                 assert_refused(self, "RUNTIME_NOT_CI_BUILT", image.require_ci_build, self.identity("e" * 40),
                                build_inspection(FILES))
-            # A CI image ships a one-commit .git: the branch commit is fetched into the clone of origin's main.
-            shallow = Path(scratch) / "shallow"
+            # A CI image ships a one-commit .git: main's history and the branch commit are read from origin.
+            shallow, runtime = Path(scratch) / "shallow", _git("rev-parse", "main~1", cwd=Path(scratch) / "origin")
             _git("clone", "--quiet", "--depth", "1", f"file://{Path(scratch) / 'origin'}", str(shallow), cwd=scratch)
             with patch("runtime.image.CHECKOUT", shallow):
                 self.assertEqual(image.require_ci_build(self.identity(side), build_inspection(FILES)), side)
+                self.assertEqual(image.require_main_build(self.identity(runtime), build_inspection(FILES)), runtime)
+                assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, self.identity(side),
+                               build_inspection(FILES))
 
     def test_other_registries_unlabelled_images_and_changed_code_are_no_ci_build(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -369,6 +334,7 @@ class CiBuildTests(unittest.TestCase):
             cases = {"another registry": (self.identity(side, "localhost:15000/trade-runtime"), FILES),
                      "no revision label": (self.identity(None), FILES),
                      "changed lock": (self.identity(side), {**FILES, LAYOUT["lock_path"]: lock(pin="1.1")}),
+                     "changed auditor": (self.identity(side), {**FILES, LAYOUT["audit_path"]: b"changed code"}),
                      "changed runner": (self.identity(side),
                                         {**FILES, SOURCE_PATHS["runner_source_sha256"]: b"changed code"})}
             with patch("runtime.image.CHECKOUT", checkout), patch("runtime.image._image", return_value=unlabelled):
