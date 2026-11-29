@@ -1,8 +1,8 @@
 // What a run stands at now, as the desktop and the phone both show it (docs/plans/ide-phone-scope-20261111.zh.md):
 // its equity, the last fill, what it holds with the stop protecting it and its working orders, and for Live how much
 // of its loss threshold is used. Live's rows
-// are its native events as they are (live/views.py keeps the last of them): a position's latest event, an
-// order's latest event while it has not ended. Paper's come from the listing (paper/serve.py held()).
+// are its native events as they are (live/views.py keeps the last of them, and the older ones an order or position
+// that has not ended still needs): a position's latest event, an order's latest event while it has not ended. Paper's come from the listing (paper/serve.py held()).
 import type { LiveEventRow } from "../lib/liveTradingDto";
 import { plural } from "../lib/format";
 import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/paperApi";
