@@ -385,5 +385,29 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(sorted(found["similar"][0]["where"]), ["shop/a.py:1-21", "shop/b.py:1-21"])
         self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
 
+    def test_a_repair_of_javascript_is_rechecked_by_its_node_tests(self):
+        test = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
+                'import { total } from "./total.mjs";\ntest("total", () => assert.equal(total(2), 4));\n')
+        self.commit({"web/total.mjs": "export const total = (n) => n;\n"})
+        repair = self.commit({"web/total.mjs": "export const total = (n) => n * 2;\n", "web/total.test.mjs": test})
+        self.call("recheck", repair, "--tree", "HEAD")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "confirmed")
+        # Without the repair the test throws instead of asserting: that says nothing.
+        self.commit({"web/total.mjs": "export const total = (n) => n.x.y;\n"})
+        repair = self.commit({"web/total.mjs": "export const total = (n) => n * 2;\n",
+                              "web/total.test.mjs": test.replace("total(2)", "total({})").replace("4)", "NaN)")})
+        self.call("recheck", repair, "--tree", "HEAD")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "undecided")
+        # A test that never ends: at the timeout node:test's process for its file goes too.
+        mark = f"hang{os.getpid()}"
+        hung = self.commit({"web/total.mjs": "export const total = (n) => n * 3;\n",
+                            f"web/{mark}.test.mjs": 'import { test } from "node:test";\ntest("t", () => { for (;;); });\n'})
+        self.call("recheck", hung, "--tree", "HEAD", "--timeout", "3")
+        left = [line.split()[0] for line in subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True,
+                                                            text=True).stdout.splitlines() if mark in line]
+        for pid in left:
+            os.kill(int(pid), signal.SIGKILL)
+        self.assertEqual(left, [])
+
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("interrupt", doctor.items())
