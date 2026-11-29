@@ -510,14 +510,13 @@ sys.stdin.read()
     def test_a_killed_test_process_takes_its_service_along(self):
         # The child is its own owner; server.OWNER spelled out, so a tree without it fails here rather than errs.
         environment = {key: value for key, value in os.environ.items() if key != "TRADE_LEDGER_SERVICE_OWNER"}
-        owner = subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        assert owner.stdout is not None
-        service_root, root = owner.stdout.readline().split()
-        pid = server.server_pid(Path(service_root))
+        with subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+            assert owner.stdout is not None
+            service_root, root = owner.stdout.readline().split()
+            pid = server.server_pid(Path(service_root))
+            owner.kill()
         assert pid is not None
-        owner.kill()
-        owner.wait()
         self.addCleanup(shutil.rmtree, root, True)
         deadline = time.monotonic() + 15
         while server.server_pid(Path(service_root)) and time.monotonic() < deadline:
