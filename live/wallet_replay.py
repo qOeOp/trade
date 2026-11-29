@@ -109,7 +109,8 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
         recorded, argv = runner_argv(stored, starting_balance)
         replayed = entry.replay_unrecorded({"holds": "market", "root": str(market_root)}, recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
-                                           attempt / "replay", "trade-live-wallet-stage")
+                                           attempt / "replay", "trade-live-wallet-stage",
+                                           research=profile)
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
         except Refusal:  # reports that cannot be read leave the outcome to the audit

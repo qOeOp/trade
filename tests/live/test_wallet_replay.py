@@ -85,6 +85,27 @@ class WalletReplayTests(unittest.TestCase):
         first.join(5)
         self.assertEqual(len(replays.view(KEY)), 1)
 
+    def test_a_sealed_run_with_a_lifecycle_bundle_reads_it_from_the_research_ledger(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        import tempfile
+        from ledger import db, metrics, strategies
+        from live import daily, state
+        from replay import entry
+        profile, root = object(), Path(tempfile.mkdtemp())
+        with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
+                patch.object(state, "reading", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
+                patch.object(daily, "working", lambda *_: nullcontext(root)), \
+                patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
+                patch.object(metrics, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \
+                patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
+                patch.object(wallet_replay, "runner_argv",
+                             lambda *_: ({"market_day": "2026-01-01"}, ["--lifecycle-bundle", "lifecycle-2026-01-01"])), \
+                patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
+            with self.assertRaises(RuntimeError):
+                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
+        self.assertIs(replayed.call_args.kwargs["research"], profile)
+
     def test_preparation_reads_only_passed_replays_of_the_same_source_from_the_serving_control(self):
         answer = {"source_sha256": "a" * 64, "wallet_replays": [
             {"trial_id": 7, "starting_balance_usdt": "250", "state": "passed"},
