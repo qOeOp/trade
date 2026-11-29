@@ -124,7 +124,8 @@ class LiveViewTests(LiveViewFixture):
     def test_a_working_order_and_an_open_position_keep_their_facts_after_leaving_the_row_window(self):
         def order(client, event, **fields):
             self.native("order", native={"type": event, "client_order_id": client, **fields})
-        self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1})
+        self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1,
+                                        "quantity": "0.100"})
         self.native("position", native={"type": "PositionOpened", "position_id": "gone", "signed_qty": 0.1})
         self.native("position", native={"type": "PositionClosed", "position_id": "gone", "signed_qty": 0})
         order("stop", "OrderInitialized", order_side="SELL", order_type="STOP_MARKET", trigger_price="3000")
@@ -143,6 +144,7 @@ class LiveViewTests(LiveViewFixture):
                           ("o0", "OrderFilled"), ("o1", "OrderFilled"), ("o2", "OrderFilled")])
         self.assertEqual(result["orders"][1]["trigger_price"], "3100")
         self.assertEqual([row["position_id"] for row in result["positions"]], ["eth", "btc", "btc", "btc"])
+        self.assertEqual(result["positions"][0]["quantity"], "0.100", "the native quantity, as written")
 
     def test_the_entry_gate_shows_known_reasons_only(self):
         self.native("entries_closed", reason="disconnected", socket="BINANCE wss://fstream.binance.com/ws")
