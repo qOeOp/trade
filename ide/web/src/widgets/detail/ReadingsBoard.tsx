@@ -28,7 +28,7 @@ const digits = (n: number) => (Math.abs(n) * 100).toFixed(2);
 const pct = (n: number, places = 2) => `${(Math.abs(n) * 100).toFixed(places)}%`;
 const sign = (n: number, plus = true) => (n > 0 && plus ? "+" : n < 0 ? "−" : "");
 const shown = (n: N, text: (n: number) => ReactNode, busy = false) => (n == null ? (busy ? <Skeleton /> : <Missing />) : text(n));
-const amount = (n: N, busy = false) => shown(n, (v) => <span className={pnlClass(v)}>{signed(v)}</span>, busy);
+const amount = (n: N, busy = false) => shown(n, (v) => <span className={pnlClass(v, 2)}>{signed(v)}</span>, busy);
 const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <span className={ok ? "text-meets-fg" : "text-misses-fg"}>{ok ? yes : no}</span>;
 
 /** The deepest drawdown so far (quiet) and the drawdown now (in the text colour) along a track to the
@@ -131,7 +131,7 @@ function Strip({ f }: { f: Facts }) {
       note: a.ahead == null ? [] : [<Said ok={a.ahead >= 0} yes="On pace" no="Behind pace" />, `${signed(a.ahead * 100)} pt`, `${signed(a.usdt ?? null, 0)} USDT`] }] : [],
   ];
   const annual = f.short != null ? <span className="text-small text-fg-faint">Too short · {Math.floor(f.short)} of {ANNUAL_DAYS} d</span>
-    : shown(f.annual, (n) => { const ok = meets(n, f.minimum, true); return <span className={ok === null ? pnlClass(n) : ok ? "text-meets-fg" : "text-misses-fg"}>{sign(n)}{pct(n)}</span>; }, f.reading);
+    : shown(f.annual, (n) => { const ok = meets(n, f.minimum, true); return <span className={ok === null ? pnlClass(n * 100, 2) : ok ? "text-meets-fg" : "text-misses-fg"}>{sign(n)}{pct(n)}</span>; }, f.reading);
   const groups: { title: string; aside?: string; cells: Cell[] }[] = [
     { title: "Returns", aside: f.minimum === null ? undefined : `minimum ${pct(f.minimum, 0)} a year`, cells: [
       { name: "Annual return", value: annual }, { name: "Sharpe", value: shown(f.sharpe ?? null, (n) => `${sign(n, false)}${Math.abs(n).toFixed(2)}`, f.reading) },

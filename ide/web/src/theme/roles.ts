@@ -37,9 +37,9 @@ export const textClass = (role: TextRole | DataRole) => TEXT_CLASS[role];
 const DOT_CLASS: Record<DataRole, string> = { recommended: "bg-recommended", meets: "bg-meets", misses: "bg-misses", fail: "bg-fail", masked: "bg-masked" };
 export const dotClass = (role: DataRole) => DOT_CLASS[role];
 /** The class of a signed amount's text: profit, loss, or the secondary colour at zero or unknown. Given the
- *  `digits` its text is rounded to, an amount that reads as zero there takes the zero's colour (#3945). */
+ *  `digits` its text is rounded to (none below zero, as `signed`), an amount that reads as zero there takes the zero's colour (#3945). */
 export const pnlClass = (n: number | null | undefined, digits?: number) => {
-  const r = n == null || digits === undefined ? n : +n.toFixed(digits);
+  const r = n == null || digits === undefined || digits < 0 ? n : +n.toFixed(digits);
   return r == null || r === 0 ? "text-fg-muted" : r > 0 ? "text-pnl-up" : "text-pnl-down";
 };
 

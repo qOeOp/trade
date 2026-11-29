@@ -43,7 +43,7 @@ function Line({ r, at, dp, name, logos }: { r: Row; at: (x: number) => number; d
         <span className="relative h-1">
           <i className={`glide absolute inset-y-0 ${ends} ${BAR[r.tone]}`} style={{ left: `${lo * 100}%`, width: `max(3px, ${(hi - lo) * 100}%)` }} />
         </span>
-        <span className={`text-right ${pnlClass(value)} ${r.name === "Net" ? "font-semibold" : ""}`}>{signed(value, dp)}</span>
+        <span className={`text-right ${pnlClass(value, dp)} ${r.name === "Net" ? "font-semibold" : ""}`}>{signed(value, dp)}</span>
       </div>
     </Tip>
   );
@@ -75,7 +75,9 @@ export function PnlBridge({ a, b }: { a: Account; b: Bridge }) {
   const all = [...toGross, gross, ...toNet, net], ends = all.flatMap((r) => [r.from, r.to]);
   const lo = Math.min(0, ...ends), hi = Math.max(0, ...ends), at = (x: number) => (hi > lo ? (x - lo) / (hi - lo) : 0);
   const fees = a.fees ?? 0, share = b.gross > 0 && fees > 0 ? `fees took ${Math.round((fees / b.gross) * 100)}%` : null;
-  const ret = a.ret === null ? MISSING : `${a.ret > 0 ? "↑" : a.ret < 0 ? "↓" : ""}${(Math.abs(a.ret) * 100).toFixed(2)}%`;
+  // The return to two places in percent; its arrow and colour read that figure, so 0.00% has neither (#3954).
+  const pc = a.ret === null ? null : +(a.ret * 100).toFixed(2) || 0;
+  const ret = pc === null ? MISSING : `${pc > 0 ? "↑" : pc < 0 ? "↓" : ""}${Math.abs(pc).toFixed(2)}%`;
   const rule = <i className="my-1 h-px bg-line" />, logos = all.some((r) => r.coin);
   const name = Math.min(120, Math.max(40, Math.ceil(Math.max(...all.map((r) => r.name.length)) * CHAR))) + (logos ? LOGO + LOGO_GAP : 0);
   const line = (r: Row) => <Line key={r.name} r={r} at={at} dp={b.dp} name={name} logos={logos} />;
@@ -91,7 +93,7 @@ export function PnlBridge({ a, b }: { a: Account; b: Bridge }) {
         {line(net)}
       </div>
       <div className="flex justify-between gap-2 border-t border-line pt-1.5 text-small text-fg-faint tabular-nums">
-        <span className="truncate"><span className={`font-semibold ${pnlClass(a.ret)}`}>{ret}</span> {fixed(a.equity, 2) ?? MISSING} USDT</span>
+        <span className="truncate"><span className={`font-semibold ${pnlClass(pc)}`}>{ret}</span> {fixed(a.equity, 2) ?? MISSING} USDT</span>
         {share && <span className="shrink-0">{share}</span>}
       </div>
     </div>

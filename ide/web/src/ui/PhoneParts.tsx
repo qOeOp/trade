@@ -32,7 +32,9 @@ export function Amount({ value, size = "large" }: { value: number | null; size?:
 
 /** A change in a capsule tinted in profit's or loss's colour: the amount and the percent, or either. */
 export function Change({ amount = null, ratio = null }: { amount?: number | null; ratio?: number | null }) {
-  const n = ratio ?? amount, role: DataRole | null = n == null || n === 0 ? null : n > 0 ? "meets" : "fail";
+  // The figure shown first, as its text rounds it: a change that reads as zero is neither gain nor loss (#3954).
+  const n = amount != null ? +amount.toFixed(2) : ratio != null ? +(ratio * 100).toFixed(2) : null;
+  const role: DataRole | null = n == null || n === 0 ? null : n > 0 ? "meets" : "fail";
   const pct = ratio == null ? null : signedPct(ratio);
   return (
     <span className={`inline-flex h-6 items-center gap-1.5 rounded-badge px-1.5 text-dense tabular-nums ${pnlClass(n)}`}
@@ -70,7 +72,7 @@ export function HeldLine({ held }: { held: Held }) {
   return (
     <span className="flex items-baseline gap-2 text-dense tabular-nums">
       <span className="min-w-0"><span className="font-semibold">{held.symbol}</span> <Side long={held.long} /> {fixed(held.qty)} <span className="whitespace-nowrap">@ {fixed(held.entry) ?? MISSING}</span></span>
-      {held.pnl != null && <span className={`ml-auto shrink-0 ${pnlClass(held.pnl)}`}>{signed(held.pnl)}</span>}
+      {held.pnl != null && <span className={`ml-auto shrink-0 ${pnlClass(held.pnl, 2)}`}>{signed(held.pnl)}</span>}
     </span>
   );
 }

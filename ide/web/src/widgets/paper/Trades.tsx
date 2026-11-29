@@ -86,7 +86,7 @@ export function Trades({ s, only }: { s: Stream; only: string | null }) {
             [<><Faint>mark </Faint>{fixed(o.mark, p.price) ?? MISSING}</>, ""],
             [<>{stop && <><Faint>stop </Faint>{stop}</>}{stop && target && <Faint> · </Faint>}{target && <><Faint>target </Faint>{target}</>}
               {!stop && !target && <span className="text-misses-fg">no protection</span>}</>, `text-left ${DETAIL}`],
-            o.since ? duration(end - o.since) : MISSING, [signed(o.pnl), pnlClass(o.pnl)], ["holding", "text-fg-muted"],
+            o.since ? duration(end - o.since) : MISSING, [signed(o.pnl), pnlClass(o.pnl, 2)], ["holding", "text-fg-muted"],
           ]} />;
         })}
         {pending.map((w) => (
@@ -101,14 +101,14 @@ export function Trades({ s, only }: { s: Stream; only: string | null }) {
             contract(t.symbol), side(t.long), [fixed(t.quantity, p.size), DETAIL], fixed(t.entry, p.price) ?? MISSING,
             [<span title={t.observed === null ? "No price observed after entry" : dateTime(t.observed, zone)}><Faint>last </Faint>{fixed(t.last, p.price) ?? MISSING}</span>, ""],
             [<Faint>No closing fill</Faint>, `text-left ${DETAIL}`], t.opened ? duration(t.stopped - t.opened) : MISSING,
-            [signed(t.pnl), pnlClass(t.pnl)], [<span title={dateTime(t.stopped, zone)}>At stop · {dateTime(t.stopped, zone)}</span>, "text-fg-muted"],
+            [signed(t.pnl), pnlClass(t.pnl, 2)], [<span title={dateTime(t.stopped, zone)}>At stop · {dateTime(t.stopped, zone)}</span>, "text-fg-muted"],
           ]} />;
         })}
         {done.map((t) => {
           const p = of(t.symbol);
           return <Row key={t.id} span={{ id: t.id, from: t.opened || t.closed, to: t.closed }} cells={[
             contract(t.symbol), side(t.long), [fixed(t.quantity, p.size), DETAIL], fixed(t.entry, p.price) ?? MISSING, fixed(t.exit, p.price) ?? MISSING,
-            [HOW[t.how], `text-left text-fg-muted ${DETAIL}`], t.opened ? duration(t.closed - t.opened) : MISSING, [signed(t.pnl), pnlClass(t.pnl)], [dateTime(t.closed, zone), "text-fg-muted"],
+            [HOW[t.how], `text-left text-fg-muted ${DETAIL}`], t.opened ? duration(t.closed - t.opened) : MISSING, [signed(t.pnl), pnlClass(t.pnl, 2)], [dateTime(t.closed, zone), "text-fg-muted"],
           ]} />;
         })}
       </tbody>
