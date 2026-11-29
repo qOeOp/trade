@@ -34,6 +34,15 @@ test("an unread Live is reading, a failed read is not connected", async () => {
   assert.match(failed, /No Live run/);
 });
 
+// #3885: the desktop launch page says why Live takes no run from the atom's view; before the first read it is reading.
+test("the desktop launch page reads Live before its first read, not that it is not answering", async () => {
+  const { namespace } = loader({ stubs: {} });
+  const { liveTrading } = await namespace("state/liveTrading.ts"), { unavailableReason } = await namespace("model/liveLaunchText.ts");
+  assert.equal(unavailableReason(liveTrading.get().view), "Reading Live.");
+  assert.equal(liveTrading.get().view.notice, "Reading Live.");  // the Live dialogs' notice
+  assert.match(unavailableReason({ ...liveTrading.get().view, reason: "LIVE_UNAVAILABLE" }), /not answering/);
+});
+
 test("a held snapshot is offline, with its prices' age in the units the phone uses elsewhere", async () => {
   const { namespace } = loader({ stubs: { "icons/Icon": { Icon: () => null }, "state/market": { marketCoin: {}, useMarketView() {}, useOverviewService() {}, useSnapshot() {} }, "state/marketLocal": { useMarketLocal() {} }, "state/shell": { useOnMarketPage() {} } } });
   const { heldAge } = await namespace("widgets/market/CoinsWindow.tsx");
