@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 import hashlib
 import io
@@ -376,10 +376,8 @@ def run(args: argparse.Namespace) -> None:
         except OSError as error:
             kept.write(str(error).encode())
         else:
-            try:
+            with suppress(subprocess.TimeoutExpired):
                 status = started.wait(timeout=args.timeout)
-            except subprocess.TimeoutExpired:
-                pass
             try:
                 os.killpg(started.pid, signal.SIGKILL)
                 left = status is not None
