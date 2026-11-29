@@ -218,6 +218,23 @@ class DemoProbeTests(unittest.TestCase):
         self.assertEqual(orders, [("LIMIT", None), ("MARKET", "true"), ("STOP_MARKET", "true"), ("LIMIT", "true")])
         self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
 
+    def test_a_failure_after_an_order_keeps_every_step_sent(self):
+        venue = FakeVenue()
+        answers = venue.get
+
+        def get(path, **params):
+            if path == "/fapi/v1/order":
+                raise LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "Binance GET /fapi/v1/order returned HTTP 400")
+            return answers(path, **params)
+        venue.get = get
+        venue.send = lambda method, path, params: (venue.sent.append((method, path, params)) or
+                                                   {"sent": {"path": path}, "status": 200, "answer": {"orderId": 1}})
+        steps = demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None)["steps"]
+        self.assertEqual(steps[0]["sent"], {"path": "/fapi/v1/order"})
+        self.assertEqual(steps[1], {"step": "failure", "failure": {
+            "code": "LIVE_ACCOUNT_UNAVAILABLE", "message": "Binance GET /fapi/v1/order returned HTTP 400"}})
+        self.assertEqual([path for _, path, _ in venue.sent][-2:], ["/fapi/v1/algoOpenOrders", "/fapi/v1/allOpenOrders"])
+
 
 if __name__ == "__main__":
     unittest.main()

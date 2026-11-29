@@ -163,9 +163,20 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
                 steps.append({"step": "stop_trigger", **_triggered(client, symbol, placed["answer"]["algoId"],
                                                                   sleep, clock)})
                 steps.append({"step": "stop_trigger", "position": str(_position(client, symbol))})
-    finally:
-        steps.extend(_flatten(client, symbol, terms, mark, sleep, clock))
+    except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
+        steps.append({"step": "failure", **_failure(exc)})
+    try:
+        _flatten(steps, client, symbol, terms, mark, sleep, clock)
+    except Exception as exc:
+        steps.append({"step": "cleanup", **_failure(exc)})
     return {"symbol": symbol, "quantity": amount, "terms": _text(terms), "steps": steps}
+
+
+def _failure(exc: Exception) -> dict:
+    """A refusal's code and message (already cleared of signed URLs and keys), else only the exception's class."""
+    if isinstance(exc, LiveRefusal):
+        return {"failure": {"code": exc.code, "message": exc.message}}
+    return {"failure": {"error": type(exc).__name__}}
 
 
 def _triggered(client: DemoOrders, symbol: str, algo_id: int, sleep, clock) -> dict:
@@ -186,10 +197,11 @@ def _triggered(client: DemoOrders, symbol: str, algo_id: int, sleep, clock) -> d
     return result
 
 
-def _flatten(client: DemoOrders, symbol: str, terms: dict, mark, sleep, clock) -> list[dict]:
-    """Cancel what is left on the contract and close any position with reduce-only limits (the limit cap applies)."""
-    steps = [{"step": "cleanup", **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})},
-             {"step": "cleanup", **client.send("DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol})}]
+def _flatten(steps: list[dict], client: DemoOrders, symbol: str, terms: dict, mark, sleep, clock) -> None:
+    """Cancel what is left on the contract and close any position with reduce-only limits (the limit cap applies),
+    recording each step in `steps` as it is sent."""
+    steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
+    steps.append({"step": "cleanup", **client.send("DELETE", "/fapi/v1/allOpenOrders", {"symbol": symbol})})
     deadline = clock() + FILL_SECONDS
     held = _position(client, symbol)
     while held and clock() < deadline:
@@ -201,7 +213,6 @@ def _flatten(client: DemoOrders, symbol: str, terms: dict, mark, sleep, clock) -
         sleep(POLL_SECONDS)
         held = _position(client, symbol)
     steps.append({"step": "cleanup", "position": str(held)})
-    return steps
 
 
 def _text(terms: dict) -> dict:
