@@ -3,10 +3,10 @@
 Binance Demo Trading, with that control's selected Demo key, under the account lock; it writes nothing but its output.
 
 The orders are fixed: a limit entry above the market cap, a reduce-only MARKET close of the whole position, the entry
-again, a reduce-only STOP_MARKET of the whole position triggering near the price, then, while the position is held,
-a reduce-only TRAILING_STOP_MARKET of it, and a reduce-only limit close of whatever is left. Each is held to NOTIONAL_CEILING. The output is each request sent (without its timestamp and
-signature) and Binance's answer, at placement and, for a stop, at trigger. A Demo answer is no evidence that Live
-and a replay agree.
+again, a reduce-only STOP_MARKET of the whole position triggering near the price, then, while the position is held, a
+reduce-only TRAILING_STOP_MARKET of the probe's quantity, and a reduce-only limit close of whatever is left. Each is
+held to NOTIONAL_CEILING. The output is each request sent (without its timestamp and signature) and Binance's answer,
+at placement and, for a stop, at trigger. A Demo answer is no evidence that Live and a replay agree.
 """
 
 from __future__ import annotations
@@ -171,6 +171,8 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
                                                                      sleep, clock)})
                 held = _position(client, symbol)
                 steps.append({"step": step + "_trigger", "position": str(held)})
+                if held:  # an untriggered stop leaves no working order beside the next one
+                    steps.append({"step": step, **client.send("DELETE", "/fapi/v1/algoOpenOrders", {"symbol": symbol})})
     except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
         steps.append({"step": "failure", **_failure(exc)})
     try:

@@ -219,6 +219,17 @@ class DemoProbeTests(unittest.TestCase):
                                   ("TRAILING_STOP_MARKET", "true"), ("LIMIT", "true")])
         self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
 
+    def test_a_stop_left_working_is_cancelled_before_the_trailing_stop(self):
+        venue, answers, ticks = FakeVenue(), FakeVenue.get, iter(range(0, 10**6, 100))
+        venue.get = lambda path, **params: ({"algoStatus": "NEW"} if path == "/fapi/v1/algoOrder"
+                                            else answers(venue, path, **params))
+        sent = venue.send
+        venue.send = lambda method, path, params: ({"sent": {}, "status": 200, "answer": {"algoId": 7}}
+                                                   if params.get("type") == "STOP_MARKET" else sent(method, path, params))
+        demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None, clock=lambda: next(ticks))
+        calls = [(method, params.get("type")) for method, path, params in venue.sent]
+        self.assertEqual(calls[calls.index(("DELETE", None)) + 1], ("POST", "TRAILING_STOP_MARKET"))
+
     def test_a_failure_after_an_order_keeps_every_step_sent(self):
         venue = FakeVenue()
         answers = venue.get
