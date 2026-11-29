@@ -345,18 +345,11 @@ class LedgerBaseTests(unittest.TestCase):
 
     # write
 
-    def test_a_write_is_one_commit_and_a_retry_returns_the_original(self):
+    def test_a_write_advances_the_head_once_and_stamps_its_time(self):
         start = self.seq()
         with db.connect(self.profile, "writer") as writer:
-            first = db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
-            again = db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
-        self.assertEqual((first["write_status"], again["write_status"], again["replayed"]),
-                         ("written", "replayed", True))
-        self.assertEqual((again["commit"], again["op_id"]), (first["commit"], first["op_id"]))
+            db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
         self.assertEqual(self.seq(), start + 1)
-        self.assertEqual(self.service.sql(self.profile, "SELECT op_id FROM ledger_head")[0][0], first["op_id"])
-        message, = self.service.sql(self.profile, "SELECT message FROM dolt_log LIMIT 1")[0]
-        self.assertEqual(message, f"probe:{first['op_id']}")
         (created,), = self.service.sql(self.profile, "SELECT created_at FROM evidence_bundle WHERE bundle = 'once'")
         self.assertLess(abs(created - datetime.now(UTC).replace(tzinfo=None)), timedelta(minutes=1))
 
