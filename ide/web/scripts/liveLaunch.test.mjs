@@ -142,7 +142,7 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");
   // Evidence is read at the leverage typed, as preparation reads it (#3892): none is asked while it is not one.
   assert.equal(model.launchLeverage(view(), { leverage: "5" }), "5");
-  assert.match(row(columns(view(), null, { source: missing, edits: { leverage: "5" } }), "evidence").reason, /at 5× leverage/);
+  assert.match(row(columns(view(), null, { source: missing, edits: { leverage: "5" } }), "evidence").reason, /on these contracts at 5× runs/);
   assert.equal(model.launchLeverage(view(), { leverage: "126" }), null);
   assert.equal(row(columns(view(), null, { source: source(null), edits: { leverage: "126" } }), "evidence").reason, "Waits for a valid leverage.");
 });

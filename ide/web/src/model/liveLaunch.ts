@@ -40,11 +40,9 @@ export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"])
 const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) => edits.contracts ?? source?.lastSymbols?.join(", ") ?? null;
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
-/** The leverage this page would prepare (a whole number from 1 to 125), or null while it is not one. */
-export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"]) => {
-  const leverage = value(view, edits, "leverage");
-  return leverage !== null && /^(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-5])$/.test(leverage) ? leverage : null;
-};
+/** The leverage this page would prepare: a whole 1 to 125, else null. */
+export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"]) =>
+  [value(view, edits, "leverage")].find((v) => v !== null && /^(?:[1-9]\d?|1[01]\d|12[0-5])$/.test(v)) ?? null;
 
 /** Runs other than `self` that still hold the account or may: running, unresolved, or holding its slot. */
 export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
@@ -88,11 +86,11 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
         value: evidence.state === "found" ? `${evidence.replays.length} replay${evidence.replays.length === 1 ? "" : "s"}` : evidence.state === "missing" ? "None" : null,
         unit: evidence.state === "found" ? `at ${replays} USDT` : null,
         mark: evidence.state === "found" ? "pass" : evidence.state === "missing" ? "fail" : "wait",
-        reason: evidence.state === "found" ? `Passed replays of this source on these contracts at ${leverage}× leverage, on the execution image's replay code.`
-          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× leverage runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger.`
+        reason: evidence.state === "found" ? `Passed replays of this source on these contracts at ${leverage}×, on the execution image's replay code.`
+          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger.`
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
-    paperRow(found && symbols ? source?.paper ?? null : null, waiting, found && !symbols && !closed ? "Waits for valid contracts." : missing),
+    paperRow(found && symbols ? source?.paper ?? null : null, waiting, found && !closed ? unchosen : missing),
     target("Max drawdown", dd, targets?.max_drawdown, false),
     target("Annual return", ret, targets?.annual_return, true),
   ];
