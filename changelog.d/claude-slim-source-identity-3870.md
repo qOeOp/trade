@@ -1,5 +1,6 @@
-- Breaking (replay): a runtime image's `--describe` probe, and the inspection each trial stores in its runtime record,
-  key `source_files_sha256` by file path (`engine/run.py`) instead of one named field per file
-  (`runner_source_sha256`), and no longer carry `source_file_paths`. `RUNTIME_SOURCE_PATHS` in `engine/config.py` is
-  a literal tuple of paths. The upgrade drops the earlier shape: images built before this version are refused as
-  `RUNTIME_MISMATCH`, and trials stored with it are not read (they stay on the previous line's ledger).
+- Breaking (replay): a runtime image's `--describe` probe, the inspection each trial stores in its runtime record, a
+  replay's `summary.json` identity and Paper's identity give the runtime source hashes as one `source_files_sha256`
+  map keyed by file path (`engine/run.py`) instead of one named field per file (`runner_source_sha256`), and no
+  longer carry `source_file_paths`. `RUNTIME_SOURCE_PATHS` in `engine/config.py` is a literal tuple of paths. The
+  upgrade drops the earlier shape: an image built before this version is refused as `RUNTIME_MISMATCH`, and an image
+  of this version is refused by an earlier CLI (`RUNTIME_PROBE_INVALID`).
