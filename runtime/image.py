@@ -37,12 +37,12 @@ REVISION_LABEL = "org.opencontainers.image.revision"
 CONTRACT_LABEL = "trade.runtime.contract"
 CHECKOUT = Path(__file__).resolve().parents[1]
 PROBE_FIELDS = ("runtime_contract", "engine_version", "python_version", "dependency_lock_sha256",
-                "source_files_sha256", "source_file_paths", "effective_config", "effective_config_sha256",
+                "source_files_sha256", "effective_config", "effective_config_sha256",
                 "audit_source_sha256")
 
 
-def _supported_source_paths(paths: dict) -> bool:
-    return paths == LAYOUT["source_paths"]
+def _supported_source_paths(paths) -> bool:
+    return sorted(paths) == sorted(LAYOUT["source_paths"])
 
 
 # Seconds a docker client call may take before the runtime counts as unavailable; uncalibrated example values.
@@ -172,12 +172,12 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
         raise _probe_invalid("did not return JSON") from exc
     if not isinstance(value, dict) or not set(PROBE_FIELDS) <= set(value):
         raise _probe_invalid("omitted execution identities")
-    hashes, paths = value["source_files_sha256"], value["source_file_paths"]
-    if not isinstance(hashes, dict) or not hashes or not isinstance(paths, dict) or set(paths) != set(hashes):
-        raise _probe_invalid("returned source paths and hashes that disagree")
-    for field, digest in hashes.items():
-        if not field.endswith("_source_sha256") or not isinstance(digest, str) or not SHA256.fullmatch(digest):
-            raise _probe_invalid(f"returned an invalid source digest for {field}")
+    hashes = value["source_files_sha256"]
+    if not isinstance(hashes, dict) or not hashes:
+        raise _probe_invalid("returned no source hashes")
+    for path, digest in hashes.items():
+        if not isinstance(digest, str) or not SHA256.fullmatch(digest):
+            raise _probe_invalid(f"returned an invalid source digest for {path}")
     for field in ("dependency_lock_sha256", "audit_source_sha256", "effective_config_sha256"):
         if not isinstance(value[field], str) or not SHA256.fullmatch(value[field]):
             raise _probe_invalid(f"returned an invalid {field}")
@@ -186,7 +186,7 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
     if value["runtime_contract"] != identity["runtime_contract"]:
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
-    if not _supported_source_paths(paths):
+    if not _supported_source_paths(hashes):
         raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not a complete supported contract layout")
     if config_sha256(value["effective_config"]) != value["effective_config_sha256"]:
         raise refuse("RUNTIME_MISMATCH", "the probe's effective configuration does not hash to its recorded hash")
@@ -228,7 +228,7 @@ def _holds(where: Path, fetch: str, *check: str) -> bool:
     return _git(*check, cwd=where).returncode == 0
 
 
-def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> dict:
+def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tuple:
     """Read one literal declaration from trusted Git bytes, without executing them."""
     name = "RUNTIME_SOURCE_PATHS"
     try:
@@ -241,20 +241,15 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> dic
         if len(declarations) != 1 or len(writes) != 1:
             raise ValueError("expected one top-level assignment")
         value = declarations[0].value
-        if (not isinstance(value, ast.Dict)
-                or any(not isinstance(node, ast.Constant) or not isinstance(node.value, str)
-                       for node in [*value.keys, *value.values])):
-            raise ValueError("expected literal string keys and paths")
+        if (not isinstance(value, ast.Tuple)
+                or any(not isinstance(node, ast.Constant) or not isinstance(node.value, str) for node in value.elts)):
+            raise ValueError("expected a literal tuple of paths")
         paths = ast.literal_eval(value)
-        if len(paths) != len(value.keys) or not _supported_source_paths(paths):
+        if len(set(paths)) != len(paths) or not _supported_source_paths(paths):
             raise ValueError("unknown or duplicate source paths")
         for node in ast.walk(tree):
-            if (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name)
-                    and node.value.id == name and isinstance(node.ctx, (ast.Store, ast.Del))):
-                raise ValueError("source paths may not be mutated")
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == name
-                    and node.func.attr not in {"copy", "items", "keys", "values", "get"}):
+            if (isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.value, ast.Name)
+                    and node.value.id == name and (isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Load))):
                 raise ValueError("source paths may not be mutated")
         return paths
     except (SyntaxError, ValueError, TypeError, UnicodeError) as exc:
@@ -289,16 +284,16 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
                                "with the main image")
         if not on_main and not _holds(where, revision, "cat-file", "-e", f"{revision}^{{commit}}"):
             raise refuse(code, f"runtime image revision {revision} is in no history of origin")
-        config_path = LAYOUT["source_paths"]["config_source_sha256"]
+        config_path = "engine/config.py"
         config = _git("show", f"{revision}:{config_path}", cwd=where)
         if config.returncode:
             raise refuse(code, f"runtime revision {revision} has no {config_path}")
         required = _declared_source_paths(config.stdout, code)
         try:
-            paths, hashes = inspection["source_file_paths"], inspection["source_files_sha256"]
-            if not isinstance(paths, dict) or paths != required or not isinstance(hashes, dict) or set(hashes) != set(required):
+            hashes = inspection["source_files_sha256"]
+            if not isinstance(hashes, dict) or set(hashes) != set(required):
                 raise ValueError("source layout differs from the trusted revision")
-            expected = {path: hashes[field] for field, path in required.items()}
+            expected = dict(hashes)
             expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
             expected[LAYOUT["lock_path"]] = inspection["dependency_lock_sha256"]
             if any(not isinstance(digest, str) or not SHA256.fullmatch(digest) for digest in expected.values()):

@@ -371,9 +371,10 @@ configuration. Replay and audit run with no network, a read-only root, read-only
 mounts and one writable report mount. A freeze or confirmation accepts only a run on an image
 whose revision is on origin/main and whose observed code equals that commit's bytes.
 
-The v8 source proof covers every file of the replay closure. For main-build validation, the required
-map comes from the unique literal `RUNTIME_SOURCE_PATHS` declaration in the trusted Git revision,
-read without executing it, and must equal the contract's layout.
+The v8 source proof covers every file of the replay closure. The probe reports one hash per path
+(`source_files_sha256`). For main-build validation, the required paths come from the unique literal
+`RUNTIME_SOURCE_PATHS` tuple in the trusted Git revision, read without executing it, and must equal the
+contract's layout.
 
 The project is an installable package: `uv run --frozen --project REPO python SCRIPT` imports
 the product packages (`engine`, `market`, `ledger`, `report` and the rest) from a script anywhere, and the image imports `engine` from any
@@ -500,7 +501,7 @@ fingerprint after the independent audit; sealing alone does not verify repeatabi
 is regenerated on demand by `replay reproduce`, restoring the sealed execution environment and, for
 quotes, both margin rates. A run without a fingerprint is stored invalid (`FINGERPRINT_MISSING`), and a sealed run is
 reproduced only when they match. `engine/compare.py` is part of the runtime identity
-(`fingerprint_source_sha256`), so a freeze or confirmation checks its bytes against the image's revision.
+(`RUNTIME_SOURCE_PATHS`), so a freeze or confirmation checks its bytes against the image's revision.
 There is no automatic second execution on the first use of an order mechanism. Repeated execution
 under one identity checks repeatability for the scenarios exercised; changes to execution mechanisms
 need relevant engineering scenarios, and behavior-preserving changes use the paired acceptance below.

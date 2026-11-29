@@ -20,10 +20,9 @@ from tests.helpers import refused
 CONTRACT = config.RUNTIME_CONTRACT
 CURRENT = LAYOUT["source_paths"]
 # An incomplete map: five of the current files; no image of this contract reports it.
-INCOMPLETE = {key: CURRENT[key] for key in ("config_source_sha256", "runner_source_sha256", "load_source_sha256",
-                                            "report_source_sha256", "fingerprint_source_sha256")}
+INCOMPLETE = ("engine/config.py", "engine/run.py", "engine/load.py", "engine/report.py", "engine/compare.py")
 # The map v8 images built before 2026-11-13 report; no run in the ledger was replayed on one.
-EARLIER = {**CURRENT, "live_errors_source_sha256": "engine/live_errors.py"}
+EARLIER = (*CURRENT, "engine/live_errors.py")
 
 
 def declaration(paths):
@@ -39,7 +38,7 @@ class SourceIdentityTests(unittest.TestCase):
         cls.git("init", "--quiet", "--initial-branch", "main")
         cls.builds = []
         for paths in (INCOMPLETE, CURRENT, EARLIER):
-            files = {path: (path + "\n").encode() for path in (*paths.values(), "engine/audit.py", "uv.lock")}
+            files = {path: (path + "\n").encode() for path in (*paths, "engine/audit.py", "uv.lock")}
             files["engine/config.py"] = declaration(paths)
             files["uv.lock"] = image_tests.lock()
             for path, raw in files.items():
@@ -52,9 +51,7 @@ class SourceIdentityTests(unittest.TestCase):
             identity = {"image_ref": image.REPOSITORY + "@sha256:" + "a" * 64,
                         "image_digest": "sha256:" + "a" * 64, "platform": "linux/arm64",
                         "runtime_contract": CONTRACT, "build_revision": revision}
-            inspection = {"source_file_paths": dict(paths),
-                          "source_files_sha256": {field: hashlib.sha256(files[path]).hexdigest()
-                                                  for field, path in paths.items()},
+            inspection = {"source_files_sha256": {path: hashlib.sha256(files[path]).hexdigest() for path in paths},
                           "audit_source_sha256": hashlib.sha256(files["engine/audit.py"]).hexdigest(),
                           "dependency_lock_sha256": config.dependency_lock_sha256(files["uv.lock"])}
             cls.builds.append((identity, inspection))
@@ -82,7 +79,6 @@ class SourceIdentityTests(unittest.TestCase):
             self.check(0)
         self.refused(1, self.builds[0][1])  # no new-revision downgrade to the shorter map
         downgraded = deepcopy(self.builds[1][1])
-        downgraded["source_file_paths"] = dict(INCOMPLETE)
         downgraded["source_files_sha256"] = {key: value for key, value in downgraded["source_files_sha256"].items()
                                             if key in INCOMPLETE}
         self.refused(1, downgraded)  # even when all five reported hashes match the new revision
@@ -93,28 +89,23 @@ class SourceIdentityTests(unittest.TestCase):
         self.refused(1, self.builds[2][1])
         self.refused(2, self.builds[1][1])
         helper = image_tests.ProbeTests()
-        caught = refused(helper.inspect, probe=helper.probe(source_file_paths=dict(EARLIER),
-                                                            source_files_sha256={key: "d" * 64 for key in EARLIER}))
+        caught = refused(helper.inspect, probe=helper.probe(source_files_sha256={key: "d" * 64 for key in EARLIER}))
         self.assertEqual(caught.code, "RUNTIME_MISMATCH")
 
     def test_direct_main_check_rejects_missing_swapped_extra_or_invalid_fields(self):
-        for field in ("strategy_source_sha256", "fill_source_sha256"):
-            for change in ("omit", "wrong_hash", "wrong_path", "invalid_hash"):
+        for field in ("engine/strategy.py", "engine/fill.py"):
+            for change in ("omit", "wrong_hash", "invalid_hash"):
                 candidate = deepcopy(self.builds[1][1])
                 if change == "omit":
-                    candidate["source_file_paths"].pop(field)
                     candidate["source_files_sha256"].pop(field)
-                elif change == "wrong_path":
-                    candidate["source_file_paths"][field] = "engine/run.py"
                 else:
                     candidate["source_files_sha256"][field] = "0" * 64 if change == "wrong_hash" else None
                 with self.subTest(field=field, change=change):
                     self.refused(1, candidate)
-        for field in ("source_file_paths", "source_files_sha256"):
-            candidate = deepcopy(self.builds[1][1])
-            candidate[field]["unexpected_source_sha256"] = "engine/extra.py" if field.endswith("paths") else "0" * 64
-            self.refused(1, candidate)
-        for malformed in (None, [], {}, {"source_file_paths": None}):
+        candidate = deepcopy(self.builds[1][1])
+        candidate["source_files_sha256"]["engine/extra.py"] = "0" * 64
+        self.refused(1, candidate)
+        for malformed in (None, [], {}, {"source_files_sha256": None}):
             # Explicit None should exercise the direct entry, not check()'s convenience default.
             identity = self.builds[1][0]
             with patch.object(image, "CHECKOUT", self.root):
@@ -123,16 +114,13 @@ class SourceIdentityTests(unittest.TestCase):
 
     def test_probe_accepts_only_the_complete_current_map(self):
         helper = image_tests.ProbeTests()
-        probe = helper.probe(source_file_paths=dict(CURRENT), source_files_sha256={key: "d" * 64 for key in CURRENT})
+        probe = helper.probe(source_files_sha256={key: "d" * 64 for key in CURRENT})
         result, _ = helper.inspect(probe=probe)
-        self.assertEqual(result["source_file_paths"], CURRENT)
-        bad = [dict(INCOMPLETE), dict(CURRENT)]
-        bad[1].pop("fill_source_sha256")
-        bad += [{**CURRENT, "fill_source_sha256": "engine/run.py"},
-                {**CURRENT, "extra_source_sha256": "engine/extra.py"}]
+        self.assertEqual(sorted(result["source_files_sha256"]), sorted(CURRENT))
+        bad = [INCOMPLETE, tuple(path for path in CURRENT if path != "engine/fill.py"), (*CURRENT, "engine/extra.py")]
         for paths in bad:
             with self.subTest(paths=paths):
-                probe = helper.probe(source_file_paths=paths, source_files_sha256={key: "d" * 64 for key in paths})
+                probe = helper.probe(source_files_sha256={key: "d" * 64 for key in paths})
                 caught = refused(helper.inspect, probe=probe)
             self.assertEqual(caught.code, "RUNTIME_MISMATCH")
 
@@ -146,13 +134,14 @@ class SourceIdentityTests(unittest.TestCase):
     def test_dynamic_ambiguous_unknown_or_missing_trusted_declaration_is_refused(self):
         variants = [b"", b"not Python !!!", b"RUNTIME_SOURCE_PATHS = make_paths()\n",
                     declaration(CURRENT) + declaration(INCOMPLETE),
+                    declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS += ()\n",
                     declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS.update({})\n",
                     declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS['x'] = 'x'\n",
-                    declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS |= {}\n",
-                    declaration({**CURRENT, "fill_source_sha256": "../outside.py"}),
+                    declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS |= ()\n",
+                    declaration((*CURRENT[:-1], "../outside.py")),
                     b"if True:\n    " + declaration(CURRENT),
-                    b"RUNTIME_SOURCE_PATHS = {**OTHER}\n",
-                    declaration(CURRENT).rstrip()[:-1] + b", 'fill_source_sha256': 'engine/fill.py'}\n"]
+                    b"RUNTIME_SOURCE_PATHS = (*OTHER,)\n",
+                    declaration((*CURRENT, "engine/fill.py"))]
         for source in variants:
             with self.subTest(source=source):
                 caught = refused(image._declared_source_paths, source)

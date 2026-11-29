@@ -230,7 +230,7 @@ def check_replay_image(output: Path) -> None:
     from engine.config import AUDIT_PATH, RUNTIME_SOURCE_PATHS
 
     shipped = {path.name for path in Path("/opt/trade/engine").glob("*.py")}
-    expected = {Path(path).name for path in (*RUNTIME_SOURCE_PATHS.values(), AUDIT_PATH)}
+    expected = {Path(path).name for path in (*RUNTIME_SOURCE_PATHS, AUDIT_PATH)}
     assert shipped == expected, sorted(shipped ^ expected)
     for name in sorted(expected - {"__init__.py"}):
         importlib.import_module(f"engine.{name.removesuffix('.py')}")
