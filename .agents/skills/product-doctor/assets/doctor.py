@@ -48,6 +48,7 @@ RECORDS = "docs/plans/doctor/"
 RECORDED = re.compile(r"^\| ([a-z]+) \| ((?:[^|\\]|\\.)+) \| (examined|failed|not examined) \| ((?:[^|\\]|\\.)*) \|",
                       re.MULTILINE)
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
+TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
 SHOWN = 400  # characters of a value kept
 
@@ -353,7 +354,7 @@ def net(args: argparse.Namespace) -> None:
     base, rev = commit(args.base), commit(args.tree)
     found = {"product": [0, 0], "tests": [0, 0], "other": [0, 0]}
     for added, removed, path in numstat(git("diff", "--numstat", "-z", "--no-renames", f"{base}...{rev}")):
-        kind = ("tests" if path.startswith("tests/") else "other" if path.startswith(NOT_PRODUCT) or path.endswith(".md")
+        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT) or path.endswith(".md")
                 else "product")
         found[kind][0] += added
         found[kind][1] += removed
