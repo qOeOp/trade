@@ -21,7 +21,7 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
 }) {
   const reading = liveReading(run.equity), symbols = run.symbols ?? [];
   const held = liveHeld(run), side = (s: string) => { const h = held.find((p) => p.symbol === s); return h ? (h.long ? "LONG" : "SHORT") : null; };
-  const warn = (s: string) => (heldGap(run.heldAlert, s, side(s) === "LONG") ? "No stop" : undefined);
+  const warn = (s: string) => (held.some((h) => h.symbol === s && heldGap(run.heldAlert, s, h.long)) ? "No stop" : undefined);
   const coinOf = (s: string): Coin => ({ symbol: s, side: side(s), warn: warn(s) });
   const traded = new Set((run.orders ?? []).filter((o) => o.event_type === "OrderFilled").map((o) => symbolOf(o.instrument_id)));
   const groups = coinGroups(symbols, side, (s) => traded.has(s), warn);

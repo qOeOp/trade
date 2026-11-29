@@ -39,7 +39,8 @@ test("a Live run holds each position its latest event leaves open, beside anothe
   assert.deepEqual(liveHeld(hedge).map((h) => [h.key, h.symbol, h.long]), [["P1", "BTCUSDT", true]]);
   // Every ended state is flat at Binance, and one ended by venue_flat may lack the close in its records.
   assert.deepEqual(liveHeld(run({ running: false, ended: true })), [], "an ended run holds nothing, whatever its last position event left");
-  assert.deepEqual(liveSnapshot(run({ running: false, ended: true })).held, []);
+  const ended = liveSnapshot(run({ running: false, ended: true }));
+  assert.deepEqual([ended.held, ended.working, ended.stops, ended.entries], [[], [], [], []], "nor any order: a stop it last saw accepted is not an open order");
 });
 
 test("the drawdown is from the highest equity; the deepest stays; the run stops the brake below the highest", () => {
