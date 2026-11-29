@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { backtestNote, useBacktest } from "../../state/backtest";
 import { usePaperService } from "../../state/paper";
 import { useAtom } from "../../state/atom";
@@ -7,11 +8,18 @@ import { useShown, useTargets } from "../../state/shown";
 import { ChartSkeleton } from "../../ui/Missing";
 import { ChartCard } from "./ChartCard";
 import { LiveRunCanvas } from "../live/LiveRunCanvas";
+import { RunStages } from "../runs/RunStages";
 
-// The page's one line when there is no chart to draw, or a chart skeleton while it is being read.
-const Empty = ({ children, busy = false }: { children: string; busy?: boolean }) => busy
-  ? <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island px-3 py-2"><ChartSkeleton note={children} /></section>
-  : <div className="grid h-full place-items-center"><p className="text-dense text-fg-faint">{children}</p></div>;
+// The page's one line when there is no chart to draw, or a chart skeleton while it is being read. With a version
+// selected its stage tabs head it where the chart's sit, so Live can be chosen before a chart is read, or without one.
+function Empty({ children, busy = false, stages = null }: { children: string; busy?: boolean; stages?: ReactNode }) {
+  const body = busy ? <ChartSkeleton note={children} /> : <div className="grid h-full place-items-center"><p className="text-dense text-fg-faint">{children}</p></div>;
+  if (!stages) return busy ? <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island px-3 py-2">{body}</section> : body;
+  return <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island">
+    <div className="flex min-h-(--header-h) shrink-0 items-center px-3 py-1"><span className="-ml-2">{stages}</span></div>
+    <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">{body}</div>
+  </section>;
+}
 
 /** What the page says while the page's server has a daemon that does not answer: the runs are not gone,
  *  and nothing is asked of the user, who may have no shell on the machine; the deployment restarts it. */
@@ -43,11 +51,12 @@ export function RunsPage() {
   if (service === "offline") return <Offline />;
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     if (version === null) return <Empty>Pick a version in the lineage, or a run in the toolbar</Empty>;
-    if (run) return <Empty busy>Reading the paper runs…</Empty>;
+    const stages = <RunStages backtest={trial !== null} paper={run !== null} />;
+    if (run) return <Empty busy stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : null;
-    if (!trial) return <Empty busy={service === "checking"}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
-    if (backtest?.kind !== "ready" || backtest.b.starting === null) return <Empty busy={backtest?.kind === "reading"}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
+    if (!trial) return <Empty busy={service === "checking"} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
+    if (backtest?.kind !== "ready" || backtest.b.starting === null) return <Empty busy={backtest?.kind === "reading"} stages={stages}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
     return (
       <div className="@container/page grid h-full min-h-0">
         <ChartCard {...card} run={null} view={backtest.b.cycles.some((c) => c.symbol === tab) ? tab! : "equity"} s={null} a={null} fills={[]} stretches={[]} paper={paper} />
