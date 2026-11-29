@@ -1,8 +1,8 @@
 """Live admission's Paper reconciliation (doctor 20261120-06; decided 2026-11-21 in
 docs/plans/stored-fields.zh.md).
 
-Live prepares a run only for a candidate with a reconciled Paper run: a sealed, complete run (ledger.run_journal.verdict) of
-the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
+Live starts a run only for a candidate with a reconciled Paper run (#3894 moved the check from preparation to start): a
+sealed, complete run (ledger.run_journal.verdict) of the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
 interruption (paper.compare.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
 at least one order group that agrees with its replay, no group whose difference is `unexplained`, no look-ahead suspect
 and no unexplained equity minute (`unreconciled`). Leverage need not match, and no duration is required.
@@ -10,8 +10,8 @@ and no unexplained equity minute (`unreconciled`). Leverage need not match, and 
 Nothing is stored. The serving control derives it in the background (`Reconciliation`): it lists the matching runs in
 the Paper database through its reader profile and compares each in a child container of its own image (`live
 paper-compare`, `compare_one`, under the root's paper-compare.lock in paper-compare-tmp/), whose standard output returns
-the result to the control's memory. A restart, each release included, derives it again. Preparation, which runs in
-`live web-command`, asks the serving control over its socket (`require`) and refuses LIVE_PAPER_UNRECONCILED, saying
+the result to the control's memory. A restart, each release included, derives it again. A run's first start, which runs
+in `live web-command`, asks the serving control over its socket (`require`) and refuses LIVE_PAPER_UNRECONCILED, saying
 why, until the answer is reconciled.
 """
 

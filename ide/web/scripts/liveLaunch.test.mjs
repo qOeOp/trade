@@ -184,15 +184,14 @@ test("replay evidence is read at the run's leverage, and waits for a valid one",
   assert.equal(model.launchLeverage(view(), {}), "3");
 });
 
-test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", async () => {
+test("the Paper reconciliation says it is comparing, why none matches, or which run does; it holds back Start, not the account check (#3894)", async () => {
   const paper = (state, reasons = []) => columns(view(), null, { source: source(found, { paper: { state, paperId: state === "reconciled" ? 7 : null, reasons } }) });
   const blocker = (state, reasons = []) => model.checkBlocker({ view: view(), source: source(found, { paper: { state, paperId: null, reasons } }), edits: {}, environment: "live" }, true);
   assert.deepEqual([row(paper("reconciled"), "paper").value, row(paper("reconciled"), "paper").mark], ["Paper 7", "pass"]);
-  assert.equal(blocker("reconciled"), null);
+  for (const state of ["reconciled", "checking", "unreconciled", "failed", "unknown"]) assert.equal(blocker(state), null, state);
   const checking = row(paper("checking", ["the serving Live control has not finished comparing this candidate's Paper runs"]), "paper");
   assert.equal(checking.mark, "wait");
   assert.match(checking.reason, /^Checking: .* The serving Live control has not finished comparing/);
-  assert.match(blocker("checking"), /Waiting for the Paper reconciliation/);
   const none = row(paper("unreconciled", ["Paper run 3: the run was held after an interruption"]), "paper");
   assert.deepEqual([none.value, none.mark], ["None", "fail"]);
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
@@ -206,14 +205,12 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   const active = (same) => row(columns(view(), null, { source: source(found, { paper: read("unreconciled"), paperActive: { paperId: 9, same } }) }), "paper").reason;
   assert.match(active(true), /Paper run 9 runs this version on these contracts\. Stop it on its run page to seal it; Live compares it once the market covers its minutes\.$/);
   assert.match(active(false), /Paper run 9 runs this version on other contracts; a version runs once at a time\./);
-  assert.equal(blocker("unreconciled"), "Needs a reconciled Paper run first (Strategy: Paper reconciliation).", "names the row, which may sit below the column's fold");
   // A comparison that failed says so, with its reason, instead of "Checking" for ever (#3912).
   const failed = row(paper("failed", ["Paper run 3: the comparison failed: the comparison container exited with status 137"]), "paper");
   assert.deepEqual([failed.value, failed.mark], ["Failed", "fail"]);
   assert.match(failed.reason, /^Paper run 3: the comparison failed: the comparison container exited with status 137\. Live compares again/);
-  assert.equal(blocker("failed"), "The Paper comparison failed (Strategy: Paper reconciliation).");
   assert.equal(row(paper("unknown"), "paper").mark, "wait");
-  assert.equal(model.ready(paper("checking")), false);
+  for (const state of ["checking", "unreconciled", "failed", "unknown"]) assert.equal(model.ready(paper(state)), false, state);
 });
 
 test("the account rows answer from the check: modes, funds, and a replay that started near the wallet", () => {

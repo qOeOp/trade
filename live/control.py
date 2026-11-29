@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 import hashlib
 from datetime import date, datetime
 from pathlib import Path
@@ -255,11 +256,6 @@ def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
     return state.encode(membership)
 
 
-def _reconciled(config: configuration.Configuration, ref: str):
-    """Preparation's Paper check: this runs in `live web-command`, so it asks the serving control (paper_view)."""
-    return lambda source_sha256, symbols: reconcile.require(config, ref, source_sha256, symbols)
-
-
 def _prepare(config: configuration.Configuration, root: Path, body: dict, request_id: str) -> None:
     """Prepare body's run: the candidate at the research head, the chosen contracts, their membership and the run
     settings, frozen in its manifest. Sent again, a published run is returned as it is (runs.prepared_locked), never
@@ -274,8 +270,7 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
         research_at = reader.resolved_commit
     manifest = runs.prepare_locked(root, run_id, research, research_at, candidate, symbols,
                                    _universe(config, symbols), path, config.runtime, **settings,
-                                   market_root=config.market_root, request_id=request_id, credential_ref=ref,
-                                   reconciled=_reconciled(config, candidate))
+                                   market_root=config.market_root, request_id=request_id, credential_ref=ref)
     # A failed review cannot open a venue connection.
     runs.review(research, manifest)
 
@@ -296,13 +291,15 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         run_id, mode = target["run_id"], LAUNCHES[action]
         if runs.sent_locked(root, run_id, mode, request_id) is not None:
             return  # sent again: no key read, no second runner
+        # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view).
+        reconciled = partial(reconcile.require, config) if action == "start" else None
         path = credentials.run_path_locked(root, run_id, mode)
         if action == "preflight":
             # The original preparation, read at its own research commit.
             runs.review(_profile(config), runs.read_manifest(root, run_id)[1])
         if action == "start":
             runs.require_confirmed_locked(root, run_id, body["confirm_real_orders"])
-        runs.launch_locked(root, run_id, path, mode, request_id=request_id)
+        runs.launch_locked(root, run_id, path, mode, request_id=request_id, reconciled=reconciled)
 
 
 def _require_demo(root: Path, action: str, target: dict, body: dict) -> None:

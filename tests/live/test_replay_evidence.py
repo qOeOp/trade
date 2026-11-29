@@ -131,17 +131,23 @@ class ReplayEvidenceTests(LiveFixture):
                 self.assertEqual(self.refused("falsified"), "LIVE_CANDIDATE_FALSIFIED")
             with patch.object(history, "require_unfalsified", return_value={"line": "rsi-root", "judged_on": "holdout"}):
                 self.assertTrue(self.prepare("passed")["evidence"])
-    def test_preparation_needs_a_reconciled_paper_run(self):
-        """20261120-06 (user 2026-11-21): the serving control's answer (live.reconcile.require), asked last."""
+
+    def test_a_start_needs_a_reconciled_paper_run_and_preparation_does_not(self):
+        """20261120-06 (user 2026-11-21), moved to start by #3894 (owner 2026-11-29): an unreconciled candidate is
+        prepared, so it can check the account, but its start is refused before any key or container."""
         asked = []
 
-        def unreconciled(source_sha256, symbols):
-            asked.append((source_sha256, symbols))
+        def unreconciled(*found):
+            asked.append(found)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "no sealed, complete Paper run of this source")
         self.explore()  # replay evidence that backs the run
-        self.assertEqual(self.refused("no-paper", reconciled=unreconciled), "LIVE_PAPER_UNRECONCILED")
-        self.assertEqual(asked, [(hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"])])
-        self.assertTrue(self.prepare("reconciled", reconciled=lambda *_: None)["evidence"])
+        self.assertTrue(self.prepare("no-paper")["evidence"])
+        with patch.object(runs, "_bound_credential", side_effect=AssertionError("key read")), \
+                patch.object(runs.host_runtime, "checked", side_effect=AssertionError("container")):
+            for reconciled in (unreconciled, None):
+                self.assertEqual(refused(launch, self.root, "no-paper", self.credentials, "run", scope=self.scope,
+                                         reconciled=reconciled, error=LiveRefusal).code, "LIVE_PAPER_UNRECONCILED")
+        self.assertEqual(asked, [("rsi@1", hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"])])
 
 
 @unittest.skipUnless(BINARY, SKIP)

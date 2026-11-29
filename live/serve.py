@@ -269,7 +269,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             done.wait(10)
 
     evidence = control.Evidence()
-    # Asked by the page and by preparation (live.reconcile.require); each ask starts a check in its own thread.
+    # Asked by the page and by a run's start (live.reconcile.require); each ask starts a check in its own thread.
     reconciliation = reconcile.Reconciliation()
 
     def reader():

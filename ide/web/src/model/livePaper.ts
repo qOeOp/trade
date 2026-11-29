@@ -1,4 +1,4 @@
-// The launch page's Paper reconciliation row (live/reconcile.py): preparing a run is refused LIVE_PAPER_UNRECONCILED
+// The launch page's Paper reconciliation row (live/reconcile.py): starting a run is refused LIVE_PAPER_UNRECONCILED
 // until the serving Live control, comparing in the background, holds a sealed Paper run of the candidate's source on
 // these contracts that matches its replay. The page asks the same control and says where that comparison stands.
 import type { LaunchRow } from "./liveLaunch";
@@ -30,12 +30,8 @@ export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing:
     mark: state === "reconciled" ? "pass" : state === "unreconciled" || state === "failed" ? "fail" : "wait",
     reason: state === "reconciled" ? "This sealed Paper run of the source on these contracts matches its replay."
       : state === "unreconciled" ? `${said(reasons)} ${active ? remains(active) : "Run it in Paper on these contracts; once that run is sealed and the market covers it, Live compares it again."}`
-      : state === "failed" ? `${said(reasons)} Live compares again on its own; Check account opens once a run matches.`
-      : state === "checking" ? `Checking: Live is comparing this source's Paper runs with their replay. Check account opens once one matches.${reasons.length ? ` ${said(reasons)}` : ""}${active ? ` ${remains(active)}` : ""}`
+      : state === "failed" ? `${said(reasons)} Live compares again on its own; Start opens once a run matches.`
+      : state === "checking" ? `Checking: Live is comparing this source's Paper runs with their replay. Start opens once one matches.${reasons.length ? ` ${said(reasons)}` : ""}${active ? ` ${remains(active)}` : ""}`
       : "The Live service did not answer just now. It is asked again in a moment." };
 }
 
-/** What the account check waits for on the Paper side, or null once a run reconciles. */
-export const paperBlocker = (paper: LivePaperRead | null): string | null =>
-  paper?.state === "reconciled" ? null : paper?.state === "unreconciled" ? "Needs a reconciled Paper run first (Strategy: Paper reconciliation)."
-  : paper?.state === "failed" ? "The Paper comparison failed (Strategy: Paper reconciliation)." : "Waiting for the Paper reconciliation (Strategy).";

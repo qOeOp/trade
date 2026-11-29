@@ -202,6 +202,8 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual(duplicate_status, 202, duplicate)
             self.assertEqual(docker.call_count, 2)
             self.assertEqual(limits.call_count, 2)
+            # Only the start asks for the Paper reconciliation (#3894), once.
+            control.reconcile.require.assert_called_once_with(self.config, "example@1", source_hash, ["BTCUSDT"])
             self.assertEqual((directory / "inputs" / "manifest.json").read_bytes(), manifest)
             launches = [row for row in runs.host_events(directory) if row["event"] == "launch_requested"]
             self.assertEqual([row["mode"] for row in launches], ["preflight", "run"])

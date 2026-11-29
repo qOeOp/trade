@@ -70,16 +70,16 @@ def prepare(*args, scope, **kwargs):
     from live import runs
     with scope.serialized(args[0]) as root:
         scope.admit_locked(root)
-        # The Paper check asks the serving control (live.reconcile); its own tests cover it.
-        return runs.prepare_locked(root, *args[1:], **{"reconciled": lambda *_: None, **kwargs})
+        return runs.prepare_locked(root, *args[1:], **kwargs)
 
 
-def launch(root, run_id, credentials, mode, *, scope):
-    """The locked launch the paired control runs, with the installed admission."""
+def launch(root, run_id, credentials, mode, *, scope, reconciled=lambda *_: None):
+    """The locked launch the paired control runs, with the installed admission. Start's Paper check asks the serving
+    control (live.reconcile); its own tests cover it."""
     from live import runs
     with scope.serialized(root) as root:
         scope.admit_locked(root)
-        return runs.launch_locked(root, run_id, credentials, mode)
+        return runs.launch_locked(root, run_id, credentials, mode, reconciled=reconciled)
 
 
 def maintain(root, run_id):
