@@ -65,8 +65,9 @@ running, cut short and at a limit.
   from what is shown.
 - **journey** [desktop phone]: on its own server as in **pages**, each task the user's words or `docs/plans/`
   name, walked from where the user arrives as a tree of steps: clicks and waits to what decides it (a number
-  or an action); whether that is the most prominent thing on its page; what the task draws twice or never
-  uses. A shorter path over data the product already has is a finding.
+  or an action); the page's gates against every refusal the server applies; whether what decides it is the most
+  prominent thing on its page; what the task draws twice (unless a `docs/plans/` decision keeps it) or never uses. A shorter path over data the product already has is a finding. A stand-in
+  backend serves the walk; what it stands in for stays unexamined.
 - **agents** [any]: from transcripts, skills that did not fire, reports that claim more than was done,
   duplicated work.
 - **burden** [any]: what the user was asked, made to decode or wait for.

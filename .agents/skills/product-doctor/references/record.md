@@ -40,8 +40,8 @@ component, id, proof or remedy.
 ## Record file
 
 Write one only for a full or themed audit (theme, signals, what it left out), or a diagnosis whose examined scope no issue holds: in Chinese, as
-`docs/plans/doctor/<yyyy-mm-dd>-<topic>.zh.md`. It links findings and repeats none. Never edit it once
-written; later state belongs in the issues.
+`docs/plans/doctor/<yyyy-mm-dd>-<topic>.zh.md`. It links findings and repeats none. It lands in a docs-only PR of its
+own, also when the task opens no other. Never edit it once written; later state belongs in the issues.
 
 ```markdown
 # <date> <topic>
