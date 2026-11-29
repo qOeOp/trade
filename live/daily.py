@@ -11,6 +11,7 @@ failures (live.notify). An execution record: nothing reaches a ledger, and the c
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 import json
@@ -209,8 +210,8 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path)
 
 # The comparison container
 
-def _clean(scratch: Path) -> None:
-    """Under the lock: the stage containers and working directories a stopped comparison left."""
+def _clean() -> None:
+    """Under the lock: the stage containers a stopped comparison left."""
     try:
         names = subprocess.run(["docker", "ps", "--all", "--filter", f"name=^{STAGE_PREFIX}", "--filter",
                                 "status=exited", "--filter", "status=created", "--format", "{{.Names}}"],
@@ -220,29 +221,30 @@ def _clean(scratch: Path) -> None:
                 subprocess.run(["docker", "rm", name], capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
-    for path in scratch.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path, ignore_errors=True)
 
 
-def _scratch(root: Path) -> Path:
-    """<root>/compare-tmp: a host directory mounted at its own path, so the stage containers the host's Docker
-    creates can mount what the comparison writes there (as Paper's TMPDIR, paper.serve.shared_tmpdir)."""
-    scratch = root / TMP
+@contextmanager
+def working(root: Path, name: str, prefix: str):
+    """A new directory under <root>/<name>, made the process's TMPDIR and removed after, once what a stopped
+    comparison left there is removed; the caller holds its comparison's lock. <root>/<name> is a host directory
+    mounted at its own path, so the stage containers the host's Docker creates can mount what the comparison writes
+    there (as Paper's TMPDIR, paper.serve.shared_tmpdir)."""
+    scratch = root / name
     if scratch.is_symlink():
         raise state.fail("LIVE_DIRECTORY", "the comparison's working directory is a symbolic link")
     scratch.mkdir(mode=0o700, exist_ok=True)
-    return scratch
-
-
-def _listed(root: Path) -> list[str]:
-    """The account's runs of this version (runs.earlier), under the caller's hold of the root."""
-    directory = root / "runs"
-    if not directory.is_dir() or directory.is_symlink():
-        return []
-    return sorted(path.name for path in directory.iterdir()
-                  if state.RUN_ID.fullmatch(path.name) and path.is_dir() and not path.is_symlink()
-                  and not runs.earlier(path))
+    for path in scratch.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+    attempt = Path(tempfile.mkdtemp(prefix=prefix, dir=scratch))
+    try:
+        os.environ["TMPDIR"] = str(attempt)
+        tempfile.tempdir = None
+        if Path(tempfile.gettempdir()).resolve() != attempt.resolve():
+            raise state.fail("LIVE_DIRECTORY", "the comparison's temporary directory is not its own")
+        yield attempt
+    finally:
+        shutil.rmtree(attempt, ignore_errors=True)
 
 
 def needed(root: Path, today: int) -> bool:
@@ -252,7 +254,7 @@ def needed(root: Path, today: int) -> bool:
     from live import compare
     try:
         with state.reading(Path(root)) as root:
-            listed = _listed(root)
+            listed = runs.listed(root)
     except LiveRefusal:
         return False  # no initialized root: no run
     for run_id in listed:
@@ -278,20 +280,14 @@ def run(root: Path, market_root: Path, today: str) -> dict:
     """live compare-daily: one pass over the account's runs; {state, runs: {run_id: record state}}."""
     root = Path(root).expanduser().absolute()
     with state.reading(root) as root:
-        listed = _listed(root)
+        listed = runs.listed(root)
     with state.lock(root / LOCK, blocking=False) as held:
         if not held:
             return {"state": "busy", "runs": {}}
-        scratch = _scratch(root)
-        _clean(scratch)
-        attempt = Path(tempfile.mkdtemp(prefix="day-", dir=scratch))
-        os.environ["TMPDIR"] = str(attempt)
-        tempfile.tempdir = None
-        if Path(tempfile.gettempdir()).resolve() != attempt.resolve():
-            raise state.fail("LIVE_DIRECTORY", "the comparison's temporary directory is not its own")
+        _clean()
         market = {"holds": "market", "root": str(market_root)}
         found = {}
-        try:
+        with working(root, TMP, "day-") as attempt:
             for run_id in listed:
                 try:
                     record = compare_run(root, market, run_id, clock.day_ns(date.fromisoformat(today)), attempt)
@@ -300,8 +296,6 @@ def run(root: Path, market_root: Path, today: str) -> dict:
                         found[run_id] = record["state"]
                 except Exception:
                     found[run_id] = "unreadable"  # never a reason to skip the others
-        finally:
-            shutil.rmtree(attempt, ignore_errors=True)
     return {"state": "done", "runs": found}
 
 
@@ -349,25 +343,25 @@ def tick(root: Path, market_root: Path, now: int, last: int | None) -> int | Non
     return now
 
 
-def launch(root: Path, market_root: Path, now: int) -> str:
-    """Start one comparison container and wait for it; what happened, for tests and logs. Outside a container
-    (the control run by hand) it does nothing."""
+def child(prefix: str, command: list[str]) -> subprocess.CompletedProcess | None:
+    """Run `python -m cli.main *command` in a comparison container of this control's image (launch_argv) and wait for
+    it, stopping it after CONTAINER_SECONDS (TimeoutExpired). Outside a container (the control run by hand) it runs
+    nothing: None."""
     identity = os.environ.get("HOSTNAME", "")
     if not CONTAINER_MARK.exists() or not identity:
-        return "outside"
+        return None
+    found = json.loads(subprocess.run(["docker", "inspect", "--type", "container", identity], capture_output=True,
+                                      text=True, timeout=60, check=True).stdout)[0]
+    argv = launch_argv(found, prefix, command)
     try:
-        found = json.loads(subprocess.run(["docker", "inspect", "--type", "container", identity], capture_output=True,
-                                          text=True, timeout=60, check=True).stdout)[0]
-        argv = launch_argv(found, "trade-live-daily", ["live", "compare-daily", "--root", str(root), "--market-root",
-                                                       str(market_root), "--today", metrics.utc_day(now)])
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError):
-        return "uninspected"
-    name = argv[argv.index("--name") + 1]
-    try:
-        subprocess.run(argv, capture_output=True, timeout=CONTAINER_SECONDS, check=False)
+        return subprocess.run(argv, capture_output=True, text=True, timeout=CONTAINER_SECONDS, check=False)
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "stop", name], capture_output=True, timeout=120, check=False)
-        return "stopped"
-    except OSError:
-        return "failed"
-    return "ran"
+        subprocess.run(["docker", "stop", argv[argv.index("--name") + 1]], capture_output=True, timeout=120,
+                       check=False)
+        raise
+
+
+def launch(root: Path, market_root: Path, now: int) -> None:
+    """One comparison container (child), waited for."""
+    child("trade-live-daily", ["live", "compare-daily", "--root", str(root), "--market-root", str(market_root),
+                               "--today", metrics.utc_day(now)])

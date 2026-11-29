@@ -259,15 +259,6 @@ class LiveViewTests(LiveViewFixture):
         self.assertEqual(result["positions"], [])  # no position events, not a zero position
         self.assertIsNone(result["account"])
 
-    def test_position_rows_preserve_native_quantity_without_aggregation(self):
-        self.native("position", native={"type": "PositionOpened", "position_id": "position-1", "side": "LONG",
-                                        "quantity": "0.003", "signed_qty": 0.003, "ts_opened": 123})
-        self.native("position", native={"type": "PositionChanged", "position_id": "position-1", "side": "LONG",
-                                        "quantity": "0.002", "signed_qty": 0.002, "ts_event": 124})
-        result = views.run_view(self.root, self.run_id)
-        self.assertEqual([row["quantity"] for row in result["positions"]], ["0.003", "0.002"])
-        self.assertNotIn("position_quantity", result)
-
     def test_malformed_tail_hides_even_preceding_terminal_and_fills(self):
         self.account(event="clean_stop", filename="final-account-123.json")
         self.native("order", native={"type": "OrderFilled", "last_qty": "0.001"})

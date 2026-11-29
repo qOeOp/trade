@@ -259,6 +259,19 @@ class EvidenceReadAheadTests(unittest.TestCase):
         self.assertEqual(evidence.view(self.KEY), {"state": "found", "tolerance": str(EVIDENCE_TOLERANCE),
                                                    "replays": [{"trial_id": 7, "starting_balance_usdt": "1000"}]})
 
+    def test_the_page_asking_again_reads_an_unknown_answer_again(self):
+        """#3937: request() started a read only for a key still checking, so an unknown answer stayed unknown."""
+        evidence = control.Evidence()
+        found = [{"trial_id": 7, "starting_balance_usdt": "1000"}]
+        with patch.object(control, "_profile"), patch.object(control.Evidence, "RETRY_NS", 0), \
+                patch.object(control.reconcile.threading, "Thread",
+                             side_effect=lambda target, args, daemon: unittest.mock.Mock(start=lambda: target(*args))), \
+                patch.object(runs, "replay_evidence", side_effect=[RuntimeError("image unreadable"), found]):
+            evidence.request(self.config, self.KEY)
+            self.assertEqual(evidence.request(self.config, self.KEY)["state"], "unknown")
+            evidence.request(self.config, self.KEY)
+        self.assertEqual(evidence.view(self.KEY)["state"], "found")
+
     def test_the_most_recently_asked_keys_are_kept(self):
         evidence = control.Evidence()
         keys = [("a" * 32, "b" * 64, (f"K{index}USDT",), "3") for index in range(control.Evidence.LIMIT + 1)]
