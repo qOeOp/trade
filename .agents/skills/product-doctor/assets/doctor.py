@@ -388,7 +388,6 @@ def run(args: argparse.Namespace) -> None:
             kept.write(str(error).encode())
         else:
             # Outside the caller's group, the command no longer dies with it: a stopped run stops its group first.
-            stop = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
             try:
                 with suppress(subprocess.TimeoutExpired):
                     status = started.wait(timeout=args.timeout)
@@ -399,7 +398,6 @@ def run(args: argparse.Namespace) -> None:
                 except ProcessLookupError:
                     pass
                 started.wait()  # reaped also when a stopped run exits here
-                signal.signal(signal.SIGTERM, stop)
         kept.seek(0)
         output = kept.read()
     digest = hashlib.sha256(output).hexdigest()
@@ -695,7 +693,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
     declared.add_argument("--objects", type=named, default=[], help="comma-separated, of those scan lists")
     one = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
-                          "(`bash -c` for its syntax, with pipefail). Its whole output is kept beside the row, so pipe "
+                          "(`bash -c` for its syntax, with pipefail: a writer that `head` or `grep -q` stops fails it too). Its whole output is kept beside the row, so pipe "
                           "nothing to shorten it, and what it leaves in its process group is stopped; what starts a "
                           "session of its own is not. Output another subject's run of the item also gave counts for "
                           "neither: print what was checked", 3600)
@@ -734,6 +732,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         raise SystemExit("run needs `-- COMMAND`")
     if args.function is scan:
         return scan(args)
+    # A stopped command unwinds, so that it stops what it started and removes its worktrees.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     args.directory = args.directory.resolve()
     roots = {Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()}
     if not any(args.directory.is_relative_to(root) for root in roots):

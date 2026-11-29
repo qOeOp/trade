@@ -122,6 +122,16 @@ class DoctorTests(unittest.TestCase):
         head = "import subprocess\ndef probe(): return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True), ''\n"
         self.assertIn(self.broken, self.probed(head, "--tree", self.broken)["main"]["observed"])  # a checkout, for git
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+        (self.home / "wait.py").write_text("import time\ndef probe(): time.sleep(60)\n")
+        stopped = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "w", self.home / "wait.py",
+                                    "--tree", self.broken])
+        for _ in range(300):
+            if len(self.git("worktree", "list").splitlines()) > 1:
+                break
+            time.sleep(0.1)
+        stopped.terminate()
+        stopped.wait(timeout=30)
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 
