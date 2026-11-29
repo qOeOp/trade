@@ -102,7 +102,9 @@ class CommandTests(unittest.TestCase):
 
     @classmethod
     def stop_temp(cls):
-        cls.call("ledger", "service", "stop", "--ledger", cls.ledger)
+        code, _, err = cls.call("ledger", "service", "stop", "--ledger", cls.ledger)
+        if code != 0:  # the root stays while its server may still run
+            raise AssertionError(f"ledger service stop exited {code}: {err}")
         shutil.rmtree(cls.ledger_root, ignore_errors=True)
 
     @classmethod
