@@ -334,8 +334,8 @@ def bar_months_through(market: Market) -> dict[date, date]:
 
 def followed_metrics(market: Market) -> dict[str, date]:
     """{contract: its last day} of the contracts whose metrics are followed, those holding a file in the table's newest
-    month or the one before it (the newer may not have begun for every contract) that still trade after that day: a
-    delisted contract's metrics end with its bars. market.follow keeps each current, whichever import added it."""
+    month or the one before it (the newer may not have begun for every contract) that still trade after that day when
+    it lies more than metrics.SETTLE_DAYS before the bars' last: a delisted contract's metrics end with its bars. market.follow keeps each current, whichever import added it."""
     held = entries(market, "metrics")
     if not held:
         return {}
@@ -346,8 +346,11 @@ def followed_metrics(market: Market) -> dict[str, date]:
         if moment is not None:
             symbol = str(entry.symbol)
             latest[symbol] = max(latest.get(symbol, clock.ms_day(moment)), clock.ms_day(moment))
+    from market.metrics import SETTLE_DAYS  # metrics imports files
     bars = last_day(market, "bar")
-    lagging = {symbol: day for symbol, day in latest.items() if bars is not None and day < bars}
+    # Within SETTLE_DAYS of the bars a contract's metrics may still be published: only later is a bar read.
+    lagging = {symbol: day for symbol, day in latest.items()
+               if bars is not None and day < bars - timedelta(days=SETTLE_DAYS)}
     traded = _traded_after(market, lagging)
     return {symbol: day for symbol, day in latest.items() if symbol not in lagging or symbol in traded}
 

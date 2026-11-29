@@ -187,13 +187,17 @@ class Commits(Directory):
         self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 2, 10))
 
     def test_a_contract_whose_trades_ended_with_its_metrics_holds_nothing_back(self):
-        """#3977: a delisted contract's last metrics day is its last bar day; one still trading holds the head back."""
+        """#3977: a delisted contract's last metrics day is its last bar day; one still trading, or within SETTLE_DAYS, holds the head back."""
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1), ("DELUSDT", "LAST", FEB + 2 * DAY, 1),
                                                 ("ETHUSDT", "LAST", FEB + 9 * DAY, 1)])]),
                     ("metrics", FEB_1, "BTCUSDT", [metrics("BTCUSDT", [FEB + 9 * DAY])]),
                     ("metrics", FEB_1, "DELUSDT", [metrics("DELUSDT", [FEB + 2 * DAY])])])
         market = files.open_market(self.profile, "reader")
         self.assertEqual(files.latest_day(market), date(2025, 2, 10))
+        self.write([("metrics", FEB_1, "NEWUSDT", [metrics("NEWUSDT", [FEB + 7 * DAY])])])
+        with patch.object(files, "file_batches", wraps=files.file_batches) as read:  # within SETTLE_DAYS: no bar read
+            self.assertEqual(files.latest_day(market), date(2025, 2, 8))
+        self.assertEqual({tuple(call.args[2]) for call in read.call_args_list}, {("DELUSDT",)})
         self.write([("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 4 * DAY])])])
         self.assertEqual(files.latest_day(market), date(2025, 2, 5))
 
