@@ -41,7 +41,6 @@ class ProbeTests(unittest.TestCase):
         value = {"runtime_contract": CONTRACT, "engine_version": "fixture", "python_version": "fixture",
                  "dependency_lock_sha256": "b" * 64, "audit_source_sha256": "c" * 64,
                  "effective_config": {"fixture": True}, "source_files_sha256": {field: "d" * 64 for field in SOURCE_PATHS},
-                 "source_file_paths": dict(SOURCE_PATHS),
                  "effective_config_sha256": hashlib.sha256(b'{"fixture":true}').hexdigest()}
         return {**value, **changes}
 
@@ -70,7 +69,7 @@ class ProbeTests(unittest.TestCase):
             with self.subTest(actual=actual):
                 caught = refused(self.inspect, actual=actual)
             self.assertEqual(caught.code, "RUNTIME_MISMATCH")
-        for probe, code in ((self.probe(source_file_paths={}), "RUNTIME_PROBE_INVALID"),
+        for probe, code in ((self.probe(source_files_sha256={}), "RUNTIME_PROBE_INVALID"),
                             (self.probe(source_files_sha256={field: "x" * 64 for field in SOURCE_PATHS}),
                              "RUNTIME_PROBE_INVALID"),
                             (self.probe(effective_config_sha256="0" * 64), "RUNTIME_MISMATCH"),
@@ -91,10 +90,9 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(CONTRACT, described["runtime_contract"])
         dockerfile = Path(__file__).resolve().parents[2] / "engine/runtime/Dockerfile"
         self.assertIn(f'{image.CONTRACT_LABEL}="{described["runtime_contract"]}"', dockerfile.read_text())
-        self.assertEqual(described["source_file_paths"], SOURCE_PATHS)
         root = Path(__file__).resolve().parents[2]
-        for field, path in SOURCE_PATHS.items():
-            self.assertEqual(described["source_files_sha256"][field], hashlib.sha256((root / path).read_bytes()).hexdigest())
+        self.assertEqual(described["source_files_sha256"],
+                         {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in SOURCE_PATHS})
         self.assertEqual(described["audit_source_sha256"],
                          hashlib.sha256((root / LAYOUT["audit_path"]).read_bytes()).hexdigest())
 
@@ -197,7 +195,7 @@ class ResolveTests(unittest.TestCase):
 
 
 # A revision's runtime files: its declared source paths, auditor and lock (runtime.image._require_build reads them).
-FILES = {path: path.encode() for path in [*SOURCE_PATHS.values(), LAYOUT["audit_path"], LAYOUT["lock_path"]]}
+FILES = {path: path.encode() for path in [*SOURCE_PATHS, LAYOUT["audit_path"], LAYOUT["lock_path"]]}
 FILES["engine/config.py"] = ("RUNTIME_SOURCE_PATHS = " + repr(SOURCE_PATHS) + "\n").encode()
 
 
@@ -213,9 +211,7 @@ FILES[LAYOUT["lock_path"]] = lock()
 
 def build_inspection(files: dict) -> dict:
     """The probe's source, auditor and lock hashes of an image holding `files`."""
-    return {"source_files_sha256": {field: hashlib.sha256(files[path]).hexdigest()
-                                    for field, path in SOURCE_PATHS.items()},
-            "source_file_paths": dict(SOURCE_PATHS),
+    return {"source_files_sha256": {path: hashlib.sha256(files[path]).hexdigest() for path in SOURCE_PATHS},
             "audit_source_sha256": hashlib.sha256(files[LAYOUT["audit_path"]]).hexdigest(),
             "dependency_lock_sha256": engine_config.dependency_lock_sha256(files[LAYOUT["lock_path"]])}
 
@@ -291,11 +287,11 @@ class MainBuildTests(unittest.TestCase):
             with self.subTest(options=options):
                 caught = refused(lambda: self.check(**options))
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
-        for field in ("runner_source_sha256", "fingerprint_source_sha256"):
-            other = self.inspection({**self.FILES, SOURCE_PATHS[field]: b"changed code"})
-            with self.subTest(field=field):
+        for path in ("engine/run.py", "engine/compare.py"):
+            other = self.inspection({**self.FILES, path: b"changed code"})
+            with self.subTest(path=path):
                 caught = refused(self.check, inspection=other)
-            self.assertIn(SOURCE_PATHS[field], caught.message)
+            self.assertIn(path, caught.message)
 
 
 class CiBuildTests(unittest.TestCase):
@@ -336,7 +332,7 @@ class CiBuildTests(unittest.TestCase):
                      "changed lock": (self.identity(side), {**FILES, LAYOUT["lock_path"]: lock(pin="1.1")}),
                      "changed auditor": (self.identity(side), {**FILES, LAYOUT["audit_path"]: b"changed code"}),
                      "changed runner": (self.identity(side),
-                                        {**FILES, SOURCE_PATHS["runner_source_sha256"]: b"changed code"})}
+                                        {**FILES, "engine/run.py": b"changed code"})}
             with patch("runtime.image.CHECKOUT", checkout), patch("runtime.image._image", return_value=unlabelled):
                 for case, (identity, files) in cases.items():
                     with self.subTest(case=case):

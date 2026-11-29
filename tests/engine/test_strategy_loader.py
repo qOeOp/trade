@@ -190,8 +190,8 @@ class StrategyLoaderTests(unittest.TestCase):
         metadata = {**strategy_metadata(loaded), **runtime_source_metadata()}
         self.assertEqual(metadata["source_sha256"], self.digest)
         repo = Path(__file__).resolve().parents[2]
-        for field, path in metadata["source_file_paths"].items():
-            self.assertEqual(metadata[field], hashlib.sha256((repo / path).read_bytes()).hexdigest())
+        for path, digest in metadata["source_files_sha256"].items():
+            self.assertEqual(digest, hashlib.sha256((repo / path).read_bytes()).hexdigest())
 
     def universe(self) -> Path:
         path = self.root / "membership.json"

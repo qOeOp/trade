@@ -83,7 +83,7 @@ class ReplayClosureTests(unittest.TestCase):
     def test_both_lists_are_the_replay_closure(self):
         expected = closure()
         engine_copies = {path for path in local_copies(REPLAY_DOCKERFILE) if path.startswith("engine/")}
-        for name, listed in (("RUNTIME_SOURCE_PATHS", {*RUNTIME_SOURCE_PATHS.values(), AUDIT_PATH}),
+        for name, listed in (("RUNTIME_SOURCE_PATHS", {*RUNTIME_SOURCE_PATHS, AUDIT_PATH}),
                              ("replay.Dockerfile COPY", engine_copies)):
             with self.subTest(name=name):
                 self.assertEqual(listed, expected)

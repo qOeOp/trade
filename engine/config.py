@@ -56,22 +56,22 @@ def symbol_of(native_id) -> str:
 # engine.audit and engine.compare, which is all the replay image holds (runtime.image.LAYOUTS and
 # engine/runtime/replay.Dockerfile name the same paths; tests/runtime/test_replay_closure.py keeps them equal).
 ROOT = Path(__file__).resolve().parents[1]
-RUNTIME_SOURCE_PATHS = {
-    "package_source_sha256": "engine/__init__.py",
-    "config_source_sha256": "engine/config.py",
-    "runner_source_sha256": "engine/run.py",
-    "load_source_sha256": "engine/load.py",
-    "report_source_sha256": "engine/report.py",
-    "fingerprint_source_sha256": "engine/compare.py",
-    "strategy_source_sha256": "engine/strategy.py",
-    "fill_source_sha256": "engine/fill.py",
-    "order_rules_source_sha256": "engine/order_rules.py",
-    "protection_source_sha256": "engine/protection.py",
-    "warmup_source_sha256": "engine/warmup.py",
-    "history_source_sha256": "engine/history.py",
-    "klines_source_sha256": "engine/klines.py",
-    "native_csv_source_sha256": "engine/native_csv.py",
-}
+RUNTIME_SOURCE_PATHS = (
+    "engine/__init__.py",
+    "engine/config.py",
+    "engine/run.py",
+    "engine/load.py",
+    "engine/report.py",
+    "engine/compare.py",
+    "engine/strategy.py",
+    "engine/fill.py",
+    "engine/order_rules.py",
+    "engine/protection.py",
+    "engine/warmup.py",
+    "engine/history.py",
+    "engine/klines.py",
+    "engine/native_csv.py",
+)
 AUDIT_PATH = "engine/audit.py"
 
 
@@ -596,8 +596,8 @@ def effective_configuration(config: RunnerConfiguration) -> EffectiveConfigurati
 def runtime_source_metadata() -> dict:
     """The runtime source files' hashes, independent of any strategy revision."""
     return {
-        **{field: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for field, path in RUNTIME_SOURCE_PATHS.items()},
-        "source_file_paths": RUNTIME_SOURCE_PATHS.copy(),
+        "source_files_sha256": {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+                                for path in RUNTIME_SOURCE_PATHS},
     }
 
 
@@ -650,7 +650,7 @@ def describe(config: RunnerConfiguration) -> dict:
     lock = ROOT / "uv.lock"
     if not lock.is_file():
         raise Refusal("DEPENDENCY_LOCK_MISSING", f"{lock} is missing")
-    missing = [path for path in (*RUNTIME_SOURCE_PATHS.values(), AUDIT_PATH) if not (ROOT / path).is_file()]
+    missing = [path for path in (*RUNTIME_SOURCE_PATHS, AUDIT_PATH) if not (ROOT / path).is_file()]
     if missing:
         raise Refusal("SOURCE_FILE_MISSING", ", ".join(missing))
     metadata = runtime_source_metadata()
@@ -660,8 +660,7 @@ def describe(config: RunnerConfiguration) -> dict:
         "engine_version": engine_version,
         "python_version": sys.version.split()[0],
         "dependency_lock_sha256": dependency_lock_sha256(lock.read_bytes()),
-        "source_files_sha256": {key: value for key, value in metadata.items() if key.endswith("_source_sha256")},
-        "source_file_paths": metadata["source_file_paths"],
+        "source_files_sha256": metadata["source_files_sha256"],
         "audit_source_sha256": hashlib.sha256((ROOT / AUDIT_PATH).read_bytes()).hexdigest(),
         "effective_config": effective.values,
         "effective_config_sha256": effective.digest,

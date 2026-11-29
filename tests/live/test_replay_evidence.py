@@ -25,7 +25,7 @@ from shared.refusals import refuse
 from tests.helpers import refused
 
 UNFALSIFIED = runs.admission.unfalsified  # LiveFixture stands it in; the history test below reads the ledger
-CODE = {"source_files_sha256": {"run_source_sha256": "1" * 64}, "audit_source_sha256": "2" * 64,
+CODE = {"source_files_sha256": {"engine/run.py": "1" * 64}, "audit_source_sha256": "2" * 64,
         "dependency_lock_sha256": "3" * 64}
 
 
