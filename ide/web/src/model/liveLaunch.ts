@@ -109,7 +109,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   const wallet = venue?.wallet ?? null, available = venue?.available ?? null, budget = wallet === null ? null : cashFloor(wallet);
   const funds = wallet !== null && available !== null ? Math.min(Number(wallet), Number(available)) : null;
   const evidence = source?.read === "found" && launchSymbols(source, edits) ? source.evidence : null;
-  const unbacked = evidence?.state === "missing";
+  const unbacked = evidence?.state === "missing" && /^(LIVE_EVIDENCE_|$)/.test(check?.code ?? "");
   const found = evidence?.state === "found" ? evidence : null, tolerance = found ? Number(found.tolerance) : 0;
   const nearest = wallet !== null && found?.replays.length
     ? found.replays.reduce((best, row) => Math.abs(Number(row.balance) - Number(wallet)) < Math.abs(Number(best.balance) - Number(wallet)) ? row : best) : null;
