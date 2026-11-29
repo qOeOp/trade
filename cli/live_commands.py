@@ -58,6 +58,11 @@ def live_release_inspect(args):
     return {"state": release.idle_locked(live_scope.root)}
 
 
+def live_demo_probe(args):
+    from live import demo_probe
+    return demo_probe.probe(args.configuration, args.environment, args.symbol, args.quantity)
+
+
 def live_status(args):
     from live import runs
     return runs.observe(args.root, args.run_id)
@@ -122,6 +127,20 @@ COMMANDS = [
         "{state: idle|busy|unavailable}; all three observations return exit 0 and only idle permits release admission",
         "LIVE_CONFIG; LIVE_RECORD_UNAVAILABLE; unavailable when custody or execution cannot be verified; busy while "
         "a runner or account slot remains active"), CONFIGURATION),
+    command(live_demo_probe, "live", "demo-probe", "place the fixed reduce-only order probe on Binance Demo Trading (a "
+         "workstation's Demo-only control; live.demo_probe)", (
+        "the Demo-only control's snapshot (deploy/live_demo.py) and its selected Demo key, under its account lock",
+        "on Binance Demo Trading only: a limit entry above the contract's market cap, a reduce-only MARKET close, the "
+        "entry again, a reduce-only STOP_MARKET of the whole position near the price, then cancellation and a "
+        "reduce-only limit close of what is left; each order at most 100 USDT at the mark; nothing in any database or "
+        "the private root",
+        "symbol, quantity, terms, steps [{step, sent {method, path, params}, status, answer} or the order or "
+        "position read after it], note; never a credential",
+        "LIVE_DEMO_ONLY (another environment or control); LIVE_DEMO_PROBE (quantity, account mode or holdings); "
+        "LIVE_RELEASE_UNAVAILABLE; LIVE_CREDENTIAL_UNAVAILABLE; LIVE_ACCOUNT_UNAVAILABLE"),
+         CONFIGURATION, option("--environment", required=True, help="demo; any other is refused"),
+         option("--symbol", required=True, help="a USD-M perpetual whose MARKET_LOT_SIZE.maxQty is below its LOT_SIZE.maxQty"),
+         option("--quantity", required=True, help="the position, above the market cap")),
     command(live_status, "live", "status", "read private execution and unresolved account custody", (
         "the private manifest, lifecycle, native observations and retained container state",
         "nothing: observation does not archive logs, recycle containers or release custody; "
