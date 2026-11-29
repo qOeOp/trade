@@ -25,8 +25,9 @@ def paper_start(args):
     if args.research_at and not db.COMMIT_HASH.fullmatch(args.research_at):
         raise refuse("USAGE_ERROR", "--research-at is a full commit hash")
     return runs.start(_paper(args), profiles.market(args.market), args.market_day, args.candidate,
-                      None if args.universe else args.symbols, args.runtime, args.duration_seconds, args.op_id,
-                      research=db.profile(args.research_ledger), research_at=args.research_at, leverage=args.leverage)
+                      args.symbols, args.runtime, args.duration_seconds, args.op_id,
+                      research=db.profile(args.research_ledger), research_at=args.research_at, leverage=args.leverage,
+                      pool=bool(args.universe))
 
 
 def paper_resume(args):
@@ -80,14 +81,15 @@ COMMANDS = [
         "paper_id, candidate, source_sha256, image_ref, symbols, market_day, directory, containers, "
         "ledger_commit, write_status (a replay gives paper_id, write_status, directory)",
         "PAPER_RUN_ACTIVE (this source already runs); PAPER_MEMORY_FULL (its reservation exceeds the free paper memory); EMPTY_SYMBOLS; "
-        "UNIVERSE_EMPTY (no --symbols and no member for the current month); "
+        "UNIVERSE_EMPTY (--universe pool and no member for the current month); NO_LAST_REPLAY (neither --symbols nor "
+        "--universe, and no research replay of the candidate); "
         "PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or on_load); "
         "UNKNOWN_CANDIDATE, BAD_REF; RUNTIME_UNAVAILABLE; LEDGER_KIND (--ledger is not a Paper database); "
         "PAPER_START_FAILED (the containers did not start; the run is sealed with START_FAILED, write_status written)"),
          PAPER, MARKET, MARKET_DAY, option("--candidate", required=True, help=CANDIDATE_HELP),
-         one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT"),
-                option("--universe", choices=("pool",), help="every member of the current month among the contracts this deployment's market holds"),
-                required=True),
+         one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT (default: the contracts of "
+                                                    "the candidate's last research replay)"),
+                option("--universe", choices=("pool",), help="every member of the current month among the contracts this deployment's market holds")),
          option("--runtime", help=EXECUTION_DEFAULT_HELP),
          option("--research-ledger", help="the research ledger the candidate is read from (default: the "
                                           "active one)"),

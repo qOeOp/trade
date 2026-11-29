@@ -156,7 +156,8 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
                 mock.patch.object(runs, "seal", return_value={"paper_id": 7}) as seal:
-            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile)
+            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
+                             pool=True)
         return caught, seal
 
     def test_an_input_write_failure_after_the_declaration_seals_start_failed(self):
@@ -202,7 +203,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
-            runs.start.__wrapped__(self.profile, {}, None, candidate, None, None, research=self.research)
+            runs.start.__wrapped__(self.profile, {}, None, candidate, None, None, research=self.research, pool=True)
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")

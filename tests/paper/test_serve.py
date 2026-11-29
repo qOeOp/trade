@@ -153,11 +153,11 @@ class GateTests(unittest.TestCase):
             with self.subTest(body):
                 caught = refused(daemon.start, body, error=serve.Failure)
             self.assertEqual(caught.body["code"], "USAGE_ERROR")
-        # A non-ASCII coin is a contract as replay takes it (market.sources.SYMBOL): it reaches the candidate read.
-        daemon.research_profile = "research"
-        with mock.patch.object(serve.db, "read_as_of", side_effect=RuntimeError("read")), \
-                self.assertRaisesRegex(RuntimeError, "read"):
-            daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
+        # A non-ASCII coin is a contract as replay takes it (market.sources.SYMBOL): it reaches `paper start`.
+        daemon.lock, daemon.starting, daemon.market, daemon.runtime, daemon.research = threading.Lock(), set(), None, None, "r"
+        daemon.cli = mock.Mock()
+        daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
+        daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r")
 
 
 class ListenTests(unittest.TestCase):
