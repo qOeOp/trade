@@ -240,11 +240,12 @@ def _failures(path: Path) -> list[dict] | None:
 def _refusal(directory: Path, container) -> str | None:
     """Why a failed account check refused, from the runner's output the control keeps once it is ended (runs._recycle,
     as `live logs` reads it): the code of its last line, which engine.live main prints, if it is a known one."""
-    name = _text(container)
-    if name is None or (directory / "containers").is_symlink():
-        return None
+    name, kept = _text(container), os.path.join(directory, "containers") + os.sep
+    path = os.path.normpath(runs._log_file(directory, name or ""))
+    if name is None or not path.startswith(kept) or (directory / "containers").is_symlink():
+        return None  # a name that leaves the kept directory, or one that is a link, is never read
     try:
-        fd = os.open(runs._log_file(directory, name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 return None

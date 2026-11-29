@@ -546,6 +546,7 @@ class LiveViewTests(LiveViewFixture):
                 result = views.run_view(self.root, self.run_id)
                 self.assertEqual((result["host"]["state"], result["host"]["refusal"]), ("preflight_failed", code))
                 self.assertNotIn("SECRET", json.dumps(result))
+        self.assertIsNone(views._refusal(self.directory, "../inputs/manifest.json"))  # never outside the kept output
         log.unlink()
         log.symlink_to(self.directory / "inputs" / "manifest.json")
         self.assertIsNone(views.run_view(self.root, self.run_id)["host"]["refusal"])
