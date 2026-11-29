@@ -384,7 +384,9 @@ class LiveWebControlTests(unittest.TestCase):
                     status, refused = self.execute("prepare", None, body)
                     self.assertEqual((status, refused["error"]["code"]), (400, code), refused)
         for path in ("/api/live/candidates/../1", "/api/live/candidates/example/0",
-                     "/api/live/candidates/example/1/evidence/btcusdt", "/api/live/candidates/example/1/evidence/../x"):
+                     "/api/live/candidates/example/1/evidence/3/btcusdt", "/api/live/candidates/example/1/evidence/3/../x",
+                     "/api/live/candidates/example/1/evidence/BTCUSDT", "/api/live/candidates/example/1/evidence/126/BTCUSDT",
+                     "/api/live/candidates/example/1/evidence/03/BTCUSDT"):
             with self.subTest(path=path), self.assertRaises(LiveRefusal):
                 serve.read(self.config, path, evidence=control.Evidence())
         self.assertEqual(list(self.root.iterdir()), [self.root / "account.lock"])
@@ -406,21 +408,28 @@ class LiveWebControlTests(unittest.TestCase):
             status, body = self.call("GET", "/api/live/candidates/example/9")
             self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
             self.read_candidate.side_effect = None
-            status, body = self.call("GET", "/api/live/candidates/example/2/evidence/BTCUSDT")
+            decided = {"state": "falsified", "line": "line-a", "candidate": "example@2", "judged_on": "holdout",
+                       "missing": [], "holdout": {"annual_return": 0.01, "mark_max_drawdown": 0.2}}
+            with patch.object(control.admission, "history", return_value=decided) as history:
+                status, body = self.call("GET", "/api/live/candidates/example/2/history")
+            self.assertEqual((status, body["data"]), (200, {**decided, "research_at": self.HEAD}), body)
+            self.assertEqual(history.call_args.args[1:], (self.HEAD, self.origin()["source_sha256"],
+                                                          self.config.market_root), "the head preparation reads")
+            status, body = self.call("GET", "/api/live/candidates/example/2/evidence/3/BTCUSDT")
             self.assertEqual(status, 503, "only the serving control reads evidence")
             evidence = control.Evidence()
             with patch.object(evidence, "request", wraps=evidence.request) as asked, \
                     patch.object(control.threading, "Thread") as thread:
-                found = serve.read(self.config, "/api/live/candidates/example/2/evidence/ETHUSDT,BTCUSDT",
+                found = serve.read(self.config, "/api/live/candidates/example/2/evidence/5/ETHUSDT,BTCUSDT",
                                    evidence=evidence)
             self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
                                      "research_at": self.HEAD})
             self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
-                                                       ("ETHUSDT", "BTCUSDT")))
+                                                       ("ETHUSDT", "BTCUSDT"), "5"))
             thread.assert_called_once()  # a new key starts its read now, not at the next background pass
             # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
             with patch.object(evidence, "request", return_value={}) as asked:
-                serve.read(self.config, "/api/live/candidates/example/2/evidence/"
+                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
                            "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", evidence=evidence)
             self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
 

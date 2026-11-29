@@ -13,8 +13,15 @@ type LiveCredentialDto = {
 /** Whether a Paper run of the candidate's source on chosen contracts reconciles with its replay, as the serving control
  *  last compared (live/control.py paper_view, GET /candidates/<id>/<rev>/paper/<SYM,SYM>). Preparation asks it again. */
 export type LivePaperReadDto = { state: "checking" | "reconciled" | "unreconciled"; paper_id: number | null; reasons: string[]; source_sha256: string };
-/** A candidate's replay evidence on chosen contracts at the research head, as the serving control reads it ahead of
- *  preparation (live/control.py Evidence, GET /candidates/<id>/<rev>/evidence/<SYM,SYM>). Preparation checks it again. */
+/** A candidate's closing history test at the research head, as preparation reads it (live/control.py history_view,
+ *  GET /candidates/<id>/<rev>/history). Preparation checks it again. */
+export type LiveHistoryReadDto = {
+  state: "passed" | "falsified" | "undecided"; line: string | null; candidate: string | null; judged_on: string | null;
+  missing: string[]; holdout: { annual_return: number | null; mark_max_drawdown: number | null } | null; research_at: string;
+};
+/** A candidate's replay evidence on chosen contracts at a leverage at the research head, as the serving control reads it
+ *  ahead of preparation (live/control.py Evidence, GET /candidates/<id>/<rev>/evidence/<LEVERAGE>/<SYM,SYM>).
+ *  Preparation checks it again. */
 export type LiveEvidenceReadDto = {
   state: "checking" | "found" | "missing" | "unknown";
   replays: { trial_id: number; starting_balance_usdt: string }[]; tolerance: string; research_at: string;

@@ -1,12 +1,12 @@
 /** Live's Runs data owner. Views receive observations/actions; mounting only reads the chosen run. */
 import { useEffect, useState } from "react";
-import type { LiveEvidenceRead, LivePaperRead, LiveRun, LiveSource, LiveTradingActions, LiveTradingView } from "../model/liveTrading";
+import type { LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveRun, LiveSource, LiveTradingActions, LiveTradingView } from "../model/liveTrading";
 import { liveEvidencePresentation, liveSourcePresentation } from "../model/liveTradingMap";
 import type { LineageWidget, Targets } from "../model/types";
 import { useView, useWidget } from "../model/view";
 import { lineOf } from "../lib/lines";
 import { liveApi, LiveApiError } from "../lib/liveTradingApi";
-import type { LiveCandidateDto, LiveEvidenceReadDto, LivePaperReadDto } from "../lib/liveTradingDto";
+import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHistoryReadDto, LivePaperReadDto } from "../lib/liveTradingDto";
 import { polled } from "../lib/polled";
 import { useResearchLines } from "./researchLines";
 import { useAtom } from "./atom";
@@ -66,14 +66,33 @@ export function useLiveSource(version: string | null): LiveSource | null {
   return liveSourcePresentation(version, !candidate ? "absent" : read?.candidate === candidate ? read.found : "reading", null);
 }
 
-/** The candidate's replay evidence on `symbols` at the research head, asked of the serving Live control and asked
- *  again while it is checking (or did not answer); null until a found candidate and valid contracts are given. */
-export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null): LiveEvidenceRead | null {
-  const candidate = source?.read === "found" ? source.candidate : null, key = candidate && symbols ? `${candidate}/${symbols.join(",")}` : null;
+/** The candidate's closing history test at the research head (live/control.py history_view), asked of the Live
+ *  control once per found candidate, again after a while when it did not answer. Null until a candidate is found. */
+export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | null {
+  const candidate = source?.read === "found" ? source.candidate : null;
+  const [found, setFound] = useState<{ candidate: string; history: LiveHistoryRead } | null>(null);
+  useEffect(() => {
+    if (!candidate) return;
+    const ask = () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate)}/history`).then((read): LiveHistoryRead => ({
+      state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing,
+      holdout: read.holdout && { annualReturn: read.holdout.annual_return, maxDrawdown: read.holdout.mark_max_drawdown } }),
+    (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [], holdout: null }));
+    return polled(ask, (read) => read.state === "unknown" ? UNKNOWN_MS : null, (history) => setFound({ candidate, history })).stop;
+  }, [candidate]);
+  return !candidate ? null : found?.candidate === candidate ? found.history
+    : { state: "checking", line: null, judgedOn: null, missing: [], holdout: null };
+}
+
+/** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control
+ *  and asked again while it is checking (or did not answer); null until a found candidate, valid contracts and a valid
+ *  leverage are given. Only replays at the run's leverage back it (live/runs.py _evidence). */
+export function useLiveEvidence(source: LiveSource | null, symbols: readonly string[] | null, leverage: string | null): LiveEvidenceRead | null {
+  const candidate = source?.read === "found" ? source.candidate : null;
+  const key = candidate && symbols && leverage ? `${candidate}/${leverage}/${symbols.join(",")}` : null;
   const [found, setFound] = useState<{ key: string; evidence: LiveEvidenceRead } | null>(null);
   useEffect(() => {
-    if (!key || !candidate || !symbols) return;
-    const ask = () => liveApi<LiveEvidenceReadDto>(`${candidatePath(candidate)}/evidence/${symbols.join(",")}`).catch(() => null);
+    if (!key || !candidate || !symbols || !leverage) return;
+    const ask = () => liveApi<LiveEvidenceReadDto>(`${candidatePath(candidate)}/evidence/${leverage}/${symbols.join(",")}`).catch(() => null);
     return polled(ask, (read) => read?.state === "checking" ? CHECKING_MS : !read || read.state === "unknown" ? UNKNOWN_MS : null,
       (read) => setFound({ key, evidence: read ? liveEvidencePresentation(read) : { state: "unknown", replays: [], tolerance: "0" } })).stop;
   }, [key]);

@@ -229,6 +229,11 @@ class UnfalsifiedTests(unittest.TestCase):
         self.assertEqual(self.refused(self.line("one", failed)), ("CANDIDATE_FALSIFIED", ["one"]))
         self.assertEqual(self.refused(self.line("one", passed), self.line("two", failed)),
                          ("CANDIDATE_FALSIFIED", ["two"]), "falsified on any line it was tested on")
+        # The Live launch page shows the same decision before preparation, with the deciding test's holdout.
+        found = report_history.decision(self.SOURCE, [self.line("one", passed), self.line("two", failed)])
+        self.assertEqual((found["state"], found["line"], found["holdout"]),
+                         ("falsified", "two", {"annual_return": 0.25, "mark_max_drawdown": 0.12}))
+        self.assertEqual(report_history.decision(self.SOURCE, [])["state"], "undecided")
 
     def test_an_undecided_verdict_is_refused_apart_and_names_what_it_lacks(self):
         self.assertEqual(self.refused(), ("HISTORY_UNDECIDED", ["line history"]), "no history trial of the source")

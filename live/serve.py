@@ -32,6 +32,7 @@ ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 # percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded.
 CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]{0,8})"
 SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
+LEVERAGE = r"[1-9][0-9]{0,2}"  # a run's leverage as the page types it; control.evidence_view bounds it
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -101,19 +102,22 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
          evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None) -> dict:
     if path == "/api/live":
         return control.listing(config, binding=binding)
-    match = re.fullmatch(CANDIDATE + r"(?:/(evidence|paper)/(" + SYMBOLS + "))?", path)
+    match = re.fullmatch(CANDIDATE + r"(?:/(history)|/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
+                         + SYMBOLS + "))?", path)
     if match:
         ref = f"{match[1]}@{match[2]}"
-        if match[3] is None:
-            return control.candidate(config, ref)
-        symbols = configuration.symbols(unquote(match[4]).split(","))
-        if match[3] == "paper":
+        if match[3]:
+            return control.history_view(config, ref)
+        if match[4]:
             if reconciliation is None:  # derived only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "Paper runs are compared by the serving Live control")
-            return control.paper_view(config, reconciliation, ref, symbols)
-        if evidence is None:  # read only by the serving control, in the background
-            raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
-        return control.evidence_view(config, evidence, ref, symbols)
+            return control.paper_view(config, reconciliation, ref, configuration.symbols(unquote(match[5]).split(",")))
+        if match[6]:
+            if evidence is None:  # read only by the serving control, in the background
+                raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
+            return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[8]).split(",")),
+                                         match[7])
+        return control.candidate(config, ref)
     match = re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
         return control.run_view(config, match[1])

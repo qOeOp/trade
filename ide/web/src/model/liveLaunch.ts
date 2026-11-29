@@ -3,6 +3,7 @@
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
+import { historyBlocker, historyRow, targetRow } from "./liveHistory";
 import { paperBlocker, paperRow } from "./livePaper";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 /** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
@@ -40,6 +41,11 @@ export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"])
 const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) => edits.contracts ?? source?.lastSymbols?.join(", ") ?? null;
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
+/** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */
+export const launchLeverage = (view: LiveTradingView, edits: LaunchInput["edits"]) => {
+  const leverage = value(view, edits, "leverage");
+  return leverage !== null && /^(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-5])$/.test(leverage) ? leverage : null;
+};
 
 /** Runs other than `self` that still hold the account or may: running, unresolved, or holding its slot. */
 export const holding = (runs: readonly LiveRun[], self: string | null): LiveRun[] =>
@@ -50,21 +56,17 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
   const missing = closed ?? (!source ? NO_VERSION : source.read === "absent"
     ? "This version is no candidate Live can run: the research ledger does not hold it, or its source does not load."
     : source.read === "reading" ? "Reading the candidate from the research ledger." : "Live did not answer. It is asked again in a moment.");
-  const evidence = found && symbols ? source?.evidence ?? null : null;
+  const leverage = value(view, edits, "leverage"), leverageOk = launchLeverage(view, edits) !== null;
+  const evidence = found && symbols && leverageOk ? source?.evidence ?? null : null;
   const replays = evidence?.replays.map((row) => row.balance).join(" · ");
-  const leverage = value(view, edits, "leverage"), leverageOk = leverage !== null && /^(?:[1-9]|[1-9][0-9]|1[01][0-9]|12[0-5])$/.test(leverage);
+  // Why the evidence and Paper rows wait on this page's own rows; null once contracts and leverage are valid.
+  const pending = found && !closed ? !symbols ? "Waits for valid contracts." : !leverageOk ? "Waits for a valid leverage." : null : null;
   const ret = reading?.annual_return ?? null, dd = reading?.max_drawdown ?? null;
-  const target = (label: string, got: number | null, want: number | null | undefined, higher: boolean): LaunchRow => ({
-    id: label, label, value: got === null ? null : percent(got), source: "Research reading of this candidate", editable: false, required: false,
-    mark: got === null || want == null ? "shown" : (higher ? got >= want : got <= want) ? "pass" : "fail",
-    reason: !source ? "Shown once a version is selected." : want == null ? "Your line has no target set. Shown only; it does not block starting."
-      : got === null ? `Target ${higher ? "at least" : "at most"} ${percent(want)}. No research reading of this candidate in the graph drawn.`
-      : `Target ${higher ? "at least" : "at most"} ${percent(want)}. Shown only; it does not block starting.`,
-  });
   const waiting = !found && (source?.read === "reading" || source?.read === "unknown") && !closed;
   return [
     { id: "candidate", label: "Candidate", value: source?.candidate ?? null, source: "Version selected in the research graph", editable: false,
-      required: true, mark: found ? "shown" : waiting ? "wait" : "fail", reason: found ? null : missing },
+      required: true, mark: found ? "pass" : waiting ? "wait" : "fail", reason: found ? null : missing },
+    historyRow(found ? source?.history ?? null : null, waiting, found ? null : closed ?? (waiting ? null : "Read once a version Live can run is selected.")),
     // Found with the candidate, so shown only: the Candidate row holds the gate and says why.
     { id: "source", label: "Source", value: found ? found.sourceHash!.slice(0, 12) : null, mono: true, source: "The candidate's registered source in the ledger",
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
@@ -78,18 +80,18 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
       reason: leverage === null ? closed ?? missing : !leverageOk ? "A whole number from 1 to 125."
         : `Must equal ${symbols && symbols.length > 1 ? "each contract's" : "the contract's"} leverage at Binance, with cross margin; the account check compares them.` },
     !evidence ? { id: "evidence", label: "Replay evidence", value: null, source: "Research ledger", editable: false, required: true,
-      mark: found && !symbols && !closed ? "fail" : waiting ? "wait" : "fail", reason: found && !symbols && !closed ? "Waits for valid contracts." : missing }
+      mark: waiting ? "wait" : "fail", reason: pending ?? missing }
       : { id: "evidence", label: "Replay evidence", source: "Research ledger, read by the Live service", editable: false, required: true,
         value: evidence.state === "found" ? `${evidence.replays.length} replay${evidence.replays.length === 1 ? "" : "s"}` : evidence.state === "missing" ? "None" : null,
         unit: evidence.state === "found" ? `at ${replays} USDT` : null,
         mark: evidence.state === "found" ? "pass" : evidence.state === "missing" ? "fail" : "wait",
-        reason: evidence.state === "found" ? "Passed replays of this source on these contracts, on the execution image's replay code."
-          : evidence.state === "missing" ? "No passed replay of this candidate on these contracts runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger."
+        reason: evidence.state === "found" ? `Passed replays of this source on these contracts at ${leverage}×, on the execution image's replay code.`
+          : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger.`
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
-    paperRow(evidence ? source?.paper ?? null : null, waiting, found && !symbols && !closed ? "Waits for valid contracts." : missing),
-    target("Max drawdown", dd, targets?.max_drawdown, false),
-    target("Annual return", ret, targets?.annual_return, true),
+    paperRow(evidence ? source?.paper ?? null : null, waiting, pending ?? missing),
+    targetRow(!!source, "Max drawdown", dd, targets?.max_drawdown, false),
+    targetRow(!!source, "Annual return", ret, targets?.annual_return, true),
   ];
 }
 
@@ -202,6 +204,8 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   if (!canPrepare) return "Live takes no new runs right now.";
   if (!source) return NO_VERSION;
   if (source.read !== "found") return source.read === "absent" ? "This version cannot run live (Strategy: Candidate)." : "Waiting for the candidate.";
+  const history = historyBlocker(source.history);
+  if (history) return history;
   if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
   if (!selectedCredential(input.view, input.environment)) return `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
   return paperBlocker(source.paper ?? null);
