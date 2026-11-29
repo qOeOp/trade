@@ -57,7 +57,7 @@ names, else the first that holds unless the last two audits took it (harm aside)
    (say which stay out of reach); then the object much changed or longest unexamined, `outside` too,
    under what it has longest gone without of the remaining groups of [lenses.md](references/lenses.md).
 
-Declare one to three objects of `scan` and their tests, and those lines of the groups that apply to them (a listed one
+Declare one to three objects and their tests, and those lines of the groups that apply to them (a listed one
 as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
 
 ## Full audit
@@ -109,8 +109,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
-   and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, or changes a test
-   bar or CI gate, is an `authority` item: ask the user; adding a missing guard is not.
+   and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, or adds or changes
+   a test bar or CI gate, is an `authority` item: ask the user.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim but for `SECURITY.md`'s rows, spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
