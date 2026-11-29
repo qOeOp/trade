@@ -1,13 +1,16 @@
 """Run an audit's commands and probes and derive its claims from what they returned, so that the audit does not grade
-itself. Evidence is kept in one directory under the temporary root; nothing else is written. Advice only: it edits no
-issue and gates nothing.
+itself. Evidence is kept in one directory under the temporary root; beside it only each tree's detached worktree is
+written, and removed after. Advice only: it edits no issue and gates nothing.
 
 Run from a checkout under the project environment: `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`.
-Trees are `git archive` copies, so a probe never sees uncommitted changes or the checkout the environment points at.
+Trees are detached worktrees of a commit, so a probe never sees uncommitted changes or the checkout the environment
+points at, and the product's own git calls find a checkout.
 
 A probe is a Python file whose `probe()` returns (observed, expected): equal means the property holds, unequal shows
 the defect, an exception or exit means the probe is broken. Its `control()` returns the same for an input on
-which both the state and the observed reading must be the other: one reading for every input proves nothing. A cost probe's `setup(n)` returns the callable to time at size n.
+which both the state and the observed reading must be the other: one reading for every input proves nothing; whole
+readings are compared, only their start is shown. A probe reads a defect where the claim is one: for a removal, that the
+copy without the part still passes. A cost probe's `setup(n)` returns the callable to time at size n.
 
 A SUBJECT is OBJECT:SCENARIO. An object is a path of the tree, two joined with `+` for the contract between them, or
 `@name` for something outside the tree. A path counts for the object of `scan` that holds it; the files of the root are
@@ -22,7 +25,6 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
 import hashlib
-import io
 import json
 import math
 import os
@@ -32,7 +34,6 @@ import signal
 import statistics
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 from typing import Any
@@ -52,7 +53,7 @@ SHOWN = 400  # characters of a value kept
 
 # Runs in a child process: argv is (tree, result file, probe file, function, size or "").
 CHILD = r'''
-import json, pathlib, runpy, sys, time
+import hashlib, json, pathlib, runpy, sys, time
 tree, out, probe, name, size = sys.argv[1:]
 found = runpy.run_path(probe, run_name="doctor_probe")
 if size:
@@ -64,8 +65,8 @@ elif name not in found:
     result = {"state": "none"}
 else:
     observed, expected = found[name]()
-    result = {"state": "holds" if observed == expected else "defect",
-              "observed": repr(observed)[:SHOWN], "expected": repr(expected)[:SHOWN]}
+    result = {"state": "holds" if observed == expected else "defect", "observed": repr(observed)[:SHOWN],
+              "observed_sha256": hashlib.sha256(repr(observed).encode()).hexdigest(), "expected": repr(expected)[:SHOWN]}
 root = pathlib.Path(tree).resolve()
 names = {path.name for path in root.iterdir() if path.is_dir()}
 for module in list(sys.modules.values()):
@@ -111,18 +112,20 @@ def commit(rev: str) -> str:
 
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
-    """A copy of `rev`, with the paths in `reverted` as its parent holds them."""
+    """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
     with tempfile.TemporaryDirectory(prefix="doctor-tree-") as name:
-        root = Path(name).resolve()
-        with tarfile.open(fileobj=io.BytesIO(git("archive", rev))) as archive:
-            archive.extractall(root, filter="data")
-        for path in reverted:
-            (root / path).unlink(missing_ok=True)
-        before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
-        if before:
-            with tarfile.open(fileobj=io.BytesIO(git("archive", f"{rev}^", "--", *before))) as archive:
-                archive.extractall(root, filter="data")
-        yield root
+        root = Path(name).resolve() / "tree"
+        git("worktree", "add", "--quiet", "--detach", str(root), rev)
+        try:
+            for path in reverted:
+                (root / path).unlink(missing_ok=True)
+            before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
+            if before:
+                git("-C", str(root), "checkout", f"{rev}^", "--", *before)
+            yield root
+        finally:
+            with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
+                git("worktree", "remove", "--force", str(root))
 
 
 def child(root: Path, code: str, args: Sequence[str], timeout: float) -> tuple[Any, str]:
@@ -150,7 +153,7 @@ def verdict(main: dict, control: dict | None) -> str:
         return "broken"
     if control is None:
         return "uncontrolled"
-    if main["state"] == control["state"] or main["observed"] == control["observed"]:
+    if main["state"] == control["state"] or main["observed_sha256"] == control["observed_sha256"]:
         return "indiscriminate"  # one reading for both inputs may be a constant, whatever was expected of each
     return "shown" if main["state"] == "defect" else "absent"
 
@@ -363,6 +366,14 @@ def written(path: Path | None) -> int | None:
     return path.stat().st_mtime_ns if path and path.is_file() else None
 
 
+def piped(command: Sequence[str]) -> list[str]:
+    """The command, its `bash -c` or `zsh -c` script failing when any part of a pipe does, not only the last."""
+    at = next((at for at, arg in enumerate(command[1:2], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", arg)), None)
+    if command and Path(command[0]).name in ("bash", "zsh") and at and len(command) > at + 1:
+        return [*command[:at + 1], "set -o pipefail; " + command[at + 1], *command[at + 2:]]
+    return list(command)
+
+
 def run(args: argparse.Namespace) -> None:
     known(args.item, args.subject, commit("HEAD"))
     before = written(args.artifact)
@@ -372,7 +383,7 @@ def run(args: argparse.Namespace) -> None:
         try:
             # A group of its own, so that what the command leaves in it is told from every other process; output to a
             # file, which no process it leaves holds open for the run to wait on.
-            started = subprocess.Popen(args.command, stdout=kept, stderr=subprocess.STDOUT, start_new_session=True)
+            started = subprocess.Popen(piped(args.command), stdout=kept, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as error:
             kept.write(str(error).encode())
         else:
@@ -420,7 +431,7 @@ def probe(args: argparse.Namespace) -> None:
     data = args.probe.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if args.refutes and not any(row["kind"] == "probe" and row["id"] == args.id for row in rows(args.directory)):
-        raise SystemExit(f"{args.id} names no claim")
+        raise SystemExit(f"{args.id} names no probe; a claim recorded by `run` is refuted by a `run` under its subject")
     if args.refutes and any(row["kind"] == "probe" and row["id"] == args.id and row["probe_sha256"] == digest
                             for row in rows(args.directory)):
         raise SystemExit("this is the claim's own probe; a refutation is written without it")
@@ -684,8 +695,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
     declared.add_argument("--objects", type=named, default=[], help="comma-separated, of those scan lists")
     one = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
-                          "(`bash -c` for its syntax). Its output is kept beside the row, and what it leaves in its "
-                          "process group is stopped; what starts a session of its own is not", 3600)
+                          "(`bash -c` for its syntax, with pipefail). Its whole output is kept beside the row, so pipe "
+                          "nothing to shorten it, and what it leaves in its process group is stopped; what starts a "
+                          "session of its own is not. Output another subject's run of the item also gave counts for "
+                          "neither: print what was checked", 3600)
     one.add_argument("item")
     one.add_argument("subject")
     one.add_argument("--artifact", type=Path, help="the file the command writes that shows the result (a page's text)")
@@ -703,7 +716,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     three.add_argument("commit")
     for parsed in (one, two, three):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
-    four = add("unexamined", unexamined, "name what a pass did not reach; the audit is then partial", 0)
+    four = add("unexamined", unexamined, "name what a pass did not reach; the audit is partial until a run of the same "
+                                         "ITEM and SUBJECT exercises it", 0)
     four.add_argument("item")
     four.add_argument("subject")
     four.add_argument("why", help="what stopped it")
