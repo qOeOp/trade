@@ -137,10 +137,16 @@ class OrderRuleTests(unittest.TestCase):
         self.assertEqual(([text.rsplit(": ", 1)[1] for _, text in breaches], orders),
                          (["an order is on its strategy instance's own contract"], []))
 
-    def test_a_long_enough_gtd_entry_is_sent(self):
-        breaches, orders = replay({1: lambda s: s.submit_order(s.limit(price="90.00", time_in_force=TimeInForce.GTD,
-            expire_time=s.expiry(605)))})
+    def test_a_gtd_entry_needs_605_seconds_from_its_submit(self):
+        # A replay counts the lead from the clock at submit_order (Paper counts a held entry's from there too, #3658).
+        def entry(seconds):
+            return {1: lambda s: s.submit_order(s.limit(price="90.00", time_in_force=TimeInForce.GTD,
+                                                        expire_time=s.expiry(seconds)))}
+        breaches, orders = replay(entry(605))
         self.assertEqual((breaches, [row["status"] for row in orders]), ([], ["EXPIRED"]))  # sent; expires at bar 12
+        breaches, orders = replay(entry(604))
+        self.assertEqual(([text.rsplit(": ", 1)[1] for _, text in breaches], orders),
+                         (["a GTD order expires at least 605 seconds after it is submitted"], []))
 
     def test_a_gtd_expiry_with_a_fraction_of_a_second_is_refused(self):
         # Binance's client denies it before sending, so no path sends it. `clock + 660 s` is the fixture clock's
