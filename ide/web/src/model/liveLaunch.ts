@@ -109,7 +109,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
   const wallet = venue?.wallet ?? null, available = venue?.available ?? null, budget = wallet === null ? null : cashFloor(wallet);
   const funds = wallet !== null && available !== null ? Math.min(Number(wallet), Number(available)) : null;
   const evidence = source?.read === "found" && launchSymbols(source, edits) ? source.evidence : null;
-  const unbacked = evidence?.state === "missing";
+  const unbacked = evidence?.state === "missing" && /^(LIVE_EVIDENCE_|$)/.test(check?.code ?? "");
   const found = evidence?.state === "found" ? evidence : null, tolerance = found ? Number(found.tolerance) : 0;
   const nearest = wallet !== null && found?.replays.length
     ? found.replays.reduce((best, row) => Math.abs(Number(row.balance) - Number(wallet)) < Math.abs(Number(best.balance) - Number(wallet)) ? row : best) : null;
@@ -125,7 +125,6 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
-          && (!check.code || check.code === "LIVE_EVIDENCE_MISSING" || check.code === "LIVE_EVIDENCE_BALANCE")
         ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
         : check?.state === "failed" ? check.code ? refusalText(check.code)
         : "Live refused the account. Its reason shows here once Live has kept the check's output, if the runner named a known one; the run's logs on the server (live logs) hold every line."
