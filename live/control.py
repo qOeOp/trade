@@ -23,6 +23,7 @@ LAUNCHES = {"preflight": "preflight", "start": "run", "reconcile": "reconcile"} 
 
 MESSAGES = {
     "LIVE_RELEASE_UNAVAILABLE": "This Live control is not accepting new operations during release handover.",
+    "LIVE_DEMO_ONLY": "This workstation's Live control trades only Binance Demo Trading.",
     "LIVE_CONFIG": "Check the candidate and the supported run settings.",
     "LIVE_SOURCE_MISSING": "This version is no candidate Live can run: it is absent at the research head or its source does not load.",
     "LIVE_SYMBOLS": "Name distinct Binance USDT perpetuals such as BTCUSDT.",
@@ -291,6 +292,21 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         runs.launch_locked(root, run_id, path, mode, request_id=request_id)
 
 
+def _require_demo(root: Path, action: str, target: dict, body: dict) -> None:
+    """A Demo-only control (authority.Local) saves, removes and binds only `demo` keys and prepares and launches only
+    `demo` runs; STOP and maintenance stay available."""
+    if action in {"credential_save", "credential_remove"}:
+        environment = target["environment"]
+    elif action == "prepare":
+        environment = body["config"]["environment"]
+    elif action in LAUNCHES:
+        environment = runs.read_manifest(root, target["run_id"])[1]["config"]["environment"]
+    else:
+        return
+    if environment != "demo":
+        raise state.fail("LIVE_DEMO_ONLY", "this Live control trades only Binance Demo Trading")
+
+
 def _credential_ref(request_id: str) -> str:
     """A save's version reference: stable for this one upload intent, never a key fingerprint."""
     return hashlib.sha256(("live-credential:" + request_id).encode()).hexdigest()[:32]
@@ -394,6 +410,8 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             _require_unused(root, request_id, action, subject)
             if action != "stop":  # STOP stays available during a release handover
                 scope.admit_locked(root, maintenance=action == "maintain")
+            if scope.demo_only:
+                _require_demo(root, action, subject, body)
             _operation(config, action, subject, body, root, request_id)
         return (202 if action in LAUNCHES else 200), {
             "ok": True, "data": {"request_id": request_id, "action": action, **subject}}

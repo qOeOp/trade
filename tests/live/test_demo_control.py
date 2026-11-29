@@ -1,0 +1,168 @@
+"""A workstation's Demo-only Live control (authority.Local, deploy/live_demo.py): fake key values, isolated roots and a
+fake Docker only."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from deploy import live_configuration, live_demo
+from deploy.release_host import durable_json
+from engine.live_errors import LiveRefusal
+from live import authority, control, credentials, inventory, runs, state
+from tests.helpers import refused
+
+RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64
+SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "b" * 64
+KEY, SECRET = "fake-demo-key", "fake-demo-secret"
+
+
+def prepared(root: Path, run_id: str, environment: str) -> None:
+    directory = root / "runs" / run_id
+    for name in ("inputs", "out"):
+        state.private_directory(directory / name)
+    source, universe = b"class Example: pass\n", b"{}"
+    state.write_new(directory / "inputs/strategy.py", source)
+    state.write_new(directory / "inputs/universe.json", universe)
+    manifest = {"format": runs.MANIFEST_FORMAT, "run_id": run_id, "research_at": "a" * 32,
+                "source": {"entry_class": "Example", "source_sha256": hashlib.sha256(source).hexdigest()},
+                "universe_sha256": hashlib.sha256(universe).hexdigest(), "symbols": ["ETHUSDT"],
+                "config": {"environment": environment}}
+    state.write_new(directory / "inputs/manifest.json", state.encode(manifest))
+    state.append(directory / "lifecycle.jsonl", "prepared", run_id, credential_ref="a" * 32)
+
+
+class LocalAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name).resolve()
+        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
+        self.scope = authority.from_file(self.file, None)
+        self.root = self.scope.root
+        clear = patch.object(inventory, "require_clear", lambda root: None)
+        clear.start()
+        self.addCleanup(clear.stop)
+
+    def execute(self, action, body, target=None):
+        return control.execute(self.scope.config, action, target, body)
+
+    def code(self, answer):
+        return answer[1].get("error", {}).get("code")
+
+    def test_only_the_snapshot_of_its_own_directory_and_no_release_state_gives_authority(self):
+        self.assertIsInstance(self.scope, authority.Local)
+        self.assertEqual(self.root, self.work / "live-demo" / "root")
+        copy = self.work / "configuration.json"
+        copy.write_bytes(self.file.read_bytes())
+        self.assertEqual(refused(lambda: authority.from_file(copy, None), error=LiveRefusal).code,
+                         "LIVE_RELEASE_UNAVAILABLE")
+        with patch.object(live_configuration, "RELEASE_STATE", self.work):
+            self.assertEqual(refused(lambda: authority.from_file(self.file, None), error=LiveRefusal).code,
+                             "LIVE_RELEASE_UNAVAILABLE")
+        release = state.read(self.file)
+        release["format"] = live_configuration.CONTROL
+        durable_json(self.file, release)
+        self.assertEqual(refused(lambda: authority.retained(self.scope.config, None), error=LiveRefusal).code,
+                         "LIVE_RELEASE_UNAVAILABLE")
+
+    def test_live_keys_runs_and_launches_are_refused_before_any_effect(self):
+        before = sorted(str(path) for path in self.root.rglob("*"))
+        answer = self.execute("credential_save", {"request_id": "save-live-key", "environment": "live",
+                                                  "api_key": KEY, "api_secret": SECRET})
+        self.assertEqual(self.code(answer), "LIVE_DEMO_ONLY")
+        prepare = {"request_id": "prepare-live-run", "run_id": "live-run", "candidate": "example@1",
+                   "symbols": ["ETHUSDT"], "credential_ref": "c" * 32,
+                   "config": {"environment": "live", "duration_seconds": None, "leverage": "3", "drawdown_brake": "0.1"}}
+        with patch.object(runs, "prepare_locked", side_effect=AssertionError("prepared")):
+            self.assertEqual(self.code(self.execute("prepare", prepare)), "LIVE_DEMO_ONLY")
+        self.assertEqual(before, sorted(str(path) for path in self.root.rglob("*")))
+        prepared(self.root, "live-run", "live")
+        with patch.object(runs, "launch_locked", side_effect=AssertionError("launched")):
+            for action in ("preflight", "reconcile"):
+                self.assertEqual(self.code(self.execute(action, {"request_id": f"{action}-live-run"}, "live-run")),
+                                 "LIVE_DEMO_ONLY")
+
+    def test_a_demo_key_is_saved_as_the_page_saves_one(self):
+        answer = self.execute("credential_save", {"request_id": "save-demo-key", "environment": "demo",
+                                                  "api_key": KEY, "api_secret": SECRET})
+        self.assertEqual(answer[0], 200, answer)
+        listing = control.listing(self.scope.config)
+        self.assertEqual(listing["credentials"]["live"], [])
+        self.assertEqual([row["selected"] for row in listing["credentials"]["demo"]], [True])
+
+
+class FakeDocker(live_demo.Docker):
+    """Records every docker argv and stdin; answers the control's socket requests."""
+
+    def __init__(self, answers):
+        self.calls, self.answers = [], list(answers)
+        super().__init__(run=self.fake)
+
+    def fake(self, argv, input=None, **kwargs):
+        self.calls.append((argv, input))
+        out = json.dumps(self.answers.pop(0)) if argv[1:3] == ["exec", "-i"] else ""
+        return subprocess.CompletedProcess(argv, 0, out.encode() if input is not None else out, b"")
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name).resolve()
+        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
+
+    def test_a_rewritten_snapshot_replaces_the_running_control(self):
+        values = {"TRADE_DATA": str(self.work), "TRADE_RUNTIME_IMAGE": RUNTIME}
+        self.assertEqual(live_demo.install(self.work / "live-demo", values), (self.file, False))
+        file, changed = live_demo.install(self.work / "live-demo", {**values, "TRADE_RUNTIME_IMAGE": RUNTIME[:-1] + "c"})
+        self.assertTrue(changed)
+        running = [{"Config": {"Image": SERVICE, "Cmd": live_demo.command(file)}, "State": {"Running": True}}]
+        docker = FakeDocker([])
+        with patch.object(docker, "inspect", return_value=running):
+            live_demo.start(docker, "n", SERVICE, file, changed)
+        self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm", "run", "run"])
+
+    def test_only_the_two_demo_names_are_read(self):
+        keys = Path("/nonexistent/.env")  # only named in messages: the launcher reads the file, demo_key parses it
+        text = (f"BINANCE_API_KEY=production-key\n# BINANCE_API_SECRET=production-secret\n"
+                f"BINANCE_DEMO_API_KEY={KEY}\nexport BINANCE_DEMO_API_SECRET='{SECRET}'\n")
+        self.assertEqual(live_demo.demo_key(text, keys), (KEY, SECRET))
+        text = "BINANCE_API_KEY=production-key\nBINANCE_API_SECRET=production-secret\n"
+        message = str(refused(lambda: live_demo.demo_key(text, keys), error=RuntimeError))
+        self.assertNotIn("production", message)
+
+    def test_the_key_reaches_only_the_controls_stdin(self):
+        listing = {"credentials": {"live": [], "demo": []}}
+        docker = FakeDocker([{"status": 200, "body": {"ok": True, "data": {"credential_ref": "d" * 32}}}])
+        saved = live_demo.save_key(docker, "trade-live-demo-test", self.file, listing, (KEY, SECRET))
+        self.assertEqual(saved, {"key": "saved", "credential_ref": "d" * 32})
+        (argv, body), = docker.calls
+        self.assertEqual(argv[-2:], ["POST", "/api/live/credentials"])
+        self.assertNotIn(KEY, " ".join(argv))
+        self.assertEqual({k: v for k, v in json.loads(body).items() if k != "request_id"},
+                         {"environment": "demo", "api_key": KEY, "api_secret": SECRET})
+        run = live_demo.run_args("trade-live-demo-test", SERVICE, self.file)
+        self.assertFalse(any(KEY in item or SECRET in item for item in run))
+        self.assertNotIn(str(self.file.parent / "root") + ",readonly", " ".join(run))
+
+    def test_a_selected_version_holding_the_key_is_kept_and_a_busy_one_too(self):
+        with state.existing(self.work / "live-demo/root", exclusive=True) as root:
+            credentials.save_locked(root, "demo", "e" * 32, KEY, SECRET)  # as the control's credential_save
+            listing = {"credentials": credentials.listing_locked(root)}
+        docker = FakeDocker([])
+        self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, (KEY, SECRET)),
+                         {"key": "unchanged", "credential_ref": "e" * 32})
+        self.assertEqual(docker.calls, [])
+        busy = {"status": 409, "body": {"ok": False, "error": {"code": "LIVE_CREDENTIAL_BUSY"}}}
+        docker = FakeDocker([busy])
+        self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, ("other-key", SECRET))["key"], "kept")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -205,7 +205,7 @@ what nothing uses: replay stage containers exited over an hour ago, dangling ano
 runs that neither the definition, `.env` nor a tag other than `pr-N` names (this repository's, and nameless ones).
 Docker still refuses to remove an image a container uses. A replay of an older trial pulls its pinned runtime digest
 again when it is gone. `TRADE_ENV` names another env file; other arguments go to `deploy/update.py`. The workstation
-has no Live control. The IDE's status bar says "Behind vX.Y.Z" while a newer version is released than the page's own
+has no Live control but the Demo-only one an Agent starts ([live/README.md](../live/README.md#demo-on-a-workstation)). The IDE's status bar says "Behind vX.Y.Z" while a newer version is released than the page's own
 (read from GitHub at most hourly); `.env` and the services move only when you run the command. The release host
 refuses it: its release tick moves it ([remote/README.md](remote/README.md)).
 
