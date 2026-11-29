@@ -441,8 +441,13 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 values = []
         with suppress(SyntaxError):
             for node in ast.walk(ast.parse(text)) if language else []:
-                compared = {one.value for inner in ast.walk(node) if isinstance(inner, ast.Compare)
-                            for one in inner.comparators if isinstance(one, ast.Constant) and isinstance(one.value, str)}
+                inside, compared = [*ast.iter_child_nodes(node)], set()
+                while inside and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    inner = inside.pop()  # its own body: a nested definition counts for itself
+                    if not isinstance(inner, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                        inside += ast.iter_child_nodes(inner)
+                        compared |= {one.value for one in getattr(inner, "comparators", [])
+                                     if isinstance(one, ast.Constant) and isinstance(one.value, str)}
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and len(compared) >= 3:
                     enumerated[True, frozenset(compared)].add(f"{path}:{node.lineno}")
     # The same run of tokens, names and values aside, at another place: kept by the places it joins.
