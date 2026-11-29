@@ -113,7 +113,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, or adds or changes
    a test bar or CI gate, is an `authority` item: ask the user.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
-   verbatim but for `SECURITY.md`'s rows, spent against budget (time at least its evidence span; tokens the host
+   verbatim (but for its `examined` coverage rows, which the record keeps, and `SECURITY.md`'s rows), spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
    need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
