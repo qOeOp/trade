@@ -709,6 +709,25 @@ class GateTests(unittest.TestCase):
         self.assertEqual([(row["position_id"], row["venue"]) for row in self.events() if row["event"] == "venue_closed"],
                          [("B", "0.002"), ("C", "0")])
 
+    def test_a_stop_sends_no_close_above_the_market_orders_cap_and_closes_the_rest(self):
+        # #3938: Binance refuses a MARKET close above MARKET_LOT_SIZE (-4005); the refusal must not keep the other
+        # positions' closes from being sent.
+        from nautilus_trader.model import Quantity
+        from engine import live_lifecycle, order_rules
+        iid = InstrumentId.from_str(f"{SYMBOL}-PERP.BINANCE")
+        order_rules.MARKET_CAPS[str(iid)] = Decimal("1.000")
+        self.addCleanup(order_rules.MARKET_CAPS.clear)
+        owner = mock.Mock()
+        self.session.owner = mock.Mock(return_value=owner)
+        large, small = (SimpleNamespace(id=key, strategy_id=self.strategy, instrument_id=iid, side=PositionSide.LONG,
+                                        quantity=Quantity.from_str(quantity))
+                        for key, quantity in (("A", "2.000"), ("B", "0.500")))
+        for found in (large, small):
+            live_lifecycle.close_held(self.session, found, {})
+        owner.close_position.assert_called_once_with(small, reduce_only=True)
+        self.assertEqual([row["position_id"] for row in self.events() if row["event"] == "close_over_cap"], ["A"])
+        self.assertTrue(self.session.failed)
+
     def test_a_stop_waits_for_the_close_of_what_binance_still_held(self):
         # #3653: the position was counted as gone with its close just sent, so the run ended venue_flat at once, or the
         # next tick cancelled that close.

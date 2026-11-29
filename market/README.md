@@ -86,7 +86,7 @@ that costs.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change; a
   contract that left exchangeInfo before its first import gets `inferred` increments. `max_quantity` is
   `LOT_SIZE`'s cap (limit orders), `max_market_quantity` `MARKET_LOT_SIZE`'s (market orders; the order rules hold
-  market-type entries to it). A nullable column a file predates reads as null, so rows observed before
+  every market-type order to it, entries and reduce-only exits). A nullable column a file predates reads as null, so rows observed before
   `max_market_quantity` existed hold no cap.
 
 ## Complete aggTrades
