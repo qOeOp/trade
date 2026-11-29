@@ -303,8 +303,7 @@ def close_held(session, position, held: dict) -> None:
     owner = session.owner(position.strategy_id)
     session.exits.add(str(position.id))
     key = str(position.id)
-    if capped := over_cap(position.instrument_id, Quantity(held.get(key, position.quantity.as_decimal()),
-                                                           position.quantity.precision)):
+    if capped := over_cap(position.instrument_id, held.get(key, position.quantity.as_decimal())):
         session.failed = True
         session.event("close_over_cap", strict=False, position_id=key, reason=capped)
         return

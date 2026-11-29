@@ -143,7 +143,7 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
             return "a GTD order expires on a whole second: Live cannot send a fraction of one"
         if order.expire_time - clock.timestamp_ns() < GTD_LEAD_NS:
             return "a GTD order expires at least 605 seconds after it is submitted"
-    if order.order_type in MARKET_TYPES and (capped := over_cap(order.instrument_id, order.quantity)):
+    if order.order_type in MARKET_TYPES and (capped := over_cap(order.instrument_id, order.quantity.as_decimal())):
         return f"a {order.order_type.name} order {capped}"
     cache = native_cache(source)
     if order.is_reduce_only:
@@ -171,11 +171,11 @@ def violation(source, order, position_id=None, client_id=None, params=None) -> s
     return None
 
 
-def over_cap(instrument_id, quantity) -> str | None:
+def over_cap(instrument_id, quantity: Decimal) -> str | None:
     """Rule 9's reason when a market-type order of `quantity` on the contract is above its market orders' cap, or
     None."""
     cap = MARKET_CAPS.get(str(instrument_id))
-    if cap is not None and quantity.as_decimal() > cap:
+    if cap is not None and quantity > cap:
         return f"holds at most the market orders' cap {cap} (MARKET_LOT_SIZE)"
     return None
 
@@ -291,7 +291,7 @@ class OrderRules:
             return self._runner_rule("a strategy closes only its own open position, by a base-quantity reduction")
         if time_in_force not in (None, TimeInForce.GTC, TimeInForce.IOC, TimeInForce.FOK):
             return self._runner_rule(f"Live cannot send a {time_in_force.name} MARKET order")
-        if found := over_cap(position.instrument_id, position.quantity):
+        if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
             return self._runner_rule(f"{position.id}: a MARKET close {found}")
         return super().close_position(position, client_id, tags, time_in_force, True, False)  # type: ignore[misc]
 
@@ -300,7 +300,7 @@ class OrderRules:
         if str(_strategy_id(self)) in WARMING:
             return self._runner_rule("no market exit before the warm-up has ended and on_start has run")
         for position in native_cache(self).positions_open(strategy_id=_strategy_id(self)):
-            if found := over_cap(position.instrument_id, position.quantity):
+            if found := over_cap(position.instrument_id, position.quantity.as_decimal()):
                 return self._runner_rule(f"{position.id}: a market exit's MARKET close {found}")
         return super().market_exit()  # type: ignore[misc]
 

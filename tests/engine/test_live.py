@@ -443,7 +443,8 @@ class LiveTests(unittest.TestCase):
         protection = SimpleNamespace(is_reduce_only=True, is_closed=False, status=OrderStatus.ACCEPTED,
                                      client_order_id="stop", order_type=OrderType.STOP_MARKET,
                                      strategy_id=self.instance)
-        position = SimpleNamespace(id="position", strategy_id=self.instance)
+        position = SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
+                                   quantity=Quantity.from_str("0.001"))
         cache = mock.Mock()
         cache.positions_open.return_value = [position]
         cache.orders.return_value = [protection]
@@ -1356,7 +1357,8 @@ class LiveTests(unittest.TestCase):
         protection = SimpleNamespace(is_reduce_only=True, is_closed=False, status=OrderStatus.ACCEPTED,
                                      client_order_id="stop", order_type=OrderType.STOP_MARKET,
                                      strategy_id=self.instance)
-        position = SimpleNamespace(id="position", strategy_id=self.instance)
+        position = SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
+                                   quantity=Quantity.from_str("0.001"))
         cache = mock.Mock()
         cache.positions_open.return_value = [position]
         cache.orders.return_value = [protection]
@@ -1430,7 +1432,8 @@ class LiveTests(unittest.TestCase):
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
         cache = mock.Mock()
-        cache.positions_open.return_value = [SimpleNamespace(id="position", strategy_id=self.instance)]
+        cache.positions_open.return_value = [SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
+                                   quantity=Quantity.from_str("0.001"))]
         cache.orders.return_value = [SimpleNamespace(is_reduce_only=True, is_closed=False, status=OrderStatus.SUBMITTED,
             client_order_id="natural-exit", order_type=OrderType.MARKET)]
         cache.orders_active_local.return_value = []
