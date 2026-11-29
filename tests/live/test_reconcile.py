@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -121,8 +122,23 @@ class ReconciliationTests(unittest.TestCase):
         self.listed.side_effect = OSError("the Paper database is down")
         self.reconciliation.check(self.config)
         found = self.reconciliation.view(key)
-        self.assertEqual(found["state"], "checking")
+        self.assertEqual(found["state"], "failed", "a failure is said, never 'checking' for ever (#3912)")
         self.assertIn("could not be read now (OSError)", found["reasons"][0])
+
+    def test_a_failed_comparison_is_failed_with_its_reason_and_compared_again_later(self):
+        self.runs.pop()
+        def compare(_, paper_id):
+            self.compared.append(paper_id)
+            raise reconcile.ComparisonFailed("LIVE_RECORD_UNAVAILABLE: the root cannot be read")
+        self.reconciliation._compare = compare
+        self.assertEqual(self.answer(), {"state": "failed", "paper_id": None, "reasons": [
+            "Paper run 7: the comparison failed: LIVE_RECORD_UNAVAILABLE: the root cannot be read"]})
+        self.answer()
+        self.assertEqual(self.compared, [7], "not before RETRY_NS")
+        self.reconciliation._compare = lambda _, paper_id: self.results[paper_id]
+        with patch.object(reconcile.time, "monotonic_ns", return_value=self.reconciliation._compared[7]["at"]
+                          + reconcile.Reconciliation.RETRY_NS):
+            self.assertEqual(self.answer()["state"], "reconciled")
 
     def test_a_key_asked_while_a_check_runs_is_answered_without_another_request(self):
         """Gemini audit 2026-11-22: a check reads the asked keys once, so a key asked while it ran waited for the
@@ -200,6 +216,37 @@ class CompareOneTests(unittest.TestCase):
         self.held.return_value = 1
         self.assertEqual(self.run_one(), {"paper_id": 7, "market_day": None, "retry": False,
                                           "reason": "the run was held after an interruption"})
+
+
+class LaunchTests(unittest.TestCase):
+    """The control reads the comparison container's exit and output: a refusal, a crash or a timeout is a failed
+    comparison with its reason, never a JSONDecodeError (#3912)."""
+
+    def launch(self, returncode: int = 0, stdout: str = "", stderr: str = "", *, ran=None) -> dict:
+        inspected = unittest.mock.Mock(stdout=json.dumps([{}]))
+        ran = ran or unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr)
+        with patch.object(reconcile.daily, "CONTAINER_MARK", Path(__file__)), \
+                patch.dict(os.environ, {"HOSTNAME": "control"}), \
+                patch.object(reconcile.daily, "launch_argv", return_value=["docker", "run", "--name", "child"]), \
+                patch.object(reconcile.subprocess, "run", side_effect=[inspected, ran, None]):
+            return reconcile.launch(config(Path("/unused")), 7)
+
+    def failure(self, *args, **kwargs) -> str:
+        with self.assertRaises(reconcile.ComparisonFailed) as caught:
+            self.launch(*args, **kwargs)
+        return str(caught.exception)
+
+    def test_the_childs_refusal_exit_or_timeout_is_the_reason(self):
+        result = {"paper_id": 7, "market_day": "2026-11-20", "retry": False, "reason": None}
+        self.assertEqual(self.launch(0, json.dumps(result, indent=2)), result)
+        refusal = json.dumps({"code": "LIVE_RECORD_UNAVAILABLE", "message": "the root cannot be read"}, indent=2)
+        self.assertEqual(self.failure(1, "", "a warning\n" + refusal + "\n"),
+                         "LIVE_RECORD_UNAVAILABLE: the root cannot be read")
+        self.assertEqual(self.failure(137, "", "Traceback (most recent call last):\n  MemoryError\n"),
+                         "the comparison container exited with status 137")
+        self.assertEqual(self.failure(0, "not json"), "the comparison container returned no result for its run")
+        timeout = subprocess.TimeoutExpired("docker", reconcile.CONTAINER_SECONDS)
+        self.assertEqual(self.failure(ran=timeout), "the comparison container ran longer than 6 hours")
 
 
 class RequireTests(unittest.TestCase):

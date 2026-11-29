@@ -205,7 +205,7 @@ def history_view(config: configuration.Configuration, ref: str) -> dict:
 def paper_view(config: configuration.Configuration, reconciliation: reconcile.Reconciliation, ref: str,
                symbols: list[str]) -> dict:
     """Whether a Paper run of `ref`'s source at the research head on `symbols` reconciles (live.reconcile), derived
-    in the background: {state: checking | reconciled | unreconciled, paper_id, reasons, source_sha256}."""
+    in the background: {state: checking | reconciled | unreconciled | failed, paper_id, reasons, source_sha256}."""
     configuration.symbols(symbols)
     head = candidate(config, ref)
     return {**reconciliation.request(config, (head["source_sha256"], tuple(symbols))),
