@@ -18,7 +18,7 @@ export type HistorySummary = {
   holdout: { annual_return: number | null; mark_max_drawdown: number | null; meets_targets: boolean | null; deflated_sharpe?: number | null;
              /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants. */
              deflated_sharpe_with_prior_trials?: number | null };
-  meets_targets: boolean | null; judged_on: "veto and holdout" | "holdout" | null;
+  meets_targets: boolean | null; judged_on: "veto and holdout" | "veto" | "holdout" | null;
   /** What the combined verdict lacks (it is then null whatever the holdout's own verdict): `veto YEAR` for a whole veto
    *  year without both readings, `control` without a control run, `holdout` without a countable reading, `targets`
    *  for a line without any. Absent from a server before 20261114-12. */
