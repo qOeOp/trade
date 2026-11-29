@@ -41,7 +41,7 @@ def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str
 
 def history(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> dict:
     """The decision unfalsified() refuses on, for the launch page to show before preparation
-    (report.history.decision): {state: passed | falsified | undecided, line, candidate, judged_on, missing, holdout}."""
+    (report.history.decision): {state: passed | falsified | undecided, line, candidate, judged_on, missing}."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         return closing.decision(source_sha256, closing.tested_lines(reader, source_sha256, _market(market_root)))

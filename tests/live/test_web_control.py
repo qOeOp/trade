@@ -409,7 +409,7 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
             self.read_candidate.side_effect = None
             decided = {"state": "falsified", "line": "line-a", "candidate": "example@2", "judged_on": "holdout",
-                       "missing": [], "holdout": {"annual_return": 0.01, "mark_max_drawdown": 0.2}}
+                       "missing": []}
             with patch.object(control.admission, "history", return_value=decided) as history:
                 status, body = self.call("GET", "/api/live/candidates/example/2/history")
             self.assertEqual((status, body["data"]), (200, {**decided, "research_at": self.HEAD}), body)

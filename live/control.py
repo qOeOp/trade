@@ -196,7 +196,7 @@ def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: 
 
 def history_view(config: configuration.Configuration, ref: str) -> dict:
     """`ref`'s closing history test at the research head, as preparation reads it (live.admission.unfalsified):
-    {state: passed | falsified | undecided, line, missing, holdout, research_at}."""
+    {state: passed | falsified | undecided, line, missing, research_at}."""
     head = candidate(config, ref)
     return {**admission.history(_profile(config), head["research_at"], head["source_sha256"], config.market_root),
             "research_at": head["research_at"]}

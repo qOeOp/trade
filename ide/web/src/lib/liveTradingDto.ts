@@ -17,7 +17,7 @@ export type LivePaperReadDto = { state: "checking" | "reconciled" | "unreconcile
  *  GET /candidates/<id>/<rev>/history). Preparation checks it again. */
 export type LiveHistoryReadDto = {
   state: "passed" | "falsified" | "undecided"; line: string | null; candidate: string | null; judged_on: string | null;
-  missing: string[]; holdout: { annual_return: number | null; mark_max_drawdown: number | null } | null; research_at: string;
+  missing: string[]; research_at: string;
 };
 /** A candidate's replay evidence on chosen contracts at a leverage at the research head, as the serving control reads it
  *  ahead of preparation (live/control.py Evidence, GET /candidates/<id>/<rev>/evidence/<LEVERAGE>/<SYM,SYM>).

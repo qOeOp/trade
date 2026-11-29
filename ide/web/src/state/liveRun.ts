@@ -74,13 +74,12 @@ export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | nul
   useEffect(() => {
     if (!candidate) return;
     const ask = () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate)}/history`).then((read): LiveHistoryRead => ({
-      state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing,
-      holdout: read.holdout && { annualReturn: read.holdout.annual_return, maxDrawdown: read.holdout.mark_max_drawdown } }),
-    (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [], holdout: null }));
+      state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
+    (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] }));
     return polled(ask, (read) => read.state === "unknown" ? UNKNOWN_MS : null, (history) => setFound({ candidate, history })).stop;
   }, [candidate]);
   return !candidate ? null : found?.candidate === candidate ? found.history
-    : { state: "checking", line: null, judgedOn: null, missing: [], holdout: null };
+    : { state: "checking", line: null, judgedOn: null, missing: [] };
 }
 
 /** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control

@@ -89,7 +89,7 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
           : evidence.state === "missing" ? `No passed replay of this candidate on these contracts at ${leverage}× runs the execution image's replay code. The Agent runs one at your wallet's balance (replay explore); Live then reads it from the research ledger.`
           : evidence.state === "checking" ? "The Live service is reading the ledger and the execution image."
           : "The Live service could not read it just now and tries again within a few minutes." },
-    paperRow(evidence ? source?.paper ?? null : null, waiting, pending ?? missing),
+    paperRow(evidence ? source?.paper ?? null : null, waiting, pending ?? missing, source?.paperActive ?? null),
     targetRow(!!source, "Max drawdown", dd, targets?.max_drawdown, false),
     targetRow(!!source, "Annual return", ret, targets?.annual_return, true),
   ];

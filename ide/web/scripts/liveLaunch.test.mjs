@@ -13,7 +13,7 @@ const config = [{ label: "Drawdown brake", value: "0.15" }, { label: "Duration (
 const found = { state: "found", replays: [{ trialId: 12, balance: "95" }], tolerance: "0.1" };
 // The selected version as the Live control read it: found at the research head, its last research replay on BTCUSDT.
 const reconciled = { state: "reconciled", paperId: 7, reasons: [] };
-const passed = { state: "passed", line: "rsi", judgedOn: "holdout", missing: [], holdout: { annualReturn: 0.4, maxDrawdown: 0.1 } };
+const passed = { state: "passed", line: "rsi", judgedOn: "holdout", missing: [] };
 const source = (evidence, over = {}) => ({ candidate: "rsi@4", read: "found", sourceHash: HASH, entryClass: "Rsi", lastSymbols: ["BTCUSDT"], evidence, paper: reconciled, history: passed, ...over });
 const key = { ref: "abcdef0123456789", savedAt: null, selected: true, available: true, runIds: [] };
 const view = (over = {}) => ({ availability: "ready", notice: null, reason: null, credentials: { live: [key], demo: [] },
@@ -153,11 +153,11 @@ test("the closing history test is the first Strategy row: only a passed one open
   assert.equal(history({}).find((column) => column.title === "Strategy").rows[1].id, "history");
   assert.deepEqual([row(history({}), "history").mark, row(history({}), "history").required], ["pass", true]);
   assert.equal(blocker({}), null);
-  const falsified = row(history({ state: "falsified", holdout: { annualReturn: -0.05, maxDrawdown: 0.3 } }), "history");
+  const falsified = row(history({ state: "falsified" }), "history");
   assert.equal(falsified.mark, "fail");
-  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it misses the targets: holdout -5\.0% a year, drawdown 30\.0%\. .*select another version/);
+  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it misses the targets\. .*select another version/);
   assert.match(blocker({ state: "falsified" }), /\(Strategy: Closing history test\)/);
-  const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"], holdout: null }), "history");
+  const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"] }), "history");
   assert.deepEqual([none.mark, none.value], ["fail", "Undecided"]);
   assert.match(none.reason, /No closing history test of it yet\. The Agent runs line history/);
   assert.match(row(history({ state: "undecided", missing: ["a holdout window", "a stop"] }), "history").reason, /^Not decided: a holdout window; a stop\./);
@@ -179,7 +179,7 @@ test("replay evidence is read at the run's leverage, and waits for a valid one",
   assert.equal(model.launchLeverage(view(), {}), "3");
 });
 
-test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", () => {
+test("the Paper reconciliation says it is comparing, why none matches, or which run does; only a match opens the check", async () => {
   const paper = (state, reasons = []) => columns(view(), null, { source: source(found, { paper: { state, paperId: state === "reconciled" ? 7 : null, reasons } }) });
   const blocker = (state, reasons = []) => model.checkBlocker({ view: view(), source: source(found, { paper: { state, paperId: null, reasons } }), edits: {}, environment: "live" }, true);
   assert.deepEqual([row(paper("reconciled"), "paper").value, row(paper("reconciled"), "paper").mark], ["Paper 7", "pass"]);
@@ -190,7 +190,17 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(blocker("checking"), /Waiting for the Paper reconciliation/);
   const none = row(paper("unreconciled", ["Paper run 3: the run was held after an interruption"]), "paper");
   assert.deepEqual([none.value, none.mark], ["None", "fail"]);
-  assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run the candidate in Paper/);
+  assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
+  // The row's action (widgets/live/LivePaperAction.tsx): start a Paper run here, or open the version's unsealed one and
+  // say what remains, never a second run of the version.
+  const paperModel = await namespace("model/livePaper.ts", { sources: [], packages: [] });
+  const read = (state) => ({ state, paperId: null, reasons: [] });
+  assert.deepEqual(["reconciled", "unknown", "checking", "unreconciled"].map((state) => paperModel.paperAction(read(state), null)), [null, null, "start", "start"]);
+  assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
+  assert.equal(paperModel.paperAction(null, null), null, "nothing before Live answers");
+  const active = (same) => row(columns(view(), null, { source: source(found, { paper: read("unreconciled"), paperActive: { paperId: 9, same } }) }), "paper").reason;
+  assert.match(active(true), /Paper run 9 runs this version on these contracts\. Stop it on its run page to seal it; Live compares it once the market covers its minutes\.$/);
+  assert.match(active(false), /Paper run 9 runs this version on other contracts; a version runs once at a time\./);
   assert.equal(blocker("unreconciled"), "Needs a reconciled Paper run first (Strategy: Paper reconciliation).", "names the row, which may sit below the column's fold");
   assert.equal(row(paper("unknown"), "paper").mark, "wait");
   assert.equal(model.ready(paper("checking")), false);
@@ -233,7 +243,8 @@ async function page(state) {
   };
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
     react: hooks, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
-    "widgets/live/LiveNoReply": { LiveNoReply: () => null },
+    "widgets/live/LiveNoReply": { LiveNoReply: () => null }, "widgets/live/LivePaperAction": { LivePaperAction: () => null },
+    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined },
     "state/liveRun": { useLaunchReading: () => ({ reading: null, targets: null }),
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,
       useLiveHistory: (read) => read ? passed : null,

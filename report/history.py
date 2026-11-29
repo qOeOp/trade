@@ -373,8 +373,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
 
 def decision(source_sha256: str, tested: list[dict]) -> dict:
     """The closing history test's decision on one source from the readings (line_history) of the lines that tested it
-    (`tested`): {state, line, candidate, judged_on, missing, holdout}. `falsified` names the first line that judged it
-    not meeting the targets (meets_targets false), with that test's holdout readings; else `passed` names the first
+    (`tested`): {state, line, candidate, judged_on, missing}. `falsified` names the first line that judged it
+    not meeting the targets (meets_targets false); else `passed` names the first
     line that judged it meeting them; else `undecided`, its `missing` naming per line what the verdict lacks: the
     summary's `missing`, `control` for a control that does not reproduce the research run (no summary), `economic
     evidence` for a source the test no longer judges; or `line history` when no line has a history trial of it."""
@@ -392,13 +392,12 @@ def decision(source_sha256: str, tested: list[dict]) -> dict:
             undecided += [f"{found['line']}: {item}" for item in summary["missing"]]
         if row is not None and summary is not None and decided and (summary["meets_targets"] is False or passed is None):
             reading = {"state": "passed" if summary["meets_targets"] else "falsified", "line": found["line"],
-                       "candidate": row["candidate"], "judged_on": summary["judged_on"], "missing": [],
-                       "holdout": {name: summary["holdout"][name] for name in ("annual_return", "mark_max_drawdown")}}
+                       "candidate": row["candidate"], "judged_on": summary["judged_on"], "missing": []}
             if reading["state"] == "falsified":
                 return reading
             passed = reading
     return passed or {"state": "undecided", "line": None, "candidate": None, "judged_on": None,
-                      "missing": undecided or ["line history"], "holdout": None}
+                      "missing": undecided or ["line history"]}
 
 
 def verdict(source_sha256: str, tested: list[dict]) -> dict:

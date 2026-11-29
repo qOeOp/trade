@@ -16,10 +16,10 @@ export type LiveEvidence = { source: string; cursor: string | null; observedNs: 
  *  compared (live/reconcile.py): checking until it knows, unknown while it does not answer. */
 export type LivePaperRead = { state: "checking" | "reconciled" | "unreconciled" | "unknown"; paperId: number | null; reasons: readonly string[] };
 /** The candidate's closing history test as preparation reads it (report.history.decision): passed or falsified on
- *  `line`, with that test's holdout; undecided with what it lacks; checking or unknown before an answer. */
+ *  `line`; undecided with what it lacks; checking or unknown before an answer. */
 export type LiveHistoryRead = {
   state: "checking" | "passed" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
-  missing: readonly string[]; holdout: { annualReturn: number | null; maxDrawdown: number | null } | null;
+  missing: readonly string[];
 };
 export type LiveEvidenceRead = { state: "checking" | "found" | "missing" | "unknown"; replays: readonly { trialId: number; balance: string }[]; tolerance: string };
 /** The version selected in the research graph as Live reads it at the research head, for the launch page; preparation
@@ -34,6 +34,8 @@ export type LiveSource = {
   paper?: LivePaperRead | null;
   /** Its line's closing history test; null until it is asked. */
   history?: LiveHistoryRead | null;
+  /** This version's Paper run that is not sealed yet, if the Paper listing has one. */
+  paperActive?: { paperId: number; same: boolean } | null;
 };
 export type LiveCredential = {
   ref: string; savedAt: string | null; selected: boolean; available: boolean | null; runIds: readonly string[]; removed?: boolean;
