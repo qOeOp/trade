@@ -351,9 +351,9 @@ class OrderRuleTests(unittest.TestCase):
         breaches, orders = replay(steps("0.300"))
         self.assertEqual((codes(breaches), [row["type"] for row in orders].count("STOP_MARKET")), (["ORDER_RULE"], 1))
 
-    def test_a_stop_entry_holds_at_most_the_market_orders_cap(self):
-        # The run's terms cap market orders at 1.000 (MARKET_LOT_SIZE); a limit entry and a reduce-only stop exit are
-        # not held to it
+    def test_a_market_type_order_holds_at_most_the_market_orders_cap(self):
+        # The run's terms cap market orders at 1.000 (MARKET_LOT_SIZE): Binance refuses a reduce-only MARKET or
+        # STOP_MARKET above it at placement (#3869); a limit-type exit of the same size is not held to it.
         order_rules.MARKET_CAPS[str(INSTRUMENT_ID)] = Decimal("1.000")
         self.addCleanup(order_rules.MARKET_CAPS.clear)
 
@@ -364,9 +364,37 @@ class OrderRuleTests(unittest.TestCase):
         self.assertEqual((breaches, [row["type"] for row in orders]), ([], ["STOP_MARKET"]))
         breaches, orders = replay(entry("1.001"))
         self.assertEqual((codes(breaches), orders), (["ORDER_RULE"], []))
-        breaches, orders = replay({2: lambda s: s.submit_order(s.limit(quantity="2.000", price="99.50")),
-                                   4: lambda s: s.submit_order(s.stop("2.000"), position_id=s.position_id)})
-        self.assertEqual((breaches, sorted(row["type"] for row in orders)), ([], ["LIMIT", "STOP_MARKET"]))
+
+        def exit_(quantity, make):
+            return {2: lambda s: s.submit_order(s.limit(quantity=quantity, price="99.50")),
+                    4: lambda s: make(s, Quantity.from_str(quantity))}
+
+        def submit(make):
+            return lambda s, quantity: s.submit_order(make(s, quantity), position_id=s.position_id)
+        exits = {
+            "MARKET": submit(lambda s, q: s.order_factory.market(INSTRUMENT_ID, OrderSide.SELL, q, reduce_only=True)),
+            "STOP_MARKET": submit(lambda s, q: s.order_factory.stop_market(
+                INSTRUMENT_ID, OrderSide.SELL, q, Price.from_str("90.00"), reduce_only=True)),
+            "MARKET_IF_TOUCHED": submit(lambda s, q: s.order_factory.market_if_touched(
+                INSTRUMENT_ID, OrderSide.SELL, q, Price.from_str("110.00"), reduce_only=True)),
+            "TRAILING_STOP_MARKET": submit(lambda s, q: s.order_factory.trailing_stop_market(
+                INSTRUMENT_ID, OrderSide.SELL, q, trailing_offset=Decimal(100),
+                trailing_offset_type=TrailingOffsetType.BASIS_POINTS, activation_price=Price.from_str("100.00"),
+                reduce_only=True)),
+            "close_position": lambda s, q: s.close_position(s.cache.position(s.position_id)),
+            "market_exit": lambda s, q: s.market_exit(),
+        }
+        for name, make in exits.items():
+            with self.subTest(name=name):
+                breaches, orders = replay(exit_("1.000", make))
+                self.assertEqual(breaches, [])
+                self.assertEqual(len(orders), 2)
+                breaches, orders = replay(exit_("1.001", make))
+                self.assertEqual(codes(breaches), ["ORDER_RULE"])
+                self.assertEqual([row["type"] for row in orders], ["LIMIT"])
+        breaches, orders = replay(exit_("2.000", submit(lambda s, q: s.order_factory.limit(
+            INSTRUMENT_ID, OrderSide.SELL, q, Price.from_str("90.00"), reduce_only=True))))
+        self.assertEqual((breaches, [row["type"] for row in orders]), ([], ["LIMIT", "LIMIT"]))
 
     def test_an_exit_needs_its_position(self):
         cases = {
