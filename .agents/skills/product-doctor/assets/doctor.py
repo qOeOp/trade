@@ -387,8 +387,8 @@ def run(args: argparse.Namespace) -> None:
                     left = status is not None
                 except ProcessLookupError:
                     pass
+                started.wait()  # reaped also when a stopped run exits here
                 signal.signal(signal.SIGTERM, stop)
-            started.wait()
         kept.seek(0)
         output = kept.read()
     digest = hashlib.sha256(output).hexdigest()
