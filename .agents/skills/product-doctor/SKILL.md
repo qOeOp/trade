@@ -42,14 +42,14 @@ change is first a restatement of the file. Report nothing unproven; stop at the 
 
 An overall audit takes one theme; a full one runs when the user names it or before a new version line. Read the
 signals: `doctor.py scan` (the tree's objects, two weeks of changes and fixes, when each object and perspective was
-last exercised, what records left unexamined), the open findings and CI runs by `gh`, the last two records. Take the first theme that holds, unless
-the last two audits took it (harm aside); say why and what is left out:
+last exercised, what records left unexamined), the open findings and CI runs by `gh`, the last two records. Take the theme the user
+names, else the first that holds unless the last two audits took it (harm aside); say why and what is left out:
 
 1. **Stop harm** (`harm`): an open finding that risks money, records or wrong results and is new, changed or not yet
    rechecked; one only waiting for authority or under a claim does not count. Merge by cause, order by reach and cost
    paid, probe on `origin/main`; search for nothing new (no step 2 or 5).
 2. **Slim** (`slim`): an object fixed again and again, well ahead of the rest, or whose tests outgrow it (`git log --numstat`
-   on both). Net growth only orders (a growing product always has some). Group Shape and **checks**, one or two objects: [slim.md](references/slim.md).
+   on both). Net growth only orders (a growing product always has some). Group Shape and **checks**: [slim.md](references/slim.md).
 3. **Friction** (`friction`): a wait, repeat or decoding by the user or Agents that grew or that they named. Group Use.
 4. **Find** (`find`): otherwise, unless open findings neither `authority` nor `claimed` outnumber twice those closed
    in the last seven days, or the last two `find` records confirmed nothing above minor and `scan --days 28` lists no `fixed_files`:
@@ -57,8 +57,8 @@ the last two audits took it (harm aside); say why and what is left out:
    (say which stay out of reach); then the object much changed or longest unexamined, `outside` too,
    under what it has longest gone without of the remaining groups of [lenses.md](references/lenses.md).
 
-Declare one to three objects and those lines of the groups that apply to them (a listed one as ITEM/SCENARIO where
-only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
+Declare one to three objects of `scan` and their tests, and those lines of the groups that apply to them (a listed one
+as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
 
 ## Full audit
 
@@ -109,8 +109,8 @@ only some do) with `doctor.py scope` before any evidence, harm its objects alone
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
-   and documented repairs it touches still worked. Any remedy that adds, tightens or relaxes a refusal, test bar or
-   CI gate is an `authority` item: ask the user.
+   and documented repairs it touches still worked. A remedy that relaxes a refusal, test bar or CI gate is an
+   `authority` item: ask the user.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim but for `SECURITY.md`'s rows, spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
