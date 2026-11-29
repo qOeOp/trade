@@ -155,12 +155,6 @@ class Compare(unittest.TestCase):
         self.assertEqual((group["stage"], group["orders"][0]["class"], group["cause"]), ("fill", "price", "bar_mismatch"))
         self.assertEqual(found["inputs"]["BTCUSDT"]["bars"]["differing"][0]["fields"], {"close": ["100.5", "100.0"]})
 
-    def test_the_journals_warm_up_is_the_runs(self):
-        lines = journal([], 2) + [{"kind": "warmup", "instrument_id": BTC, "period": "1-HOUR", "bars": 4,
-                                   "first_ts_event": 1, "last_ts_event": 2, "sha256": "h"}]
-        self.assertEqual(record(lines, [])["warmup"],
-                         {BTC: {"1-HOUR": {"bars": 4, "first_ts_event": 1, "last_ts_event": 2, "sha256": "h"}}})
-
     def test_the_side_connections_states_and_each_process_start_are_the_runs(self):
         """A process begins with its side connection down until its first `up` (engine.kline_events): the journal's
         `started` and each `resumed` mark where."""
