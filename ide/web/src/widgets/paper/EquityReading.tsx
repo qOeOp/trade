@@ -20,12 +20,12 @@ export function useEquity(): Equity | null {
 }
 
 /** The equity and return beside the Equity switch's label: the whole part in the text colour, cents and
- *  unit faint, the return in its gain or loss colour. */
+ *  unit faint, the return in its gain or loss colour as its rounded text reads (0.00% is neither, #3952). */
 export function EquityReading({ equity: { whole, cents, ret } }: { equity: Equity }) {
   return (
     <span className="ml-1 inline-flex items-center gap-2 tabular-nums">
       <span><span className="text-fg">{whole || "-"}</span>{cents && <span className="text-fg-faint">.{cents}</span>}<span className="text-fg-faint">&nbsp;USDT</span></span>
-      <span><span className="text-fg-faint">Return&nbsp;</span><span className={pnlClass(ret)}>{signedPct(ret)}</span></span>
+      <span><span className="text-fg-faint">Return&nbsp;</span><span className={pnlClass(ret == null ? ret : ret * 100, 2)}>{signedPct(ret)}</span></span>
     </span>
   );
 }

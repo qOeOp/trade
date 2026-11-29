@@ -87,3 +87,14 @@ test("a flat equity line draws no behind-pace fill and its axis takes in the pac
   assert.equal(unmoved([point(0, 10_000, 10_000), point(60, 10_003.5, 10_000.2)]), false);
   assert.equal(unmoved([]), false);
 });
+
+test("a return that reads as 0.00% is neither gain nor loss (#3952)", async () => {
+  const { EquityReading } = await namespace("widgets/paper/EquityReading.tsx", { stubs: {
+    "state/shown": fixtures["state/shown"], "state/paperStream": fixtures["state/paperStream"], "model/chain": fixtures["model/chain"] } });
+  // The real format and colour, as the page reads them.
+  const tone = (ret) => renderToStaticMarkup(createElement(EquityReading, { equity: { whole: "100", cents: "00", ret } })).match(/<span class="([^"]*)">([^<]*%)<\/span>/).slice(1);
+  assert.deepEqual(tone(-0.0000001), ["text-fg-muted", "0.00%"]);
+  assert.deepEqual(tone(0.0000001), ["text-fg-muted", "0.00%"]);
+  assert.deepEqual(tone(-0.0001), ["text-pnl-down", "−0.01%"]);
+  assert.deepEqual(tone(0.0001), ["text-pnl-up", "+0.01%"]);
+});
