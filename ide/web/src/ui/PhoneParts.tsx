@@ -33,7 +33,7 @@ export function Amount({ value, size = "large" }: { value: number | null; size?:
 /** A change in a capsule tinted in profit's or loss's colour: the amount and the percent, or either. */
 export function Change({ amount = null, ratio = null }: { amount?: number | null; ratio?: number | null }) {
   // The figure shown first, as its text rounds it: a change that reads as zero is neither gain nor loss (#3954).
-  const n = ratio != null ? +(ratio * 100).toFixed(2) : amount != null ? +amount.toFixed(2) : null;
+  const n = amount != null ? +amount.toFixed(2) : ratio != null ? +(ratio * 100).toFixed(2) : null;
   const role: DataRole | null = n == null || n === 0 ? null : n > 0 ? "meets" : "fail";
   const pct = ratio == null ? null : signedPct(ratio);
   return (

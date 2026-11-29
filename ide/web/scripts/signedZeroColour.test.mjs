@@ -20,11 +20,12 @@ test("pnlClass rounds to the digits given, and leaves a figure unrounded below z
 test("the phone's change capsule: an amount or ratio that reads as zero is untinted", async () => {
   const { Change } = await namespace("ui/PhoneParts.tsx", { stubs: { "icons/Icon": { Icon: () => null } } });
   const capsule = (props) => html(createElement(Change, props));
-  for (const props of [{ amount: -0.001 }, { ratio: -0.0000001 }, { amount: 5, ratio: 0.00000004 }]) {
+  for (const props of [{ amount: -0.001 }, { ratio: -0.0000001 }, { amount: 0.001, ratio: 0.00000004 }]) {
     const out = capsule(props);
     assert.match(out, /text-fg-muted/, JSON.stringify(props)); assert.doesNotMatch(out, /background/, JSON.stringify(props));
   }
   assert.match(capsule({ amount: -0.01 }), /text-pnl-down/);
+  assert.match(capsule({ amount: -0.25, ratio: -0.000025 }), /text-pnl-down/, "the amount, printed first, decides: −0.25 · 0.00% is a loss");
 });
 
 test("the profit and loss card's return reads 0.00% with no arrow or colour", async () => {
