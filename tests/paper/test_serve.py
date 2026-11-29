@@ -244,11 +244,6 @@ class JournalTests(unittest.TestCase):
         self.assertNotEqual(serve._changed(before), serve._changed({**before, "input_start_ns": START}),
                             "the stream announces warm-up even before any bars arrive")
 
-    def test_failure_records_skip_a_line_the_capture_tail_cut(self):
-        record = json.dumps(FAILURE).encode()
-        self.assertEqual(serve.failure_records(record[40:] + b"\n" + record + b"\n" + record[:30]), [FAILURE])
-
-
 
 class OrphanTests(unittest.TestCase):
     def test_a_runs_age_reads_its_naive_created_at_as_utc_whatever_the_hosts_zone(self):
@@ -286,24 +281,43 @@ class RestartTests(unittest.TestCase):
         daemon.write_months = mock.Mock()
         return daemon
 
-    def test_interruptions_resume_same_run_and_only_explicit_ends_seal(self):
+    def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
+        """A pause is SIGTERM/SIGINT that left a clean checkpoint. A source without PAPER_RECOVERY cancels its orders
+        on SIGTERM and cuts none, so `resume` refused it forever (finding 20261117-04); a runner refusal or a node
+        that stopped on its own leaves a dirty checkpoint. Those, STOP and DURATION seal; the run being stopped is
+        left alone, and only a running run gets its months."""
+        ends = {  # paper_id: (stop_reason, what the runner left in out/, the daemon's action)
+            1: ("SIGTERM", "paused", "resume"), 2: ("SIGINT", "paused", "resume"), 3: (None, "", "resume"),
+            4: (None, "STOP", "seal"), 5: ("DURATION", "", "seal"), 6: ("TERMS_CHANGED", "", "seal"),
+            7: ("node_stopped", "", "seal"), 8: ("SIGTERM", "", "seal"),
+            9: ("SIGTERM", "dirty", "seal"),  # no recovery protocol: the marker and no cut
+            10: ("SIGTERM", "paused dirty", "seal"),  # an earlier cut, then a callback the stop did not checkpoint
+        }
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
-            daemon.market = "/market"
-            for i in (1, 2, 3):
-                (root / str(i) / "out").mkdir(parents=True)
-            (root / "1/out/summary.json").write_text(json.dumps({"stop_reason": "SIGTERM"}))
-            paused(root / "1/out")
-            (root / "2/out/STOP").touch()
-            (root / "3/out/summary.json").write_text(json.dumps({"stop_reason": "DURATION"}))
+            daemon.market, daemon.stopping = "/market", {11}
+            daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in (*ends, 11)] + [
+                {"paper_id": 12, "state": "running"}, {"paper_id": 13, "state": "sealed"}]}
+            for i, (reason, left, _) in ends.items():
+                output = root / str(i) / "out"
+                output.mkdir(parents=True)
+                if reason:
+                    (output / "summary.json").write_text(json.dumps({"stop_reason": reason}))
+                if "paused" in left:
+                    paused(output)
+                if "dirty" in left:
+                    (output / "recovery").mkdir(exist_ok=True)
+                    (output / "recovery/dirty").touch()
+                if "STOP" in left:
+                    (output / "STOP").touch()
             with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
                 daemon.seal_found()
             self.assertEqual([call.args for call in daemon.cli.call_args_list], [
-                ("resume", "--paper-id", "1", "--market", "/market"), ("seal", "--paper-id", "2"),
-                ("seal", "--paper-id", "3")])
+                (action, "--paper-id", str(i), *(("--market", "/market") if action == "resume" else ()))
+                for i, (_, _, action) in ends.items()])
             daemon.start.assert_not_called()
-            self.assertEqual([call.args[0]["paper_id"] for call in daemon.write_months.call_args_list], [6])
+            self.assertEqual([call.args[0]["paper_id"] for call in daemon.write_months.call_args_list], [12])
 
     def test_the_automatic_resume_names_the_market_the_daemon_was_configured_with(self):
         """`paper resume` reads the market's contract terms: without --market it fails LEDGER_UNKNOWN and the run
@@ -439,49 +453,6 @@ class RestartTests(unittest.TestCase):
             self.assertEqual([item["position_id"] for item in run["unprotected"]], named)
         self.assertEqual(serve.unprotected(lines, 20)[0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
                                                            "since_ns": 25})
-
-    def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
-        """A runner refusal (TERMS_CHANGED, a breach, a failed restore) or a node that stopped on its own leaves a
-        dirty checkpoint that resume refuses; sealing captures its recovery originals instead of retrying forever."""
-        reasons = ["SIGINT", None, "TERMS_CHANGED", "PAPER_EXEC_CLIENT_NOT_SANDBOX", "PAPER_RECOVERY_UNAVAILABLE",
-                   "node_stopped"]
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            daemon = self.daemon(root)
-            daemon.stopping = set()
-            daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in range(1, 7)]}
-            for i, reason in enumerate(reasons, 1):
-                (root / str(i) / "out").mkdir(parents=True)
-                if reason:
-                    (root / str(i) / "out/summary.json").write_text(json.dumps({"stop_reason": reason}))
-            paused(root / "1/out")
-            with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
-                daemon.seal_found()
-            self.assertEqual([call.args[0] for call in daemon.cli.call_args_list],
-                             ["resume", "resume", "seal", "seal", "seal", "seal"])
-
-    def test_a_signal_end_without_a_clean_checkpoint_is_sealed_not_resumed_forever(self):
-        """A source without PAPER_RECOVERY cancels its orders on SIGTERM and cuts no checkpoint, so `resume` refuses
-        it before counting an attempt; it was retried every tick and never sealed (finding 20261117-04). A pause
-        that published its checkpoint still resumes."""
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            daemon = self.daemon(root)
-            daemon.stopping = set()
-            daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in range(1, 5)]}
-            for i in range(1, 5):
-                (root / str(i) / "out").mkdir(parents=True)
-                (root / str(i) / "out/summary.json").write_text(json.dumps({"stop_reason": "SIGTERM"}))
-            paused(root / "1/out")  # the recovery source's pause: a published cut, no marker
-            (root / "3/out/recovery").mkdir()  # no recovery protocol: the marker and no cut
-            (root / "3/out/recovery/dirty").touch()
-            paused(root / "4/out")  # an earlier cut, then a callback the stop did not checkpoint
-            (root / "4/out/recovery/dirty").touch()
-            with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
-                daemon.seal_found()
-            self.assertEqual([call.args[:3] for call in daemon.cli.call_args_list],
-                             [("resume", "--paper-id", "1"), ("seal", "--paper-id", "2"),
-                              ("seal", "--paper-id", "3"), ("seal", "--paper-id", "4")])
 
 
 def paused(output: Path) -> None:
@@ -771,7 +742,8 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response)[1]["exceptions"], 4)
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": b'{"status": "invalid"}', serve.FAILURES: (json.dumps(FAILURE) + "\n").encode(),
+                "seal.json": b'{"status": "invalid"}',  # a capture keeps the file's tail: its first line is cut
+                serve.FAILURES: (json.dumps(FAILURE)[40:] + "\n" + json.dumps(FAILURE) + "\n").encode(),
                 "recovery/dump.rdb": b"the recovery dump", "runner.log": b"the runner's log"})
         read: list[str] = []
 
