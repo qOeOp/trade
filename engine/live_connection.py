@@ -381,30 +381,19 @@ def position_differences(snapshot: dict, cache, manifest: dict) -> list[dict]:
     return found
 
 
-def entry_positions(session, snapshot: dict) -> list[dict]:
-    """position_differences for an entry's own account read (engine.live_commands.dispatch_entry): an entry is not
-    sent while Binance's positions and the native cache disagree (finding 20261114-25)."""
-    source = session.any_source()
-    if source is None:
-        return []
-    try:
-        return position_differences(snapshot, native_cache(source), session.manifest)
-    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position observations") from exc
-
-
-def entry_orders(session, snapshot: dict) -> dict:
-    """compare's `stale_orders` and `unknown_orders` for an entry's own account read: orders Binance works on the run's
-    contracts that the native cache does not hold as working. rc7 judges a cancel whose outcome it cannot learn as done
-    after about 30 seconds, while Binance may still work the order (finding 20261114-29), and such a stop would act on
-    the entry's new position; an entry is not sent while there is one."""
+def entry_differences(session, snapshot: dict) -> dict:
+    """compare's `positions`, `stale_orders` and `unknown_orders` for an entry's own account read
+    (engine.live_commands.dispatch_entry): an entry is not sent while Binance's positions differ from the native cache's
+    (finding 20261114-25), or while Binance works an order on the run's contracts that the cache does not hold as
+    working. rc7 judges a cancel whose outcome it cannot learn as done after about 30 seconds while Binance may still
+    work the order (finding 20261114-29), and such a stop would act on the entry's new position."""
     source = session.any_source()
     if source is None:
         return {}
     found = compare(snapshot, native_cache(source), session.manifest)
     if "response" in found:
-        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete order observations")
-    return {name: found[name] for name in ("stale_orders", "unknown_orders") if name in found}
+        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position and order observations")
+    return {name: found[name] for name in ("positions", "stale_orders", "unknown_orders") if name in found}
 
 
 def phantom(session, cache, snapshot: dict) -> bool:

@@ -272,16 +272,15 @@ def dispatch_entry(session: Session) -> None:
         require_entry(session, pending.order)
         require_entry_size(session, pending.order, equity)
         live_connection.require_send_time(pending)
-        differences = live_connection.entry_positions(session, snapshot)
-        orders = live_connection.entry_orders(session, snapshot)
-        if differences or orders:
+        differences = live_connection.entry_differences(session, snapshot)
+        if differences:
             # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
             # between the read and now disagrees for a moment, so this entry reads once more; a second disagreeing
-            # read sends nothing.
+            # read sends nothing. Empty positions here mean the orders differ; the read is the observation.
             if not pending.reread:
                 pending.reread = True
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
-                              positions=differences, observation=observation)
+                              positions=differences.get("positions", []), observation=observation)
                 session.account_observation = None
                 start_observation(session, "entry")
                 return
@@ -289,7 +288,7 @@ def dispatch_entry(session: Session) -> None:
                 live_connection.venue_flat_exit(session, snapshot)  # the STOP path journals the waiting entries
                 return
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
-                                                        f"in two reads, so no entry is sent: {differences} {orders}")
+                                                        f"in two reads, so no entry is sent: {differences}")
         try:
             require_clock(snapshot)  # each entry reads the venue's time too (design §3.9)
         except Refusal as exc:
