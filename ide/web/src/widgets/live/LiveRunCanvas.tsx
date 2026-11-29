@@ -6,7 +6,6 @@ import { LiveNoReplies } from "./LiveNoReply";
 import { LiveRunIdentity } from "./LiveRunIdentity";
 import { LiveChart } from "./LiveChart";
 import { LiveEquity, LiveSwitches, type LiveView } from "./LiveSwitches";
-import { sideOf } from "../../model/liveChart";
 import { liveReading } from "./liveEquity";
 import { GROUP } from "../paper/ChartSwitches";
 import { TextButton } from "../../ui/TextButton";
@@ -15,6 +14,7 @@ import { openLiveLaunch } from "../../state/liveWorkspace";
 import { LiveHoldings } from "./LiveHoldings";
 import { LiveLaunch } from "./LiveLaunch";
 import { RunStages } from "../runs/RunStages";
+import { liveHeld } from "../../model/runSnapshot";
 
 /** Observed execution inside Runs. A selected run shows its identity over its chart, switched as the paper
  *  chart's: Equity, its account a minute apart (LiveSwitches), or Coins, one of its contracts' public candles
@@ -31,7 +31,7 @@ export function LiveRunCanvas() {
   const [picked, setPicked] = useState<LiveView | null>(null), chart: LiveView = picked ?? (liveReading(run?.equity) ? "equity" : "coins");
   // The contract Coins shows: the one picked while the run trades it, else the first it holds, else its first.
   const [coin, setCoin] = useState<string | null>(null), symbols = run?.symbols ?? [];
-  const symbol = coin && symbols.includes(coin) ? coin : symbols.find((s) => run && sideOf(run, s)) ?? symbols[0] ?? null;
+  const symbol = coin && symbols.includes(coin) ? coin : symbols.find((s) => run && liveHeld(run).some((h) => h.symbol === s)) ?? symbols[0] ?? null;
   return <section aria-label="Live execution" className="flex h-full min-h-0 flex-col">
     <div className="flex min-h-(--header-h) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-3 py-1">
       {/* pulled left by a tab's own padding, so its text sits on the island's inset, as the chart card's */}

@@ -298,8 +298,10 @@ test("a shown Live run lists what its native events leave held and working, and 
     assert.match(bare, /Open orders.*BTCUSDT limit.*Sell.*0\.001 @ 76,000/s);
     canvasRun = { ...canvasRun, heldAlert: { word: "No stop", tone: "fail", body: "", gaps: [{ symbol: "BTCUSDT", side: "SHORT", position: "0.002", stops: "0" }] } };
     assert.match(render("LiveRunCanvas", {}), /SL <\/span><span class="text-fail-fg">No stop<\/span>/, "in the failure hue once the check found it");
-    canvasRun = { ...canvasRun, heldAlert: undefined, running: false, ended: true, hostState: "unresolved" };
-    assert.match(render("LiveRunCanvas", {}), /SL <\/span><span class="text-fg-faint">-<\/span>/, "an ended run shows no flag");
+    canvasRun = { ...canvasRun, heldAlert: undefined, running: false, ended: false, hostState: "unresolved" };
+    assert.match(render("LiveRunCanvas", {}), /SL <\/span><span class="text-fg-faint">-<\/span>/, "a run no longer running shows no flag");
+    canvasRun = { ...canvasRun, ended: true, hostState: "venue_flat" };
+    assert.match(render("LiveRunCanvas", {}), /Positions.*None open/s, "an ended run is flat at Binance, whatever its records last say");
     canvasRun = { ...run, running: true, hostState: "running", orders: [], positions: [] };
     assert.match(render("LiveRunCanvas", {}), /Positions.*None open.*Open orders.*None/s);
   } finally { canvasView = undefined; canvasRun = undefined; draft = null; }

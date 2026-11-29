@@ -36,8 +36,10 @@ function latest(rows: readonly LiveEventRow[], key: (row: LiveEventRow) => strin
   return [...found.values()];
 }
 
-/** The positions whose latest native event leaves them open. */
+/** The positions whose latest native event leaves them open: none once the run ended, since every ended state is flat
+ *  at Binance and a run ended by `venue_flat` may lack the close in its records (live/README.md). */
 export function liveHeld(run: LiveRun): Held[] {
+  if (run.ended) return [];
   return latest(run.positions ?? [], (r) => r.position_id).flatMap((r) => {
     const signed = num(r.signed_qty) ?? 0;
     if (r.event_type === "PositionClosed" || r.side === "FLAT" || signed === 0) return [];

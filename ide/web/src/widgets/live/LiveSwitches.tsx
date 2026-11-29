@@ -2,9 +2,9 @@ import { useMemo } from "react";
 import { CoinChip, CoinMenu, coinGroups, type Coin } from "../../ui/CoinMenu";
 import { Tabs } from "../../ui/Tabs";
 import { symbolOf } from "../../lib/paperApi";
-import { sideOf } from "../../model/liveChart";
 import { heldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
+import { liveHeld } from "../../model/runSnapshot";
 import { useTargets } from "../../state/shown";
 import { EquityChart } from "../paper/EquityChart";
 import { EquityReading } from "../paper/EquityReading";
@@ -20,7 +20,8 @@ export function LiveSwitches({ run, view, symbol, onView, onSymbol }: {
   run: LiveRun; view: LiveView; symbol: string | null; onView: (view: LiveView) => void; onSymbol: (symbol: string) => void;
 }) {
   const reading = liveReading(run.equity), symbols = run.symbols ?? [];
-  const side = (s: string) => sideOf(run, s), warn = (s: string) => (heldGap(run.heldAlert, s, side(s) === "LONG") ? "No stop" : undefined);
+  const held = liveHeld(run), side = (s: string) => { const h = held.find((p) => p.symbol === s); return h ? (h.long ? "LONG" : "SHORT") : null; };
+  const warn = (s: string) => (heldGap(run.heldAlert, s, side(s) === "LONG") ? "No stop" : undefined);
   const coinOf = (s: string): Coin => ({ symbol: s, side: side(s), warn: warn(s) });
   const traded = new Set((run.orders ?? []).filter((o) => o.event_type === "OrderFilled").map((o) => symbolOf(o.instrument_id)));
   const groups = coinGroups(symbols, side, (s) => traded.has(s), warn);
