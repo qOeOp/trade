@@ -121,7 +121,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       value: check ? { passed: "Passed", failed: "Failed", running: "Running", unknown: "Unknown" }[check.state] : null,
       mark: passed ? "pass" : check?.state === "failed" ? "fail" : "wait",
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
-        ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy). The wallet below is what a replay must start near; check again once one does."
+        ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
         : check?.state === "failed"
         ? "Live refused the account: a mode, the margin type or leverage, the key's permissions or the funds. The rows here show what it observed; Requests has the rest."
         : check?.state === "running" ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." },
@@ -200,12 +200,12 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   if (closed) return closed;
   if (!canPrepare) return "Live takes no new runs right now.";
   if (!source) return NO_VERSION;
-  if (source.read !== "found") return source.read === "absent" ? "This version cannot run live (Strategy)." : "Waiting for the candidate.";
-  if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy).";
+  if (source.read !== "found") return source.read === "absent" ? "This version cannot run live (Strategy: Candidate)." : "Waiting for the candidate.";
+  if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
   if (!selectedCredential(input.view, input.environment)) return `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
   return paperBlocker(source.paper ?? null);
 }
 
 /** Why Start stays shut beyond the columns' rows: no replay of the candidate on these contracts yet. */
 export const startBlocker = ({ source, edits }: LaunchInput): string | null =>
-  source?.read === "found" && launchSymbols(source, edits) && source.evidence?.state === "missing" ? "Needs replay evidence first (Strategy)." : null;
+  source?.read === "found" && launchSymbols(source, edits) && source.evidence?.state === "missing" ? "Needs replay evidence first (Strategy: Replay evidence)." : null;

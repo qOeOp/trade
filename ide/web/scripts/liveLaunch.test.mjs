@@ -128,7 +128,7 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   assert.match(row(cols, "evidence").reason, /The Agent runs one at your wallet's balance/);
   const input = { view: view(), source: missing, edits: {}, checked: null, reading: null, targets: null, environment: "live" };
   assert.equal(model.checkBlocker(input, true), null, "the check reads the wallet a replay must start near");
-  assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy).");
+  assert.equal(model.startBlocker(input), "Needs replay evidence first (Strategy: Replay evidence).");
   assert.equal(model.startBlocker({ ...input, source: source(found) }), null);
   assert.equal(model.ready(cols), false);
   // Live reads the account, then refuses the check for want of evidence: the wallet is shown, the reason says why.
@@ -151,7 +151,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   const none = row(paper("unreconciled", ["Paper run 3: the run was held after an interruption"]), "paper");
   assert.deepEqual([none.value, none.mark], ["None", "fail"]);
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run the candidate in Paper/);
-  assert.match(blocker("unreconciled"), /Needs a reconciled Paper run/);
+  assert.equal(blocker("unreconciled"), "Needs a reconciled Paper run first (Strategy: Paper reconciliation).", "names the row, which may sit below the column's fold");
   assert.equal(row(paper("unknown"), "paper").mark, "wait");
   assert.equal(model.ready(paper("checking")), false);
 });

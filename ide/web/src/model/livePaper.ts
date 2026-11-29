@@ -23,4 +23,4 @@ export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing:
 
 /** What the account check waits for on the Paper side, or null once a run reconciles. */
 export const paperBlocker = (paper: LivePaperRead | null): string | null =>
-  paper?.state === "reconciled" ? null : paper?.state === "unreconciled" ? "Needs a reconciled Paper run first (Strategy)." : "Waiting for the Paper reconciliation (Strategy).";
+  paper?.state === "reconciled" ? null : paper?.state === "unreconciled" ? "Needs a reconciled Paper run first (Strategy: Paper reconciliation)." : "Waiting for the Paper reconciliation (Strategy).";
