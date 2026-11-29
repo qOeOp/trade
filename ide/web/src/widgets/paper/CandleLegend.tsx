@@ -33,13 +33,13 @@ export function CandleLegend({ chart, places, name, note }: { chart: CandleContr
   const { candle, previous, offline, day } = useAtom(chart.legend), minutes = useAtom(chart.period);
   const said = note && <span className="text-fg-faint">{note}</span>, head = name && <span className="text-fg">{name}</span>;
   if (offline || !candle) return <div className="pointer-events-none absolute left-0 top-1 z-10 flex gap-3 text-small tabular-nums">{head}{minutes > 0 && <Period chart={chart} minutes={minutes} day={false} />}{offline && <span className="text-fg-muted">{offline.label}</span>}{said}</div>;
-  const tone = pnlClass(candle.close - candle.open), change = previous ? candle.close - previous : null;
+  const tone = pnlClass(candle.close - candle.open, places), change = previous ? candle.close - previous : null;
   const value = (label: string, n: number) => <span><span className="mr-1 text-fg-faint">{label}</span><span className={tone}>{fixed(n, places)}</span></span>;
   return (
     <div className="pointer-events-none absolute left-0 top-1 z-10 flex gap-3 whitespace-nowrap text-small tabular-nums text-fg @max-md/page:right-0 @max-md/page:flex-wrap @max-md/page:gap-x-2 @max-md/page:gap-y-0">
       {head}<Period chart={chart} minutes={minutes} day={day} />{value("O", candle.open)}{value("H", candle.high)}{value("L", candle.low)}{value("C", candle.close)}
       {change !== null && previous && (
-        <span className={pnlClass(change)}>{sign(change)}{fixed(Math.abs(change), places)} ({sign(change)}{Math.abs((change / previous) * 100).toFixed(2)}%)</span>
+        <span className={pnlClass(change, places)}>{sign(change)}{fixed(Math.abs(change), places)} ({sign(change)}{Math.abs((change / previous) * 100).toFixed(2)}%)</span>
       )}
       {said}
     </div>

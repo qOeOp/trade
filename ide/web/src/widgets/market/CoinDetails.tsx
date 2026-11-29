@@ -12,7 +12,8 @@ import { CoinLine } from "./CoinLine";
 import { MarketRuns } from "./MarketRuns";
 import { Liquidations } from "./Liquidations";
 
-export const Signed = ({ x, children }: { x: number | null; children: ReactNode }) => <span className={pnlClass(x)}>{children}</span>;
+/** A signed figure's text in its gain or loss colour; `x` in the unit and to the `digits` its text rounds to (a change's percent to two places by default). */
+export const Signed = ({ x, digits = 2, children }: { x: number | null; digits?: number; children: ReactNode }) => <span className={pnlClass(x, digits)}>{children}</span>;
 const or = (x: number | null, show: (x: number) => ReactNode) => (x === null ? <Missing /> : show(x));
 
 const col = columns<VenueRow>();
@@ -20,7 +21,7 @@ const VENUES: Column<VenueRow>[] = [
   col.accessor("venue", { header: "Exchange", enableSorting: false }) as Column<VenueRow>,
   col.accessor("oi", { header: "Open interest", meta: { numeric: true }, enableSorting: false, cell: (c) => or(c.getValue(), (x) => usd(x)) }) as Column<VenueRow>,
   col.accessor("funding", { header: "Funding", meta: { numeric: true }, enableSorting: false,
-    cell: (c) => or(c.getValue(), (x) => <Signed x={x}>{funding(x)}</Signed>) }) as Column<VenueRow>,
+    cell: (c) => or(c.getValue(), (x) => <Signed x={x * 100} digits={4}>{funding(x)}</Signed>) }) as Column<VenueRow>,
   col.accessor("intervalHours", { header: "Every", meta: { numeric: true }, enableSorting: false, cell: (c) => or(c.getValue(), (x) => `${x}h`) }) as Column<VenueRow>,
 ];
 

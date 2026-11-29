@@ -88,7 +88,7 @@ export function PaperPage({ id }: { id: number }) {
         <PhoneHeading title={held.length === 1 ? "Position" : "Positions"} aside={heldAside(held, false, places(held[0]?.symbol ?? ""))} />
         {held.length > 0 && <PhoneTable head={["Contract", "Side", "Qty", held.length > 1 ? "Entry / Mark" : "Entry", "P&L"]} rows={held.map((p) => [
           <Contract symbol={p.symbol} />, <Side long={p.long} />, fixed(p.qty), <EntryMark held={p} several={held.length > 1} places={places(p.symbol)} />,
-          <span className={pnlClass(p.pnl)}>{signed(p.pnl)}</span>])} />}
+          <span className={pnlClass(p.pnl, 2)}>{signed(p.pnl)}</span>])} />}
         <PhoneHeading title="Orders" aside={s?.loaded ? (placed.length ? ordersText(placed) : "None yet") : <Skeleton className="w-24" />} />
         {placed.length > 0 && <PhoneTable head={["Contract", "Side", "Price", "State"]} rows={placed.slice(0, SHOWN).map((o) => {
           const d = digits.get(o.symbol) ?? { price: -1, size: -1 }, state = !o.done && s?.seal ? "Open at stop" : o.state;

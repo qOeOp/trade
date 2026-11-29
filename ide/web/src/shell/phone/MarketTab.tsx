@@ -80,7 +80,7 @@ export function MarketTab() {
         ) : <>
           {g && <div className="px-3 pt-3 text-dense"><Section title="Overview">
             <KeyValues labels="fixed" items={[
-              ["Total market cap", g.marketCap === null ? null : <>{usd(g.marketCap)} <span className={pnlClass(g.marketCapChange24h)}>{change(g.marketCapChange24h)}</span> <span className="text-fg-faint">24h</span></>],
+              ["Total market cap", g.marketCap === null ? null : <>{usd(g.marketCap)} <span className={pnlClass(g.marketCapChange24h, 2)}>{change(g.marketCapChange24h)}</span> <span className="text-fg-faint">24h</span></>],
               ["BTC dominance", g.btcShare === null ? null : `${g.btcShare.toFixed(1)}%`],
               ["Fear & Greed", g.fearGreed && <>{g.fearGreed.value} <span className="text-fg-faint">{g.fearGreed.label}</span></>],
             ]} />
@@ -88,7 +88,7 @@ export function MarketTab() {
           <PhoneHeading title="Prices" aside="Binance perpetuals" />
           <PhoneTable head={["Coin", "Price", "24h", "Funding"]} rows={coinsOf(snapshot, traded).flatMap((c) => {
             const mine = yours.filter((y) => y.held.symbol === c.symbol);
-            const row = [c.base, price(c.price), <span className={pnlClass(c.change24h)}>{change(c.change24h)}</span>, <span className={pnlClass(c.funding)}>{funding(c.funding)}</span>];
+            const row = [c.base, price(c.price), <span className={pnlClass(c.change24h, 2)}>{change(c.change24h)}</span>, <span className={pnlClass(c.funding == null ? null : c.funding * 100, 4)}>{funding(c.funding)}</span>];
             return mine.length ? [row, [<span className="text-small font-normal text-fg-faint">Yours: {mine.map((y, i) => <span key={i}>{i ? " · " : ""}{y.where} <Side long={y.held.long} word={y.held.long ? "long" : "short"} /> {fixed(y.held.qty)}</span>)}</span>]] : [row];
           })} />
           <PhoneHeading title="Sectors" aside="24h · by market cap" />

@@ -21,12 +21,12 @@ function Row({ c, contract, picked }: { c: Cycle; contract: boolean; picked: boo
       {contract && <td className={`${CELL} text-left`}>{c.symbol}</td>}
       <td className={`${CELL} text-left ${c.long ? "text-pnl-up" : "text-pnl-down"}`}>{c.long ? "Long" : "Short"}</td>
       <td className={`${CELL} text-right`}>{duration(c.closed - c.opened)}</td>
-      <td className={`${CELL} text-right ${pnlClass(c.pnl)}`}>{signed(c.pnl)}</td>
+      <td className={`${CELL} text-right ${pnlClass(c.pnl, 2)}`}>{signed(c.pnl)}</td>
       <td className={`${CELL} text-right text-fg-muted ${NARROW}`}>{dateTime(c.opened, zone)}</td>
       <td className={`${CELL} text-right text-fg-muted`}>{c.open ? "Open" : dateTime(c.closed, zone)}</td>
       <td className={`${CELL} text-left text-fg-muted ${DETAIL}`}>{c.type ? orderType(c.type) : MISSING}</td>
       <td className={`${CELL} text-right text-fg-muted ${DETAIL}`}>{fixed(c.fees, 2)}</td>
-      <td className={`${CELL} text-right ${DETAIL} ${pnlClass(c.funding)}`}>{signed(c.funding)}</td>
+      <td className={`${CELL} text-right ${DETAIL} ${pnlClass(c.funding, 2)}`}>{signed(c.funding)}</td>
     </tr>
   );
 }

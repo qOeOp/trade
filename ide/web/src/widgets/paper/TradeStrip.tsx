@@ -46,10 +46,10 @@ export function TradeStrip({ trades }: { trades: readonly Closed[] }) {
       <div className="flex items-baseline justify-between gap-3 text-small tabular-nums">
         {hovered ? <>
           <span className="truncate text-fg-muted">{hovered.symbol} {hovered.long ? "long" : "short"} · {dateTime(hovered.closed, zone)}</span>
-          <span className={pnlClass(hovered.pnl)}>{signed(hovered.pnl!)}</span>
+          <span className={pnlClass(hovered.pnl, 2)}>{signed(hovered.pnl!)}</span>
         </> : <>
           <span className="text-fg-muted">{n} trades</span>
-          <span className="text-fg-faint">best <span className={pnlClass(best)}>{signed(best)}</span> · worst <span className={pnlClass(worst)}>{signed(worst)}</span></span>
+          <span className="text-fg-faint">best <span className={pnlClass(best, 2)}>{signed(best)}</span> · worst <span className={pnlClass(worst, 2)}>{signed(worst)}</span></span>
         </>}
       </div>
       <div role="img" aria-label={`${n} closed trades, profit and loss each`} className="flex h-28 cursor-pointer py-2"

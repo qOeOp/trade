@@ -25,7 +25,7 @@ const row = (name: string, coins: Coin[]): Row => {
 };
 const col = columns<Row>();
 const windowColumn = (key: "h1" | "h24" | "d7", header: string) => col.accessor(key, { header, meta: { numeric: true }, sortUndefined: "last",
-  cell: (c) => <Signed x={c.getValue()}>{change(c.getValue(), 1)}</Signed> }) as Column<Row>;
+  cell: (c) => <Signed x={c.getValue()} digits={1}>{change(c.getValue(), 1)}</Signed> }) as Column<Row>;
 const groupColumns = (header: string): Column<Row>[] => [
   col.accessor("name", { header, sortFn: "alphanumeric" }) as Column<Row>,
   col.accessor("cap", { header: "Market cap", meta: { numeric: true }, cell: (c) => usd(c.getValue(), 1) }) as Column<Row>,

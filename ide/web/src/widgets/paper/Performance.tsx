@@ -60,7 +60,7 @@ function ExitNet({ rows }: { rows: Backtest["exitNet"] }) {
       {rows.map((r) => (
         <Fragment key={r.type}>
           <span className="text-fg-muted">{words(r.type)}</span>
-          <span className={`text-right ${r.net === null ? "text-fg-faint" : pnlClass(r.net)}`}>{signed(r.net)}</span>
+          <span className={`text-right ${r.net === null ? "text-fg-faint" : pnlClass(r.net, 2)}`}>{signed(r.net)}</span>
         </Fragment>
       ))}
     </div>
@@ -100,8 +100,8 @@ function Contracts({ by }: { by: ReturnType<typeof byContract> }) {
         <Tip key={symbol} content={
           <div className="space-y-0.5 tabular-nums">
             <div className="font-mono font-semibold text-fg">{symbol} · {c.n} closed {c.n === 1 ? "trade" : "trades"}</div>
-            <div className="text-fg-muted">Long: {c.long.n} ({winPct(c.long)} win) · <span className={c.long.n ? pnlClass(c.long.pnl) : ""}>{c.long.n ? signed(c.long.pnl) : MISSING}</span></div>
-            <div className="text-fg-muted">Short: {c.short.n} ({winPct(c.short)} win) · <span className={c.short.n ? pnlClass(c.short.pnl) : ""}>{c.short.n ? signed(c.short.pnl) : MISSING}</span></div>
+            <div className="text-fg-muted">Long: {c.long.n} ({winPct(c.long)} win) · <span className={c.long.n ? pnlClass(c.long.pnl, 2) : ""}>{c.long.n ? signed(c.long.pnl) : MISSING}</span></div>
+            <div className="text-fg-muted">Short: {c.short.n} ({winPct(c.short)} win) · <span className={c.short.n ? pnlClass(c.short.pnl, 2) : ""}>{c.short.n ? signed(c.short.pnl) : MISSING}</span></div>
           </div>
         }>
           <div className="col-span-full grid grid-cols-subgrid items-center py-0.5">
@@ -118,7 +118,7 @@ function Contracts({ by }: { by: ReturnType<typeof byContract> }) {
               </span>
             </span>
             <span className="text-right">{winPct(c)}</span>
-            <span className={`text-right ${pnlClass(c.pnl)}`}>{signed(c.pnl)}</span>
+            <span className={`text-right ${pnlClass(c.pnl, 2)}`}>{signed(c.pnl)}</span>
           </div>
         </Tip>
       ))}
@@ -136,7 +136,7 @@ function Concentrated({ c }: { c: NonNullable<Backtest["concentration"]> }) {
           <Tip content="The closed trades' net without the contract that adds most in the direction of the total: how far the result rests on it, not a reason to drop it">
             <span className="min-w-0 justify-self-start text-fg-muted">Net without {c.top}</span>
           </Tip>
-          <span className={`text-right ${c.withoutTop === null ? "text-fg-faint" : pnlClass(c.withoutTop)}`}>{signed(c.withoutTop)}</span>
+          <span className={`text-right ${c.withoutTop === null ? "text-fg-faint" : pnlClass(c.withoutTop, 2)}`}>{signed(c.withoutTop)}</span>
         </>
       )}
       {c.contracts > 5 && (
@@ -176,7 +176,7 @@ function Sides({ sides }: { sides: TradeStats["sides"] }) {
             <span key={`${key}-name`} className="text-fg-muted">{name}</span>,
             <span key={`${key}-n`} className="text-right">{s.n}</span>,
             <span key={`${key}-won`} className="text-right">{s.n ? `${((s.won / s.n) * 100).toFixed(1)}%` : MISSING}</span>,
-            <span key={`${key}-pnl`} className={`text-right ${s.n ? pnlClass(s.pnl) : "text-fg-faint"}`}>{s.n ? signed(s.pnl) : MISSING}</span>,
+            <span key={`${key}-pnl`} className={`text-right ${s.n ? pnlClass(s.pnl, 2) : "text-fg-faint"}`}>{s.n ? signed(s.pnl) : MISSING}</span>,
           ];
         })}
       </div>

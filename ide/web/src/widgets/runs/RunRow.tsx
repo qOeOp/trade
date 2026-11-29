@@ -36,7 +36,7 @@ export function RunRow({ run, chain, on, now, note, onPick, history }: {
           <span className={`flex min-w-0 flex-1 font-mono text-dense ${ACTIVE.has(run.state) ? "text-fg" : "text-fg-muted"}`}>
             {name ? <><span className="truncate">{name}</span><span className="shrink-0 text-fg-faint">@{revision}</span></> : <span className="truncate font-sans text-fg-faint">No version declared</span>}
           </span>
-          {ret !== null && <span className={`shrink-0 text-small tabular-nums ${pnlClass(ret)}`}>{signedPct(ret)}</span>}
+          {ret !== null && <span className={`shrink-0 text-small tabular-nums ${pnlClass(ret * 100, 2)}`}>{signedPct(ret)}</span>}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-small text-fg-muted">
           <i aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dotClass(tone)}`} />

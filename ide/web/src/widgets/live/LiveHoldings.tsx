@@ -27,7 +27,7 @@ export function LiveHoldings({ run }: { run: LiveRun }) {
         return <span key={h.key} className="whitespace-nowrap tabular-nums">
           {h.symbol} <Side long={h.long} /> {fixed(h.qty)} @ {fixed(h.entry) ?? MISSING}
           <span className="text-fg-faint"> · SL </span>{h.stops.length ? h.stops.map((t) => fixed(t)).join(" / ") : run.running ? <span className={textClass(gap ? "fail" : "misses")}>No stop</span> : <span className="text-fg-faint">{MISSING}</span>}
-          <span className="text-fg-faint"> · P&L ≈ </span><span className={pnlClass(h.pnl)}>{signed(h.pnl)}</span>
+          <span className="text-fg-faint"> · P&L ≈ </span><span className={pnlClass(h.pnl, 2)}>{signed(h.pnl)}</span>
         </span>;
       }) : <span className="text-fg-faint">None open</span>}
       <InfoTip text={NOTE} label="Where these come from" />

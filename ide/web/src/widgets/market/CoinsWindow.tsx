@@ -16,9 +16,11 @@ type Row = Coin & { local: LocalContract | null };
 const col = columns<Row>();
 const money = (key: "volume24h" | "oi", header: string) =>
   col.accessor(key, { header, meta: { numeric: true }, sortUndefined: "last", cell: (c) => (c.getValue() == null ? <Missing /> : usd(c.getValue())) }) as Column<Row>;
-const signed = (key: "change1h" | "change4h" | "change24h" | "change7d" | "oiChange24h" | "funding", header: string, format: (x: number) => string) =>
+/** A signed column, coloured as its text rounds: `percent` is the figure in percent and its `digits` (a change's two places by default). */
+const signed = (key: "change1h" | "change4h" | "change24h" | "change7d" | "oiChange24h" | "funding", header: string, format: (x: number) => string,
+  percent = (x: number) => x, digits = 2) =>
   col.accessor(key, { header, meta: { numeric: true }, sortUndefined: "last",
-    cell: (c) => (c.getValue() == null ? <Missing /> : <span className={pnlClass(c.getValue())}>{format(c.getValue())}</span>) }) as Column<Row>;
+    cell: (c) => (c.getValue() == null ? <Missing /> : <span className={pnlClass(percent(c.getValue()), digits)}>{format(c.getValue())}</span>) }) as Column<Row>;
 
 const COLUMNS: Column<Row>[] = [
   col.accessor("base", { header: "Coin", sortFn: "alphanumeric",
@@ -29,7 +31,7 @@ const COLUMNS: Column<Row>[] = [
   signed("change4h", "4h", (x) => change(x)),
   signed("change24h", "24h", (x) => change(x)),
   signed("change7d", "7d", (x) => change(x)),
-  signed("funding", "Funding", funding),
+  signed("funding", "Funding", funding, (x) => x * 100, 4),
   money("oi", "OI"),
   signed("oiChange24h", "OI 24h", (x) => change(x)),
   col.accessor("longShort", { header: "L / S", meta: { numeric: true }, sortUndefined: "last", cell: (c) => (c.getValue() == null ? <Missing /> : ratio(c.getValue())) }) as Column<Row>,
