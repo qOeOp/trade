@@ -14,6 +14,7 @@ from engine.live_commands import pending_orders
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, owned
+from engine.live_venue import require_flat
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
 from engine.live_source import record_native
 from engine.order_rules import over_cap
@@ -239,6 +240,12 @@ class Observer(Strategy):
         # what it still held is waited for, and so is a close in flight or sent in this tick.
         if not (closing and positions) and not [found for found in positions if str(found.id) not in session.phantoms
                 or found.quantity.as_decimal() > session.phantoms[str(found.id)]] and not entries:
+            if pending and positions and flat_read(session):
+                # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that
+                # triggered while no event reached the cache) are not there, and their cancels can only be rejected.
+                session.stop_venue_flat = True  # released only on the read after the node stops, as below
+                session.node.handle().stop()
+                return
             session.cancel_open(self.cache, pending, now)
             if not pending and positions:
                 session.stop_venue_flat = True  # engine.live.start reads Binance again once the node stops (#3727)
@@ -293,6 +300,15 @@ def venue_held(session, positions: list) -> dict | None:
     commands.discard_observation(session)
     session.stop_read, session.stop_held = snapshot, held
     return held
+
+
+def flat_read(session) -> bool:
+    """Whether the stop's read (venue_held) found the whole account flat: no position, no open or conditional order."""
+    try:
+        require_flat(session.stop_read)
+    except Refusal:
+        return False
+    return True
 
 
 def close_held(session, position, held: dict) -> None:

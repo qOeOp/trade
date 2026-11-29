@@ -20,6 +20,18 @@ class ExternalCloseTests(unittest.TestCase):
                 self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (0, []))
                 self.assertEqual([found for found in run.venue.requests if found[2] >= 400], [])
 
+    def test_a_stop_after_the_exchange_stop_filled_unheard_ends_flat(self):
+        with Loopback() as run:
+            run.start()
+            run.enter()
+            run.venue.mute_user_streams()  # the stream stays open and says nothing; the cache still holds the stop
+            run.venue.bar(SYMBOL, "75000", low="74000")
+            run.wait(lambda: run.venue.position(SYMBOL, "LONG") == 0, what="the stop filled at the venue")
+            run.stop()
+            self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
+            self.assertEqual((run.events()[-1]["event"], run.named("unresolved")), ("venue_flat", []))
+            self.assertEqual([found for found in run.venue.requests if found[0] in ("POST", "DELETE")
+                              and found[1] != "/fapi/v1/listenKey" and found[2] >= 400], [])
 
 if __name__ == "__main__":
     unittest.main()
