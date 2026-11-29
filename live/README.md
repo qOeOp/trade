@@ -191,10 +191,10 @@ fake exchange, not on Binance). Two rules bound what the run does on such a cach
   and when two comparisons at least 30 seconds apart (one native position check) both find it.
 
 Where Binance still holds something (a stop left behind, part of the position), only the first rule applies: no new
-entry is sent, and the STOP path still closes by the cache, where a close of a position Binance no longer holds is
-rejected and the run ends `unresolved`. A position whose close is found by the 90-second stop-coverage rule before
-any comparison (a liquidation that also removed its stop) takes that path too. The run does not go on trading by
-itself after either ending.
+entry is sent. A position whose close is found by the 90-second stop-coverage rule before any comparison (a
+liquidation that also removed its stop) takes the STOP path. The STOP path reads Binance before its first close (see
+the stop-coverage paragraph below) and closes only what Binance still holds. The run does not go on trading by itself
+after any of these endings.
 
 Any other failure of the Observer sends the same one cancel per working entry and ends the run unresolved, closing
 nothing. A source that leaves
@@ -250,7 +250,10 @@ run is marked failed and takes the STOP path. A stop the native cache holds but 
 native reconciliation. A failed flat run keeps the account slot until `reconcile`. Before its first close the STOP path
 reads Binance once: a position Binance holds less of (its leg closed by hand, a liquidation or ADL outside the run) is
 closed only for what Binance still holds and journalled `venue_closed`; once nothing else is open and the run's orders
-(the orphan stops included) are canceled, the run ends `venue_flat`. If that read fails, closes go from the cache.
+(the orphan stops included) are canceled, the run ends `venue_flat`. When that read finds the whole account flat, the
+run's orders the cache still holds as working (a stop that filled while no event reached the cache) are not at Binance
+and are not canceled: the run ends `venue_flat` on the read after the node stops. If that read fails, closes go from
+the cache.
 The STOP path submits at most five
 closes on each one-second tick, half the native submit rate of 10 orders a second, and the next ones once those are
 done, so a stop with many positions open stays under the rate. A close that rate still denies (the instances' own

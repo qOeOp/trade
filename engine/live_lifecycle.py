@@ -239,8 +239,12 @@ class Observer(Strategy):
         # what it still held is waited for, and so is a close in flight or sent in this tick.
         if not (closing and positions) and not [found for found in positions if str(found.id) not in session.phantoms
                 or found.quantity.as_decimal() > session.phantoms[str(found.id)]] and not entries:
-            session.cancel_open(self.cache, pending, now)
-            if not pending and positions:
+            # Binance held nothing at the stop's read: the working orders the cache still holds (a stop that triggered
+            # while no event reached the cache) are not there, and their cancels could only be rejected.
+            gone = live_connection.phantom(session, self.cache, session.stop_read)
+            if not gone:
+                session.cancel_open(self.cache, pending, now)
+            if positions and (gone or not pending):
                 session.stop_venue_flat = True  # engine.live.start reads Binance again once the node stops (#3727)
                 session.node.handle().stop()
             elif not pending:
