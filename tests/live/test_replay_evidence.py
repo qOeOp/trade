@@ -60,14 +60,13 @@ class ReplayEvidenceTests(LiveFixture):
                            market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-" + run_id,
                            **options)
 
-    def read_ahead(self, leverage: str = "3") -> list[dict]:
+    def read_ahead(self) -> list[dict]:
         """runs.replay_evidence, which the page shows before preparing, on the same images as prepare."""
         with patch.object(runs.image, "resolve",
                           side_effect=lambda ref: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=lambda identity, _: CODE):
             return runs.replay_evidence(self.world.profile, db.head_commit(self.world.conn),
-                                        hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"], IDENTITY["image_ref"],
-                                        leverage)
+                                        hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"], IDENTITY["image_ref"])
 
     def refused(self, run_id: str, **options) -> str:
         caught = refused(lambda: self.prepare(run_id, **options), error=LiveRefusal)
@@ -107,8 +106,8 @@ class ReplayEvidenceTests(LiveFixture):
         manifest = self.prepare("backed")
         found = {"trial_id": backing, "starting_balance_usdt": "100000", "image_ref": RUNTIME["image_ref"]}
         self.assertEqual(manifest["evidence"], [found])
-        self.assertEqual(self.read_ahead(), [found], "the page shows what preparation records")
-        self.assertEqual(self.read_ahead("5"), [], "at the leverage typed, as preparation reads it (#3892)")
+        self.assertEqual(self.read_ahead(), [{**found, "leverage": "3"}],
+                         "the page shows what preparation records, with the leverage each replay traded at")
         self.assertEqual(manifest["research_at"], db.head_commit(self.world.conn))
         review = runs.review(self.world.profile, manifest)
         self.assertEqual(review["evidence"], [found])
@@ -218,8 +217,8 @@ class CandidateReadTests(unittest.TestCase):
 class EvidenceReadAheadTests(unittest.TestCase):
     """control.Evidence: replay evidence of what the page asked about, read in the background, display only."""
 
-    KEY = ("a" * 32, "b" * 64, ("BTCUSDT",), "3")
-    OTHER = ("a" * 32, "b" * 64, ("BTCUSDT", "ETHUSDT"), "3")
+    KEY = ("a" * 32, "b" * 64, ("BTCUSDT",))
+    OTHER = ("a" * 32, "b" * 64, ("BTCUSDT", "ETHUSDT"))
 
     def setUp(self):
         self.root = Path(self.enterContext(__import__("tempfile").TemporaryDirectory())) / "live-root"
@@ -235,29 +234,33 @@ class EvidenceReadAheadTests(unittest.TestCase):
         with patch.object(control, "_profile"), patch.object(runs, "replay_evidence") as read:
             evidence.check(self.config)
         read.assert_not_called()  # nothing asked, nothing read
-        self.assertEqual(evidence.view(self.KEY), {"state": "checking", "replays": [], "tolerance": str(EVIDENCE_TOLERANCE)})
+        self.assertEqual(evidence.view(self.KEY, "3"), {"state": "checking", "replays": [], "tolerance": str(EVIDENCE_TOLERANCE)})
         with patch.object(control, "_profile"), \
                 patch.object(runs, "replay_evidence", side_effect=RuntimeError("image unreadable")) as read:
             evidence.check(self.config)
             evidence.check(self.config)  # an unknown answer waits before it is read again
         self.assertEqual(read.call_args_list, [unittest.mock.call(unittest.mock.ANY, "a" * 32, "b" * 64, ["BTCUSDT"],
-                                                                  self.config.runtime, "3")])
-        self.assertEqual(evidence.view(self.KEY)["state"], "unknown")
-        self.assertEqual(evidence.view(self.OTHER)["state"], "checking", "other contracts are another key")
-        found = [{"trial_id": 7, "starting_balance_usdt": "1000", "image_ref": "ignored"}]
+                                                                  self.config.runtime)])
+        self.assertEqual(evidence.view(self.KEY, "3")["state"], "unknown")
+        self.assertEqual(evidence.view(self.OTHER, "3")["state"], "checking", "other contracts are another key")
+        found = [{"trial_id": 7, "starting_balance_usdt": "1000", "image_ref": "ignored", "leverage": "3"}]
         with patch.object(control, "_profile"), patch.object(control.Evidence, "RETRY_NS", 0), \
                 patch.object(runs, "replay_evidence", return_value=found) as read:
             evidence.check(self.config)
             evidence.check(self.config)  # found stays: the research commit and image are fixed
         self.assertEqual([call.args[3] for call in read.call_args_list], [["BTCUSDT"], ["BTCUSDT", "ETHUSDT"]])
-        self.assertEqual(evidence.view(self.KEY), {"state": "found", "tolerance": str(EVIDENCE_TOLERANCE),
-                                                   "replays": [{"trial_id": 7, "starting_balance_usdt": "1000"}]})
+        self.assertEqual(evidence.view(self.KEY, "3"), {"state": "found", "tolerance": str(EVIDENCE_TOLERANCE),
+                                                        "replays": [{"trial_id": 7, "starting_balance_usdt": "1000"}]})
+        # At the leverage typed, as preparation reads it (#3892): one read serves every leverage.
+        self.assertEqual(evidence.view(self.KEY, "5"), {"state": "missing", "tolerance": str(EVIDENCE_TOLERANCE),
+                                                        "replays": []})
+        self.assertEqual(read.call_count, 2)
 
     def test_the_most_recently_asked_keys_are_kept(self):
         evidence = control.Evidence()
-        keys = [("a" * 32, "b" * 64, (f"K{index}USDT",), "3") for index in range(control.Evidence.LIMIT + 1)]
+        keys = [("a" * 32, "b" * 64, (f"K{index}USDT",)) for index in range(control.Evidence.LIMIT + 1)]
         for key in keys:
-            evidence.view(key)
+            evidence.view(key, "3")
         with patch.object(control, "_profile"), patch.object(runs, "replay_evidence", return_value=[]) as read:
             evidence.check(self.config)
         self.assertEqual(read.call_count, control.Evidence.LIMIT)

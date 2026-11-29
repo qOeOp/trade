@@ -418,8 +418,8 @@ class LiveWebControlTests(unittest.TestCase):
                                    evidence=evidence)
             self.assertEqual(found, {"state": "checking", "replays": [], "tolerance": found["tolerance"],
                                      "research_at": self.HEAD})
-            self.assertEqual(asked.call_args.args[1], (self.HEAD, self.origin()["source_sha256"],
-                                                       ("ETHUSDT", "BTCUSDT"), "5"))
+            self.assertEqual(asked.call_args.args[1:], ((self.HEAD, self.origin()["source_sha256"],
+                                                         ("ETHUSDT", "BTCUSDT")), "5"))
             thread.assert_called_once()  # a new key starts its read now, not at the next background pass
             # A non-ASCII coin arrives percent-encoded in the path and is read as replay names it.
             with patch.object(evidence, "request", return_value={}) as asked:

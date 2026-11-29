@@ -84,7 +84,7 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
 
 /** The candidate's Paper reconciliation on `symbols` (live/control.py paper_view), asked of the serving Live control:
  *  every few seconds while it compares, every minute while no run matches (a run sealed later counts), until one does.
- *  An answer for another source than the one read is still being compared. Null until `useLiveEvidence` has a key. */
+ *  An answer for another source than the one read is still being compared. Null until a found candidate has valid contracts. */
 export function useLivePaper(source: LiveSource | null, symbols: readonly string[] | null): LivePaperRead | null {
   const candidate = source?.read === "found" ? source.candidate : null, hash = source?.sourceHash ?? null;
   const key = candidate && symbols ? `${candidate}/${symbols.join(",")}/${hash}` : null;

@@ -96,13 +96,14 @@ def run_view(config: configuration.Configuration, run_id: str, *, review: bool =
     return result
 
 
-# What replay evidence is read for: a research commit, a source hash, the contracts in the run's order and the leverage.
-EvidenceKey = tuple[str, str, tuple[str, ...], str]
+# What replay evidence is read for: a research commit, a source hash and the contracts, in the run's order.
+EvidenceKey = tuple[str, str, tuple[str, ...]]
 
 
 class Evidence:
-    """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts, leverage) the page asked about,
-    read in the background so the page shows it before a run is prepared. Display only: preparation reads it again
+    """The replay evidence (runs.replay_evidence) of each (research commit, source, contracts) the page asked about,
+    read in the background so the page shows it, at the leverage it asks about, before a run is prepared (one read
+    serves every leverage: only the replays' own leverage differs). Display only: preparation reads it again
     and refuses as before. At a fixed research commit and execution image a found or missing answer stays; an unknown
     one (an image or ledger unreadable) is read again after RETRY_NS. The LIMIT most recently asked keys are kept."""
 
@@ -114,19 +115,23 @@ class Evidence:
         self._lock = threading.Lock()
         self._reading = False
 
-    def view(self, key: EvidenceKey) -> dict:
-        """The answer for `key`; a key not asked before is asked now and is "checking" until check() reads it."""
+    def view(self, key: EvidenceKey, leverage: str) -> dict:
+        """The answer for `key` at `leverage`; a key not asked before is asked now and is "checking" until check()
+        reads it."""
         with self._lock:
             found = self._found.pop(key, None)
             self._found[key] = found  # the most recently asked last
             while len(self._found) > self.LIMIT:
                 del self._found[next(iter(self._found))]
-        state_, replays = (found["state"], found["replays"]) if found else ("checking", [])
+        replays = [{"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
+                   for row in (found["replays"] if found else []) if row["leverage"] == leverage]
+        state_ = "checking" if not found else found["state"] if found["state"] == "unknown" else (
+            "found" if replays else "missing")
         return {"state": state_, "replays": replays, "tolerance": str(EVIDENCE_TOLERANCE)}
 
-    def request(self, config: configuration.Configuration, key: EvidenceKey) -> dict:
+    def request(self, config: configuration.Configuration, key: EvidenceKey, leverage: str) -> dict:
         """view(), and a read of the asked keys started now unless one is under way (check() takes later keys too)."""
-        result = self.view(key)
+        result = self.view(key, leverage)
         with self._lock:
             idle = not self._reading
         if result["state"] == "checking" and idle:
@@ -153,12 +158,12 @@ class Evidence:
                         self._reading = False  # under the lock: a key asked after this starts its own read
                         return
                 done.add(key)
-                research_at, source_sha256, symbols, leverage = key
+                research_at, source_sha256, symbols = key
                 try:
                     rows = runs.replay_evidence(_profile(config), research_at, source_sha256, list(symbols),
-                                                config.runtime, leverage)
-                    found = {"state": "found" if rows else "missing", "replays": [
-                        {"trial_id": row["trial_id"], "starting_balance_usdt": row["starting_balance_usdt"]}
+                                                config.runtime)
+                    found = {"state": "read", "replays": [
+                        {name: row[name] for name in ("trial_id", "starting_balance_usdt", "leverage")}
                         for row in rows]}
                 except Exception:
                     found = {"state": "unknown", "replays": []}
@@ -186,7 +191,7 @@ def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: 
                   leverage: str) -> dict:
     """The replay evidence of `ref` at the research head on `symbols` at `leverage`, read in the background (Evidence)."""
     head = candidate(config, ref)
-    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols), leverage)),
+    return {**evidence.request(config, (head["research_at"], head["source_sha256"], tuple(symbols)), leverage),
             "research_at": head["research_at"]}
 
 
