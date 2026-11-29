@@ -93,6 +93,9 @@ class DoctorTests(unittest.TestCase):
         said = self.call("report", "--tree", "HEAD")
         self.assertIn("Shown: 1 of 1 probed;", said)
         self.assertIn("Shown by a refuter's own probe too: 1.", said)
+        later = "from shop import price\ndef probe(): return price.total(2), 4\ndef control(): return price.total(0), 1\n"
+        self.assertEqual(self.probed(later, "--tree", self.fixed, "--refutes")["verdict"], "absent")
+        self.assertIn("| f | shown |", self.call("report", "--tree", "HEAD"))  # fixed since, not shown false
         held = "from shop import price\ndef probe(): return price.total(2), 2\ndef control(): return price.total(0), 1\n"
         self.assertEqual(self.probed(held, "--tree", self.broken, "--refutes")["verdict"], "absent")
         said = self.call("report", "--tree", "HEAD")

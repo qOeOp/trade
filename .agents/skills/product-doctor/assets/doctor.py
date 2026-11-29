@@ -626,20 +626,21 @@ def report(args: argparse.Namespace) -> None:
     reruns = {row["id"]: row for row in found if row["kind"] == "refutation"}
     print("\n| Finding | Verdict | Observed | Expected | Control | At the last audit | Refuter's probe |\n"
           "|---|---|---|---|---|---|---|")
-    # A claim whose refuter's own probe reads the property holding is overturned, however the claim's probe read.
-    said = {name: "overturned" if row["verdict"] == "shown" and reruns.get(name, {}).get("verdict") == "absent"
-            else row["verdict"] for name, row in latest.items()}
+    # A claim whose refuter's own probe reads the property holding on the same tree is overturned.
+    verdicts = {name: "overturned" if row["verdict"] == "shown" and name in reruns
+                and (reruns[name]["verdict"], reruns[name]["tree"]) == ("absent", row["tree"])
+                else row["verdict"] for name, row in latest.items()}
     for name, row in latest.items():
         main, control = row["main"], row["control"] or {}
-        print(f"| {cell(name)} | {said[name]} | {cell(main.get('observed', last(main)))} | "
+        print(f"| {cell(name)} | {verdicts[name]} | {cell(main.get('observed', last(main)))} | "
               f"{cell(main.get('expected', '-'))} | {cell(control.get('observed', last(control)))} | "
               f"{row['before'] or '-'} | {reruns[name]['verdict'] if name in reruns else 'none'} |")
-    old = [row["before"] for name, row in latest.items() if said[name] == "shown" and row["before"] not in (None, "unknown")]
-    print(f"\nShown: {list(said.values()).count('shown')} of {len(latest)} probed; overturned by a refuter's own probe: "
-          f"{list(said.values()).count('overturned')}. "
+    old = [row["before"] for name, row in latest.items() if verdicts[name] == "shown" and row["before"] not in (None, "unknown")]
+    print(f"\nShown: {list(verdicts.values()).count('shown')} of {len(latest)} probed; overturned by a refuter's own probe: "
+          f"{list(verdicts.values()).count('overturned')}. "
           f"Of {len(old)} datable ones, the last audit already had {old.count('present')}. "
           f"Shown by a refuter's own probe too: "
-          f"{sum(said[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
+          f"{sum(verdicts[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
