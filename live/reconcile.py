@@ -167,7 +167,7 @@ def launch(config: configuration.Configuration, paper_id: int) -> dict:
         done = subprocess.run(command, capture_output=True, text=True, timeout=CONTAINER_SECONDS, check=False)
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "stop", name], capture_output=True, timeout=120, check=False)
-        raise
+        raise ComparisonFailed(f"the comparison container ran longer than {CONTAINER_SECONDS // 3600} hours") from None
     if done.returncode != 0:
         raise ComparisonFailed(_failure(done))
     try:

@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -218,32 +219,34 @@ class CompareOneTests(unittest.TestCase):
 
 
 class LaunchTests(unittest.TestCase):
-    """The control reads the comparison container's exit and output: a refusal or a crash is a failed comparison
-    with its reason, never a JSONDecodeError (#3912)."""
+    """The control reads the comparison container's exit and output: a refusal, a crash or a timeout is a failed
+    comparison with its reason, never a JSONDecodeError (#3912)."""
 
-    def launch(self, returncode: int, stdout: str, stderr: str) -> dict:
+    def launch(self, returncode: int = 0, stdout: str = "", stderr: str = "", *, ran=None) -> dict:
         inspected = unittest.mock.Mock(stdout=json.dumps([{}]))
-        done = unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr)
+        ran = ran or unittest.mock.Mock(returncode=returncode, stdout=stdout, stderr=stderr)
         with patch.object(reconcile.daily, "CONTAINER_MARK", Path(__file__)), \
                 patch.dict(os.environ, {"HOSTNAME": "control"}), \
                 patch.object(reconcile.daily, "launch_argv", return_value=["docker", "run", "--name", "child"]), \
-                patch.object(reconcile.subprocess, "run", side_effect=[inspected, done]):
+                patch.object(reconcile.subprocess, "run", side_effect=[inspected, ran, None]):
             return reconcile.launch(config(Path("/unused")), 7)
 
-    def failure(self, *args) -> str:
+    def failure(self, *args, **kwargs) -> str:
         with self.assertRaises(reconcile.ComparisonFailed) as caught:
-            self.launch(*args)
+            self.launch(*args, **kwargs)
         return str(caught.exception)
 
-    def test_the_childs_refusal_or_exit_is_the_reason(self):
+    def test_the_childs_refusal_exit_or_timeout_is_the_reason(self):
         result = {"paper_id": 7, "market_day": "2026-11-20", "retry": False, "reason": None}
-        self.assertEqual(self.launch(0, json.dumps(result, indent=2), ""), result)
+        self.assertEqual(self.launch(0, json.dumps(result, indent=2)), result)
         refusal = json.dumps({"code": "LIVE_RECORD_UNAVAILABLE", "message": "the root cannot be read"}, indent=2)
         self.assertEqual(self.failure(1, "", "a warning\n" + refusal + "\n"),
                          "LIVE_RECORD_UNAVAILABLE: the root cannot be read")
         self.assertEqual(self.failure(137, "", "Traceback (most recent call last):\n  MemoryError\n"),
                          "the comparison container exited with status 137")
-        self.assertEqual(self.failure(0, "not json", ""), "the comparison container returned no result for its run")
+        self.assertEqual(self.failure(0, "not json"), "the comparison container returned no result for its run")
+        timeout = subprocess.TimeoutExpired("docker", reconcile.CONTAINER_SECONDS)
+        self.assertEqual(self.failure(ran=timeout), "the comparison container ran longer than 6 hours")
 
 
 class RequireTests(unittest.TestCase):
