@@ -137,8 +137,8 @@ class ReplayEvidenceTests(LiveFixture):
         prepared, so it can check the account, but its start is refused before any key or container."""
         asked = []
 
-        def unreconciled(*found):
-            asked.append(found)
+        def unreconciled(manifest):
+            asked.append((manifest["source"]["source_sha256"], manifest["symbols"]))
             raise state.fail("LIVE_PAPER_UNRECONCILED", "no sealed, complete Paper run of this source")
         self.explore()  # replay evidence that backs the run
         self.assertTrue(self.prepare("no-paper")["evidence"])
@@ -147,7 +147,7 @@ class ReplayEvidenceTests(LiveFixture):
             for reconciled in (unreconciled, None):
                 self.assertEqual(refused(launch, self.root, "no-paper", self.credentials, "run", scope=self.scope,
                                          reconciled=reconciled, error=LiveRefusal).code, "LIVE_PAPER_UNRECONCILED")
-        self.assertEqual(asked, [("rsi@1", hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"])])
+        self.assertEqual(asked, [(hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"])])
 
 
 @unittest.skipUnless(BINARY, SKIP)

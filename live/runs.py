@@ -475,11 +475,9 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
                     environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
                     leverage: str, market_root: Path, credential_ref: str, request_id: str) -> dict:
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
-    research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms. A
-    candidate whose Paper run has not reconciled yet is prepared and may check the account; its start is refused
-    (launch_locked, #3894). Everything is written under staging/<run_id>, then renamed into runs/ whole:
-    a preparation cut short is redone by the same request, and a published one is returned as it is
-    (prepared_locked)."""
+    research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
+    run (launch_locked). Everything is written under staging/<run_id>, then renamed into runs/ whole: a preparation cut
+    short is redone by the same request, and a published one is returned as it is (prepared_locked)."""
     settings = {"environment": environment, "drawdown_brake": drawdown_brake, "duration_seconds": duration_seconds,
                 "memory": memory, "leverage": leverage}
     configuration.symbols(symbols)
@@ -618,15 +616,10 @@ def sent_locked(root: Path, run_id: str, mode: str, request_id: str) -> dict | N
 
 
 def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, request_id: str | None = None,
-                  reconciled: Callable[[str, str, list[str]], None] | None = None) -> dict:
+                  reconciled: Callable[[dict], None] | None = None) -> dict:
     """Start the run's runner once. `launch_requested` (with `request_id`) is durable before `docker run`, so the same
     request never starts a second one (sent_locked). While the latest launch's container cannot be found and was not
-    recycled, nothing new is launched: it may still be alive.
-
-    A run's first start, before any key or container, needs replay evidence (LIVE_EVIDENCE_MISSING) and a reconciled
-    Paper run: `reconciled` (live.reconcile.require, given the candidate, its source and the contracts) refuses
-    LIVE_PAPER_UNRECONCILED, and a first start without it is refused the same. An interrupted run started again as
-    itself is not asked again."""
+    recycled, nothing new is launched: it may still be alive."""
     if mode not in ("preflight", "run", "reconcile"):
         raise state.fail("LIVE_MODE", "unknown Live operation")
     if request_id is not None and (replayed := sent_locked(root, run_id, mode, request_id)) is not None:
@@ -635,11 +628,9 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     if mode == "run" and not manifest["evidence"]:
         raise state.fail("LIVE_EVIDENCE_MISSING", EVIDENCE_MISSING)
     if mode == "run" and not any(row.get("mode") == "run" for row in host_events(directory)):
-        if reconciled is None:
+        if reconciled is None:  # live.reconcile.run_reconciled, asked at a first start only (#3894)
             raise state.fail("LIVE_PAPER_UNRECONCILED", "a first start must ask for the Paper reconciliation")
-        candidate = manifest["candidate"]
-        reconciled(f"{candidate['strategy_id']}@{candidate['revision']}", manifest["source"]["source_sha256"],
-                   manifest["symbols"])
+        reconciled(manifest)
     _bound_credential(root, run_id, directory, credentials, mode)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)

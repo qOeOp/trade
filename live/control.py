@@ -292,7 +292,7 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         if runs.sent_locked(root, run_id, mode, request_id) is not None:
             return  # sent again: no key read, no second runner
         # Start's Paper check runs in `live web-command`, so it asks the serving control (paper_view).
-        reconciled = partial(reconcile.require, config) if action == "start" else None
+        reconciled = partial(reconcile.run_reconciled, config) if action == "start" else None
         path = credentials.run_path_locked(root, run_id, mode)
         if action == "preflight":
             # The original preparation, read at its own research commit.

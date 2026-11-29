@@ -21,6 +21,9 @@ class RequestIdTests(LiveFixture):
             credentials.save_locked(root, "live", self.ref, "example-key", "example-secret")
         self.confirm = self.manifest["source"]["source_sha256"]
         self.runner = {"Id": "c" * 64, "State": {"Running": True, "Status": "running"}}
+        reconciled = patch.object(control.reconcile, "require")  # the Paper run: test_reconcile asks it
+        reconciled.start()
+        self.addCleanup(reconciled.stop)
 
     def execute(self, action, request_id, **body):
         return control.execute(self.authority.config, action, self.run_id, {"request_id": request_id, **body},

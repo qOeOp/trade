@@ -315,6 +315,13 @@ def ask(config: configuration.Configuration, candidate: str, symbols: list[str])
     return body["data"]
 
 
+def run_reconciled(config: configuration.Configuration, manifest: Mapping) -> None:
+    """`require` for a prepared run's `manifest` (runs.launch_locked, at its first start)."""
+    candidate = manifest["candidate"]
+    require(config, f"{candidate['strategy_id']}@{candidate['revision']}", manifest["source"]["source_sha256"],
+            list(manifest["symbols"]))
+
+
 def require(config: configuration.Configuration, candidate: str, source_sha256: str, symbols: list[str]) -> None:
     """LIVE_PAPER_UNRECONCILED unless the serving control holds a reconciled Paper run of this source on `symbols`."""
     try:
