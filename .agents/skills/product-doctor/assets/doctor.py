@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 import hashlib
 import io
@@ -28,6 +28,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import statistics
 import subprocess
 import sys
@@ -366,13 +367,30 @@ def run(args: argparse.Namespace) -> None:
     known(args.item, args.subject, commit("HEAD"))
     before = written(args.artifact)
     began = time.monotonic()
-    try:
-        done = subprocess.run(args.command, capture_output=True, timeout=args.timeout, check=False)
-        status, output = done.returncode, done.stdout + done.stderr
-    except subprocess.TimeoutExpired as late:
-        status, output = None, (late.stdout or b"") + (late.stderr or b"")
-    except OSError as error:
-        status, output = None, str(error).encode()
+    status, left = None, False
+    with tempfile.TemporaryFile() as kept:
+        try:
+            # A group of its own, so that what the command leaves in it is told from every other process; output to a
+            # file, which no process it leaves holds open for the run to wait on.
+            started = subprocess.Popen(args.command, stdout=kept, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as error:
+            kept.write(str(error).encode())
+        else:
+            # Outside the caller's group, the command no longer dies with it: a stopped run stops its group first.
+            stop = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+            try:
+                with suppress(subprocess.TimeoutExpired):
+                    status = started.wait(timeout=args.timeout)
+            finally:
+                try:
+                    os.killpg(started.pid, signal.SIGKILL)
+                    left = status is not None
+                except ProcessLookupError:
+                    pass
+                started.wait()  # reaped also when a stopped run exits here
+                signal.signal(signal.SIGTERM, stop)
+        kept.seek(0)
+        output = kept.read()
     digest = hashlib.sha256(output).hexdigest()
     args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     (args.directory / f"{digest[:16]}.out").write_bytes(output)
@@ -381,7 +399,8 @@ def run(args: argparse.Namespace) -> None:
     keep(args.directory, {
         "kind": "run", "item": args.item, "subject": args.subject, "command": args.command, "cwd": str(Path.cwd()),
         "checkout": commit("HEAD"), "dirty": bool(git("status", "--porcelain").strip()), "exit": status,
-        "seconds": round(time.monotonic() - began, 2), "output_bytes": len(output), "output_sha256": digest,
+        "seconds": round(time.monotonic() - began, 2), "output": f"{digest[:16]}.out", "output_bytes": len(output),
+        "output_sha256": digest, "stopped_in_group": left,
         "skipped": sum(int(count) for count in re.findall(rb"skipped=(\d+)", output)),
         "artifact": str(args.artifact) if args.artifact else None,
         "artifact_sha256": None if not shown else hashlib.sha256(shown).hexdigest()})
@@ -664,7 +683,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     declared.add_argument("theme", choices=THEMES)
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
     declared.add_argument("--objects", type=named, default=[], help="comma-separated, of those scan lists")
-    one = add("run", run, "record a command that exercises an audit item; after `--`, the command", 3600)
+    one = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
+                          "(`bash -c` for its syntax). Its output is kept beside the row, and what it leaves in its "
+                          "process group is stopped; what starts a session of its own is not", 3600)
     one.add_argument("item")
     one.add_argument("subject")
     one.add_argument("--artifact", type=Path, help="the file the command writes that shows the result (a page's text)")
