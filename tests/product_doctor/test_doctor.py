@@ -363,5 +363,23 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual((doctor.rows(self.evidence)[-1]["grows"], doctor.rows(self.evidence)[-1]["tests"]["net"]),
                          (False, 7))
 
+    def test_slim_lists_whole_mechanisms_nothing_names_or_written_twice(self):
+        body = "".join(f"    if kind == 'k{n}':\n        total = total + {n} * value\n" for n in range(9))
+        retry = "def {}(value, kind):\n    total = 0\n" + body + "    return total\n"
+        self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
+                     "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n",
+                     "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
+                     "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n",
+                     "tests/test_a.py": "from shop.a import settle, unused\n"})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            doctor.main(["slim", "--tree", "HEAD"])
+        found = json.loads(out.getvalue())
+        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("settle", 1), ("settled", 0), ("outer", 0), ("unused", 1)])
+        self.assertIn("shop/b.py:1-21", found["copies"][0]["where"])
+        self.assertEqual(sorted(found["similar"][0]["where"]), ["shop/a.py:1-21", "shop/b.py:1-21"])
+        self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
+
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("interrupt", doctor.items())

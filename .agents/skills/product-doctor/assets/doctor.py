@@ -21,6 +21,8 @@ what it could have examined and no layout hides a file.
 from __future__ import annotations
 
 import argparse
+import ast
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
 from datetime import datetime
@@ -50,6 +52,11 @@ RECORDED = re.compile(r"^\| ([a-z]+) \| ((?:[^|\\]|\\.)+) \| (examined|failed|no
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
 TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
+CODE = re.compile(r"\.(py|tsx?|m?js)$")
+TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
+KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
+finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
+COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
 SHOWN = 400  # characters of a value kept
 
 # Runs in a child process: argv is (tree, result file, probe file, function, size or "").
@@ -185,24 +192,24 @@ def spelled(path: bytes) -> str:
                   lambda found: "".join(f"%{byte:02X}" for byte in os.fsencode(found[0])), os.fsdecode(path))
 
 
-def tracked(rev: str) -> dict[str, int]:
-    """{path: lines} of everything the tree tracks; what is not text has none. Read from the blobs, so that no
-    attribute or state of the checkout changes it."""
+def blobs(rev: str) -> dict[str, bytes | None]:
+    """{path: content} of everything the tree tracks; a submodule has none. Read from the blobs, so that no attribute
+    or state of the checkout changes it."""
     entries = [entry.split(b"\t", 1) for entry in git("ls-tree", "-r", "-z", rev).split(b"\0") if entry]
-    blobs = [head.split()[2] for head, _ in entries]
-    answer = subprocess.run(["git", "cat-file", "--batch"], input=b"".join(blob + b"\n" for blob in blobs),
+    answer = subprocess.run(["git", "cat-file", "--batch"], input=b"".join(head.split()[2] + b"\n" for head, _ in entries),
                             capture_output=True, check=True).stdout
-    lines, at = {}, 0
+    found, at = {}, 0
     for _, path in entries:
         end = answer.index(b"\n", at)
         head, at = answer[at:end].split(), end + 1
-        if head[-1] == b"missing" or head[1] != b"blob":  # a submodule
-            lines[spelled(path)] = 0
-            at += 0 if head[-1] == b"missing" else int(head[2]) + 1
-            continue
-        text = answer[at:at + int(head[2])]
-        lines[spelled(path)], at = 0 if b"\0" in text else text.count(b"\n"), at + int(head[2]) + 1
-    return lines
+        size = 0 if head[-1] == b"missing" else int(head[2]) + 1
+        found[spelled(path)], at = None if head[1:2] != [b"blob"] else answer[at:at + size - 1], at + size
+    return found
+
+
+def tracked(rev: str) -> dict[str, int]:
+    """{path: lines} of everything the tree tracks; what is not text has none."""
+    return {path: 0 if text is None or b"\0" in text else text.count(b"\n") for path, text in blobs(rev).items()}
 
 
 def objects(rev: str) -> dict[str, dict[str, Any]]:
@@ -360,6 +367,147 @@ def net(args: argparse.Namespace) -> None:
         found[kind][1] += removed
     keep(args.directory, {"kind": "net", "tree": rev, "base": base, "grows": found["product"][0] > found["product"][1],
                           **{kind: {"added": a, "removed": r, "net": a - r} for kind, (a, r) in found.items()}})
+
+
+def tokens(text: str) -> list[tuple[str, int]]:
+    """[(token, line)] with comments and imports dropped; a name stands for any name, a literal for any of its kind."""
+    found = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip().startswith(("#", "//", "*", "/*", "import ", "from ")):
+            for match in TOKEN.finditer(line):
+                string, digits, name, other = match.groups()
+                if other == "#" or line[match.start():match.start() + 2] == "//":
+                    break
+                found.append(("S" if string else "N" if digits else name if name in KEYWORDS else "I" if name else other,
+                              number))
+    return found
+
+
+def digest(kinds: Sequence[str]) -> bytes:
+    """The same for the same tokens in every process, unlike `hash`."""
+    return hashlib.blake2b(" ".join(kinds).encode(), digest_size=8).digest()
+
+
+def definitions(path: str, text: str) -> list[tuple[str, int, int, bool]]:
+    """[(name, first line, last line, decorated)]: Python's top-level definitions and the methods of classes deriving
+    from nothing (an override is called by its base), and what a JavaScript line starts at its margin, to its braces'
+    close."""
+    if path.endswith(".py"):
+        with suppress(SyntaxError):
+            return [(node.name, node.lineno, node.end_lineno or node.lineno, bool(node.decorator_list))
+                    for top in ast.parse(text).body
+                    for node in [top, *(top.body if isinstance(top, ast.ClassDef) and not top.bases else [])]
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)]
+        return []
+    found, lines = [], text.splitlines()
+    for at, line in enumerate(lines):
+        named = re.match(r"(?:export )?(?:async )?(?:function\*? |class |const |let )([\w$]+)", line)
+        depth, end = 0, at
+        for end in range(at, len(lines) if named else at):
+            depth += sum(lines[end].count(sign) for sign in "{([") - sum(lines[end].count(sign) for sign in "})]")
+            if depth <= 0:
+                break
+        found += [(named[1], at + 1, end + 1, False)] if named else []
+    return found
+
+
+def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
+    """Candidates of whole mechanisms to remove or merge, each with the lines that would save at most."""
+    code = {path: text for path, text in files.items() if CODE.search(path) and not path.startswith(NOT_PRODUCT)
+            and not TEST.search(path)}
+    named, tested = Counter[str](), Counter[str]()
+    for path, text in files.items():
+        if not path.startswith("docs/") and not path.endswith(".md"):
+            (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(re.findall(r"[\w$]+", text))
+    streams = {path: tokens(text) for path, text in code.items()}
+    units, dead, enumerated = [], [], defaultdict(set)
+    for path, text in code.items():
+        language = path.endswith(".py")
+        for name, first, end, decorated in definitions(path, text):
+            if named[name] == 1 and not decorated and not name.startswith("__"):  # its own definition alone names it
+                dead.append({"where": [f"{path}:{first}-{end}"], "lines": end - first + 1, "name": name,
+                             "tests": tested[name]})
+            kinds = [kind for kind, line in streams[path] if first <= line <= end]
+            if len(kinds) >= COPY and sum(kind in "SN" for kind in kinds) <= len(kinds) * 0.25:  # a table is data
+                units.append((language, f"{path}:{first}-{end}", end - first + 1,
+                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24])))
+        values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
+        for match in [*TOKEN.finditer(text), None]:
+            if match and match[1]:
+                values.append(match[1][1:-1])
+            elif not (match and values and (match[4] in tuple(",|([{") or match[3] in ("case", "or"))):
+                if len(set(values)) >= 3:
+                    enumerated[language, frozenset(values)].add(f"{path}:{text.count(chr(10), 0, match.start() if match else len(text)) + 1}")
+                values = []
+        with suppress(SyntaxError):
+            for node in ast.walk(ast.parse(text)) if language else []:
+                inside, compared = [*ast.iter_child_nodes(node)], set()
+                while inside and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    inner = inside.pop()  # its own body: a nested definition counts for itself
+                    if not isinstance(inner, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                        inside += ast.iter_child_nodes(inner)
+                        compared |= {one.value for one in getattr(inner, "comparators", [])
+                                     if isinstance(one, ast.Constant) and isinstance(one.value, str)}
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and len(compared) >= 3:
+                    enumerated[True, frozenset(compared)].add(f"{path}:{node.lineno}")
+    # The same run of tokens, names and values aside, at another place: kept by the places it joins.
+    opening: dict[bytes, tuple[str, int]] = {}
+    copied: dict[tuple[str, ...], list[int]] = defaultdict(list)
+    for path, stream in streams.items():
+        kinds, at = [kind for kind, _ in stream], 0
+        while at + COPY <= len(kinds):
+            seen = opening.setdefault(digest(kinds[at:at + COPY]), (path, at))
+            other, start, size = streams[seen[0]], seen[1], COPY
+            if seen == (path, at) or seen[0] == path and start + COPY > at:
+                at += 1
+                continue
+            while (at + size < len(kinds) and start + size < len(other) and other[start + size][0] == kinds[at + size]
+                   and (seen[0] != path or start + size < at)):
+                size += 1
+            if sum(kind in "SN" for kind in kinds[at:at + size]) <= size * 0.25:
+                copied[f"{seen[0]}:{other[start][1]}-{other[start + size - 1][1]}",
+                       f"{path}:{stream[at][1]}-{stream[at + size - 1][1]}"].append(stream[at + size - 1][1] - stream[at][1] + 1)
+            at += size
+    copies: dict[frozenset[str], dict] = {}
+    for places, lines in copied.items():
+        joined = copies.setdefault(frozenset(place.rpartition(":")[0] for place in places), {"where": [], "lines": 0})
+        joined["where"] += [place for place in places if place not in joined["where"]]
+        joined["lines"] += sum(lines)
+    # Definitions in different files of one language whose bodies share most shingles, joined into groups.
+    group = list(range(len(units)))
+
+    def root(at: int) -> int:
+        while group[at] != at:
+            group[at] = group[group[at]]
+            at = group[at]
+        return at
+    holders = defaultdict(list)
+    for at, unit in enumerate(units):
+        for shingle in unit[3]:
+            holders[shingle].append(at)
+    shared = Counter((a, b) for held in holders.values() if len(held) < 50 for a in held for b in held if a < b)
+    for (a, b), count in shared.items():
+        if count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]:
+            group[root(a)] = root(b)
+    similar = defaultdict(list)
+    for at, unit in enumerate(units):
+        similar[root(at)].append(unit)
+    return {
+        "dead": dead,
+        "copies": list(copies.values()),
+        "similar": [{"where": [unit[1] for unit in held], "lines": sum(sorted(unit[2] for unit in held)[:-1])}
+                    for held in similar.values() if len(held) > 1],
+        "enumerated": [{"where": sorted(places), "lines": None, "values": sorted(values)}
+                       for (_, values), places in enumerated.items() if len(places) > 1]}
+
+
+def slim(args: argparse.Namespace) -> None:
+    rev = commit(args.tree)
+    found = mechanisms({path: text.decode(errors="replace") for path, text in blobs(rev).items()
+                        if text is not None and b"\0" not in text})
+    print(json.dumps({"tree": rev, **{signal: sorted(rows, key=lambda row: (-(row["lines"] or len(row["where"])),
+                                                                            row["where"]))[:args.top]
+                                      for signal, rows in found.items()}}, indent=1))
 
 
 def scope(args: argparse.Namespace) -> None:
@@ -706,6 +854,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     zero = commands.add_parser("scan", help="list the tree's objects with what changed and when each was last examined")
     zero.add_argument("--days", type=int, default=14)
     zero.set_defaults(function=scan)
+    lean = commands.add_parser("slim", help="list whole mechanisms a slimming audit starts from: definitions nothing "
+                                            "names, copies, similar definitions and enumerations written again")
+    lean.add_argument("--top", type=int, default=20, help="candidates per signal (default: %(default)s)")
+    lean.set_defaults(function=slim)
     declared = add("scope", scope, "declare a themed audit's items and objects, before any evidence", 0)
     declared.add_argument("theme", choices=THEMES)
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
@@ -740,7 +892,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     four.add_argument("subject")
     four.add_argument("why", help="what stopped it")
     final = add("report", report, "print coverage and findings from the evidence", 0)
-    for parsed in (zero, declared, final):
+    for parsed in (zero, lean, declared, final):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
@@ -750,8 +902,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args.command = command
     if args.function is run and not command:
         raise SystemExit("run needs `-- COMMAND`")
-    if args.function is scan:
-        return scan(args)
+    if args.function in (scan, slim):
+        return args.function(args)
     # A stopped command unwinds, so that it stops what it started and removes its worktrees.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     args.directory = args.directory.resolve()

@@ -50,8 +50,8 @@ names, else the first that holds unless the last two audits took it (harm aside)
 1. **Stop harm** (`harm`): an open finding that risks money, records or wrong results and is new, changed or not yet
    rechecked; one only waiting for authority or under a claim does not count. Merge by cause, order by reach and cost
    paid, probe on `origin/main`; search for nothing new (no step 2 or 5).
-2. **Slim** (`slim`): an object fixed again and again, well ahead of the rest, or whose tests outgrow it (`git log --numstat`
-   on both). Net growth only orders (a growing product always has some). Group Shape and **checks**: [slim.md](references/slim.md).
+2. **Slim** (`slim`): an object fixed again and again, well ahead of the rest, whose tests outgrow it (`git log --numstat`
+   on both), or holding most of `doctor.py slim`'s candidate lines. Net growth only orders (a growing product always has some). Group Shape and **checks**: [slim.md](references/slim.md).
 3. **Friction** (`friction`): a wait, repeat or decoding by the user or Agents that grew or that they named. Group Use.
 4. **Find** (`find`): otherwise, unless open findings neither `authority` nor `claimed` outnumber twice those closed
    in the last seven days, or the last two `find` records confirmed nothing above minor and `scan --days 28` lists no `fixed_files`:
