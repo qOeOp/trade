@@ -11,12 +11,6 @@ const MINUTE = 60_000, PAD = 60 * MINUTE, LONGEST = 3 * 24 * 60 * MINUTE;
 const ms = (ns: string | null | undefined) => (ns ? Number(ns) / 1e6 : NaN);
 const decimals = (v: unknown) => (typeof v === "string" && v.includes(".") ? v.split(".")[1]!.length : 0);
 
-/** The side `run` holds on contract `symbol`, from its latest native position event: none once the run ended. */
-export function sideOf(run: LiveRun, symbol: string): "LONG" | "SHORT" | null {
-  const last = run.ended ? null : (run.positions ?? []).filter((p) => symbolOf(p.instrument_id) === symbol).at(-1);
-  return last && last.event_type !== "PositionClosed" && (last.side === "LONG" || last.side === "SHORT") ? last.side : null;
-}
-
 /** The chart of `run`'s contract `symbol` (its first by default) at `now` (ms), or null while nothing places it in
  *  time. The window is the run's, on every contract. */
 export function liveChart(run: LiveRun, now: number, symbol: string | null = run.symbols?.[0] ?? null): LiveChart | null {

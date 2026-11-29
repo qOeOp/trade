@@ -36,8 +36,10 @@ function latest(rows: readonly LiveEventRow[], key: (row: LiveEventRow) => strin
   return [...found.values()];
 }
 
-/** The positions whose latest native event leaves them open. */
+/** The positions whose latest native event leaves them open: none once the run ended, since every ended state is flat
+ *  at Binance and a run ended by `venue_flat` may lack the close in its records (live/README.md). */
 export function liveHeld(run: LiveRun): Held[] {
+  if (run.ended) return [];
   return latest(run.positions ?? [], (r) => r.position_id).flatMap((r) => {
     const signed = num(r.signed_qty) ?? 0;
     if (r.event_type === "PositionClosed" || r.side === "FLAT" || signed === 0) return [];
@@ -67,8 +69,10 @@ export const away = (trigger: number | null, mark: number | null) => (trigger ==
 
 /** The orders whose latest native event has not ended them. Each fact comes from the order's latest event that
  *  carries it: Nautilus's OrderSubmitted and OrderAccepted carry only ids and times, and OrderUpdated the amended
- *  quantity, price and trigger (live/views.py leaves a key out when the native event has none). */
+ *  quantity, price and trigger (live/views.py leaves a key out when the native event has none). None once the run
+ *  ended: as its positions, its orders are gone at Binance, though a cancelled stop may still read accepted. */
 export function liveWorking(run: LiveRun): Working[] {
+  if (run.ended) return [];
   return latest(run.orders ?? [], (r) => r.client_order_id, true).flatMap((r) => ENDED.has(r.event_type) ? [] : [{
     key: r.client_order_id!, symbol: symbolOf(r.instrument_id), buy: r.order_side == null ? null : r.order_side === "BUY",
     qty: num(r.quantity), type: (r.order_type ?? "order").toLowerCase().replace(/_/g, " "), trigger: num(r.trigger_price), price: num(r.price),

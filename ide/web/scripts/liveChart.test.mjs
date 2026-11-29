@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const { liveChart, sideOf } = await namespace("model/liveChart.ts");
+const { liveChart } = await namespace("model/liveChart.ts");
 const { chartLevels } = await namespace("widgets/paper/chartLevels.ts");
 
 const MIN = 60_000, T = Date.UTC(2026, 10, 6, 20, 3), ns = (ms) => String(BigInt(ms) * 1_000_000n);
@@ -43,13 +43,6 @@ test("a run on several contracts charts the one asked for, with only its own fil
   assert.deepEqual([eth.from, eth.to], [btc.from, btc.to]);
   assert.equal(btc.fills.length, 2);
   assert.equal(liveChart(two, T, "SOLUSDT"), null, "a contract the run does not trade");
-});
-
-test("a contract's side is its latest position event's, none once closed or the run ended", () => {
-  const pos = (type, symbol, side) => ({ event_type: type, instrument_id: `${symbol}-PERP.BINANCE`, side });
-  const held = run({ symbols: ["BTCUSDT", "ETHUSDT"], positions: [pos("PositionOpened", "BTCUSDT", "SHORT"), pos("PositionClosed", "BTCUSDT", "FLAT"), pos("PositionOpened", "ETHUSDT", "LONG")] });
-  assert.deepEqual([sideOf(held, "BTCUSDT"), sideOf(held, "ETHUSDT")], [null, "LONG"]);
-  assert.equal(sideOf({ ...held, ended: true }, "ETHUSDT"), null);
 });
 
 test("a position the stop check found without its stop is a level on the contract's chart, with the warning in its own words", () => {
