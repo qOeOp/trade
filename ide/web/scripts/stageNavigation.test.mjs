@@ -63,7 +63,8 @@ for (const order of ["research-late", "paper-list-late"]) {
       else { h.arriveResearch(); h.stage.pickWanted(null); }
       assert.equal(h.url().searchParams.get("run"), "7", "automatic restoration must retain the waiting link");
       if (order === "research-late") h.arriveResearch();
-      h.stage.pickWanted([paper]);
+      assert.equal(h.stage.pickWanted([paper]), true, "picked: its caller shows the Runs page over the remembered one");
+      assert.equal(h.stage.pickWanted([paper]), false, "once");
       assert.equal(h.choice().stage, backtest ? "backtest" : "paper");
       assert.equal(h.choice().run, 7);
       assert.equal(h.url().searchParams.has("run"), false);

@@ -40,6 +40,8 @@ test("health, the snapshot, a coin and the news answer GET; other methods, paths
     assert.equal((await call("/api/overview/snapshot", { method: "POST" })).status, 405);
     assert.equal((await call("/api/overview/elsewhere")).status, 404);
     assert.equal((await call("/api/overview/health", { host: "evil.example:8768" })).status, 403);
+    assert.equal((await call("//[x")).status, 400, "an unparsable target is refused, not thrown");
+    assert.equal((await call("/api/overview/health")).status, 200, "and the service still answers");
   });
 });
 
