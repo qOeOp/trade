@@ -3,9 +3,9 @@
 Binance Demo Trading, with that control's selected Demo key, under the account lock; it writes nothing but its output.
 
 The orders are fixed: a limit entry above the market cap, a reduce-only MARKET close of the whole position, the entry
-again, a reduce-only STOP_MARKET of the whole position triggering near the price, and a reduce-only limit close of
-whatever is left. Each is held to NOTIONAL_CEILING. The output is each request sent (without its timestamp and
-signature) and Binance's answer, at placement and, for the stop, at trigger. A Demo answer is no evidence that Live
+again, a reduce-only STOP_MARKET of the whole position triggering near the price, then, while the position is held,
+a reduce-only TRAILING_STOP_MARKET of it, and a reduce-only limit close of whatever is left. Each is held to NOTIONAL_CEILING. The output is each request sent (without its timestamp and
+signature) and Binance's answer, at placement and, for a stop, at trigger. A Demo answer is no evidence that Live
 and a replay agree.
 """
 
@@ -31,6 +31,7 @@ NOTIONAL_CEILING = Decimal("100")  # USDT, every order's quantity at the mark pr
 ENTRY_OFFSET = Decimal("0.005")  # a limit entry 0.5% through the mark: filled at once, within PERCENT_PRICE
 EXIT_OFFSET = Decimal("0.01")  # the closing limit: 1% through the mark
 TRIGGER_TICKS = 2  # the stop's trigger, below the last price
+CALLBACK_RATE = "0.1"  # percent, the trailing stop's callback: Binance's least
 FILL_SECONDS = 30
 TRIGGER_SECONDS = 900
 POLL_SECONDS = 2
@@ -152,17 +153,24 @@ def run(client: DemoOrders, symbol: str, quantity: Decimal, *, sleep: Callable[[
             steps.append({"step": "market_close", "position": str(held)})
             if held == 0:
                 held = quantity if enter("entry_again") else None
-        if held:
-            last = Decimal(client.get("/fapi/v1/ticker/price", symbol=symbol)["price"])
-            trigger = _round(last - TRIGGER_TICKS * terms["tick"], terms["tick"], ROUND_FLOOR)
+        for step in ("stop", "trailing_stop"):
+            if not held:
+                break
+            if step == "stop":
+                last = Decimal(client.get("/fapi/v1/ticker/price", symbol=symbol)["price"])
+                kind = {"type": "STOP_MARKET", "workingType": "CONTRACT_PRICE",
+                        "triggerPrice": _round(last - TRIGGER_TICKS * terms["tick"], terms["tick"], ROUND_FLOOR)}
+            else:
+                kind = {"type": "TRAILING_STOP_MARKET", "workingType": "CONTRACT_PRICE", "callbackRate": CALLBACK_RATE}
             placed = client.send("POST", "/fapi/v1/algoOrder", {
-                "algoType": "CONDITIONAL", "symbol": symbol, "side": "SELL", "type": "STOP_MARKET",
-                "quantity": amount, "triggerPrice": trigger, "reduceOnly": "true", "workingType": "CONTRACT_PRICE"})
-            steps.append({"step": "stop", **placed})
+                "algoType": "CONDITIONAL", "symbol": symbol, "side": "SELL", "quantity": amount, "reduceOnly": "true",
+                **kind})
+            steps.append({"step": step, **placed})
             if placed["status"] == 200:
-                steps.append({"step": "stop_trigger", **_triggered(client, symbol, placed["answer"]["algoId"],
-                                                                  sleep, clock)})
-                steps.append({"step": "stop_trigger", "position": str(_position(client, symbol))})
+                steps.append({"step": step + "_trigger", **_triggered(client, symbol, placed["answer"]["algoId"],
+                                                                     sleep, clock)})
+                held = _position(client, symbol)
+                steps.append({"step": step + "_trigger", "position": str(held)})
     except Exception as exc:  # the steps sent so far are the evidence: kept, with what stopped them
         steps.append({"step": "failure", **_failure(exc)})
     try:

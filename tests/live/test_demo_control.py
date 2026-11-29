@@ -167,8 +167,8 @@ class LauncherTests(unittest.TestCase):
 
 
 class FakeVenue:
-    """Binance Demo Trading for the probe: MEMEUSDT-like terms, fills every limit at once, refuses a MARKET order above
-    the market cap (-4005) and triggers a stop at its first read."""
+    """Binance Demo Trading for the probe: MEMEUSDT-like terms, fills every limit at once, refuses a MARKET order and a
+    STOP_MARKET above the market cap (-4005) and triggers any other stop at its first read."""
 
     TERMS = {"symbols": [{"symbol": "MEMEUSDT", "filters": [
         {"filterType": "LOT_SIZE", "maxQty": "10000000", "stepSize": "1"},
@@ -187,7 +187,7 @@ class FakeVenue:
 
     def send(self, method, path, params):
         self.sent.append((method, path, params))
-        if path == "/fapi/v1/order" and params["type"] == "MARKET" and Decimal(params["quantity"]) > 100000:
+        if params.get("type") in ("MARKET", "STOP_MARKET") and Decimal(params["quantity"]) > 100000:
             return {"sent": {}, "status": 400, "answer": {"code": -4005, "msg": "Quantity greater than max quantity."}}
         if path == "/fapi/v1/order":
             self.position += Decimal(params["quantity"]) * (1 if params["side"] == "BUY" else -1)
@@ -215,7 +215,8 @@ class DemoProbeTests(unittest.TestCase):
         result = demo_probe.run(venue, "MEMEUSDT", Decimal(150000), sleep=lambda seconds: None)
         orders = [(params.get("type"), params.get("reduceOnly")) for method, path, params in venue.sent
                   if method == "POST"]
-        self.assertEqual(orders, [("LIMIT", None), ("MARKET", "true"), ("STOP_MARKET", "true"), ("LIMIT", "true")])
+        self.assertEqual(orders, [("LIMIT", None), ("MARKET", "true"), ("STOP_MARKET", "true"),
+                                  ("TRAILING_STOP_MARKET", "true"), ("LIMIT", "true")])
         self.assertEqual(result["steps"][-1], {"step": "cleanup", "position": "0"})
 
     def test_a_failure_after_an_order_keeps_every_step_sent(self):
