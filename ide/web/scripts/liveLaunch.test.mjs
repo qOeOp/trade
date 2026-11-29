@@ -136,7 +136,7 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   const failed = columns(view(), checked({ hostState: "preflight_failed", accountCheck: { state: "failed", readAt: null } }), { source: missing });
   assert.equal(row(failed, "wallet").value, "100");
   assert.match(row(failed, "check").reason, /no replay backs the candidate yet/);
-  assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: null } })), "check").reason, /Live refused the account\. Why is shown/);
+  assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: null } })), "check").reason, /Live refused the account\. Its reason shows here/);
   // Once Live has kept the check's output, the row says which condition failed, not a list of guesses (#3891).
   assert.match(row(columns(view(), checked({ accountCheck: { state: "failed", readAt: null, code: "LIVE_MARGIN_MODE" } })), "check").reason, /cross margin/);
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");

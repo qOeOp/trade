@@ -124,7 +124,7 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
       reason: passed ? "Live checks the account again when it starts." : check?.state === "failed" && unbacked
         ? "Live read the account, then stopped: no replay backs the candidate yet (Strategy: Replay evidence). The wallet below is what a replay must start near; check again once one does."
         : check?.state === "failed" ? check.code ? refusalText(check.code)
-        : "Live refused the account. Why is shown here once Live has kept the check's output, within a minute."
+        : "Live refused the account. Its reason shows here once Live has kept the check's output, if the runner named a known one; the run's logs on the server (live logs) hold every line."
         : check?.state === "running" ? "Reading the account at Binance. This page refreshes on its own." : "Not checked yet. It reads the account; it places no order." },
     flag("trading", "Trading enabled", venue?.canTrade, true, "Binance reports trading disabled for this account."),
     flag("hedge", "Hedge mode", venue?.hedgeMode, true, "Live needs hedge mode. Turn it on in Binance Futures preferences."),
