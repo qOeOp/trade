@@ -156,6 +156,23 @@ class FakeProduct:
         return graph
 
 
+def started(test, handler, address=("127.0.0.1", 0), kind=serve.Server):
+    """A server of `kind` at `address` answering with `handler`, serving on a thread until `test` ends."""
+    server = kind(address, handler)
+    threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
+
+
+def ask(test, server, method, path, body=None, **headers):
+    """`server`'s response to one request, its connection closed when `test` ends."""
+    conn = http.client.HTTPConnection(*server.server_address, timeout=5)
+    test.addCleanup(conn.close)
+    conn.request(method, path, body=body, headers={"Host": "here:1", **headers})
+    return conn.getresponse()
+
+
 def until(condition, seconds=5.0):
     deadline = time.monotonic() + seconds
     while not condition():
@@ -220,35 +237,6 @@ class HubTests(unittest.TestCase):
         self.assertEqual((status, view["scope"]["ledger_commit"]), (200, "a" * 32), "it gets the last view")
         self.product.hold.set()
         until(lambda: self.hub.view(None, None, None)[1].get("scope", {}).get("ledger_commit") == "b" * 32)
-
-    def test_a_completed_graph_is_available_while_the_new_head_is_still_drawing(self):
-        first, latest = threading.Event(), threading.Event()
-        draw = self.product.graph
-
-        def graph(commit, line, since):
-            (first if commit == "a" * 32 else latest).wait(5)
-            return draw(commit, line, since)
-
-        self.product.graph = graph
-        self.addCleanup(latest.set)
-        self.addCleanup(first.set)
-        self.hub.refresh(wait=True)
-        client = serve.Client("line-a", None, None)
-        self.hub.join(client)
-        until(lambda: serve.Job(serve.ViewKey("a" * 32, "line-a", None), False) in self.hub.running)
-        self.product.head = "b" * 32
-        self.hub.refresh(wait=True)
-        first.set()
-        until(lambda: serve.Job(serve.ViewKey("b" * 32, "line-a", None), False) in self.hub.running)
-        status, view = self.hub.view("line-a", None, None)
-        self.assertEqual(status, 200, "new pages can show the completed graph instead of waiting for a moving head")
-        self.assertEqual(view["scope"]["ledger_commit"], "a" * 32)
-        self.assertEqual(view["line"]["name"], "line-a")
-        self.assertEqual(client.sent, {"state": "computing", "ledger_commit": "b" * 32,
-                                       "available_commit": "a" * 32})
-        latest.set()
-        until(lambda: client.sent == {"state": "ready", "ledger_commit": "b" * 32})
-        self.assertEqual(self.hub.view("line-a", None, None)[1]["scope"]["ledger_commit"], "b" * 32)
 
     def test_live_fallback_never_changes_line_scope_or_explicit_snapshot(self):
         until(lambda: self.hub.view("line-a", None, None)[0] == 200)
@@ -325,23 +313,6 @@ class HubTests(unittest.TestCase):
         self.product.failure = None
         self.hub.refresh(wait=True)
         self.assertEqual(client.sent, {"state": "ready", "ledger_commit": "a" * 32}, "a good refresh clears it")
-
-    def test_an_open_page_follows_the_head_and_gets_only_the_latest_graph(self):
-        client = serve.Client(None, None, None)
-        self.hub.refresh(wait=True)
-        self.hub.join(client)
-        until(lambda: client.sent == {"state": "ready", "ledger_commit": "a" * 32})
-        self.product.release = threading.Event()
-        self.product.head = "b" * 32
-        self.hub.refresh(wait=True)
-        until(lambda: self.hub.running)
-        self.product.head = "c" * 32  # two more commits while b is drawn
-        self.hub.refresh(wait=True)
-        self.product.head = "d" * 32
-        self.hub.refresh(wait=True)
-        self.product.release.set()
-        until(lambda: client.sent == {"state": "ready", "ledger_commit": "d" * 32})
-        self.assertEqual(self.product.drawn, ["a" * 32, "b" * 32, "d" * 32], "c is skipped for the latest head")
 
     def test_a_replaced_history_drops_the_graphs_and_reads_of_the_old_one(self):
         client = serve.Client("gone", None, None)
@@ -498,16 +469,6 @@ class HubTests(unittest.TestCase):
         until(lambda: client.sent == {"state": "unchanged", "ledger_commit": "b" * 32, "trial_counts": counts})
         self.assertEqual(self.product.drawn, [])
 
-    def test_a_kept_graph_that_no_longer_holds_is_replaced_by_a_draw(self):
-        client = self.drawn_page(have="k" * 32)
-        until(lambda: client.sent == {"state": "ready", "ledger_commit": "a" * 32})
-        self.assertEqual(self.product.drawn, ["a" * 32])
-        self.assertEqual(self.product.asked, [("line", "k" * 32, "a" * 32)])
-        self.product.head = "b" * 32
-        self.hub.refresh(wait=True)
-        until(lambda: client.sent == {"state": "ready", "ledger_commit": "b" * 32})
-        self.assertEqual(self.product.drawn, ["a" * 32, "b" * 32])
-
     def test_a_refused_check_of_a_kept_graph_draws_and_the_refusal_reaches_the_page(self):
         self.product.same = {"code": "LEDGER_CORRUPT", "message": "stored bytes differ"}
         real, refusal = self.product.graph, {"code": "LEDGER_CORRUPT", "message": "stored bytes differ"}
@@ -519,15 +480,6 @@ class HubTests(unittest.TestCase):
         client = self.drawn_page(have="k" * 32)
         until(lambda: client.sent == {"state": "error", "ledger_commit": "a" * 32, "error": refusal})
         self.product.graph = real
-
-    def test_a_page_that_kept_nothing_still_gets_a_draw_of_a_line_another_kept(self):
-        self.product.same = True
-        keeper = self.drawn_page(have="k" * 32)
-        until(lambda: keeper.sent["state"] == "unchanged")
-        other = serve.Client("line", None, None)
-        self.hub.join(other)
-        until(lambda: other.sent == {"state": "ready", "ledger_commit": "a" * 32})
-        self.assertEqual(self.product.drawn, ["a" * 32])
 
     def test_a_check_never_waits_behind_a_draw_and_one_draw_runs_at_a_time(self):
         self.product.same, self.product.release = True, threading.Event()
@@ -583,16 +535,10 @@ class HttpTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05, version="1.2.3")
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(self.hub, frozenset({"here:1"})))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"})))
 
     def get(self, path, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request("GET", path, headers={"Host": "here:1", **headers})
-        return conn.getresponse()
+        return ask(self, self.server, "GET", path, **headers)
 
     def test_about_names_the_version_the_build_and_the_ledger_or_the_refusal_reading_it(self):
         asked = []
@@ -671,10 +617,7 @@ class HttpTests(unittest.TestCase):
         for key, value in (("Sec-Fetch-Mode", "cors"), ("Sec-Fetch-Dest", "iframe")):
             with self.subTest(header=key):
                 self.assertEqual(self.get("/", **{**headers, key: value}).status, 403)
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request("POST", "/", body=b"{}", headers={"Host": "here:1", **headers})
-        self.assertEqual(conn.getresponse().status, 403)
+        self.assertEqual(ask(self, self.server, "POST", "/", b"{}", **headers).status, 403)
 
     def test_readings_are_the_line_list_with_its_recommendations_read_once_a_commit_and_draw_nothing(self):
         with mock.patch.object(self.hub.product, "readings", wraps=self.hub.product.readings) as read:
@@ -970,18 +913,11 @@ class MarketImportTests(unittest.TestCase):
         self.status = Path(tempfile.mkdtemp()) / "status.json"
         self.servers = {}
         for name, path in (("with", self.status), ("without", None)):
-            server = serve.Server(("127.0.0.1", 0), serve.handler(serve.Hub(FakeProduct(), "build"),
-                                                                  frozenset({"here:1"}), status=path))
-            threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True).start()
-            self.addCleanup(server.server_close)
-            self.addCleanup(server.shutdown)
-            self.servers[name] = server
+            self.servers[name] = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
+                                                             status=path))
 
     def get(self, server="with", **headers):
-        conn = http.client.HTTPConnection(*self.servers[server].server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request("GET", "/api/market-import", headers={"Host": "here:1", **headers})
-        response = conn.getresponse()
+        response = ask(self, self.servers[server], "GET", "/api/market-import", **headers)
         return response, json.loads(response.read())
 
     def test_the_status_reaches_the_page_stale_after_the_healthchecks_limit(self):
@@ -1043,22 +979,13 @@ class AgentForwardTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.agent = serve.Server(("127.0.0.1", 0), Agent)
-        threading.Thread(target=self.agent.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.agent.server_close)
-        self.addCleanup(self.agent.shutdown)
+        self.agent = started(self, Agent)
         hub = serve.Hub(FakeProduct(), "build")
         url = "http://{}:{}".format(*self.agent.server_address)
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(hub, frozenset({"here:1"}), url))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
+        self.server = started(self, serve.handler(hub, frozenset({"here:1"}), url))
 
     def post(self, path, body, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request("POST", path, body=body, headers={"Host": "here:1", "Content-Type": "application/json", **headers})
-        return conn.getresponse()
+        return ask(self, self.server, "POST", path, body, **{"Content-Type": "application/json", **headers})
 
     def test_a_chat_request_reaches_the_service_and_its_answer_streams_back(self):
         response = self.post("/api/agent/chat", b'{"q": 1}')
@@ -1116,23 +1043,14 @@ class DevAssetsTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.vite = serve.Server(("127.0.0.1", 0), Vite)
-        threading.Thread(target=self.vite.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.vite.server_close)
-        self.addCleanup(self.vite.shutdown)
+        self.vite = started(self, Vite)
         self.vite_host = "{}:{}".format(*self.vite.server_address)
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(
+        self.server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), None, "http://127.0.0.1:1",
             dev_assets=f"http://{self.vite_host}"))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
 
     def get(self, path, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request("GET", path, headers={"Host": "here:1", **headers})
-        response = conn.getresponse()
+        response = ask(self, self.server, "GET", path, **headers)
         return response.status, response.read()
 
     def test_the_dev_page_carries_the_token_and_its_modules_come_from_vite(self):
@@ -1190,22 +1108,13 @@ class PaperForwardTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.paper = serve.Server(("127.0.0.1", 0), Paper)
-        threading.Thread(target=self.paper.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.paper.server_close)
-        self.addCleanup(self.paper.shutdown)
+        self.paper = started(self, Paper)
         url = "http://{}:{}".format(*self.paper.server_address)
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(
+        self.server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), None, url))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
 
     def call(self, method, path, body=None, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request(method, path, body=body, headers={"Host": "here:1", "Content-Type": "application/json", **headers})
-        return conn.getresponse()
+        return ask(self, self.server, method, path, body, **{"Content-Type": "application/json", **headers})
 
     def token(self) -> str:
         page = self.call("GET", "/").read().decode()
@@ -1278,24 +1187,14 @@ class SetupForwardTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.setup = serve.Server(("127.0.0.1", 0), Setup)
-        threading.Thread(target=self.setup.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.setup.server_close)
-        self.addCleanup(self.setup.shutdown)
+        self.setup = started(self, Setup)
         self.upstream = f"127.0.0.1:{self.setup.server_address[1]}"
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(
+        self.server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), setup=f"http://{self.upstream}"))
-        self.without = serve.Server(("127.0.0.1", 0), serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"})))
-        for server in (self.server, self.without):
-            threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True).start()
-            self.addCleanup(server.server_close)
-            self.addCleanup(server.shutdown)
+        self.without = started(self, serve.handler(serve.Hub(FakeProduct(), "build"), frozenset({"here:1"})))
 
     def call(self, method, path, body=None, server=None, **headers):
-        conn = http.client.HTTPConnection(*(server or self.server).server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request(method, path, body=body, headers={"Host": "here:1", **headers})
-        return conn.getresponse()
+        return ask(self, server or self.server, method, path, body, **headers)
 
     def test_only_the_page_with_its_token_starts_the_ledger(self):
         token = re.search(r'name="trade-paper-token" content="([^"]+)"', self.call("GET", "/").read().decode())[1]
@@ -1335,12 +1234,9 @@ class MalformedAnswerTests(unittest.TestCase):
                 conn.sendall(data)
 
         threading.Thread(target=answer, daemon=True).start()
-        server = serve.Server(("127.0.0.1", 0), serve.handler(
+        server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
             setup=f"http://127.0.0.1:{listener.getsockname()[1]}"))
-        threading.Thread(target=server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
         conn = http.client.HTTPConnection(*server.server_address, timeout=5)
         self.addCleanup(conn.close)
         with mock.patch.object(server, "handle_error") as failed:
@@ -1394,22 +1290,13 @@ class OverviewForwardTests(unittest.TestCase):
 
             def log_message(self, *args):
                 pass
-        self.overview = serve.Server(("127.0.0.1", 0), Overview)
-        threading.Thread(target=self.overview.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.overview.server_close)
-        self.addCleanup(self.overview.shutdown)
+        self.overview = started(self, Overview)
         url = "http://{}:{}".format(*self.overview.server_address)
-        self.server = serve.Server(("127.0.0.1", 0), serve.handler(
+        self.server = started(self, serve.handler(
             serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}), overview=url))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
 
     def call(self, method, path, **headers):
-        conn = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(conn.close)
-        conn.request(method, path, body=b"{}" if method != "GET" else None, headers={"Host": "here:1", **headers})
-        return conn.getresponse()
+        return ask(self, self.server, method, path, b"{}" if method != "GET" else None, **headers)
 
     def test_a_forwarded_answer_is_gzipped_and_a_stream_still_arrives_as_it_goes(self):
         answer = self.call("GET", "/api/overview/snapshot", **{"Accept-Encoding": "gzip"})

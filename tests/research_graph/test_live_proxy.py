@@ -1,17 +1,15 @@
 """Live traffic cannot bypass the login router using a copied browser nonce."""
 
-import http.client
 import json
 from pathlib import Path
 import re
 import socket
 import socketserver
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
-from tests.research_graph.test_serve import FakeProduct, POLL, serve
+from tests.research_graph.test_serve import FakeProduct, ask, serve, started
 from research_graph import live_proxy
 
 
@@ -38,17 +36,11 @@ class LiveProxyTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        control = socketserver.ThreadingUnixStreamServer(str(path), Control)
-        threading.Thread(target=control.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(control.server_close)
-        self.addCleanup(control.shutdown)
+        started(self, Control, str(path), socketserver.ThreadingUnixStreamServer)
         with patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            self.server = serve.Server(("127.0.0.1", 0), serve.handler(
+            self.server = started(self, serve.handler(
                 serve.Hub(FakeProduct(), "build"), frozenset({"here:1"}),
                 live_socket=path, live_router="ide-router"))
-        threading.Thread(target=self.server.serve_forever, args=(POLL,), daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
         self.router_address = "127.0.0.1"
         lookup = patch.object(live_proxy.socket, "getaddrinfo", side_effect=self.resolve)
         lookup.start()
@@ -61,10 +53,7 @@ class LiveProxyTests(unittest.TestCase):
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port))]
 
     def call(self, method, path, body=None, headers=None):
-        connection = http.client.HTTPConnection(*self.server.server_address, timeout=5)
-        self.addCleanup(connection.close)
-        connection.request(method, path, body=body, headers={"Host": "here:1", **(headers or {})})
-        return connection.getresponse()
+        return ask(self, self.server, method, path, body, **(headers or {}))
 
     def token(self):
         page = self.call("GET", "/").read().decode()
