@@ -478,7 +478,8 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
 
     def root(at: int) -> int:
         while group[at] != at:
-            at = group[at] = group[group[at]]
+            group[at] = group[group[at]]
+            at = group[at]
         return at
     holders = defaultdict(list)
     for at, unit in enumerate(units):
