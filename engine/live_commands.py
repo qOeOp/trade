@@ -273,9 +273,11 @@ def dispatch_entry(session: Session) -> None:
         require_entry_size(session, pending.order, equity)
         live_connection.require_send_time(pending)
         differences = live_connection.entry_positions(session, snapshot)
-        if differences:
-            # Binance's positions are not the native cache's (finding 20261114-25). A fill between the read and now
-            # disagrees for a moment, so this entry reads once more; a second disagreeing read sends nothing.
+        orders = live_connection.entry_orders(session, snapshot)
+        if differences or orders:
+            # Binance's positions or orders are not the native cache's (findings 20261114-25 and -29). A fill or cancel
+            # between the read and now disagrees for a moment, so this entry reads once more; a second disagreeing
+            # read sends nothing.
             if not pending.reread:
                 pending.reread = True
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
@@ -286,8 +288,8 @@ def dispatch_entry(session: Session) -> None:
             if live_connection.phantom(session, native_cache(session.any_source()), snapshot):
                 live_connection.venue_flat_exit(session, snapshot)  # the STOP path journals the waiting entries
                 return
-            raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions differ from the native cache in two "
-                                                        f"reads, so no entry is sent: {differences}")
+            raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
+                                                        f"in two reads, so no entry is sent: {differences} {orders}")
         try:
             require_clock(snapshot)  # each entry reads the venue's time too (design §3.9)
         except Refusal as exc:

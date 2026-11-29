@@ -177,7 +177,10 @@ fake exchange, not on Binance). Two rules bound what the run does on such a cach
   compared, contract by contract and side by side, with its instance's positions in the cache. A fill between the
   read and the comparison disagrees for a moment, so the entry reads once more (`entry_reread`); a second
   disagreeing read refuses it (`LIVE_CONNECTION_UNVERIFIED`) and the run ends as for any refused entry, on the STOP
-  path. The periodic comparison (every five minutes) finds the same difference later, as before.
+  path. The periodic comparison (every five minutes) finds the same difference later, as before. The same holds for
+  an order Binance works on the run's contracts that the cache does not hold as working: rc7 judges a cancel whose
+  outcome it cannot learn as done after about 30 seconds, with no setting for it, while Binance may still work the
+  order (finding 20261114-29; on the loopback, a stop left this way closed the next entry's position).
 - When Binance holds nothing at all (no position on any symbol, no open or conditional order) and the cache still
   holds a position of the run, there is nothing to close and a close could only be rejected: the run records
   `venue_flat` with that read, sends nothing and ends (exit 0 unless it had failed otherwise), as a reconciliation

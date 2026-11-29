@@ -663,6 +663,25 @@ class NativeEntryTests(unittest.TestCase):
         self.assertTrue(self.session.failed and self.session.stopping and not self.session.venue_flat)
         self.assertEqual(self.read_events("stopping")[-1]["reason"], "entry_admission_failed")
 
+    def test_an_entry_is_not_sent_while_binance_still_works_an_order_the_cache_holds_canceled(self):
+        """20261114-29: rc7 judged the stop's cancel done on its own while Binance still works the stop, which would act
+        on the entry's position: the entry reads once more, is refused, and the run takes the STOP path."""
+        self.owned_position()
+        stop = self.stop()
+        self.source.cancel_order(stop.client_order_id)
+        self.advance("99.00", "100.00")
+        stop = self.engine.cache.order(stop.client_order_id)
+        self.assertEqual(stop.status, OrderStatus.CANCELED)
+        self.reader.snapshot_value.update(algo_orders=[{"symbol": "BTCUSDT", "algoId": str(stop.venue_order_id)}])
+        entry = self.entry_read()
+        self.assertEqual(len(self.read_events("entry_reread")), 1)
+        self.session.account_observation.result.result(timeout=2)
+        commands.dispatch_entry(self.session)
+        self.assertIsNone(self.engine.cache.order(entry.client_order_id))  # never sent
+        [refused] = self.read_events("entry_refused")
+        self.assertEqual(refused["code"], "LIVE_CONNECTION_UNVERIFIED")
+        self.assertTrue(self.session.failed and self.session.stopping and not self.session.venue_flat)
+
     def test_an_entry_on_a_cache_position_binance_no_longer_holds_ends_the_run_venue_flat(self):
         """Binance holds nothing at all: there is nothing to close, so nothing is sent and the run ends."""
         position = self.owned_position()
