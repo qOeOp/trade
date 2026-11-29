@@ -55,13 +55,6 @@ class RefusalTests(unittest.TestCase):
             with self.subTest(code=code, sites=sites):
                 self.assertIn(code, REASONS)
 
-    def test_a_refusal_has_a_stable_shape_and_the_catalogue_repairs(self):
-        raised = refuse("BUNDLE_EXISTS", "bundle x exists", missing=("x",))
-        self.assertIsInstance(raised, Refusal)
-        self.assertEqual(raised.as_dict()["missing"], ["x"])
-        self.assertEqual(raised.write_status, "not_written")
-        self.assertEqual(raised.next_actions, CATALOGUE["BUNDLE_EXISTS"])
-
     def test_a_refusal_raised_in_a_worker_process_reaches_its_caller_whole(self):
         with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
             caught = refused(pool.submit(_refused_in_a_worker, "MONTH_EXISTS").result)

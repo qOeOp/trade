@@ -121,8 +121,7 @@ reached. The second compares the line's latest runs, which is why the graph leav
 
 The service warms the line index before exposing a newly synchronized head, caches up to eight
 exact commits, and coalesces concurrent reads of the same commit into one product call. A navigation
-metadata failure is reported by `/api/lines` without blocking a valid graph. Browser caching/storage
-is not used; the index and preloader are transient working caches.
+metadata failure is reported by `/api/lines` without blocking a valid graph.
 
 ## Developing the page
 
