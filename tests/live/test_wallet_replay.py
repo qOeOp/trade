@@ -41,7 +41,8 @@ class WalletReplayTests(unittest.TestCase):
         self.assertEqual(refused(self.replays.start, self.config, "c" * 32, KEY, "300", error=LiveRefusal).code,
                          "LIVE_REPLAY_BUSY")
         self.settle()
-        self.assertEqual(self.replays.passed(KEY), [{"trial_id": 7, "starting_balance_usdt": "250.5"}])
+        self.assertEqual([(item["trial_id"], item["starting_balance_usdt"], item["state"]) for item in self.replays.view(KEY)],
+                         [(7, "250.5", "passed")])
         self.assertEqual(self.replays.view(KEY)[0]["headline"], {"annual_return": 0.2})
 
     def test_an_invalid_or_failed_replay_is_kept_and_backs_nothing(self):
@@ -55,7 +56,6 @@ class WalletReplayTests(unittest.TestCase):
         self.assertEqual([(item["state"], item["problems"], item["reason"]) for item in self.replays.view(KEY)],
                          [("invalid", [{"code": "AUDIT_FAILED"}], None),
                           ("failed", [], "the replay container exited 1: boom")])
-        self.assertEqual(self.replays.passed(KEY), [])
         self.done.clear()
         self.replays.start(self.config, "c" * 32, KEY, "250")  # an invalid one may be asked again
         self.assertEqual(self.replays.view(KEY)[-1]["state"], "replaying")

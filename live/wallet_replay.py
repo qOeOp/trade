@@ -157,11 +157,6 @@ class WalletReplays:
         with self._lock:
             return [dict(item) for item in self._attempts.get(key, [])]
 
-    def passed(self, key: Key) -> list[dict]:
-        """{trial_id, starting_balance_usdt} of each attempt for `key` whose replay passed."""
-        return [{"trial_id": item["trial_id"], "starting_balance_usdt": item["starting_balance_usdt"]}
-                for item in self.view(key) if item["state"] == "passed"]
-
     def start(self, config: configuration.Configuration, research_at: str, key: Key, starting_balance: str) -> list[dict]:
         """Replay `key`'s base at `research_at` from `starting_balance` in the background unless an attempt at that
         balance passed or runs; LIVE_REPLAY_BUSY while another replays, LIVE_REPLAY_BASE_MISSING without a sealed run

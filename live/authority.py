@@ -48,7 +48,7 @@ class _Scope:
     def retained(self) -> None:
         raise NotImplementedError
 
-    def admit_locked(self, root: Path, *, maintenance: bool = False, inventory: bool = True) -> None:
+    def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
         raise NotImplementedError
 
     @contextmanager
@@ -84,7 +84,7 @@ class Authority(_Scope):
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise unavailable() from None
 
-    def admit_locked(self, root: Path, *, maintenance: bool = False, inventory: bool = True) -> None:
+    def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
         self.retained()
         try:
             if root != self.root:
@@ -92,7 +92,7 @@ class Authority(_Scope):
             release.admission_locked(self.binding, maintenance=maintenance)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise unavailable() from None
-        if inventory and not maintenance:
+        if not maintenance:
             from live.inventory import require_clear
             require_clear(root)
 
@@ -119,11 +119,11 @@ class Local(_Scope):
         except (OSError, ValueError, RuntimeError, KeyError, TypeError):
             raise unavailable() from None
 
-    def admit_locked(self, root: Path, *, maintenance: bool = False, inventory: bool = True) -> None:
+    def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
         self.retained()
         if root != self.root:
             raise unavailable()
-        if inventory and not maintenance:
+        if not maintenance:
             from live.inventory import require_clear
             require_clear(root)
 
