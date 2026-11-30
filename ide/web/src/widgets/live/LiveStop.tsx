@@ -56,7 +56,7 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
 export function StopButtons({ stop }: { stop: StopRequest }) {
   if (!stop.armed) return <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{stop.busy ? "Submitting stop…" : "Request stop…"}</TextButton>;
   return <span className="inline-flex items-center gap-2">
-    <FormButton icon="stop" className="text-fail-fg" onClick={stop.confirm}>Confirm stop</FormButton>
+    <FormButton icon="stop-run" className="text-fail-fg" onClick={stop.confirm}>Confirm stop</FormButton>
     <TextButton size="form" onClick={stop.cancel}>Cancel</TextButton>
   </span>;
 }
@@ -70,6 +70,6 @@ export function StopPanel({ stop }: { stop: StopRequest }) {
   return <section role="alert" aria-label={title} className="space-y-2 border-l-2 border-fail pl-2">
     <h3 className="text-dense font-semibold text-fail-fg">{title}</h3>
     <StopEffects snap={liveSnapshot(stop.run, coins)} />
-    <p className="text-small text-fg-faint">Confirm stop within {CONFIRM_MS / 1000} seconds sends it; otherwise nothing is sent.</p>
+    <p className="pb-2 text-small text-fg-muted">Confirm stop within {CONFIRM_MS / 1000} seconds sends it; otherwise nothing is sent.</p>
   </section>;
 }

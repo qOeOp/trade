@@ -17,6 +17,7 @@ import bot from "lucide-static/icons/bot.svg?raw";
 import circleCheck from "lucide-static/icons/circle-check.svg?raw";
 import circleDashed from "lucide-static/icons/circle-dashed.svg?raw";
 import circleX from "lucide-static/icons/circle-x.svg?raw";
+import circleStop from "lucide-static/icons/circle-stop.svg?raw";
 import plus from "lucide-static/icons/plus.svg?raw";
 import rotateCcw from "lucide-static/icons/rotate-ccw.svg?raw";
 import refreshCw from "lucide-static/icons/refresh-cw.svg?raw";
@@ -117,6 +118,8 @@ export const ICONS = {
   // as a media control and the square from reading as a checkbox.
   run: { svg: '<svg><path d="M6.5 5.2a1.5 1.5 0 0 1 2.26-1.3l10.5 6.1a1.5 1.5 0 0 1 0 2.6l-10.5 6.1A1.5 1.5 0 0 1 6.5 17.4z" fill="currentColor" fill-opacity="0.2"/></svg>' },
   stop: { svg: '<svg><rect x="4" y="4" width="16" height="16" rx="2.5" fill="currentColor" fill-opacity="0.2"/></svg>' },
+  // Stopping a Live run: the square inside a ring, so the action does not read as a box to tick.
+  "stop-run": { svg: circleStop },
   edit: { svg: pencil },
   retry: { svg: rotateCcw },
   sync: { svg: refreshCw },
