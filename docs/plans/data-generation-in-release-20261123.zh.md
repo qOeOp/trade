@@ -63,8 +63,10 @@ DoltHub API token 存到那个文件（之后每一代全自动），或每次�
   出现，不会让一个已有的镜像因 `REMOTE_MISMATCH` 起不来。
 - Paper 库只在本地，不上 DoltHub。只有它的代际变时研究 origin 不变：照样整体归档，镜像与工作站都从同一个仓库重新
   克隆研究账本（有意统一处理，不单独删 Paper 库）；工作站为此要求旧账本先发布成功，否则拒绝。
-- 市场目录没有格式代际（`market/` 没有版本常量，0.5.0 的更改说明写明存储文件不变），所以不归档、不重建；将来引入
-  市场格式代际时按同一模式加。`TRADE_MARKET_ARGS` 不动：它是部署的范围设置，与代际无关。
+- 市场目录的代际是成员规则 `universe.RULE`（目录在 `universe_month.universe_rule` 里记着它）。规则只随新的版本线
+  提升（发布工作流把它与两个账本代际一起检查）；归档时，版本自己的代码发现市场目录记的规则不是自己的，就把目录里除
+  `lock` 外的内容改名进同一个归档的 `market/`，market import 再按 `TRADE_MARKET_ARGS` 从空重建（#3505，0.6.0 起）。
+  规则未变则不归档、不重建。`TRADE_MARKET_ARGS` 不动：它是部署的范围设置，与代际无关。
 
 ### 发布工作流（`.github/scripts/release-generation.py`）
 

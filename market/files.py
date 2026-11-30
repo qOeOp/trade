@@ -693,6 +693,13 @@ def data_tests(market: Market, rule: str) -> list[str]:
     return failed
 
 
+def recorded_rules(root: Path) -> set[str]:
+    """The universe rules the market directory `root` recorded its monthly members under (none while it has none), read
+    without a profile or the lock: a deployment's cutover asks before it archives a directory of another rule."""
+    return {rule for path in sorted((root / "universe_month").glob("*.parquet"))
+            for rule in pq.read_table(path, columns=["universe_rule"]).column("universe_rule").to_pylist()}
+
+
 # A new market
 
 

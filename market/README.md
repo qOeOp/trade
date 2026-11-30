@@ -11,7 +11,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo |
 | `series.py` | stitching one series (monthly, daily, REST), missing intervals, derived bars and their check against native bars |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
-| `universe.py` | the rule `usdt-perp-listed30d-v1`: classification, monthly members, membership paths |
+| `universe.py` | the rule `usdt-perp-listed30d-v2`: classification, monthly members, membership paths |
 | `store.py` | `import_month` (one month's files; after the latest month or just before the earliest), exact scaling, what the importers share (`import_contracts`) |
 | `history.py` | what an export takes from each contract's whole stored history (daily warm-up, price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
 | `export.py` | per-contract Catalogs (one per lifecycle episode), the native names and the bar, mark, funding, quote, trade and metrics writers |
@@ -63,7 +63,7 @@ market-import, its only writer, and read-only into paper and ide; the host's com
 recomputed from the Binance archives by the same code and terms are observed anew. `deploy/README.md` has what
 that costs.
 
-- **Universe** (`usdt-perp-listed30d-v1`): USDT perpetuals of coins; index contracts
+- **Universe** (`usdt-perp-listed30d-v2`): USDT perpetuals of coins; index contracts
   (`underlyingType` INDEX, or by name once exchangeInfo has dropped them: ALL, BLUEBIRD, BTCDOM,
   DEFI, FOOTBALL), other contract types (TRADIFI perpetuals, delivery), non-coin underlyings and
   the stablecoin bases USDC, FDUSD, TUSD, USDP, DAI, BUSD are excluded with their reason. A contract
@@ -78,6 +78,10 @@ that costs.
   The months before a non-coin's `onboardDate` (an equity with a coin's old symbol) are an earlier contract's,
   classified by name and imported where it has LAST minutes; its terms are `inferred` from its own trades, and
   replays of its bars use them.
+  A change to what the rule admits raises its name, and only with a new version line: a directory's stored members
+  keep the name they were computed under, and a deployment's cutover builds a directory of another rule anew
+  (`deploy/generation.py`). v2 (0.6.0) took the earlier contracts of reused symbols and classifies each month by
+  the contract that traded then (#3505, #3977).
 - **Bars.** Only 1-minute LAST and MARK of eligible contracts; prices are integers x 10^8, volumes
   x 10^4 (`series.PRICE_SCALE`, `series.VOLUME_SCALE`). The daily warm-up bars are derived at export (`series.derive_bars`); a strategy aggregates any other timeframe natively from the 1-minute bars.
 - **Sources, stitched invisibly.** Monthly archives, daily archives for months without one and for

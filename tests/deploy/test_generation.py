@@ -1,10 +1,12 @@
 """A new data generation on the release host and its shared parts (deploy/generation.py), with Docker, DoltHub, Paper
 and Live faked; the archive itself runs on temporary directories. Never a real ledger, volume or DoltHub repository."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
+import os
 import re
+import sys
 from pathlib import Path
 import tarfile
 import tempfile
@@ -14,11 +16,15 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
 from deploy import generation
 from deploy.generation import ARCHIVE, JOURNAL, MOUNTED, VOLUME, Generation, OriginUnreadable
 from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
 from deploy.release_host import LEDGER, MARKET_IMPORT, WEB, Config
+from market import universe
 
 A, B = "a" * 40, "b" * 40
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
@@ -72,6 +78,9 @@ class Docker:
             self.stopped.discard(args[1])
             self.containers.discard(args[1])
             return ""
+        if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
+            return run_archive(*[str(self.volume) if item == MOUNTED else item
+                                 for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
         if args[0] == "run" and "deploy.generation" in args:
             command = list(args[args.index("deploy.generation") + 1:])
             command = [str(self.volume) if item == MOUNTED else item for item in command]
@@ -293,7 +302,7 @@ class GenerationTests(unittest.TestCase):
                                           "phase": "started", "market": "stopped"})
         self.assertEqual([call[-1] for call in self.host.composed], ["ledger"], "the version's ledger alone")
         self.assertEqual(self.docker.where["tracked"], ["main"])
-        self.assertFalse([call for call in self.docker.calls if call[0] in ("stop", "rm") or "deploy.generation" in call],
+        self.assertFalse([call for call in self.docker.calls if call[0] in ("stop", "rm") or generation.ARCHIVER_SCRIPT in call],
                          "nothing is archived")
         self.assertIn(VOLUME, self.docker.volumes, "the volume holds the host's Paper database too")
         self.assertTrue((self.data / "dolt/service.json").exists())
@@ -447,6 +456,17 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(self.due())
         self.assertTrue(self.generation.resume(B))
         self.assertEqual([call[-1] for call in self.host.composed], ["ledger"])
+
+    def test_a_stopped_market_import_starts_when_the_archive_took_the_market(self):
+        self.docker.containers.discard(MARKET_IMPORT)
+        (self.data / "market/universe_month").mkdir()
+        pq.write_table(pa.table({"universe_rule": ["usdt-perp-listed30d-v1"]}),
+                       self.data / "market/universe_month/2020-02.parquet")
+        self.assertTrue(self.due())
+        self.assertEqual(self.journal()["market"], "running")
+        self.assertTrue(self.generation.resume(B))
+        self.assertEqual([call[-1] for call in self.host.composed], ["ledger", "market-import"])
+        self.assertEqual(sorted(path.name for path in (self.data / "market").iterdir()), [])
 
     def test_an_interrupted_cutover_is_finished_by_the_next_ticks_from_its_step(self):
         self.docker.fail = "--workdir"  # the archive container died
@@ -684,6 +704,15 @@ class VersionTests(unittest.TestCase):
                 generation.place(where, wanted)
 
 
+def run_archive(*arguments) -> str:
+    """The archive as archiver's container runs it (ARCHIVER_SCRIPT, with the version's market code): DATA NAME [VOLUME
+    [SKIP]]; what it printed."""
+    out = io.StringIO()
+    with patch.object(sys, "argv", ["-c", "archive", *map(str, arguments)]), redirect_stdout(out):
+        exec(generation.ARCHIVER_SCRIPT, {})  # noqa: S102 (the module's own script)
+    return out.getvalue()
+
+
 class ArchiveTests(unittest.TestCase):
     def test_archive_and_prune_names_are_checked(self):
         with self.assertRaises(SystemExit):
@@ -703,6 +732,43 @@ class ArchiveTests(unittest.TestCase):
             with tarfile.open(data / ARCHIVE / name / generation.VOLUME_TGZ) as kept:
                 self.assertIn("./research/.dolt/noms", kept.getnames())
             self.assertFalse((data / ARCHIVE / name / (generation.VOLUME_TGZ + ".partial")).exists())
+
+    def test_a_market_of_another_universe_rule_is_archived_but_its_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            fill(data)
+            (data / "market/lock").touch()
+            (data / "market/universe_month").mkdir()
+            members = pa.table({"universe_rule": ["usdt-perp-listed30d-v1"], "symbol": ["BTCUSDT"]})
+            pq.write_table(members, data / "market/universe_month/2020-02.parquet")
+            name = "20261123T000000Z-" + B[:12]
+            (data / "market/bar/2020-02.parquet").write_text("bars")
+            real, moves = os.rename, []
+
+            def cut(source, target):  # the archive is killed after its first market move
+                if Path(source).parent == data / "market":
+                    if moves:
+                        raise OSError("killed")
+                    moves.append(source)
+                real(source, target)
+            with patch.object(generation.os, "rename", cut), self.assertRaises(OSError):
+                run_archive(data, name)
+            run_archive(data, name)  # resumed: the rest goes
+            self.assertEqual(sorted(path.name for path in (data / "market").iterdir()), ["lock"])
+            self.assertEqual(sorted(path.name for path in (data / "archive" / name / "market").iterdir()),
+                             ["bar", "universe_month"])
+
+    def test_a_market_of_the_version_rule_or_without_members_stays(self):
+        for rule in (universe.RULE, None):
+            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                fill(data)
+                if rule:
+                    (data / "market/universe_month").mkdir()
+                    pq.write_table(pa.table({"universe_rule": [rule]}), data / "market/universe_month/2020-02.parquet")
+                run_archive(data, "20261123T000000Z-" + B[:12])
+                self.assertTrue((data / "market/bar/2020-01.parquet").exists())
+                self.assertFalse((data / "archive" / ("20261123T000000Z-" + B[:12]) / "market").exists())
 
 
 if __name__ == "__main__":

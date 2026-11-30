@@ -1,4 +1,4 @@
-"""release-generation.py: a version that changes the ledger schema generation must raise the minor (0.x) or major
+"""release-generation.py: a version that changes the ledger schema generation or the universe rule must raise the minor (0.x) or major
 version; any other version passes."""
 
 import importlib.util
@@ -11,14 +11,15 @@ assert spec and spec.loader
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
-SAME = {"SCHEMA_VERSION": 2, "PAPER_SCHEMA_VERSION": 1}
-RESEARCH = {"SCHEMA_VERSION": 3, "PAPER_SCHEMA_VERSION": 1}
-PAPER = {"SCHEMA_VERSION": 2, "PAPER_SCHEMA_VERSION": 2}
+SAME = {"SCHEMA_VERSION": 2, "PAPER_SCHEMA_VERSION": 1, "RULE": "usdt-perp-listed30d-v1"}
+RESEARCH = {**SAME, "SCHEMA_VERSION": 3}
+PAPER = {**SAME, "PAPER_SCHEMA_VERSION": 2}
+RULE = {**SAME, "RULE": "usdt-perp-listed30d-v2"}
 
 
 class GenerationGuardTests(unittest.TestCase):
     def test_a_patch_that_changes_either_generation_is_refused_before_1_0(self):
-        for after in (RESEARCH, PAPER):
+        for after in (RESEARCH, PAPER, RULE):
             reason = guard.refusal("0.5.2", "0.5.1", SAME, after)
             self.assertIn("release 0.6.0", reason)
 
@@ -35,7 +36,12 @@ class GenerationGuardTests(unittest.TestCase):
         self.assertIsNone(guard.refusal("0.5.2", "0.5.1", SAME, dict(SAME)))
 
     def test_the_generations_are_read_from_ledger_db_without_importing_it(self):
-        self.assertEqual(guard.generations((ROOT / "ledger/db.py").read_text()).keys(), set(guard.NAMES))
+        self.assertEqual(guard.generations((ROOT / "ledger/db.py").read_text()).keys(), {"SCHEMA_VERSION",
+                                                                                          "PAPER_SCHEMA_VERSION"})
+        self.assertEqual(guard.generations((ROOT / "market/universe.py").read_text(), "market/universe.py").keys(),
+                         {"RULE"})
+        with self.assertRaises(SystemExit):
+            guard.generations("RULE = 2\n", "market/universe.py")
         with self.assertRaises(SystemExit):
             guard.generations("SCHEMA_VERSION = 2\n")
         with self.assertRaises(SystemExit):

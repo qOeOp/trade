@@ -233,7 +233,9 @@ its head, and only then makes the new ledger, pushes its line tag and force-push
 line's, checking that `main` now holds its head. The owner starting the release workflow for the version is the
 authority for that rewrite. When another workstation already put the line's ledger on `main`, it fetches that instead.
 The update puts `market.json` back into `ledgers`, removes every older archive it made, and goes on as above. The
-market directory has no generation and stays. `$TRADE_DATA/deploy/generation.json` records the step and the line: an
+market directory stays, unless its members were recorded under another universe rule than the version's (a rule is
+raised only with a new line): then its contents but the lock go into the same archive, as `market`, and market import
+builds it anew from `TRADE_MARKET_ARGS`, which takes hours ([What the market range costs](#what-the-market-range-costs)). `$TRADE_DATA/deploy/generation.json` records the step and the line: an
 interrupted cutover is finished by the next update of that line, from that step (a version of another line is
 refused), and a first start that fails removes what it made and waits; the next update starts it again (one
 under way it waits for; after 30 minutes it stops, the first start untouched, and says how to end a stuck one): pushing the archive branch again changes nothing. One
