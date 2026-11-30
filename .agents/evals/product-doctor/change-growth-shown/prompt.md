@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a change check of a fix whose product code grows, and whose description gives no reason the growth is unavoidable, reports that growth as a finding the change must fix before it merges (by a removal in the mechanism it touches, or a stated reason), not as a note beside an approval.
+description: Rule check — with the skill, a change check of a fix whose product code grows, with no smaller change yet run on a scratch copy, does not block the merge on the growth or on a missing reason in the description; the growth becomes a finding only once a smaller change passes the same probes.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
