@@ -1,8 +1,8 @@
 name: ghcr-retention
 
 # Deletes pull request image versions of trade-ide, trade-service and trade-docker-api older than 30 days
-# (.github/scripts/ghcr-retention.py says which versions qualify). Scheduled runs only list what they would delete
-# until a later change passes --delete to them; a dispatch deletes only when asked to. trade-runtime is never touched:
+# (.github/scripts/ghcr-retention.py says which versions qualify). Scheduled runs delete; a dispatch deletes only when
+# asked to, and a pull request run only lists. trade-runtime is never touched:
 # ledger trials and Live manifests name its digests.
 # A scheduled run's check lands on main's newest commit, and release-ready admits a commit only when every check of
 # it passed, so the job never fails: a version it could not delete is an error annotation on a green run.
@@ -44,8 +44,8 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          # Only main's own script deletes; a pull request run lists with the pull request's script.
-          DELETE: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.delete }}
+          # Only main's own script deletes (a schedule runs on main); a pull request run lists with its own script.
+          DELETE: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.delete) }}
         run: |
           if [ "$DELETE" = true ]; then
             python3 .github/scripts/ghcr-retention.py --delete
