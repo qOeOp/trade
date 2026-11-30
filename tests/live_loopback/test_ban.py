@@ -27,6 +27,21 @@ class BanTests(unittest.TestCase):
                 self.assertEqual(len(banned), 1, run.venue.requests[-20:])
                 self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_algos()), (0, []))
 
+    def test_a_run_holding_nothing_hands_its_start_back_instead_of_reconciling_through_the_ban(self):
+        """#4039: rc7 reconciles open orders every 10 s through a ban (41 requests in 180 s on a flat run)."""
+        with Loopback() as run:
+            run.start()
+            run.ready()
+            for path in ("/fapi/v1/time", "/fapi/v1/openOrders", "/fapi/v1/openAlgoOrders", "/fapi/v2/positionRisk",
+                         "/fapi/v2/account"):
+                run.venue.fail("GET", path, 418, {"code": -1003, "msg": "Way too many requests."}, times=10_000,
+                               headers={"Retry-After": "3600"})
+            start = len(run.venue.requests)
+            self.assertEqual(run.wait_exit(60), 3)  # INTERRUPTED: the run is not over, the control starts it again
+            self.assertEqual(run.events()[-1]["event"], "interrupted")
+            self.assertEqual(run.named("unresolved"), [])
+            self.assertLessEqual(sum(found[2] == 418 for found in run.venue.requests[start:]), 8)
+
 
 if __name__ == "__main__":
     unittest.main()
