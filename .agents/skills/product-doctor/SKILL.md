@@ -7,7 +7,7 @@ description: Diagnoses what is wrong or unreasonable in the product and its proj
 
 Find what is wrong (it does not do what it should) and what is unreasonable (it does, but simpler,
 faster, steadier or cheaper was possible). Diagnose only: the result is issues, never a repair.
-Research conclusions and experiment choice belong to `research-round`. Its own text changes only for a defect
+Research conclusions and experiment choice belong to `research-round`. This skill's text changes only for a defect
 found outside it that its method could not reach.
 
 ## Boundaries
