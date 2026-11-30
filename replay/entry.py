@@ -338,11 +338,9 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
             with db.connect(ledger, "writer") as conn:
                 execution.seal_capture(conn, trial_id, workdir, stages, outcome, table_hashes=table_hashes)
         except Refusal as refusal:
-            if refusal.code == "EXECUTION_CAPTURE_LIMIT":
-                _write_json(workdir / execution.HOST_ERROR, refusal.as_dict())
-                if purpose in trials.RUN_PURPOSES:
-                    with db.connect(ledger, "writer") as conn:
-                        trials.ingest_capture_refusal(conn, trial_id, workdir, refusal.as_dict())
+            if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+                with db.connect(ledger, "writer") as conn:
+                    trials.ingest_capture_refusal(conn, trial_id, workdir, refusal.as_dict())
             if not failed:
                 raise
             print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
