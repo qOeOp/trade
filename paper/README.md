@@ -4,12 +4,14 @@
 Nautilus `LiveNode` on live Binance USD-M public data (no key) with the Sandbox's simulated fills: the
 user's authorization of 2026-10-25 covers exactly this, and nothing else live
 (`docs/plans/paper-trading-design.zh.md`). It refuses to start while any exchange credential variable is
-in its environment, so start it with an allowlisted one:
+in its environment, so start it with an allowlisted one, and without the run's recovery binding (`recovery.json`
+beside the strategy file, which `paper start` writes: `paper.recovery.bind`) as `PAPER_RECOVERY_UNAVAILABLE`:
 
 ```bash
 env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" uv run --frozen python -m engine.paper \
-  --strategy-file S.py --strategy-class C --strategy-sha256 H --symbols BTCUSDT \
-  --universe membership.json --maker-fee 0.0002 --taker-fee 0.0005 --output /tmp/paper-run
+  --strategy-file inputs/S.py --strategy-class C --strategy-sha256 H --symbols BTCUSDT \
+  --universe inputs/universe.json --maker-fee 0.0002 --taker-fee 0.0005 --leverage 1 \
+  --terms inputs/terms.json --output out
 ```
 
 The Sandbox takes the replay's account, fill model, book type and bar ordering, and the given maker and

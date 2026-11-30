@@ -28,6 +28,7 @@ from engine.config import Refusal
 from engine.live_venue import Credentials
 from engine.load import load_strategy, source_findings
 from tests.engine import test_fill_model as fixture
+from tests.helpers import paper_start
 from tests.engine.test_warmup import binance
 from tests.engine.test_live_venue import MARKET_DAY
 
@@ -94,13 +95,16 @@ class ConstructionTests(unittest.TestCase):
         self.assertIn("SOURCE-001", order_rules.WARMING)  # until the runner's warm-up calls on_start
 
     def test_paper_wrapper_preserves_native_allocation(self):
+        paper_start(self)
         loaded = self.load()
-        inputs = paper.PaperInputs("BTCUSDT-PERP.BINANCE", 123, "SOURCE-001", paper.Membership("BTCUSDT", [(0, 1000)], 1000, None), 123)
+        inputs = paper.PaperInputs("BTCUSDT-PERP.BINANCE", 123, "SOURCE-001", paper.Membership("BTCUSDT", [(0, 1000)], 1000, None), 123,
+                                   None, None, lambda _: (None, []))
         source = run.configure_strategy(loaded, inputs, paper.paper_class)
         self.engine().add_strategy(source)
         self.assert_native_config(source)
 
     def test_paper_warms_its_source_at_t_from_binance_klines_and_sends_no_order_before_on_start(self):
+        paper_start(self)
         source = SOURCE.replace("class ConfiguredSource(Strategy):", """class ConfiguredSource(Strategy):
     WARMUP = {'1-DAY': 2}
     seen = []
@@ -126,7 +130,8 @@ class ConstructionTests(unittest.TestCase):
         at = day + 7 * 60_000_000_000  # seven minutes into a day: its aggregation is warmed too
         inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                    paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                   functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get))
+                                   functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                   lambda _: (None, []))
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                      catalogs=[DataCatalogConfig(path=str(catalog))]))
         self.addCleanup(engine.dispose)
@@ -156,6 +161,7 @@ class ConstructionTests(unittest.TestCase):
         hour (tests.engine.test_warmup). Paper reads Binance's settlements before on_start and gives that one as the
         replay's update; the live stream, whose estimates name 16:00 until it has passed (2026-11-15 probe), gives
         only the later ones."""
+        paper_start(self)
         hour_ns, day = 3_600_000_000_000, 1_767_225_600_000_000_000
         at, interval = day + 16 * hour_ns, 8 * hour_ns
         klines_get, _ = binance()
@@ -196,7 +202,8 @@ class ConstructionTests(unittest.TestCase):
             catalog = Path(tempfile.mkdtemp(dir=self.root))
             inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                        paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                       functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get))
+                                       functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                       lambda _: (None, []))
             engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                          catalogs=[DataCatalogConfig(path=str(catalog))]))
             run.add_venue(engine, fixture.fees())

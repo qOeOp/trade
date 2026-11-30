@@ -79,7 +79,7 @@ if __name__ == "__main__":  # before third-party imports: native workers inherit
     pages.base_pages_only()
 
 import argparse
-from contextlib import nullcontext, suppress
+from contextlib import suppress
 import functools
 import importlib.metadata
 import itertools
@@ -204,7 +204,7 @@ class Journal:
 
 
 JOURNAL: Journal | None = None
-SESSION: Session | None = None
+SESSION: Session = cast(Session, None)  # the run's recovery binding, set by _main before its node is built
 KLINES: KlineEvents | None = None
 
 
@@ -230,7 +230,7 @@ def mutation(callback):
     """Guard the entire runner callback, including cadence and deferred admission."""
     @functools.wraps(callback)
     def call(*args, **kwargs):
-        with SESSION.callback() if SESSION else nullcontext():
+        with SESSION.callback():
             return callback(*args, **kwargs)
     return call
 
@@ -242,7 +242,7 @@ def pausing() -> bool:
     refused one), whose working orders are the restored ones: cancelling them would record cancels the interrupted
     market never made (docs/plans/paper-recovery-open-orders-20261117.zh.md). Such a recovery publishes no checkpoint
     (it is not ready) and its stop reason is not a pause, so the daemon seals it."""
-    if not (SESSION and STOP_REASON):
+    if not STOP_REASON:
         return False
     if SESSION.saved and not SESSION.ready and STOP_REASON[0] not in ("STOP_FILE", "DURATION"):
         return True
@@ -315,8 +315,7 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
         self._warming_setup(kwargs["strategy_id"], args[0], inputs.warm_at, declared,
                             vars(type(self))["_runner_funding"], inputs.fetch,
                             follows=vars(type(self))["_runner_reads_funding"],
-                            reads=bool(SESSION and inputs.instrument_id in SESSION.working),
-                            since=SESSION.since if SESSION else None)
+                            reads=inputs.instrument_id in SESSION.working, since=SESSION.since)
         self._metrics_setup(inputs.read_metrics)
         super().__init__(*args, **kwargs)
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
@@ -343,34 +342,33 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
             journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
                     client_order_id=str(order.client_order_id), ts_ns=now)
             return None
-        if SESSION and SESSION.submitted(order):
+        if SESSION.submitted(order):
             return None
-        if (order.is_reduce_only or not self._paper_entry_terms or denied_exiting(self, order)
-                or violation(self, order, position_id, client_id, params)):
+        if order.is_reduce_only or denied_exiting(self, order) or violation(self, order, position_id, client_id, params):
             return super().submit_order(order, position_id, client_id, params)
         return self._paper_wait(order, position_id, client_id, params)
 
     def _unsent_check(self, kind: str) -> bool:
         """The recovery's gate on the source's cancels and market exit (engine.paper_session.Session.command)."""
-        return bool(SESSION and SESSION.command(kind))
+        return bool(SESSION.command(kind))
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None, reduce_only=None,
                        quote_quantity=None, params=None):
         """A close on a back-filled bar is a MARKET order the recovery refuses; after a refusal none is sent
         (engine.paper_session.Session.command)."""
-        if SESSION and SESSION.command("close"):
+        if SESSION.command("close"):
             return None
         return super().close_position(position, client_id, tags, time_in_force, reduce_only, quote_quantity, params)
 
     def subscribe_bars(self, bar_type, *args, **kwargs):
-        if SESSION and (SESSION.ready or args or kwargs):
+        if SESSION.ready or args or kwargs:
             self._paper_subscription_changes = True
         self._paper_subscriptions.add(str(bar_type))
         return super().subscribe_bars(bar_type, *args, **kwargs)
 
     def _metrics_follow(self, instrument_id: str, after_ns: int | None = None) -> None:  # fixed as subscribe_bars'
-        self._paper_subscription_changes |= bool(SESSION and (SESSION.ready or SESSION.handing is not None))
-        super()._metrics_follow(instrument_id, SESSION.metrics_after() if SESSION and after_ns is None else after_ns)
+        self._paper_subscription_changes |= SESSION.ready or SESSION.handing is not None
+        super()._metrics_follow(instrument_id, SESSION.metrics_after() if after_ns is None else after_ns)
 
     def _metrics_unfollow(self, instrument_id: str) -> None:
         """Journalled: `paper compare` expects no row after it (replay.comparison.compare_metrics), as Live does."""
@@ -389,11 +387,8 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
         """Journal the history the source received; a recovering source then loads its saved state. The sources
         and the recorder start together once all have warmed (engine.paper_session.Session.start)."""
         MARKET.warmup(self._paper_instrument_id, self._warming_state()["delivered"])
-        if SESSION:
-            SESSION.restore_source(self, self._paper_instrument_id)
-            SESSION.start(lambda: _begin(self))
-        else:
-            _begin(self)
+        SESSION.restore_source(self, self._paper_instrument_id)
+        SESSION.start(lambda: _begin(self))
 
 
 @dataclass
@@ -404,19 +399,18 @@ class PaperInputs:
     universe_membership: Membership
     warm_at: int  # T of this process's warm-up: the input start, or for a recovery the first minute it can be
     # The warm-up's fetch (fetch_at: engine.history.fetch into this run's Catalog), the read of the metrics
-    # (engine.metrics.read) and, for each entry, the terms Binance's differ in from the market's (TERMS_CHANGED);
-    # None reads nothing from the network.
-    fetch: Callable | None = None
-    read_metrics: Callable | None = None
-    entry_terms: Callable | None = None
+    # (engine.metrics.read) and, for each entry, the terms Binance's differ in from the market's (TERMS_CHANGED).
+    fetch: Callable
+    read_metrics: Callable
+    entry_terms: Callable
 
 
 def fetch_at(instrument_id, at: int, declared, precisions: tuple[int, int], *, catalog: Path, proxy_url: str | None,
-             session: Session | None, **kwargs):
+             session: Session, **kwargs):
     """engine.history.fetch, and for a recovery of a contract with working orders the contract's klines of the
     interruption on the same reader thread (engine.paper_session.Session.read_downtime)."""
     found = history.fetch(instrument_id, at, declared, precisions, catalog, proxy_url, **kwargs)
-    if session is not None and str(instrument_id) in session.working:
+    if str(instrument_id) in session.working:
         session.read_downtime(instrument_id, at, precisions, proxy_url)
     return found
 
@@ -593,7 +587,6 @@ class Holder(Strategy):
 
     @mutation
     def on_start(self):
-        assert SESSION is not None
         if self._paper_instrument_id not in SESSION.working:
             return SESSION.start(self._held_begin)
         when = SESSION.warm_at + history.SETTLE_NS
@@ -604,7 +597,6 @@ class Holder(Strategy):
     @mutation
     def _held_read(self, _event=None):
         session, iid, proxy_url = SESSION, self._paper_instrument_id, self._paper_proxy_url
-        assert session is not None
         instrument = self.cache.instrument(InstrumentId.from_str(iid))
 
         def work():
@@ -627,7 +619,6 @@ class Holder(Strategy):
             return
         self._paper_reader = None
         self.clock.cancel_timer("held-read-wait")
-        assert SESSION is not None
         SESSION.start(self._held_begin)
 
     def _held_begin(self):
@@ -681,12 +672,9 @@ class Recorder(DataActor):
     def on_start(self):
         self.clock.set_timer("paper-stop", timedelta(seconds=1), callback=self.on_stop_timer)
         self._check_terms()
-        if SESSION:
-            SESSION.cache = self.cache
-            SESSION.restore_recorder(self)
-            SESSION.start(self.start_subscriptions)
-        else:
-            self.start_subscriptions()
+        SESSION.cache = self.cache
+        SESSION.restore_recorder(self)
+        SESSION.start(self.start_subscriptions)
 
     def start_subscriptions(self):
         for iid in self.instrument_ids:
@@ -807,9 +795,9 @@ class Recorder(DataActor):
         record_kline_events()
         self._protection()
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
-            with SESSION.callback() if SESSION else nullcontext():
-                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(SESSION and SESSION.refused))
-        if SESSION and not STOP.is_set():
+            with SESSION.callback():
+                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(SESSION.refused))
+        if not STOP.is_set():
             try:
                 SESSION.backend.health()
             except CacheUnavailable as exc:
@@ -818,7 +806,7 @@ class Recorder(DataActor):
                 journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
                 request_stop("PAPER_CACHE_UNAVAILABLE")
                 return  # the next tick runs the stop sequence
-        if SESSION and not SESSION.ready and not STOP.is_set() and (
+        if not SESSION.ready and not STOP.is_set() and (
                 SESSION.refused or time.monotonic() >= SESSION.restore_deadline):
             checkpoint.dirty(SESSION.backend.output)
             # Latched, so a start that completes after the deadline starts nothing (Session.maybe_begin).
@@ -831,26 +819,24 @@ class Recorder(DataActor):
             journal("refusal", code=code, subscriptions=subscriptions)
             request_stop(code)
             return  # the next tick runs the stop sequence
-        if SESSION and SESSION.held and SESSION.ready and not STOP.is_set() and not self.cache.positions_open():
+        if SESSION.held and SESSION.ready and not STOP.is_set() and not self.cache.positions_open():
             request_stop("HELD_FLAT")  # the held run's positions are closed: it ends (engine.paper_session, held)
             return  # the next tick runs the stop sequence, which cancels what is left
         if not STOP.is_set():
-            if SESSION:
-                SESSION.try_cut(self.cache)
+            SESSION.try_cut(self.cache)
             return
         open_orders = self.cache.orders_open()
         if self.stopping_since is None:
             self.stopping_since = time.monotonic()
-            if SESSION:
-                # A source without the protocol is held only with a position whose working orders a checkpoint can
-                # hold (in flight ones are waited for); otherwise it cancels and ends as before.
-                SESSION.holding = bool(self.cache.positions_open()) and not any(
-                    unrestorable(order) and not in_flight(order) for order in self.cache.orders())
+            # A source without the protocol is held only with a position whose working orders a checkpoint can
+            # hold (in flight ones are waited for); otherwise it cancels and ends as before.
+            SESSION.holding = bool(self.cache.positions_open()) and not any(
+                unrestorable(order) and not in_flight(order) for order in self.cache.orders())
             journal("stop_requested", reason=STOP_REASON[0] if STOP_REASON else None, open_orders=len(open_orders))
             if not pausing():
                 self._cancel_all()
             return
-        if SESSION and SESSION.holding and not SESSION.supported and not self.cache.positions_open():
+        if SESSION.holding and not SESSION.supported and not self.cache.positions_open():
             # The held pause's last position closed while it waited for the orders in flight: nothing is left to hold
             # and its cut needs an open position, so it cancels what is left and ends as a flat stop does.
             SESSION.holding = False
@@ -862,11 +848,11 @@ class Recorder(DataActor):
         # before that bar reached the source (engine.paper_session.Session.due).
         pending = (any(strategy._paper_held for strategy in strategy_runtime.STRATEGIES.values())
                    or bool(paper_terms.QUEUE) or any(in_flight(order) for order in self.cache.orders())
-                   or bool(SESSION and SESSION.ready and SESSION.due(self.cache, time.time_ns()))
+                   or bool(SESSION.ready and SESSION.due(self.cache, time.time_ns()))
                    ) if pausing() else open_orders
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:
             return
-        if pausing() and SESSION:
+        if pausing():
             SESSION.before_stop(self.cache)
         paper_terms.release(journal, request_stop, stopping=True, final=True)
         journal("stopping", open_orders=len(open_orders))
@@ -906,7 +892,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def plan(symbols: list[str], membership: dict, start_ns: int, warm_at: int, months: Path | None = None, *,
-         fetch: Callable | None = None, read_metrics: Callable | None = None, entry_terms: Callable | None = None) -> list:
+         fetch: Callable, read_metrics: Callable, entry_terms: Callable) -> list:
     """The instances: each contract in the universe at the input start, with its membership from there to the end
     of that month and, month by month after it, from the host's month files in `months` (Membership), and the
     network reads of their warm-ups, metrics and entry terms."""
@@ -936,7 +922,7 @@ class Membership(membership_months.Membership):
 
 def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: str | None,
                fees: tuple[Decimal, Decimal], catalog: Path, leverage: str, terms: dict,
-               session: Session | None = None) -> tuple[Any, Recorder]:
+               session: Session) -> tuple[Any, Recorder]:
     """The node, and the recorder it holds."""
     account = ACCOUNT_CONTRACT
     usdt = Currency.from_str(account["base_currency"])
@@ -944,30 +930,29 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
                         [item.instrument_id for item in planned], proxy_url)
     balance = Money(Decimal(account["starting_balance_usdt"]), usdt)  # type: ignore[arg-type]
     builder.with_cache_config(CacheConfig(use_instance_id=False, bar_capacity=history.bar_capacity(loaded.warmup)))
-    if session:
-        session.expected_starts = len(planned) + 1
-        builder.with_cache_database_factory(session.backend.config).with_load_state(bool(session.saved))
-        # Strategy hook state belongs to the same frozen native FIFO marker as this journal cut.
-        # A second, independently saved strategy state would not define the same cut.
-        builder.with_save_state(False)
-        accounts = session.backend.accounts()
-        if session.saved:
-            session.working = session.backend.open_contracts()
-        if accounts:
-            # A held checkpoint has the account and no source state: of a source without the protocol, or of one with
-            # it whose earlier recovery fell back to held (Session.hold), the only cut that leaves its state out.
-            sources = bool((session.saved or {}).get("sources"))
-            if len(accounts) != 1 or sources and not session.declared:
-                raise checkpoint.fail("native accounts and checkpoint strategy state disagree")
-            if session.supported and not sources:
-                session.hold("an earlier recovery of this run was held")
-            original = next(iter(accounts.values()))
-            if "SANDBOX" not in str(original.id):
-                raise checkpoint.fail("the checkpoint account is not a Sandbox account")
-            balance = original.balance_total(usdt)
-        elif (session.saved or {}).get("sources"):
-            raise checkpoint.fail("the checkpoint strategy state has no native account")
-    builder.with_reconciliation(bool(session))
+    session.expected_starts = len(planned) + 1
+    builder.with_cache_database_factory(session.backend.config).with_load_state(bool(session.saved))
+    # Strategy hook state belongs to the same frozen native FIFO marker as this journal cut.
+    # A second, independently saved strategy state would not define the same cut.
+    builder.with_save_state(False)
+    accounts = session.backend.accounts()
+    if session.saved:
+        session.working = session.backend.open_contracts()
+    if accounts:
+        # A held checkpoint has the account and no source state: of a source without the protocol, or of one with
+        # it whose earlier recovery fell back to held (Session.hold), the only cut that leaves its state out.
+        sources = bool((session.saved or {}).get("sources"))
+        if len(accounts) != 1 or sources and not session.declared:
+            raise checkpoint.fail("native accounts and checkpoint strategy state disagree")
+        if session.supported and not sources:
+            session.hold("an earlier recovery of this run was held")
+        original = next(iter(accounts.values()))
+        if "SANDBOX" not in str(original.id):
+            raise checkpoint.fail("the checkpoint account is not a Sandbox account")
+        balance = original.balance_total(usdt)
+    elif (session.saved or {}).get("sources"):
+        raise checkpoint.fail("the checkpoint strategy state has no native account")
+    builder.with_reconciliation(True)
     builder.with_risk_engine_config(LiveRiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]))
     builder.add_simulated_exec_client(VENUE, SandboxExecutionClientFactory(), SandboxExecutionClientConfig(
         venue=Venue(VENUE), starting_balances=[balance],
@@ -986,7 +971,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     node = builder.build()
     paper_terms.add_gate(node)
     for inputs in planned:
-        node.add_strategy(Holder(inputs, proxy_url) if session and session.held
+        node.add_strategy(Holder(inputs, proxy_url) if session.held
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
     node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
@@ -1125,18 +1110,15 @@ def _main(args) -> bool:
             JOURNAL.close()
         raise
     membership = read_universe(args.universe, list(args.symbols))
-    binding = args.strategy_file.parent / "recovery.json"
-    backend = None
-    saved = None
-    if binding.is_file():
-        backend = NativeCache(args.output, json.loads(binding.read_bytes())["identity"], ACCOUNT_CONTRACT["trader_id"])
-        try:
-            saved = backend.state()
-        except BaseException:
-            backend.close()
-            raise
-    elif (args.output / "events.jsonl").exists():
-        raise checkpoint.fail("an existing run has no native recovery binding; a new account is refused")
+    binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start
+    if not binding.is_file():
+        raise checkpoint.fail("the run has no native recovery binding (recovery.json beside the strategy file)")
+    backend = NativeCache(args.output, json.loads(binding.read_bytes())["identity"], ACCOUNT_CONTRACT["trader_id"])
+    try:
+        saved = backend.state()
+    except BaseException:
+        backend.close()
+        raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
@@ -1146,16 +1128,13 @@ def _main(args) -> bool:
     JOURNAL = Journal(args.output, on_failure=lambda: request_stop(JOURNAL_WRITE_FAILED))
     catalog = Path(tempfile.mkdtemp(prefix="paper-warmup-"))
     try:
-        SESSION = (Session(backend, JOURNAL, loaded, saved, started_ns, start_ns, warm_at, release=release_before)
-                   if backend else None)
-        if SESSION:
-            checkpoint.dirty(args.output)
-            warm_at = SESSION.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
+        SESSION = Session(backend, JOURNAL, loaded, saved, started_ns, start_ns, warm_at, release=release_before)
+        checkpoint.dirty(args.output)
+        warm_at = SESSION.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:
-            assert backend is not None
             backend.retain_attempt()
             journal("resumed", execution=EXECUTION)
-            if SESSION and SESSION.fallen:
+            if SESSION.fallen:
                 # The source's recovery is refused and the run is held (Session.hold); `paper compare` reads the
                 # held start from this line following `resumed` (paper.compare.held_since).
                 journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=f"{SESSION.fallen}; the run is held")
@@ -1198,8 +1177,7 @@ def _main(args) -> bool:
         finally:
             KLINES.stop()
             record_kline_events()
-            if SESSION:
-                disk(lambda: checkpoint.dirty(args.output))
+            disk(lambda: checkpoint.dirty(args.output))
             result = summary(args, loaded, planned, recorder, node, started_ns)
             result["runtime_failures"] = len(strategy_runtime.FAILURES)
             if strategy_runtime.FAILURES:
@@ -1211,14 +1189,12 @@ def _main(args) -> bool:
                 write_native_reports(args.output, node.cache)
             except Exception as exc:  # the seal then audits nothing and says so
                 journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
-            if SESSION and pausing():
+            if pausing():
                 SESSION.try_cut(node.cache)
             node.dispose()
     finally:
         JOURNAL.close()
-        if backend:
-            backend.close()
-        SESSION = None
+        backend.close()
         KLINES = None
         shutil.rmtree(catalog, ignore_errors=True)
     return JOURNAL is not None and JOURNAL.failure is not None
