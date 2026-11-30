@@ -45,7 +45,7 @@ SKIP = f"needs Dolt {server.DOLT_VERSION} (RESEARCH_DOLT_BINARY or dolt on PATH)
 SERVICE_PORTS = range(20_000, 32_768)
 
 
-_RESERVED: list = []  # the lock files of this process's service ports, held until it exits
+_RESERVED: list[int] = []  # descriptors of this process's service port locks, held until it exits
 
 
 def service_port() -> int:
@@ -57,13 +57,13 @@ def service_port() -> int:
     locks.mkdir(exist_ok=True)
     while True:
         port = random.choice(SERVICE_PORTS)
-        held = open(locks / str(port), "a")  # noqa: SIM115 (held until this process exits)
+        held = os.open(locks / str(port), os.O_WRONLY | os.O_CREAT, 0o666)  # a bare descriptor: no file object to leak
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", port))
         except OSError:
-            held.close()
+            os.close(held)
             continue
         _RESERVED.append(held)
         return port
