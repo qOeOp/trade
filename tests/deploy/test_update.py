@@ -12,6 +12,8 @@ import urllib.error
 import urllib.parse
 
 from deploy import generation
+from deploy.paper_host import PaperHost
+from deploy.release_host import Config
 from tests.deploy.test_generation import run_archive
 from deploy.update import (FIRST_START, LEDGER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
                            clean, stale_replays)
@@ -150,6 +152,7 @@ class Workstation(Fake):
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.before = "healthy"  # the health of the ledger container an `up` finds
         self.main = True  # whether the version publishes on main (0.5.4 and later)
+        self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
@@ -191,7 +194,7 @@ class Workstation(Fake):
                                    stdout=json.dumps({"remote": self.stored}) if self.published else "")
         database = args[-1]
         refused = database in self.unread
-        return SimpleNamespace(returncode=1 if refused else 0, stdout="", stderr=REFUSAL if refused else "")
+        return SimpleNamespace(returncode=1 if refused else 0, stdout="", stderr=self.refusal if refused else "")
 
 
 class DoltHub:
@@ -253,6 +256,19 @@ class CutoverTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "within this ledger's line v0.5; a schema change needs a new line"):
             self.cutover.assess(self.running)
         self.assertFalse([call for call in self.docker.calls if call[0] == "exec"], "not even a publish")
+
+    def test_the_schema_check_is_the_release_host_s_and_any_other_failure_names_its_database(self):
+        self.docker.unread = {"research"}
+        self.cutover.assess(self.running)
+        checks = [call for call in self.docker.calls if "check" in call and call[0] == "run"]
+        self.assertEqual([call[-1] for call in checks], ["research", "paper"])
+        host = PaperHost(Config(state=Path("/nonexistent"), data=self.data))
+        host.docker = Mock(side_effect=lambda *args, **_: "1000:1000" if args[0] == "inspect" else "")
+        host.generations(SERVICE)
+        self.assertEqual(checks, [call.args for call in host.docker.call_args_list if call.args[0] == "run"])
+        self.docker.unread, self.docker.refusal = {"paper"}, '{"code": "LEDGER_UNREACHABLE", "message": "no answer"}'
+        with self.assertRaisesRegex(RuntimeError, "the version's ledger check of paper failed: .*LEDGER_UNREACHABLE"):
+            self.cutover.assess(self.running)
 
     def test_what_cannot_be_compared_is_refused(self):
         (self.data / "dolt/service.json").unlink()

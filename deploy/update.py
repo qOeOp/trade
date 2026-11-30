@@ -31,14 +31,13 @@ import urllib.request
 
 from . import generation
 from .images import CHANNELS, architecture_of, channel_source, resolve, write_env, write_file
-from .paper_host import DATABASES
-from .release_host import Registry, printed_refusal
+from .paper_host import DATABASES, ledger_user, mismatch, profiles, read_only, schema_check
+from .release_host import Registry
 
 
 PROJECT = "trade-ide"
 LEDGER = f"{PROJECT}-ledger-1"
 NETWORK = f"{PROJECT}_default"
-CONTROLLERS = f"{PROJECT}_trade-paper-controller"  # what ledger writes for Paper: its profiles and service file
 SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api")
 VERSIONED = ("ide", "ledger", "market-import", "paper")  # docker-api moves with its pin, not the revision
 REPOSITORIES = tuple(f"ghcr.io/qoeop/trade-{name}" for name in ("ide", "service", "runtime", "docker-api"))
@@ -242,15 +241,6 @@ class Cutover:
                                f"publishes its ledger as {line}; update to a version of {value['line']} to finish it")
         return value
 
-    def reading(self, user: str) -> list[str]:
-        """`docker run` arguments of a read-only container of the version's service image with Paper's profiles (the
-        research reader among them), as on the release host (deploy/paper_host.py generations)."""
-        return ["run", "--rm", "--init", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16777216", "--user", user,
-                "--network", NETWORK, "--env", "TRADE_DOLT_HOST=ledger", "--env",
-                "TRADE_LEDGER_HOME=/run/trade/paper-profiles", "--env", "HOME=/tmp", "--mount",
-                f"type=volume,src={CONTROLLERS},dst=/run/trade/paper-profiles,readonly", "--mount",
-                f"type=volume,src={CONTROLLERS},dst={self.data / 'dolt'},readonly"]
-
     def assess(self, running: dict[str, dict], check: bool = False) -> tuple[dict[str, str], str]:
         """What the version does with this ledger (generation.place: "same", "cutover" or "move"; "first" without
         one) and the databases its code does not read (their schema generation, "" when the refusal names none). Both
@@ -265,7 +255,7 @@ class Cutover:
         if item["state"] != "running":
             raise RuntimeError("the ledger is not running, so its line cannot be compared with the version's; start "
                                f"it (docker start {LEDGER}) and update again")
-        user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
+        user = self.user = ledger_user(self.docker)
         self.docker("pull", "--quiet", self.service)
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN")
         # Unnamed: the repository the ledger publishes to; named below once checked.
@@ -276,14 +266,13 @@ class Cutover:
         self.wanted = generation.version(self.docker, self.service, base)
         found = {}
         for database in DATABASES:
-            result = self.docker.result(*self.reading(user), self.service, "python", "-m", "cli.main", "ledger",
-                                        "service", "check", "--ledger", database)
+            # Paper's container on the release host (deploy/paper_host.py generations), over this workstation's Docker.
+            result = self.docker.result(*schema_check(self.service, profiles(user, self.data), database))
             if result.returncode:
-                refusal = printed_refusal(result.stderr)
-                if refusal is None or refusal["code"] != "SCHEMA_MISMATCH":
+                expected = mismatch(result.stderr)
+                if expected is None:
                     raise RuntimeError(f"the version's ledger check of {database} failed: {result.stderr[-400:]}")
-                expected = refusal.get("expected")
-                found[database] = expected if isinstance(expected, str) else ""
+                found[database] = expected
         where = self.where(user)
         how = generation.place(where, self.wanted)
         if how == "unpublished" and check:
@@ -306,8 +295,8 @@ class Cutover:
 
     def where(self, user: str) -> dict:
         """Where the ledger publishes (ledger/publish.py where), read by the version's own code."""
-        result = self.docker.result(*self.reading(user), "--entrypoint", "python", self.service, "-c",
-                                    generation.WHERE)
+        result = self.docker.result(*read_only(profiles(user, self.data)), "--entrypoint", "python", self.service,
+                                    "-c", generation.WHERE)
         try:
             value = json.loads(result.stdout) if result.returncode == 0 else None
         except ValueError:

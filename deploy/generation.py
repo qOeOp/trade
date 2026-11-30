@@ -45,6 +45,7 @@ import urllib.request
 
 from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, LEDGER, MARKET_IMPORT, SERVICE_REF, WEB, durable_json,
                            read_journal, sync_directory)
+from .paper_host import read_only
 from .services import Follow, images
 
 ARCHIVE = "archive"  # $TRADE_DATA/archive/
@@ -369,9 +370,8 @@ class Generation:
         """Where the host's ledger publishes (publish.where), read by the version's own code with the research
         reader's profile, in the container shape of its schema check (paper_host generations)."""
         paper = self.release.paper().host
-        return json.loads(self.host.docker("run", "--rm", "--init", "--read-only", "--tmpfs",
-                                           "/tmp:rw,nosuid,size=16777216", *paper.common(), "--env", "HOME=/tmp",
-                                           "--entrypoint", "python", service, "-c", WHERE, timeout=180))
+        return json.loads(self.host.docker(*read_only(paper.common()), "--entrypoint", "python", service, "-c", WHERE,
+                                           timeout=180))
 
     def due(self, target: dict, owner: str, ready: Callable[[], bool]) -> bool:
         """Whether version `target` is of another line than the host's ledger (or must move it); if so it cuts over
