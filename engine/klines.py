@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import Decimal
 
 from nautilus_trader.model import Bar, Price, Quantity
 
-from engine import warmup
+from engine import binance_ban, warmup
 
 REST_BASE = "https://fapi.binance.com"
 LIMIT = 1500  # Binance's most klines per request
@@ -32,9 +33,16 @@ TERMS_READ_ATTEMPTS = 3
 
 
 def get_json(url: str, proxy_url: str | None, timeout: float = 10):
+    """Nothing is sent before the end of a ban Binance gave the host (engine.binance_ban)."""
+    if (banned := binance_ban.left(url)) > 0:
+        raise urllib.error.URLError(f"not sent: {banned:.0f} s of a Binance ban are left")
     handlers = [urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url} if proxy_url else {})]
-    with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        binance_ban.record(url, exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None)
+        raise
 
 
 def bars(instrument_id, period: str, first_open_ns: int, last_close_ns: int, precisions: tuple[int, int],
