@@ -168,8 +168,8 @@ class DoctorTests(unittest.TestCase):
                                               ("pages", "shop:records", page, draw + "; print(2)"),
                                               ("pages", "shop:reload", page, "print(5)"),
                                               ("gates", "shop:empty", None, ""), ("gates", "shop:failed", None, "print('skipped=3')"),
-                                              ("faults", "shop:live", None, "print('x'); raise SystemExit(1)"),
-                                              ("faults", "shop:docker", self.home / "none", "print(3)"),
+                                              ("soak", "shop:loopback", None, "print('x'); raise SystemExit(1)"),
+                                              ("soak", "shop:paper", self.home / "none", "print(3)"),
                                               ("consumers", "shop:cli", None, "print(4)")):
             option = ("--artifact", artifact) if artifact else ()
             self.call("run", item, subject, *option, "--", *shell, code)
@@ -178,14 +178,14 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(said, {("pages", "shop:empty"): "same as another", ("pages", "shop:records"): "same as another",
                                 ("pages", "shop:reload"): "no artifact",
                                 ("gates", "shop:empty"): "empty", ("gates", "shop:failed"): "skipped tests",
-                                ("faults", "shop:live"): "failed", ("faults", "shop:docker"): "no artifact",
+                                ("soak", "shop:loopback"): "failed", ("soak", "shop:paper"): "no artifact",
                                 ("consumers", "shop:cli"): "examined"})
         text = self.call("report", "--tree", "HEAD")
         self.assertTrue(text.startswith("# Partial audit"))
-        for missing in ("pages/empty", "gates/partial", "cost/replay", "interrupt", "governance", "tests (object)"):
+        for missing in ("pages/empty", "gates/partial", "cost/replay", "soak/upgrade", "governance", "tests (object)"):
             self.assertIn(missing, text.splitlines()[2])
-        self.assertNotIn("faults/live", text.splitlines()[2])
-        self.assertIn("| faults | shop:live | failed |", text)
+        self.assertNotIn("soak/loopback", text.splitlines()[2])
+        self.assertIn("| soak | shop:loopback | failed |", text)
 
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
@@ -391,4 +391,4 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(left, [])
 
     def test_the_real_audit_list_is_readable(self):
-        self.assertIn("interrupt", doctor.items())
+        self.assertIn("soak", doctor.items())

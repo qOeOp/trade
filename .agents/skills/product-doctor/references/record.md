@@ -15,14 +15,15 @@ component, id, proof or remedy.
   reproduction; the probe's source, and the refuter's, in a collapsed block without local paths); reach (who,
   doing what in normal use, meets it); consumer and decision; action (`fix`, `remove`, `skill`, `authority`, `measure`);
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
-  and what it could cost, apart; source (`doctor`,
-  `attach`, `user` or `user-bot`, the last two with the `lenses.md` perspective that should have caught it).
+  and what it could cost, apart; source (`doctor`, `attach`, `user` or `user-bot`) and the `lenses.md` perspective
+  that found it or, for the last two, should have.
 - Minor findings (SKILL.md step 6) are one issue per audit, titled so. A finding with no reach written is minor.
 - `authority` label: the remedy needs the user's authority. Nothing is done on it until the user's own
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a
-  claim under 2 days old is left alone. The fixer starts from the issue, not the session that found
-  it, and reproduces it first; if it does not reproduce, it replies with the proof and fixes nothing.
+  claim under 2 days old is left alone. The fixer starts from the issue, not the session that found it, and
+  reproduces it first, the only check after the refuter; if it does not reproduce, it replies with the proof and
+  fixes nothing.
   First read the object's other open findings; SKILL.md's Change check says when the fix is a restatement.
   One cause is one PR, with `Closes #N` and, where a test can catch it, a test that fails without the fix, as a
   case of an existing test where one fits.

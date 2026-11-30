@@ -7,7 +7,8 @@ description: Diagnoses what is wrong or unreasonable in the product and its proj
 
 Find what is wrong (it does not do what it should) and what is unreasonable (it does, but simpler,
 faster, steadier or cheaper was possible). Diagnose only: the result is issues, never a repair.
-Research conclusions and experiment choice belong to `research-round`.
+Research conclusions and experiment choice belong to `research-round`. Its own text changes only for a defect
+found outside it that its method could not reach.
 
 ## Boundaries
 
@@ -65,9 +66,9 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 ## Full audit
 
 1. **Pin.** Your first message gives a time and token budget. Every line of [lenses.md](references/lenses.md) and every
-   object of `scan` runs, with the second passes, refutations, challenges and reruns of old proofs, whatever it costs; the budget
+   object of `scan` runs, with the second passes, refutations and challenges, whatever it costs; the budget
    limits only what is beyond those, and past 70% none is added. Fetch; judge `origin/main`, not the session's
-   checkout. Beside the passes rerun the proofs of open `agent-finding` issues on the same objects.
+   checkout.
 2. **Map and pass.** To `scan`'s objects add what the tree does not hold (`@name`). Nobody has the list: first a fresh
    sub-agent, given the tree, works out what today's product runs, keeps, calls, publishes and
    depends on, each with file and line, and what the bracketed scenarios of `lenses.md` miss or name in vain; a miss is
@@ -79,7 +80,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    names what it did not reach with `doctor.py unexamined` and ends when the object's paths are exercised, not at its
    first findings. At most four passes at once, one of them heavy (replay, build); measure costs with nothing else
    running. A script gathers; a sub-agent still judges. Once every line and object has had its pass, each object with
-   a `shown` finding not plainly minor (step 6) gets one more, from another perspective. Suspects of yours still open after the
+   a `shown` finding not plainly minor (step 6) gets one more down every other path into the same state (cancel,
+   market exit, close, warm-up, restart). Suspects of yours still open after the
    passes you probe yourself; no agent is briefed with them.
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe`, whose control
    must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
@@ -93,8 +95,9 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    other path was out of reach, also by a temporary container of the product's own image and a read-only public
    source, is *not examined*: a `doctor.py unexamined` row with what stopped it; a mention in the pass's summary is
    not enough. A stand-in, a passing unit test or reading the code does not examine it, unless the lens asks for a
-   fake. Any such row makes the audit partial: never `pass`, `clean` or `full`. Trading on the real account and
-   changing the release host are listed as outside every audit, never as examined.
+   fake. Any such row makes the audit partial: never `pass`, `clean` or `full`. Exchange behaviour is reachable
+   on Binance Demo (`python3 -m deploy.live_demo`), never by its key; the real account and the release host itself
+   are outside every audit, never examined.
 5. **Challenge quiet choices.** Each full or slimming audit takes several choices that raised no alarm, beside the
    first passes. A fresh sub-agent designs from the need before reading the code; a run on a scratch copy measures
    the difference. Verdict: keep (with the premise whose failure reopens it), change, remove, or cannot tell. The
