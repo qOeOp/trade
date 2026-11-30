@@ -54,7 +54,7 @@ export function LiveRunCanvas() {
         <StopPanel stop={stop} />
         <LiveActionFailure failed={stop.failed} />
         <LiveNoReplies view={view} actions={actions} which={(request) => request.target.run_id === run.id && request.action !== "prepare"} />
-        {run.accountCheck && <LiveAccountCheck check={run.accountCheck} compact />}
+        {run.accountCheck && <LiveAccountCheck check={run.accountCheck} />}
       </div>
       {/* inset as the paper chart card's, so the legend starts on the 12px line of the rows above */}
       <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">{chart === "equity" ? <LiveEquity key={run.id} run={run} /> : <LiveChart key={`${run.id}:${symbol}`} run={run} symbol={symbol} />}</div>

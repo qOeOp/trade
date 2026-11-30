@@ -132,8 +132,11 @@ test("a prepared run's Details show its account check and bound key, and start n
   assert.match(html, /Bound key<\/dt><dd[^>]*>original/);
   assert.doesNotMatch(html, /Start live|Confirm: real orders/);
   const unavailable = details({ ...blank, runs: [{ ...run, accountCheck: { state: "passed", readAt: null } }] });
-  assert.match(unavailable, /Last account check passed/);
+  assert.match(unavailable, /Result<\/dt><dd[^>]*>.*Passed<\/dd>/);
   assert.match(unavailable, /Starting is currently unavailable/);
+  const failed = details({ ...blank, runs: [{ ...run, accountCheck: { state: "failed", readAt: null, code: "LIVE_CLOCK" } }] });
+  assert.match(failed, /Result<\/dt><dd[^>]*>.*Failed<\/dd>/);
+  assert.doesNotMatch(failed, /LIVE_CLOCK/, "the refusal reads in words");
 });
 
 test("the current run exposes the full copyable identity without expanding details", () => {
