@@ -334,10 +334,11 @@ def bar_months_through(market: Market) -> dict[date, date]:
 
 def followed_metrics(market: Market) -> dict[str, date]:
     """{contract: its last day} of the contracts whose metrics are followed, those holding a file in the table's newest
-    month or the one before it (the newer may not have begun for every contract). market.follow keeps each current,
-    whichever import added it."""
-    held = entries(market, "metrics")
-    if not held:
+    month or the one before it (the newer may not have begun for every contract) and still trading: through the last
+    day of the bars, or with bars after their last day (one whose bars stop by then, delisted, has nothing more to
+    wait for). market.follow keeps each current, whichever import added it."""
+    held, bars = entries(market, "metrics"), last_day(market, "bar")
+    if not held or bars is None:
         return {}
     since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1))
     latest: dict[str, date] = {}
@@ -346,7 +347,9 @@ def followed_metrics(market: Market) -> dict[str, date]:
         if moment is not None:
             symbol = str(entry.symbol)
             latest[symbol] = max(latest.get(symbol, clock.ms_day(moment)), clock.ms_day(moment))
-    return latest
+    return {symbol: day for symbol, day in latest.items()
+            if day >= bars or any(batch.num_rows for batch in scan(
+                market, None, "bar", [symbol], clock.day_ms(day + timedelta(days=1))))}
 
 
 def _metrics_day(market: Market) -> date | None:

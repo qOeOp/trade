@@ -180,11 +180,20 @@ class Commits(Directory):
                          [("2025-01", "BTCUSDT"), ("2025-02", "BTCUSDT"), ("2025-02", "ETHUSDT")])
         self.assertEqual(files.track_months(market, date(2025, 2, 1).isoformat(), "quote"), [])
 
-    def test_a_contract_whose_metrics_stopped_long_ago_holds_nothing_back(self):
-        self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1)])]),
+    def test_a_contract_whose_metrics_stopped_holds_nothing_back_unless_it_still_trades(self):
+        """#3977: metrics that stopped long ago, or with the contract's bars (delisted), hold nothing back; metrics
+        lagging a contract's bars do."""
+        self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1),
+                                                ("DELUSDT", "LAST", FEB + 4 * DAY, 1),
+                                                ("LAGUSDT", "LAST", FEB + 9 * DAY, 1)])]),
                     ("metrics", date(2024, 6, 1), "OLDUSDT", [metrics("OLDUSDT", [JAN - 200 * DAY])]),
-                    ("metrics", FEB_1, "BTCUSDT", [metrics("BTCUSDT", [FEB + 9 * DAY])])])
-        self.assertEqual(files.latest_day(files.open_market(self.profile, "reader")), date(2025, 2, 10))
+                    ("metrics", FEB_1, "BTCUSDT", [metrics("BTCUSDT", [FEB + 9 * DAY])]),
+                    ("metrics", FEB_1, "DELUSDT", [metrics("DELUSDT", [FEB + 4 * DAY])])])
+        market = files.open_market(self.profile, "reader")
+        self.assertEqual(files.followed_metrics(market), {"BTCUSDT": date(2025, 2, 10)})
+        self.assertEqual(files.latest_day(market), date(2025, 2, 10))
+        self.write([("metrics", FEB_1, "LAGUSDT", [metrics("LAGUSDT", [FEB + 6 * DAY])])])
+        self.assertEqual(files.latest_day(market), date(2025, 2, 7))
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)
