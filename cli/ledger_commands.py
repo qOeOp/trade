@@ -375,7 +375,7 @@ COMMANDS = [
         "<backup directory>/backup: dolt_backup of the full history, synced to the head; no ledger write",
         "ledger_commit, backup_path",
         "BACKUP_TARGET_UNSET; EXPORT_PATH_INVALID (the backup directory is in the service directory, the checkout or "
-        "a Git work tree, or holds other files and no backup); BACKUP_DIVERGED; DOLT_BACKUP; LEDGER_UNAVAILABLE, "
+        "a Git work tree, or exists without a backup); BACKUP_DIVERGED; DOLT_BACKUP; LEDGER_UNAVAILABLE, "
         "LEDGER_PERMISSION (the service administrator cannot connect, backup)"), LEDGER),
     command(ledger_publish, "ledger", "publish", "push the ledger to its public DoltHub copy (administrator)", (
         "the administrator connection from service.json (the service must be running); origin, branches",

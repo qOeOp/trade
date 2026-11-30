@@ -107,7 +107,8 @@ class TamperTests(unittest.TestCase):
         self.assertEqual(refused(admin.back_up, self.profile, inside).code, "EXPORT_PATH_INVALID")
         foreign = self.backups / "foreign"
         foreign.mkdir()
-        (foreign / "notes.txt").write_text("another program's files")
+        self.assertEqual(refused(admin.back_up, self.profile, foreign).code, "EXPORT_PATH_INVALID")
+        (foreign / "backup.partial").mkdir()
         self.assertEqual(refused(admin.back_up, self.profile, foreign).code, "EXPORT_PATH_INVALID")
         broken = self.backups / "broken" / "backup"
         broken.mkdir(parents=True)

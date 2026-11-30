@@ -139,9 +139,8 @@ def _check_destination(profile: db.LedgerProfile, destination: Path) -> Path:
             or destination.resolve().is_relative_to(paths.REPOSITORY.resolve()) or _inside_work_tree(destination)):
         raise refuse("EXPORT_PATH_INVALID", f"{destination} lies inside the ledger service directory or a Git work tree",
                      missing=(str(destination),))
-    if (destination.exists() and not (destination / BACKUP).is_dir()
-            and any(path.name != f"{BACKUP}.partial" for path in destination.iterdir())):
-        raise refuse("EXPORT_PATH_INVALID", f"{destination} holds other files and no backup of ledger {profile.name}",
+    if destination.exists() and not (destination / BACKUP).is_dir():
+        raise refuse("EXPORT_PATH_INVALID", f"{destination} exists and holds no backup of ledger {profile.name}",
                      missing=(str(destination),))
     return destination
 

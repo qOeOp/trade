@@ -74,7 +74,7 @@ class UsageRefusalTests(unittest.TestCase):
 
     def test_a_usage_error_a_handler_raises_carries_the_commands_options_too(self):
         err = io.StringIO()
-        handler = mock.Mock(side_effect=refuse("USAGE_ERROR", "needs --output", missing=("--output",)))
+        handler = mock.Mock(side_effect=refuse("USAGE_ERROR", "needs --ledger", missing=("--ledger",)))
         dispatch = main._dispatch
 
         def parsed(args, runner_argv):
@@ -84,7 +84,7 @@ class UsageRefusalTests(unittest.TestCase):
             self.assertEqual(main.main(["ledger", "export"]), 1)
         refusal = json.loads(err.getvalue())
         self.assertEqual((refusal["code"], refusal["message"], refusal["missing"]),
-                         ("USAGE_ERROR", "needs --output", ["--output"]))
+                         ("USAGE_ERROR", "needs --ledger", ["--ledger"]))
         self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main ledger export "))
 
     def test_runner_arguments_without_the_separator_are_named(self):
