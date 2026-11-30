@@ -23,7 +23,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import refused
+from tests.helpers import new_paper_session, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -42,6 +42,7 @@ def estimate(ts: int, next_funding_ns: int, rate: str = "0.0001") -> FundingRate
 class HoldTests(unittest.TestCase):
     def setUp(self):
         self.now = [DAY]
+        paper_start(self)
         clock = SimpleNamespace(timestamp_ns=lambda: self.now[0])
         for patch in (mock.patch.object(paper.Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)),
                       mock.patch.object(paper.strategy_runtime, "execution_failure"),
@@ -272,6 +273,12 @@ class MetricsJournalTests(unittest.TestCase):
 
 
 class TradeSubscriptionTests(unittest.TestCase):
+    def setUp(self):
+        paper_start(self)
+        patcher = mock.patch.object(paper.Recorder, "cache", new_callable=mock.PropertyMock, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_a_trade_or_unserved_metrics_subscription_stops_the_run(self):
         self.assertTrue(issubclass(paper._PaperConfigured, paper.strategy_runtime.Subscriptions))
         held = (paper.STOP, paper.STOP_REASON, paper.strategy_runtime.BREACHES)
@@ -300,6 +307,7 @@ class JournalFailureTests(unittest.TestCase):
     FULL = OSError(28, "No space left on device")
 
     def setUp(self):
+        paper_start(self)
         shown = mock.patch("builtins.print")
         self.shown = shown.start()
         self.addCleanup(shown.stop)
@@ -719,7 +727,7 @@ class HolderTests(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
-        self.inputs = paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY)  # type: ignore[arg-type]
+        self.inputs = paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY, None, None, None)  # type: ignore[arg-type]
         self.orders: list = []
         self.clock = mock.Mock(timestamp_ns=mock.Mock(return_value=DAY))
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
@@ -734,7 +742,7 @@ class HolderTests(unittest.TestCase):
 
     def session(self, working: set):
         return SimpleNamespace(working=working, warm_at=DAY, start=mock.Mock(), read_downtime=mock.Mock(),
-                               callback=paper.nullcontext, backend=SimpleNamespace(output=Path("out")))
+                               callback=nullcontext, backend=SimpleNamespace(output=Path("out")))
 
     def test_a_holder_takes_the_sources_identity_and_registers_for_the_stop(self):
         holder = paper.Holder(self.inputs, "http://proxy")
@@ -840,11 +848,14 @@ class StartedTests(unittest.TestCase):
             with self.subTest(cls=cls.__name__), tempfile.TemporaryDirectory() as name:
                 root = Path(name)
                 (root / "terms.json").write_text("{}")
+                (root / "recovery.json").write_text('{"identity": "i"}')
                 args = SimpleNamespace(symbols=["BTCUSDT"], output=root, strategy_file=root / "strategy.py",
                                        strategy_class=cls.__name__, strategy_sha256="x", universe=root / "u.json",
                                        terms=root / "terms.json", proxy_url=None)
                 written = mock.Mock(failure=None)
+                backend = mock.Mock(output=root, **{"state.return_value": None})
                 with mock.patch.object(paper, "JOURNAL", None), mock.patch.object(paper, "SESSION", None), \
+                        mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
                         mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls)), \
                         mock.patch.object(paper, "read_universe"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
@@ -852,9 +863,24 @@ class StartedTests(unittest.TestCase):
                         mock.patch.object(paper, "plan", side_effect=StopIteration), \
                         self.assertRaises(StopIteration):
                     paper._main(args)
+                native.assert_called_once_with(root, "i", paper.ACCOUNT_CONTRACT["trader_id"])
+                backend.close.assert_called_once_with()
                 started = next(call for call in written.write.call_args_list if call.args[0] == "started")
                 self.assertIs(started.kwargs["recovery_declared"], expected)
                 self.assertEqual(started.kwargs["strategy_entry_class"], "S")
+
+    def test_a_run_without_its_recovery_binding_is_refused(self):
+        """paper.recovery.bind writes `recovery.json` before every start; without it no account is made."""
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            args = SimpleNamespace(symbols=["BTCUSDT"], output=root, strategy_file=root / "strategy.py",
+                                   strategy_class="S", strategy_sha256="x", universe=root / "u.json")
+            with mock.patch.object(paper, "load_strategy"), mock.patch.object(paper, "read_universe"), \
+                    mock.patch.object(paper, "NativeCache") as native:
+                caught = refused(paper._main, args, error=Refusal)
+            self.assertEqual(caught.code, "PAPER_RECOVERY_UNAVAILABLE")
+            native.assert_not_called()
+            self.assertEqual(list(root.iterdir()), [])
 
 
 class LoadRefusalTests(unittest.TestCase):
@@ -894,6 +920,9 @@ class LoadRefusalTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        paper_start(self)
+
     def test_a_minutes_snapshot_values_its_positions_at_that_minutes_last_mark(self):
         """The first mark of the next minute triggers the snapshot; the minute is valued at the mark before it, as a
         replay values the minute at its MARK bar's close (audit runs 52 to 54: 0.004 BTC at 63,813.67, the next
@@ -969,10 +998,12 @@ class PlanTests(unittest.TestCase):
     def test_instances_keep_membership_from_the_input_start_and_a_non_member_is_refused(self):
         membership = {"BTCUSDT": [[DAY - DAY_NS, DAY + 2 * DAY_NS]], "ETHUSDT": [[DAY - 3 * DAY_NS, DAY - DAY_NS]]}
         with mock.patch.object(membership_months, "episode_membership", side_effect=lambda intervals, _: intervals):
-            planned = paper.plan(["BTCUSDT"], membership, DAY, DAY)
+            reads = {"fetch": mock.Mock(), "read_metrics": mock.Mock(), "entry_terms": mock.Mock()}
+            planned = paper.plan(["BTCUSDT"], membership, DAY, DAY, **reads)
             self.assertEqual(list(planned[0].universe_membership), [(DAY, DAY + 2 * DAY_NS)])
             self.assertEqual((planned[0].instrument_id, planned[0].input_start_ns), ("BTCUSDT-PERP.BINANCE", DAY))
-            raised = refused(paper.plan, ["ETHUSDT"], membership, DAY, DAY, error=Refusal)
+            self.assertEqual((planned[0].fetch, planned[0].read_metrics, planned[0].entry_terms), tuple(reads.values()))
+            raised = refused(paper.plan, ["ETHUSDT"], membership, DAY, DAY, **reads, error=Refusal)
         self.assertEqual(raised.code, "PAPER_NOT_IN_UNIVERSE")
 
 
@@ -1052,7 +1083,7 @@ class EntryTermsTests(unittest.TestCase):
         for patcher in (mock.patch.object(paper.OrderRules, "submit_order", self.sent),
                         mock.patch.object(paper.OrderRules, "_runner_submit_held", held),
                         mock.patch.object(paper.paper_terms, "strategy_ns", lambda _: 0),
-                        mock.patch.object(paper, "SESSION", None), mock.patch.object(paper, "journal", self.journal),
+                        mock.patch.object(paper, "SESSION", new_paper_session()), mock.patch.object(paper, "journal", self.journal),
                         mock.patch.object(paper, "denied_exiting", lambda *_: False),
                         mock.patch.object(paper, "violation", lambda *_: None),
                         mock.patch("time.sleep")):
@@ -1278,7 +1309,7 @@ class SandboxConfigTests(unittest.TestCase):
         with mock.patch.object(realtime.LiveNode, "builder", return_value=builder), mock.patch.object(paper, "Recorder"), \
                 mock.patch.object(paper.history, "ACTORS", []):  # the warm-up actor registers itself here
             paper.build_node([], SimpleNamespace(warmup=()), None, (Decimal("0.0002"), Decimal("0.0005")),
-                             Path("/nonexistent"), "3", {})
+                             Path("/nonexistent"), "3", {}, new_paper_session())
         configs = [call.args[2] for call in builder.mock_calls if call[0].endswith("add_simulated_exec_client")]
         self.assertEqual(len(configs), 1)
         self.assertFalse(configs[0].use_position_ids)
@@ -1287,7 +1318,7 @@ class SandboxConfigTests(unittest.TestCase):
         with mock.patch.object(realtime.LiveNode, "builder", return_value=mock.MagicMock()), \
                 mock.patch.object(paper.history, "ACTORS", []):
             caught = refused(paper.build_node, [], SimpleNamespace(warmup=()), None,
-                             (Decimal("0.0002"), Decimal("0.0005")), Path("/nonexistent"), "3", {}, error=Refusal)
+                             (Decimal("0.0002"), Decimal("0.0005")), Path("/nonexistent"), "3", {}, new_paper_session(), error=Refusal)
         self.assertEqual(caught.code, "NATIVE_EXECUTION_FAILED")
 
 
@@ -1296,7 +1327,7 @@ class SandboxConfigTests(unittest.TestCase):
         holder per contract, never the source."""
         account = SimpleNamespace(id="SANDBOX-001", balance_total=lambda _: paper.Money(Decimal(1000),
                                                                                        paper.Currency.from_str("USDT")))
-        planned = [paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY)]  # type: ignore[arg-type]
+        planned = [paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY, None, None, None)]  # type: ignore[arg-type]
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
         # A source with the protocol whose checkpoint has the account and no state was held by an earlier recovery
         # (Session.hold): it is held again.
@@ -1336,7 +1367,7 @@ class SandboxConfigTests(unittest.TestCase):
             with mock.patch.object(realtime.LiveNode, "builder", return_value=builder), \
                     mock.patch.object(paper, "Recorder"), mock.patch.object(paper.history, "ACTORS", []):
                 paper.build_node([], SimpleNamespace(warmup=()), None, (Decimal("0.0002"), Decimal("0.0005")),
-                                 Path("/nonexistent"), "3", {})
+                                 Path("/nonexistent"), "3", {}, new_paper_session())
             return [call.args[2] for call in builder.mock_calls if call[0].endswith("add_simulated_exec_client")][0]
 
         config = configured()

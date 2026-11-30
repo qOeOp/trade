@@ -46,8 +46,8 @@ class MarketExitTests(Clocked):
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
         self.changed: list[str] = []
         inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
-                                   paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN,
-                                   entry_terms=lambda _: (None, self.changed))
+                                   paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN, None, None,
+                                   lambda _: (None, self.changed))
         self.engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                           logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(self.engine.dispose)
@@ -144,8 +144,13 @@ class MarketExitTests(Clocked):
         self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
         self.assertEqual([status for _, status in self.source.cancels], ["CANCELED"])
 
+    def sent_at_once(self) -> None:
+        """The source's entries go out without their terms read, as a replay sends them."""
+        source = self.source
+        source._paper_wait = lambda order, *args: super(paper._PaperConfigured, source).submit_order(order, *args)
+
     def test_a_replay_cancels_the_same_entry(self):
-        self.source._paper_entry_terms = None  # sent at once, as a replay sends it
+        self.sent_at_once()
         self.exit_with_entry("limit", after=False, price="90.00")  # resting: a marketable one fills before the exit
 
     def test_a_second_exit_is_ignored_and_hides_no_denial(self):
@@ -167,7 +172,7 @@ class MarketExitTests(Clocked):
         self.feed(self.now + MINUTE)
         self.assertEqual(len(self.engine.cache.positions_open()), 1)
         if not waiting:
-            self.source._paper_entry_terms = None  # sent at once, as a replay sends it
+            self.sent_at_once()
         order = self.source.order_factory.limit(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010"),
                                                 Price.from_str("100.50"), tags=tags)
 

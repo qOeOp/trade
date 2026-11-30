@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import csv
+import math
 import shutil
 import tempfile
 import unittest
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from shared.errors import Refusal
 
@@ -45,3 +47,22 @@ def write_csv(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
+
+
+def new_paper_session() -> mock.MagicMock:
+    """engine.paper_session.Session of a new Paper run without the native cache: nothing saved, restored, refused,
+    held or cut, and each start runs at once."""
+    return mock.MagicMock(saved=None, ready=False, supported=False, holding=False, held=False, refused=None,
+                          fallen=None, handing=None, since=None, restore_deadline=math.inf, working=set(), **{
+                              "start.side_effect": lambda callback: callback(), "command.return_value": None,
+                              "submitted.return_value": None, "metrics_after.return_value": None,
+                              "due.return_value": None, "backend.accounts.return_value": {}})
+
+
+def paper_start(test: unittest.TestCase) -> None:
+    """A new_paper_session as engine.paper's run session for the rest of `test`."""
+    from engine import paper
+
+    patcher = mock.patch.object(paper, "SESSION", new_paper_session())
+    patcher.start()
+    test.addCleanup(patcher.stop)

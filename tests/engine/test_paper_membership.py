@@ -13,11 +13,11 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, TraderId
 
-from engine import order_rules, paper, run
+from engine import order_rules, paper, paper_terms, run
 from engine import strategy as strategy_runtime
 from engine.load import load_strategy
 from tests.engine import test_fill_model as fixture
-from tests.helpers import refused
+from tests.helpers import paper_start, refused
 
 JAN = int(datetime(2026, 1, 10, tzinfo=UTC).timestamp() * 1e9)
 FEB = int(datetime(2026, 2, 1, tzinfo=UTC).timestamp() * 1e9)
@@ -47,6 +47,7 @@ class Clocked(unittest.TestCase):
         self.months.mkdir()
         self.now = JAN
         self.lines: list[tuple[str, dict]] = []
+        paper_start(self)
         for name, value in (("NOW", lambda: self.now), ("journal", lambda kind, **fields: self.lines.append((kind, fields)))):
             patcher = mock.patch.object(paper, name, value)
             patcher.start()
@@ -60,7 +61,8 @@ class Clocked(unittest.TestCase):
 
 class MembershipTests(Clocked):
     def test_the_plan_takes_the_universe_file_through_the_input_start_month_only(self):
-        planned = paper.plan(["AAAUSDT"], {"AAAUSDT": [[JAN - MINUTE, MAR]]}, JAN, JAN, self.months)
+        planned = paper.plan(["AAAUSDT"], {"AAAUSDT": [[JAN - MINUTE, MAR]]}, JAN, JAN, self.months,
+                             fetch=mock.Mock(), read_metrics=mock.Mock(), entry_terms=mock.Mock())
         self.assertEqual(list(planned[0].universe_membership), [(JAN, FEB)])
 
     def test_each_month_comes_from_its_file_once_begun_and_a_missing_file_reduces_only(self):
@@ -95,11 +97,12 @@ class RunningPaperTests(Clocked):
         path = self.root / "source.py"
         path.write_text(SOURCE)
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
-        for registry in (order_rules.WARMING, strategy_runtime.DECLARED, strategy_runtime.BREACHES):
+        for registry in (order_rules.WARMING, strategy_runtime.DECLARED, strategy_runtime.BREACHES, paper_terms.QUEUE):
             registry.clear()
             self.addCleanup(registry.clear)
         membership = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN)
+        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
+                                   lambda _: (None, []))
         engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                      logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(engine.dispose)
@@ -125,6 +128,9 @@ class RunningPaperTests(Clocked):
             order = source.order_factory.limit(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010"),
                                                Price.from_str("100.50"))
             source.submit_order(order)
+            for item in paper_terms.QUEUE:  # a member's entry waits for its terms read (engine.paper_terms)
+                item.thread.join(5)
+            paper_terms.release(paper.journal, paper.request_stop, stopping=False)
             return engine.cache.order(order.client_order_id)
 
         feed(FEB - 5 * MINUTE)
