@@ -49,7 +49,6 @@ export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; pi
   const { line, version } = way;
   const validate = () => {
     agentPane.set("chat");
-    // the Agent's own side: the right side's lower slot in split mode
     showToolWindow("agent", shell.get().split ? "split" : "right");
     void chatControl.get()?.draft(validationAsk(line, version));
   };
