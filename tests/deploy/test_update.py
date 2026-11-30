@@ -160,9 +160,9 @@ class Workstation(Fake):
         if args[0] == "inspect":
             health = self.health if self.started else self.before
             return f"{health}\n" if any("State.Health" in arg for arg in args) else "1000:1000\n"
-        if args[0] == "run" and generation.ARCHIVE in args:
+        if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
             run_archive(*[str(self.volume) if item == generation.MOUNTED else item
-                          for item in args[args.index(generation.ARCHIVE) + 2:]])
+                          for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
             return ""
         if args[0] == "run" and "deploy.generation" in args:
             command = [str(self.volume) if item == generation.MOUNTED else item

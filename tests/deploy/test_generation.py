@@ -78,9 +78,9 @@ class Docker:
             self.stopped.discard(args[1])
             self.containers.discard(args[1])
             return ""
-        if args[0] == "run" and generation.ARCHIVE in args:
+        if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
             run_archive(*[str(self.volume) if item == MOUNTED else item
-                          for item in args[args.index(generation.ARCHIVE) + 2:]])
+                          for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
             return ""
         if args[0] == "run" and "deploy.generation" in args:
             command = list(args[args.index("deploy.generation") + 1:])
@@ -303,7 +303,7 @@ class GenerationTests(unittest.TestCase):
                                           "phase": "started", "market": "stopped"})
         self.assertEqual([call[-1] for call in self.host.composed], ["ledger"], "the version's ledger alone")
         self.assertEqual(self.docker.where["tracked"], ["main"])
-        self.assertFalse([call for call in self.docker.calls if call[0] in ("stop", "rm") or generation.ARCHIVE in call],
+        self.assertFalse([call for call in self.docker.calls if call[0] in ("stop", "rm") or generation.ARCHIVER_SCRIPT in call],
                          "nothing is archived")
         self.assertIn(VOLUME, self.docker.volumes, "the volume holds the host's Paper database too")
         self.assertTrue((self.data / "dolt/service.json").exists())
@@ -695,9 +695,9 @@ class VersionTests(unittest.TestCase):
 
 
 def run_archive(*arguments) -> None:
-    """The archive as archiver's container runs it (ARCHIVE, with the version's market code): DATA NAME [VOLUME [SKIP]]."""
+    """The archive as archiver's container runs it (ARCHIVER_SCRIPT, with the version's market code): DATA NAME [VOLUME [SKIP]]."""
     with patch.object(sys, "argv", ["-c", "archive", *map(str, arguments)]):
-        exec(generation.ARCHIVE, {})  # noqa: S102 (the module's own script)
+        exec(generation.ARCHIVER_SCRIPT, {})  # noqa: S102 (the module's own script)
 
 
 class ArchiveTests(unittest.TestCase):
@@ -742,7 +742,7 @@ class ArchiveTests(unittest.TestCase):
                 run_archive(data, name)
             run_archive(data, name)  # resumed: the rest goes
             self.assertEqual(sorted(path.name for path in (data / "market").iterdir()), ["lock"])
-            self.assertEqual(sorted(path.name for path in (data / ARCHIVE / name / "market").iterdir()),
+            self.assertEqual(sorted(path.name for path in (data / "archive" / name / "market").iterdir()),
                              ["bar", "universe_month"])
 
     def test_a_market_of_the_version_rule_or_without_members_stays(self):
@@ -755,7 +755,7 @@ class ArchiveTests(unittest.TestCase):
                     pq.write_table(pa.table({"universe_rule": [rule]}), data / "market/universe_month/2020-02.parquet")
                 run_archive(data, "20261123T000000Z-" + B[:12])
                 self.assertTrue((data / "market/bar/2020-01.parquet").exists())
-                self.assertFalse((data / ARCHIVE / ("20261123T000000Z-" + B[:12]) / "market").exists())
+                self.assertFalse((data / "archive" / ("20261123T000000Z-" + B[:12]) / "market").exists())
 
 
 if __name__ == "__main__":

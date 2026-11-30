@@ -85,7 +85,7 @@ ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line'
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
 # Run in the version's service image by archiver: the archive, told by the version's own market code whether the
 # market directory's members were recorded under another universe rule (market/files.py recorded_rules).
-ARCHIVE = ("import sys\nfrom deploy import generation\nfrom market import files, universe\n"
+ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom market import files, universe\n"
            "generation.main(sys.argv[1:], lambda root: bool(files.recorded_rules(root) - {universe.RULE}))")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
@@ -240,7 +240,7 @@ def archiver(data: Path, name: str, service: str, volume: bool, skip: str | None
     return ["run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
             "--security-opt", "no-new-privileges:true", "--mount", f"type=bind,src={data},dst={data}",
             *(("--mount", f"type=volume,src={VOLUME},dst={MOUNTED},readonly") if volume else ()),
-            "--workdir", "/opt/trade", "--entrypoint", "python", service, "-c", ARCHIVE, "archive",
+            "--workdir", "/opt/trade", "--entrypoint", "python", service, "-c", ARCHIVER_SCRIPT, "archive",
             str(data), name, *((MOUNTED, *((skip,) if skip else ())) if volume else ())]
 
 
@@ -255,7 +255,7 @@ def pruner(data: Path, name: str, service: str) -> list[str]:
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
             stale: Callable[[Path], bool] | None = None) -> None:
     """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says its members were
-    recorded under another universe rule than this version's (ARCHIVE), into `data/archive/name`, by rename only; first the volume's files, but its top directory
+    recorded under another universe rule than this version's (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
     it). Every step can run again after an interruption."""
     target = data / ARCHIVE / name
@@ -561,7 +561,7 @@ class Generation:
 
 def main(argv: list[str], stale: Callable[[Path], bool] | None = None) -> None:
     """Inside the version's service image (archiver, pruner): `archive DATA NAME [VOLUME [SKIP]]` (the market directory
-    when `stale` says so, ARCHIVE) or `prune DATA NAME`."""
+    when `stale` says so, ARCHIVER_SCRIPT) or `prune DATA NAME`."""
     if len(argv) >= 3 and not ARCHIVE_NAME.fullmatch(argv[2]):
         raise SystemExit(f"{argv[2]} is not an archive name")
     if len(argv) in (3, 4, 5) and argv[0] == "archive":
