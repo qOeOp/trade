@@ -22,8 +22,7 @@ component, id, proof or remedy.
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a
   claim under 2 days old is left alone. The fixer starts from the issue, not the session that found it, and
-  reproduces it first, the only check after the refuter; if it does not reproduce, it replies with the proof and
-  fixes nothing.
+  reproduces it first; if it does not reproduce, it replies with the proof and fixes nothing.
   First read the object's other open findings; SKILL.md's Change check says when the fix is a restatement.
   One cause is one PR, with `Closes #N` and, where a test can catch it, a test that fails without the fix, as a
   case of an existing test where one fits.
@@ -36,11 +35,11 @@ component, id, proof or remedy.
 
 `docs/plans/doctor/index.zh.md` keeps the shapes kept on purpose. Design decisions are `docs/plans/` files.
 
-## Record file
+## Audit record
 
-Write one only for a full or themed audit (theme, signals, what it left out), or a diagnosis whose examined scope no issue holds: in Chinese, as
-`docs/plans/doctor/<yyyy-mm-dd>-<topic>.zh.md`. It links findings and repeats none. It lands in a docs-only PR of its
-own, also when the task opens no other. Never edit it once written; later state belongs in the issues.
+A full or themed audit, or a diagnosis whose examined scope no issue holds, writes this as its minor-findings issue's
+body, opened also with none. It links findings and repeats none; later state goes in comments. Old `docs/plans/doctor/`
+records stay as written.
 
 ```markdown
 # <date> <topic>
@@ -50,9 +49,9 @@ own, also when the task opens no other. Never edit it once written; later state 
 | Sessions | host, transcript file name, start and end time |
 | Audit session | host, model, session id, worktree and any PR this session itself wrote; unknown where the host does not show it |
 | Checkout / ledger | commit; ledger commits from … to … |
-| Coverage | `doctor.py report` above its finding table, other examined paths, what lies outside every audit |
+| Coverage | theme, signals and what it left out; `doctor.py report` above its finding table, other examined paths, what lies outside every audit |
 | Cost | time split (research / discovery / repair / waiting), tokens, invalid trials caused by the product, and this audit's own time and tokens; unknown where not measured |
-| Net change | mechanisms, branches, rules and skill words the proposals add and remove; why any growth was unavoidable |
+| Net change | mechanisms, branches, rules and skill words the proposals add and remove |
 
 ## Findings
 The `doctor.py report` finding table and its last line; claims the independent rerun overturned, of how many; then

@@ -49,7 +49,7 @@ THEMES = ("harm", "slim", "find", "friction")
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
 TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
-FIXED = 10  # files fixed most, three times at least: a change to one restates it
+FIXED = 10  # fixes in the window from which a file's next fix restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
 TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
@@ -345,8 +345,8 @@ def scan(args: argparse.Namespace) -> None:
         for name in touched:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
-    most = sorted(((path, count) for path, count in fixed.items() if count >= 3), key=lambda pair: (-pair[1], pair[0]))
-    print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most[:FIXED])}, indent=1))
+    most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))
+    print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most)}, indent=1))
 
 
 def net(args: argparse.Namespace) -> None:
@@ -417,7 +417,7 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
     for path, text in code.items():
         language = path.endswith(".py")
         for name, first, end, decorated in definitions(path, text):
-            if named[name] == 1 and not decorated and not name.startswith("__"):  # its own definition alone names it
+            if named[name] == 1 and not decorated and not name.startswith("__") and not re.search(r"(^|/)app/(.*/)?(page|layout|route|template|default)\.[jt]sx?$", path):  # Next.js reads these
                 dead.append({"where": [f"{path}:{first}-{end}"], "lines": end - first + 1, "name": name,
                              "tests": tested[name]})
             kinds = [kind for kind, line in streams[path] if first <= line <= end]
@@ -835,7 +835,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     def add(name: str, function, text: str, seconds: float) -> argparse.ArgumentParser:
         added = commands.add_parser(name, help=text, description=text)
         added.add_argument("directory", type=Path, help="the audit's evidence directory, under the temporary root")
-        added.add_argument("--timeout", type=float, default=seconds, help="seconds per process (default: %(default)g)")
+        if seconds:
+            added.add_argument("--timeout", type=float, default=seconds, help="seconds per process (default: %(default)g)")
         added.set_defaults(function=function)
         return added
 

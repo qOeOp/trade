@@ -274,10 +274,10 @@ class DoctorTests(unittest.TestCase):
         self.probed("raise SystemExit", "--tree", "HEAD")
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Partial themed audit: harm"))
 
-    def test_scan_lists_the_tree_and_a_few_product_files_fixed_most(self):
+    def test_scan_lists_the_tree_and_the_product_files_fixed_most(self):
         self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n"})
-        for n in range(3):
-            self.commit({**{f"shop/m{m}.py": f"{n}\n" for m in range(doctor.FIXED + 1)}, **({"shop/once.py": ""} if n else {}),
+        for n in range(doctor.FIXED):
+            self.commit({"shop/m.py": f"{n}\n", **({"shop/once.py": str(n)} if n else {}),
                          "tests/test_price.py": TEST + "#" * (n + 1), "shop/note.md": str(n)}, "fix(shop): again")
         os.chdir(self.repo / "shop")
         out = io.StringIO()
@@ -285,8 +285,8 @@ class DoctorTests(unittest.TestCase):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
         self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
-        self.assertEqual(read["objects"]["shop"]["commits"], 5)
-        self.assertEqual(read["fixed_files"], {f"shop/m{m}.py": 3 for m in sorted(range(doctor.FIXED + 1), key=str)[:doctor.FIXED]})
+        self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 2)
+        self.assertEqual(read["fixed_files"], {"shop/m.py": doctor.FIXED})
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):
         self.git("rm", "-qr", ".")
@@ -353,7 +353,7 @@ class DoctorTests(unittest.TestCase):
         retry = "def {}(value, kind):\n    total = 0\n" + body + "    return total\n"
         self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
                      "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
-                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
                      "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
                      "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n",
                      "tests/test_a.py": "from shop.a import settle, unused\n"})

@@ -1,6 +1,6 @@
 # Slimming
 
-1. Start from `doctor.py slim`'s candidates in the declared objects, most lines first: definitions nothing names, copies,
+1. Start from the declared objects' rows of `doctor.py slim --top 1000`, most lines first: definitions nothing names, copies,
    similar definitions and enumerations written again. Each is a whole mechanism: read every place it lists and their
    callers, then, from the need (SKILL.md step 5), propose at most five removals or merges of whole mechanisms, tests
    included, each run on a scratch copy with the product's checks and, where behavior must stay, AGENTS.md's paired
