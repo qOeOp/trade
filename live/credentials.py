@@ -5,7 +5,7 @@ versions, history and selection under ``credentials/<environment>/``: saving one
 binds a version of its own environment only (the user, 2026-11-21: 「demo 和 live都有各自的key才对吧」).
 
 All ``*_locked`` functions are called while the caller holds ``state.serialized``
-(or, for listing, ``state.reading``). They never acquire another lock, connect to a
+(or, for listing, ``state.existing``). They never acquire another lock, connect to a
 venue, release custody, or restart a runner. A save sent again with its request (the same version reference)
 finishes what it left undone; a version left unfinished is never selected otherwise.
 """

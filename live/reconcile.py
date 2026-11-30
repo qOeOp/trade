@@ -91,7 +91,7 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
     (Paper sits beside Live in the package layers, so the command line passes them)."""
     from ledger import paper as records, run_journal
     profile = _paper(paper_ledger)
-    with state.reading(Path(root).expanduser().absolute()) as root:
+    with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a comparison, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "paper-") as attempt:
         with db.connect(profile, "reader") as conn:

@@ -270,7 +270,7 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     scope = authority.from_file(config_file, binding)
     config = scope.config
-    with state.reading(config.root):
+    with state.existing(config.root):
         scope.retained()
     done = threading.Event()
 

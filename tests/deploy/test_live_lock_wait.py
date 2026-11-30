@@ -55,7 +55,7 @@ class LiveLockWaitTests(unittest.TestCase):
         self.enterContext(patch("deploy.live_host.time.sleep", self.clock.sleep))
 
     def hold_reader(self, *, exclusive=False):
-        self.reader = (state.serialized if exclusive else state.reading)(self.host.lock.parent)
+        self.reader = (state.serialized if exclusive else state.existing)(self.host.lock.parent)
         self.reader.__enter__()
 
     def release_reader(self):

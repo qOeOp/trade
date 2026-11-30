@@ -1,5 +1,7 @@
 """Web polling can inspect custody, but cannot turn an exit into a released account."""
 
+import fcntl
+import os
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
@@ -61,6 +63,19 @@ class LiveObservationTests(LiveFixture):
         with self.assertRaises(LiveRefusal):
             runs.observe(self.root, self.run_id)
         self.assertEqual(target.read_bytes(), b"untouched")
+
+    def test_read_refuses_a_lock_replaced_while_it_waited(self):
+        locking = fcntl.flock
+
+        def replaced_then_locked(stream, operation):
+            staged = self.root / "account.lock.new"
+            staged.write_bytes(b"")
+            os.replace(staged, self.root / "account.lock")
+            return locking(stream, operation)
+
+        with patch.object(fcntl, "flock", side_effect=replaced_then_locked):
+            self.assertEqual(refused(runs.observe, self.root, self.run_id,
+                                     error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")
 
     def test_incomplete_host_journal_does_not_become_a_prepared_run(self):
         (self.directory / "lifecycle.jsonl").write_bytes(b'{"event":"launch_')

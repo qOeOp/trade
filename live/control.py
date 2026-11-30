@@ -86,7 +86,7 @@ def run_view(config: configuration.Configuration, run_id: str, *, review: bool =
     result = views.run_view(config.root, run_id)
     if review:
         try:
-            with state.reading(config.root) as root:
+            with state.existing(config.root) as root:
                 result["review"] = _review(config, root, run_id)
             result["review_error"] = None
         except Exception as exc:
@@ -190,7 +190,7 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
     if not config.root.exists():
         availability()  # Pure derived display, never permission to perform a later effect.
         return result
-    with state.reading(config.root) as root:
+    with state.existing(config.root) as root:
         availability()
         result["credentials"] = credentials.listing_locked(root)
         directory = root / "runs"

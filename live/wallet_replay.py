@@ -100,7 +100,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     from report import runs as report_runs
     starting_balance = balance(starting_balance)
     profile = db.LedgerProfile.from_json(state.read(research_ledger))
-    with state.reading(Path(root).expanduser().absolute()) as root:
+    with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a replay, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "wallet-") as attempt:
         with db.read_as_of(profile, research_at) as reader:
