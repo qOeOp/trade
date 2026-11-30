@@ -13,6 +13,7 @@ from unittest.mock import patch
 import urllib.error
 import urllib.parse
 
+from engine import binance_ban, klines
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import (
     require_clock, require_own_symbol,
@@ -466,6 +467,11 @@ class ReadRetryTest(unittest.TestCase):
     """A read that fails for a passing reason is sent again a bounded number of times, after Binance's Retry-After
     on a 429; a ban (418), a Retry-After over the limit, or an answer that will not change is refused at once."""
 
+    def setUp(self):
+        ends = patch.dict(binance_ban._ends, clear=True)
+        ends.start()
+        self.addCleanup(ends.stop)
+
     def read(self, *answers):
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))
         sent = []
@@ -498,6 +504,20 @@ class ReadRetryTest(unittest.TestCase):
 
     def test_a_ban_is_never_retried(self):
         self.assertEqual(self.read(418, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
+
+    def test_no_read_is_sent_before_the_end_a_ban_gave(self):
+        """#3995: Binance lengthens a ban for an IP that keeps sending; the public reads of the host wait too."""
+        for answer in (60418, 418, 30429):  # a ban; a ban without Retry-After; a Retry-After over the limit
+            with self.subTest(answer=answer), patch.dict(binance_ban._ends, clear=True):
+                self.assertEqual(self.read(answer), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
+                self.assertEqual(self.read({"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 0, []))
+                with patch("engine.klines.urllib.request.build_opener") as opener:
+                    self.assertRaises(urllib.error.URLError, klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time",
+                                      None)
+                opener.assert_not_called()
+                seconds = answer // 1000 or binance_ban.UNSTATED_SECONDS
+                with patch("engine.binance_ban.time.monotonic", return_value=time.monotonic() + seconds):
+                    self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, []))
 
     def test_a_client_error_is_not_retried(self):
         self.assertEqual(self.read(400, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))

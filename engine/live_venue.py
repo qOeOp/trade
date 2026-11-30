@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 from uuid import UUID
 
+from engine import binance_ban
 from engine.config import terms_changed, venue_inactive, venue_terms
 from engine.live_errors import LiveRefusal as Refusal
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE
@@ -30,8 +31,8 @@ CLOCK_AHEAD_MS = 1000  # The venue's own limit.
 CLOCK_BEHIND_MS = 2500  # Half of the 5000 ms recvWindow that native requests use, leaving the rest for transit.
 # A read that fails for a passing reason (429, a 5xx, a dropped connection) is sent again, at most READ_ATTEMPTS
 # times in all: after Binance's Retry-After on a 429 (one second without it), else after 1 s, then 2 s. A Retry-After
-# over RETRY_AFTER_LIMIT_SECONDS, a ban (418) or any other 4xx is refused at once: Binance lengthens a ban for an IP
-# that keeps sending (USDⓈ-M general info, "Limits").
+# over RETRY_AFTER_LIMIT_SECONDS, a ban (418) or any other 4xx is refused at once, and no read is sent before the end
+# a 418 or 429 gave (engine.binance_ban).
 READ_ATTEMPTS = 3
 RETRY_AFTER_LIMIT_SECONDS = 5
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -104,6 +105,8 @@ class BinanceReadOnly:
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
             raise Refusal("LIVE_READ_PATH", "the account observer only accepts declared GET endpoints")
+        if (banned := binance_ban.left(self.origin)) > 0:
+            raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"Binance GET {path} not sent: {banned:.0f} s of a ban are left")
         for attempt in range(1, READ_ATTEMPTS + 1):
             try:
                 return self._get_once(path, params)
@@ -131,6 +134,7 @@ class BinanceReadOnly:
         except urllib.error.HTTPError as exc:
             status, retry_after = exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None
             exc.close()
+            binance_ban.record(self.origin, status, retry_after)
             if status == 429:
                 try:
                     wait = int(retry_after) if retry_after is not None else 1
