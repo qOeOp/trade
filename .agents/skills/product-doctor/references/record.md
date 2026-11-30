@@ -5,7 +5,7 @@
 Every finding, authority recommendation and open evidence gap is a GitHub issue labelled
 `agent-finding`, in English (title and body; a user's decision is quoted as said). The issue is the
 only place a finding's state lives and its number is its id. Before opening one, search open and closed
-issues, and the old findings the header of `docs/plans/doctor/index.zh.md` links; observations with one
+issues; observations with one
 cause and remedy are one issue. The repository is public: no credential, and no Live or remote
 Paper record. A finding in `SECURITY.md`'s scope takes no issue: give it to the user privately to report as
 `SECURITY.md` says. Public records, the report's rows and `authority` lists included, give only their number: no
@@ -23,9 +23,7 @@ component, id, proof or remedy.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a
   claim under 2 days old is left alone. The fixer starts from the issue, not the session that found
   it, and reproduces it first; if it does not reproduce, it replies with the proof and fixes nothing.
-  First read the object's other open findings and `doctor.py scan --days 28`'s `fixed_files` (the tenth of files
-  fixed most). From three open findings on, or on such a file, the fix is one restatement that closes them
-  together without growing the file, its test a case of an existing one; where none holds, the PR says why.
+  First read the object's other open findings; SKILL.md's Change check says when the fix is a restatement.
   One cause is one PR, with `Closes #N` and, where a test can catch it, a test that fails without the fix, as a
   case of an existing test where one fits.
 - Closed as completed is merged, not shown to hold. Held is a comment naming its evidence: a test that

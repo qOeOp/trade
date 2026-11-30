@@ -77,8 +77,8 @@ running, cut short and at a limit.
 ## Audit
 
 - **checks** [any]: whether a test, eval or CI gate fails for a wrong product and passes a right one.
-- **unchanged** [any]: an object the last audits' findings and the recent commits leave alone.
-- **fixed** [any]: `doctor.py recheck` on closed issues (`no test`: their own probe, `--control-tree` the
-  repair's parent) and the old rows linked in the header of `docs/plans/doctor/index.zh.md`.
+- **fixed** [any]: `doctor.py recheck` on the closed issues longest without a held comment (`no test`: their own
+  probe, `--control-tree` the repair's parent) and the old rows linked in the header of
+  `docs/plans/doctor/index.zh.md`; name the ones left.
 - **self** [any]: what the user found first, rerun claims overturned, lenses that ran and found
   nothing for several audits (say so).

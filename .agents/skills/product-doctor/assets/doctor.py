@@ -46,12 +46,10 @@ ANY = "any"
 ROOT = "."  # no path of a tree has this name
 SPLIT, ALONE = 0.1, 0.01  # shares of the tree's lines: above the first an object splits, above the second a part stands alone
 THEMES = ("harm", "slim", "find", "friction")
-RECORDS = "docs/plans/doctor/"
-RECORDED = re.compile(r"^\| ([a-z]+) \| ((?:[^|\\]|\\.)+) \| (examined|failed|not examined) \| ((?:[^|\\]|\\.)*) \|",
-                      re.MULTILINE)
 NOT_PRODUCT = ("tests/", "docs/", "changelog.d/", ".agents/evals/")
 TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its code: x.test.mjs, x_test.go
 REPEATS = 3
+FIXED = 10  # files fixed most, three times at least: a change to one restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
 TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
@@ -314,37 +312,6 @@ def known(item: str, subject: str, rev: str) -> None:
             raise SystemExit(f"{part} is of {ROOT} or holds several objects; name one: {', '.join(tops)}")
 
 
-def history(rev: str, tops: dict[str, dict[str, Any]]) -> tuple[dict[str, str], dict[str, str], list[dict]]:
-    """({top-level object: date}, {item: date}) last exercised, from the audit records in the tree, and the rows a
-    record named not examined that no record since exercised, oldest first."""
-    by_object: dict[str, str] = {}
-    by_item: dict[str, str] = {}
-    queue: dict[tuple[str, str], dict] = {}
-    paths = tracked(rev)
-
-    def there(name: str) -> bool:
-        return name.startswith("@") or name == ROOT or any(path == name or path.startswith(name + "/") for path in paths)
-
-    for path in sorted(path for path in paths if path.startswith(RECORDS) and path.endswith(".md")
-                       and "%" not in path):
-        date = Path(path).name[:10]
-        if not re.fullmatch(r"\d{4}-\d\d-\d\d", date):
-            continue
-        for item, subject, said, why in RECORDED.findall(git("show", f"{rev}:{path}").decode(errors="replace")):
-            subject = subject.strip().replace("\\|", "|")
-            parts, scenario = split(subject)
-            kept = "+".join(part for part in parts if there(part.rstrip("/")))  # moved code was not run where it is now
-            if said == "not examined":
-                if kept == "+".join(parts):  # what was not reached where it no longer is waits for nothing
-                    queue.setdefault((item, subject), {"item": item, "subject": subject, "since": date,
-                                                       "why": why.strip().replace("\\|", "|"), "record": path})
-                continue
-            queue.pop((item, subject), None)
-            by_item[item] = date
-            by_object.update(dict.fromkeys(covers(f"{kept}:{scenario}", tops), date))
-    return by_object, by_item, list(queue.values())
-
-
 def numstat(text: bytes) -> Iterator[tuple[int, int, str]]:
     """(added, removed, path) of each line of `git --numstat -z`; what is not text adds and removes none."""
     for line in text.split(b"\0"):
@@ -356,13 +323,11 @@ def numstat(text: bytes) -> Iterator[tuple[int, int, str]]:
 def scan(args: argparse.Namespace) -> None:
     rev = commit(args.tree)
     tops = objects(rev)
-    by_object, by_item, queue = history(rev, tops)
-    table: dict[str, dict[str, Any]] = {name: {**row, "commits": 0, "fixes": 0, "added": 0, "removed": 0,
-                                               "examined": by_object.get(name)} for name, row in tops.items()}
+    table: dict[str, dict[str, Any]] = {name: {**row, "commits": 0, "fixes": 0, "added": 0, "removed": 0}
+                                        for name, row in tops.items()}
     fixed: dict[str, int] = {}
     # One change is one commit of the main line; a merge's title is the first line of its body.
-    table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0,
-                            "examined": by_object.get(ROOT)})  # also what the tree no longer holds
+    table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
     log = git("log", "--first-parent", "-m", "--no-renames", f"--since={args.days} days ago", "--numstat", "-z",
               "--format=%x01%s%x02%b%x03", rev)
     for change in log.split(b"\x01")[1:]:
@@ -375,19 +340,13 @@ def scan(args: argparse.Namespace) -> None:
             touched.add(name)
             table[name]["added"] += added
             table[name]["removed"] += removed
-            if is_fix and not path.endswith(".md"):
+            if is_fix and not path.endswith(".md") and not TEST.search(path):
                 fixed[path] = fixed.get(path, 0) + 1
         for name in touched:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
-    # The tenth of fixed files fixed most often (three times at least): these are fixed again far more than the rest.
-    counts = sorted(fixed.values())
-    bar = max(3, counts[len(counts) * 9 // 10]) if counts else 3
-    print(json.dumps({"tree": rev, "days": args.days, "objects": table,
-                      "fixed_files": dict(sorted(((path, count) for path, count in fixed.items() if count >= bar),
-                                                 key=lambda pair: (-pair[1], pair[0]))),
-                      "outside": {name: date for name, date in sorted(by_object.items()) if name.startswith("@")},
-                      "items": {name: by_item.get(name) for name in items()}, "unexamined": queue}, indent=1))
+    most = sorted(((path, count) for path, count in fixed.items() if count >= 3), key=lambda pair: (-pair[1], pair[0]))
+    print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most[:FIXED])}, indent=1))
 
 
 def net(args: argparse.Namespace) -> None:
@@ -575,7 +534,7 @@ def piped(command: Sequence[str]) -> list[str]:
 
 
 def run(args: argparse.Namespace) -> None:
-    known(args.item, args.subject, commit("HEAD"))
+    known(args.item, args.subject, commit(args.tree))
     before = written(args.artifact)
     began = time.monotonic()
     status, left = None, False
@@ -621,7 +580,7 @@ def unexamined(args: argparse.Namespace) -> None:
     if not args.why.strip():
         raise SystemExit("say what stopped it")
     if args.item != "fixed":  # whose subjects are commits
-        known(args.item, args.subject, commit("HEAD"))
+        known(args.item, args.subject, commit(args.tree))
     keep(args.directory, {"kind": "unexamined", "item": args.item, "subject": args.subject, "why": args.why})
 
 
@@ -643,19 +602,13 @@ def probe(args: argparse.Namespace) -> None:
     if control_rev:
         with tree(control_rev) as root:
             control = ask(root, args.probe, "probe", args.timeout)
-    before = None
-    if args.before:
-        with tree(commit(args.before)) as root:
-            before = ask(root, args.probe, "probe", args.timeout)["state"]
     args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = f"{args.id}{'.refutes' if args.refutes else ''}.py"
     (args.directory / name).write_bytes(data)
     keep(args.directory, {
         "kind": "refutation" if args.refutes else "probe", "id": args.id, "probe": name, "probe_sha256": digest,
         "tree": main_rev, "main": main, "control_tree": control_rev, "control": control,
-        "verdict": verdict(main, control),
-        # A probe an older tree cannot run says nothing about it.
-        "before": None if before is None else {"defect": "present", "holds": "absent"}.get(before, "unknown")})
+        "verdict": verdict(main, control)})
 
 
 def growth(sizes: Sequence[int], medians: Sequence[float]) -> float:
@@ -840,10 +793,6 @@ def report(args: argparse.Namespace) -> None:
         print(f"Scope, declared first: {', '.join(declared['items']) or 'no item'}; "
               f"{', '.join(declared['objects']) or 'no object'}. Nothing else is judged here.\n")
     print("Not exercised: " + (", ".join(missing) if missing else "nothing listed") + ".\n")
-    if not declared:
-        named = {part for row in found if row.get("item") for part in split(row["subject"])[0]}
-        dropped = [name for name in history(rev, tops)[0] if name.startswith("@") and name not in named]
-        print("Outside the tree, in earlier records but not here: " + (", ".join(sorted(dropped)) or "none") + ".\n")
     print(f"Evidence: {spent(found)}.\n")
     print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
@@ -858,13 +807,12 @@ def report(args: argparse.Namespace) -> None:
                         else f"{len(row['tests'])} telling tests")
             more = f" (of {len(entries)} attempts: {tried})" if tried and len(entries) > 1 else ""
             print(f"| {item} | {cell(subject)} | {said} | {evidence}{more} |")
-    for row in late:  # in the table, so that the record keeps it and a later `scan` queues it
+    for row in late:  # in the table, so that the record keeps it
         print(f"| {row['item']} | {cell(row['subject'])} | not examined | {cell(row['why'])} |")
     probes = [row for row in found if row["kind"] == "probe"]
     latest = {row["id"]: row for row in probes}
     reruns = {row["id"]: row for row in found if row["kind"] == "refutation"}
-    print("\n| Finding | Verdict | Observed | Expected | Control | At the last audit | Refuter's probe |\n"
-          "|---|---|---|---|---|---|---|")
+    print("\n| Finding | Verdict | Observed | Expected | Control | Refuter's probe |\n|---|---|---|---|---|---|")
     # A claim whose refuter's own probe reads the property holding on the same tree is overturned.
     verdicts = {name: "overturned" if row["verdict"] == "shown" and name in reruns
                 and (reruns[name]["verdict"], reruns[name]["tree"]) == ("absent", row["tree"])
@@ -873,11 +821,9 @@ def report(args: argparse.Namespace) -> None:
         main, control = row["main"], row["control"] or {}
         print(f"| {cell(name)} | {verdicts[name]} | {cell(main.get('observed', last(main)))} | "
               f"{cell(main.get('expected', '-'))} | {cell(control.get('observed', last(control)))} | "
-              f"{row['before'] or '-'} | {reruns[name]['verdict'] if name in reruns else 'none'} |")
-    old = [row["before"] for name, row in latest.items() if verdicts[name] == "shown" and row["before"] not in (None, "unknown")]
+              f"{reruns[name]['verdict'] if name in reruns else 'none'} |")
     print(f"\nShown: {list(verdicts.values()).count('shown')} of {len(latest)} probed; overturned by a refuter's own probe: "
           f"{list(verdicts.values()).count('overturned')}. "
-          f"Of {len(old)} datable ones, the last audit already had {old.count('present')}. "
           f"Shown by a refuter's own probe too: "
           f"{sum(verdicts[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
 
@@ -896,7 +842,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     def named(text: str) -> list[str]:
         return [part for part in text.split(",") if part]
 
-    zero = commands.add_parser("scan", help="list the tree's objects with what changed and when each was last examined")
+    zero = commands.add_parser("scan", help="list the tree's objects with what changed, and the files fixed most")
     zero.add_argument("--days", type=int, default=14)
     zero.set_defaults(function=scan)
     lean = commands.add_parser("slim", help="list whole mechanisms a slimming audit starts from: definitions nothing "
@@ -907,19 +853,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     declared.add_argument("theme", choices=THEMES)
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
     declared.add_argument("--objects", type=named, default=[], help="comma-separated, of those scan lists")
-    one = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
+    ran = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
                           "(`bash -c` for its syntax, with pipefail: a writer that `head` or `grep -q` stops fails it too). Its whole output is kept beside the row, so pipe "
                           "nothing to shorten it, and what it leaves in its process group is stopped; what starts a "
                           "session of its own is not. Output another subject's run of the item also gave counts for "
                           "neither: print what was checked", 3600)
-    one.add_argument("item")
-    one.add_argument("subject")
-    one.add_argument("--artifact", type=Path, help="the file the command writes that shows the result (a page's text)")
+    ran.add_argument("item")
+    ran.add_argument("subject")
+    ran.add_argument("--artifact", type=Path, help="the file the command writes that shows the result (a page's text)")
     one = add("probe", probe, "judge a finding's probe against its control", 600)
     one.add_argument("id")
     one.add_argument("probe", type=Path)
     one.add_argument("--control-tree", metavar="REV", help="run probe() there instead of control() here")
-    one.add_argument("--before", metavar="REV", help="the last full audit's checkout: was it already there?")
     one.add_argument("--refutes", action="store_true", help="a refuter's own probe of claim ID, beside the claim's")
     two = add("cost", cost, "time a cost probe at three or more sizes", 600)
     two.add_argument("subject")
@@ -929,15 +874,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     lines.add_argument("base")
     three = add("recheck", recheck, "whether a repair's own tests fail without it and pass now", 1800)
     three.add_argument("commit")
-    for parsed in (one, two, three, lines):
-        parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     four = add("unexamined", unexamined, "name what a pass did not reach; the audit is partial until a run of the same "
                                          "ITEM and SUBJECT exercises it", 0)
     four.add_argument("item")
     four.add_argument("subject")
     four.add_argument("why", help="what stopped it")
     final = add("report", report, "print coverage and findings from the evidence", 0)
-    for parsed in (zero, lean, declared, final):
+    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []
