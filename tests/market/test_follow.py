@@ -576,7 +576,7 @@ class RoundTests(unittest.TestCase):
         stored = read(profile, "metrics")["symbol"].to_pylist()
         self.assertEqual([stored.count(symbol) for symbol in ("BTCUSDT", "ETHUSDT")], [33 * 288, 32 * 288])
         # A day later nothing is out: no import call (and so no lock); both wait for Feb 3, and ETHUSDT's Jan 31,
-        # now older than metrics.SETTLE_DAYS, is listed and not asked for again.
+        # now older than sources.SETTLE_DAYS, is listed and not asked for again.
         with serving(Exchange(START)), patch.object(follow.metrics, "import_month") as imported:
             later = self.round(profile, follow.Memory(), at(date(2025, 2, 4)))
             imported.assert_not_called()

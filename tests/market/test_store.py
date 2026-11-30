@@ -410,6 +410,13 @@ class ImportTests(unittest.TestCase):
                        start, end)
         assert_refused(self, "UNKNOWN_SYMBOL", export.export_catalogs, self.profile, None, ["ZZZUSDT"], start, end,
                        fresh=True, root=root)
+        escape = Path(root).parent / f"{Path(root).name}-escape"
+        self.addCleanup(shutil.rmtree, escape, True)
+        for name in (f"../../../{escape.name}/BTCUSDT", "BTC/USDT"):  # #3977: a name is no path
+            with self.subTest(name=name):
+                assert_refused(self, "SYMBOL_SHAPE", export.export_catalogs, self.profile, None, [name], start, end,
+                               root=root)
+        self.assertFalse(escape.exists())
 
     def test_a_lifecycle_episode_becomes_a_numbered_native_contract_with_its_events(self):
         from engine import run
@@ -766,6 +773,20 @@ class LaterImportTests(unittest.TestCase):
         for market_day in ("2025-02-28", "2025-03-31"):  # before and after the equity's terms were observed
             terms = instrument.terms(market, market_day, "CCCUSDT")
             self.assertEqual((terms["terms_source"], terms["price_increment"]), ("inferred", "0.01"))
+
+    def test_a_month_whose_symbol_an_equity_took_has_no_member_of_it(self):
+        """#3977: the coin traded to the month's eve, but the import classifies the month as the equity's."""
+        profile, found, _ = self.database(scope=("BBBUSDT", "BTCUSDT", "CCCUSDT"), months=())
+        for kind in ("LAST", "MARK"):
+            found.klines("monthly", kind, "CCCUSDT", "2025-02", minutes(day_ms(FEB), day_ms(MAR), mark=kind == "MARK"))
+        found.funding_month("CCCUSDT", "2025-02", [(at + 3, "0.0001") for at in range(day_ms(FEB), day_ms(MAR), EIGHT_HOURS)])
+        found.rest[("LAST1d", "CCCUSDT")] = minutes(day_ms(JAN), day_ms(MAR))
+        with serving(found):
+            for month in (JAN, FEB):
+                store.import_month(profile, month, self.cache, 1, ["BBBUSDT", "BTCUSDT", "CCCUSDT"], log=lambda line: None)
+        done = self.reused(profile, found, listed=date(2025, 3, 5), contract_type="TRADIFI_PERPETUAL", underlying="EQUITY")
+        self.assertEqual(done["excluded"], {"CCCUSDT": "contract_type:TRADIFI_PERPETUAL"})
+        self.assertEqual(done["universe_members"], ["BBBUSDT", "BTCUSDT"])
 
     def test_a_coin_listed_again_is_still_imported(self):
         profile, found, _ = self.database(scope=("BBBUSDT", "BTCUSDT", "CCCUSDT"))
