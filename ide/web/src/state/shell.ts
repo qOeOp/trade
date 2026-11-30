@@ -61,6 +61,9 @@ export function showToolWindow(id: string, side: Side): void {
   update((s) => ({ ...s, open: { ...s.open, [side]: id }, last: { ...s.last, [side]: id } }));
 }
 
+/** Opens the Agent where it lives: the right side's lower slot in split mode, else the right side. */
+export const showAgent = () => showToolWindow("agent", shell.get().split ? "split" : "right");
+
 /** Hides a side, or reopens the tool window last shown there; the right side with its lower slot. */
 export function toggleSide(side: Side): void {
   update((s) => {

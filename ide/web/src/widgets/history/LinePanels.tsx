@@ -6,7 +6,7 @@ import { openSource } from "../../state/editors";
 import { activeRun, startDialog, starting, usePaperRuns, usePaperService } from "../../state/paper";
 import { useSelection } from "../../state/selection";
 import { useShown } from "../../state/shown";
-import { showRunsPage, showToolWindow } from "../../state/shell";
+import { showAgent, showRunsPage } from "../../state/shell";
 import { ProseBlocks } from "../../ui/Prose";
 import { Section } from "../../ui/Section";
 import { TextButton } from "../../ui/TextButton";
@@ -49,7 +49,7 @@ export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; pi
   const { line, version } = way;
   const validate = () => {
     agentPane.set("chat");
-    showToolWindow("agent", "right");
+    showAgent();
     void chatControl.get()?.draft(validationAsk(line, version));
   };
   return (
