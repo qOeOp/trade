@@ -16,14 +16,14 @@ import { usePaperRuns } from "./paper";
 import { useShown } from "./shown";
 import { choices, choiceOf } from "./stage";
 
-export type LiveRunView = { run: LiveRun | null; actions: LiveTradingActions };
+export type LiveRunView = { run: LiveRun | null; view: LiveTradingView; actions: LiveTradingActions };
 export type LiveCanvasView = LiveRunView & {
-  version: string | null; view: LiveTradingView; first: boolean; backtestAvailable: boolean; paperAvailable: boolean;
+  version: string | null; first: boolean; backtestAvailable: boolean; paperAvailable: boolean;
 };
 
 export function useLiveRunView(): LiveRunView {
-  const { liveRun: run } = useShown(), { actions } = useLiveTrading();
-  return { run, actions };
+  const { liveRun: run } = useShown(), { view, actions } = useLiveTrading();
+  return { run, view, actions };
 }
 
 export function useLiveCanvas(): LiveCanvasView {

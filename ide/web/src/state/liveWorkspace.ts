@@ -1,4 +1,4 @@
-/** Runs' transient Live dialogs and the launch page's choices. This state contains no credentials or command payloads. */
+/** Live's Settings dialog and the launch page's choices. This state contains no credentials or command payloads. */
 import { atom, useAtom } from "./atom";
 import type { LiveEnvironment } from "../model/liveTrading";
 import { liveTrading } from "./liveTrading";
@@ -7,14 +7,10 @@ import { showRunsPage } from "./shell";
 import { selection } from "./selection";
 import { chooseLiveRun, chooseStage } from "./stage";
 
-type Workspace = { review: string | null; credentials: boolean };
-const workspace = atom<Workspace>({ review: null, credentials: false });
-export const useLiveWorkspace = () => useAtom(workspace);
-
-export const openLiveReview = (runId: string) => workspace.set({ review: runId, credentials: false });
-export const closeLiveReview = () => workspace.set({ ...workspace.get(), review: null });
-export const openLiveCredentials = () => workspace.set({ ...workspace.get(), credentials: true });
-export const closeLiveCredentials = () => workspace.set({ ...workspace.get(), credentials: false });
+const credentialsOpen = atom(false);
+export const useLiveCredentialsOpen = () => useAtom(credentialsOpen);
+export const openLiveCredentials = () => credentialsOpen.set(true);
+export const closeLiveCredentials = () => credentialsOpen.set(false);
 
 /** The Binance environment the Live page works in (the Demo/Live switch): whose saved keys Settings shows, saves and
  *  removes, and where a run the launch page prepares trades. Each environment keeps its own keys. Not stored. */

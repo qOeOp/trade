@@ -39,7 +39,7 @@ export function LiveRunCanvas() {
         <span className={GROUP}><RunStages backtest={backtestAvailable} paper={paperAvailable} /></span>
         {run && !first && <span className={`${GROUP} min-w-0`}><LiveSwitches run={run} view={chart} symbol={symbol} onView={setPicked} onSymbol={setCoin} /></span>}
       </div></div>
-      {/* Review run… is the toolbar's; a new run and stopping stay beside the run shown. */}
+      {/* a new run and stopping stay beside the run shown; its facts and account check are in Details */}
       {run && !first && <span className="ml-auto flex shrink-0 items-center gap-2">
         <TextButton size="form" onClick={openLiveLaunch}>New run</TextButton>
         <StopButtons stop={stop} />

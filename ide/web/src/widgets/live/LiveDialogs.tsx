@@ -1,14 +1,9 @@
 import { useLiveTrading } from "../../state/liveTrading";
-import { useLiveWorkspace, closeLiveReview, closeLiveCredentials } from "../../state/liveWorkspace";
-import { LiveRunReview } from "./LiveRunReview";
+import { useLiveCredentialsOpen, closeLiveCredentials } from "../../state/liveWorkspace";
 import { LiveCredentialsDialog } from "./LiveCredentialsDialog";
 
 /** Mounted once in App. Overlay forms unmount on close. A new run starts inline on the Live page, never here. */
 export function LiveDialogs() {
-  const { view, actions } = useLiveTrading(), workspace = useLiveWorkspace();
-  return <>
-    {workspace.review && <LiveRunReview key={workspace.review} runId={workspace.review}
-      open={!workspace.credentials} close={closeLiveReview} view={view} actions={actions} />}
-    {workspace.credentials && <LiveCredentialsDialog view={view} actions={actions} close={closeLiveCredentials} />}
-  </>;
+  const { view, actions } = useLiveTrading();
+  return useLiveCredentialsOpen() ? <LiveCredentialsDialog view={view} actions={actions} close={closeLiveCredentials} /> : null;
 }

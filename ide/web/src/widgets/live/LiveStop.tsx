@@ -52,11 +52,9 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
 }
 
 /** Request stop…, or, once armed, Confirm stop and then Cancel, so the button under the pointer after the first click
- *  is Cancel; `form` draws Request stop… as a dialog footer's button. */
-export function StopButtons({ stop, form = false }: { stop: StopRequest; form?: boolean }) {
-  const label = stop.busy ? "Submitting stop…" : "Request stop…";
-  if (!stop.armed) return form ? <FormButton icon="stop" disabled={stop.disabled} onClick={stop.arm}>{label}</FormButton>
-    : <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{label}</TextButton>;
+ *  is Cancel. */
+export function StopButtons({ stop }: { stop: StopRequest }) {
+  if (!stop.armed) return <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{stop.busy ? "Submitting stop…" : "Request stop…"}</TextButton>;
   return <span className="inline-flex items-center gap-2">
     <FormButton icon="stop" className="text-fail-fg" onClick={stop.confirm}>Confirm stop</FormButton>
     <TextButton size="form" onClick={stop.cancel}>Cancel</TextButton>
