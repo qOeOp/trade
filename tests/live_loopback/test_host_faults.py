@@ -50,7 +50,8 @@ class HostFaultTests(unittest.TestCase):
             run.enter()
             # The equity, unread since before the sleep, is over a minute old at the wake; the marks, which went on
             # until it, are not. Neither the failed reads nor the sleep is long enough alone.
-            run.venue.fail("GET", "/fapi/v1/accountConfig", 503, times=10_000)  # read by the product alone, not by Nautilus
+            # Every signed read of the product takes the venue's time first; Nautilus does not read it.
+            run.venue.fail("GET", "/fapi/v1/time", 503, times=10_000)
             time.sleep(25)
             self.assertEqual(run.named("stopping"), [])
             self.asleep(run, 45)

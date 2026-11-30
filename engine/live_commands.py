@@ -40,7 +40,7 @@ def observe_account(session: Session, purpose: str) -> AccountObservation:
         try:
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
-            snapshot = reader.snapshot(symbols)
+            snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols)
             if clock is not None:
                 snapshot["clock"] = clock
         except BaseException as exc:
