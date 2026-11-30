@@ -31,16 +31,16 @@ One question: steps 3, 4, 6 and 7, then its issues (step 8), no `report`. Examin
 
 A change before it merges, in a fresh session given only its base, branch and description. Read what it changes and
 every caller of that; list the states the changed code can meet, and exercise those its tests do not and every other
-path into the same state. A claim is a `doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR:
-the check's evidence directory): `shown` means the base reads otherwise, so the change made it and it is fixed before
-the merge. A reading the base shares predates the change: of the cause the change fixes, it is fixed in the change; of
+path into the same state. A claim is a `doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR: the
+check's evidence directory): `shown` means the base reads otherwise, so the change made it and it is fixed before the
+merge. A reading the base shares predates the change: of the cause the change fixes, it is fixed in the change; of
 another, it becomes an issue (step 8). `doctor.py recheck DIR COMMIT --tree BRANCH`, COMMIT the branch squashed onto
-BASE, says whether its own tests fail without it. State `doctor.py net DIR BASE --tree BRANCH`
-and the mechanisms, branches and tests the change adds and removes. Growth a smaller change avoids is `shown` by that
-change on a scratch copy passing the same probes. A fix to a product file in `doctor.py scan --days 28`'s
-`fixed_files`, or of a cause shared by findings closed in those days, is one restatement that also closes the open
-findings of its object without growing the file, its test a case of an existing one, unless its description says why none holds; otherwise
-that is the finding. Report nothing unproven; stop at the change's reach.
+BASE, says whether its own tests fail without it. State `doctor.py net DIR BASE --tree BRANCH` and the mechanisms,
+branches and tests the change adds and removes. Growth a smaller change avoids is `shown` by that change on a scratch
+copy passing the same probes. A fix to a product file in `doctor.py scan --days 28`'s `fixed_files`, or of a cause
+shared by findings closed in those days, is one restatement closing its object's open findings, without growing the
+file, its test a case of an existing one, unless its description says why none holds; otherwise that is the finding.
+Report nothing unproven; stop at the change's reach.
 
 ## Themed audit
 
@@ -116,7 +116,7 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
    and documented repairs it touches still worked. A remedy that relaxes a refusal, audit, trust boundary, stored
    record or order safety or changes their tests, or adds or changes a test bar or CI gate, is an `authority` item: ask
-   the user; a restatement keeping every outcome and test unchanged is not.
+   the user; a restatement keeping every outcome and test is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its

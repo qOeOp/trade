@@ -38,8 +38,8 @@ component, id, proof or remedy.
 
 ## Audit record
 
-A full or themed audit, or a diagnosis whose examined scope no issue holds, writes this as the body of its minor-findings
-issue, opened also with none. It links findings and repeats none; later state goes in comments. Old `docs/plans/doctor/`
+A full or themed audit, or a diagnosis whose examined scope no issue holds, writes this as its minor-findings issue's
+body, opened also with none. It links findings and repeats none; later state goes in comments. Old `docs/plans/doctor/`
 records stay as written.
 
 ```markdown
@@ -53,7 +53,7 @@ records stay as written.
 | Checkout / ledger | commit; ledger commits from … to … |
 | Coverage | `doctor.py report` above its finding table, other examined paths, what lies outside every audit |
 | Cost | time split (research / discovery / repair / waiting), tokens, invalid trials caused by the product, and this audit's own time and tokens; unknown where not measured |
-| Net change | mechanisms, branches, rules and skill words the proposals add and remove; why any growth was unavoidable |
+| Net change | mechanisms, branches, rules and skill words the proposals add and remove |
 
 ## Findings
 The `doctor.py report` finding table and its last line; claims the independent rerun overturned, of how many; then
