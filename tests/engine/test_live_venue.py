@@ -489,9 +489,9 @@ class ReadRetryTest(unittest.TestCase):
         client.opener = SimpleNamespace(open=respond)
         with patch("engine.live_venue.time.sleep") as sleep:
             try:
-                return client.get("/fapi/v1/exchangeInfo"), len(sent), [call.args[0] for call in sleep.call_args_list]
+                return client.get("/fapi/v1/exchangeInfo"), len(sent), [round(call.args[0]) for call in sleep.call_args_list]
             except Refusal as exc:
-                return exc.code, len(sent), [call.args[0] for call in sleep.call_args_list]
+                return exc.code, len(sent), [round(call.args[0]) for call in sleep.call_args_list]
 
     def test_a_429_waits_for_its_retry_after_and_reads_again(self):
         self.assertEqual(self.read(2429, {"symbols": []}), ({"symbols": []}, 2, [2]))
@@ -505,6 +505,10 @@ class ReadRetryTest(unittest.TestCase):
     def test_a_ban_is_never_retried(self):
         self.assertEqual(self.read(418, {"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
 
+    def test_a_read_begun_inside_a_short_429_waits_it_out(self):
+        binance_ban.record(BinanceReadOnly.ORIGIN, 429, "2")  # another thread's read met it
+        self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, [2]))
+
     def test_no_read_is_sent_before_the_end_a_ban_gave(self):
         """#3995: Binance lengthens a ban for an IP that keeps sending; the public reads of the host wait too."""
         for answer in (60418, 418, 30429):  # a ban; a ban without Retry-After; a Retry-After over the limit
@@ -515,7 +519,7 @@ class ReadRetryTest(unittest.TestCase):
                     self.assertRaises(urllib.error.URLError, klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time",
                                       None)
                 opener.assert_not_called()
-                seconds = answer // 1000 or binance_ban.UNSTATED_SECONDS
+                seconds = answer // 1000 or binance_ban.UNSTATED_SECONDS[418]
                 with patch("engine.binance_ban.time.monotonic", return_value=time.monotonic() + seconds):
                     self.assertEqual(self.read({"symbols": []}), ({"symbols": []}, 1, []))
 
