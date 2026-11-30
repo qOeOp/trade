@@ -11,7 +11,7 @@ export type Level = { value: number; title: string; loss?: boolean };
 /** A run's equity as one line for a glance on a phone: the desktop chart's indigo line over its faint area, the
  *  whole run fitted, its value axis with round ticks and the levels as dashed lines tagged on it. No zoom, pan or
  *  crosshair: the desktop's chart is for reading it closely. */
-export function EquityLine({ points, levels, places = 2, height = 160 }: { points: readonly (readonly [number, number])[]; levels: readonly Level[]; places?: number; height?: number }) {
+export function EquityLine({ points, levels, places = 2 }: { points: readonly (readonly [number, number])[]; levels: readonly Level[]; places?: number }) {
   const host = useRef<HTMLDivElement>(null), chart = useRef<{ api: IChartApi; area: ISeriesApi<"Area">; lines: IPriceLine[] } | null>(null);
   const shade = useResolvedTheme(), zone = useTimeZone();
   useEffect(() => {
@@ -48,5 +48,5 @@ export function EquityLine({ points, levels, places = 2, height = 160 }: { point
     } });
     c.api.timeScale().fitContent();
   }, [points, levels]);
-  return <div ref={host} className="w-full" style={{ height }} />;
+  return <div ref={host} className="w-full" style={{ height: 160 }} />;
 }
