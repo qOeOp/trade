@@ -112,7 +112,7 @@ class RequestIdTests(LiveFixture):
         with ExitStack() as stack:
             docker = self.host(stack)
             self.start()
-            for action, body in (("reconcile", {}), ("preflight", {}), ("stop", {}), ("maintain", {})):
+            for action, body in (("reconcile", {}), ("preflight", {}), ("stop", {})):
                 with self.subTest(action=action):
                     status, refused = self.execute(action, "start-request-one", **body)
                     self.assertEqual((status, refused["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"))
@@ -122,9 +122,8 @@ class RequestIdTests(LiveFixture):
     def test_a_saves_request_id_names_its_version_and_no_run_action(self):
         with state.serialized(self.root) as root:
             credentials.save_locked(root, "live", control._credential_ref("save-request-one"), "example-key", "example-secret")
-        for action in ("stop", "maintain"):
-            status, refused = self.execute(action, "save-request-one")
-            self.assertEqual((status, refused["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"))
+        status, refused = self.execute("stop", "save-request-one")
+        self.assertEqual((status, refused["error"]["code"]), (409, "LIVE_REQUEST_CONFLICT"))
         self.assertFalse((self.directory / "out" / "STOP").exists())
 
     def test_a_new_request_adopts_a_running_launch_of_the_same_mode(self):

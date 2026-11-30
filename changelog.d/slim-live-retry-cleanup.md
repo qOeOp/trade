@@ -1,0 +1,1 @@
+- Breaking: the Live page drops "Retry local cleanup" and Live control its `maintain` run action (`live web-command --action maintain`, `POST /api/live/runs/<id>/maintain`) and the listing's `maintenance_enabled`; the 10 s background cleanup does the same for every run that is not running (#4006).

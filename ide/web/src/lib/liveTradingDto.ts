@@ -92,7 +92,7 @@ type LiveCompareDto = {
   unexplained_count?: number; unexplained_week?: number; measures?: { groups?: number } | null;
 };
 export type LiveHomeDto = {
-  availability: "ready"; write_enabled: boolean; maintenance_enabled: boolean; write_reason: string | null;
+  availability: "ready"; write_enabled: boolean; write_reason: string | null;
   credentials: Record<LiveEnvironment, LiveCredentialDto[]>; runs: LiveRunDto[];
   /** A run's settings as the page starts them: no duration runs until stopped; the brake can only be tighter; the
    *  leverage is the user's to change, and must equal each contract's at Binance. */

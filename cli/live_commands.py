@@ -119,7 +119,7 @@ COMMANDS = [
         "{status, body}: the HTTP status and safe operator result with request ID; never credential or bot token values",
         "LIVE_CONFIG; LIVE_REQUEST_ID; LIVE_REQUEST_CONFLICT; LIVE_RELEASE_UNAVAILABLE; incumbent account, source "
         "and credential refusals"), CONFIGURATION, *RELEASE,
-         option("--action", required=True, choices=("prepare", "preflight", "start", "stop", "reconcile", "maintain",
+         option("--action", required=True, choices=("prepare", "preflight", "start", "stop", "reconcile",
                                                     "credential_save", "credential_remove", "notify_save",
                                                     "notify_test", "notify_remove"),
                 help="the operator command to execute"),
