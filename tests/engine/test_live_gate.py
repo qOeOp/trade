@@ -345,13 +345,30 @@ class GateTests(unittest.TestCase):
                 mock.patch.object(commands, "observed_account", return_value=dict(self.snapshot)), \
                 mock.patch.object(live_connection, "require_flat", side_effect=flat):
             for now in (0, 1, 10, 30, 31):
-                live_connection.held_tick(self.session, now)
+                live_connection.held_tick(self.session, Cache(), now)
         self.assertEqual(observe.call_count, 2)  # at 0 and at 30; each read is judged on the next tick
         self.assertTrue(self.session.held_flat)
         self.assertTrue(self.session.stopping)
         self.assertEqual([row["reason"] for row in self.events() if row["event"] == "stopping"], ["held_flat"])
         flat_event = next(row for row in self.events() if row["event"] == "venue_flat_while_held")
         self.assertTrue((self.session.output / flat_event["observation"]).exists())
+
+    def test_a_held_start_flat_at_binance_asks_for_the_orders_of_a_position_its_cache_still_holds_once(self):
+        """#4025: a stop's fill no process heard reaches the cache by the order's query; a close that was not the
+        run's ends the hold on the next read all the same."""
+        self.session.mode = "held"
+        stop, done = order(7), order(6, closed=True)
+        cache = Cache(positions=[object()], orders=[stop, done])
+        with mock.patch.object(commands, "observe_account", return_value=object()), \
+                mock.patch.object(commands, "observed_account", return_value=self.held(positions=())), \
+                mock.patch.object(live_connection.Strategy, "query_order") as query:
+            for now in (0, 1, 30):
+                live_connection.held_tick(self.session, cache, now)
+            self.assertEqual([found.args[1] for found in query.call_args_list], [stop])
+            self.assertFalse(self.session.held_flat)
+            live_connection.held_tick(self.session, cache, 31)
+        self.assertEqual(query.call_count, 1)
+        self.assertTrue(self.session.held_flat)
 
     def held(self, positions=(("LONG", "0.002"),), orders=(), algos=()):
         """An account read of a held run: Binance's Hedge rows for SYMBOL."""
@@ -463,7 +480,7 @@ class GateTests(unittest.TestCase):
         with mock.patch.object(commands, "observe_account", return_value=object()), \
                 mock.patch.object(commands, "observed_account", side_effect=reads):
             for now in (0, 1, 30, 31, 60, 61):
-                live_connection.held_tick(self.session, now)
+                live_connection.held_tick(self.session, Cache(), now)
         self.assertEqual([row["event"] for row in self.events() if row["event"].startswith("held_")],
                          ["held_uncovered"])
         self.assertFalse(self.session.held_flat)
@@ -483,9 +500,9 @@ class GateTests(unittest.TestCase):
                                  ("comparison", {"observation": ["LIVE_ACCOUNT_RESPONSE"]}))
                 self.assertIsNone(state.observation)
         self.session.mode, state.last_compare = "held", None
-        live_connection.held_tick(self.session, 0)  # no clock: the signed requests' own reading of the time
+        live_connection.held_tick(self.session, Cache(), 0)  # no clock: the signed requests' own reading of the time
         state.observation.result.exception(timeout=2)
-        live_connection.held_tick(self.session, 1)
+        live_connection.held_tick(self.session, Cache(), 1)
         self.assertIsNone(state.observation)
         self.assertFalse(self.session.stopping or self.session.failed)
 

@@ -166,6 +166,14 @@ class Venue:
                                         Decimal(str(low)) if low is not None else min(first, close), close,
                                         Decimal(str(volume))))
 
+    def trade_at(self, symbol: str, price) -> None:
+        """The market trades at `price` now, whether or not a runner follows the contract's klines: the orders and
+        stops it reaches fill (a held start subscribes to no kline, so a planned bar would wait for it)."""
+        price = Decimal(str(price))
+        with self.lock:
+            self.last[symbol] = price
+            self._match(symbol, Bar(price, price, price, price, Decimal(1)))
+
     def fail(self, method: str, path: str, status: int, body: dict | None = None, *, times: int = 1,
              headers: dict | None = None) -> None:
         """Answer the next `times` requests of `method path` with `status` and `body` instead of handling them."""
