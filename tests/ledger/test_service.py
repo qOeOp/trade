@@ -29,7 +29,7 @@ import pymysql
 
 from ledger import admin, db, publish, server, service, strategies
 from shared import profiles
-from tests.ledger.dolt import BINARY, SKIP, Service, source
+from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
 from tests.helpers import refused, tempdir
 
 
@@ -120,7 +120,7 @@ class RunTests(unittest.TestCase):
         listen = patch.object(service, "LISTEN", "127.0.0.1")
         listen.start()
         self.addCleanup(listen.stop)
-        self.port = server.free_port()
+        self.port = service_port()
         self.log = open(self.root / "server.log", "ab")  # noqa: SIM115 (closed by its owner)
         self.addCleanup(self.log.close)
 
@@ -420,7 +420,9 @@ class RunTests(unittest.TestCase):
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
-                self.assertEqual(child.returncode, -signal.SIGKILL, "it got to that point")
+                self.log.flush()
+                self.assertEqual(child.returncode, -signal.SIGKILL, "it got to that point; its log ends: " + (
+                    self.root / "server.log").read_text(errors="replace")[-3000:])
                 after = self.remote(origin)["branches"]
                 self.assertEqual(after[publish.line(publish.product_version())], self.published, "archived first")
                 self.assertEqual(after["main"] != self.published, point.startswith("after"))
@@ -657,3 +659,15 @@ class RunTests(unittest.TestCase):
         self.assertEqual(refused(self.start, origin=newer.as_uri()).code, "SERVICE_CHECK_FAILED")
         self.assertEqual(list(self.data.iterdir()), [], "nothing is kept")
         self.assertEqual(list(profiles.home().glob("*.json")), [])
+
+
+class PortTests(unittest.TestCase):
+    def test_a_service_port_is_never_one_bind_zero_hands_out(self):
+        """A test restarting its service on one port must not race the bind(0) ports of the modules beside it (#3996)."""
+        if sys.platform == "linux":
+            first, last = map(int, Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split())
+        else:
+            first, last = (int(subprocess.run(["sysctl", "-n", f"net.inet.ip.portrange.{name}"], check=True,
+                                              capture_output=True, text=True).stdout) for name in ("first", "last"))
+        self.assertTrue(SERVICE_PORTS.stop <= first or SERVICE_PORTS.start > last, (first, last))
+        self.assertIn(service_port(), SERVICE_PORTS)

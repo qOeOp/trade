@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import shutil
+import socket
 from datetime import date
 import tempfile
 from unittest.mock import patch
@@ -36,6 +38,26 @@ def _binary() -> str | None:
 
 BINARY = _binary()
 SKIP = f"needs Dolt {server.DOLT_VERSION} (RESEARCH_DOLT_BINARY or dolt on PATH)"
+
+# Below every ephemeral range in use (Linux 32768-60999, macOS 49152-65535), which bind(0) and outgoing connections
+# take their ports from.
+SERVICE_PORTS = range(20_000, 32_768)
+
+
+def service_port() -> int:
+    """A free port for a service a test starts more than once on the same port. A bind(0) port (server.free_port) is
+    free only at that instant: while the test's service is down, any bind(0) of the modules running beside it may take
+    it, and the next start fails to listen (#3996). A port outside the ephemeral range is only ever taken by another
+    service_port."""
+    while True:
+        port = random.choice(SERVICE_PORTS)
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+
 
 SOURCE = b"from nautilus_trader.trading import Strategy\n\n\nclass Fixture(Strategy):\n    pass\n"
 IMAGE_DIGEST = "sha256:" + "b" * 64

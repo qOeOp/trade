@@ -21,7 +21,7 @@ from unittest.mock import Mock, patch
 from ledger import db, first_run, publish, server, service
 from shared import paths, profiles, version
 from shared.refusals import refuse
-from tests.ledger.dolt import BINARY, SKIP
+from tests.ledger.dolt import BINARY, SKIP, service_port
 from tests.helpers import refused, tempdir
 
 
@@ -71,10 +71,8 @@ class FirstStartTests(unittest.TestCase):
                         patch.object(server, "binary", return_value=BINARY)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        with socket.socket() as held:  # held, so the setup port cannot be given the same number
-            held.bind(("127.0.0.1", 0))
-            self.port = held.getsockname()[1]
-            self.address = f"127.0.0.1:{server.free_port()}"
+        self.port = service_port()
+        self.address = f"127.0.0.1:{server.free_port()}"
         for signum in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
 
