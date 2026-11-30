@@ -25,12 +25,12 @@ def fail(message: str) -> Refusal:
     return Refusal("PAPER_RECOVERY_UNAVAILABLE", message)
 
 
-def digest(path: Path, size: int | None = None) -> str:
+def digest(path: Path) -> str:
     if path.is_symlink() or not path.is_file():
         raise fail(f"recovery original is missing or a symlink: {path.name}")
     result = hashlib.sha256()
     with path.open("rb") as stream:
-        remaining = path.stat().st_size if size is None else size
+        remaining = path.stat().st_size
         while remaining:
             data = stream.read(min(remaining, 1 << 20))
             if not data:

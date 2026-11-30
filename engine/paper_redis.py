@@ -41,8 +41,7 @@ class CacheUnavailable(Exception):
 
 
 class NativeCache:
-    def __init__(self, output: Path, identity: str, trader_id: str, *, port: int | None = None,
-                 rdb: Path | None = None):
+    def __init__(self, output: Path, identity: str, trader_id: str):
         self.output, self.identity = output, identity
         self.root = output / "recovery"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -51,23 +50,20 @@ class NativeCache:
         self.working = tempfile.TemporaryDirectory(prefix="paper-native-cache-")
         self.restored = checkpoint.read(output, identity) if (output / "events.jsonl").exists() else None
         directory = Path(self.working.name)
-        self.rdb = rdb or directory / "dump.rdb"
+        self.rdb = directory / "dump.rdb"
         if self.restored:
-            original = checkpoint.retain_used(output, self.restored)
-            if port is None:
-                # Never bootstrap from a mutable cache left behind by the process which crashed.
-                atomic(self.rdb, original.read_bytes())
-        if port is None:
-            try:
-                self.process, port = redis_child.start(
-                    directory, ["--dbfilename", "dump.rdb", "--save", "", "--appendonly", "no"], sys.stderr)
-            except FileNotFoundError:
-                raise checkpoint.fail("the pinned runtime does not carry the native cache service") from None
-            if not redis_child.ready(self.process, port):
-                exited = self.process.poll() is not None
-                self.close()
-                raise checkpoint.fail("the native cache service failed to load; its log and originals are retained"
-                                      if exited else "the native cache service did not become ready")
+            # Never bootstrap from a mutable cache left behind by the process which crashed.
+            atomic(self.rdb, checkpoint.retain_used(output, self.restored).read_bytes())
+        try:
+            self.process, port = redis_child.start(
+                directory, ["--dbfilename", "dump.rdb", "--save", "", "--appendonly", "no"], sys.stderr)
+        except FileNotFoundError:
+            raise checkpoint.fail("the pinned runtime does not carry the native cache service") from None
+        if not redis_child.ready(self.process, port):
+            exited = self.process.poll() is not None
+            self.close()
+            raise checkpoint.fail("the native cache service failed to load; its log and originals are retained"
+                                  if exited else "the native cache service did not become ready")
         self.port = port
         # (monotonic time of the first, count) of the PINGs unanswered in a row; None while the cache answers.
         self.unanswered: tuple[float, int] | None = None
