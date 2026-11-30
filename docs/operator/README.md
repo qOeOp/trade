@@ -81,7 +81,7 @@ Back up the Live root after each run ([Backing up the Live root](../../deploy/re
 
 | What | Where it lives | Copy |
 |---|---|---|
-| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, within 5 minutes of a change (the ledger service's publish round; `ledger publish` at once); a local backup when you run `ledger export --kind backup` |
+| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, within 5 minutes of a change (the ledger service's publish round; `ledger publish` at once); a local backup when you run `ledger export` |
 | Market directory | `$TRADE_DATA/market` | none: market-import recomputes it from Binance's archives |
 | Agent settings and API keys, chat threads | the `trade-ide_trade-ide-agent` volume | none |
 | Paper runs | the `paper` database in the same volume; run directories in `$TRADE_DATA/dolt/paper` | a local backup of the database in `$TRADE_DATA/dolt-backups/paper`, synced every 5 minutes while the service runs; never published |
@@ -91,12 +91,9 @@ After a research session, refresh the local backup and check the ledger against 
 which the ledger container has and the host need not:
 
 ```bash
-docker compose -f deploy/compose.yaml exec -T ledger python -m cli.main ledger export --kind backup
+docker compose -f deploy/compose.yaml exec -T ledger python -m cli.main ledger export
 docker compose -f deploy/compose.yaml exec -T ledger python -m cli.main ledger review   # HISTORY_UNCHECKED: no backup yet
 ```
-
-With [Dolt 2.7.2](https://github.com/dolthub/dolt/releases/tag/v2.7.2) on the host (`RESEARCH_DOLT_BINARY`),
-`ledger export --kind reproduce --output <new directory>` writes a complete copy outside the deployment.
 
 There is no restore command. A new host with empty directories, given the same DoltHub repository on its first
 start, clones the ledger from it; writes not yet published are lost. Keep `deploy/.env` (it names the images and

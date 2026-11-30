@@ -4,7 +4,6 @@ publish, mirror, sync)."""
 from __future__ import annotations
 
 from decimal import Decimal
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -180,32 +179,11 @@ def ledger_sql(profile: db.LedgerProfile, query: str, at: str | None) -> dict:
         return {"at": at, "ledger_commit": conn.resolved_commit, "columns": columns, "rows": found}
 
 
-def ledger_export(profile: db.LedgerProfile, kind: str, output: str | None, at: str | None) -> dict:
-    """ledger export: the full-history backup and reproduction manifest into a new directory
-    (reproduce), or the incremental backup sync to the profile's backup directory (backup)."""
-    if kind == "reproduce":
-        if not output:
-            raise refuse("USAGE_ERROR", "ledger export --kind reproduce needs --output")
-        target = Path(output).expanduser().absolute()
-        if os.path.lexists(target):
-            raise refuse("PATH_EXISTS", f"{target} already exists", missing=(str(target),))
-    else:
-        if profile.backup_root is None:
-            raise refuse("BACKUP_TARGET_UNSET", f"profile {profile.name} declares no backup directory",
-                         missing=("backup",))
-        target = Path(profile.backup_root)
-    created = not target.exists()
-    exported = admin.export_history(profile, target, at)
-    manifest = Path(exported["manifest_path"])
-    if hashlib.sha256(manifest.read_bytes()).hexdigest() != exported["content_hash"]:
-        if created:
-            shutil.rmtree(target, ignore_errors=True)
-        raise refuse("EXPORT_MISMATCH", f"{manifest} does not reread to the exported content hash",
-                     missing=(str(manifest),))
-    return {"kind": kind, "ledger_commit": exported["commit"], "target": str(target),
-            "backup_path": exported["backup_path"], "manifest_path": str(manifest),
-            "content_hash": exported["content_hash"], "runs": exported["runs"], "candidates": exported["candidates"]}
-
+def ledger_export(profile: db.LedgerProfile) -> dict:
+    """ledger export: the incremental full-history backup sync to the profile's backup directory."""
+    if profile.backup_root is None:
+        raise refuse("BACKUP_TARGET_UNSET", f"profile {profile.name} declares no backup directory", missing=("backup",))
+    return admin.back_up(profile, Path(profile.backup_root))
 
 
 def _ledger_init(args):
@@ -260,7 +238,7 @@ def ledger_review(args):
 
 
 def _ledger_export(args):
-    return ledger_export(db.profile(args.ledger, holds="research"), args.kind, args.output, args.at)
+    return ledger_export(db.profile(args.ledger, holds="research"))
 
 
 def ledger_publish(args):
@@ -392,20 +370,13 @@ COMMANDS = [
         "LEDGER_PERMISSION (the reader holds a write privilege); INVALID_REF, UNKNOWN_REF (--at); backup "
         "problems are findings, not refusals"), LEDGER,
          option("--since", help="the commit an earlier review checked (default: every commit)"), AT),
-    command(_ledger_export, "ledger", "export", "full-history backup and reproduction manifest", (
-        "runs, candidates and their sources, and the declaration tables (lines, targets, closings, registrations, "
-        "grid points, designs, source reviews, validations, judgments) at --at (reader)",
-        "<target>/backup (dolt_backup of the full history, synced to the head regardless of --at) and "
-        "<target>/reproduce/ (manifest.json, candidates, runs, one <table>.json per declaration table); target is "
-        "the new --output (reproduce) or the profile's backup directory (backup); no ledger write",
-        "kind, ledger_commit, target, backup_path, manifest_path, content_hash, runs, candidates (counts)",
-        "PATH_EXISTS (--output exists); BACKUP_TARGET_UNSET; EXPORT_PATH_INVALID (target in the service "
-        "directory, the checkout or a Git work tree, or not an export of this ledger); "
-        "BACKUP_DIVERGED; DOLT_BACKUP; LEDGER_UNAVAILABLE, LEDGER_PERMISSION (the service administrator cannot "
-        "connect, backup); EXPORT_MISMATCH"), LEDGER,
-         option("--kind", required=True, choices=("reproduce", "backup"),
-                help="reproduce: into a new --output directory; backup: sync to the profile's backup"),
-         option("--output", help="new directory (required for --kind reproduce)"), AT),
+    command(_ledger_export, "ledger", "export", "sync the full-history backup", (
+        "the ledger head (reader) and the profile's backup directory",
+        "<backup directory>/backup: dolt_backup of the full history, synced to the head; no ledger write",
+        "ledger_commit, backup_path",
+        "BACKUP_TARGET_UNSET; EXPORT_PATH_INVALID (the backup directory is in the service directory, the checkout or "
+        "a Git work tree, or exists without a backup); BACKUP_DIVERGED; DOLT_BACKUP; LEDGER_UNAVAILABLE, "
+        "LEDGER_PERMISSION (the service administrator cannot connect, backup)"), LEDGER),
     command(ledger_publish, "ledger", "publish", "push the ledger to its public DoltHub copy (administrator)", (
         "the administrator connection from service.json (the service must be running); origin, branches",
         "with --remote: origin (DoltHub only for the active ledger, file:// for any); the research branch to "
