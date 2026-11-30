@@ -36,8 +36,6 @@ CYCLE_EDGES = frozenset({
     "engine.live_session -> engine.live_brake",
     "engine.live_session -> engine.live_commands",
     "engine.live_session -> engine.live_connection",
-    "live.credentials -> live.runs",
-    "live.runs -> live.credentials",
 })
 
 
