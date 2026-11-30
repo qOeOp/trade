@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, suppress
 import json
+from pathlib import Path
 import re
 import select
 import subprocess
@@ -90,6 +91,35 @@ def runtime_default(args: list[str]) -> str:
     return ref
 
 
+def profiles(user: str, data: Path) -> list[str]:
+    """`docker` arguments of a container run as `user` with Paper's profiles (the research reader among them)."""
+    return ["--user", user, *UNPRIVILEGED, "--network", BACKEND, "--env", "TRADE_DOLT_HOST=ledger",
+            "--env", "TRADE_LEDGER_HOME=/run/trade/paper-profiles",
+            "--mount", f"type=volume,src={CONTROLLERS},dst=/run/trade/paper-profiles,readonly",
+            "--mount", f"type=volume,src={CONTROLLERS},dst={data / 'dolt'},readonly"]
+
+
+def read_only(reader: list[str]) -> list[str]:
+    """`docker run` arguments, up to its image, of a disposable read-only container with `reader` (`profiles`)."""
+    return ["run", "--rm", "--init", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16777216", *reader,
+            "--env", "HOME=/tmp"]
+
+
+def schema_check(service: str, reader: list[str], database: str) -> list[str]:
+    """The version of service image `service`'s `ledger service check` (the ledger's health check) of `database`."""
+    return [*read_only(reader), *limits("256m", "0.5"), service, "python", "-m", "cli.main", "ledger", "service",
+            "check", "--ledger", database]
+
+
+def mismatch(stderr: str) -> str | None:
+    """The generation a failed check's SCHEMA_MISMATCH refusal expects ("" when it names none); None otherwise."""
+    refusal = printed_refusal(stderr)
+    if refusal is None or refusal["code"] != "SCHEMA_MISMATCH":
+        return None
+    expected = refusal.get("expected")
+    return expected if isinstance(expected, str) and GENERATION.fullmatch(expected) else ""
+
+
 class PaperHost(DockerHost):
     ROUTER = PAPER_ROUTER
     ROUTES = "paper-router"
@@ -161,21 +191,7 @@ class PaperHost(DockerHost):
         user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER)
         if not user or any(char not in "0123456789:" for char in user):
             raise RuntimeError("the ledger service has no numeric unprivileged UID/GID")
-        return [
-            "--user",
-            user,
-            *UNPRIVILEGED,
-            "--network",
-            BACKEND,
-            "--env",
-            "TRADE_DOLT_HOST=ledger",
-            "--env",
-            "TRADE_LEDGER_HOME=/run/trade/paper-profiles",
-            "--mount",
-            f"type=volume,src={CONTROLLERS},dst=/run/trade/paper-profiles,readonly",
-            "--mount",
-            f"type=volume,src={CONTROLLERS},dst={self.config.data / 'dolt'},readonly",
-        ]
+        return profiles(user, self.config.data)
 
     def create_controller(self, name: str, service: str, runtime: str) -> None:
         revision(name, PAPER)
@@ -236,16 +252,12 @@ class PaperHost(DockerHost):
         found = {}
         for database in DATABASES:
             try:
-                self.docker("run", "--rm", "--init", "--read-only", "--tmpfs", "/tmp:rw,nosuid,size=16777216",
-                            *limits("256m", "0.5"), *self.common(), "--env", "HOME=/tmp", service,
-                            "python", "-m", "cli.main", "ledger", "service", "check", "--ledger", database,
-                            timeout=180)
+                self.docker(*schema_check(service, self.common(), database), timeout=180)
             except DockerFailure as error:
-                refusal = printed_refusal(error.stderr)
-                if refusal is None or refusal["code"] != "SCHEMA_MISMATCH":
+                expected = mismatch(error.stderr)
+                if expected is None:
                     raise
-                expected = refusal.get("expected")
-                found[database] = expected if isinstance(expected, str) and GENERATION.fullmatch(expected) else ""
+                found[database] = expected
         return found
 
     def runtime(self, name: str) -> str:
