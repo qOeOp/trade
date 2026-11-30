@@ -21,7 +21,7 @@ from shared.files import atomic_write
 from shared.refusals import refuse
 
 
-RULE = "usdt-perp-listed30d-v1"
+RULE = "usdt-perp-listed30d-v2"
 LISTED_DAYS = 30  # uncalibrated example value, fixed with the rule
 STABLECOINS = frozenset({"USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD"})
 # Index contracts by name, for when exchangeInfo no longer lists them (every one has archives).
