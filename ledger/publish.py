@@ -111,7 +111,7 @@ def where(profile: db.LedgerProfile) -> dict:
         with raw.cursor() as cursor:
             url = server.cursor_rows(cursor, "SELECT url FROM dolt_remotes WHERE name = %s", (server.REMOTE,))
             tracked = _tracked(cursor)
-            (head,), = server.cursor_rows(cursor, "SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+            head = _local_head(cursor)
             ledger = cursor_line(cursor)
     finally:
         raw.close()
@@ -132,19 +132,13 @@ def state(profile: db.LedgerProfile) -> dict:
         remote = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (TRACKING,))
         behind, diverged = None, False
         if list(local) != list(remote) and remote:
-            diverged = not _reader_ancestor(conn, remote[0][0], local[0][0])
+            with conn.raw.cursor() as cursor:
+                diverged = not _ancestor(cursor, remote[0][0], local[0][0])
             if not diverged:
                 behind = conn.rows("SELECT TIMESTAMPDIFF(SECOND, MIN(date), UTC_TIMESTAMP()) FROM dolt_log(%s)",
                                    (f"{remote[0][0]}..{local[0][0]}",))[0][0]
     return {"remote": found[0][0], "unpublished": list(local) != list(remote), "behind_seconds": behind,
             "diverged": diverged}
-
-
-def _reader_ancestor(conn, older: str, newer: str) -> bool:
-    try:
-        return conn.rows("SELECT DOLT_MERGE_BASE(%s, %s)", (older, newer))[0][0] == older
-    except Refusal:  # unrelated histories have no merge base
-        return False
 
 
 def _allowed(profile: db.LedgerProfile, url: str) -> None:
@@ -292,6 +286,11 @@ def _fetch(cursor, url: str, branch: str = db.BRANCH) -> str | None:
         raise refuse("PUBLISH_FAILED", f"{url} could not be fetched to check the push", missing=(url,)) from exc
 
 
+def _local_head(cursor) -> str:
+    (head,), = server.cursor_rows(cursor, "SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+    return head
+
+
 def _ancestor(cursor, older: str, newer: str) -> bool:
     try:
         return server.cursor_rows(cursor, "SELECT DOLT_MERGE_BASE(%s, %s)", (older, newer))[0][0] == older
@@ -347,7 +346,7 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
             _locked(cursor, profile, timed)
             onto_main(cursor, profile, url)
             _own_line(cursor, profile)
-            (head,), = server.cursor_rows(cursor, "SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+            head = _local_head(cursor)
             before = _remote_head(cursor)
             # A head another publish has pushed is confirmed by a fetch, and so is a remote never fetched yet.
             published = timed("fetch", _fetch, cursor, url) if before in (head, None) else before
@@ -391,7 +390,7 @@ def replace(profile: db.LedgerProfile, config: dict | None = None) -> dict:
             _allowed(profile, url)
             _locked(cursor, profile, timed)
             _own_line(cursor, profile)
-            (head,), = server.cursor_rows(cursor, "SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+            head = _local_head(cursor)
             timed("push", _push, cursor, profile, url, TAG)
             timed("push", _push, cursor, profile, url, PUSHED, True)
             published = timed("fetch", _fetch, cursor, url)
@@ -521,7 +520,7 @@ def onto_main(cursor, profile: db.LedgerProfile, url: str) -> None:
         cursor.execute("CALL DOLT_TAG(%s, %s)", (TAG, root))
         cursor.fetchall()
     if replacing:
-        (head,), = server.cursor_rows(cursor, "SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+        head = _local_head(cursor)
         _push(cursor, profile, url, TAG)
         _push(cursor, profile, url, PUSHED, True)
         if not _contains(cursor, _fetch(cursor, url), head):
