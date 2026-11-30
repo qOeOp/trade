@@ -118,11 +118,13 @@ class ClockTests(unittest.TestCase):
     def test_an_entry_and_a_comparison_read_the_venues_time_and_the_other_reads_do_not(self):
         reader = mock.Mock()
         reader.snapshot.side_effect = lambda symbols: {}
+        reader.wallet.side_effect = dict
         reader.clock.return_value = ["sample"]
         for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):
-                reader.clock.reset_mock()
+                reader.clock.reset_mock(), reader.snapshot.reset_mock()
                 session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"]})
                 result = commands.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)
                 self.assertEqual("clock" in result, clocked)
+                self.assertEqual(reader.snapshot.called, purpose != "brake")  # the brake reads the wallet alone (#3982)
