@@ -21,7 +21,7 @@ running, cut short and at a limit.
 
 - **soak** [loopback paper upgrade]: deployed-shape strategies on several contracts for accelerated hours on the
   loopback venue (`tests/live_loopback/`) or a temporary Paper run: memory, request weight against exchange limits,
-  restart and resume; upgrade from the last tag and a version-line bump on a scratch host with real images.
+  restart and resume; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
   traced to the code that wrote it; a log that starts later leaves the gap unexamined. A finding names a line's
@@ -75,7 +75,7 @@ running, cut short and at a limit.
 ## Audit
 
 - **checks** [any]: whether a test, eval or CI gate fails for a wrong product and passes a right one.
-- **fixed** [any]: `doctor.py recheck` on the code repairs whose test fails without them, of the closed issues and
-  the old rows `docs/plans/doctor/index.zh.md` links, longest without a held comment; name the ones left.
+- **fixed** [any]: `doctor.py recheck`, which says whose test fails without them, on the code repairs of the closed
+  issues and the old rows `docs/plans/doctor/index.zh.md` links, longest without a held comment; name the ones left.
 - **self** [any]: what the user found first, rerun claims overturned, lenses that ran and found
   nothing for several audits (say so).

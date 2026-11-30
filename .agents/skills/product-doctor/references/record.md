@@ -17,12 +17,13 @@ component, id, proof or remedy.
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
   and what it could cost, apart; source (`doctor`, `attach`, `user` or `user-bot`) and the `lenses.md` perspective
   that found it or, for the last two, should have.
-- Minor findings (SKILL.md step 6) are one issue per audit, titled so. A finding with no reach written is minor.
+- Minor findings (SKILL.md step 6) are one issue per audit, titled so; it is the audit's record (below), opened also
+  when it has none. A finding with no reach written is minor.
 - `authority` label: the remedy needs the user's authority. Nothing is done on it until the user's own
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a
   claim under 2 days old is left alone. The fixer starts from the issue, not the session that found it, and
-  reproduces it first, the only check after the refuter; if it does not reproduce, it replies with the proof and
+  reproduces it first; if it does not reproduce, it replies with the proof and
   fixes nothing.
   First read the object's other open findings; SKILL.md's Change check says when the fix is a restatement.
   One cause is one PR, with `Closes #N` and, where a test can catch it, a test that fails without the fix, as a
@@ -36,17 +37,18 @@ component, id, proof or remedy.
 
 `docs/plans/doctor/index.zh.md` keeps the shapes kept on purpose. Design decisions are `docs/plans/` files.
 
-## Record file
+## Audit record
 
-Write one only for a full or themed audit (theme, signals, what it left out), or a diagnosis whose examined scope no issue holds: in Chinese, as
-`docs/plans/doctor/<yyyy-mm-dd>-<topic>.zh.md`. It links findings and repeats none. It lands in a docs-only PR of its
-own, also when the task opens no other. Never edit it once written; later state belongs in the issues.
+A full or themed audit, or a diagnosis whose examined scope no issue holds, keeps this in its minor-findings issue's
+body. It links findings and repeats none; its body is never edited, later state goes in comments, and the records under
+`docs/plans/doctor/` stay as written.
 
 ```markdown
 # <date> <topic>
 
 | Item | Value |
 |---|---|
+| Theme | theme, the signals read and why it holds, what it left out |
 | Sessions | host, transcript file name, start and end time |
 | Audit session | host, model, session id, worktree and any PR this session itself wrote; unknown where the host does not show it |
 | Checkout / ledger | commit; ledger commits from … to … |
