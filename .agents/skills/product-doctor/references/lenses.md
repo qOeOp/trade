@@ -1,13 +1,13 @@
 # Perspectives
 
 A full audit exercises each line, recorded with `doctor.py run DIR ITEM OBJECT:SCENARIO`; brackets name the scenarios
-that must run at least (`any`: one of the pass's choosing); today's product may have more. Data that starts and ends together, one mode and the idle or
+that must run at least (`any`: one of the pass's choosing). Data that starts and ends together, one mode and the idle or
 successful state alone leave an object unexamined: take the tracks that start apart, the modes that differ, what is
 running, cut short and at a limit.
 
 ## Correctness
 
-- **results** [any]: one number against an outside original, a conservation sum, or an input made so its answer is known.
+- **results** [market]: a read-only invariant scan over every contract of the active market.
 - **flow** [single pool]: research end to end on a temporary ledger and market, `line select` to
   `line close`, then Paper and `paper compare`, then Live's research-side refusals, short windows,
   no credential and no run.
@@ -19,15 +19,13 @@ running, cut short and at a limit.
 
 ## Failure
 
-- **faults** [live docker]: fault fixtures (live loopback, fake Docker).
-- **interrupt** [any]: a many-step operation stopped after each step and resumed, on fakes that,
-  like the real thing, do not give back what the stopped step had consumed.
-- **operation** [any]: what an operator learns, and when, as a service degrades or a disk fills.
+- **soak** [loopback paper upgrade]: deployed-shape strategies on several contracts for accelerated hours on the
+  loopback venue (`tests/live_loopback/`) or a temporary Paper run: memory, request weight against exchange limits,
+  restart and resume; upgrade from the last tag and a version-line bump on a scratch host with real images.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
   traced to the code that wrote it; a log that starts later leaves the gap unexamined. A finding names a line's
   kind, count and time, never a Live or Paper record.
-- **lifecycle** [any]: first install, upgrade, idle, moving host, on copies.
 
 ## Contracts
 
@@ -77,8 +75,7 @@ running, cut short and at a limit.
 ## Audit
 
 - **checks** [any]: whether a test, eval or CI gate fails for a wrong product and passes a right one.
-- **fixed** [any]: `doctor.py recheck` on the closed issues longest without a held comment (`no test`: their own
-  probe, `--control-tree` the repair's parent) and the old rows linked in the header of
-  `docs/plans/doctor/index.zh.md`; name the ones left.
+- **fixed** [any]: `doctor.py recheck` on the code repairs whose test fails without them, of the closed issues and
+  the old rows `docs/plans/doctor/index.zh.md` links, longest without a held comment; name the ones left.
 - **self** [any]: what the user found first, rerun claims overturned, lenses that ran and found
   nothing for several audits (say so).
