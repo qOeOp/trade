@@ -34,9 +34,6 @@ COLUMNS = ("create_time", "symbol", "sum_open_interest", "sum_open_interest_valu
 RATIOS = files.METRICS_VALUES[1:]
 STEP = 300_000  # one row every five minutes
 SCALE = 16  # the most decimals an archive has used (2022); the metrics columns are decimal128(38, 16)
-# Binance publishes a day's archive the next day: a missing day that closed fewer days ago than this may be late or
-# briefly unreachable, so market.follow tries it every round.
-SETTLE_DAYS = 3
 
 
 def exact(text: str, label: str) -> str:
@@ -156,7 +153,7 @@ def _import(market: files.Market, month: date, start: int, end: int, cache: Path
                      missing=(symbol,))
     # A day missing within SETTLE_DAYS may still be published: the days after it wait, so a market day through them cannot
     # read a hole that fills in later. Older than that it is a hole the archive left.
-    settled = datetime.now(UTC).date() - timedelta(days=SETTLE_DAYS)
+    settled = datetime.now(UTC).date() - timedelta(days=sources.SETTLE_DAYS)
     waiting = [day for day in days if day not in found and day < max(found) and day >= settled]
     if waiting:
         found = {day: path for day, path in found.items() if day < waiting[0]}

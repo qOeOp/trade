@@ -43,6 +43,9 @@ KLINE_COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_t
 COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_time")
 KLINE_SCHEMA = pa.schema([("open_time", pa.int64()), *((name, pa.string()) for name in COLUMNS[1:6]),
                           ("close_time", pa.int64())])
+# Binance publishes a day's archive the next day: a missing day that closed fewer days ago than this may be late or
+# briefly unreachable, so market.follow tries it every round.
+SETTLE_DAYS = 3
 SYMBOL = re.compile(r"[^\W_]+\Z")  # letters and digits of any script; no separator, quote or underscore
 MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])\Z")
 _S3 = "{http://s3.amazonaws.com/doc/2006-03-01/}"

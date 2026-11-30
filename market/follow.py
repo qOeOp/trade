@@ -117,12 +117,12 @@ def missing(held: set[date], first: date, today: date, unpublished=()) -> dict[d
 def _fetched(cache: Path, symbol: str, days: list[date], today: date, memory: Memory) -> bool:
     """Download the published archives of `days` into the cache outside the import lock, so that retries and
     back-off never hold it; import_month then reads them from the cache. Whether any is published. A day closed
-    longer ago than metrics.SETTLE_DAYS with no archive is not asked for again until the process restarts."""
+    longer ago than sources.SETTLE_DAYS with no archive is not asked for again until the process restarts."""
     published = False
     for day in days:
         if sources.published(cache, sources.metrics_key(symbol, day.isoformat())) is not None:
             published = True
-        elif (today - day).days > metrics.SETTLE_DAYS:
+        elif (today - day).days > sources.SETTLE_DAYS:
             memory.unpublished.add((symbol, day))
     return published
 
