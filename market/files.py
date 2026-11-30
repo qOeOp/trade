@@ -334,11 +334,10 @@ def bar_months_through(market: Market) -> dict[date, date]:
 
 def followed_metrics(market: Market) -> dict[str, date]:
     """{contract: its last day} of the contracts whose metrics are followed, those holding a file in the table's newest
-    month or the one before it (the newer may not have begun for every contract) and still trading: through the last
-    day of the bars, or with bars after their last day (one whose bars stop by then, delisted, has nothing more to
-    wait for). market.follow keeps each current, whichever import added it."""
-    held, bars = entries(market, "metrics"), last_day(market, "bar")
-    if not held or bars is None:
+    month or the one before it (the newer may not have begun for every contract), but for one whose bars stop by its
+    last day: delisted, it has nothing more to wait for. market.follow keeps each current, whichever import added it."""
+    held = entries(market, "metrics")
+    if not held:
         return {}
     since = clock.day_ms((clock.ms_day(held[-1].start_ms) - timedelta(days=1)).replace(day=1))
     latest: dict[str, date] = {}
@@ -347,24 +346,27 @@ def followed_metrics(market: Market) -> dict[str, date]:
         if moment is not None:
             symbol = str(entry.symbol)
             latest[symbol] = max(latest.get(symbol, clock.ms_day(moment)), clock.ms_day(moment))
-    return {symbol: day for symbol, day in latest.items()
-            if day >= bars or any(batch.num_rows for batch in scan(
-                market, None, "bar", [symbol], clock.day_ms(day + timedelta(days=1))))}
+    bars = last_day(market, "bar")
+    return {symbol: day for symbol, day in latest.items() if bars is None or day >= bars or not _stopped(market, symbol, day)}
 
 
-def _metrics_day(market: Market) -> date | None:
-    """The last complete day of the followed metrics: the earliest of their contracts' last days."""
-    return min(followed_metrics(market).values(), default=None)
+def _stopped(market: Market, symbol: str, day: date) -> bool:
+    """Whether a contract's bars, held from the month before `day`'s on, end by `day`."""
+    since = clock.day_ms((day.replace(day=1) - timedelta(days=1)).replace(day=1))
+    last = max((pc.max(batch.column("ts_open")).as_py() for batch in scan(market, None, "bar", [symbol], since)
+                if batch.num_rows), default=None)
+    return last is not None and last < clock.day_ms(day + timedelta(days=1))
 
 
 def latest_day(market: Market) -> date | None:
     """The newest market day the market can name: the earlier of the last complete days of the bars and the followed
-    metrics. A month's last day waits for the next month's members, which its market day reads: named only once they
-    stand, that market day's membership never changes. None with no bars."""
+    metrics (the earliest of their contracts' last days). A month's last day waits for the next month's members,
+    which its market day reads: named only once they stand, that market day's membership never changes. None with no
+    bars."""
     bars = last_day(market, "bar")
     if bars is None:
         return None
-    metrics = _metrics_day(market)
+    metrics = min(followed_metrics(market).values(), default=None)
     day = bars if metrics is None else min(bars, metrics)
     after = day + timedelta(days=1)
     if after.day == 1 and not entries(market, "universe_month", None, clock.day_ms(after), clock.day_ms(clock.next_month(after))):

@@ -192,8 +192,9 @@ class Commits(Directory):
         market = files.open_market(self.profile, "reader")
         self.assertEqual(files.followed_metrics(market), {"BTCUSDT": date(2025, 2, 10)})
         self.assertEqual(files.latest_day(market), date(2025, 2, 10))
-        self.write([("metrics", FEB_1, "LAGUSDT", [metrics("LAGUSDT", [FEB + 6 * DAY])])])
-        self.assertEqual(files.latest_day(market), date(2025, 2, 7))
+        self.write([("metrics", FEB_1, "LAGUSDT", [metrics("LAGUSDT", [FEB + 6 * DAY])]),
+                    ("metrics", FEB_1, "ETHUSDT", [metrics("ETHUSDT", [FEB + 5 * DAY])])])  # its bars are not held
+        self.assertEqual(files.latest_day(market), date(2025, 2, 6))
 
     def test_a_months_last_day_waits_for_the_next_months_members(self):
         last = date(2025, 1, 31)
