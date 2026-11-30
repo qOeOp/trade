@@ -49,7 +49,7 @@ function Home() {
       <PhoneTop title="Runs" />
       <PhonePage>
         <Notices />
-        <PhoneHeading title="Live" aside={!read ? "Reading" : view.availability === "unavailable" && !view.runs.length ? "Not connected" : count(running, "running")} />
+        <PhoneHeading title="Live" aside={!read ? "Reading" : view.availability === "unavailable" && !view.runs.length ? view.reason === "LIVE_NOT_CONFIGURED" ? "Not on this IDE" : "Not connected" : count(running, "running")} />
         <div className="space-y-2 px-3">
           {live.map((r) => <LiveCard key={r.id} run={r} now={now} />)}
           {read && !live.length && <p className="text-dense text-fg-faint">No Live run. A run starts from the desktop.</p>}

@@ -50,14 +50,23 @@ test("the duration reads in years, months, days and hours, exactly, with no uppe
   assert.equal(model.ready(columns(view(), checked(), { edits: { duration_seconds: "0" } })), true);
 });
 
-test("where Live is not answering every column is still drawn, each row failing in plain words, never a code", () => {
+test("where Live is not answering every column is still drawn, each row it holds back waiting in plain words, never a code", () => {
   const closed = view({ availability: "unavailable", reason: "LIVE_UNAVAILABLE", credentials: { live: [], demo: [] }, planFields: [], notify: null });
   const cols = columns(closed);
   assert.equal(cols.length, 3);
   assert.equal(model.ready(cols), false);
   assert.match(model.unavailableReason(closed), /Live is not answering for this IDE/);
   assert.equal(row(cols, "leverage").reason, "Waits for Live (see above).", "the reason is said once, above the columns");
-  assert.equal(row(cols, "alone").mark, "fail");
+  for (const id of ["candidate", "history", "contracts", "leverage", "evidence", "paper", "key", "drawdown_brake", "alone"]) {
+    assert.equal(row(columns(closed, null, { source: null }), id).mark, "wait", `${id}: held back by Live, not failed`);
+  }
+  // An IDE with no Live (a workstation) says so, and points to the release host's IDE; its rows wait the same way.
+  const absent = { ...closed, reason: "LIVE_NOT_CONFIGURED" };
+  assert.match(model.unavailableReason(absent), /This IDE has no Live.*release host's IDE/);
+  assert.ok(columns(absent, null, { source: null }).flatMap((column) => column.rows).every((item) => item.mark !== "fail"));
+  // A row that does not depend on Live keeps its own answer: malformed contracts fail on their own words.
+  const typed = row(columns(closed, null, { edits: { contracts: "BTC" } }), "contracts");
+  assert.deepEqual([typed.mark, typed.reason], ["fail", "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."]);
   assert.doesNotMatch(JSON.stringify(cols), /LIVE_[A-Z_]+/);
   assert.match(model.checkBlocker({ view: closed, source: null }, false), /not answering/);
   assert.doesNotMatch(model.unavailableReason({ ...closed, reason: "LIVE_SOMETHING_NEW" }), /LIVE_/);

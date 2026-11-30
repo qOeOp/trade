@@ -72,8 +72,8 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
     { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? "Last research replay of this candidate" : "",
       editable: true, required: true, mark: symbols ? "pass" : "fail",
-      reason: closed ?? (contracts === null ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
-        : !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
+      reason: contracts !== null && !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
+        : closed ?? (!symbols ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
         : symbols.length > 1 ? "One strategy instance on each contract." : null) },
     { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
       required: true, mark: leverageOk ? "pass" : "fail",
@@ -172,15 +172,17 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
   ];
 }
 
-// While Live takes no run the page says why once, above the columns; each row it holds back says only this.
+// While Live takes no run the page says why once, above the columns; each row it holds back says only this, and is
+// marked unanswered, not failed: absent or away, Live has judged nothing.
 const WAITS = "Waits for Live (see above).";
 export function launchColumns(input: LaunchInput): LaunchColumn[] {
   const closed = unavailableReason(input.view) === null ? null : WAITS;
   const credential = selectedCredential(input.view, input.environment);
+  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && row.mark === "fail" ? { ...row, mark: "wait" as const } : row);
   return [
-    { id: "strategy", title: "Strategy", rows: strategy(input, closed) },
-    { id: "account", title: "Account", rows: account(input, closed, credential) },
-    { id: "limits", title: "Limits & start", rows: limits(input, closed) },
+    { id: "strategy", title: "Strategy", rows: held(strategy(input, closed)) },
+    { id: "account", title: "Account", rows: held(account(input, closed, credential)) },
+    { id: "limits", title: "Limits & start", rows: held(limits(input, closed)) },
   ];
 }
 
