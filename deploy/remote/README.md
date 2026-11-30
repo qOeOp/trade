@@ -134,8 +134,8 @@ the version reads the new ledger. The tick after removes every other archive it 
 generation's stays. Each of these ticks pauses Paper's writes while it works, and the tick that archives holds the
 same conditions as above; one step per tick keeps each tick within the release unit's start timeout. The market
 directory stays as it is, unless its members were recorded under another universe rule than the version's (a rule is
-raised only with a new line): then the archive takes its contents but the lock as well, and market import builds it
-anew from `TRADE_MARKET_ARGS`; until it has, Paper refuses windows the market does not cover. The tick after the cutover releases the version as any other; until
+raised only with a new line): then the archive takes its contents but the lock as well, and market import, started
+even if it was stopped, builds it anew from `TRADE_MARKET_ARGS`; until it has, Paper refuses windows the market does not cover. The tick after the cutover releases the version as any other; until
 then the routed earlier version cannot read the new ledger.
 
 `/var/lib/trade-release/generation.json` records the cutover's step. Every tick takes the next step before it

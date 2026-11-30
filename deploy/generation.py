@@ -253,11 +253,11 @@ def pruner(data: Path, name: str, service: str) -> list[str]:
 
 
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
-            stale: Callable[[Path], bool] | None = None) -> None:
+            stale: Callable[[Path], bool] | None = None) -> bool:
     """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says its members were
     recorded under another universe rule than this version's (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
-    it). Every step can run again after an interruption."""
+    it). Every step can run again after an interruption. Whether the market directory went into the archive."""
     target = data / ARCHIVE / name
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     for _, folder in MOVED:
@@ -291,6 +291,7 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
             if child.lstat().st_dev != device:
                 raise SystemExit(f"{child} is on another file system than {target}; nothing more was moved")
             os.rename(child, moved / child.name)
+    return moved.is_dir()
 
 
 def prune(data: Path, name: str) -> list[str]:
@@ -520,10 +521,12 @@ class Generation:
                 self.host.docker("rm", LEDGER)  # it holds the volume
             held()
             volume = VOLUME in self.host.docker("volume", "ls", "--format", "{{.Name}}").splitlines()
-            self.host.docker(*archiver(data, journal["archive"], service, volume, MIRROR), timeout=ARCHIVE_SECONDS)
+            taken = self.host.docker(*archiver(data, journal["archive"], service, volume, MIRROR),
+                                     timeout=ARCHIVE_SECONDS).split() == [MARKET]
             if volume:
                 self.host.docker("volume", "rm", VOLUME)  # the tgz holds all but the mirror
-            self.write({**journal, "phase": "archived"})
+            # A market the archive took is built anew by market import, even one that was stopped.
+            self.write({**journal, "phase": "archived", **({"market": "running"} if taken else {})})
             print(f"Archived the ledger's data in {data / ARCHIVE / journal['archive']}; the next tick starts the "
                   "new generation's ledger", flush=True)
         elif journal["phase"] == "archived":
@@ -565,8 +568,9 @@ def main(argv: list[str], stale: Callable[[Path], bool] | None = None) -> None:
     if len(argv) >= 3 and not ARCHIVE_NAME.fullmatch(argv[2]):
         raise SystemExit(f"{argv[2]} is not an archive name")
     if len(argv) in (3, 4, 5) and argv[0] == "archive":
-        archive(Path(argv[1]), argv[2], Path(argv[3]) if len(argv) > 3 else None, argv[4] if len(argv) == 5 else None,
-                stale)
+        if archive(Path(argv[1]), argv[2], Path(argv[3]) if len(argv) > 3 else None,
+                   argv[4] if len(argv) == 5 else None, stale):
+            print(MARKET)
     elif len(argv) == 3 and argv[0] == "prune":
         print(" ".join(prune(Path(argv[1]), argv[2])))
     else:

@@ -1,7 +1,7 @@
 """A new data generation on the release host and its shared parts (deploy/generation.py), with Docker, DoltHub, Paper
 and Live faked; the archive itself runs on temporary directories. Never a real ledger, volume or DoltHub repository."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 import io
 import json
 import os
@@ -79,9 +79,8 @@ class Docker:
             self.containers.discard(args[1])
             return ""
         if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
-            run_archive(*[str(self.volume) if item == MOUNTED else item
-                          for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
-            return ""
+            return run_archive(*[str(self.volume) if item == MOUNTED else item
+                                 for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
         if args[0] == "run" and "deploy.generation" in args:
             command = list(args[args.index("deploy.generation") + 1:])
             command = [str(self.volume) if item == MOUNTED else item for item in command]
@@ -458,6 +457,17 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue(self.generation.resume(B))
         self.assertEqual([call[-1] for call in self.host.composed], ["ledger"])
 
+    def test_a_stopped_market_import_starts_when_the_archive_took_the_market(self):
+        self.docker.containers.discard(MARKET_IMPORT)
+        (self.data / "market/universe_month").mkdir()
+        pq.write_table(pa.table({"universe_rule": ["usdt-perp-listed30d-v1"]}),
+                       self.data / "market/universe_month/2020-02.parquet")
+        self.assertTrue(self.due())
+        self.assertEqual(self.journal()["market"], "running")
+        self.assertTrue(self.generation.resume(B))
+        self.assertEqual([call[-1] for call in self.host.composed], ["ledger", "market-import"])
+        self.assertEqual(sorted(path.name for path in (self.data / "market").iterdir()), [])
+
     def test_an_interrupted_cutover_is_finished_by_the_next_ticks_from_its_step(self):
         self.docker.fail = "--workdir"  # the archive container died
         with self.assertRaises(RuntimeError):
@@ -694,10 +704,13 @@ class VersionTests(unittest.TestCase):
                 generation.place(where, wanted)
 
 
-def run_archive(*arguments) -> None:
-    """The archive as archiver's container runs it (ARCHIVER_SCRIPT, with the version's market code): DATA NAME [VOLUME [SKIP]]."""
-    with patch.object(sys, "argv", ["-c", "archive", *map(str, arguments)]):
+def run_archive(*arguments) -> str:
+    """The archive as archiver's container runs it (ARCHIVER_SCRIPT, with the version's market code): DATA NAME [VOLUME
+    [SKIP]]; what it printed."""
+    out = io.StringIO()
+    with patch.object(sys, "argv", ["-c", "archive", *map(str, arguments)]), redirect_stdout(out):
         exec(generation.ARCHIVER_SCRIPT, {})  # noqa: S102 (the module's own script)
+    return out.getvalue()
 
 
 class ArchiveTests(unittest.TestCase):
