@@ -148,6 +148,7 @@ def free_port() -> int:
 
 def _port_free(port: int) -> bool:
     with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as Dolt binds: a TIME_WAIT port is free
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:
@@ -432,6 +433,7 @@ def create_service(root: Path, dolt: str) -> dict:
               "root_password": secrets.token_urlsafe(24), "databases": {}, "secured": False}
     profile_directory.private_write(root / "service.json", {**config, "root_password": ""})
     start_service(root)
+    config = {**known_service(root), "root_password": config["root_password"]}  # its port may have moved
     conn = connect_root(config, password="")
     try:
         with conn.cursor() as cursor:

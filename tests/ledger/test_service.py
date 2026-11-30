@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import random
 from pathlib import Path
 import shutil
 import signal
@@ -675,5 +676,5 @@ class PortTests(unittest.TestCase):
     def test_a_service_port_is_drawn_once_while_its_holder_lives(self):
         """Two test processes never restart services on one port: a drawn port stays reserved (#3996)."""
         first = service_port()
-        with patch("random.choice", side_effect=[first, first + 1 if first + 1 in SERVICE_PORTS else first - 1]):
+        with patch("random.choice", side_effect=[first, *random.sample(SERVICE_PORTS, 50)]):
             self.assertNotEqual(service_port(), first)
