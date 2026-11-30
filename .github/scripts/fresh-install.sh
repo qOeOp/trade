@@ -124,7 +124,7 @@ done_
 step "Publish, backup and review in the ledger container (it has Dolt; the host needs none), and the page reading the ledger"
 # Writes only commit locally; the service publishes every 5 minutes, `ledger publish` at once.
 "${compose[@]}" exec -T ledger python -m cli.main ledger publish > "$work/publish.json"
-"${compose[@]}" exec -T ledger python -m cli.main ledger export --kind backup > "$work/backup.json"
+"${compose[@]}" exec -T ledger python -m cli.main ledger export > "$work/backup.json"
 "${compose[@]}" exec -T ledger python -m cli.main ledger review > "$work/review.json"
 jq -c '{ok, findings, limitations}' "$work/review.json"
 jq -e '.ok == true and .findings == [] and .limitations == []' "$work/review.json" >/dev/null

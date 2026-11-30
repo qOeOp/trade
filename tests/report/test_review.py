@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -91,38 +90,29 @@ class TamperTests(unittest.TestCase):
         self.assertEqual([item["record_id"] for item in missing], [str(self.unwitnessed["registration_id"])])
         with db.connect(self.profile, "writer") as writer:
             self.assertEqual(refused(review.review_all, writer).code, "LEDGER_PERMISSION")
-        exported = admin.export_history(self.profile, self.profile.backup_root)
-        manifest = json.loads(Path(exported["manifest_path"]).read_text())
-        self.assertEqual((manifest["ledger_name"], manifest["commit"], len(manifest["runs"])),
-                         (self.profile.name, exported["commit"], 1))
-        self.assertEqual(manifest["runs"][0]["research_registration"], self.registration)
-        self.assertTrue((Path(exported["backup_path"])).is_dir())
-        self.assertTrue((self.profile.backup_root / "reproduce" / "candidates" / "rsi@1.py").is_file())
+        backed_up = admin.back_up(self.profile, self.profile.backup_root)
+        self.assertEqual(admin.backup_head(Path(backed_up["backup_path"])), backed_up["ledger_commit"])
         with self.reader() as conn:
             backed = review.review_all(conn)
         self.assertEqual((backed["history"]["status"], backed["limitations"]), ("current", []))
         self.assertNotIn("BACKUP_BEHIND", codes(backed))
-        with patch.object(admin, "sync_backup"):
-            again = admin.export_history(self.profile, self.profile.backup_root)
-        self.assertEqual(again["runs"], 1, "an earlier export of this ledger is refreshed")
         self.admin_sql("CALL DOLT_COMMIT('--allow-empty', '-m', 'a later commit')")
         with self.reader() as conn:
             later = review.review_all(conn)
         self.assertEqual((later["history"]["status"], later["history"]["commits_behind"]), ("behind", 1))
         self.assertIn("BACKUP_BEHIND", codes(later), "U2: a backup behind the head is a finding")
 
-    def test_2_an_export_goes_outside_checkouts_and_refuses_a_broken_backup(self):
+    def test_2_a_backup_goes_outside_checkouts_and_refuses_a_broken_backup(self):
         inside = paths.REPOSITORY / "export-here"
-        self.assertEqual(refused(admin.export_history, self.profile, inside).code, "EXPORT_PATH_INVALID")
+        self.assertEqual(refused(admin.back_up, self.profile, inside).code, "EXPORT_PATH_INVALID")
         foreign = self.backups / "foreign"
         foreign.mkdir()
-        self.assertEqual(refused(admin.export_history, self.profile, foreign).code, "EXPORT_PATH_INVALID")
-        broken = self.backups / "broken"
-        with patch.object(admin, "sync_backup"):
-            admin.export_history(self.profile, broken)
-        (broken / "backup").write_text("not a backup directory")
-        self.assertEqual(refused(admin.export_history, self.profile, broken).code,
-                         "DOLT_BACKUP")
+        (foreign / "notes.txt").write_text("another program's files")
+        self.assertEqual(refused(admin.back_up, self.profile, foreign).code, "EXPORT_PATH_INVALID")
+        broken = self.backups / "broken" / "backup"
+        broken.mkdir(parents=True)
+        (broken / "chunk").write_text("not a Dolt store")
+        self.assertEqual(refused(admin.back_up, self.profile, broken.parent).code, "DOLT_BACKUP")
 
     def test_3_the_out_of_sample_report_lists_the_registration_family_and_no_verdict(self):
         found = comparison.validation_report(self.profile, self.witnessed["registration_id"])
@@ -176,7 +166,7 @@ class TamperTests(unittest.TestCase):
                                                              "'rsi' AND revision = 1")
         self.admin_sql("UPDATE candidate SET description = 'rewritten' WHERE strategy_id = 'rsi' AND revision = 1",
                        "CALL DOLT_COMMIT('-a', '-m', 'tamper: change a row')")
-        backed = admin.export_history(self.profile, self.profile.backup_root)["commit"]
+        backed = admin.back_up(self.profile, self.profile.backup_root)["ledger_commit"]
         self.admin_sql("CALL DOLT_COMMIT('--amend', '--allow-empty', '-m', 'tamper: amend the backed-up head')")
         self.admin_sql("SET FOREIGN_KEY_CHECKS = 0",
                        "INSERT INTO trial_instrument (trial_id, symbol) VALUES (9999, 'AAAUSDT')",
@@ -189,7 +179,7 @@ class TamperTests(unittest.TestCase):
         changed = next(item for item in found["findings"] if item["code"] == "ROW_CHANGED")
         self.assertEqual((changed["table"], changed["record_id"]), ("candidate", rsi))
         # the backup of the amended head is evidence: the next backup sync refuses rather than overwrite it
-        self.assertEqual(refused(admin.export_history, self.profile, self.profile.backup_root).code, "BACKUP_DIVERGED")
+        self.assertEqual(refused(admin.back_up, self.profile, self.profile.backup_root).code, "BACKUP_DIVERGED")
         self.assertEqual(admin.backup_head(admin.backup_path(self.profile)), backed)
         with self.reader() as conn:
             again = review.review_all(conn)
@@ -254,27 +244,6 @@ class SealedTamperTests(unittest.TestCase):
                 self.assertEqual(codes(found), ["BACKUP_UNREADABLE"])
                 self.assertEqual((found["history"]["status"], found["limitations"]),
                                  ("unreadable", [review.HISTORY_UNCHECKED]))
-
-    def test_3_an_export_replaced_while_failing_keeps_the_earlier_one(self):
-        destination = self.backups / "export"
-        no_backup = patch.object(admin, "sync_backup")
-        no_backup.start()
-        self.addCleanup(no_backup.stop)
-        first = admin.export_history(self.world.profile, destination)
-        original = Path.rename
-
-        def failing(self_path, target):
-            if self_path.name.startswith(".reproduce.") and not self_path.name.startswith(".reproduce.old."):
-                raise OSError("disk full")
-            return original(self_path, target)
-
-        with patch.object(Path, "rename", failing), self.assertRaises(OSError):
-            admin.export_history(self.world.profile, destination)
-        manifest = json.loads((destination / "reproduce" / "manifest.json").read_text())
-        self.assertEqual(manifest["commit"], first["commit"], "the earlier export is still in place")
-        again = admin.export_history(self.world.profile, destination)
-        self.assertEqual(sorted(path.name for path in destination.iterdir()), ["reproduce"])
-        self.assertEqual(again["runs"], 2)
 
     def test_4_a_cycle_amended_into_the_ingest_commit_is_found(self):
         (message,), = self.world.service.sql(self.world.profile, "SELECT message FROM dolt_log LIMIT 1")

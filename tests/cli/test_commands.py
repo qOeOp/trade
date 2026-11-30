@@ -396,11 +396,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn("WITNESS_MISSING", {finding["code"] for finding in review["findings"]})  # the failed witness
         self.assertEqual(code, 1)
         self.assertEqual(review["runs_checked"], 2)
-        self.refused("BACKUP_TARGET_UNSET", "ledger", "export", *ledger, "--kind", "backup")
-        export = self.ok("ledger", "export", *ledger, "--kind", "reproduce", "--output", str(self.tmp / "export"))
-        self.assertEqual(export["runs"], 2)
-        self.assertTrue(Path(export["manifest_path"]).is_file())
-        self.refused("PATH_EXISTS", "ledger", "export", *ledger, "--kind", "reproduce", "--output", str(self.tmp / "export"))
+        self.refused("BACKUP_TARGET_UNSET", "ledger", "export", *ledger)
 
     def test_init_creates_a_profile_once_and_reads_it_back(self):
         home = self.tmp / "init-home"

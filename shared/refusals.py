@@ -286,10 +286,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                            "months and covers the window.",),
     "COVERAGE_INCOMPLETE": ("Export the market inputs for the whole warm-up and trading interval again.",),
     # Export and backup (ledger/admin.py)
-    "EXPORT_PATH_INVALID": ("Choose a new directory outside the service directory and any checkout, or this ledger's "
-                            "earlier export. A directory holding `backup` or `backup.partial` and no "
-                            "`reproduce/manifest.json` is a first export that was interrupted: check that "
-                            "nothing else is in it, then the operator may move or delete it and the export be rerun.",),
+    "EXPORT_PATH_INVALID": ("Declare a backup directory outside the service directory and any checkout that is empty "
+                            "or holds this ledger's backup.",),
     "DOLT_BACKUP": ("Check the backup directory and the service, then rerun the export.",),
     "BACKUP_DIVERGED": ("Run `ledger review` and report the finding; a backup is replaced "
                         "only with the user's authority.",),
@@ -355,8 +353,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "WRITE_VIA_SQL": ("Write only through the declared commands; read with one SELECT.",),
     "PRECHECK_NOT_FOUND": ("Run `replay precheck` for the candidate on the image, then review that trial.",),
     "RUNTIME_UNRESOLVED": ("Pass the image the precheck ran on, by tag or digest.",),
-    "BACKUP_TARGET_UNSET": ("Export with `ledger export --kind reproduce --output <new directory>`.",),
-    "EXPORT_MISMATCH": ("Rerun the same export; report the disk if it persists.",),
+    "BACKUP_TARGET_UNSET": ("Declare a backup directory for the profile when it is made (`ledger init --backup-root`).",),
     "LEDGER_NOT_INITIALIZED": ("Initialize it with `ledger init` (or `ledger temp` for a test ledger).",),
     "SERVICE_START_FAILED": ("Inspect the service log (in the service directory, or `docker compose logs ledger`), "
                              "then rerun `ledger service start`.",),

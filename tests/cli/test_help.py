@@ -81,7 +81,7 @@ class UsageRefusalTests(unittest.TestCase):
             args.run = handler
             return dispatch(args, runner_argv)
         with contextlib.redirect_stderr(err), mock.patch.object(main, "_dispatch", parsed):
-            self.assertEqual(main.main(["ledger", "export", "--kind", "reproduce"]), 1)
+            self.assertEqual(main.main(["ledger", "export"]), 1)
         refusal = json.loads(err.getvalue())
         self.assertEqual((refusal["code"], refusal["message"], refusal["missing"]),
                          ("USAGE_ERROR", "needs --output", ["--output"]))

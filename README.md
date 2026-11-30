@@ -132,13 +132,12 @@ accounts and branch grant it created; grants and accounts left by a dropped data
 name are replaced. Rebuilding the active ledger needs the user's authority:
 
 1. Stop every session that uses it. With the code of the old schema generation (a new generation's
-   code refuses the old ledger with SCHEMA_MISMATCH), sync its backup with `ledger export --kind
-   backup` and write the full export outside the checkout with `ledger export --kind reproduce
-   --output <archive>`; then move its profile file (`research.json` in the profile directory) and
-   its backup directory into the archive.
+   code refuses the old ledger with SCHEMA_MISMATCH), sync its backup with `ledger export`; then move
+   its profile file (`research.json` in the profile directory) and its backup directory (the whole
+   history, readable by Dolt) into an archive outside the checkout.
 2. Drop the database as the service administrator (`root`, password in the service's `service.json`).
 3. Run the `ledger init` above with the same name and `RESEARCH_DOLT_BINARY` pointing at Dolt 2.7.2,
-   then `ledger export --kind backup` and `ledger review`.
+   then `ledger export` and `ledger review`.
 
 Tests, demos and engineering trials use
 `ledger temp` (a throwaway service and database under the temporary root, its profile file printed

@@ -1,12 +1,10 @@
-"""Export and backup (`ledger.export_history`), and the two facts the whole-ledger
-review needs from here: that a connection is a reader, and the head commit of the latest backup.
+"""The full-history backup (`ledger.back_up`), and the two facts the whole-ledger review needs from
+here: that a connection is a reader, and the head commit of the latest backup.
 
-Records are read only through the reader account at one exact version. The full-history backup is
-an incremental dolt_backup sync by the service's administrator (the only account that may run it),
-to `<destination>/backup` outside the service directory and any Git work tree; its head is read
-back by Dolt from a temporary repository linked to the backup's table files, never a full
-restore. The reproduction manifest beside it, `<destination>/reproduce/`, lists every exported
-run's replay identity; replaying from it can be checked with engine.compare_reports.
+The backup is an incremental dolt_backup sync by the service's administrator (the only account that
+may run it), to `<backup directory>/backup` outside the service directory and any Git work tree; its
+head is read back by Dolt from a temporary repository linked to the backup's table files, never a
+full restore.
 
 A sync that would replace a backup whose head is no commit of the history (another database's
 backup, or a rewritten commit) is refused, since dolt_backup overwrites it silently (measured on
@@ -15,10 +13,7 @@ Dolt 2.4.2 and 2.7.2).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -28,20 +23,12 @@ from typing import overload
 
 import pymysql
 
-from ledger import db, metrics, server, strategies
+from ledger import db, server
 from shared import paths
 from shared.refusals import refuse
 
 
-EXPORT_FORMAT = "ledger-export-v3"
-# The declaration tables an export carries whole, with their order: decisions a replay cannot give back.
-DECLARATIONS = (("research_line", "line_id"), ("line_target", "target_id"), ("line_close", "line_id"),
-                ("comparison_design", "design_id"), ("source_review", "review_id"),
-                ("research_registration", "registration_id"), ("registration_grid_point", "registration_id, source_sha256"),
-                ("validation_registration", "registration_id"), ("judgment", "judgment_id"),
-                ("judgment_subject", "judgment_id, seq"))
-MANIFEST = "manifest.json"
-BACKUP, REPRODUCE = "backup", "reproduce"
+BACKUP = "backup"
 WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE")
 # Dolt's chunk-store file names: table files and archives are named by their content; the journal
 # has one fixed name and is appended to.
@@ -152,21 +139,11 @@ def _check_destination(profile: db.LedgerProfile, destination: Path) -> Path:
             or destination.resolve().is_relative_to(paths.REPOSITORY.resolve()) or _inside_work_tree(destination)):
         raise refuse("EXPORT_PATH_INVALID", f"{destination} lies inside the ledger service directory or a Git work tree",
                      missing=(str(destination),))
-    if destination.exists():
-        manifest = destination / REPRODUCE / MANIFEST
-        try:
-            value = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            value = None
-        if not isinstance(value, dict) or value.get("ledger_name") != profile.name or value.get(
-                "database") != profile.database:
-            raise refuse("EXPORT_PATH_INVALID", f"{destination} exists and is no export of ledger {profile.name}",
-                         missing=(str(destination),))
+    if (destination.exists() and not (destination / BACKUP).is_dir()
+            and any(path.name != f"{BACKUP}.partial" for path in destination.iterdir())):
+        raise refuse("EXPORT_PATH_INVALID", f"{destination} holds other files and no backup of ledger {profile.name}",
+                     missing=(str(destination),))
     return destination
-
-
-def _json(value) -> bytes:
-    return (json.dumps(value, sort_keys=True, indent=1, ensure_ascii=False, default=str) + "\n").encode("utf-8")
 
 
 def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
@@ -202,86 +179,12 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
                      missing=(str(target),))
 
 
-def _run_record(conn: db.LedgerConnection, trial_id: int) -> dict:
-    loaded = metrics.load_run(conn, trial_id)
-    capture, trial, run = loaded["capture"], loaded["trial"], loaded["run"]
-    coverage = capture.get("input_coverage") if isinstance(capture.get("input_coverage"), Mapping) else {}
-    start = capture.get("start") or {}
-    return {"run": run, "trial": trial, "sealed": loaded["sealed"],
-            "returns": [[ts, value, metrics.money(mean) if mean is not None else None]
-                        for ts, value, mean in loaded["returns"]],
-            "cycles": [{key: (metrics.money(item) if isinstance(item, metrics.Decimal) else item)
-                        for key, item in cycle.items()} for cycle in loaded["cycles"]],
-            "replay_identity": {"trial_id": trial_id, "purpose": trial["purpose"],
-                                "source_sha256": trial["source_sha256"], "image_ref": trial["image_ref"],
-                                "image_digest": trial["image_digest"], "runtime_identity": start.get("runtime_identity"),
-                                "input_identity": start.get("input_identity"),
-                                "effective_config": coverage.get("effective_config"),
-                                "market_day": trial["market_day"],
-                                "window": {"input_start": trial["input_start"], "trade_start": trial["trade_start"],
-                                           "trade_end": trial["trade_end"]},
-                                "fingerprints": run["fingerprints"],
-                                "research_registration": trial["research_registration_id"],
-                                "validation_registration": trial["validation_registration_id"]}}
-
-
-def export_history(profile: db.LedgerProfile, destination: Path, at: str | None = None) -> dict:
-    """Export the ledger at one exact version through the reader account: the full-history backup
-    and the reproduction manifest with candidate sources, run rows, sealed results,
-    daily series, position cycles, registrations and judgments, and every run's replay identity."""
+def back_up(profile: db.LedgerProfile, destination: Path) -> dict:
+    """Sync the full history to `<destination>/backup` (sync_backup); a backup of another history there is refused."""
     destination = _check_destination(profile, destination)
-    with db.read_as_of(profile, at) as conn:
+    with db.read_as_of(profile) as conn:
         require_reader(conn)
-        commit = db.head_commit(conn)
-        records = {trial_id: _run_record(conn, trial_id)
-                   for (trial_id,) in conn.rows("SELECT trial_id FROM run ORDER BY trial_id")}
-        candidates = conn.dicts("SELECT strategy_id, revision, source_sha256 FROM candidate ORDER BY strategy_id, revision")
-        files: dict[str, bytes] = {}
-        listed = []
-        for row in candidates:
-            ref = f"{row['strategy_id']}@{row['revision']}"
-            found = strategies.read_candidate(conn, ref)
-            if hashlib.sha256(found["source"]).hexdigest() != row["source_sha256"]:
-                raise refuse("LEDGER_CORRUPT", f"the source of {ref} differs from its stored hash", missing=(ref,))
-            path = f"candidates/{ref}.py"
-            files[path] = found["source"]
-            listed.append({"candidate": ref, "source_sha256": row["source_sha256"], "path": path})
-        for trial_id, record in records.items():
-            files[f"runs/{trial_id}.json"] = _json(record)
-        for table, order in DECLARATIONS:
-            files[f"{table}.json"] = _json(conn.dicts(f"SELECT * FROM {table} ORDER BY {order}"))
-        head = db.resolve_commit(conn, db.BRANCH)
-    images = sorted({record["replay_identity"]["image_ref"] for record in records.values()})
-    market_days = sorted({record["replay_identity"]["market_day"] for record in records.values()
-                             if record["replay_identity"]["market_day"]})
-    manifest = {"format": EXPORT_FORMAT, "ledger_name": profile.name, "database": profile.database, "at": at,
-                "commit": commit, "candidates": listed,
-                "runs": [record["replay_identity"] for record in records.values()],
-                "images": images, "market_days": market_days,
-                "files": {path: hashlib.sha256(data).hexdigest() for path, data in sorted(files.items())},
-                "check": "replay each run by its identity (replay.reproduce) and compare with engine.compare_reports"}
-    encoded = _json(manifest)
+        head = db.head_commit(conn)
     backup = backup_path(profile, destination)
     sync_backup(profile, backup, head)
-    staging = destination / f".{REPRODUCE}.{os.getpid()}"
-    shutil.rmtree(staging, ignore_errors=True)
-    for path, data in {**files, MANIFEST: encoded}.items():
-        target = staging / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    final = destination / REPRODUCE
-    retired = destination / f".{REPRODUCE}.old.{os.getpid()}"
-    shutil.rmtree(retired, ignore_errors=True)
-    if final.exists():
-        final.rename(retired)  # the old export moves aside, the new one moves in, then the old one goes
-    try:
-        staging.rename(final)
-    except OSError:
-        if retired.exists() and not final.exists():
-            retired.rename(final)  # the earlier export stays in place
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    shutil.rmtree(retired, ignore_errors=True)
-    return {"at": at, "commit": commit, "ledger_name": profile.name, "backup_path": str(backup),
-            "candidates": len(listed), "runs": len(records), "images": images, "market_days": market_days,
-            "manifest_path": str(final / MANIFEST), "content_hash": hashlib.sha256(encoded).hexdigest()}
+    return {"ledger_commit": head, "backup_path": str(backup)}
