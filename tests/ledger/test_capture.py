@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -289,58 +288,6 @@ class CaptureTests(LedgerCase):
             self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, oversized_id, oversized, EXITED,
                                                                          DONE)), "EXECUTION_CAPTURE_LIMIT")
         self.assertEqual(execution.read_capture(self.conn, oversized_id)["status"], "missing")
-
-    def recovery_case(self, native_exit: int = 1, reports: dict | None = None) -> tuple[int, Path, Path]:
-        stages = {"native": {"state": "exited", "exit_code": native_exit}, "audit": None}
-        workdir = self.workdir({"native.stdout.txt": b"y" * 64, **(reports or {})})
-        trial_id = self.trial(workdir, "precheck")
-        process(workdir, trial_id, stages)
-        with patch.object(execution, "PRECHECK_CAPTURE_LIMIT", 32):
-            caught = refused(execution.seal_capture, self.conn, trial_id, workdir, stages, DONE)
-        receipt = workdir / execution.HOST_ERROR
-        receipt.write_text(json.dumps(caught.as_dict()))
-        return trial_id, workdir, receipt
-
-    def test_recovered_bytes_are_appended_apart_and_the_capture_stays_missing(self):
-        trial_id, workdir, receipt = self.recovery_case()
-        recovered = execution.recover_capture(self.profile, trial_id, workdir, receipt)
-        self.assertEqual((recovered["bundle"], recovered["original_capture"]), (f"trial-{trial_id}-recovery", "missing"))
-        self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "missing")
-        stored = self.service.sql(self.profile, "SELECT path FROM evidence WHERE bundle = %s ORDER BY path",
-                                  (recovered["bundle"],))
-        self.assertIn(("native.stdout.txt",), stored)
-
-    def test_after_recovery_the_trial_is_never_sealed(self):
-        trial_id, workdir, receipt = self.recovery_case(native_exit=1)
-        execution.recover_capture(self.profile, trial_id, workdir, receipt)
-        (workdir / "native.stdout.txt").unlink()
-        chosen = {"native": {"state": "exited", "exit_code": 0}, "audit": None}
-        process(workdir, trial_id, chosen)
-        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, chosen, DONE)),
-                         "BUNDLE_EXISTS")
-        self.assertEqual(execution.read_capture(self.conn, trial_id)["status"], "missing")
-
-    def test_recovery_applies_only_to_a_refused_precheck_with_its_originals(self):
-        trial_id, workdir, receipt = self.recovery_case()
-        captured = self.workdir({})
-        captured_id = self.trial(captured, "precheck")
-        self.seal(captured_id, captured)
-        self.assertEqual(self.refused(lambda: execution.recover_capture(self.profile, captured_id, captured, receipt)),
-                         "RECOVERY_NOT_APPLICABLE")
-        other = self.workdir({})
-        self.assertEqual(self.refused(lambda: execution.recover_capture(self.profile, trial_id, other, receipt)),
-                         "RECOVERY_NOT_APPLICABLE")
-        wrong = workdir / "other-error.json"
-        wrong.write_text(json.dumps({"code": "LEDGER_UNAVAILABLE"}))
-        self.assertEqual(self.refused(lambda: execution.recover_capture(self.profile, trial_id, workdir, wrong)),
-                         "RECOVERY_INCOMPLETE")
-        exited_ok, ok_dir, ok_receipt = self.recovery_case(native_exit=0)
-        self.assertEqual(self.refused(lambda: execution.recover_capture(self.profile, exited_ok, ok_dir, ok_receipt)),
-                         "RECOVERY_INCOMPLETE")
-        (workdir / "source" / "strategy.py").write_bytes(b"# another source\n")
-        self.assertEqual(self.refused(lambda: execution.recover_capture(self.profile, trial_id, workdir, receipt)),
-                         "EXECUTION_IDENTITY")
-        shutil.rmtree(other)
 
 
 class VerifyCoverageTests(unittest.TestCase):

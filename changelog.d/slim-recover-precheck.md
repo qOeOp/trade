@@ -1,0 +1,1 @@
+- Breaking: the `execution recover` command is gone, and with it the precheck-only `trial-N-recovery` bundle it wrote; nothing read that bundle. A research or validation replay refused for size still stores its recovery material with its invalid run (#4008).

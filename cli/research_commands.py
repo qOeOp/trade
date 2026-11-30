@@ -1,4 +1,4 @@
-"""The research records: candidate, evidence, execution, judgment, line, registration, hypothesis, research, source and validation."""
+"""The research records: candidate, evidence, judgment, line, registration, hypothesis, research, source and validation."""
 
 from __future__ import annotations
 
@@ -16,13 +16,13 @@ from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, R
                         refusal_json)
 from cli.ledger_commands import ledger_export
 from cli.strategy_stub import STRATEGY_STUB
-from ledger import db, evidence, execution, judgments, lines, strategies
+from ledger import db, evidence, judgments, lines, strategies
 from shared import profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-NOUNS = {"candidate": "candidates", "evidence": "Agent evidence bundles", "execution": "execution captures",
+NOUNS = {"candidate": "candidates", "evidence": "Agent evidence bundles",
          "judgment": "Agent judgments", "line": "research lines", "registration": "registrations",
          "hypothesis": "registered hypotheses", "research": "research facts", "source": "independent source reviews",
          "validation": "out-of-sample validations"}
@@ -175,15 +175,7 @@ def evidence_export(args):
     return {"bundle": args.bundle, "at_commit": commit, "path": str(target), "files": listed}
 
 
-# execution, judgments, lines
-
-def execution_recover(args):
-    """Recovered bytes of a kept precheck directory, marked recovery material."""
-    recovered = execution.recover_capture(_research(args), args.trial_id, Path(args.workdir),
-                                          Path(args.failure_receipt))
-    return {"trial_id": args.trial_id, "recovery_bundle": recovered["bundle"], "original_capture": "missing",
-            "limitation": recovered["limitation"], "ledger_commit": recovered["ledger_commit"]}
-
+# judgments, lines
 
 SUBJECT_FORM = "role=ROLE,candidate=ID@N | [role=about,]trial=N | [role=about,]registration=N"
 SUBJECT_ROLES_HELP = (" | ".join(judgments.CANDIDATE_ROLES) + " name a candidate; "
@@ -505,18 +497,6 @@ COMMANDS = [
         "bundle, at_commit, path, files [{name, sha256, bytes}]",
         "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
          option("--bundle", required=True, help="bundle name"), OUTPUT, AT),
-    command(execution_recover, "execution", "recover", "append recovered bytes of a kept precheck directory", (
-        "the precheck trial and its start receipt (writer, head); --failure-receipt (an EXECUTION_CAPTURE_LIMIT "
-        "refusal); process.json and the capture files in --workdir (the receipt's own workdir)",
-        "the bundle trial-<id>-recovery (the files, recovery.json, host-error.json), marked recovery material; "
-        "the original capture stays missing; the same bytes again are a replay",
-        "trial_id, recovery_bundle, original_capture (missing), limitation, ledger_commit",
-        "RECOVERY_NOT_APPLICABLE (not a precheck, capture present, another workdir, or the trial has a run or "
-        "a registration relies on it); RECOVERY_INCOMPLETE (another receipt, or required reports absent); TRIAL_NOT_FOUND; "
-        "EXECUTION_IDENTITY; BUNDLE_EXISTS (a different recovery exists)"), LEDGER,
-         option("--trial-id", required=True, type=int, help="the precheck trial whose capture was refused"),
-         option("--workdir", required=True, help="the kept precheck directory"),
-         option("--failure-receipt", required=True, help="the failure receipt the refusal wrote")),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "--body (a regular UTF-8 file); the line, subjects and superseded judgment (writer, head)",
         "one judgment row and its subject rows; the same content again is a replay",
