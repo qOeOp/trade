@@ -1,7 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { DemoBadge } from "../live/DemoBadge";
 import { useNow } from "../../ui/hooks/useNow";
-import { FilterChips } from "../../ui/FilterChips";
 import { Segmented } from "../../ui/Segmented";
 import { TextButton } from "../../ui/TextButton";
 import { Icon } from "../../icons/Icon";
@@ -39,7 +38,7 @@ export function RunMenuList({ close }: { close: () => void }) {
   const paperPhase = (state: string): Phase => (ACTIVE.has(state) ? "active" : "ended");
   const counts = (k: Kind, p: Phase) => k === "live" ? view.runs.filter((r) => p === "all" || livePhase(r) === p).length
     : order.filter((r) => p === "all" || paperPhase(r.state) === p).length;
-  const chips = (k: Kind, value: Phase) => <FilterChips label="Phase" value={value} onChange={setPhase} items={PHASES[k].map(([id, name]) => ({ id, label: name, count: counts(k, id) }))} />;
+  const chips = (k: Kind, value: Phase) => <Segmented look="chips" label="Phase" value={value} onChange={setPhase} items={PHASES[k].map(([id, name]) => ({ id, label: name, count: counts(k, id) }))} />;
   const find = query.trim().toLowerCase();
   const liveList = (live: readonly LiveRun[]) => {
     const groups = new Map<string, LiveRun[]>();
