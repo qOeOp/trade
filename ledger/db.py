@@ -177,9 +177,10 @@ def init(name: str, database: str, service_root: Path, kind: profile_directory.K
                 raise refuse("ISOLATION_BREACH", "an active ledger keeps its service and backup outside the "
                                                  "source checkout and temporary roots")
     dolt = server.binary(dolt_binary)
-    config = server.known_service(service_root) if (service_root / "service.json").exists() else \
+    if not (service_root / "service.json").exists():
         server.create_service(service_root, dolt)
     server.start_service(service_root)
+    config = server.known_service(service_root)  # read after the start, which may have moved its port
     profile = LedgerProfile(name=name, database=database, service_root=service_root, kind=kind,
                             backup_root=Path(backup_root).expanduser().absolute() if backup_root else None,
                             holds=holds)

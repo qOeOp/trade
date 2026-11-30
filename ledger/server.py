@@ -345,6 +345,11 @@ def start_service(root: Path) -> dict:
         return {"running": True, "pid": None, "service": str(root)}
     pid = server_pid(root)
     if pid is None:
+        # Its port came from bind(0), which any bind(0) or outgoing connection of this host may take while it is down
+        # (#3996): each start takes a free one, which clients read from service.json at each connection.
+        config = {**config, "port": free_port()}
+        write_config(root, root / "data", "127.0.0.1", config["port"], Path(config["socket"]))
+        profile_directory.private_write(root / "service.json", config)
         # The service outlives this process (or ends with OWNER's): a shell in a new session starts it in the
         # background and exits, and is waited here, so the server is nobody's unreaped child.
         launched = subprocess.run(["/bin/sh", "-c", SERVER_LAUNCH, "sh", os.environ.get(OWNER, ""), config["binary"],
@@ -416,6 +421,7 @@ def create_service(root: Path, dolt: str) -> dict:
               "root_password": secrets.token_urlsafe(24), "databases": {}, "secured": False}
     profile_directory.private_write(root / "service.json", {**config, "root_password": ""})
     start_service(root)
+    config = {**known_service(root), "root_password": config["root_password"]}  # its port may have moved
     conn = connect_root(config, password="")
     try:
         with conn.cursor() as cursor:
