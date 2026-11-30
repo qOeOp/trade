@@ -206,7 +206,7 @@ class GenerationTests(unittest.TestCase):
         self.published = ("data", "2", "v0.6")  # what the repository's main holds
         self.held = True  # whether the branch asked about holds the mirror's head
         self.asked: list[tuple] = []
-        sleep = patch.object(generation.time, "sleep")
+        sleep = patch("deploy.services.time.sleep")
         sleep.start()
         self.addCleanup(sleep.stop)
 

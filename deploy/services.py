@@ -8,6 +8,7 @@ or OAuth2 Proxy's settings reaches the host with no operator step, and a service
 alone (docs/plans/release-moves-ledger-mirror-20261116.zh.md; doctor 20261122-32).
 """
 
+from collections.abc import Callable
 from datetime import datetime, UTC
 import io
 import json
@@ -295,26 +296,40 @@ class Follow:
                 self.host.pull(image, DOCKER_API_REF)  # this repository and amd64, built from an earlier commit
             elif image != running and VARIABLES.get(name) == SERVICE_IMAGE:
                 self.host.pull(image, SERVICE_REF, sha)
+        before = self.hold(active, active, None, lambda held, route: self.move(active, route, moving, wanted, files,
+                                                                                 env, held),
+                           lambda busy: print(f"{busy}; the compose services wait until Live is idle" if busy else
+                                              "A Paper operation began; the compose services wait", flush=True))
+        if before is not None:
+            self.recovered(active, before)
+
+    def hold(self, owner: str, live: str, service: str | None, body: Callable, busy: Callable,
+             skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> set[int] | None:
+        """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
+        Live configuration inspects it) and return `paper_quiet` read before it through `owner` (unread with `skip()`);
+        otherwise call `busy` with the LiveBusy, or None for Paper, and return None."""
         paper = self.release.paper().host
         controller = paper.disk_route()
-        paper.switch(controller, "all")  # new Paper writes wait; recover() unfreezes it after a crash
+        paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash
         try:
-            with paper.barrier(paper.inspect(controller)["image"]) as drained:
-                drained()  # a lifecycle operation that passed before the freeze has finished
-            time.sleep(PAPER_LISTING_SECONDS)
-            before = self.paper_quiet(active)
-            if before is None:
-                print("A Paper operation began; the compose services wait", flush=True)
-                return
-            with self.release.live.barrier(active, idle=True) as held:
+            before: set[int] | None = set()
+            if not skip():
+                with paper.barrier(paper.inspect(controller)["image"]) as drained:
+                    drained()  # a lifecycle operation that passed before the freeze has finished
+                time.sleep(PAPER_LISTING_SECONDS)
+                before = self.paper_quiet(owner)
+            if before is None or runners():
+                busy(None)
+                return None
+            with self.release.live.barrier(live, service, idle=True) as held:
                 held()
-                self.move(active, controller, moving, wanted, files, env, held)
-        except LiveBusy as busy:
-            print(f"{busy}; the compose services wait until Live is idle", flush=True)
-            return
+                body(held, controller)
+        except LiveBusy as error:
+            busy(error)
+            return None
         finally:
             paper.normalize()
-        self.recovered(active, before)
+        return before
 
     def move(self, web: str, controller: str, moving: list, wanted: dict, files: list[str], env: dict[str, str],
              held) -> None:
