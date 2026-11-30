@@ -7,6 +7,7 @@ import { useNow } from "../../ui/hooks/useNow";
 import { fixed, signed } from "../../lib/paperApi";
 import { nsMilliseconds } from "../../lib/time";
 import { heldGap } from "../../model/liveHeld";
+import { unavailableReason } from "../../model/liveLaunchText";
 import { liveSnapshot } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
 import { useSnapshot } from "../../state/market";
@@ -24,14 +25,14 @@ import { ago, MISSING } from "../../lib/format";
  *  holds and its working orders as their native events last say, a few facts, and Request stop… at the foot, which
  *  asks first (StopSheet). Nothing else here sends anything to Live. */
 export function LivePage({ id }: { id: string }) {
-  const { view, actions, read } = useLiveTrading(), coins = useSnapshot()?.coins, zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
+  const { view, actions } = useLiveTrading(), coins = useSnapshot()?.coins, zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
   const run = view.runs.find((r) => r.id === id) ?? null;
   useEffect(() => { if (run && actions.inspect) void actions.inspect(run.id); }, [run?.id, actions.inspect]);
   const snap = run ? liveSnapshot(run, coins) : null, money = snap?.money ?? null;
   const points = useMemo(() => (run?.equity?.minutes ?? []).flatMap(([t, v]) => (v === null ? [] : [[t, v] as const])), [run?.equity]);
   const levels = useMemo<Level[]>(() => money ? [{ value: money.start, title: "Start" }, ...(money.stopsAt !== null ? [{ value: money.stopsAt, title: "Drawdown brake", loss: true }] : [])] : [], [money?.start, money?.stopsAt]);
   const back = { label: "Runs", onClick: closeRun };
-  if (!run || !snap) return <><PhoneTop back={back} aside="Live" /><p className="p-4 text-dense text-fg-faint">{!read ? "Reading Live." : view.availability === "unavailable" ? "Live is not answering." : "This Live run is not listed by Live."}</p></>;
+  if (!run || !snap) return <><PhoneTop back={back} aside="Live" /><p className="p-4 text-dense text-fg-faint">{view.availability === "unavailable" ? unavailableReason(view) : "This Live run is not listed by Live."}</p></>;
   const { status, fill, held, entries, observed: seen, fills } = snap, first = points[0]?.[0];
   const sent = nsMilliseconds(view.notify?.lastSentNs), check = run.accountCheck;
   return (

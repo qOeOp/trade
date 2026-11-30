@@ -63,7 +63,6 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
         handler.refuse(status, {"ok": False, "error": {"code": code, "message": message}}, renew)
 
     if path is None or router is None:
-        # A workstation IDE has no Live control by design (deploy/README.md); the page says so rather than "not answering".
         refuse(503, "LIVE_NOT_CONFIGURED", "This IDE has no Live. Live runs from the release host's IDE.")
         return
     # Check before even issuing a nonce renewal. Host, Fetch and forwarded address headers

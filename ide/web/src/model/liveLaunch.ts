@@ -172,16 +172,14 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
   ];
 }
 
-// While Live takes no run the page says why once, above the columns; each row it holds back says only this, and is
-// marked unanswered, not failed: absent or away, Live has judged nothing.
+// While Live takes no run the page says why once, above the columns; each row it holds back says only this, unanswered.
 const WAITS = "Waits for Live (see above).";
 export function launchColumns(input: LaunchInput): LaunchColumn[] {
   const closed = unavailableReason(input.view) === null ? null : WAITS;
-  const credential = selectedCredential(input.view, input.environment);
   const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && row.mark === "fail" ? { ...row, mark: "wait" as const } : row);
   return [
     { id: "strategy", title: "Strategy", rows: held(strategy(input, closed)) },
-    { id: "account", title: "Account", rows: held(account(input, closed, credential)) },
+    { id: "account", title: "Account", rows: held(account(input, closed, selectedCredential(input.view, input.environment))) },
     { id: "limits", title: "Limits & start", rows: held(limits(input, closed)) },
   ];
 }
