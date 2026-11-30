@@ -142,50 +142,35 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
   }
 }
 
-/** Stops and seals; open positions remain an at-stop observation, not a closing fill. */
-export async function stopPaper(run: PaperRun): Promise<void> {
-  stopping.set(add(stopping.get(), run.paper_id));
+/** Asks the server for `action` on `run`, which `busy` holds meanwhile, then reads the listing again. */
+async function act(busy: typeof stopping, run: PaperRun, action: string, done: string, failed: string): Promise<void> {
+  busy.set(add(busy.get(), run.paper_id));
   try {
-    await paperApi(`/runs/${run.paper_id}/stop`, { method: "POST", body: {} });
-    say(`Paper stopping · ${run.candidate ?? run.paper_id} · its orders are cancelled, then it is sealed`);
+    await paperApi(`/runs/${run.paper_id}/${action}`, { method: "POST", body: {} });
+    say(done);
     await refreshRuns();
   } catch (error) {
-    refuse(`Paper run not stopped · ${run.candidate ?? run.paper_id}`, error);
+    refuse(failed, error);
   } finally {
-    stopping.set(drop(stopping.get(), run.paper_id));
+    busy.set(drop(busy.get(), run.paper_id));
   }
 }
 
+/** Stops and seals; open positions remain an at-stop observation, not a closing fill. */
+export const stopPaper = (run: PaperRun): Promise<void> => act(stopping, run, "stop",
+  `Paper stopping · ${run.candidate ?? run.paper_id} · its orders are cancelled, then it is sealed`,
+  `Paper run not stopped · ${run.candidate ?? run.paper_id}`);
+
 /** Continue this exact unsealed run; the server validates its native recovery originals. */
-export async function resumePaper(run: PaperRun): Promise<void> {
-  if (resuming.get().has(run.paper_id)) return;
-  resuming.set(add(resuming.get(), run.paper_id));
-  try {
-    await paperApi(`/runs/${run.paper_id}/resume`, { method: "POST", body: {} });
-    say(`Resume requested · run ${run.paper_id} · waiting for server status`);
-    await refreshRuns();
-  } catch (error) {
-    refuse(`Paper run not resumed · run ${run.paper_id}`, error);
-  } finally {
-    resuming.set(drop(resuming.get(), run.paper_id));
-  }
-}
+export const resumePaper = async (run: PaperRun): Promise<void> => resuming.get().has(run.paper_id) ? undefined
+  : act(resuming, run, "resume", `Resume requested · run ${run.paper_id} · waiting for server status`,
+    `Paper run not resumed · run ${run.paper_id}`);
 
 /** Deletes a sealed run from the ledger: its declaration and capture leave the research branch (Dolt
  *  history and the public copy keep them). */
-export async function deletePaper(run: PaperRun): Promise<void> {
-  if (deleting.get().has(run.paper_id)) return;
-  deleting.set(add(deleting.get(), run.paper_id));
-  try {
-    await paperApi(`/runs/${run.paper_id}/delete`, { method: "POST", body: {} });
-    say(`Paper run deleted · ${run.candidate ?? run.paper_id} · run ${run.paper_id}`);
-    await refreshRuns();
-  } catch (error) {
-    refuse(`Paper run not deleted · ${run.candidate ?? run.paper_id}`, error);
-  } finally {
-    deleting.set(drop(deleting.get(), run.paper_id));
-  }
-}
+export const deletePaper = async (run: PaperRun): Promise<void> => deleting.get().has(run.paper_id) ? undefined
+  : act(deleting, run, "delete", `Paper run deleted · ${run.candidate ?? run.paper_id} · run ${run.paper_id}`,
+    `Paper run not deleted · ${run.candidate ?? run.paper_id}`);
 
 /** What a page start of a version takes: its last research replay's contracts (null when it has none) and the
  *  account every page start runs with, as the controller states it. */
