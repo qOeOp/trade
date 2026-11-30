@@ -44,14 +44,18 @@ def absolute(value) -> Path:
     return Path(value)
 
 
+def _matches(value: dict, kind: str, socket: Path, root: Path, reader: Path) -> bool:
+    return (set(value) == HOST_FIELDS | {"format", "runtime", "socket"}
+            and value["format"] == kind and isinstance(value["runtime"], str)
+            and bool(RUNTIME.fullmatch(value["runtime"])) and value["socket"] == str(socket)
+            and value["root"] == str(root) and value["research_ledger"] == str(reader))
+
+
 def snapshot(path: Path, socket: Path) -> dict:
     """The snapshot at `<state>/live/<revision>/configuration.json`; its root and reader are that state's own."""
     value = read_object(path)
     state = path.parents[2]
-    if (set(value) != HOST_FIELDS | {"format", "runtime", "socket"}
-            or value["format"] != CONTROL or not isinstance(value["runtime"], str)
-            or not RUNTIME.fullmatch(value["runtime"]) or value["socket"] != str(socket)
-            or value["root"] != str(state / ROOT) or value["research_ledger"] != str(state / READER)):
+    if not _matches(value, CONTROL, socket, state / ROOT, state / READER):
         raise RuntimeError("Live configuration cache does not match its release")
     absolute(value["market_root"])
     return value
@@ -62,10 +66,7 @@ def local_snapshot(path: Path) -> dict:
     reader are that directory's own, and no release state holds it."""
     value = read_object(path)
     directory = path.parent
-    if (set(value) != HOST_FIELDS | {"format", "runtime", "socket"}
-            or value["format"] != LOCAL or not isinstance(value["runtime"], str)
-            or not RUNTIME.fullmatch(value["runtime"]) or value["socket"] != str(directory / "socket/control.sock")
-            or value["root"] != str(directory / "root") or value["research_ledger"] != str(directory / READER)
+    if (not _matches(value, LOCAL, directory / "socket/control.sock", directory / "root", directory / READER)
             or directory == RELEASE_STATE or RELEASE_STATE in directory.parents):
         raise RuntimeError("Live Demo configuration does not match its directory")
     absolute(value["market_root"])
