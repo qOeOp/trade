@@ -313,7 +313,10 @@ time (`LIVE_ACCOUNT_RESPONSE`) ends the run. Every other start of an armed run i
 start again checks the clock and account modes: on a flat account it builds the source, warms up and trades (event
 `resuming`); with anything open it holds (`resuming` with `held`): no source, no entries, the account read every 30
 seconds, until the account is flat (its stops, or a close at Binance), when `venue_flat_while_held` ends that start
-with exit 3 and the next one trades. A source cannot yet rebuild its state around an open position, so a held run
+with exit 3 and the next one trades. A flat read while the native cache still holds a position (a stop's fill rc7's
+reconciliation dropped) first asks Binance natively for each open order of the run, and the next read ends the hold:
+a stop's fill has closed the cache's position by then, and after a close that was no order of the run's the next
+start ends `venue_flat`. A source cannot yet rebuild its state around an open position, so a held run
 waits for that. STOP during a held start ends it as `reconcile` does. Each step is a Telegram notice.
 
 A start killed after it journalled a stop that ends the run (`stopping` with any reason but `interrupted` and

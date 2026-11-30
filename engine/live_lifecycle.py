@@ -204,7 +204,7 @@ class Observer(Strategy):
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
             elif session.mode == "held":
                 live_connection.held_withdraw(session, self.cache, now)
-                live_connection.held_tick(session, now)
+                live_connection.held_tick(session, self.cache, now)
             if not session.observe_stop_intent():
                 return
         if getattr(session.account_observation, "purpose", None) != "stop":

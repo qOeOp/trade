@@ -80,7 +80,7 @@ class Connection:
     bar_since_reconnect: bool = True
     notified: set[str] = field(default_factory=set)
     orphans_since: int | None = None  # observed_ns of the first agreeing read finding only reduce-only orders, flat
-    phantom_ns: int | None = None  # observed_ns of the first comparison that found Binance flat, the cache not (phantom)
+    phantom_ns: int | None = None  # observed_ns of the first read that found Binance flat, the cache not (phantom)
     held_cover: dict | None = None  # a held start's latest journalled verdict on its positions' stops (held_verdict)
     stale_orders: dict[str, list[list[str]]] = field(default_factory=dict)  # compare's, of the latest complete read
     withdrawn_ns: int | None = None  # when a held start first asked for its inherited entries' cancels (held_withdraw)
@@ -735,10 +735,11 @@ def held_withdraw(session, cache, now: float) -> None:
         state.withdrawn_ns = time.time_ns()
 
 
-def held_tick(session, now: float) -> None:
+def held_tick(session, cache, now: float) -> None:
     """A resumed run holding around an open position reads the account until it is flat (its exchange stops, or the
     user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
-    that is not flat is judged for stops and working entries (held_verdict)."""
+    that is not flat is judged for stops and working entries (held_verdict). A flat read with a position still in the
+    cache (a stop's fill rc7's reconciliation dropped) first queries the run's open orders natively (#4025)."""
     state = session.connection
     if state.observation is None:
         if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
@@ -758,6 +759,12 @@ def held_tick(session, now: float) -> None:
     except Refusal as exc:
         if exc.code == "LIVE_ACCOUNT_NOT_FLAT":
             held_verdict(session, snapshot)
+        return
+    if state.phantom_ns is None and owned(cache.positions_open, session.manifest):
+        state.phantom_ns = snapshot["observed_ns"]
+        for order in owned(cache.orders, session.manifest):
+            if not order.is_closed:
+                Strategy.query_order(session.owner(order.strategy_id), order)
         return
     observation = keep(session.output, "held-account", snapshot)
     session.held_flat = True
