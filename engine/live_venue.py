@@ -168,7 +168,6 @@ class BinanceReadOnly:
         return samples
 
     def account(self) -> dict:
-        """The account alone, what the drawdown brake judges: one signed GET whatever the run's contracts."""
         return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 

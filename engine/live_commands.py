@@ -40,7 +40,6 @@ def observe_account(session: Session, purpose: str) -> AccountObservation:
         try:
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
-            # The brake judges equity alone (engine.live_brake.equity): its read every 15 s stays flat in contracts.
             snapshot = reader.account() if purpose == "brake" else reader.snapshot(symbols)
             if clock is not None:
                 snapshot["clock"] = clock
