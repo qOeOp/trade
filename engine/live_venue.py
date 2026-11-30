@@ -114,7 +114,6 @@ class BinanceReadOnly:
                 if attempt < READ_ATTEMPTS and not binance_ban.left(self.origin):
                     time.sleep(attempt)
         raise Refusal("LIVE_ACCOUNT_UNAVAILABLE", f"Binance GET {path} {failure}")
-        raise AssertionError("unreachable")
 
     def _get_once(self, path: str, params: dict):
         """One signed (when private) GET; a failure worth another attempt raises _Passing."""
