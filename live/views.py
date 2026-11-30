@@ -469,7 +469,7 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
     No lifecycle command, credential reader, or account client is invoked. Docker
     inspection is delegated to the existing read-only host observation.
     """
-    with state.reading(root) as root:
+    with state.existing(root) as root:
         directory = state.directory(root, run_id)
         if any(path.is_symlink() for path in (root / "runs", directory, directory / "inputs", directory / "out")):
             raise state.fail("LIVE_RECORD_UNAVAILABLE", "the private Live record is not available for observation")

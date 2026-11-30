@@ -94,7 +94,7 @@ class WalletReplayTests(unittest.TestCase):
         from replay import entry
         profile, root = object(), Path(tempfile.mkdtemp())
         with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
-                patch.object(state, "reading", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
+                patch.object(state, "existing", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
                 patch.object(daily, "working", lambda *_: nullcontext(root)), \
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
                 patch.object(metrics, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \

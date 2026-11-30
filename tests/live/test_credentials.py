@@ -118,7 +118,7 @@ class CredentialStoreTests(unittest.TestCase):
                 raise AssertionError("metadata read opened secret")
             return original(path, flags, *args, **kwargs)
 
-        with state.reading(self.root), patch.object(os, "open", side_effect=opened):
+        with state.existing(self.root), patch.object(os, "open", side_effect=opened):
             result = credentials.listing_locked(self.root)["live"]
         self.assertEqual(result[0]["credential_ref"], self.ref)
         self.assertEqual(self.files(), before)

@@ -40,7 +40,7 @@ class Daily(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "account"
+        self.root = Path(temp.name).resolve() / "account"
         self.root.mkdir(mode=0o700)
         (self.root / "account.lock").touch(mode=0o600)
         self.pack = Pack(self.root)
@@ -145,7 +145,7 @@ class Pass(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "account"
+        self.root = Path(temp.name).resolve() / "account"
         self.root.mkdir(mode=0o700)
         (self.root / "account.lock").touch(mode=0o600)
         (self.root / "runs" / "run-a").mkdir(parents=True)
@@ -234,7 +234,7 @@ class Needed(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "account"
+        self.root = Path(temp.name).resolve() / "account"
         self.root.mkdir(mode=0o700)
         (self.root / "account.lock").touch(mode=0o600)
         self.status = {"state": "running", "mode": "run"}

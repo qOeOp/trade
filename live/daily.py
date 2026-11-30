@@ -64,7 +64,7 @@ def read_record(directory: Path) -> dict | None:
 def _write(root: Path, run_id: str, value: dict) -> None:
     """Replace the run's record (a temporary file renamed), under a brief shared hold of the account lock so a
     command that removes the run's directory is not raced."""
-    with state.reading(root) as root:
+    with state.existing(root) as root:
         directory = state.directory(root, run_id)
         if directory.is_symlink() or not directory.is_dir():
             return
@@ -253,7 +253,7 @@ def needed(root: Path, today: int) -> bool:
     traded starts none; a run that cannot be read is left to the container, which says so."""
     from live import compare
     try:
-        with state.reading(Path(root)) as root:
+        with state.existing(Path(root)) as root:
             listed = runs.listed(root)
     except LiveRefusal:
         return False  # no initialized root: no run
@@ -279,7 +279,7 @@ def needed(root: Path, today: int) -> bool:
 def run(root: Path, market_root: Path, today: str) -> dict:
     """live compare-daily: one pass over the account's runs; {state, runs: {run_id: record state}}."""
     root = Path(root).expanduser().absolute()
-    with state.reading(root) as root:
+    with state.existing(root) as root:
         listed = runs.listed(root)
     with state.lock(root / LOCK, blocking=False) as held:
         if not held:

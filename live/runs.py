@@ -687,7 +687,7 @@ def observe_locked(root: Path, run_id: str) -> dict:
 
 
 def observe(root: Path, run_id: str) -> dict:
-    with state.reading(root) as root:
+    with state.existing(root) as root:
         return observe_locked(root, run_id)
 
 
@@ -734,7 +734,7 @@ def stop_locked(root: Path, run_id: str) -> dict:
 def logs(root: Path, run_id: str, tail: int = 200) -> dict:
     if not 1 <= tail <= 2000:
         raise state.fail("LIVE_LOG_LIMIT", "tail must be between 1 and 2000 lines")
-    with state.reading(root) as root:
+    with state.existing(root) as root:
         directory, manifest = read_manifest(root, run_id)
         launch = latest_launch(directory)
         if not launch:
