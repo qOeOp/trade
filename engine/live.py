@@ -28,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sys
 import time
 from nautilus_trader.model import Venue
@@ -46,7 +47,7 @@ from engine import binance_ban, live_brake, live_connection
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
-from engine.signals import Signals
+from engine.signals import SIGNALS, Signals
 
 
 INTERRUPTED = 3  # the exit status of a run that starts again as itself
@@ -225,11 +226,11 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         if not resuming or exc.code not in GIVEN_BACK:
             raise
         # Before anything was built or written: nothing changed, so this start ends as an interruption does and the
-        # control starts the run again, within its hourly limit. `live logs` shows the line. A ban's end lives in this
-        # process alone (engine.binance_ban): it waits here for the end, or a STOP, so the next start sends no read
-        # before it (#4030). No signal handler is set yet, so SIGTERM still ends it at once.
+        # control starts the run again, within its hourly limit, once a ban's end (held in this process alone), a STOP
+        # or a blocked signal comes (#4030). `live logs` shows the line.
         print(str(exc), file=sys.stderr)
-        while binance_ban.left(observer.origin) > 0 and not (args.output / "STOP").exists():
+        while binance_ban.left(observer.origin) > 0 and not (args.output / "STOP").exists() \
+                and not signal.sigpending() & SIGNALS:
             time.sleep(1)
         return INTERRUPTED
     observation = keep(args.output, "preflight", snapshot)

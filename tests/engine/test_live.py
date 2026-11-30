@@ -1125,10 +1125,15 @@ class LiveTests(unittest.TestCase):
             binance_ban.record(reader.origin, 418, "3600")
             raise LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "Binance GET /fapi/v2/account returned HTTP 418")
 
-        for end in (binance_ban._ends.clear, (self.output / "STOP").touch):  # the STOP last: it ends the run
+        pending: set = set()
+        ends = {"the ban's end": binance_ban._ends.clear, "a signal": lambda: pending.add(live.signal.SIGTERM),
+                "a STOP": (self.output / "STOP").touch}  # the STOP last: it ends the run
+        for name, end in ends.items():
             slept: list[float] = []
-            with self.subTest(end=end.__name__), mock.patch.dict(binance_ban._ends, clear=True), \
+            pending.clear()
+            with self.subTest(end=name), mock.patch.dict(binance_ban._ends, clear=True), \
                     mock.patch.object(live.BinanceReadOnly, "snapshot", autospec=True, side_effect=banned), \
+                    mock.patch.object(live.signal, "sigpending", side_effect=lambda: set(pending)), \
                     mock.patch.object(live.time, "sleep", side_effect=lambda seconds: slept.append(seconds) or
                                       len(slept) == 3 and end()):
                 self.assertEqual(live.execute(args), live.INTERRUPTED)
