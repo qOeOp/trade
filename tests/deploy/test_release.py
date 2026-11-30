@@ -1425,6 +1425,20 @@ class FollowTests(unittest.TestCase):
                 self.assertEqual(self.live.held, [])
                 self.unfrozen()
 
+    def test_the_listing_is_read_after_operations_admitted_before_the_freeze_drained(self):
+        ended = {"starting": 0, "runs": [{"id": 1, "state": "ended", "containers": 2, "recovery": None}]}
+        barrier = self.controller.barrier
+
+        @contextmanager
+        def draining(service):  # the drained operation ended a run, which is about to be sealed
+            with barrier(service) as drained:
+                yield lambda: (drained(), setattr(self.host, "runs", ended))
+
+        self.controller.barrier = draining
+        self.release.follow(WEB + A)
+        self.assertEqual((self.host.recreated, self.live.held), ([], []))
+        self.unfrozen()
+
     def test_a_recovery_failure_from_the_restart_is_waited_out_and_a_lasting_one_does_not_undo_the_move(self):
         failing = {"starting": 0, "runs": [{"id": 1, "state": "ended", "containers": 2, "recovery": "LEDGER_START"}]}
         cleared = {"starting": 0, "runs": [{"id": 1, "state": "running", "containers": 2, "recovery": None}]}
