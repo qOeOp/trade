@@ -72,8 +72,8 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
       editable: false, required: false, mark: "shown", reason: found ? `Entry class ${found.entryClass}` : null },
     { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? "Last research replay of this candidate" : "",
       editable: true, required: true, mark: symbols ? "pass" : "fail",
-      reason: closed ?? (contracts === null ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
-        : !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
+      reason: contracts !== null && !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
+        : closed ?? (!symbols ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
         : symbols.length > 1 ? "One strategy instance on each contract." : null) },
     { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
       required: true, mark: leverageOk ? "pass" : "fail",
@@ -165,22 +165,22 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
     { id: "notify", label: "Notifications", source: "Settings", editable: false, required: false, mark: "shown",
       value: notify ? notify.configured ? "Telegram on" : "Off" : null,
       reason: notify ? notify.configured ? null : "Set up Telegram in Settings to hear about fills and stops." : closed },
-    { id: "alone", label: "No other run on the account", source: "Live runs on this server", editable: false, required: true,
+    { id: "alone", label: "No other run on the account", source: "Live runs on the release host", editable: false, required: true,
       value: view.availability === "ready" ? others.length ? `${others.length} holding it` : "None" : null,
       mark: view.availability !== "ready" ? "fail" : others.length ? "fail" : "pass",
       reason: view.availability !== "ready" ? closed : others.length ? `${others.map((run) => run.id).join(", ")} still holds the account. Stop or reconcile it first.` : null },
   ];
 }
 
-// While Live takes no run the page says why once, above the columns; each row it holds back says only this.
+// While Live takes no run the page says why once, above the columns; each row it holds back says only this, unanswered.
 const WAITS = "Waits for Live (see above).";
 export function launchColumns(input: LaunchInput): LaunchColumn[] {
   const closed = unavailableReason(input.view) === null ? null : WAITS;
-  const credential = selectedCredential(input.view, input.environment);
+  const held = (rows: LaunchRow[]) => rows.map((row) => row.reason === WAITS && row.mark === "fail" ? { ...row, mark: "wait" as const } : row);
   return [
-    { id: "strategy", title: "Strategy", rows: strategy(input, closed) },
-    { id: "account", title: "Account", rows: account(input, closed, credential) },
-    { id: "limits", title: "Limits & start", rows: limits(input, closed) },
+    { id: "strategy", title: "Strategy", rows: held(strategy(input, closed)) },
+    { id: "account", title: "Account", rows: held(account(input, closed, selectedCredential(input.view, input.environment))) },
+    { id: "limits", title: "Limits & start", rows: held(limits(input, closed)) },
   ];
 }
 

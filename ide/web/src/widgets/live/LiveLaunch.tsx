@@ -114,7 +114,7 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
   const busy = checking.busy || starting.busy;
   return <section aria-label="New live run" className="@container flex h-full min-h-0 flex-col text-dense">
     {(closed || unknown || checking.failed || starting.failed) && <div role="status" className="shrink-0 space-y-2 border-b border-line px-3 py-2">
-      {closed && <p className="text-fg-muted">{unavailableReason(view)} Each row below says what it needs.</p>}
+      {closed && <p className="text-fg">{unavailableReason(view)} Each row below says what it needs.</p>}
       <LiveActionFailure failed={checking.failed || starting.failed} />
       {unknown && <LiveNoReply request={unknown} view={view} resend={actions.resend && sendAgain} />}
     </div>}

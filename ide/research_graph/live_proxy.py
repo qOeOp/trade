@@ -63,7 +63,7 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
         handler.refuse(status, {"ok": False, "error": {"code": code, "message": message}}, renew)
 
     if path is None or router is None:
-        refuse(503, "LIVE_UNAVAILABLE", "Live is not configured for this IDE.")
+        refuse(503, "LIVE_NOT_CONFIGURED", "This IDE has no Live. Live runs from the release host's IDE.")
         return
     # Check before even issuing a nonce renewal. Host, Fetch and forwarded address headers
     # are intentionally irrelevant to this service-to-service boundary.
