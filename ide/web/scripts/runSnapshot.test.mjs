@@ -83,6 +83,8 @@ test("a paper run's card reads the listing: its held positions, its issues and i
   assert.deepEqual(paperIssues(paper).map((i) => i.text), ["58 missing bars", "1 exception"]);
   assert.deepEqual(paperEquity(paper), { starting: 100000, equity: 100390.18, ret: 0.0039, points: [[1_700_000_000, 100000], [1_700_000_060, 100390.18]] });
   assert.deepEqual(paperHeld({ ...paper, readings: { ...paper.readings, held: null } }), [], "before the runner's first state");
+  const sealed = { paper_id: 9, total_return: -0.05, seal: { starting_balance_usdt: "10000", final_equity_usdt: "9500" } };
+  assert.deepEqual(paperEquity(sealed), { starting: 10000, equity: 9500, ret: -0.05, points: [] }, "a sealed run's listing has no readings: its seal's start");
 });
 
 test("a Live position is marked at the overview's price, its stop found on the other side and its distance from the mark", () => {

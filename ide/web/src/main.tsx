@@ -16,6 +16,7 @@ import { detectMarketImport } from "./state/marketImport";
 import { detectLiveTrading, liveTrading } from "./state/liveTrading";
 import { detectPaperService, paperRuns } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
+import { showRunsPage } from "./state/shell";
 import { phoneNow } from "./state/phone";
 import { initSelection, missing, selection } from "./state/selection";
 import { choiceOf, choices as runChoices, restoreLiveRun, restoreStage, pickWanted } from "./state/stage";
@@ -47,7 +48,7 @@ function show(next: View | null): void {
     else restoreStage("live");
   }
   root.render(<StrictMode><Crashed reset={view}><App view={view} /></Crashed></StrictMode>);
-  pickWanted(paperRuns.get()?.runs ?? null);
+  if (!phoneNow() && pickWanted(paperRuns.get()?.runs ?? null)) showRunsPage();
 }
 
 // Before a view: what the shell's editor says instead of the graph.

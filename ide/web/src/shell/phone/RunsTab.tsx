@@ -25,7 +25,7 @@ function shownLive(runs: readonly LiveRun[]): LiveRun[] {
 /** What needs a look before anything else: a Live run left unresolved (what it left open and where to deal with it),
  *  Telegram failing, a service not answering. */
 function Notices() {
-  const { view } = useLiveTrading(), paper = usePaperService(), zone = useTimeZone();
+  const { view } = useLiveTrading(), listing = usePaperRuns(), paper = usePaperService(), zone = useTimeZone();
   const unresolved = view.runs.filter((r) => liveStatus(r).word === "Unresolved");
   const failed = view.notify?.lastError, at = nsMilliseconds(failed?.atNs);
   return (
@@ -33,7 +33,7 @@ function Notices() {
       {unresolved.map((r) => <UnresolvedNotice key={r.id} run={r} />)}
       {failed && <PhoneNotice tone="misses">Telegram failed{at !== null ? ` at ${clock(at, zone)}` : ""} ({failed.code}). Alerts are not reaching you.</PhoneNotice>}
       {view.availability === "unavailable" && view.runs.length > 0 && <PhoneNotice tone="misses">Live is not answering. These are its last facts.</PhoneNotice>}
-      {paper === "offline" && <PhoneNotice tone="misses">Paper is not answering. These are its last facts.</PhoneNotice>}
+      {paper === "offline" && <PhoneNotice tone="misses">Paper is not answering.{listing ? " These are its last facts." : ""}</PhoneNotice>}
     </div>
   );
 }
@@ -54,10 +54,10 @@ function Home() {
           {live.map((r) => <LiveCard key={r.id} run={r} now={now} />)}
           {read && !live.length && <p className="text-dense text-fg-faint">No Live run. A run starts from the desktop.</p>}
         </div>
-        <PhoneHeading title="Paper" aside={service === "absent" ? "Not served" : `${count(going.length, "running")} · ${count(sealed, "sealed")}`} />
+        <PhoneHeading title="Paper" aside={service === "absent" ? "Not served" : !listing ? (service === "offline" ? "Not connected" : "Reading") : `${count(going.length, "running")} · ${count(sealed, "sealed")}`} />
         <div className="space-y-2 px-3 pb-4">
           {going.map((r) => <PaperCard key={r.paper_id} run={r} now={now} />)}
-          {!going.length && service !== "absent" && <p className="text-dense text-fg-faint">No paper run. A run starts from the desktop.</p>}
+          {listing && !going.length && <p className="text-dense text-fg-faint">No paper run. A run starts from the desktop.</p>}
         </div>
       </PhonePage>
     </>
