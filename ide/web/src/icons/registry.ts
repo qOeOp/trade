@@ -118,7 +118,7 @@ export const ICONS = {
   // as a media control and the square from reading as a checkbox.
   run: { svg: '<svg><path d="M6.5 5.2a1.5 1.5 0 0 1 2.26-1.3l10.5 6.1a1.5 1.5 0 0 1 0 2.6l-10.5 6.1A1.5 1.5 0 0 1 6.5 17.4z" fill="currentColor" fill-opacity="0.2"/></svg>' },
   stop: { svg: '<svg><rect x="4" y="4" width="16" height="16" rx="2.5" fill="currentColor" fill-opacity="0.2"/></svg>' },
-  // Stopping a Live run: the square inside a ring, so the action does not read as a box to tick.
+  // Stopping a Live run (desktop Confirm stop, phone Request stop…): the square inside a ring, so it does not read as a box to tick.
   "stop-run": { svg: circleStop },
   edit: { svg: pencil },
   retry: { svg: rotateCcw },
