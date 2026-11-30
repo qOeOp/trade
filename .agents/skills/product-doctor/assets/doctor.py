@@ -54,6 +54,7 @@ CODE = re.compile(r"\.(py|tsx?|m?js)$")
 TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
+NEXT = re.compile(r"(^|/)app/(.*/)?(page|layout|route|template|default)\.[jt]sx?$")  # Next.js reads their exports
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
 SHOWN = 400  # characters of a value kept
 
@@ -417,7 +418,7 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
     for path, text in code.items():
         language = path.endswith(".py")
         for name, first, end, decorated in definitions(path, text):
-            if named[name] == 1 and not decorated and not re.match(r"__|dynamicParams$|revalidate$", name):  # read by name
+            if named[name] == 1 and not decorated and not name.startswith("__") and not NEXT.search(path):  # named once
                 dead.append({"where": [f"{path}:{first}-{end}"], "lines": end - first + 1, "name": name,
                              "tests": tested[name]})
             kinds = [kind for kind, line in streams[path] if first <= line <= end]

@@ -353,7 +353,8 @@ class DoctorTests(unittest.TestCase):
         retry = "def {}(value, kind):\n    total = 0\n" + body + "    return total\n"
         self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
                      "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
-                     "shop/c.ts": "export const dynamicParams = false;\nexport const kinds = ['bar', 'tick', 'volume'];\n",
+                     "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n",
                      "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
                      "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n",
                      "tests/test_a.py": "from shop.a import settle, unused\n"})

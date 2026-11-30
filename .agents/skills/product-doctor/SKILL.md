@@ -38,8 +38,8 @@ another, it becomes an issue (step 8). `doctor.py recheck DIR COMMIT --tree BRAN
 BASE, says whether its own tests fail without it. State `doctor.py net DIR BASE --tree BRANCH`
 and the mechanisms, branches and tests the change adds and removes. Growth a smaller change avoids is `shown` by that
 change on a scratch copy passing the same probes. A fix to a product file in `doctor.py scan --days 28`'s
-`fixed_files`, or of a cause shared by findings closed in those days, is one restatement that closes them together
-without growing the file, its test a case of an existing one, unless its description says why none holds; otherwise
+`fixed_files`, or of a cause shared by findings closed in those days, is one restatement that also closes the open
+findings of its object without growing the file, its test a case of an existing one, unless its description says why none holds; otherwise
 that is the finding. Report nothing unproven; stop at the change's reach.
 
 ## Themed audit
@@ -115,8 +115,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
    and documented repairs it touches still worked. A remedy that relaxes a refusal, audit, trust boundary, stored
-   record or order safety or changes their tests (not a restatement keeping both), or adds or changes a test bar or CI
-   gate, is an `authority` item: ask the user.
+   record or order safety or changes their tests, or adds or changes a test bar or CI gate, is an `authority` item: ask
+   the user; a restatement keeping every outcome and test unchanged is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
