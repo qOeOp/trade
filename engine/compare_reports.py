@@ -23,7 +23,7 @@ import csv
 import hashlib
 import json
 import zlib
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
@@ -76,16 +76,6 @@ METRICS = (
 )
 ACCOUNT_TOLERANCE = Decimal("0.00000001")  # one hundred-millionth; an uncalibrated example value
 FIRST_MISMATCHES = 3
-
-
-def _tolerance(value) -> Decimal:
-    try:
-        tolerance = value if isinstance(value, Decimal) else Decimal(str(value))
-    except (InvalidOperation, ValueError) as exc:
-        raise Refusal("INVALID_TOLERANCE", f"the account tolerance {value!r} is not a decimal") from exc
-    if not tolerance.is_finite() or tolerance < 0:
-        raise Refusal("INVALID_TOLERANCE", f"the account tolerance {value!r} is negative or not finite")
-    return tolerance
 
 
 class _ReportTable(NamedTuple):
@@ -176,7 +166,7 @@ def _table(name: str, left: _ReportTable, right: _ReportTable) -> dict:
     }
 
 
-def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal = ACCOUNT_TOLERANCE) -> dict:
+def compare_reports(reference: Path, candidate: Path) -> dict:
     """engine.compare_reports: the two report directories' tables, funding adjustments and account
     metrics compared; writes nothing."""
     reference, candidate = Path(reference), Path(candidate)
@@ -191,7 +181,6 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
                    if not (directory / name).is_file()]
         if missing:
             raise Refusal("REPORT_DIR_MISSING", f"{directory} lacks {', '.join(missing)}")
-    tolerance = _tolerance(account_tolerance)
     summaries = {"reference": _summary(reference), "candidate": _summary(candidate)}
     tables = {name: (_rows(reference, name), _rows(candidate, name)) for name in TABLES}
     funding = _funding(reference, tables["positions"][0].rows), _funding(candidate, tables["positions"][1].rows)
@@ -211,7 +200,7 @@ def compare_reports(reference: Path, candidate: Path, account_tolerance: Decimal
         values = {side: summary.get(metric) for side, summary in summaries.items()}
         comparable = all(metric in summary for summary in summaries.values())
         metrics[metric] = {**values, "within_tolerance": comparable and _metric_equal(values["reference"],
-                                                                                      values["candidate"], tolerance)}
+                                                                                      values["candidate"], ACCOUNT_TOLERANCE)}
     passed = (
         all(table["counts"][0] == table["counts"][1] and table["column_match"] and table["mismatch_count"] == 0
             for table in compared.values())
@@ -236,10 +225,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--account-tolerance", default=str(ACCOUNT_TOLERANCE))
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
-    result = compare_reports(args.reference, args.candidate, args.account_tolerance)
+    result = compare_reports(args.reference, args.candidate)
     output = json.dumps(result, indent=2) + "\n"
     if args.receipt:
         args.receipt.write_text(output)
