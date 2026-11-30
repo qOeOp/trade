@@ -23,7 +23,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import PaperStart, paper_start, refused
+from tests.helpers import new_paper_session, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -1083,7 +1083,7 @@ class EntryTermsTests(unittest.TestCase):
         for patcher in (mock.patch.object(paper.OrderRules, "submit_order", self.sent),
                         mock.patch.object(paper.OrderRules, "_runner_submit_held", held),
                         mock.patch.object(paper.paper_terms, "strategy_ns", lambda _: 0),
-                        mock.patch.object(paper, "SESSION", PaperStart()), mock.patch.object(paper, "journal", self.journal),
+                        mock.patch.object(paper, "SESSION", new_paper_session()), mock.patch.object(paper, "journal", self.journal),
                         mock.patch.object(paper, "denied_exiting", lambda *_: False),
                         mock.patch.object(paper, "violation", lambda *_: None),
                         mock.patch("time.sleep")):
@@ -1309,7 +1309,7 @@ class SandboxConfigTests(unittest.TestCase):
         with mock.patch.object(realtime.LiveNode, "builder", return_value=builder), mock.patch.object(paper, "Recorder"), \
                 mock.patch.object(paper.history, "ACTORS", []):  # the warm-up actor registers itself here
             paper.build_node([], SimpleNamespace(warmup=()), None, (Decimal("0.0002"), Decimal("0.0005")),
-                             Path("/nonexistent"), "3", {}, PaperStart())
+                             Path("/nonexistent"), "3", {}, new_paper_session())
         configs = [call.args[2] for call in builder.mock_calls if call[0].endswith("add_simulated_exec_client")]
         self.assertEqual(len(configs), 1)
         self.assertFalse(configs[0].use_position_ids)
@@ -1318,7 +1318,7 @@ class SandboxConfigTests(unittest.TestCase):
         with mock.patch.object(realtime.LiveNode, "builder", return_value=mock.MagicMock()), \
                 mock.patch.object(paper.history, "ACTORS", []):
             caught = refused(paper.build_node, [], SimpleNamespace(warmup=()), None,
-                             (Decimal("0.0002"), Decimal("0.0005")), Path("/nonexistent"), "3", {}, PaperStart(), error=Refusal)
+                             (Decimal("0.0002"), Decimal("0.0005")), Path("/nonexistent"), "3", {}, new_paper_session(), error=Refusal)
         self.assertEqual(caught.code, "NATIVE_EXECUTION_FAILED")
 
 
@@ -1367,7 +1367,7 @@ class SandboxConfigTests(unittest.TestCase):
             with mock.patch.object(realtime.LiveNode, "builder", return_value=builder), \
                     mock.patch.object(paper, "Recorder"), mock.patch.object(paper.history, "ACTORS", []):
                 paper.build_node([], SimpleNamespace(warmup=()), None, (Decimal("0.0002"), Decimal("0.0005")),
-                                 Path("/nonexistent"), "3", {}, PaperStart())
+                                 Path("/nonexistent"), "3", {}, new_paper_session())
             return [call.args[2] for call in builder.mock_calls if call[0].endswith("add_simulated_exec_client")][0]
 
         config = configured()
