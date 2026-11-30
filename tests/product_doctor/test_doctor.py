@@ -48,12 +48,13 @@ class DoctorTests(unittest.TestCase):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", self.repo, *args], check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def commit(self, files: dict[str, str]) -> str:
+    def commit(self, files: dict[str, str], title: str = "change") -> str:
         for name, text in files.items():
             (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / name).write_text(text)
         self.git("add", "-A")
-        self.git("commit", "-qm", "change")
+        self.git("commit", "-qm", title)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")  # the tree a subject is judged against
         return self.git("rev-parse", "HEAD")
 
     def call(self, name: str, *args) -> str:
@@ -81,8 +82,7 @@ class DoctorTests(unittest.TestCase):
                                     (long, self.broken, "shown")):  # whole readings told apart, not their shown start
             with self.subTest(found=found):
                 self.assertEqual(self.probed(source, "--tree", tree)["verdict"], found)
-        row = self.probed(text, "--tree", self.broken, "--control-tree", self.fixed, "--before", self.broken)
-        self.assertEqual((row["verdict"], row["before"]), ("shown", "present"))
+        self.assertEqual(self.probed(text, "--tree", self.broken, "--control-tree", self.fixed)["verdict"], "shown")
         self.assertEqual(self.probed(text, "--tree", self.fixed, "--control-tree", self.broken)["verdict"], "absent")
 
     def test_a_refutation_is_a_probe_of_its_own_beside_the_claim(self):
@@ -242,6 +242,10 @@ class DoctorTests(unittest.TestCase):
         for subject in ("shop/price.py:x", "shop+@redis:x"):
             self.call("run", "parity", subject, "--", sys.executable, "-c", "print(1)")
             self.assertIn("shop", doctor.covers(subject, doctor.objects("HEAD")))
+        self.git("update-ref", "refs/remotes/origin/main", self.broken)  # judged against the tree, not the checkout
+        with self.assertRaises(SystemExit):
+            self.call("unexamined", "parity", "tests:x", "no server")
+        self.call("unexamined", "parity", "tests:x", "no server", "--tree", "HEAD")
 
     def test_a_themed_audit_is_judged_only_against_the_scope_it_declared_first(self):
         with self.assertRaises(SystemExit):
@@ -270,40 +274,19 @@ class DoctorTests(unittest.TestCase):
         self.probed("raise SystemExit", "--tree", "HEAD")
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Partial themed audit: harm"))
 
-    def test_scan_lists_the_tree_and_when_the_records_last_exercised_it(self):
-        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n",
-                     "docs/plans/doctor/2026-01-02-a.zh.md": "| results | shop:sum | examined | x |\n"
-                                                             "| cost | tests:t | noisy | x |\n"
-                                                             "| external | gone/part+@venue:x | examined | x |\n"})
+    def test_scan_lists_the_tree_and_a_few_product_files_fixed_most(self):
+        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n"})
+        for n in range(3):
+            self.commit({**{f"shop/m{m}.py": f"{n}\n" for m in range(doctor.FIXED + 1)}, **({"shop/once.py": ""} if n else {}),
+                         "tests/test_price.py": TEST + "#" * (n + 1), "shop/note.md": str(n)}, "fix(shop): again")
         os.chdir(self.repo / "shop")
         out = io.StringIO()
         with redirect_stdout(out):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
-        self.assertEqual({name: row["examined"] for name, row in read["objects"].items() if "/" not in name},
-                         {"docs": None, "notes": None, ".": None, "shop": "2026-01-02", "tests": None})
-        self.assertEqual((read["items"]["results"], read["items"]["cost"]), ("2026-01-02", None))
-        self.assertEqual(read["objects"]["shop"]["commits"], 2)
-        self.assertEqual(read["outside"], {"@venue": "2026-01-02"})
-        self.assertIn("in earlier records but not here: @venue.", self.call("report", "--tree", "HEAD"))
-
-    def test_scan_queues_what_records_left_unexamined_until_a_later_one_exercises_it(self):
-        self.commit({"docs/plans/doctor/2026-01-02-a.zh.md": "| gates | shop:partial | not examined | no fake |\n"
-                                                             "| parity | gone:x | not examined | moved |\n"
-                                                             "| cost | shop:a\\|b | not examined | big \\| slow |\n"
-                                                             "| results | shop:sum | examined | x |\n",
-                     "docs/plans/doctor/2026-01-05-b.zh.md": "| gates | shop:partial | examined | x |\n"
-                                                             "| words | tests:help | not examined | no time |\n"})
-
-        def queued():
-            out = io.StringIO()
-            with redirect_stdout(out):
-                doctor.main(["scan", "--tree", "HEAD"])
-            return [(row["item"], row["subject"], row["since"], row["why"]) for row in json.loads(out.getvalue())["unexamined"]]
-
-        self.assertEqual(queued(), [("cost", "shop:a|b", "2026-01-02", "big | slow"), ("words", "tests:help", "2026-01-05", "no time")])
-        self.commit({"docs/plans/doctor/2026-01-09-c.zh.md": "| words | tests:help | failed | x |\n"})
-        self.assertEqual([row[0] for row in queued()], ["cost"])
+        self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
+        self.assertEqual(read["objects"]["shop"]["commits"], 5)
+        self.assertEqual(read["fixed_files"], {f"shop/m{m}.py": 3 for m in sorted(range(doctor.FIXED + 1), key=str)[:doctor.FIXED]})
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):
         self.git("rm", "-qr", ".")
@@ -329,13 +312,11 @@ class DoctorTests(unittest.TestCase):
         self.assertLessEqual({".", "doc", "é", "a%2Bb", "a", "%40x", "root", "many/p0", "many/p199"}, set(found))
         self.assertEqual(doctor.covers("a%2Bb:s", found), {"a%2Bb"})
         self.git("rm", "-qr", "doc", "docs")
-        self.commit({doctor.RECORDS + "2026-01-02 b.md": "", doctor.RECORDS + "2026-01-02-b.md":
-                     "| results | app/gone:s | examined | x |\n| results | a:s | examined | x |\n"})
+        self.commit({})
         out = io.StringIO()
         with redirect_stdout(out):
             doctor.main(["scan", "--tree", "HEAD"])
-        read = json.loads(out.getvalue())["objects"]
-        self.assertEqual((read["app"]["examined"], read["a"]["examined"], read["é"]["added"]), (None, "2026-01-02", 1))
+        self.assertEqual(json.loads(out.getvalue())["objects"]["é"]["added"], 1)
 
     def test_a_cost_is_a_growth_rate_only_when_the_sizes_are_apart(self):
         quadratic = doctor.read_cost({n: [9.0, n * n, n * n * 1.01, n * n * 1.02] for n in (1, 2, 4)})

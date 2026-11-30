@@ -12,8 +12,7 @@ Research conclusions and experiment choice belong to `research-round`.
 ## Boundaries
 
 - Read the checkout, transcripts, CI and service logs, and commands whose `--help` `writes` line names nothing in
-  the active ledger or market (`research state` also moves the local `main` runtime tag). Probes that
-  write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own.
+  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own.
   AGENTS.md owns authority and credentials; a diagnosis grants none, picks no candidate and changes
   no target. Outside literature goes through `research-sources`, its keys included.
 - A full audit, or focused questions that together cover a session, runs in a fresh session sharing
@@ -31,21 +30,23 @@ One question: steps 3, 4, 6 and 7, then its issues (step 8), no `report`. Examin
 
 A change before it merges, in a fresh session given only its base, branch and description. Read what it changes and
 every caller of that; list the states the changed code can meet, and exercise those its tests do not. A claim is a
-`doctor.py probe --tree BRANCH --control-tree BASE`: `shown` means the base reads otherwise, so the change made it and
-it is fixed before the merge; a reading the base shares predates the change and becomes an issue (step 8).
-`doctor.py recheck COMMIT --tree BRANCH` says whether its own tests fail without it. State `doctor.py net BASE --tree
-BRANCH` and the mechanisms, branches and tests the change adds and removes. A `fix` or `refactor` whose product code
-`grows` is `shown`, the `net` row its proof, unless its description names why no smaller change holds; it is fixed by a
-removal in the mechanism it touches. Other growth a smaller change avoids is a finding, shown by that change on a
-scratch copy passing the same probes; on a file in `scan --days 28`'s `fixed_files`, that change is first a
-restatement of the file. Report nothing unproven; stop at the change's reach.
+`doctor.py probe DIR ID PROBE --tree BRANCH --control-tree BASE` (DIR: the check's evidence directory): `shown` means
+the base reads otherwise, so the change made it and it is fixed before the merge; a reading the base shares predates
+the change and becomes an issue (step 8). `doctor.py recheck DIR COMMIT --tree BRANCH` says whether its own tests fail
+without it. State `doctor.py net DIR BASE --tree BRANCH` and the mechanisms, branches and tests the change adds and
+removes. A `fix` or `refactor` whose product code `grows` is `shown`, the `net` row its proof, unless its description
+names why no smaller change holds; it is fixed by a removal in the mechanism it touches. Other growth a smaller change
+avoids is a finding, shown by that change on a scratch copy passing the same probes. A fix to a file of `doctor.py scan
+--days 28`'s `fixed_files`, or to an object with three open findings, is one restatement that closes them together
+without growing the file, its test a case of an existing one, unless its description says why none holds; otherwise
+that is the finding. Report nothing unproven; stop at the change's reach.
 
 ## Themed audit
 
 An overall audit takes one theme; a full one runs when the user names it or before a new version line. Read the
-signals: `doctor.py scan` (the tree's objects, two weeks of changes and fixes, when each object and perspective was
-last exercised, what records left unexamined), the open findings and CI runs by `gh`, the last two records. Take the theme the user
-names, else the first that holds unless the last two audits took it (harm aside); say why and what is left out:
+signals: `doctor.py scan` (the tree's objects, two weeks of changes and fixes, the files fixed most), the open
+findings and CI runs by `gh`, the last two records. Take the theme the user names, else the first that holds; say why
+and what is left out:
 
 1. **Stop harm** (`harm`): an open finding that risks money, records or wrong results and is new, changed or not yet
    rechecked; one only waiting for authority or under a claim does not count. Merge by cause, order by reach and cost
@@ -53,11 +54,10 @@ names, else the first that holds unless the last two audits took it (harm aside)
 2. **Slim** (`slim`): an object fixed again and again, well ahead of the rest, whose tests outgrow it (`git log --numstat`
    on both), or holding most of `doctor.py slim`'s candidate lines. Net growth only orders (a growing product always has some). Group Shape and **checks**: [slim.md](references/slim.md).
 3. **Friction** (`friction`): a wait, repeat or decoding by the user or Agents that grew or that they named. Group Use.
-4. **Find** (`find`): otherwise, unless open findings neither `authority` nor `claimed` outnumber twice those closed
-   in the last seven days, or the last two `find` records confirmed nothing above minor and `scan --days 28` lists no `fixed_files`:
-   then say which and stop; the user or a new version line restarts it. First `scan`'s `unexamined` rows, oldest first, each under its own item and subject
-   (say which stay out of reach); then the object much changed or longest unexamined, `outside` too,
-   under what it has longest gone without of the remaining groups of [lenses.md](references/lenses.md).
+4. **Find** (`find`): otherwise. It stops, saying which, when open findings neither `authority` nor `claimed`
+   outnumber twice those closed in the last seven days, or when the last two `find` records confirmed nothing above
+   minor and no repair since recurred; the user or a new version line restarts it. Take the object most changed since
+   the last record, under a group of [lenses.md](references/lenses.md) the last two records did not take.
 
 Declare one to three objects and their tests, and those lines of the groups that apply to them (a listed one
 as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
@@ -67,13 +67,12 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 1. **Pin.** Your first message gives a time and token budget. Every line of [lenses.md](references/lenses.md) and every
    object of `scan` runs, with the second passes, refutations, challenges and reruns of old proofs, whatever it costs; the budget
    limits only what is beyond those, and past 70% none is added. Fetch; judge `origin/main`, not the session's
-   checkout. Beside the passes rerun the proofs of open `agent-finding` issues on the same objects, and `doctor.py
-   recheck` those closed longest without a held comment; name the ones left.
+   checkout. Beside the passes rerun the proofs of open `agent-finding` issues on the same objects.
 2. **Map and pass.** To `scan`'s objects add what the tree does not hold (`@name`). Nobody has the list: first a fresh
-   sub-agent, given the tree and `scan`'s `outside`, works out what today's product runs, keeps, calls, publishes and
+   sub-agent, given the tree, works out what today's product runs, keeps, calls, publishes and
    depends on, each with file and line, and what the bracketed scenarios of `lenses.md` miss or name in vain; a miss is
    run too, and is a finding of this skill. A folded part that is a thing of its own gets its own pass. Pair every line and every object, first
-   what changed since the last audit, then the longest unexamined. Give each pass to a fresh sub-agent with one
+   what changed since the last audit. Give each pass to a fresh sub-agent with one
    perspective and one object, or two whose contract it checks (from what one produces to what the other assumes),
    evidence paths, the audit's one evidence directory, the ITEM and SUBJECTs to `doctor.py run` there, no suspects of
    yours and no cap on findings. It lists the object's modes, tracks and states from the code before it runs any. It
@@ -112,10 +111,11 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 7. **Remedy.** In order, saying why each earlier one does not fit: none; restate the mechanism so special cases
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
-   and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, or adds or changes
-   a test bar or CI gate, is an `authority` item: ask the user.
+   and documented repairs it touches still worked. A remedy that relaxes or restates a refusal, audit, trust
+   boundary, stored record or order safety (their tests too), or adds or changes a test bar or CI gate, is an
+   `authority` item: ask the user.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
-   verbatim (but for its `examined` coverage rows, which the record keeps, and `SECURITY.md`'s rows), spent against budget (time at least its evidence span; tokens the host
+   verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
    objects touch; the record keeps the report whole. Absence of findings says only what was tried. Trend claims
    need repairs that held. Rerun what the report calls not exercised or not examined before the temporary ledgers,
