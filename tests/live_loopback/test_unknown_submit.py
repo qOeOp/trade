@@ -56,7 +56,7 @@ class UnknownSubmitTests(unittest.TestCase):
             run.wait_event("entries_closed", reason="unverified")  # the bar closes up to a minute from now
             row = run.wait_event("submission_unresolved", timeout=live_session.SUBMISSION_UNRESOLVED_SECONDS + 60)
             self.assertLess(row["seconds"], live_session.SUBMISSION_UNRESOLVED_SECONDS + 5)
-            self.assertEqual(run.named("stopping")[0]["reason"], "submission_unresolved")
+            self.assertEqual(run.wait_event("stopping", timeout=30)["reason"], "submission_unresolved")  # written just after
             self.assertEqual(run.wait_exit(timeout=live_session.STOP_GRACE_SECONDS + 60), 1)
             self.assertEqual(run.events()[-1]["event"], "unresolved")  # the order's outcome is left to the venue's reading
             self.assertEqual((run.venue.position(SYMBOL, "LONG"), run.venue.open_orders(), run.venue.open_algos()),
