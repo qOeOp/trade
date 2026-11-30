@@ -16,7 +16,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import contract, owned
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
 from engine.live_source import record_native
-from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS
+from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
 from engine.order_rules import over_cap
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
@@ -203,7 +203,8 @@ class Observer(Strategy):
                 live_connection.tick(session, self, now)
                 session.check_protection(self.cache, now)
                 live_brake.tick(session, session.check_mark(self.cache, now), now)
-                if binance_ban.left(session.account_reader.origin) > RETRY_AFTER_LIMIT_SECONDS and not (
+                rest = VENUES[session.manifest["config"]["environment"]]["rest"]
+                if binance_ban.left(rest) > RETRY_AFTER_LIMIT_SECONDS and not (
                         self.cache.positions_open() or pending_orders(self.cache)):
                     # rc7 reconciles every 10 s through a ban and cannot be paused (#4039): a run holding nothing ends
                     # this start as an interruption does, and its next start waits for the ban's end (engine.live).
