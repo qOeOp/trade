@@ -27,8 +27,7 @@ const fixtures = {
   "ui/Dropdown": { PopoverWidget: ({ label, trigger }) => createElement("div", { "aria-label": label }, trigger) },
   "ui/TextButton": { TextButton: button },
   "widgets/runs/RunMenuList": { RunMenuList: empty },
-  "state/liveWorkspace": { openLiveCredentials: () => opened.push("credentials"),
-    openLiveReview: (id) => opened.push({ review: id }) },
+  "state/liveWorkspace": { openLiveCredentials: () => opened.push("credentials") },
   "state/liveTrading": { useLiveTrading: () => ({ view: { runs: liveRuns } }) },
   "widgets/runs/RunTile": {
     DeleteButton: action("Delete paper"), RunButton: action("Stop paper"), StartButton: action("Run paper"),
@@ -110,11 +109,11 @@ test("Paper toolbar keeps selected health and one set of lifecycle controls whil
   }
 });
 
-test("Live toolbar keeps review and management actions without borrowing retained Paper data", () => {
+test("Live toolbar keeps its Settings action without borrowing retained Paper data", () => {
   for (const paper of [false, true]) for (const paperService of ["present", "offline"]) {
     const html = render("live", { paper, paperService });
     oneGroup(html);
-    for (const text of ["Live", "live-retest@3", "Review run…", "Settings"]) assert.ok(html.includes(text));
+    for (const text of ["Live", "live-retest@3", "Settings"]) assert.ok(html.includes(text));
     assert.doesNotMatch(html, /Requests/);
     assert.doesNotMatch(html, /New live run/);
     noPaperReadout(html);
@@ -134,7 +133,7 @@ test("non-Runs pages have no action group", () => {
   for (const stage of ["backtest", "paper", "live"]) assert.doesNotMatch(render(stage, { onRuns: false }), /role="group"|data-action/);
 });
 
-test("Live actions keep the exact selected run target and never dispatch a trading command", () => {
+test("Live's toolbar action opens Settings and never dispatches a trading command", () => {
   render("live");
   opened.length = 0;
   const { useRunActions } = graph.loaded("shell/toolbar/RunsWidget.tsx");
@@ -145,8 +144,7 @@ test("Live actions keep the exact selected run target and never dispatch a tradi
     for (const child of [element.props?.children].flat()) click(child);
   };
   click(useRunActions());
-  assert.deepEqual(opened, [{ review: "fixture-live-run" }, "credentials"]);
-  assert.doesNotMatch(render("live", { live: false }), /Review run/);
+  assert.deepEqual(opened, ["credentials"]);
 });
 
 test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {

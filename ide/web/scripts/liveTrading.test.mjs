@@ -7,20 +7,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Tooltip } from "radix-ui";
 import { loader, src } from "./load.mjs";
 
-let canvasRun, canvasView, draft = null, environment = "live";
+let canvasRun, canvasView, canvasActions, draft = null, environment = "live";
 const components = new SourceTextModule(`
   export { LiveCredentialsDialog } from "./widgets/live/LiveCredentialsDialog";
-  export { LiveRunReview } from "./widgets/live/LiveRunReview";
+  export { LiveRunDetails } from "./widgets/live/LiveRunDetails";
   export { LiveFacts } from "./widgets/live/LiveFacts";
   export { LiveNoReply } from "./widgets/live/LiveNoReply";
-  export { LiveFrozenPlan } from "./widgets/live/LiveLaunchReview";
   export { LiveRunIdentity } from "./widgets/live/LiveRunIdentity";
   export { LiveRunCanvas } from "./widgets/live/LiveRunCanvas";
   export { CoinChip } from "./ui/CoinMenu";
 `, { identifier: resolve(src, "live-component-test.ts") });
 await components.link(loader({ stubs: {
   "state/shown": { useShown: () => ({ liveRun: canvasRun, version: null, trial: null }) },
-  "state/liveTrading": { useLiveTrading: () => ({ view: canvasView ?? blank, actions: {} }) },
+  "state/liveTrading": { useLiveTrading: () => ({ view: canvasView ?? blank, actions: canvasActions ?? {} }) },
   "state/liveWorkspace": { openLiveCredentials: () => {}, openLiveLaunch: () => {}, showLiveRun: () => {},
     FRESH_DRAFT: { version: null, edits: {}, preparedId: null },
     liveDraft: { get: () => draft, set: (next) => { draft = next; } }, useLiveDraft: () => draft,
@@ -59,7 +58,11 @@ const run = {
   host: [{ label: "Container", value: "Running" }], execution: [{ label: "Admission", value: null }],
   account: [], ending: [{ label: "Venue flat", value: null }], evidence: [], accountCheck: null, observedNs: { account: null, terminal: null },
 };
-const wizard = (view, actions = {}) => render("LiveRunReview", { runId: run.id, open: true, close: noOp, view, actions });
+/** The Details panel of the view's first run. */
+const details = (view, actions = {}) => {
+  [canvasRun, canvasView, canvasActions] = [view.runs[0] ?? null, view, actions];
+  try { return render("LiveRunDetails", {}); } finally { [canvasRun, canvasView, canvasActions] = [null, undefined, undefined]; }
+};
 
 test("unconnected dialog writes stay disabled and credential saving never implies account verification", () => {
   const credentials = render("LiveCredentialsDialog", { view: blank, actions: {}, close: noOp });
@@ -69,9 +72,9 @@ test("unconnected dialog writes stay disabled and credential saving never implie
   for (const control of credentials.matchAll(/<(?:input|button)\b[^>]*>/g)) {
     if (control[0].startsWith("<input") || control[0].includes('type="submit"')) assert.match(control[0], / disabled=""/);
   }
-  const html = wizard({ ...blank, runs: [run] });
-  for (const label of ["Check account", "Request stop…"]) assert.match(html, new RegExp(`<button[^>]* disabled=""[^>]*>${label}</button>`));
-  assert.doesNotMatch(html, /Start live/, "no dialog starts a run");
+  const html = details({ ...blank, runs: [run] });
+  assert.match(html, /<button[^>]* disabled=""[^>]*>Check account<\/button>/);
+  assert.doesNotMatch(html, /Start live/, "Details starts no run");
 });
 
 test("the notifications panel shows status, never a token, and offers test and remove only once a bot is saved", () => {
@@ -108,37 +111,37 @@ test("a command with no reply shows what Live reads now and offers only Send aga
   assert.match(gone, /Live lists no such run/);
 });
 
-test("review uses the run-bound credential relation, exact decimal text and the frozen contracts", () => {
+test("Details use the run-bound credential relation and exact decimal text", () => {
   const selected = { ref: "selected-but-unbound", savedAt: null, selected: true, available: true, runIds: [] };
   const bound = { ref: "original-bound-version", savedAt: "1000000000", selected: false, available: false, runIds: [run.id] };
-  const html = render("LiveFrozenPlan", { run, credentials: [selected, bound] });
-  assert.match(html, /Contracts<\/dt><dd[^>]*>BTCUSDT/);
-  assert.doesNotMatch(html, /Purpose/);
+  const html = details({ ...blank, runs: [run], credentials: { live: [selected, bound], demo: [] } });
   assert.match(html, /0\.001000000000000001/);
-  assert.match(html, /Bound credential<\/dt><dd[^>]*>original/);
-  assert.match(html, /1970-01-01 00:00:01\.000 UTC/);
-  assert.match(html, /Local copy<\/dt><dd[^>]*>Unavailable/);
+  assert.match(html, /Bound key<\/dt><dd[^>]*>original/);
+  assert.match(html, /1970-01-01 00:00:01 UTC/);
+  assert.match(html, /Key local copy<\/dt><dd[^>]*>Unavailable/);
   assert.doesNotMatch(html, /selected-but-unbound/);
-  assert.match(render("LiveFrozenPlan", { run, credentials: [selected] }), /Bound credential<\/dt><dd[^>]*>Unknown/);
+  assert.match(details({ ...blank, runs: [run], credentials: { live: [selected], demo: [] } }), /Bound key<\/dt><dd[^>]*><span class="text-fg-ghost">-</);
   assert.match(render("LiveFacts", { title: "Native completion", facts: run.execution }), /Admission<\/dt><dd[^>]*><span class="text-fg-ghost">-</);
   assert.match(render("LiveFacts", { title: "Account observation", facts: [] }), /No observation received/);
 });
 
-test("a prepared run's review shows its account check and starts nothing", () => {
-  const html = wizard({ ...blank, runs: [run] }, { start: noOp });
+test("a prepared run's Details show its account check and bound key, and start nothing", () => {
+  const bound = { ref: "original-bound-version", savedAt: null, selected: false, available: true, runIds: [run.id] };
+  const html = details({ ...blank, runs: [run], credentials: { live: [bound], demo: [] } }, { start: noOp });
   assert.match(html, /No account-check result/);
+  assert.match(html, /Bound key<\/dt><dd[^>]*>original/);
   assert.doesNotMatch(html, /Start live|Confirm: real orders/);
-  assert.match(html, /A run starts from the Live page/);
-  const unavailable = wizard({ ...blank, runs: [{ ...run, accountCheck: { state: "passed", readAt: null } }] });
-  assert.match(unavailable, /Last account check passed/);
+  const unavailable = details({ ...blank, runs: [{ ...run, accountCheck: { state: "passed", readAt: null } }] });
+  assert.match(unavailable, /Result<\/dt><dd[^>]*>.*Passed<\/dd>/);
   assert.match(unavailable, /Starting is currently unavailable/);
+  const failed = details({ ...blank, runs: [{ ...run, accountCheck: { state: "failed", readAt: null, code: "LIVE_CLOCK" } }] });
+  assert.match(failed, /Result<\/dt><dd[^>]*>.*Failed<\/dd>/);
+  assert.doesNotMatch(failed, /LIVE_CLOCK/, "the refusal reads in words");
 });
 
-test("the current run and its review expose the full copyable identity without expanding details", () => {
+test("the current run exposes the full copyable identity without expanding details", () => {
   canvasRun = { ...run, id: "web-0123456789abcdef012", hostState: "running", host: [{ label: "Mode", value: "run" }] };
-  for (const html of [render("LiveRunCanvas", {}), render("LiveRunIdentity", { run: canvasRun }),
-    render("LiveRunReview", { runId: canvasRun.id, open: true, close: noOp,
-      view: { ...blank, runs: [canvasRun] }, actions: {} })]) {
+  for (const html of [render("LiveRunCanvas", {}), render("LiveRunIdentity", { run: canvasRun })]) {
     const visible = html.replace(/<details\b[\s\S]*?<\/details>/g, "");
     assert.match(visible, /<code[^>]*>web-0123456789abcdef012<\/code>/);
     assert.match(visible, /aria-label="Copy run ID"/);
@@ -173,57 +176,27 @@ test("a held run's failed stop check is red and short: no paragraph, a Stop chec
   assert.doesNotMatch(render("LiveRunIdentity", { run: { ...canvasRun, heldNotice: null }, operation: true }), /role="img"/, "a run that does not hold has no hold note");
 });
 
-test("executed and reconciled runs show observation review instead of preparation controls", () => {
+test("executed and reconciled runs' Details show their observations and no account check", () => {
   for (const [mode, state] of [["run", "running"], ["run", "clean_stopped"], ["run", "unresolved"], ["reconcile", "running"], ["reconcile", "reconciled_flat"]]) {
     const ended = state.endsWith("_stopped") || state.endsWith("_flat");
-    const observed = { ...run, ended, hostState: state, host: [{ label: "Mode", value: mode }],
+    const observed = { ...run, ended, hostState: state, mode, host: [{ label: "Mode", value: mode }],
       account: [{ label: "USDT available", value: "73.4001" }], execution: [{ label: "Native terminal", value: null }] };
-    const html = wizard({ ...blank, runs: [observed] }, { start: noOp, preflight: noOp, stop: noOp, refresh: noOp });
-    assert.match(html, /Review live run/);
+    const html = details({ ...blank, runs: [observed] }, { start: noOp, preflight: noOp, stop: noOp, refresh: noOp });
     assert.match(html, /73\.4001/);
-    assert.match(html, /Native completion/);
+    assert.equal(/Native completion/.test(html), ended);
     assert.match(html, /Stopping and custody/);
-    assert.match(html, /Host state alone does not confirm a fill, completion or a flat account/);
-    // An ended run has nothing to stop; observations can still be refreshed.
-    for (const [label, off] of [["Refresh observations", false], ["Request stop…", ended]]) {
-      const button = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
-      assert.ok(button);
-      assert.equal(/ disabled=""/.test(button), off, `${label} on ${state}`);
-    }
     assert.doesNotMatch(html, /New live run steps|Start live|>Check account<|No account-check result|then choose when to start/);
   }
 });
 
-test("the candidate stays in the review header while the frozen plan is collapsed", () => {
-  const observed = { ...run, hostState: "running", host: [{ label: "Mode", value: "run" }] };
-  const html = wizard({ ...blank, runs: [observed] });
-  const header = html.match(/<header\b[^>]*>[\s\S]*?<\/header>/)?.[0];
-  assert.ok(header);
-  assert.match(header, /fixture-strategy@1/);
-  assert.doesNotMatch(header, /\bhidden\b|aria-hidden="true"|<details\b/);
-  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*>[\s\S]*?Frozen plan[\s\S]*?<\/button>/);
-  assert.doesNotMatch(html, /Bound credential version/, "the real collapsed plan's contents are not rendered");
-});
-
-test("prepared runs and all preflight phases keep Check account in review, never a start", () => {
+test("prepared runs and all preflight phases keep Check account in Details, never a start", () => {
   for (const [mode, state] of [[null, "prepared"], ["preflight", "running"], ["preflight", "preflight_failed"], ["preflight", "preflight_complete"]]) {
-    const prepared = { ...run, hostState: state, host: [{ label: "Mode", value: mode }] };
-    const html = wizard({ ...blank, runs: [prepared] }, { start: noOp, preflight: noOp });
+    const prepared = { ...run, hostState: state, mode, host: [{ label: "Mode", value: mode }] };
+    const html = details({ ...blank, runs: [prepared] }, { start: noOp, preflight: noOp });
     const button = html.match(/<button[^>]*>Check account<\/button>/)?.[0];
     assert.ok(button);
     assert.doesNotMatch(button, / disabled=""/);
     assert.doesNotMatch(html, /Start live/);
-  }
-});
-
-test("run review preserves action availability and names phases without inventing observations", () => {
-  for (const [mode, label] of [["run", "Live execution"], ["reconcile", "Reconciliation"]]) {
-    const observed = { ...run, hostState: null, host: [{ label: "Mode", value: mode }] };
-    const html = wizard({ ...blank, runs: [observed] });
-    assert.match(html, new RegExp(`Phase</dt><dd[^>]*>${label}`));
-    assert.match(html, /Status<\/dt><dd[^>]*><span[^>]*><span[^>]*>Unknown/);
-    assert.match(html, /No observation received/);
-    for (const action of ["Refresh observations", "Request stop…"]) assert.match(html, new RegExp(`<button[^>]* disabled=""[^>]*>${action}</button>`));
   }
 });
 
@@ -248,7 +221,9 @@ test("with no live run selected the Live canvas is the three-column launch page,
     assert.match(render("LiveRunCanvas", {}), /\[switch equity\].*\[equity of run-fixture\]/s, "one with them opens on its account");
     draft = { version: null, edits: {}, preparedId: run.id };
     canvasRun = run;
-    assert.match(render("LiveRunCanvas", {}), /aria-label="New live run"/, "the run it prepared, once shown, does not take the page away");
+    const over = render("LiveRunCanvas", {});
+    assert.match(over, /aria-label="New live run"/, "the run it prepared, once shown, does not take the page away");
+    assert.match(over, />Request stop…<\/button>/, "the run under the launch page can still be stopped");
     draft = { ...draft, version: "another-version@1" };
     assert.doesNotMatch(render("LiveRunCanvas", {}), /aria-label="New live run"/, "a draft begun on another version does not take this one");
     canvasView = blank; canvasRun = null; draft = null;
@@ -288,7 +263,7 @@ test("a shown Live run lists what its native events leave held and working, and 
     assert.match(html, /Positions.*BTCUSDT.*Short.*0\.002 @ 74,652\.3.* · SL <\/span>75,880.*Open orders.*None/s,
       "the protective stop is shown on its position, not again among the open orders");
     assert.match(html, />New run<\/button>.*>Request stop…<\/button>/s);
-    assert.doesNotMatch(html, /Confirm stop|Stop this Live run/, "nothing is armed before the first click");
+    assert.doesNotMatch(html, /Confirm stop|aria-label="Stop /, "nothing is armed before the first click");
     canvasRun = { ...canvasRun, orders: [...canvasRun.orders, row("OrderAccepted", T, { client_order_id: "S-2", order_side: "BUY", order_type: "STOP_MARKET", trigger_price: "77000.0", quantity: "0.001" })] };
     assert.match(render("LiveRunCanvas", {}), / · SL <\/span>75,880 \/ 77,000.*Open orders.*None/s, "every working protective stop's trigger, not only the first");
     const entry = row("OrderAccepted", T, { client_order_id: "E-2", order_side: "SELL", order_type: "LIMIT", price: "76000.0", quantity: "0.001" });

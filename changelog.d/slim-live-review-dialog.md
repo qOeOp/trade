@@ -1,0 +1,1 @@
+- The Live toolbar's "Review run…" dialog is gone; the run's Details show what only it had: a prepared or account-checking run's account check with Check account, and the key version bound to the run in its frozen plan (#4005).

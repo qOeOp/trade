@@ -60,6 +60,8 @@ export type LiveRun = {
   host: readonly LiveFact[]; execution: readonly LiveFact[]; account: readonly LiveFact[];
   ending: readonly LiveFact[]; evidence: readonly LiveEvidence[];
   accountCheck: LiveAccountCheck | null;
+  /** What the run's process does: "run", "reconcile", "preflight" (an account check), null while only prepared. */
+  mode: string | null;
   /** The account as its latest observation reports it (null fields: unknown), for the launch page's account rows. */
   venue?: { canTrade: boolean | null; hedgeMode: boolean | null; multiAssets: boolean | null; wallet: string | null; available: string | null } | null;
   /** The host's own state ("running", "unresolved", …) and whether the run holds the account slot. */
@@ -121,12 +123,6 @@ export type LiveTradingActions = {
   removeNotify?: () => Promise<string | null>;
   refresh?: () => void | Promise<void>;
   inspect?: (runId: string) => void | Promise<void>;
-};
-
-/** A plan label's name and its unit ("Budget (USDT)" → "Budget", "USDT"), so the unit can follow the value. */
-export const labelUnit = (label: string): readonly [string, string | null] => {
-  const match = /^(.*\S)\s*\(([^()]+)\)$/.exec(label);
-  return match ? [match[1]!, match[2]!] : [label, null];
 };
 
 export const LIVE_UNAVAILABLE: LiveTradingView = {

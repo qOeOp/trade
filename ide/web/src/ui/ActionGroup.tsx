@@ -10,8 +10,6 @@ export function ActionGroup({ children, className = "" }: { children: ReactNode;
   return <div role="group" aria-label="Actions" className={`flex shrink-0 items-center gap-0.5 ${className}`}>{children}</div>;
 }
 
-export const ActionRule = () => <span aria-hidden className="mx-1.5 h-3.5 w-px shrink-0 bg-line" />;
-
 /** An action in the group: its icon with what it does to its right, `tone` colouring the icon while it is
  *  enabled (the green ▶, the red ■), `spinning` turning it while the action runs; `hint` says more on hover.
  *  aria-disabled greys it while keeping its tooltip, for an action that waits on another. */

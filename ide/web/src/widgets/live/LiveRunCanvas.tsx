@@ -39,13 +39,17 @@ export function LiveRunCanvas() {
         <span className={GROUP}><RunStages backtest={backtestAvailable} paper={paperAvailable} /></span>
         {run && !first && <span className={`${GROUP} min-w-0`}><LiveSwitches run={run} view={chart} symbol={symbol} onView={setPicked} onSymbol={setCoin} /></span>}
       </div></div>
-      {/* Review run… is the toolbar's; a new run and stopping stay beside the run shown. */}
-      {run && !first && <span className="ml-auto flex shrink-0 items-center gap-2">
-        <TextButton size="form" onClick={openLiveLaunch}>New run</TextButton>
+      {/* a new run and stopping stay beside the run shown, stopping also while the launch page is over it; its facts
+          and account check are in Details */}
+      {run && <span className="ml-auto flex shrink-0 items-center gap-2">
+        {!first && <TextButton size="form" onClick={openLiveLaunch}>New run</TextButton>}
         <StopButtons stop={stop} />
       </span>}
     </div>
-    {first || !run ? <div className="min-h-0 flex-1"><LiveLaunch version={version} view={view} actions={actions} /></div>
+    {first || !run ? <div className="flex min-h-0 flex-1 flex-col">
+      {run && <div className="shrink-0 space-y-2 border-b border-line px-3 py-2 empty:hidden"><StopPanel stop={stop} /><LiveActionFailure failed={stop.failed} /></div>}
+      <div className="min-h-0 flex-1"><LiveLaunch version={version} view={view} actions={actions} /></div>
+    </div>
       : <div className="flex min-h-0 flex-1 flex-col">
       <div className="shrink-0 space-y-2 border-b border-line px-3 py-2">
         {view.notice && <p role="status" className="text-dense text-fg-muted">{view.notice}</p>}
@@ -54,7 +58,7 @@ export function LiveRunCanvas() {
         <StopPanel stop={stop} />
         <LiveActionFailure failed={stop.failed} />
         <LiveNoReplies view={view} actions={actions} which={(request) => request.target.run_id === run.id && request.action !== "prepare"} />
-        {run.accountCheck && <LiveAccountCheck check={run.accountCheck} compact />}
+        {run.accountCheck && <LiveAccountCheck check={run.accountCheck} />}
       </div>
       {/* inset as the paper chart card's, so the legend starts on the 12px line of the rows above */}
       <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">{chart === "equity" ? <LiveEquity key={run.id} run={run} /> : <LiveChart key={`${run.id}:${symbol}`} run={run} symbol={symbol} />}</div>

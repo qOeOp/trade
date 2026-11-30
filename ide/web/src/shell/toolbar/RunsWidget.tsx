@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { useNow } from "../../ui/hooks/useNow";
 import { PopoverWidget } from "../../ui/Dropdown";
-import { ActionButton, ActionRule } from "../../ui/ActionGroup";
+import { ActionButton } from "../../ui/ActionGroup";
 import { RunMenuList } from "../../widgets/runs/RunMenuList";
-import { openLiveCredentials, openLiveReview } from "../../state/liveWorkspace";
+import { openLiveCredentials } from "../../state/liveWorkspace";
 import { useLiveTrading } from "../../state/liveTrading";
 import { DeleteButton, health, RunButton, RunMenu, StartButton } from "../../widgets/runs/RunTile";
 import { Tip } from "../../ui/Tip";
@@ -58,11 +58,8 @@ export function RunsWidget() {
  *  live run starts from the Live stage's canvas (its launch page, or New run over a shown run) or the command
  *  palette, not from here. */
 export function useRunActions(): ReactNode {
-  const service = usePaperService(), { version, run, liveRun, stage } = useShown();
-  if (stage === "live") return <>
-    {liveRun && <><ActionButton icon="tool.inspector" onClick={() => openLiveReview(liveRun.id)}>Review run…</ActionButton><ActionRule /></>}
-    <ActionButton icon="settings" onClick={openLiveCredentials}>Settings</ActionButton>
-  </>;
+  const service = usePaperService(), { version, run, stage } = useShown();
+  if (stage === "live") return <ActionButton icon="settings" onClick={openLiveCredentials}>Settings</ActionButton>;
   return service !== "present" ? null : stage === "paper" && run ? <><RunButton run={run} /><DeleteButton run={run} /></>
     : !run && version ? <StartButton candidate={version} /> : null;
 }

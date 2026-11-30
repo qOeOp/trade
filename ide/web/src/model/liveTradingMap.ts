@@ -108,7 +108,7 @@ export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto): LiveR
   return {
     environment: run.config.environment, id: run.run_id, candidate: candidate.strategy_id ? `${candidate.strategy_id}${candidate.revision === null ? "" : `@${candidate.revision}`}` : "Candidate unknown",
     sourceHash: run.source.source_sha256, entryClass: run.source.entry_class,
-    runtimeDigest: run.runtime.digest, symbols: run.symbols, accountCheck: accountCheck(run),
+    runtimeDigest: run.runtime.digest, symbols: run.symbols, accountCheck: accountCheck(run), mode: run.host.mode,
     observedNs: { account: account?.observed_ns ?? null, terminal: run.terminal?.observed_ns ?? null }, running: run.host.state === "running", ended: ENDED.has(run.host.state ?? ""),
     stopRequested: run.stop_requested === true,
     brake: { ratio: number(run.config.drawdown_brake), start: number(run.brake?.start), peak: number(run.brake?.peak) },

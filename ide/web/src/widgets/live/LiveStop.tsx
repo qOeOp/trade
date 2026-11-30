@@ -52,11 +52,9 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
 }
 
 /** Request stop…, or, once armed, Confirm stop and then Cancel, so the button under the pointer after the first click
- *  is Cancel; `form` draws Request stop… as a dialog footer's button. */
-export function StopButtons({ stop, form = false }: { stop: StopRequest; form?: boolean }) {
-  const label = stop.busy ? "Submitting stop…" : "Request stop…";
-  if (!stop.armed) return form ? <FormButton icon="stop" disabled={stop.disabled} onClick={stop.arm}>{label}</FormButton>
-    : <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{label}</TextButton>;
+ *  is Cancel. */
+export function StopButtons({ stop }: { stop: StopRequest }) {
+  if (!stop.armed) return <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{stop.busy ? "Submitting stop…" : "Request stop…"}</TextButton>;
   return <span className="inline-flex items-center gap-2">
     <FormButton icon="stop" className="text-fail-fg" onClick={stop.confirm}>Confirm stop</FormButton>
     <TextButton size="form" onClick={stop.cancel}>Cancel</TextButton>
@@ -67,8 +65,10 @@ export function StopButtons({ stop, form = false }: { stop: StopRequest; form?: 
 export function StopPanel({ stop }: { stop: StopRequest }) {
   const coins = useSnapshot()?.coins;
   if (!stop.armed || !stop.run) return null;
-  return <section role="alert" aria-label="Stop this Live run?" className="space-y-2 border-l-2 border-fail pl-2">
-    <h3 className="text-dense font-semibold text-fail-fg">Stop this Live run?</h3>
+  // named: the launch page of another version can be drawn under it
+  const title = `Stop ${stop.run.candidate}?`;
+  return <section role="alert" aria-label={title} className="space-y-2 border-l-2 border-fail pl-2">
+    <h3 className="text-dense font-semibold text-fail-fg">{title}</h3>
     <StopEffects snap={liveSnapshot(stop.run, coins)} />
     <p className="text-small text-fg-faint">Confirm stop within {CONFIRM_MS / 1000} seconds sends it; otherwise nothing is sent.</p>
   </section>;

@@ -5,7 +5,7 @@ import { namespace } from "./load.mjs";
 
 // Render the actual action component with deterministic hook scheduling. DOM styling/portals are
 // outside this unit test; its real event handlers and useLiveAction pending refs are exercised.
-async function component(name, fixtures = {}) {
+async function component(name, fixtures = {}, all = false) {
   const slots = [];
   let cursor = 0;
   const hooks = { ...React,
@@ -22,6 +22,7 @@ async function component(name, fixtures = {}) {
     react: hooks,
     "radix-ui": { Dialog: Object.fromEntries(["Root", "Portal", "Overlay", "Content", "Title", "Description", "Close"].map((key) => [key, `Dialog${key}`])), Collapsible: {} },
   } });
+  if (all) return { ...exports, reset: () => { cursor = 0; } };
   return (props) => { cursor = 0; return exports[name](props); };
 }
 // StopButtons holds no hooks, so it is expanded in place to reach its buttons.
@@ -30,20 +31,18 @@ const descendants = (node) => !node || typeof node !== "object" ? [] : Array.isA
   : [node, ...descendants(node.props?.children), ...descendants(node.props?.footer)];
 const control = (tree, label) => descendants(tree).find((node) => ["FormButton", "TextButton"].includes(node.type?.name) && node.props.children === label);
 
-test("run review refresh and stop remain independent, and a stop is sent only on its confirming second click", async () => {
-  const render = await component("LiveRunReviewDialog");
+test("a stop is sent only on its confirming second click", async () => {
+  const exports = await component("LiveStop", {}, true);
+  const render = (props) => { exports.reset(); return exports.StopButtons({ stop: exports.useStopRequest(props.run, props.actions) }); };
   const realNow = Date.now;
   let now = 1_000_000;
   Date.now = () => now;
   try {
-    let releaseRead, releaseStop, reads = 0, stops = 0;
-    const props = { run: { id: "run-review", candidate: "fixture" }, open: true, close() {}, view: { credentials: { live: [], demo: [] } }, actions: {
-      refresh: () => { reads++; return new Promise((resolve) => { releaseRead = resolve; }); },
+    let releaseStop, stops = 0;
+    const props = { run: { id: "run-review", candidate: "fixture" }, actions: {
       stop: (id) => { stops++; assert.equal(id, "run-review"); return new Promise((resolve) => { releaseStop = resolve; }); },
     } };
-    control(render(props), "Refresh observations").props.onClick();
     const tree = render(props);
-    assert.equal(control(tree, "Reading…").props.disabled, true);
     assert.equal(control(tree, "Request stop…").props.disabled, false);
     control(tree, "Request stop…").props.onClick();
     assert.equal(stops, 0, "the first click only arms the stop");
@@ -60,9 +59,9 @@ test("run review refresh and stop remain independent, and a stop is sent only on
     now += 600;
     const confirm = control(render(props), "Confirm stop");
     confirm.props.onClick(); confirm.props.onClick();
-    assert.equal(reads, 1); assert.equal(stops, 1);
+    assert.equal(stops, 1);
     assert.equal(control(render(props), "Submitting stop…").props.disabled, true);
-    releaseStop(); releaseRead();
+    releaseStop();
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(control(render(props), "Request stop…").props.disabled, false);
   } finally { Date.now = realNow; }
@@ -80,17 +79,4 @@ test("copy sends the complete selected identity to the clipboard helper", async 
   assert.deepEqual(copied, [props.run.id]);
   assert.ok(icon(id(props), "Copied"));
   assert.ok(icon(id({ run: { ...props.run, id: "another-run" } }), "Copy run ID"));
-});
-
-test("Review run… of a run that executes is the observation review, and a prepared one offers no start", async () => {
-  const render = await component("LiveRunReview");
-  const run = { id: "run-review", sourceHash: "frozen-source", hostState: "prepared", host: [{ label: "Mode", value: null }] };
-  const props = { runId: run.id, open: true, close() {}, view: { runs: [run], credentials: { live: [], demo: [] } }, actions: { start() {}, preflight() {} } };
-  const prepared = render(props);
-  assert.equal(control(prepared, "Start live…"), undefined);
-  assert.equal(control(prepared, "Start live trading"), undefined);
-  const observed = { ...run, hostState: "running", host: [{ label: "Mode", value: "run" }] };
-  const tree = render({ ...props, view: { ...props.view, runs: [observed] } });
-  assert.equal(tree.type.name, "LiveRunReviewDialog");
-  assert.equal(tree.props.run, observed);
 });
