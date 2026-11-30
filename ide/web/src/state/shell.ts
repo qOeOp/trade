@@ -87,24 +87,20 @@ export const toggleSplit = () => update((s) => {
 export const showResearchPage = (left: string) => update((s) => ({ ...s, page: "research",
   open: { ...s.open, left }, last: { ...s.last, left } }));
 
-// Details opens at the right the first time a page shows, unless the Agent holds the right side alone.
-const detailsFirst = (s: ShellState, shown: boolean) => (shown || (!s.split && s.open.right === "agent") ? s.open.right : "inspector");
-
-/** The Runs page in place of the editor, the left side closed. The first time it shows it opens Details
- *  at the right and Trades at the bottom; after that the sides stay as the user leaves them. */
-export const showRunsPage = () => update((s) => {
-  const right = detailsFirst(s, !!s.runsShown), bottom = s.runsShown ? s.open.bottom : "trades";
-  return { ...s, page: "runs", runsShown: true, open: { ...s.open, left: null, right, bottom },
+/** `page` in place of the editor, the left side closed. The first time it shows it opens Details at the right
+ *  (unless the Agent holds the right side alone) and `first` at the bottom; after that the sides stay as the user
+ *  leaves them. */
+const showPage = (page: "runs" | "market", flag: "runsShown" | "marketShown", first: string) => update((s) => {
+  const shown = !!s[flag], right = shown || (!s.split && s.open.right === "agent") ? s.open.right : "inspector";
+  const bottom = shown ? s.open.bottom : first;
+  return { ...s, page, [flag]: true, open: { ...s.open, left: null, right, bottom },
            last: { ...s.last, right: right ?? s.last.right, bottom: bottom ?? s.last.bottom } };
 });
 
-/** The Market page in place of the editor, as the Runs page shows: the first time with Details at the
- *  right and Coins at the bottom. */
-export const showMarketPage = () => update((s) => {
-  const right = detailsFirst(s, !!s.marketShown), bottom = s.marketShown ? s.open.bottom : "coins";
-  return { ...s, page: "market", marketShown: true, open: { ...s.open, left: null, right, bottom },
-           last: { ...s.last, right: right ?? s.last.right, bottom: bottom ?? s.last.bottom } };
-});
+/** The Runs page, the first time with Trades at the bottom. */
+export const showRunsPage = () => showPage("runs", "runsShown", "trades");
+/** The Market page, the first time with Coins at the bottom. */
+export const showMarketPage = () => showPage("market", "marketShown", "coins");
 
 /** The History page (the line-close heatmap) in place of the editor, with no left or bottom tool window. */
 export const showHistoryPage = () => update((s) => ({ ...s, page: "history", open: { ...s.open, left: null, bottom: null } }));

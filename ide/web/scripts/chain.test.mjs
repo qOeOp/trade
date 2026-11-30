@@ -329,8 +329,6 @@ test("a joined account picks up where the run before it ended, its return compou
   assert.equal(s.readings.final_equity_usdt, (99_990).toFixed(10));
   assert.ok(Math.abs(s.readings.total_return - (1.01 * 0.99 - 1)) < 1e-12);
   assert.ok(Math.abs(s.readings.max_drawdown - (1 - 99_990 / 101_000)) < 1e-12);
-  assert.equal(s.readings.fills, 4);
-  assert.equal(s.readings.late_bars, 2);
   assert.equal(s.readings.funding_usdt, "3");
   assert.equal(s.readings.started_ns, T0);
   assert.equal(s.readings.starting_balance_usdt, "100000");

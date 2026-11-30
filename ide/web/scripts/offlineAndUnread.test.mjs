@@ -44,7 +44,7 @@ test("the desktop launch page reads Live before its first read, not that it is n
 });
 
 test("a held snapshot is offline, with its prices' age in the units the phone uses elsewhere", async () => {
-  const { namespace } = loader({ stubs: { "icons/Icon": { Icon: () => null }, "state/market": { marketCoin: {}, useMarketView() {}, useOverviewService() {}, useSnapshot() {} }, "state/marketLocal": { useMarketLocal() {} }, "state/shell": { useOnMarketPage() {} } } });
+  const { namespace } = loader({ stubs: { "icons/Icon": { Icon: () => null }, "state/market": { marketCoin: {}, useMarketView() {}, useOverviewService() {}, useSnapshot() {} }, "state/marketLocal": { useMarketLocal() {} } } });
   const { heldAge } = await namespace("widgets/market/CoinsWindow.tsx");
   const at = Date.UTC(2026, 10, 29, 12), snapshot = (updated) => ({ sources: { quotes: { updated, error: null } } });
   assert.equal(heldAge(snapshot(new Date(at - 30_000).toISOString()), at), "Offline · prices from 30 s ago");

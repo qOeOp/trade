@@ -6,7 +6,6 @@ import { marketCoin, useMarketView, useOverviewService, useSnapshot } from "../.
 import { useMarketLocal } from "../../state/marketLocal";
 import { Icon } from "../../icons/Icon";
 import { Tip } from "../../ui/Tip";
-import { useOnMarketPage } from "../../state/shell";
 import { pnlClass } from "../../theme/roles";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { Missing, TableSkeleton } from "../../ui/Missing";
@@ -66,14 +65,13 @@ const localColumn = (marketDay: string) => (col.accessor((c) => (c.local ? 1 : 0
     return held ? <Tip content={heldWords(held, marketDay)}>{localMark("Bars held locally")}</Tip> : <Missing />; } }) as Column<Row>);
 
 /** The coins of the level the Market page shows, the folded tail included, as one sortable table; a row
- *  picks its coin as a tile does. Outside the Market page it says where it belongs. */
+ *  picks its coin as a tile does; shown only on the Market page (shell/toolWindows.ts). */
 export function CoinsWindow() {
-  const snapshot = useSnapshot(), { path, coin, size } = useMarketView(), page = useOnMarketPage();
+  const snapshot = useSnapshot(), { path, coin, size } = useMarketView();
   const local = useMarketLocal();
   const coins = useMemo(() => (snapshot ? coinsAt(snapshot, path, size) : []).map((c): Row => ({ ...c, local: local?.held.get(c.symbol) ?? null })),
     [snapshot, path, size, local]);
   const columns = useMemo(() => (local ? [COLUMNS[0]!, localColumn(local.marketDay), ...COLUMNS.slice(1)] : COLUMNS), [local]);
-  if (!page) return <p className="p-4 text-fg-faint">The coins of the Market page's level.</p>;
   if (!snapshot) return <MarketPending><TableSkeleton cols={COLUMNS.length} /></MarketPending>;
   if (!coins.length) return <p className="p-4 text-fg-faint">{path.length ? "This level is not in the latest snapshot." : "No coins in this snapshot."}</p>;
   return (

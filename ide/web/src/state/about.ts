@@ -13,23 +13,17 @@ const paperHealth = atom<PaperHealth | null>(null);
 export const useAbout = () => useAtom(about);
 export const usePaperHealth = () => useAtom(paperHealth);
 
-type Fault = ReturnType<typeof publicCopyFault>;
 const POLL_MS = 60_000;
 const isReplica = () => !!document.querySelector('meta[name="trade-research-sync"]');
-const publicCopy = atom<Fault>(null);
-export const usePublicCopy = () => useAtom(publicCopy);
-export const copyFault = (reading: About): Fault => isReplica() ? null : publicCopyFault(reading);
-const behind = atom<ReturnType<typeof releaseBehind>>(null);
-export const useReleaseBehind = () => useAtom(behind);
+export const copyFault = (reading: About): ReturnType<typeof publicCopyFault> => isReplica() ? null : publicCopyFault(reading);
+const polledAbout = atom<About | null>(null);
+export const usePublicCopy = () => { const last = useAtom(polledAbout); return last && copyFault(last); };
+export const useReleaseBehind = () => { const last = useAtom(polledAbout); return last && releaseBehind(last); };
 
 /** Follows the public copy and the released version for the status bar; a failed read leaves the last answer (the page's
  *  own connection is reported elsewhere). */
 export function detectStatus(): void {
-  polled("/api/about", POLL_MS, (answer: Answer) => {
-    if (!answer?.ok || !answer.body) return;
-    publicCopy.set(copyFault(answer.body as About));
-    behind.set(releaseBehind(answer.body as About));
-  });
+  polled("/api/about", POLL_MS, (answer: Answer) => { if (answer?.ok && answer.body) polledAbout.set(answer.body as About); });
 }
 
 export async function readAbout(): Promise<void> {
