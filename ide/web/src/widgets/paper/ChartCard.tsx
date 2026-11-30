@@ -6,7 +6,7 @@ import { cyclesHeld } from "../../model/backtest";
 import { heldSides, type Leaning } from "../../model/held";
 import { heldOf, priceLines, restartsOf, spans as spansOf, warmupAt, type Fill, type Restart } from "../../model/paper";
 import { backtestNote, type Loaded } from "../../state/backtest";
-import { barsNote, useBacktestBars, useBacktestCloses, useClosesNote } from "../../state/backtestBars";
+import { barsNote, useBacktestBars, useBuyAndHold } from "../../state/backtestBars";
 import type { Stretch } from "../../model/stretches";
 import { leadOf } from "./backtestCandles";
 import { eventsOf } from "./candleEvents";
@@ -53,8 +53,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
     : testing && trial !== null && backtest?.kind === "reading" ? backtestNote(backtest, trial) : daily?.kind === "reading" ? barsNote(daily) : null;
   // The backtest's buy and hold: the closes of the contracts its cycles traded, read while its equity is shown.
   const contracts = useMemo(() => [...new Set(drawn?.cycles.map((c) => c.symbol))].sort(), [drawn]);
-  const holdCloses = useBacktestCloses(testing && equity ? contracts : [], drawn, market);
-  const holdNote = useClosesNote(testing && equity ? contracts : [], drawn, market);
+  const { closes: holdCloses, note: holdNote } = useBuyAndHold(testing && equity ? contracts : [], drawn, market);
   const line = useMemo(() => continuous(equity ? stretches : [], targets.annual, true, drawn, testing, holdCloses), [stretches, targets.annual, equity, drawn, testing, holdCloses]);
   const remembers = `${testing ? "backtest" : "paper"}:${version ?? ""}:${symbol}:${(drawn && equity) || lead ? `trial ${trial},` : ""}${stretches.map((x) => x.chain[0]!.paper_id).join()}`;
   // The contract's candles over every stretch, and the offline stretches inside each chain.

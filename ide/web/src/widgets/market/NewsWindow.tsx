@@ -5,7 +5,6 @@ import { coinsAt, MORE, type NewsItem } from "../../model/market";
 import { marketCoin, newsKind, useMarketView, useNews, useNewsFailed, useSnapshot } from "../../state/market";
 import { MarketPending } from "./CoinsWindow";
 import { useAtom } from "../../state/atom";
-import { useOnMarketPage } from "../../state/shell";
 import { columns, DataTable, type Column } from "../../ui/DataTable";
 import { TableSkeleton } from "../../ui/Missing";
 import { Tabs } from "../../ui/Tabs";
@@ -48,13 +47,11 @@ export function NewsTools() {
 }
 
 /** The last week's headlines of the Market page's level, the newest first: those naming the picked coin,
- *  else one of the level's coins, else all at the top level. Outside the Market page it says where it
- *  belongs. */
+ *  else one of the level's coins, else all at the top level; shown only on the Market page (shell/toolWindows.ts). */
 export function NewsWindow() {
-  const page = useOnMarketPage(), { rows, now, scope } = useHeadlines(), snapshot = useSnapshot(), failed = useNewsFailed();
+  const { rows, now, scope } = useHeadlines(), snapshot = useSnapshot(), failed = useNewsFailed();
   const zone = useTimeZone();
   const cols = useMemo(() => COLUMNS(now, zone), [now, zone]);
-  if (!page) return <p className="p-4 text-fg-faint">The news of the Market page's level.</p>;
   if (!snapshot) return <MarketPending><TableSkeleton cols={cols.length} /></MarketPending>;
   if (!rows) return failed ? <p className="p-4 text-fg-faint">Headlines unavailable: the last read failed. Retrying every 30 seconds.</p> : <TableSkeleton cols={cols.length} />;
   if (!rows.length) return <p className="p-4 text-fg-faint">No headlines for {scope} in the last week.</p>;

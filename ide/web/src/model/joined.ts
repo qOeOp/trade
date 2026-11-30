@@ -5,7 +5,7 @@
 // stream resumes from those alone). Bars and closes follow on. The account carries on from run to
 // run: each later run's equity is scaled to start where the one before it ended, so the path never
 // jumps back to the starting balance; the return compounds, the deepest drawdown is the joined path's from
-// the first starting balance, counts add up and the start is the first run's.
+// the first starting balance, funding adds up and the start is the first run's.
 import { brief, clockSpan } from "../lib/format";
 import { amount, type JournalLine, type Readings, type PaperRun, type RuntimeFailure, type Seal } from "../lib/paperApi";
 import { START } from "./chain";
@@ -19,7 +19,6 @@ export type Piece = {
 };
 
 const IDS = ["position_id", "client_order_id", "venue_order_id", "trade_id", "opening_order_id", "closing_order_id", "parent_order_id", "order_list_id"] as const;
-const COUNTS = ["fills", "orders_submitted", "positions_closed", "missing_bars", "late_bars", "protection_gaps", "bars", "exceptions"] as const;
 
 /** `line` with its ids as `<paper_id>/<id>`; a line with none is itself. */
 export function namespaced(line: JournalLine, paperId: number): JournalLine {
@@ -63,13 +62,6 @@ function restart(stopped: Piece, started: Piece): JournalLine {
 /** A run's lines without its `started` line, which the restart line before it stands for. */
 const unstarted = (lines: JournalLine[]) => { const i = lines.findIndex((l) => l.kind === "started"); return i < 0 ? lines : [...lines.slice(0, i), ...lines.slice(i + 1)]; };
 
-/** Days' returns of consecutive runs as one list: a day two runs share compounds. */
-function daily(seals: readonly (Seal | null)[]): [string, number][] {
-  const by = new Map<string, number>();
-  for (const s of seals) for (const [day, r] of s?.daily_returns ?? []) by.set(day, (1 + (by.get(day) ?? 0)) * (1 + r) - 1);
-  return [...by].sort(([a], [b]) => a.localeCompare(b));
-}
-
 /** `current` with the `earlier` runs of its chain (oldest first, each loaded whole) before it. */
 export function joined<T extends Piece>(earlier: readonly Piece[], current: T): T {
   if (!earlier.length) return current;
@@ -87,14 +79,14 @@ export function joined<T extends Piece>(earlier: readonly Piece[], current: T): 
   const sum = (pick: (p: Piece) => number) => all.reduce((n, p) => n + pick(p), 0);
   const started = startedNs(all[0]!);
   const readings: Readings | null = current.readings && {
-    ...current.readings, ...Object.fromEntries(COUNTS.map((key) => [key, sum((p) => p.readings?.[key] ?? 0)])),
+    ...current.readings,
     last_bar_ns: Math.max(...all.map((p) => p.readings?.last_bar_ns ?? 0)) || null,
     equity, starting_balance_usdt: all[0]!.readings?.starting_balance_usdt ?? String(first), final_equity_usdt: finalText,
     total_return: total, max_drawdown: drawdown, funding_usdt: String(sum((p) => amount(p.readings?.funding_usdt) ?? 0)), started_ns: started,
   };
   const seal: Seal | null = current.seal && {
     ...current.seal, final_equity_usdt: finalText, total_return: total, max_drawdown: drawdown,
-    started_ns: started, fills: sum((p) => p.seal?.fills ?? 0), positions_closed: sum((p) => p.seal?.positions_closed ?? 0), daily_returns: daily(all.map((p) => p.seal)),
+    started_ns: started,
   };
   return {
     ...current, lines, bars: [...earlier.flatMap((p) => p.bars), ...current.bars], closes, readings, seal,

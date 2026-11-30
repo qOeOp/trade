@@ -56,7 +56,7 @@ for (const [name, answer] of [["failed", failed], ["refused", refused]]) {
 
 test("a buy and hold asks again only the contracts whose read failed", async () => {
   const p = await page({ BTCUSDT: [bars], ETHUSDT: [failed, bars] });
-  const use = (h) => ({ closes: h.useBacktestCloses(["BTCUSDT", "ETHUSDT"], b, market), note: h.useClosesNote(["BTCUSDT", "ETHUSDT"], b, market) });
+  const use = (h) => h.useBuyAndHold(["BTCUSDT", "ETHUSDT"], b, market);
   assert.deepEqual(await p.show(use)(), { closes: null, note: "Backtest bars · TypeError: Failed to fetch" });
   assert.deepEqual(p.asked, ["BTCUSDT", "ETHUSDT"]);
   assert.deepEqual(await p.show(use)(), { closes: { BTCUSDT: [[1704067200, 2]], ETHUSDT: [[1704067200, 2]] }, note: null });
