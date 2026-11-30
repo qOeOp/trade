@@ -67,7 +67,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
-    "RESERVED_BUNDLE": ("Write those through their commands (replays, `execution recover`, `market lifecycle`); "
+    "RESERVED_BUNDLE": ("Write those through their commands (replays, `market lifecycle`); "
                         "name your own evidence otherwise, for example correction-*.",),
     "INVALID_EVIDENCE_PATH": ("Copy the files into a plain directory without links or duplicate names.",),
     "EMPTY_EVIDENCE": ("Remove empty files and pass at least one nonempty file.",),
@@ -150,9 +150,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Execution captures (ledger/execution.py)
     "EXECUTION_START_MISSING": ("Replay through `replay run`, `replay precheck` or `replay explore`, which write the "
                                 "trial and its start receipt before the container starts.",),
-    "EXECUTION_CAPTURE_LIMIT": ("Rerun with a shorter window or fewer instruments; for a precheck, append the kept "
-                                "bytes with `execution recover` (they stay recovery material, not the "
-                                "capture).",),
+    "EXECUTION_CAPTURE_LIMIT": ("Rerun with a shorter window or fewer instruments.",),
     "RECOVERY_NOT_APPLICABLE": ("Read the trial's capture with `replay report --trial-id N`; replay again instead of "
                                 "recovering.",),
     "RECOVERY_INCOMPLETE": ("Pass the kept working directory unchanged and the capture-limit refusal it wrote.",),

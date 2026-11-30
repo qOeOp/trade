@@ -12,8 +12,8 @@ and the captured bytes (trial-<trial_id>-capture). The source and the coverage r
 semantic fingerprint (their bytes stay a working copy the ingest checks against; the run row keeps the
 fingerprint). `read_capture` reads it back with every hash checked; `precheck_rows` gives the table row
 counts a complete precheck capture fingerprints. A trial is sealed once: never again after a capture or
-recovery material exists. A capture refused for size leaves no capture; bytes recovered from the kept
-directory afterwards go to trial-<trial_id>-recovery (`recover_capture`) and never replace it.
+recovery material exists. A research or validation capture refused for size leaves no capture; its
+recovery material goes to trial-<trial_id>-recovery (`recovery_material`) and never replaces it.
 """
 
 from __future__ import annotations
@@ -284,7 +284,7 @@ def read_files(workdir: Path, paths) -> dict[str, bytes]:
     return {path: data for path in paths if (data := read_regular(Path(workdir) / path)) is not None}
 
 
-# Sealing (seal_capture) and recovery (recover_capture, recovery_material)
+# Sealing (seal_capture) and recovery (recovery_material)
 
 PROCESS = "process.json"  # the replay entry's record of stages and commands; checked, not stored
 CAPTURE_FILES = ("native.stdout.txt", "native.stderr.txt", "audit.stdout.txt", "audit.stderr.txt",
@@ -576,57 +576,3 @@ def recovery_material(conn: db.LedgerConnection, trial_id: int, workdir: Path, h
     manifest = {"stages": facts, "files": listed, "host_error": dict(host_error), "limitation": RECOVERY_LIMITATION}
     return {"bundle": f"trial-{trial_id}-recovery",
             "files": {RECOVERY_MANIFEST: db.canonical_json(manifest).encode("utf-8"), HOST_ERROR: receipt}}
-
-
-def recover_capture(ledger: db.LedgerProfile, trial_id: int, workdir: Path, failure_receipt: Path) -> dict:
-    """Append bytes recovered from a kept precheck directory whose capture was refused for size.
-
-    Written as trial-<trial_id>-recovery; the original capture stays missing and the recovery never
-    makes the trial a passed precheck.
-    """
-    workdir = Path(workdir)
-    with db.connect(ledger, "writer") as conn:
-        receipt_bytes = read_regular(Path(failure_receipt))
-        receipt = _json(receipt_bytes or b"")
-        trial = conn.one("SELECT trial_id, purpose FROM trial WHERE trial_id = %s", (trial_id,))
-        if trial is not None and trial["purpose"] != "precheck":
-            raise refuse("RECOVERY_NOT_APPLICABLE", f"trial {trial_id} is not a precheck; a sealed replay's size "
-                                                    "refusal is stored with its invalid run",
-                         missing=(str(trial_id),))
-        trial = _recovery_start(conn, trial_id, workdir, receipt)
-        assert receipt_bytes is not None  # _recovery_start refused a receipt that is not a JSON object
-        if conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)) or conn.rows(
-                "SELECT 1 FROM registration_grid_point g JOIN source_review r ON r.review_id = g.source_review_id "
-                "WHERE r.trial_id = %s", (trial_id,)):
-            raise refuse("RECOVERY_NOT_APPLICABLE", f"trial {trial_id} has a run or a registration relies on it",
-                         missing=(str(trial_id),))
-        process = _json(read_regular(workdir / PROCESS) or b"")
-        stages = process.get("stages") if isinstance(process, dict) else None
-        if not _stages_valid(stages):
-            raise refuse("RECOVERY_INCOMPLETE", f"{workdir / PROCESS} holds no valid stage facts", missing=(PROCESS,))
-        facts = _stage_facts(stages)
-        listed, stored = _capture_files(workdir, "precheck", facts)
-        required = []
-        if stages["native"].get("exit_code") == 0:
-            required += [f"reports/{name}" for name in NATIVE_REPORTS]
-        if _ran(facts["audit"]):
-            required += sorted(AUDIT_FILES)
-        absent = [name for name in required if (listed.get(name) or {}).get("status") not in ("captured",
-                                                                                              "captured_empty")]
-        if absent:
-            raise refuse("RECOVERY_INCOMPLETE", "the kept directory lacks " + ", ".join(absent), missing=tuple(absent))
-        if (listed.get(CAPTURED_SOURCE) or {}).get("sha256") != trial["source_sha256"]:
-            raise refuse("EXECUTION_IDENTITY", f"the recovered source of trial {trial_id} is not the trial's source",
-                         missing=(CAPTURED_SOURCE,))
-        manifest = {"files": listed, "host_error": receipt, "limitation": RECOVERY_LIMITATION}
-        files = {**stored, RECOVERY_MANIFEST: db.canonical_json(manifest).encode("utf-8"), HOST_ERROR: receipt_bytes}
-        bundle = f"trial-{trial_id}-recovery"
-        digests = evidence.digests(files)
-
-        def insert(c, op):
-            evidence.write_files(c, bundle, files, kind="recovery", trial_id=trial_id, op_id=op)
-            return {"bundle": bundle}
-
-        written = db.write(conn, "recover_capture", {"trial_id": trial_id, "files": digests}, "evidence_bundle", insert)
-    return {"bundle": bundle, "trial_id": trial_id, "status": "recovered", "original_capture": "missing",
-            "limitation": RECOVERY_LIMITATION, "ledger_commit": written["commit"]}
