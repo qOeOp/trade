@@ -221,7 +221,9 @@ test("with no live run selected the Live canvas is the three-column launch page,
     assert.match(render("LiveRunCanvas", {}), /\[switch equity\].*\[equity of run-fixture\]/s, "one with them opens on its account");
     draft = { version: null, edits: {}, preparedId: run.id };
     canvasRun = run;
-    assert.match(render("LiveRunCanvas", {}), /aria-label="New live run"/, "the run it prepared, once shown, does not take the page away");
+    const over = render("LiveRunCanvas", {});
+    assert.match(over, /aria-label="New live run"/, "the run it prepared, once shown, does not take the page away");
+    assert.match(over, />Request stop…<\/button>/, "the run under the launch page can still be stopped");
     draft = { ...draft, version: "another-version@1" };
     assert.doesNotMatch(render("LiveRunCanvas", {}), /aria-label="New live run"/, "a draft begun on another version does not take this one");
     canvasView = blank; canvasRun = null; draft = null;
