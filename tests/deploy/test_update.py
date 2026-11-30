@@ -13,7 +13,7 @@ import urllib.parse
 
 from deploy import generation
 from deploy.update import (FIRST_START, LEDGER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
-                           stale_replays)
+                           clean, stale_replays)
 
 
 NOW = datetime(2026, 11, 22, 12, tzinfo=UTC)
@@ -103,6 +103,15 @@ class CleanTests(unittest.TestCase):
         ]
         self.assertEqual([item["Id"] for item in removable(images, {"used", "pinned", "dangling-used"})],
                          ["pr", "old", "dangling"])
+
+    def test_an_image_docker_before_28_lists_with_null_names_is_cleaned(self):
+        images = [{"Id": "sha256:dangling", "RepoTags": None, "RepoDigests": None},
+                  {"Id": "sha256:pr", "RepoTags": ["ghcr.io/qoeop/trade-runtime:pr-7"], "RepoDigests": None},
+                  {"Id": "sha256:other", "RepoTags": None, "RepoDigests": ["redis@sha256:1"]}]
+        docker = Fake({("image", "ls"): "sha256:dangling sha256:pr sha256:other",
+                       ("image", "inspect"): json.dumps(images)})
+        self.assertEqual(clean(docker, [], NOW, remove=False),
+                         ["image sha256:dangling (sha256:dangling)", "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7)"])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
         containers = [replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)),
