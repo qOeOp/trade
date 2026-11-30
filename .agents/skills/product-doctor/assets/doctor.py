@@ -104,6 +104,23 @@ unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:]).run(Result())
 pathlib.Path(sys.argv[1]).write_text(json.dumps(seen))
 '''
 
+# Runs in Node: argv is (result file, test file...). Every node:test test's own outcome; only an assertion fails one.
+NODE_TESTS = r'''
+import { run } from "node:test";
+import { writeFileSync } from "node:fs";
+import { relative } from "node:path";
+const [out, ...files] = process.argv.slice(2);
+const order = ["ok", "skip", "fail", "error"], seen = {};
+for await (const { type, data } of run({ files, execArgv: ["--experimental-vm-modules"] })) {
+  const error = data.details?.error, cause = error?.cause ?? error;
+  if (!["test:pass", "test:fail"].includes(type) || data.details?.type === "suite" || error?.failureType === "subtestsFailed") continue;
+  const state = type === "test:pass" ? (data.skip || data.todo ? "skip" : "ok") : cause?.code === "ERR_ASSERTION" ? "fail" : "error";
+  const key = `${relative(process.cwd(), data.file ?? "")}::${data.name}`;
+  if (!(key in seen) || order.indexOf(state) > order.indexOf(seen[key])) seen[key] = state;
+}
+writeFileSync(out, JSON.stringify(seen));
+'''
+
 
 def git(*args: str) -> bytes:
     # From the top: ls-tree and archive read their paths, and their whole, from the current directory.
@@ -141,19 +158,31 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 git("worktree", "remove", "--force", str(root))
 
 
-def child(root: Path, code: str, args: Sequence[str], timeout: float) -> tuple[Any, str]:
-    """(the child's result or None, the end of its output); only `root` is importable as product code."""
+def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool = False) -> tuple[Any, str]:
+    """(the child's result or None, the end of its output); only `root` is importable as product code. `node` runs
+    `code` as a Node module instead of Python."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "GIT_"))}
     with tempfile.TemporaryDirectory(prefix="doctor-out-") as name:
-        out = Path(name) / "result.json"
-        argv = [sys.executable, "-c", code, *(str(out) if arg == "OUT" else arg for arg in args)]
+        out, script = Path(name) / "result.json", Path(name) / "child.mjs"
+        script.write_text(code)
+        argv = [*(["node", str(script)] if node else [sys.executable, "-c", code]),
+                *(str(out) if arg == "OUT" else arg for arg in args)]
         try:
-            done = subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace", check=False,
-                                  timeout=timeout, env={**environment, "PYTHONPATH": str(root)})
-        except subprocess.TimeoutExpired:
-            return None, f"timed out after {timeout:g} s"
+            started = subprocess.Popen(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       errors="replace", env={**environment, "PYTHONPATH": str(root)},
+                                       start_new_session=True)
+        except FileNotFoundError:
+            return None, "node is not installed"
+        with started:  # closes its pipe and waits for it
+            try:
+                output = started.communicate(timeout=timeout)[0]
+            except subprocess.TimeoutExpired:
+                return None, f"timed out after {timeout:g} s"
+            finally:  # what it started (node:test runs a process per file) goes with it, also on a stop
+                with suppress(ProcessLookupError):
+                    os.killpg(started.pid, signal.SIGKILL)
         result = json.loads(out.read_text()) if out.exists() else None
-        return result, (done.stdout + done.stderr)[-SHOWN:].strip()
+        return result, output[-SHOWN:].strip()
 
 
 def ask(root: Path, probe: Path, name: str, timeout: float) -> dict:
@@ -686,11 +715,15 @@ def judge(fixed: dict[str, str], reverted: dict[str, str], now: dict[str, str]) 
 def recheck(args: argparse.Namespace) -> None:
     rev, main_rev = commit(args.commit), commit(args.tree)
     paths = git("diff-tree", "-r", "--no-renames", "--no-commit-id", "--name-only", f"{rev}^", rev).decode().splitlines()
-    product = [path for path in paths if not path.startswith(NOT_PRODUCT) and not path.endswith(".md")]
+    product = [path for path in paths if not path.startswith(NOT_PRODUCT) and not path.endswith(".md")
+               and not TEST.search(path)]
     modules = [path[:-3].replace("/", ".") for path in paths
                if path.startswith("tests/") and Path(path).name.startswith("test_") and path.endswith(".py")]
-    row = {"kind": "recheck", "item": "fixed", "subject": rev[:9], "tree": main_rev, "modules": modules}
-    if not product or not modules:
+    scripts = [path for path in paths if TEST.search(path) and re.search(r"\.([cm]?js|tsx?)$", path)]
+    # A tree has no installed packages: each test's package reads those of the main checkout, where they are.
+    installed = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent
+    row = {"kind": "recheck", "item": "fixed", "subject": rev[:9], "tree": main_rev, "modules": modules + scripts}
+    if not product or not modules + scripts:
         keep(args.directory, {**row, "verdict": "no test", "tests": []})
         return
     found: list[dict[str, str]] = []
@@ -699,6 +732,13 @@ def recheck(args: argparse.Namespace) -> None:
         with tree(at, paths_back) as root:
             here = [module for module in modules if (root / (module.replace(".", "/") + ".py")).exists()]
             result, tail = child(root, TESTS, ["OUT", *here], args.timeout) if here else ({}, "")
+            there = [path for path in scripts if (root / path).exists()]
+            for package in {next(folder for folder in Path(path).parents if (root / folder / "package.json").exists()
+                                 or folder == Path(".")) for path in there}:
+                if (installed / package / "node_modules").is_dir() and not (root / package / "node_modules").exists():
+                    (root / package / "node_modules").symlink_to(installed / package / "node_modules")
+            more, why = child(root, NODE_TESTS, ["OUT", *there], args.timeout, node=True) if there else ({}, "")
+            result, tail = (result, tail) if result is None else (None, why) if more is None else ({**result, **more}, tail)
         found.append(result or {})
         notes[name] = {state: list((result or {}).values()).count(state) for state in ("ok", "fail", "error", "skip")}
         if result is None:
