@@ -75,7 +75,7 @@ running, cut short and at a limit.
 ## Audit
 
 - **checks** [any]: whether a test, eval or CI gate fails for a wrong product and passes a right one.
-- **fixed** [any]: `doctor.py recheck`, which says whose test fails without them, on the code repairs of the closed
+- **fixed** [any]: `doctor.py recheck`, telling whose test fails without them, on the code repairs of the closed
   issues and the old rows `docs/plans/doctor/index.zh.md` links, longest without a held comment; name the ones left.
 - **self** [any]: what the user found first, rerun claims overturned, lenses that ran and found
   nothing for several audits (say so).

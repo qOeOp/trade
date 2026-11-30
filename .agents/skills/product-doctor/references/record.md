@@ -17,8 +17,7 @@ component, id, proof or remedy.
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
   and what it could cost, apart; source (`doctor`, `attach`, `user` or `user-bot`) and the `lenses.md` perspective
   that found it or, for the last two, should have.
-- Minor findings (SKILL.md step 6) are one issue per audit, titled so; it is the audit's record (below), opened also
-  when it has none. A finding with no reach written is minor.
+- Minor findings (SKILL.md step 6) are one issue per audit, titled so. A finding with no reach written is minor.
 - `authority` label: the remedy needs the user's authority. Nothing is done on it until the user's own
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.
 - `claimed` label and a comment `claimed by <agent/model>, <date>`, since all agents share one account; a
@@ -39,16 +38,16 @@ component, id, proof or remedy.
 
 ## Audit record
 
-A full or themed audit, or a diagnosis whose examined scope no issue holds, keeps this in its minor-findings issue's
-body. It links findings and repeats none; its body is never edited, later state goes in comments, and the records under
-`docs/plans/doctor/` stay as written.
+A full or themed audit, or a diagnosis whose examined scope no issue holds, writes this as the body of its minor-findings
+issue, opened also with none. It links findings and repeats none; later state goes in comments. Old `docs/plans/doctor/`
+records stay as written.
 
 ```markdown
 # <date> <topic>
 
 | Item | Value |
 |---|---|
-| Theme | theme, the signals read and why it holds, what it left out |
+| Theme | theme, signals, what it left out |
 | Sessions | host, transcript file name, start and end time |
 | Audit session | host, model, session id, worktree and any PR this session itself wrote; unknown where the host does not show it |
 | Checkout / ledger | commit; ledger commits from … to … |
