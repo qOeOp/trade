@@ -165,7 +165,7 @@ function limits({ view, edits, checked }: LaunchInput, closed: string | null): L
     { id: "notify", label: "Notifications", source: "Settings", editable: false, required: false, mark: "shown",
       value: notify ? notify.configured ? "Telegram on" : "Off" : null,
       reason: notify ? notify.configured ? null : "Set up Telegram in Settings to hear about fills and stops." : closed },
-    { id: "alone", label: "No other run on the account", source: "Live runs on this server", editable: false, required: true,
+    { id: "alone", label: "No other run on the account", source: "Live runs on the release host", editable: false, required: true,
       value: view.availability === "ready" ? others.length ? `${others.length} holding it` : "None" : null,
       mark: view.availability !== "ready" ? "fail" : others.length ? "fail" : "pass",
       reason: view.availability !== "ready" ? closed : others.length ? `${others.map((run) => run.id).join(", ")} still holds the account. Stop or reconcile it first.` : null },
