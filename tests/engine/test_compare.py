@@ -5,7 +5,6 @@ import json
 import tempfile
 import unittest
 import uuid
-from decimal import Decimal
 from pathlib import Path
 
 from engine.compare import TABLES as FINGERPRINT_TABLES
@@ -167,7 +166,7 @@ class CompareReportsTests(unittest.TestCase):
         self.assertEqual(found["metrics"]["sharpe_365"],
                          {"reference": None, "candidate": 0.5, "within_tolerance": False})
 
-    def test_unreadable_directories_and_tolerances_are_refused(self):
+    def test_unreadable_directories_are_refused(self):
         def code(*args):
             return refused(lambda: compare_reports(*args), error=Refusal).code
         with tempfile.TemporaryDirectory() as temp:
@@ -175,9 +174,6 @@ class CompareReportsTests(unittest.TestCase):
             left, right = _replay(root / "a", None), _replay(root / "b", None)
             self.assertEqual(code(left, root / "absent"), "REPORT_DIR_MISSING")
             self.assertEqual(code(left, root / "a" / ".." / "a"), "SAME_REPORT_DIRECTORY")
-            for tolerance in (Decimal(-1), Decimal("NaN"), "x"):
-                with self.subTest(tolerance=tolerance):
-                    self.assertEqual(code(left, right, tolerance), "INVALID_TOLERANCE")
             (right / "fills.csv").write_text("client_order_id,ts_event\nO-1,0\n")
             self.assertEqual(code(left, right), "REPORT_TABLE_UNREADABLE")  # no last_qty or last_px to sort by
             (right / "fills.csv").unlink()

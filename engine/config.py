@@ -264,7 +264,6 @@ REFUSALS: dict[str, str] = {
     "REPORT_TABLE_UNREADABLE": "A table to compare does not parse or lacks its business keys, or a summary lacks the "
                                "engine version or the account metrics.",
     "SAME_REPORT_DIRECTORY": "The reference and candidate are the same report directory.",
-    "INVALID_TOLERANCE": "The account tolerance is negative, not finite or not a decimal.",
     # engine.paper (paper trading on live public data; see its module docstring)
     "PAPER_CREDENTIALS_PRESENT": "An exchange credential variable is in the paper runner's environment; it starts "
                                  "only with an allowlisted one.",
