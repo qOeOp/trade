@@ -29,7 +29,7 @@ const client = createLiveCommands({
   }, onDrop: (id) => { requests.delete(id); publish(); }, onError: recordError, refresh: () => readLiveHome(),
 });
 
-const perRun = (action: "preflight" | "start" | "stop" | "reconcile" | "maintain", id: string, extra = {}) =>
+const perRun = (action: "preflight" | "start" | "stop" | "reconcile", id: string, extra = {}) =>
   client.invoke(action, `/runs/${encodeURIComponent(id)}/${action}`, { run_id: id }, () => extra);
 const writes: LiveTradingActions = {
   saveCredentials: async (input) => { await client.invoke("credential_save", "/credentials", {}, () => input); },
@@ -44,7 +44,7 @@ const writes: LiveTradingActions = {
     }));
   },
   preflight: (id) => perRun("preflight", id), start: (id, source) => perRun("start", id, { confirm_real_orders: source }),
-  stop: async (id) => { await perRun("stop", id); }, reconcile: async (id) => { await perRun("reconcile", id); }, maintain: async (id) => { await perRun("maintain", id); },
+  stop: async (id) => { await perRun("stop", id); }, reconcile: async (id) => { await perRun("reconcile", id); },
   resend: (id) => client.resend(id),
 };
 // Notification settings are not account operations: no request ID, so a plain call and a fresh read.
@@ -63,10 +63,8 @@ function publish(): void {
   if (readError) { view.availability = "unavailable"; view.reason = readCode; }
   view.notice = readError ?? commandNotice ?? view.notice;
   view.requests = [...requests.values()];
-  // STOP remains available during a release or failed observation. Cleanup has its
-  // own owner; the server rechecks these derived permissions under the custody lock.
-  const retained = home ? { stop: writes.stop, maintain: home.maintenance_enabled ? writes.maintain : undefined,
-    resend: writes.resend } : {};
+  // STOP remains available during a release or failed observation; the server rechecks it under the custody lock.
+  const retained = home ? { stop: writes.stop, resend: writes.resend } : {};
   liveTrading.set({ view, actions: { ...(home?.write_enabled && !readError ? writes : {}), ...retained, ...(home && !readError ? notifyWrites : {}),
     refresh: refreshLiveTrading, inspect: inspectLiveRun }, read });
 }

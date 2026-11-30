@@ -20,7 +20,7 @@ from live import wallet_replay
 
 REQUEST_ID = re.compile(r"[a-z0-9][a-z0-9-]{7,63}\Z")
 # The actions on one prepared run (POST /api/live/runs/<run_id>/<action>, live.serve).
-RUN_ACTIONS = frozenset({"preflight", "start", "reconcile", "stop", "maintain"})
+RUN_ACTIONS = frozenset({"preflight", "start", "reconcile", "stop"})
 LAUNCHES = {"preflight": "preflight", "start": "run", "reconcile": "reconcile"}  # action: runner mode
 
 MESSAGES = {
@@ -179,17 +179,13 @@ def paper_view(config: configuration.Configuration, reconciliation: reconcile.Re
 def listing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> dict:
     """What the page shows before a run: availability, keys, retained runs, notifications and the run settings'
     defaults. The candidate and its contracts are the page's choice (candidate, evidence_view)."""
-    result = {"availability": "ready", "write_enabled": True, "write_reason": None, "maintenance_enabled": True,
+    result = {"availability": "ready", "write_enabled": True, "write_reason": None,
               "defaults": dict(configuration.DEFAULTS), "credentials": [], "runs": [], "notify": notify.view(config.root)}
     def availability() -> None:
         try:
             authority.retained(config, binding).admit_locked(config.root)
         except LiveRefusal as exc:
             result.update(write_enabled=False, write_reason=exc.code)
-        try:
-            authority.retained(config, binding).admit_locked(config.root, maintenance=True)
-        except LiveRefusal:
-            result["maintenance_enabled"] = False
 
     if not config.root.exists():
         availability()  # Pure derived display, never permission to perform a later effect.
@@ -253,8 +249,6 @@ def _operation(config: configuration.Configuration, action: str, target: dict, b
         _prepare(config, root, body, request_id)
     elif action == "stop":
         runs.stop_locked(root, target["run_id"])
-    elif action == "maintain":
-        runs.maintain_locked(root, target["run_id"])
     else:
         run_id, mode = target["run_id"], LAUNCHES[action]
         if runs.sent_locked(root, run_id, request_id):
@@ -390,7 +384,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         with scope.serialized(config.root) as root:
             _require_unused(root, request_id, action, subject)
             if action != "stop":  # STOP stays available during a release handover
-                scope.admit_locked(root, maintenance=action == "maintain")
+                scope.admit_locked(root)
             if scope.demo_only:
                 _require_demo(root, action, subject, body)
             _operation(config, action, subject, body, root, request_id)

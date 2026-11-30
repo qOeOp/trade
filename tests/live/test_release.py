@@ -14,7 +14,7 @@ from cli import live_commands
 from deploy.release_host import durable_json, route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
-from live import control, release, runs, state
+from live import authority, control, release, runs, state
 from tests.live.test_runs import LiveFixture
 from tests.live.authority_fixture import inject_cli, install
 from tests.helpers import refused
@@ -213,24 +213,20 @@ class LiveReleaseTests(LiveFixture):
         self.assertEqual((status, refused["error"]["code"]), (503, "LIVE_RELEASE_UNAVAILABLE"))
         self.assertEqual(before, self.files())
 
-    def test_listing_and_explicit_maintenance_distinguish_previous_from_candidate(self):
+    def test_listing_and_maintenance_distinguish_previous_from_candidate(self):
         durable_json(self.transaction, JOURNAL)
+        candidate_binding = release.Binding(self.release_state, NEW)
         with patch.object(control, "run_view", return_value={"run_id": self.run_id}):
             previous = control.listing(self.config, binding=self.binding)
-            candidate = control.listing(self.config, binding=release.Binding(self.release_state, NEW))
+            candidate = control.listing(self.config, binding=candidate_binding)
         self.assertFalse(previous["write_enabled"])
-        self.assertTrue(previous["maintenance_enabled"])
         self.assertFalse(candidate["write_enabled"])
-        self.assertFalse(candidate["maintenance_enabled"])
-        with patch.object(runs, "maintain_locked", return_value={"state": "prepared"}) as maintain:
-            status, _ = control.execute(self.config, "maintain", self.run_id, {"request_id": "previous-maintain"},
-                                        binding=self.binding)
-            self.assertEqual(status, 200)
-            maintain.assert_called_once_with(self.root, self.run_id)
-            status, _ = control.execute(self.config, "maintain", self.run_id, {"request_id": "candidate-maintain"},
-                                        binding=release.Binding(self.release_state, NEW))
-            self.assertEqual(status, 503)
-            maintain.assert_called_once()
+        with authority.retained(self.config, self.binding).mutation(maintenance=True) as root:
+            self.assertEqual(root, self.root)
+        with self.assertRaises(LiveRefusal) as refused:
+            with authority.retained(self.config, candidate_binding).mutation(maintenance=True):
+                pass
+        self.assertEqual(refused.exception.code, "LIVE_RELEASE_UNAVAILABLE")
 
     def test_host_lock_waits_for_existing_writer_then_observes_its_new_slot(self):
         writer = self.process('''

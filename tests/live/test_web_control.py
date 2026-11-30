@@ -271,7 +271,7 @@ class LiveWebControlTests(unittest.TestCase):
         response = {"status": 200, "body": {"ok": True, "data": {}}}
         completed = type("Completed", (), {"returncode": 0, "stdout": state.encode(response), "stderr": b""})()
         with patch.object(serve.subprocess, "run", return_value=completed) as run:
-            status, _ = serve.command(self.config_file, "maintain", "example", {"request_id": "maintain-bound-one"},
+            status, _ = serve.command(self.config_file, "stop", "example", {"request_id": "stop-bound-one"},
                                       binding=binding)
         self.assertEqual(status, 200)
         argv = run.call_args.args[0]

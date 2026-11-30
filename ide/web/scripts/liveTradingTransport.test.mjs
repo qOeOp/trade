@@ -111,7 +111,7 @@ test("prepare run IDs fit the native limit", async () => {
 test("Live bootstrap, refresh and visible polling only read; disabled deployment exposes no writes", async () => {
   const h = await harness(new Map(), true);
   h.handle((call) => call.url === "/api/live" ? ok({
-    availability: "ready", write_enabled: false, maintenance_enabled: false, write_reason: "Configuration incomplete", credentials: { live: [], demo: [] }, runs: [],
+    availability: "ready", write_enabled: false, write_reason: "Configuration incomplete", credentials: { live: [], demo: [] }, runs: [],
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 },
   }) : refused("UNEXPECTED"));
   await h.state.detectLiveTrading();
@@ -138,7 +138,7 @@ test("a home-read failure retains explicit stop and local maintenance for a know
     host: { state: "running", mode: "run", account_owned: true, exit_code: null }, stop_requested: false, terminal: null,
     custody: { released: false, release_reason: null, archived: false }, account: null, orders: null, positions: null, event_limit: 200, evidence: [], complete: false,
   };
-  h.handle(() => ok({ availability: "ready", write_enabled: true, maintenance_enabled: true, write_reason: null, credentials: { live: [], demo: [] }, runs: [retainedRun],
+  h.handle(() => ok({ availability: "ready", write_enabled: true, write_reason: null, credentials: { live: [], demo: [] }, runs: [retainedRun],
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } }));
   await h.state.detectLiveTrading();
   h.handle((call) => call.method === "POST" ? done(call, "stop", { run_id: "run-a" }) : refused("LIVE_OBSERVATION_UNAVAILABLE", 503));
@@ -148,25 +148,22 @@ test("a home-read failure retains explicit stop and local maintenance for a know
   assert.equal(view.runs[0].id, "run-a");
   assert.equal(actions.start, undefined);
   assert.equal(actions.prepare, undefined);
-  for (const name of ["stop", "maintain", "resend"]) assert.equal(typeof actions[name], "function");
+  for (const name of ["stop", "resend"]) assert.equal(typeof actions[name], "function");
   await actions.stop("run-a");
   assert.equal(h.calls.filter((call) => call.method === "POST").length, 1);
   assert.equal(h.calls.find((call) => call.method === "POST").url, "/api/live/runs/run-a/stop");
 });
 
-test("release admission never hides STOP and only the maintenance owner exposes cleanup", async () => {
+test("release admission never hides STOP", async () => {
   const h = await harness(new Map(), true);
-  const home = { availability: "ready", write_enabled: false, maintenance_enabled: true,
+  const home = { availability: "ready", write_enabled: false,
     write_reason: "LIVE_RELEASE_UNAVAILABLE", credentials: { live: [], demo: [] }, runs: [],
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } };
   h.handle(() => ok(home));
   await h.state.detectLiveTrading();
   let actions = h.state.liveTrading.get().actions;
-  for (const name of ["stop", "maintain", "resend", "refresh", "inspect"]) assert.equal(typeof actions[name], "function");
+  for (const name of ["stop", "resend", "refresh", "inspect"]) assert.equal(typeof actions[name], "function");
   for (const name of ["prepare", "start", "preflight", "reconcile", "saveCredentials", "removeCredential"]) assert.equal(actions[name], undefined);
-  h.handle(() => ok({ ...home, maintenance_enabled: false }));
-  await h.state.refreshLiveTrading();
-  assert.equal(h.state.liveTrading.get().actions.maintain, undefined);
   h.handle((call) => call.method === "POST" ? done(call, "stop", { run_id: "known-run" }) : refused("LIVE_RELEASE_UNAVAILABLE", 503));
   await h.state.refreshLiveTrading();
   actions = h.state.liveTrading.get().actions;

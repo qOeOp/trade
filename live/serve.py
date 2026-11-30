@@ -264,7 +264,7 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
                 elif observed["state"] != "running":
                     runs.maintain_locked(root, run_id)
         except Exception:
-            pass  # Unknown remains retained; the page can request explicit maintenance.
+            pass  # Unknown remains retained; the next pass tries again.
 
 
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:

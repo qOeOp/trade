@@ -113,7 +113,6 @@ export type LiveTradingActions = {
   start?: (runId: string, confirmRealOrders: string) => void | Promise<LiveRequest | void>;
   stop?: (runId: string) => void | Promise<void>;
   reconcile?: (runId: string) => void | Promise<void>;
-  maintain?: (runId: string) => void | Promise<void>;
   /** Send again: a request that had no reply, with its same ID; null when this tab no longer holds it. */
   resend?: (requestId: string) => Promise<LiveRequest | null>;
   /** Telegram settings; each resolves to the refusal text, or null when it succeeded. */

@@ -74,7 +74,7 @@ test("fill events stay events and never become total fill status or aggregated p
 
 test("credential metadata and a failed research review do not become successful validation", () => {
   const native = run(), home = {
-    availability: "ready", write_enabled: true, maintenance_enabled: true, write_reason: null, runs: [native],
+    availability: "ready", write_enabled: true, write_reason: null, runs: [native],
     credentials: { live: [{ credential_ref: "ref", observed_ns: "1000000000000000001", selected: false, removed: true, available: false, referenced_runs: [native.run_id] }], demo: [] },
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 },
   };
@@ -122,14 +122,14 @@ test("minute results become the account on the equity the run armed with, unknow
     { budget: 100, minutes: [[60, 97.5], [120, null], [180, 101.25]] });
   assert.equal(liveRunPresentation(run()).equity, null, "no minute results, no chart");
   assert.equal(liveRunPresentation({ ...run(), brake: { ...brake, start: null }, minute_results: results }).equity, null);
-  assert.deepEqual(liveHomePresentation({ availability: "ready", write_enabled: true, maintenance_enabled: true, write_reason: null,
+  assert.deepEqual(liveHomePresentation({ availability: "ready", write_enabled: true, write_reason: null,
     credentials: { live: [], demo: [] }, runs: [], defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: null, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } }, new Map()).planFields.slice(0, 2),
     [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" }, { id: "duration_seconds", label: "Duration (seconds)", value: "" }],
     "the brake is typed as a percentage; no duration is an empty field");
 });
 
 test("notification status maps without any secret", () => {
-  const home = { availability: "ready", write_enabled: true, maintenance_enabled: true, write_reason: null, credentials: { live: [], demo: [] }, runs: [],
+  const home = { availability: "ready", write_enabled: true, write_reason: null, credentials: { live: [], demo: [] }, runs: [],
     defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: 8100, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 } };
   const notify = { configured: true, last_sent_ns: "1794000000000000000", last_error: { code: "http_4xx", at_ns: "1794000060000000000" }, dropped: 1 };
   assert.deepEqual(liveHomePresentation({ ...home, notify }, new Map()).notify,

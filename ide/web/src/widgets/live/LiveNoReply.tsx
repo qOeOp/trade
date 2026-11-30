@@ -4,7 +4,7 @@ import { FormButton } from "../../ui/chat/Field";
 import { useLiveAction } from "./LiveActionState";
 
 const ACTION_TEXT: Record<string, string> = { prepare: "Run preparation", preflight: "Account check", start: "Live start", stop: "Stop",
-  reconcile: "Account reconciliation", maintain: "Local cleanup", credential_save: "Key save", credential_remove: "Key removal" };
+  reconcile: "Account reconciliation", credential_save: "Key save", credential_remove: "Key removal" };
 const CREDENTIAL = new Set(["credential_save", "credential_remove"]);
 
 /** What Live now reads for the request's run or key: the answer the lost reply would have carried, or near it. */
