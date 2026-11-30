@@ -50,36 +50,33 @@ const REF = /^([A-Za-z0-9][A-Za-z0-9_.-]{0,99})@([1-9][0-9]{0,8})$/;
 const candidatePath = (candidate: string) => { const [, id, revision] = REF.exec(candidate)!; return `/candidates/${encodeURIComponent(id!)}/${revision}`; };
 const CHECKING_MS = 3000, UNKNOWN_MS = 30_000, UNRECONCILED_MS = 60_000;
 
+/** What `ask` answered for `key`, asked when `key` is set and again when `next` says from the answer; undefined until
+ *  it answered for this key, so an answer for an earlier key is never given for a later one. */
+function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (value: T) => number | null): T | undefined {
+  const [found, setFound] = useState<{ key: string; value: T } | null>(null);
+  useEffect(() => { if (key) return polled(ask, next, (value) => setFound({ key, value })).stop; }, [key]);
+  return key && found?.key === key ? found.value : undefined;
+}
+
 /** The launch page's candidate, the version selected in the research graph, as the Live control reads it at the
  *  research head (live/control.py candidate): read once per version, again after a while when Live did not answer. */
 export function useLiveSource(version: string | null): LiveSource | null {
   const candidate = version && REF.test(version) ? version : null;
-  const [read, setRead] = useState<{ candidate: string; found: LiveCandidateDto | "absent" | "unknown" } | null>(null);
-  useEffect(() => {
-    if (!candidate) return;
-    const ask = () => liveApi<LiveCandidateDto>(candidatePath(candidate)).catch((error): "absent" | "unknown" =>
-      error instanceof LiveApiError && error.code === "LIVE_SOURCE_MISSING" ? "absent" : "unknown");
-    return polled(ask, (found) => found === "unknown" ? UNKNOWN_MS : null, (found) => setRead({ candidate, found })).stop;
-  }, [candidate]);
+  const found = usePolledByKey(candidate, () => liveApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" =>
+    error instanceof LiveApiError && error.code === "LIVE_SOURCE_MISSING" ? "absent" : "unknown"), (read) => read === "unknown" ? UNKNOWN_MS : null);
   if (!version) return null;
   // A version Live cannot name is no candidate it can run; one not read yet is still being read.
-  return liveSourcePresentation(version, !candidate ? "absent" : read?.candidate === candidate ? read.found : "reading", null);
+  return liveSourcePresentation(version, !candidate ? "absent" : found ?? "reading", null);
 }
 
 /** The candidate's closing history test at the research head (live/control.py history_view), asked of the Live
  *  control once per found candidate, again after a while when it did not answer. Null until a candidate is found. */
 export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | null {
   const candidate = source?.read === "found" ? source.candidate : null;
-  const [found, setFound] = useState<{ candidate: string; history: LiveHistoryRead } | null>(null);
-  useEffect(() => {
-    if (!candidate) return;
-    const ask = () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate)}/history`).then((read): LiveHistoryRead => ({
-      state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
-    (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] }));
-    return polled(ask, (read) => read.state === "unknown" ? UNKNOWN_MS : null, (history) => setFound({ candidate, history })).stop;
-  }, [candidate]);
-  return !candidate ? null : found?.candidate === candidate ? found.history
-    : { state: "checking", line: null, judgedOn: null, missing: [] };
+  const found = usePolledByKey(candidate, () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
+    state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
+  (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] })), (read) => read.state === "unknown" ? UNKNOWN_MS : null);
+  return !candidate ? null : found ?? { state: "checking", line: null, judgedOn: null, missing: [] };
 }
 
 /** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control
@@ -91,24 +88,19 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
   const candidate = source?.read === "found" ? source.candidate : null;
   const base = candidate && symbols && leverage ? `${candidate}/${leverage}/${symbols.join(",")}` : null;
   const key = base && replay ? `${base}/wallet/${replay.wallet}#${replay.n}` : base;
-  const [found, setFound] = useState<{ key: string; evidence: LiveEvidenceRead } | null>(null);
-  useEffect(() => {
-    if (!key || !base || !candidate || !symbols || !leverage) return;
-    const path = `${candidatePath(candidate)}/evidence/${leverage}/${symbols.join(",")}`;
-    let wallet = replay?.wallet ?? null, refusal: string | null = null;
-    const ask = async (): Promise<LiveEvidenceReadDto | null> => {
-      if (wallet !== null) {
-        const at = wallet;
-        wallet = null;  // asked once: later asks only read how it goes
-        try { return await liveApi<LiveEvidenceReadDto>(`${path}/wallet/${at}`, { body: {} }); } catch (error) { refusal = error instanceof LiveApiError ? error.code : "LIVE_RECORD_UNAVAILABLE"; }
-      }
-      return liveApi<LiveEvidenceReadDto>(path).catch(() => null);
-    };
-    return polled(ask, (read) => read?.state === "checking" || read?.wallet_replays?.some((item) => item.state === "replaying") ? CHECKING_MS
-      : !read || read.state === "unknown" ? UNKNOWN_MS : null,
-      (read) => setFound({ key, evidence: read ? liveEvidencePresentation(read, refusal) : { state: "unknown", replays: [], tolerance: "0", walletRefusal: refusal } })).stop;
-  }, [key]);
-  return key && found?.key === key ? found.evidence : key ? { state: "checking", replays: [], tolerance: "0" } : null;
+  // Only the ask of the render that set a new key is polled, so `wallet` and `refusal` belong to that key's poll.
+  const path = key ? `${candidatePath(candidate!)}/evidence/${leverage}/${symbols!.join(",")}` : "";
+  let wallet = replay?.wallet ?? null, refusal: string | null = null;
+  const found = usePolledByKey(key, async (): Promise<LiveEvidenceRead> => {
+    if (wallet !== null) {
+      const at = wallet;
+      wallet = null;  // asked once: later asks only read how it goes
+      try { return liveEvidencePresentation(await liveApi<LiveEvidenceReadDto>(`${path}/wallet/${at}`, { body: {} }), refusal); } catch (error) { refusal = error instanceof LiveApiError ? error.code : "LIVE_RECORD_UNAVAILABLE"; }
+    }
+    const read = await liveApi<LiveEvidenceReadDto>(path).catch(() => null);
+    return read ? liveEvidencePresentation(read, refusal) : { state: "unknown", replays: [], tolerance: "0", walletRefusal: refusal };
+  }, (read) => read.state === "checking" || read.wallet?.some((item) => item.state === "replaying") ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : null);
+  return found ?? (key ? { state: "checking", replays: [], tolerance: "0" } : null);
 }
 
 /** The candidate's Paper reconciliation on `symbols` (live/control.py paper_view), asked of the serving Live control:
@@ -117,14 +109,9 @@ export function useLiveEvidence(source: LiveSource | null, symbols: readonly str
 export function useLivePaper(source: LiveSource | null, symbols: readonly string[] | null): LivePaperRead | null {
   const candidate = source?.read === "found" ? source.candidate : null, hash = source?.sourceHash ?? null;
   const key = candidate && symbols ? `${candidate}/${symbols.join(",")}/${hash}` : null;
-  const [found, setFound] = useState<{ key: string; paper: LivePaperRead } | null>(null);
-  useEffect(() => {
-    if (!key || !candidate || !symbols) return;
-    const ask = () => liveApi<LivePaperReadDto>(`${candidatePath(candidate)}/paper/${symbols.join(",")}`).then((read): LivePaperRead =>
-      read.source_sha256 !== hash ? { state: "checking", paperId: null, reasons: [] } : { state: read.state, paperId: read.paper_id, reasons: read.reasons },
-      (): LivePaperRead => ({ state: "unknown", paperId: null, reasons: [] }));
-    return polled(ask, (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" || read.state === "failed" ? UNRECONCILED_MS : null,
-      (paper) => setFound({ key, paper })).stop;
-  }, [key]);
-  return key && found?.key === key ? found.paper : key ? { state: "checking", paperId: null, reasons: [] } : null;
+  const found = usePolledByKey(key, () => liveApi<LivePaperReadDto>(`${candidatePath(candidate!)}/paper/${symbols!.join(",")}`).then((read): LivePaperRead =>
+    read.source_sha256 !== hash ? { state: "checking", paperId: null, reasons: [] } : { state: read.state, paperId: read.paper_id, reasons: read.reasons },
+  (): LivePaperRead => ({ state: "unknown", paperId: null, reasons: [] })),
+  (read) => read.state === "checking" ? CHECKING_MS : read.state === "unknown" ? UNKNOWN_MS : read.state === "unreconciled" || read.state === "failed" ? UNRECONCILED_MS : null);
+  return found ?? (key ? { state: "checking", paperId: null, reasons: [] } : null);
 }
