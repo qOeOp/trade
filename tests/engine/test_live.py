@@ -17,7 +17,7 @@ from nautilus_trader.common import SocketState
 from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
 
-from engine import live
+from engine import binance_ban, live
 from engine import live_commands as commands, live_lifecycle, live_node, live_session, live_source as live_source_runtime
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
@@ -1116,6 +1116,23 @@ class LiveTests(unittest.TestCase):
         build.assert_not_called()
         self.assertEqual(self.events(), before)
         self.assertTrue(live.resumable(self.output))
+
+    def test_a_start_again_during_a_ban_gives_the_start_back_only_at_its_end_or_a_stop(self):
+        """#4030: the ban's end lives in this process, so the control's next start would send a read during it."""
+        args = self.armed_run()
+
+        def banned(reader, *_):
+            binance_ban.record(reader.origin, 418, "3600")
+            raise LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "Binance GET /fapi/v2/account returned HTTP 418")
+
+        for end in (binance_ban._ends.clear, (self.output / "STOP").touch):  # the STOP last: it ends the run
+            slept: list[float] = []
+            with self.subTest(end=end.__name__), mock.patch.dict(binance_ban._ends, clear=True), \
+                    mock.patch.object(live.BinanceReadOnly, "snapshot", autospec=True, side_effect=banned), \
+                    mock.patch.object(live.time, "sleep", side_effect=lambda seconds: slept.append(seconds) or
+                                      len(slept) == 3 and end()):
+                self.assertEqual(live.execute(args), live.INTERRUPTED)
+                self.assertEqual(slept, [1, 1, 1])
 
     def test_a_start_again_whose_connected_read_fails_or_is_overdue_is_interrupted(self):
         args = self.armed_run()

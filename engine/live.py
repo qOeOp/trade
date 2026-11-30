@@ -42,7 +42,7 @@ from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import ENDED_EVENTS, Session
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
-from engine import live_brake, live_connection
+from engine import binance_ban, live_brake, live_connection
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
@@ -225,8 +225,12 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         if not resuming or exc.code not in GIVEN_BACK:
             raise
         # Before anything was built or written: nothing changed, so this start ends as an interruption does and the
-        # control starts the run again, within its hourly limit. `live logs` shows the line.
+        # control starts the run again, within its hourly limit. `live logs` shows the line. A ban's end lives in this
+        # process alone (engine.binance_ban): it waits here for the end, or a STOP, so the next start sends no read
+        # before it (#4030). No signal handler is set yet, so SIGTERM still ends it at once.
         print(str(exc), file=sys.stderr)
+        while binance_ban.left(observer.origin) > 0 and not (args.output / "STOP").exists():
+            time.sleep(1)
         return INTERRUPTED
     observation = keep(args.output, "preflight", snapshot)
     session.event("preflight", mode=args.mode, observation=observation)
