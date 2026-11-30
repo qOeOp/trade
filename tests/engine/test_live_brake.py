@@ -11,6 +11,7 @@ from unittest import mock
 
 from engine import live, live_brake, live_commands as commands
 from engine.live_errors import LiveRefusal
+from engine.live_venue import BinanceReadOnly
 from tests.engine.test_live_gate import manifest
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture
 
@@ -103,6 +104,19 @@ class BrakeTests(unittest.TestCase):
         self.assertIsNone(self.session.brake.observation)
         self.assertFalse(self.session.stopping)
 
+    def test_the_brake_reads_the_account_alone_whatever_the_runs_contracts(self):
+        """#3982: every 15 s the brake asked for the whole snapshot, per contract too, to judge one account read."""
+        reader = answering_200()
+        respond, paths = reader.opener.open, []
+        reader.opener.open = lambda request, timeout: paths.append(request.full_url.split("?")[0]) or respond(request, timeout)
+        for symbols in (["BTCUSDT"], ["BTCUSDT", "ETHUSDT", "SOLUSDT"]):
+            with self.subTest(symbols=symbols):
+                paths.clear()
+                session = SimpleNamespace(account_reader=reader, manifest={"symbols": symbols})
+                read = commands.observe_account(session, "brake").result.result(timeout=2)
+                self.assertEqual(paths, [reader.origin + BinanceReadOnly.TIME, reader.origin + "/fapi/v2/account"])
+                self.assertEqual(live_brake.equity(read), Decimal("100"))
+
     def test_a_completed_read_is_judged_and_the_next_one_waits_its_turn(self):
         live_brake.arm(self.session, self.read("100"))
         with mock.patch.object(commands, "observe_account", return_value=object()) as observe, \
@@ -118,6 +132,7 @@ class ClockTests(unittest.TestCase):
     def test_an_entry_and_a_comparison_read_the_venues_time_and_the_other_reads_do_not(self):
         reader = mock.Mock()
         reader.snapshot.side_effect = lambda symbols: {}
+        reader.account.side_effect = dict
         reader.clock.return_value = ["sample"]
         for purpose, clocked in (("entry", True), ("compare", True), ("brake", False), ("connected", False)):
             with self.subTest(purpose):

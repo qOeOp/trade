@@ -167,10 +167,14 @@ class BinanceReadOnly:
             samples.append({"sent_ns": sent_ns, "server_ms": server_ms, "received_ns": time.time_ns()})
         return samples
 
+    def account(self) -> dict:
+        """The account alone, what the drawdown brake judges: one signed GET whatever the run's contracts."""
+        return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
+                "account": self.get("/fapi/v2/account")}
+
     def snapshot(self, symbols: list[str]) -> dict:
         """Actual account state and instrument filters, never simulated starting capital."""
-        observed_ns = time.time_ns()
-        account = self.get("/fapi/v2/account")
+        read = self.account()
         config = self.get("/fapi/v1/accountConfig")
         # Conditional orders, then orders, then positions: whatever triggers or fills between two reads shows up
         # in the later one, so an account that was not flat can never read as flat.
@@ -191,9 +195,7 @@ class BinanceReadOnly:
                 "mark": self.get("/fapi/v1/premiumIndex", symbol=symbol),
                 "commission": self.get("/fapi/v1/commissionRate", symbol=symbol),
             }
-        return {"observed_ns": observed_ns, "credential_binding": self.credentials.binding,
-                "account": account, "config": config, "positions": positions,
-                "orders": orders, "algo_orders": algos, "symbols": terms}
+        return {**read, "config": config, "positions": positions, "orders": orders, "algo_orders": algos, "symbols": terms}
 
 
 def require_clock(snapshot: dict) -> None:
