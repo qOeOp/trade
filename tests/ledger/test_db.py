@@ -477,6 +477,22 @@ class OverTcpTests(unittest.TestCase):
                 self.assertEqual(cursor.fetchone()[0], "root@localhost")
 
 
+    def test_a_service_whose_port_was_taken_while_it_was_down_restarts_on_another(self):
+        service = Service()
+        self.addCleanup(service.close)
+        ledger = service.ledger("research")
+        port = server.service_config(service.service_root)["port"]
+        server.stop_service(service.service_root)
+        with socket.socket() as taken:  # as any bind(0) of this host may take it (#3996)
+            taken.bind(("127.0.0.1", port))
+            taken.listen()
+            server.start_service(service.service_root)
+        moved = server.service_config(service.service_root)["port"]
+        self.assertNotEqual(moved, port)
+        with patch.dict("os.environ", {server.DOLT_HOST: "127.0.0.1"}), patch.object(server, "_server_here", return_value=None):
+            with db.connect(ledger, "reader") as reader:
+                self.assertEqual(reader.raw.port, moved)
+
     def test_a_service_this_host_starts_is_reached_over_its_socket(self):
         # The paper container sets TRADE_DOLT_HOST to the compose ledger; `ledger temp` there starts its own
         # service, which listens on no port of that host.

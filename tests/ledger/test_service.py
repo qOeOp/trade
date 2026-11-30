@@ -671,3 +671,9 @@ class PortTests(unittest.TestCase):
                                               capture_output=True, text=True).stdout) for name in ("first", "last"))
         self.assertTrue(SERVICE_PORTS.stop <= first or SERVICE_PORTS.start > last, (first, last))
         self.assertIn(service_port(), SERVICE_PORTS)
+
+    def test_a_service_port_is_drawn_once_while_its_holder_lives(self):
+        """Two test processes never restart services on one port: a drawn port stays reserved (#3996)."""
+        first = service_port()
+        with patch("random.choice", side_effect=[first, first + 1 if first + 1 in SERVICE_PORTS else first - 1]):
+            self.assertNotEqual(service_port(), first)
