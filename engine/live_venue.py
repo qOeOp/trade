@@ -168,8 +168,7 @@ class BinanceReadOnly:
         return samples
 
     def wallet(self) -> dict:
-        """The account alone (request weight 5): all the drawdown brake reads, every engine.live_brake.READ_SECONDS. A
-        full snapshot costs 96 + 26 per contract, most of it the unfiltered order reads (#3982)."""
+        """The account alone: all the drawdown brake reads, so it pays for no order or per-contract read (#3982)."""
         return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 
