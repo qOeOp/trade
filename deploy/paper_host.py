@@ -1,6 +1,5 @@
 """The Paper controller release boundary. Strategy containers are inspect-only here."""
 
-from collections.abc import Callable
 from contextlib import contextmanager, suppress
 import json
 from pathlib import Path
@@ -92,15 +91,6 @@ def runtime_default(args: list[str]) -> str:
     return ref
 
 
-def ledger_user(docker: Callable[..., str]) -> str:
-    """The service identity (TRADE_UID:TRADE_GID) the ledger runs as, which owns the execution records; read from the
-    ledger so that a new host's first controller has one too. `docker`: this host's or a workstation's (update.py)."""
-    user = docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
-    if not user or any(char not in "0123456789:" for char in user):
-        raise RuntimeError("the ledger service has no numeric unprivileged UID/GID")
-    return user
-
-
 def profiles(user: str, data: Path) -> list[str]:
     """`docker` arguments of a container run as `user` with Paper's profiles (the research reader among them)."""
     return ["--user", user, *UNPRIVILEGED, "--network", BACKEND, "--env", "TRADE_DOLT_HOST=ledger",
@@ -122,8 +112,7 @@ def schema_check(service: str, reader: list[str], database: str) -> list[str]:
 
 
 def mismatch(stderr: str) -> str | None:
-    """The schema generation a failed check's SCHEMA_MISMATCH refusal expects ("" when it names none); None for any
-    other failure."""
+    """The generation a failed check's SCHEMA_MISMATCH refusal expects ("" when it names none); None otherwise."""
     refusal = printed_refusal(stderr)
     if refusal is None or refusal["code"] != "SCHEMA_MISMATCH":
         return None
@@ -197,7 +186,12 @@ class PaperHost(DockerHost):
             self.docker("stop", "--time", "30", name)
 
     def common(self) -> list[str]:
-        return profiles(ledger_user(self.docker), self.config.data)
+        # The service identity (TRADE_UID:TRADE_GID) the ledger runs as, which owns the execution records;
+        # read from the ledger so that a new host's first controller has one too.
+        user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER)
+        if not user or any(char not in "0123456789:" for char in user):
+            raise RuntimeError("the ledger service has no numeric unprivileged UID/GID")
+        return profiles(user, self.config.data)
 
     def create_controller(self, name: str, service: str, runtime: str) -> None:
         revision(name, PAPER)

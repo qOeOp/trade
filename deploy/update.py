@@ -31,7 +31,7 @@ import urllib.request
 
 from . import generation
 from .images import CHANNELS, architecture_of, channel_source, resolve, write_env, write_file
-from .paper_host import DATABASES, ledger_user, mismatch, profiles, read_only, schema_check
+from .paper_host import DATABASES, mismatch, profiles, read_only, schema_check
 from .release_host import Registry
 
 
@@ -255,7 +255,7 @@ class Cutover:
         if item["state"] != "running":
             raise RuntimeError("the ledger is not running, so its line cannot be compared with the version's; start "
                                f"it (docker start {LEDGER}) and update again")
-        user = self.user = ledger_user(self.docker)
+        user = self.user = self.docker("inspect", "--format", "{{.Config.User}}", LEDGER).strip()
         self.docker("pull", "--quiet", self.service)
         named = read_env(self.env).get("TRADE_RESEARCH_ORIGIN")
         # Unnamed: the repository the ledger publishes to; named below once checked.
@@ -266,7 +266,6 @@ class Cutover:
         self.wanted = generation.version(self.docker, self.service, base)
         found = {}
         for database in DATABASES:
-            # Paper's container on the release host (deploy/paper_host.py generations), over this workstation's Docker.
             result = self.docker.result(*schema_check(self.service, profiles(user, self.data), database))
             if result.returncode:
                 expected = mismatch(result.stderr)
