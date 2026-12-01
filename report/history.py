@@ -395,7 +395,8 @@ def decision(source_sha256: str, tested: list[dict]) -> dict:
     not meeting the targets (meets_targets false); else `passed` names the first
     line that judged it meeting them; else `undecided`, its `missing` naming per line what the verdict lacks: the
     summary's `missing`, `control` for a control that does not reproduce the research run (no summary), `economic
-    evidence` for a source the test no longer judges; or `line history` when no line has a history trial of it."""
+    evidence` for a source the test no longer judges; or, when no line has a history trial of it, `line history` (it
+    decides only a participant of an open line, lines.history_participants)."""
     undecided: list[str] = []
     passed = None
     for found in tested:

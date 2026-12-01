@@ -496,11 +496,14 @@ def _line_trial_records(conn: db.LedgerConnection, trial_ids: list[int]
 
 
 def require_line_records(conn: db.LedgerConnection, line_id: int, retry_of: int | None = None) -> None:
-    """The gates before the next registration: interpretations and a due review.
+    """The gates before the next registration: the line open and its closing not begun (LINE_ENDED), interpretations
+    and a due review; `research state` and `research graph` report them.
 
     Every completed research trial of the line needs an interpretation, except an invalid run whose
     registration a registration of the line names in retry_of (stored, or `retry_of` of the one being
     written): a failure is repaired and retried, not interpreted."""
+    lines.open_line(conn, line_id)
+    lines.require_not_closing(conn, line_id)
     trial_ids = lines.line_trials(conn, line_id)["trials"]
     status, registered, covered, recovered = _line_trial_records(conn, trial_ids)
     uncovered: list[int] = []
@@ -610,8 +613,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
             for name, files in sources:
                 if not _bundle_exists(c, name):  # named by its content: an existing one is this one
                     evidence.write_files(c, name, files, kind="source")
-            lines.open_line(c, held["line_id"])
-            lines.require_not_closing(c, held["line_id"])
             require_line_records(c, held["line_id"], plan["retry_of"])
             points = validate(c, plan, execution, binding=False, line=held)
             design_id = write_design(c, plan["comparison"])

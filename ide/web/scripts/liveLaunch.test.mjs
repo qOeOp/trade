@@ -174,7 +174,7 @@ test("the closing history test is the first Strategy row: only a passed one open
   assert.match(blocker({ state: "falsified" }), /\(Strategy: Closing history test\)/);
   const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"] }), "history");
   assert.deepEqual([none.mark, none.value], ["fail", "Undecided"]);
-  assert.match(none.reason, /No closing history test of it yet\. The Agent runs line history/);
+  assert.match(none.reason, /No closing history test of it yet\. Only its open line's test can decide it/);
   assert.match(row(history({ state: "undecided", missing: ["a holdout window", "a stop"] }), "history").reason, /^Not decided: a holdout window; a stop\./);
   for (const state of ["checking", "unknown"]) {
     assert.equal(row(history({ state }), "history").mark, "wait");
