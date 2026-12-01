@@ -7,7 +7,7 @@ it informs hypotheses and is never a record, figure or source of this ledger. Re
 below, and replay, recompute or `research history` nothing of it.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
-  old line (`research_line`) only if its `dev_end` is before that holdout's start, and of it only
+  old line (`research_line`) only if its `dev_end` is no later than that holdout's start, and of it only
   its research registrations' bodies and the judgments (`judgment`) created before its first
   `history` trial. Never its `line_close` summary, validation trials, history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
@@ -17,7 +17,7 @@ below, and replay, recompute or `research history` nothing of it.
   value, threshold, grid point, chosen variant or old source as a start or starting value. The one
   exception is a fusion (research-round's feedback.md): an old closed line's candidate rule, its
   parameters with it, merged as one registered change, chosen only on its history trials whose
-  `trade_end` is before the holdout's start (veto, control), its earlier trials counted as below.
+  `trade_end` is no later than the holdout's start (veto, control), its earlier trials counted as below.
 - **No repeat.** A change an old line replayed on months this line's development period holds,
   with the same contracts and inputs, is decided. It is registered again only for a named reason
   since: a changed universe rule, a fixed replay defect its result depended on (`CHANGELOG.md`), or
