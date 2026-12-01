@@ -558,7 +558,7 @@ COMMANDS = [
         "where the start's precheck data begins; a part year without a passed run blocks a passing verdict)",
         "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
         "LINE_HISTORY_SHORT (those instruments have fewer than 12 quarters of coverage before it); "
-        "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_SLUG_INVALID; "
+        "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_ENDED (the same choice as a closed line); LINE_SLUG_INVALID; "
         "TARGETS_INVALID"), LEDGER, MARKET,
          option("--start", required=True, help="start candidate as ID@N; a revision whose source review passed"),
          MARKET_DAY, *_target_options("the line reads the ledger default when both are omitted"),
