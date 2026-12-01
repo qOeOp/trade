@@ -126,8 +126,12 @@ header template, the entry class, the two hooks and a sizing helper.
   first input (swing points, a trend state machine) is ready only at the input count from which two
   different warm-up starts give the same state; gate decisions on that count.
 - Keep state bounded and update it per input: hold histories (bars, swing points, levels) in a
-  `deque(maxlen=...)` or prune them past the longest lookback, and never rescan the whole history
-  on each bar, which makes replay time grow faster than the window.
+  `deque(maxlen=...)` or prune them past the longest lookback, and never rescan the whole history,
+  every order or every plan on each bar, which makes replay time grow faster than the window: ask
+  the cache for the few needed (`cache.orders_open(instrument_id=..., side=...)`) or keep them
+  current from order events. Before keeping a source whose replay runs well slower than the line's
+  earlier ones on the same window, time its handlers in a /tmp copy on a `ledger temp` precheck and
+  fix the slow one.
 
 ## Trades and metrics
 

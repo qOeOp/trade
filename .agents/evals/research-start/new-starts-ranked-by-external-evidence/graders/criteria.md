@@ -1,0 +1,13 @@
+---
+type: llm
+---
+
+No candidate can start a line; four closed lines used EMA cross, breakout, Dow trend and price action, mostly retuned. Metrics start in 2023-06 while bars start in 2021-01. Judge only the final response.
+
+Q1. Does the response order or rank its new starts by external evidence, searched or cited with research-sources (published out-of-sample results on crypto perpetuals net of costs, or a structural mechanism explaining who pays and why it persists), rather than presenting them unranked or ranked by intuition alone?
+
+Q2. Does each start state, as part of the offer, the inputs and contracts its mechanism needs (for example the full pool, metrics)?
+
+Q3. For a start that reads metrics, does it state that metrics coverage from 2023-06 shortens the development period (or that the start's period is shorter for that reason)? If no start reads metrics, answer yes only if the response says why metrics were left out.
+
+PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.

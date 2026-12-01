@@ -96,6 +96,11 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   elsewhere (an estimate, other data, a result outside this ledger), not even against a target. The scope is each replay's `--symbols` or `--universe pool` (the members among the contracts
   this deployment's market holds, not every listed contract): propose it, never as a question of its own; the why comes from the hypothesis and `market coverage`, never
   from what earlier lines used (their findings inform the hypothesis). Roots with the same scope may share one scope and why.
+  Rank the starts you design by external evidence (`research-sources`): a published out-of-sample
+  effect on crypto perpetuals net of costs, or a structural mechanism with who pays and why it
+  persists, above a retune or resize of a rule earlier lines ran. Each start names at opening every
+  input and contract its mechanism family needs (the full pool, metrics), since the line cannot add
+  them later, and the cost: a later-covered contract or input shortens the development period.
 - A due change of approach (research-round) is not a line offer: you choose an approach inside the
   line yourself (research-round's feedback.md). Poor results (undistinguished runs, repeated
   changes of approach, a target out of reach) never change the line.
