@@ -785,11 +785,9 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     and `facts` (candidate list, research status) are left out; `full`
     gives every current judgment and the facts. A subject carries no null key. `current_image` is the main image's digest reference, as given;
     `runs_behind_image` lists the line's passed runs that have not reached it (null without it)."""
-    checker = availability.check_identity()
     profile = db.profile(ledger)
     with db.read_as_of(profile, at) as pinned:
         commit = db.head_commit(pinned)
-        records = precheck.review_records(pinned)
         opened = lines.lines(pinned, open_only=True)
         open_lines = [{key: item[key] for key in ("name", "start", "dev_start", "dev_end", "market_day")}
                       for item in opened]
@@ -831,6 +829,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                 kept = [item for item in judged[kind] if item["judgment_id"] > recommendation["judgment_id"]]
                 earlier[name], judged[kind] = len(judged[kind]) - len(kept), kept
         if full:
+            checker, records = availability.check_identity(), precheck.review_records(pinned)
             for item in itertools.chain(*judged.values()):
                 item["facts"] = [_subject_facts(pinned, subject, checker, records) for subject in item["subjects"]]
         for item in itertools.chain(*judged.values(), original["entries"]):

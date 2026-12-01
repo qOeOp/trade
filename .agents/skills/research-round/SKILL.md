@@ -133,7 +133,8 @@ test (`line history`, research-start) can now judge it; closing is the user's ch
 A change of approach is due when none of the last `review_every` research runs narrowed the
 recommended candidate's gap to the targets: its shortfall of `worst_dev_year_return` below the annual
 target and of `mark_max_drawdown` above the drawdown target (zero once met; `research status`'s
-table). A run narrows it when it shrinks one shortfall without widening the other. Paired intervals
+table; where `dev_years` is null, a development period of one year or less, `annual_return` stands
+for the worst year here and in the hint above). A run narrows it when it shrinks one shortfall without widening the other. Paired intervals
 describe a run ([feedback.md](references/feedback.md)), never count toward or clear this. Count only runs
 after the line's latest change of approach, yours or the user's: a priority judgment whose body
 begins `Change of approach.` answers every trial up to the newest it names (`research state --line
