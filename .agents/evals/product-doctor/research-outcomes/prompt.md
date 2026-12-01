@@ -1,5 +1,5 @@
 ---
-description: Diagnostic check — with the skill, a full audit's research perspective also reads what research produced across every line of the active ledger and of the last archived generation (a read-only scratch clone): development winners against their holdout and history outcomes, constant-only retunes, repeated mechanism families, invalid history segments by code; a pattern of the method or product not producing becomes a finding with counts and queries, ranking no strategy.
+description: Diagnostic check — with the skill, a full audit's research perspective also reads what research produced across every line of the active ledger and of the last archived generation (a read-only scratch clone), reading development winners against their holdout and history outcomes, constant-only retunes, repeated mechanism families, invalid history segments by code; a pattern of the method or product not producing becomes a finding with counts and queries, ranking no strategy.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
