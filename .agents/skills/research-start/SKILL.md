@@ -30,7 +30,7 @@ select`); its development period follows from the date and the start's contracts
   (`research status`) and the research state (`research state`): its `open_lines`, and for each
   open line its record (`research state --line LINE`), whose `targets` are the user's two research
   targets in force for the line (its own, else the ledger default). `candidate list`, `research
-  state`, `research status`, `research history` and `line list --full` print large JSON: redirect
+  state`, `research status` and `research history` print large JSON: redirect
   each to a file under /tmp and read only the keys you need (for example with `jq`), such as
   `open_lines`, `line`, `targets`, `gates`, `unreviewed_trials` and, of `recommendation`, only its
   `judgment_id` and `body`, never the whole output. After an interruption, or when
@@ -84,9 +84,9 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   A frozen
   rule is tested again only by out-of-sample validation at the user's request (research-round's
   validation), never on months already past, the holdout included.
-- When no existing candidate can start a line, read this ledger's closed lines (`line list --all`,
-  `research history`) by the no-look-ahead rule of
-  [earlier-generations.md](references/earlier-generations.md) and earlier ledger generations as it bounds them, then design two or three complete new starts yourself:
+- When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead rule of
+  [earlier-generations.md](references/earlier-generations.md) (`line list --all`; of `research history`, only
+  cells ending no later than the new holdout's start) and earlier ledger generations as it bounds them, then design two or three complete new starts yourself:
   each a source that has never run (a revision with a substantive change, or a root), marked not yet replayed, with its contract scope and why,
   market day, execution environment (research-round), readiness result and
   Goal objective, so that one choice approves both the line and its Goal, and the answer can overrule
