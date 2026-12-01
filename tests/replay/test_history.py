@@ -703,6 +703,8 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(sorted(item["segment"] for item in ran["ran"]), ["2025-01", "development", "holdout"])
         (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
         self.assertEqual(row["summary"]["missing"], [], "the years before 2025 are no veto years the verdict lacks")
+        self.assertEqual(row["summary"]["veto"]["uncovered"], ["2024-01"],
+                         "but the line's start covered 2024 whole (2023 starts in December), so the verdict names it")
 
     def test_named_contracts_count_from_their_listing(self):
         """#3759: a contract listed in 2024-12 and in the universe from 2025-02 gives a run naming it no veto year
@@ -718,9 +720,10 @@ class HistoryRunTests(unittest.TestCase):
                                   [{"source_sha256": world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s",
                                                                     (passed["trial_id"],))["source_sha256"],
                                     "trial_id": passed["trial_id"]}])
-        self.assertEqual([(item["label"], item["window"] and item["window"]["trade_start"].date()) for item in plan
-                          if item["kind"] == "veto"],
-                         [("2023-01", None), ("2024-01", date(2024, 12, 21)), ("2025-01", date(2025, 1, 1))])
+        self.assertEqual([(item["label"], item["window"] and item["window"]["trade_start"].date(), item["uncovered"])
+                          for item in plan if item["kind"] == "veto"],
+                         [("2023-01", None, False), ("2024-01", date(2024, 12, 21), True),
+                          ("2025-01", date(2025, 1, 1), False)])
 
     def test_a_holdout_cut_by_an_earlier_market_day_decides_nothing(self):
         """20261122-20 (user 2026-11-22, 「授权」): `line history --market-day` at a day whose market ends inside the

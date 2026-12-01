@@ -261,7 +261,7 @@ def line_select(args):
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},
             "market_day": selected["market_day"], "universe_rule": selected["universe_rule"],
-            "created": selected["created"], "targets": selected["targets"]}
+            "created": selected["created"], "targets": selected["targets"], "veto_years": selected["veto_years"]}
 
 
 def line_targets(args):
