@@ -8,6 +8,7 @@ import re
 import sys
 import time
 
+from .generation import JOURNAL
 from .live_configuration import ROOT
 from .release_host import FOLLOWERS, NOTICE_TEXT, durable_json
 from .telegram import Failure, settings, telegram
@@ -34,8 +35,8 @@ class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
     answer, or whose overview, Agent or Paper controller is not healthy behind it; a ledger or market-import
-    container that is unhealthy, was killed out of memory or restarted; a Paper run that stopped and could not
-    resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
+    container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
+    stopped); a Paper run that stopped and could not resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
     itself (a refusal, a runner exit, a stop the user did not ask for); a research ledger whose publish has failed
     for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
     data generation, whose line's ledger replaced main); a compose service that does not follow the
@@ -82,6 +83,8 @@ class Notices:
                                           "and the active Web container's log."}
         self.observe("web", failing)
         try:
+            if self.archiving():
+                raise LookupError  # the cutover stopped both itself: unknown this tick, as an unreadable Docker
             services = {}
             for service, container, _ in FOLLOWERS:
                 found = condition(container)
@@ -151,6 +154,15 @@ class Notices:
                 self.observe("ledger", facts)
         except Exception:
             pass
+
+    def archiving(self) -> bool:
+        """Whether a cutover's journal is at its archive steps (deploy/generation.py Generation.step): it stopped the
+        ledger and market import itself, and the next tick starts them; one that cannot start them fails that tick,
+        which is noticed. An unreadable journal says no."""
+        try:
+            return json.loads((self.state / JOURNAL).read_text())["phase"] in ("archiving", "archived")
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
 
     def cutover(self) -> bool:
         """Whether the admitted version waits for its new data generation this tick (deploy/generation.py

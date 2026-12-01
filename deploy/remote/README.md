@@ -286,7 +286,8 @@ version that waits before its new data generation ([above](#a-version-that-start
 Paper run its cutover ends; a routed Web
 that does not answer, or whose Market overview, Agent or Paper controller health fails through the router; a
 `ledger` or `market-import` container that is unhealthy, whose last exit was out of memory, or that restarted (sent
-at 1, 2, 4, ... restarts); a Paper run that stopped and could not resume; and a research ledger whose publish has
+at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps, which stop both, until the tick that
+starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
 failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while a version
 waits for its new data generation, since `main` then holds the new line's ledger and the old line's mirror has no
 writes of its own to publish). On each tick that

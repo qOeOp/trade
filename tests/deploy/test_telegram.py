@@ -306,6 +306,19 @@ class Notices(unittest.TestCase):
             self.tick(services={market: {**sick, "output": output}})
             self.assertTrue(self.call.texts()[-1].endswith("or its status is a day old."), output)
 
+    def test_services_a_cutover_s_archive_steps_stopped_are_not_named_until_it_started_them(self):
+        market = "trade-ide-market-import-1"
+        stopped = {market: {"running": False, "health": "unhealthy", "oom": False, "restarts": 0}}
+        journal = self.state / "generation.json"
+        for phase in ("archiving", "archived"):
+            journal.write_text(json.dumps({"kind": "cutover", "phase": phase}))
+            self.tick(services=stopped)
+        self.assertEqual(self.call.texts(), [])
+        journal.write_text(json.dumps({"kind": "cutover", "phase": "started"}))  # started, yet still down: named
+        self.tick(services=stopped)
+        self.assertEqual(self.call.texts(), ["The market-import service reports unhealthy: an import is stopped or "
+                                             "lagging, or its status is a day old."])
+
     def test_an_unhealthy_out_of_memory_or_restarted_service_is_named_and_restarts_only_as_they_double(self):
         ledger, market = "trade-ide-ledger-1", "trade-ide-market-import-1"
         well = {"running": True, "health": "healthy", "oom": False, "restarts": 0}

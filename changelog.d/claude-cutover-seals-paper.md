@@ -3,4 +3,6 @@
   Paper controller has not sealed (working orders cancelled, then sealed with its journal and runner log into the Paper
   database the generation's archive keeps), with one Telegram notice per run on the host, and archive once each is
   sealed. Live still only waits; a patch version still leaves Paper runs alone. While a version waits for its new data
-  generation, the "origin history changed elsewhere" notice no longer fires.
+  generation, the "origin history changed elsewhere" notice no longer fires, and while a cutover's archive steps have
+  `ledger` and `market-import` stopped, their unhealthy, out-of-memory and restart notices wait until the tick that
+  starts them again.
