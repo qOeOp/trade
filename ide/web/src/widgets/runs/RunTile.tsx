@@ -8,7 +8,7 @@ import { unresumable } from "../../model/recovery";
 import { LAG_MS, waitingText, waitingUntil } from "../../model/observation";
 import { copyText } from "../../lib/clipboard";
 import { locate, openSource } from "../../state/editors";
-import { activeRun, deleteDialog, deleting, full, startDialog, starting, startPaper, stopDialog, usePaperRuns, resumePaper, resuming } from "../../state/paper";
+import { activeRun, deleteDialog, deleting, full, startDialog, starting, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useStopping } from "../../state/paper";
 import { usePhone } from "../../state/phone";
 import { useAtom } from "../../state/atom";
 import type { DataRole } from "../../theme/roles";
@@ -58,7 +58,7 @@ export function Ended({ run, errors }: { run: PaperRun; errors?: ReactNode }) {
 export function RunButton({ run }: { run: PaperRun }) {
   const listing = usePaperRuns(), runs = listing?.runs ?? [], go = continuable(run, runs), limit = full(listing);
   const busy = useAtom(resuming).has(run.paper_id), pending = useAtom(starting).has(run.candidate ?? "");
-  const other = run.candidate === null ? undefined : activeRun(listing, run.candidate), refused = unresumable(run);
+  const other = run.candidate === null ? undefined : activeRun(listing, run.candidate), refused = unresumable(run), halting = useStopping(run);
   if (!ACTIVE.has(run.state)) return (
     <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined}
                   tone={pending || go || limit ? undefined : "meets"}
@@ -73,8 +73,9 @@ export function RunButton({ run }: { run: PaperRun }) {
       {(run.state === "ended" || run.state === "unsealed") && <ActionButton icon="run" disabled={busy} aria-disabled={refused}
         className={refused ? "text-fg" : "text-primary"} hint={refused ? `Cannot resume: ${run.recovery?.message}. Stop and seal keeps its evidence` : undefined}
         onClick={(e) => { e.stopPropagation(); if (!refused) void resumePaper(run); }}>{busy ? "Resuming…" : "Resume"}</ActionButton>}
-      <ActionButton icon="stop" tone="fail" className="text-fg" disabled={run.state === "stopping"} hint="Stop the run and seal its evidence"
-                    onClick={(e) => { e.stopPropagation(); stopDialog.set(run); }}>{run.state === "stopping" ? "Stopping…" : "Stop"}</ActionButton>
+      <ActionButton icon={halting ? "loading" : "stop"} spinning={halting} tone={halting ? undefined : "fail"} className="text-fg disabled:cursor-progress"
+                    disabled={halting} hint={halting ? undefined : "Stop the run and seal its evidence"}
+                    onClick={(e) => { e.stopPropagation(); if (!halting) stopDialog.set(run); }}>{halting ? "Stopping…" : "Stop"}</ActionButton>
     </>
   );
 }
@@ -99,17 +100,17 @@ export function DeleteButton({ run }: { run: PaperRun }) {
   const busy = useAtom(deleting).has(run.paper_id), sealed = run.state === "sealed", off = !sealed || busy;
   return (
     <ActionButton icon="delete" className="text-fg" aria-disabled={off} hint={sealed ? "Delete this run…" : "Stop and seal the run first"}
-                  onClick={(e) => { e.stopPropagation(); if (!off) deleteDialog.set(run); }}>Delete</ActionButton>
+                  onClick={(e) => { e.stopPropagation(); if (!off) deleteDialog.set(run); }}>{busy ? "Deleting…" : "Delete"}</ActionButton>
   );
 }
 
 /** A run's actions on right-click: stop, find its version in the graph, open its source, copy its id. */
 export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode }) {
-  const id = run.candidate ?? "";
+  const id = run.candidate ?? "", halting = useStopping(run);
   if (usePhone()) return children;  // a phone reads: starting, stopping and deleting wait for Desktop layout
   return (
     <Menu title={`${id} · run ${run.paper_id}`} items={<>
-      {ACTIVE.has(run.state) && <MenuItem icon="stop" label="Stop and seal…" run={() => stopDialog.set(run)} />}
+      {ACTIVE.has(run.state) && <MenuItem icon="stop" label={halting ? "Stopping…" : "Stop and seal…"} disabled={halting} run={() => stopDialog.set(run)} />}
       {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" run={() => void resumePaper(run)} />}
       <MenuItem icon="locate" label="Locate version in graph" run={() => locate(id)} />
       <MenuItem icon="file.python" label="Open source" run={() => openSource(id)} />

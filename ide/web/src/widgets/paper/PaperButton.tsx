@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { Icon } from "../../icons/Icon";
 import { useAtom } from "../../state/atom";
-import { activeRun, full, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../../state/paper";
+import { activeRun, full, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStopping } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { waited } from "./PaperStartStatus";
 import { Spinner } from "../../ui/Spinner";
@@ -16,7 +16,7 @@ export function PaperButton({ id }: { id: string }) {
   const listing = usePaperRuns();
   const since = useAtom(starting).get(id), pendingStart = since !== undefined;
   const run = activeRun(listing, id), limit = full(listing);
-  const pendingStop = useAtom(stopping).has(run?.paper_id ?? -1) || run?.state === "stopping";
+  const pendingStop = useStopping(run);
   if (service !== "present") return null;
   const busy = pendingStart || pendingStop;
   const click = (e: MouseEvent) => {

@@ -40,9 +40,10 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
     const timer = window.setTimeout(() => setArmed(null), CONFIRM_MS);
     return () => window.clearTimeout(timer);
   }, [on]);
-  const disabled = !run || !actions.stop || run.ended || action.busy;
+  // A stop Live has recorded is not asked again: the run is stopping until the account is flat.
+  const stopping = run?.stopRequested === true, disabled = !run || !actions.stop || run.ended || action.busy || stopping;
   return {
-    run, armed: on && !disabled, busy: action.busy, failed: action.failed, disabled,
+    run, armed: on && !disabled, busy: action.busy, stopping, failed: action.failed, disabled,
     arm: () => setArmed(run ? { id: run.id, at: Date.now() } : null), cancel: () => setArmed(null),
     confirm: () => {
       if (!run || !on || Date.now() - armed!.at < SETTLE_MS) return;
@@ -54,7 +55,7 @@ export function useStopRequest(run: LiveRun | null, actions: LiveTradingActions)
 /** Request stop…, or, once armed, Confirm stop and then Cancel, so the button under the pointer after the first click
  *  is Cancel. */
 export function StopButtons({ stop }: { stop: StopRequest }) {
-  if (!stop.armed) return <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{stop.busy ? "Submitting stop…" : "Request stop…"}</TextButton>;
+  if (!stop.armed) return <TextButton size="form" disabled={stop.disabled} onClick={stop.arm}>{stop.busy ? "Submitting stop…" : stop.stopping ? "Stopping…" : "Request stop…"}</TextButton>;
   return <span className="inline-flex items-center gap-2">
     <FormButton icon="stop-run" className="text-fail-fg" onClick={stop.confirm}>Confirm stop</FormButton>
     <TextButton size="form" onClick={stop.cancel}>Cancel</TextButton>

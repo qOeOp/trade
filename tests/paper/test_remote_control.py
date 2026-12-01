@@ -128,9 +128,11 @@ class StartIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             profile = SimpleNamespace(service_root=Path(root), database="test")
             output = runs.run_dir(profile, 8) / "out"
+            # Another run's stop holds the lifecycle lock for minutes; the request does not wait for it.
             with mock.patch.object(db, "connect", connection), mock.patch.object(records, "read_paper_run"), \
-                    mock.patch.object(records, "seal_of", return_value=None):
-                self.assertEqual(runs.request_stop.__wrapped__(profile, 8)["state"], "stopping")
+                    mock.patch.object(records, "seal_of", return_value=None), \
+                    mock.patch("paper.recovery.operation", side_effect=AssertionError("waited for the lifecycle lock")):
+                self.assertEqual(runs.request_stop(profile, 8)["state"], "stopping")
             self.assertEqual((output / "STOP").read_bytes(), b"")
             replacement = serve.Daemon.__new__(serve.Daemon)
             replacement.profile = profile

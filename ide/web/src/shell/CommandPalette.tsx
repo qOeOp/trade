@@ -6,7 +6,7 @@ import { useAtom } from "../state/atom";
 import { showVersion } from "../state/navigate";
 import { useSelection } from "../state/selection";
 import { paletteOpen } from "../state/shell";
-import { startDialog, starting, stopDialog, usePaperRuns, usePaperService } from "../state/paper";
+import { isStopping, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../state/paper";
 import { plural } from "../lib/format";
 import { Kbd } from "../ui/Kbd";
 import { SCRIM } from "../ui/dialog";
@@ -27,6 +27,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   const close = (run: () => void) => () => { paletteOpen.set(false); run(); };
   const paper = usePaperService() === "present";
   const runs = usePaperRuns()?.runs.filter((r) => ACTIVE.has(r.state)) ?? [];
+  const asked = useAtom(stopping), stoppable = runs.filter((r) => !isStopping(r, asked));
   const busy = new Set([...runs.map((r) => r.candidate), ...useAtom(starting).keys()]);
   const idle = nodes.filter((n) => !busy.has(n.id)), first = idle.find((n) => n.id === selected);
   const pickable = first ? [first, ...idle.filter((n) => n !== first)] : idle;
@@ -59,7 +60,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
         </Command.Group>
         {paper && (
           <Command.Group heading="Paper">
-            {runs.map((r) => (
+            {stoppable.map((r) => (
               <Command.Item key={`stop:${r.paper_id}`} value={`Stop paper: ${r.candidate}`} onSelect={close(() => stopDialog.set(r))}
                             className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">Stop paper: {r.candidate}</Command.Item>
             ))}

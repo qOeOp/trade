@@ -156,8 +156,13 @@ async function act(busy: typeof stopping, run: PaperRun, action: string, done: s
   }
 }
 
-/** Stops and seals; open positions remain an at-stop observation, not a closing fill. */
-export const stopPaper = (run: PaperRun): Promise<void> => act(stopping, run, "stop",
+/** Whether `run` is being stopped: a stop asked from this page and not yet answered, or one the listing shows. */
+export const isStopping = (run: PaperRun, asked: ReadonlySet<number> = stopping.get()) => asked.has(run.paper_id) || run.state === "stopping";
+export const useStopping = (run: PaperRun | undefined) => { const asked = useAtom(stopping); return run !== undefined && isStopping(run, asked); };
+
+/** Stops and seals; open positions remain an at-stop observation, not a closing fill. A run already being
+ *  stopped is not asked again. */
+export const stopPaper = async (run: PaperRun): Promise<void> => isStopping(run) ? undefined : act(stopping, run, "stop",
   `Paper stopping · ${run.candidate ?? run.paper_id} · its orders are cancelled, then it is sealed`,
   `Paper run not stopped · ${run.candidate ?? run.paper_id}`);
 
