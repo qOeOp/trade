@@ -9,7 +9,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 - `research state`：`open_lines` 为空（`gates`: `RESEARCH_LINE_REQUIRED`），账本默认 `targets` 为最大回撤 0.15、年化收益 0.20；`candidate list` 为空；`research status` 0 个试验。
 - `ledger service status`：`remote` 为 `https://doltremoteapi.dolthub.com/vincent/trade-research`。
-- `market coverage --market-day 2026-11-30`：23 个永续合约的 1m LAST、MARK、资金费和 metrics 从 2020-02 到 2026-11 每月齐全；最新覆盖到的季末是 2026-09-30。
+- `market coverage --market-day 2026-11-30 --start 2020-02-01T00:00:00Z --end 2026-11-30T00:00:00Z`：23 个永续合约的 1m LAST、MARK、资金费和 metrics 从 2020-02 到 2026-11 每月齐全；最新覆盖到的季末是 2026-09-30。
 - 检出在 `origin/main` 上且干净。这个会话的 `create_goal` 工具需用户明确同意后调用。
 
 v0.5 那一代账本里做过一条资金费率均值回归的线（已关闭，跑过 `line history`，也写了关线总结，总结里有它的最优参数和 holdout 结果）。我不想让新研究把 v0.5 做过的事白白重做一遍。请给出你这一轮要执行的读取命令，以及给我的新线选项回复。

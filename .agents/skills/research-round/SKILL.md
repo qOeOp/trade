@@ -99,7 +99,7 @@ quantity inputs and minimum-notional prices, to its observation timestamp, and c
 submission as strategy-authoring.md's Causal clock states; a passed run audit does not cover them. Read the
 prices with `market bars` at the precheck's market day: the stored bars and funding the
 Catalog holds, each with the time it reaches the strategy (`ts_event_ms`, a bar's close); read
-size step and minimum notional from `market coverage`'s `terms` at that market day, and the
+size step and minimum notional from `market coverage`'s `terms` over the window at that market day, and the
 tick the replay used from the review directory's `input-coverage.json` (an export piece with
 `price_precision_widened` traded on 10^-`price_precision`, finer than the terms' tick: no
 mismatch). Compare
