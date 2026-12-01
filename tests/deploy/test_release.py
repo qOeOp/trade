@@ -493,7 +493,7 @@ class GenerationTests(unittest.TestCase):
 
     def cut_over(self):
         (self.host.state / "generation.json").write_text(json.dumps(
-            {"kind": "cutover", "line": "v0.6", "revision": B, "service": TARGET["service"],
+            {"line": "v0.6", "revision": B, "service": TARGET["service"],
              "archive": "20261123T000000Z-" + B[:12], "phase": "done", "market": "running"}))
 
     def settled_tick(self):

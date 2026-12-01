@@ -315,10 +315,9 @@ class Generation:
     def read(self) -> dict | None:
         if not self.journal.exists():
             return None
-        value = read_journal(self.journal, frozenset({"kind", "line", "revision", "service", "phase", "market"}),
-                             frozenset({"archive"}))
-        if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"]) or value["kind"] != "cutover"
-                or not ARCHIVE_NAME.fullmatch(value.get("archive", ""))):
+        value = read_journal(self.journal, frozenset({"line", "revision", "service", "archive", "phase", "market"}))
+        if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"])
+                or not ARCHIVE_NAME.fullmatch(value["archive"])):
             raise RuntimeError(JOURNAL_FORMAT)
         return value
 
@@ -420,7 +419,7 @@ class Generation:
 
         def start(held_lock) -> None:
             market ="running" if self.host.follower(MARKET_IMPORT) is not None else "stopped"
-            journal = self.write({"kind": "cutover", "line": wanted["line"], "revision": sha, "service": service,
+            journal = self.write({"line": wanted["line"], "revision": sha, "service": service,
                                   "archive": archive_name(sha), "phase": "archiving", "market": market})
             print(f"Starting line {wanted['line']} from {wanted['origin']}; archiving into "
                   f"{self.host.config.data / ARCHIVE / journal['archive']}", flush=True)
@@ -481,7 +480,7 @@ class Generation:
                     != journal["line"]:
                 raise RuntimeError("a data generation cutover is pending for another line; left for the operator")
             journal = self.write({**journal, "revision": control, "service": target["service"]})
-        print(f"Continuing the data generation {journal['kind']} from its {journal['phase']} step", flush=True)
+        print(f"Continuing the data generation cutover from its {journal['phase']} step", flush=True)
         if journal["phase"] == "archiving":  # it stops services: the same hold as the first pass
             routed = self.host.disk_route()
             self.hold(journal["revision"], routed, routed, None, lambda held: self.step(journal, held),

@@ -338,3 +338,14 @@ class PublishTests(unittest.TestCase):
         with patch.object(publish, "LINE", "v9"), patch.object(publish, "TAG", "line/v9"):
             self.assertEqual(refused(publish.publish, self.profile).code, "PUBLISH_FAILED")
         self.assertNotEqual(self.remote_head(), self.head(), "nothing was pushed")
+
+    def test_a_ledger_tracking_another_branch_of_origin_is_not_published(self):
+        publish.set_remote(self.profile, self.url)
+        publish.publish(self.profile)
+        self.service.sql(self.profile, "CALL DOLT_PUSH('origin', 'main:other')")
+        self.service.sql(self.profile, "CALL DOLT_FETCH('origin', 'refs/heads/other:refs/remotes/origin/other')")
+        strategies.publish_candidate(self.profile, source("tracked"), "tracked", "Fixture", "a write")
+        caught = refused(publish.publish, self.profile)
+        self.assertEqual(caught.code, "PUBLISH_FAILED")
+        self.assertIn("tracks other", caught.message)
+        self.assertNotEqual(self.remote_head(), self.head(), "nothing was pushed")

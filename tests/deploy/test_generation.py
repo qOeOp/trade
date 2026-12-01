@@ -301,8 +301,7 @@ class GenerationTests(unittest.TestCase):
             self.assertTrue(self.generation.due(TARGET, A, lambda: True))
         probe.assert_called_once_with(BASE)
         contains.assert_called_once_with(BASE, "v0.5", HEAD)  # the old line's branch holds the mirror's head
-        self.assertEqual((self.journal()["kind"], self.journal()["line"], self.journal()["phase"]),
-                         ("cutover", "v0.6", "archived"))
+        self.assertEqual((self.journal()["line"], self.journal()["phase"]), ("v0.6", "archived"))
 
     def test_a_schema_change_within_the_line_waits_and_changes_nothing(self):
         self.docker.line = "v0.5"
@@ -542,10 +541,10 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(self.journal()["phase"], "archived")
 
     def test_a_journal_of_another_shape_is_refused(self):
-        whole = {"kind": "cutover", "line": "v0.6", "revision": B, "service": SERVICE,
+        whole = {"line": "v0.6", "revision": B, "service": SERVICE,
                  "archive": "20261123T000000Z-" + B[:12], "phase": "archiving", "market": "stopped"}
-        for value in ({"revision": B, "phase": "archiving"}, {**whole, "kind": "other"}, {**whole, "archive": None},
-                      {**whole, "kind": "move"}, {**whole, "line": "main"},
+        for value in ({"revision": B, "phase": "archiving"}, {**whole, "kind": "cutover"}, {**whole, "archive": None},
+                      {**whole, "line": "main"},
                       {key: value for key, value in whole.items() if key != "archive"}):
             with self.subTest(value=value):
                 (self.host.state / JOURNAL).write_text(json.dumps(value))

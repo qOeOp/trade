@@ -337,6 +337,9 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
                 raise refuse("REMOTE_UNSET", f"{profile.database} has no {server.REMOTE} remote", missing=(server.REMOTE,))
             _allowed(profile, url)
             _locked(cursor, profile, timed)
+            if other := [branch for branch in _tracked(cursor) if branch != db.BRANCH]:
+                raise refuse("PUBLISH_FAILED", f"{profile.database} tracks {', '.join(other)} of {url}; this version "
+                             f"publishes line {LINE} only as {db.BRANCH}, so nothing was published", missing=(url,))
             _own_line(cursor, profile)
             head = _local_head(cursor)
             before = _remote_head(cursor)
