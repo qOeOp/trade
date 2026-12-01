@@ -39,6 +39,7 @@ import re
 import shutil
 import sys
 import tarfile
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -587,6 +588,21 @@ class Generation:
             print(f"Data generation {journal['kind']} done"
                   + (f"; archived in {data / ARCHIVE / journal['archive']}" if "archive" in journal else "")
                   + (f", removed older archives {removed}" if removed else ""), flush=True)
+
+
+def version_line(source, sha: str) -> str:
+    """The line of the version at commit `sha` of the release source (its pyproject.toml): `v0.<minor>` before 1.0,
+    `v<major>` from 1.0 (shared/version.py line; this module is stdlib only)."""
+    version = tomllib.loads(source.git("show", f"{sha}:pyproject.toml"))["project"]["version"]
+    major, minor, _ = (int(part) for part in version.split("."))
+    return f"v0.{minor}" if major == 0 else f"v{major}"
+
+
+def new_line(source, routed: str) -> bool:
+    """Whether the admitted version is of another line than the routed revision: until it is routed its new data
+    generation is pending, and DoltHub's `main` may already hold that line's ledger."""
+    return version_line(source, source.approved()["revision"]) != version_line(source, routed)
+
 
 def main(argv: list[str], stale: Callable[[Path], bool] | None = None) -> None:
     """Inside the version's service image (archiver, pruner): `archive DATA NAME [VOLUME [SKIP]]` (the market directory

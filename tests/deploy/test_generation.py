@@ -638,6 +638,17 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual((self.journal()["revision"], self.journal()["phase"]), (newer["revision"], "archived"))
 
 
+class LineTests(unittest.TestCase):
+    def test_a_version_s_line_comes_from_its_pyproject_and_the_admitted_one_is_compared_with_the_routed(self):
+        versions = {A: "0.5.3", B: "0.6.0", "c" * 40: "0.6.2", "d" * 40: "1.2.0"}
+        source = Mock()
+        source.git.side_effect = lambda _, spec: f'[project]\nname = "x"\nversion = "{versions[spec[:40]]}"\n'
+        self.assertEqual([generation.version_line(source, sha) for sha in versions], ["v0.5", "v0.6", "v0.6", "v1"])
+        source.approved.return_value = {"revision": B}
+        self.assertTrue(generation.new_line(source, A))
+        self.assertFalse(generation.new_line(source, "c" * 40), "a patch shares its line")
+
+
 class ProbeTests(unittest.TestCase):
     TAGS = {"query_execution_status": "Success", "rows": [{"tag_name": "line/v0.5", "tag_hash": "r" * 32},
                                                           {"tag_name": "line/v0.6", "tag_hash": "s" * 32}]}

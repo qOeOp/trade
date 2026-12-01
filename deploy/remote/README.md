@@ -288,9 +288,9 @@ that does not answer, or whose Market overview, Agent or Paper controller health
 `ledger` or `market-import` container that is unhealthy, whose last exit was out of memory, or that restarted (sent
 at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps, which stop both, until the tick that
 starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
-failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while a version
-waits for its new data generation, since `main` then holds the new line's ledger and the old line's mirror has no
-writes of its own to publish). On each tick that
+failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while the admitted
+version, of another line than the routed one, waits for its new data generation, for Live included, since `main` then
+holds the new line's ledger and the old line's mirror has no writes of its own to publish). On each tick that
 releases nothing it also compares the host with the routed version's admitted record: its Web, Agent, Paper
 controller and Live control by revision label, image digest and route, and each running compose service by that
 version's definition. One notice per version says `vX.Y.Z live: N/N services on <revision>` with the Web revisions

@@ -63,10 +63,12 @@ class Notices:
                                   "each stay on the route they last committed; see journalctl -u "
                                   "trade-release.service."})
 
-    def watch(self, probe, condition) -> None:
+    def watch(self, probe, condition, new_line=lambda: False) -> None:
         """Read the routed Web's health, then Paper runs and the ledger's publication from the active Web, and the
         compose services' containers. `probe(path, routed=False)` is the active Web's facts at `path`, read through
-        the router when `routed`; `condition(container)` is DockerHost.condition."""
+        the router when `routed`; `condition(container)` is DockerHost.condition; `new_line()` says whether the
+        admitted version is of another line than the routed one (generation.new_line), asked only of a diverged
+        ledger."""
         failing = {}
         for path, name in WEB_HEALTH:
             try:
@@ -141,7 +143,7 @@ class Notices:
             ledger = probe("/api/about")["ledger"]
             if isinstance(ledger, dict):
                 behind = ledger.get("behind_seconds")
-                if ledger.get("diverged") is True and self.cutover():
+                if ledger.get("diverged") is True and self.cutover(new_line):
                     facts = {}  # main holds the new line's ledger; the old line's mirror holds no writes to publish
                 elif ledger.get("diverged") is True:
                     facts = {"ledger:diverged": "The research ledger's origin history changed elsewhere; a "
@@ -164,11 +166,17 @@ class Notices:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
-    def cutover(self) -> bool:
-        """Whether the admitted version waits for its new data generation this tick (deploy/generation.py
-        Generation.wait): DoltHub's main may already hold the new line's ledger, which the old line's mirror reads as
-        a history changed elsewhere."""
-        return any(key.startswith("wait:generation:") for key in self.found.get("wait", {}))
+    def cutover(self, new_line) -> bool:
+        """Whether the admitted version's new data generation is pending: it waited for it this tick
+        (deploy/generation.py Generation.wait), or it is of another line than the routed version, which also holds
+        while the release waits for Live before it asks. DoltHub's main may then already hold the new line's ledger,
+        which the old line's mirror reads as a history changed elsewhere. An unreadable answer says no."""
+        if any(key.startswith("wait:generation:") for key in self.found.get("wait", {})):
+            return True
+        try:
+            return new_line() is True
+        except Exception:
+            return False
 
     def drifted(self, read) -> None:
         """What on the host does not follow the active version: `read()` is `drift`'s facts."""

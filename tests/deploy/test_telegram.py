@@ -103,7 +103,8 @@ class Notices(unittest.TestCase):
         self.call = Telegram()
         self.logged: list[str] = []
 
-    def tick(self, error=None, runs=None, ledger=None, call=None, web=HEALTHY, services=None, waits=None):
+    def tick(self, error=None, runs=None, ledger=None, call=None, web=HEALTHY, services=None, waits=None,
+             new_line=lambda: False):
         """One tick: its own outcome, then what the routed Web showed (None: the probe failed), and the compose
         services' containers by name (absent when not named; None: Docker could not be read)."""
         def probe(path, routed=False):
@@ -127,7 +128,7 @@ class Notices(unittest.TestCase):
         notices.released(None if error is None else release.failure_summary(error))
         if waits is not None:
             notices.observe("wait", waits)
-        notices.watch(probe, condition)
+        notices.watch(probe, condition, new_line)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             notices.send()
@@ -230,8 +231,19 @@ class Notices(unittest.TestCase):
         waiting = {"wait:generation:" + "b" * 40 + ":published": "Version b waits for its new data generation."}
         self.tick(ledger=diverged, waits=waiting)
         self.tick(ledger=diverged, waits={"wait:generation:" + "b" * 40 + ":sealed:7": "Paper run 7 is sealed."})
+        sent = len(self.call.texts())
         self.assertFalse([text for text in self.call.texts() if "origin history" in text])
-        self.tick(ledger=diverged, waits={})  # no cutover pending: the alarm is real again
+        asked = []
+        # The release waits for Live before it asks about the generation: the admitted version's line says it.
+        self.tick(ledger=diverged, waits={}, new_line=lambda: asked.append(1) or True)
+        self.assertEqual(len(self.call.texts()), sent)
+        self.tick(ledger={**diverged, "diverged": False}, waits={}, new_line=lambda: asked.append(2) or True)
+        self.assertEqual(asked, [1], "asked only of a diverged ledger")
+
+        def unreadable():
+            raise RuntimeError("the release source cannot be read")
+
+        self.tick(ledger=diverged, waits={}, new_line=unreadable)  # unknown: the alarm stands
         self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
 
     def test_an_unsent_notice_is_retried_in_order_and_one_telegram_refuses_is_not(self):
@@ -406,12 +418,16 @@ class Tick(unittest.TestCase):
             release.tick(host, notices)
             notices.released.assert_called_with(None)
         self.assertEqual(notices.send.call_count, 2)
-        probe, condition = notices.watch.call_args.args
+        probe, condition, new_line = notices.watch.call_args.args
         probe("/api/about")
         host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/about", False)
         probe("/api/agent/health", routed=True)
         host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/agent/health", True)
         self.assertEqual(condition, host.condition)
+        with patch.object(release, "new_line", return_value=True) as lined, \
+                patch.object(release, "GitSource") as source:
+            self.assertTrue(new_line())
+        lined.assert_called_once_with(source.return_value, "a" * 40)  # the routed Web's revision
         self.assertEqual(notices.drifted.call_count, 2)
         with patch.object(release, "drift", return_value={}) as drift, patch.object(release, "GitSource") as source:
             notices.drifted.call_args.args[0]()

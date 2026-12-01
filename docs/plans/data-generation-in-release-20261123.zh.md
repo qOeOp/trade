@@ -157,7 +157,9 @@ v0.6.0 发布（2026-12-01 02:29 UTC）时 Mac 已切换，服务器却一直在
   `paper compare` 进行中仍拒绝；同一线的更新（补丁版本）照旧在 Paper 不空闲时拒绝，补丁发布也照旧不碰 Paper 运行。
 - v0.5 的一次性 `move` 不归档 Paper 目录，仍只等 runner 结束，不自己停。
 - 等待切换期间，服务器的旧线镜像会看到 DoltHub `main` 被新线替换，原本会发"研究账本的 origin 历史在别处被改"的告警；
-  镜像没有自己的写入，这是预期的，所以当本 tick 有 `wait:generation:` 等待时不发这条，其余时候照发。
+  镜像没有自己的写入，这是预期的，所以当本 tick 有 `wait:generation:` 等待、或已接纳版本与路由版本不在同一条线
+  （按发布源里两者的 `pyproject.toml`；Live 一直在跑时发布在问代际之前就停在 Live 检查，没有等待键）时不发这条，
+  只在账本读到 diverged 时才去问；其余时候照发。
 - v0.6.0 那次切换的同一 tick 还发了 market-import "unhealthy"：容器正是切换自己停的（Exited 143）。日志处于
   `archiving`/`archived` 时，通知不读 ledger 与 market-import 的容器状态（视同本 tick 读不到，已发的保留）；下一个
   tick 起服务后记为 `started`，此后仍不健康照常通知，起不来则该 tick 失败本身有通知。之后的市场重建是一个很长的
