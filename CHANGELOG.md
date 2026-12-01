@@ -44,6 +44,40 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.1 (2026-12-01)
+
+- Breaking (research): `research state` no longer returns `undistinguished_runs`, and the IDE's line menu no longer
+  shows undistinguished runs in a row. research-round makes a change of approach due when the last `review_every`
+  research runs did not narrow the recommended candidate's gap to the targets (worst development year, development
+  MARK drawdown), read from `research status`; paired intervals describe a run and no longer count. A candidate meets
+  the targets on development data only when every point of its neighbourhood grid does, two constant-only
+  registrations of one core are followed by a rule change, and once the recommended candidate meets both targets in
+  every development year the Agent says once that `line history` can judge it.
+- A version line's cutover ends the old generation's Paper runs itself instead of waiting for the owner to stop them:
+  once everything else is ready, the release host's tick and the workstation's `deploy/update.sh` stop every run the
+  Paper controller has not sealed (working orders cancelled, then sealed with its journal and runner log into the Paper
+  database the generation's archive keeps), with one Telegram notice per run on the host, and archive once each is
+  sealed. Live still only waits; a patch version still leaves Paper runs alone. While a version of a new line waits for
+  its new data generation (for Live too), the "origin history changed elsewhere" notice no longer fires, and while a
+  cutover's archive steps have `ledger` and `market-import` stopped, their unhealthy, out-of-memory and restart notices
+  wait until the tick that starts them again.
+- Paper: a stop is acknowledged at once even while another run is being stopped or sealed. Its request used to wait
+  for the Paper lifecycle lock, which another run's stop holds for up to about a minute and a half plus its seal, and
+  failed after two minutes. On the page, every way to stop a run (the run's Stop, its menu, the version's menu and ▶/■,
+  the command palette) shows Stopping… from the click and sends no second stop; Delete shows Deleting…, and Live's
+  Request stop… is off and says Stopping… once Live has recorded the stop.
+- Research CLI: refusals show the correct form. A usage error of a command that takes runner arguments ends with
+  their shape after `--`; `registration add --retry-of` (or any other body field given as an option) says the field
+  goes in the `--body` JSON; an empty `--subject` value is refused with the subject form. `candidate export`'s
+  `PATH_EXISTS` names a free `--output` in `expected`, and `SOURCE_PRECHECK_REQUIRED` says the prechecks map takes the
+  `source review` review_id, not the precheck's trial_id.
+- `line select` states the line's veto years (`veto_years`: each year from the development period's start back to
+  where the start's precheck data begins, `whole` or part), so a line whose data leaves it no whole veto year is
+  told at opening that its closing test judges the holdout alone. In `line history` and `research history`, a
+  participant whose run required data or named contracts the start did not, and so cannot replay a whole veto year
+  of the line, has that year named in its summary's `veto.uncovered` instead of
+  dropping it silently.
+
 ## 0.6.0 (2026-12-01)
 
 - Breaking (market): the universe rule is `usdt-perp-listed30d-v2`, and a version line's cutover builds the market
