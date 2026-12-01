@@ -191,9 +191,10 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
     """The whole veto years' counts, readings and verdict, and the years the verdict lacks (`veto YEAR`): the `planned`
     years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
     run or without one of the two readings, and part years without a passed run (an audit failure such as
-    UNPROTECTED_POSITION, 20261120-01). A passed part year is not a year, nor a `short` whole year without a drawdown; a
-    short one with it is read on that alone (#3823). `whole_years` counts every whole veto year replayed, read or not; a
-    year takes its first run with readings, so a trial left without a run does not hide its rerun."""
+    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year,
+    nor a `short` whole year without a drawdown; a short one with it is read on that alone (#3823). `whole_years`
+    counts every whole veto year replayed, read or not; a year takes its first run with readings, so a trial left
+    without a run does not hide its rerun."""
     years: dict[str, dict] = {}
     part: dict[str, bool] = {}
     for cell in cells:
@@ -207,19 +208,21 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
               if not cell["short"] and cell["measures"]["annual_return"] is not None]
     drawdown = [cell["measures"]["mark_max_drawdown"] for cell in read if cell["measures"]["mark_max_drawdown"] is not None]
     replayed = {cell["label"] for cell in cells if cell["kind"] == "veto"}
-    missing = sorted([*(f"veto {year}" for year, cell in years.items() if not _read(cell.get("measures"), cell["short"])),
-                      *(f"veto {year}" for year, passed in part.items() if not passed),
-                      *(f"veto {year}" for year in set(planned) - replayed)])
+    unread = [*(f"veto {year}" for year, cell in years.items() if not _read(cell.get("measures"), cell["short"])),
+              *(f"veto {year}" for year in set(planned) - replayed)]
+    missing = sorted([*unread, *(f"veto {year}" for year, passed in part.items() if not passed)])
     found = {"whole_years": len(years), "profitable_years": sum(value > 0 for value in annual),
              "median_annual_return": statistics.median(annual) if annual else None,
              "worst_annual_return": min(annual) if annual else None,
              "worst_mark_max_drawdown": max(drawdown) if drawdown else None}
-    if targets is None or not years or missing:
+    meets = (None if targets is None or not years or unread else
+             all(value <= targets["max_drawdown"] for value in drawdown)
+             and (not annual or statistics.median(annual) >= targets["annual_return"]))
+    if targets is None or meets is None or (meets and missing):
         found["years_meeting_targets"] = found["meets_targets"] = None
         return found, missing
     found["years_meeting_targets"] = sum(_passes(cell["measures"], targets) for cell in read if not cell["short"])
-    found["meets_targets"] = (all(value <= targets["max_drawdown"] for value in drawdown)
-                              and (not annual or statistics.median(annual) >= targets["annual_return"]))
+    found["meets_targets"] = meets
     return found, missing
 
 

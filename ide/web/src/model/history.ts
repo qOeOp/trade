@@ -52,9 +52,11 @@ export const missingYears = (missing: readonly string[] | undefined): string[] =
 /** "a", "a and b", "a, b and c". */
 export const listed = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
-/** The veto verdict's hover: its rule, or, when a veto year is missing (`missing`), which years and that nothing is decided. */
+/** The veto verdict's hover: its rule, or, when a veto year is missing (`missing`), which years and that nothing is
+ *  decided, unless the whole years read already fall short, which a missing part year cannot change (#4072). */
 export function vetoTip(s: HistorySummary): string {
   const years = missingYears(s.missing);
+  if (years.length && s.veto.meets_targets === false) return `Short of the targets on the whole veto years read, which no reading of ${listed(years)} can change`;
   if (years.length) return `No verdict: no readings for ${listed(years)}, so the veto years are not judged`;
   return s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
 }

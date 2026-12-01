@@ -555,7 +555,7 @@ COMMANDS = [
         "holdout, the 8 quarters ending at the last quarter end before today that the market covers; C - 12 of them "
         "but at least 4 and at most 12, C the quarters of the start's precheck instruments' coverage before it), market_day, "
         "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
-        "where the start's precheck data begins; a part year is read in no verdict)",
+        "where the start's precheck data begins; a part year without a passed run blocks a passing verdict)",
         "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
         "LINE_HISTORY_SHORT (those instruments have fewer than 12 quarters of coverage before it); "
         "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_SLUG_INVALID; "

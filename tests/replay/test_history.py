@@ -152,7 +152,8 @@ class VerdictTests(unittest.TestCase):
                           one["veto"]["years_meeting_targets"], one["veto"]["meets_targets"]), (3, 2, 0.45, None, None),
                          "the readings are those of the years read; no verdict on a part of the years")
         over = self.summary(self.unread("2020"), self.cell("veto", 0.4, 0.5, label="2021"), self.HOLDOUT)
-        self.assertEqual(self.verdict(over), (None, None, ["veto 2020"]), "undecided whatever the other years read")
+        self.assertEqual(self.verdict(over), (None, None, ["veto 2020"]),
+                         "a whole year missing: undecided whatever the other years read (a part year, #4072, below)")
         unknown = self.summary(self.cell("veto", None, 0.1), self.cell("veto", 0.4, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(unknown), (None, None, ["veto 2020"]), "a passed year without its annual return")
 
@@ -176,15 +177,19 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.verdict(self.summary(self.unread("2020"), losing, targets=None)),
                          (None, None, ["veto 2020", "targets"]), "without targets nothing is decided")
 
-    def test_a_part_veto_year_without_a_passed_run_leaves_the_verdict_undecided(self):
+    def test_a_part_veto_year_without_a_passed_run_blocks_only_a_passing_verdict(self):
         """20261120-01: the first veto year starts after the market's first day plus warm-up; its run sealed invalid
-        (UNPROTECTED_POSITION) was neither read nor missing, so the holdout alone decided."""
+        (UNPROTECTED_POSITION) was neither read nor missing, so the holdout alone decided. #4072 (user 2026-12-01):
+        a part year is read in no summary, so whole years read short of the targets decide False whatever it holds."""
         part = {"trial_id": 41, "kind": "veto", "label": "2020", "trade_start": "2020-01-31T00:00:00",
                 "trade_end": "2021-01-01T00:00:00", "status": "invalid", "whole_year": False, "short": False}
         alone = self.summary(part, self.HOLDOUT)
         self.assertEqual((alone["veto"]["whole_years"], *self.verdict(alone)), (0, None, None, ["veto 2020"]))
         years = self.summary(part, self.cell("veto", 0.5, 0.1, label="2021"), self.HOLDOUT)
         self.assertEqual(self.verdict(years), (None, None, ["veto 2020"]))
+        short = self.summary(part, self.cell("veto", 0.05, 0.1, label="2021"), self.HOLDOUT)
+        self.assertEqual((short["veto"]["meets_targets"], short["veto"]["years_meeting_targets"], *self.verdict(short)),
+                         (False, 0, False, "veto", ["veto 2020"]), "the whole year read misses the annual target")
         rerun = self.summary(part, {**part, "trial_id": 42, "status": "passed",
                                     "measures": {"annual_return": -0.5, "mark_max_drawdown": 0.6}}, self.HOLDOUT)
         self.assertEqual(self.verdict(rerun), (True, "holdout", []), "a passed part year is read in no summary")
