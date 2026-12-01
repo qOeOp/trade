@@ -43,6 +43,9 @@ class Host:
     def inspect(self, name):
         return {"running": self.running[name], "image": TARGET["service"]}
 
+    def stop_runs(self):
+        return []  # the routed controller holds no open run (deploy/generation.py Generation.sealing)
+
     def disk_route(self):
         return route_name(self.disk)
 

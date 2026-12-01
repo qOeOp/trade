@@ -15,7 +15,7 @@ import sys
 import traceback
 
 from .control import HANDOFF, hand_off, running
-from .generation import Generation
+from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease
@@ -609,7 +609,8 @@ def tick(host: DockerHost, notices: Notices) -> bool:
             notices.released(failure_summary(error))
         raise
     finally:
-        notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition)
+        notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,
+                      lambda: new_line(GitSource(host.state), revision(host.disk_route())))
         notices.drifted(lambda: drift(host, GitSource(host.state)))
         notices.send()
 

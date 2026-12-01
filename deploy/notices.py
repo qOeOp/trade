@@ -8,13 +8,12 @@ import re
 import sys
 import time
 
+from .generation import JOURNAL
 from .live_configuration import ROOT
-from .release_host import FOLLOWERS, durable_json
+from .release_host import FOLLOWERS, NOTICE_TEXT, durable_json
 from .telegram import Failure, settings, telegram
 
 
-# What a notice may quote from a probe: a Paper run's candidate and its refusal code.
-NOTICE_TEXT = re.compile(r"[A-Za-z0-9_.@:-]{1,80}\Z")
 # What it may quote from the last output of market-import's health check (market/follow.py check), the one check
 # that prints only its own reason: words, numbers, kinds and scopes.
 HEALTH_TEXT = re.compile(r"[A-Za-z0-9_.@:+/(),; -]{1,300}\Z")
@@ -36,10 +35,11 @@ class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
     answer, or whose overview, Agent or Paper controller is not healthy behind it; a ledger or market-import
-    container that is unhealthy, was killed out of memory or restarted; a Paper run that stopped and could not
-    resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
+    container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
+    stopped); a Paper run that stopped and could not resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
     itself (a refusal, a runner exit, a stop the user did not ask for); a research ledger whose publish has failed
-    for LEDGER_LAG_SECONDS or whose origin history changed elsewhere; a compose service that does not follow the
+    for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
+    data generation, whose line's ledger replaced main); a compose service that does not follow the
     active version (deploy/services.py `drift`); and, once per version, the routed version against its admitted
     record (deploy/services.py `settled`).
 
@@ -63,10 +63,12 @@ class Notices:
                                   "each stay on the route they last committed; see journalctl -u "
                                   "trade-release.service."})
 
-    def watch(self, probe, condition) -> None:
+    def watch(self, probe, condition, new_line=lambda: False) -> None:
         """Read the routed Web's health, then Paper runs and the ledger's publication from the active Web, and the
         compose services' containers. `probe(path, routed=False)` is the active Web's facts at `path`, read through
-        the router when `routed`; `condition(container)` is DockerHost.condition."""
+        the router when `routed`; `condition(container)` is DockerHost.condition; `new_line()` says whether the
+        admitted version is of another line than the routed one (generation.new_line), asked only of a diverged
+        ledger."""
         failing = {}
         for path, name in WEB_HEALTH:
             try:
@@ -83,6 +85,8 @@ class Notices:
                                           "and the active Web container's log."}
         self.observe("web", failing)
         try:
+            if self.archiving():
+                raise LookupError  # the cutover stopped both itself: unknown this tick, as an unreadable Docker
             services = {}
             for service, container, _ in FOLLOWERS:
                 found = condition(container)
@@ -139,7 +143,9 @@ class Notices:
             ledger = probe("/api/about")["ledger"]
             if isinstance(ledger, dict):
                 behind = ledger.get("behind_seconds")
-                if ledger.get("diverged") is True:
+                if ledger.get("diverged") is True and self.cutover(new_line):
+                    facts = {}  # main holds the new line's ledger; the old line's mirror holds no writes to publish
+                elif ledger.get("diverged") is True:
                     facts = {"ledger:diverged": "The research ledger's origin history changed elsewhere; a "
                                                 "publish retry cannot settle it. New writes stay unpublished."}
                 elif ledger.get("unpublished") is True and type(behind) is int and behind >= LEDGER_LAG_SECONDS:
@@ -150,6 +156,27 @@ class Notices:
                 self.observe("ledger", facts)
         except Exception:
             pass
+
+    def archiving(self) -> bool:
+        """Whether a cutover's journal is at its archive steps (deploy/generation.py Generation.step): it stopped the
+        ledger and market import itself, and the next tick starts them; one that cannot start them fails that tick,
+        which is noticed. An unreadable journal says no."""
+        try:
+            return json.loads((self.state / JOURNAL).read_text())["phase"] in ("archiving", "archived")
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def cutover(self, new_line) -> bool:
+        """Whether the admitted version's new data generation is pending: it waited for it this tick
+        (deploy/generation.py Generation.wait), or it is of another line than the routed version, which also holds
+        while the release waits for Live before it asks. DoltHub's main may then already hold the new line's ledger,
+        which the old line's mirror reads as a history changed elsewhere. An unreadable answer says no."""
+        if any(key.startswith("wait:generation:") for key in self.found.get("wait", {})):
+            return True
+        try:
+            return new_line() is True
+        except Exception:
+            return False
 
     def drifted(self, read) -> None:
         """What on the host does not follow the active version: `read()` is `drift`'s facts."""

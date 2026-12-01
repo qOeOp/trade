@@ -469,8 +469,11 @@ class GenerationTests(unittest.TestCase):
 
     def test_a_version_waiting_for_its_generation_pulls_only_the_image_that_answers(self):
         # qOeOp/trade#3494: each tick pulled the IDE and runtime images before it asked whether the version waits.
-        self.host.docker.return_value = "trade-paper-runner-1"  # a Paper run still runs
-        self.assertEqual(self.waiting(), ["service"])
+        self.host.docker.return_value = "trade-paper-runner-1"  # a Paper runner still runs
+        with patch.object(release.Generation, "held", return_value=False):  # main does not hold the new line yet
+            self.assertEqual(self.waiting(), ["service"])
+        with patch.object(release.Generation, "held", return_value=True):
+            self.assertEqual(self.waiting(), ["service", "image", "runtime"], "the cutover asks Paper once ready")
         self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:paper"])
         with patch.object(generation, "place", return_value="unpublished"):
             self.assertEqual(self.waiting(), ["service"])

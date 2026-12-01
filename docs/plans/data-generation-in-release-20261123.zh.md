@@ -23,7 +23,8 @@
    版本的代际与 Mac 账本不同时自己完成切换。
 5. 服务器在代际切换时不失败、不等人：等到 (a) 新一代的公开 DoltHub 副本有数据（Mac 已发布）且 (b) Paper runner 与
    Live 都空闲（Live 永不被自动停止），然后停 ledger 与 market-import、归档、用该版本自己的定义起服务、检查，并在同一
-   或下一个 tick 继续发布。等待期间发一条 Telegram 通知，同现有的等待。
+   或下一个 tick 继续发布。等待期间发一条 Telegram 通知，同现有的等待。（Paper 运行自 2026-12-01 起由切换自己停并封存，
+   见“2026-12-01 修订”。）
 6. 每一代的 DoltHub 仓库名由代码推出（基名加 `-g<N>`），不再每代改 env 文件。
 7. 不为验证去建 DoltHub 仓库或推送任何东西。
 
@@ -132,9 +133,38 @@ DoltHub API token 存到那个文件（之后每一代全自动），或每次�
 
 ### 不做的
 
-- 不自动停 Live，不自动停 Paper 运行：等它们结束（通知说明）。
+- 不自动停 Live：等它空闲（通知说明）。Paper 运行原先也只等不停，2026-12-01 起由切换自己结束（见下节）。
 - 不改 env 文件里已有的值，不碰 `TRADE_MARKET_ARGS`。
 - 不加账本字段；`generation.json` 是部署状态（同 `transaction.json`），不是研究数据。
+
+## 2026-12-01 修订：切换自己结束旧一代的 Paper 运行
+
+v0.6.0 发布（2026-12-01 02:29 UTC）时 Mac 已切换，服务器却一直在等运行中的 Paper 运行：每次升线都要所有者手动停。
+所有者对"升线时，切换自己暂停并封存旧一代的 Paper 运行、随旧账本一起归档、不再等所有者"答复「要改的」，推翻上面
+"不自动停 Paper 运行"一条。暂停后跨切换再恢复做不到：运行的候选与 Paper 记录都在被归档的那一代里，0.x 也不保留跨
+版本兼容，所以结束就是封存。
+
+- 用产品已有的路径，不加新机制：经 Paper 控制器对每个未封存的运行发 `POST /api/paper/runs/<id>/stop`（即页面上的
+  Stop：`paper stop` 写 `STOP`、撤销挂单、超时后才 SIGTERM，再按 `paper seal` 封存日志、summary、runner 日志进 Paper
+  库）。`paper stop` 持 Paper 生命周期锁，所以原有的"排空生命周期操作"条件自然等到封存完成。
+- 服务器：只有在其余条件都满足（`main` 已是新线、旧线分支有镜像的 head、镜像已拉取、Paper 侧准备就绪）之后才去停，
+  免得新线还没发布就停掉运行；每个被结束的运行一条通知（键 `wait:generation:<sha>:sealed:<id>`，写明编号与候选）。
+  之后每个 tick 再问一次（已在停的返回 stopping），直到控制器列表里没有未封存的运行、也没有 runner 容器；然后照旧
+  冻结 Paper 写入、排空、在账户锁内确认 Live 空闲，才写日志并归档。Live 依旧只等不停；`Release.apply` 在走到切换前
+  已先问过 Live 是否空闲。
+- 工作站：`update.py` 只在本次是切换（`how == "cutover"`）时不因 runner 拒绝，在 `begin` 里发布旧账本并核对 DoltHub
+  之后、写日志之前同样经 `paper` 服务的控制器停运行，最多等 30 分钟到全部封存（否则拒绝，什么都没归档）。
+  `paper compare` 进行中仍拒绝；同一线的更新（补丁版本）照旧在 Paper 不空闲时拒绝，补丁发布也照旧不碰 Paper 运行。
+- v0.5 的一次性 `move` 不归档 Paper 目录，仍只等 runner 结束，不自己停。
+- 等待切换期间，服务器的旧线镜像会看到 DoltHub `main` 被新线替换，原本会发"研究账本的 origin 历史在别处被改"的告警；
+  镜像没有自己的写入，这是预期的，所以当本 tick 有 `wait:generation:` 等待、或已接纳版本与路由版本不在同一条线
+  （按发布源里两者的 `pyproject.toml`；Live 一直在跑时发布在问代际之前就停在 Live 检查，没有等待键）时不发这条，
+  只在账本读到 diverged 时才去问；其余时候照发。
+- v0.6.0 那次切换的同一 tick 还发了 market-import "unhealthy"：容器正是切换自己停的（Exited 143）。日志处于
+  `archiving`/`archived` 时，通知不读 ledger 与 market-import 的容器状态（视同本 tick 读不到，已发的保留）；下一个
+  tick 起服务后记为 `started`，此后仍不健康照常通知，起不来则该 tick 失败本身有通知。之后的市场重建是一个很长的
+  round：`market.follow.check` 在 round 进行中（`running_since` 不满 26 小时）答健康，新进程的第一份状态也没有
+  `kinds`，所以 compose 的 `start_period: 3h` 过后也不会把进行中的重建判为不健康，不需改动。
 
 ## 设计评审（2026-11-23，独立 Plan 子 agent）
 

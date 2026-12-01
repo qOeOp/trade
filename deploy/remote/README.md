@@ -116,8 +116,12 @@ its Paper controller checked, before anything changes:
 - `main` of the repository holds a ledger of that version's line and schema generation, and the branch named after
   the mirror's line holds the mirror's head (both read through DoltHub's public API, no credential): until a
   workstation archived the old line and put the new one on `main`;
-- no Paper runner container runs, since their containers bind mount the run directories the cutover moves: stop the
-  runs on the Paper page;
+- the old generation's Paper runs are sealed and no Paper runner container runs, since their containers bind mount
+  the run directories the cutover moves. Once the conditions above hold, the tick ends them itself: it asks the routed
+  Paper controller to stop every run it has not sealed (the Paper page's Stop: working orders cancelled, positions
+  valued at their last mark, then sealed with its journal and runner log into the Paper database the archive keeps),
+  with one notice per run naming it, and waits until each is sealed (the owner, 2026-12-01). They cannot resume in the
+  new generation: their candidates and records stay in the archived one;
 - after Paper's writes are paused and admitted lifecycle operations finished, no Paper operation is in progress;
 - Live is idle, asked inside the account lock, which the cutover holds. A Live run is never stopped for it.
 
@@ -150,7 +154,8 @@ The first release of 0.5.4 or later moves the v0.5 mirror, which follows the rep
 published the ledger there), onto `main`, archiving nothing: the volume keeps the mirror and the Paper database. It
 waits, as above, until `main` holds the v0.5 ledger (tagged `line/v0.5`, schema generation 2) and the mirror's head (a
 workstation's first 0.5.4 update moves its ledger there first, keeping the previous generation as the branch `v0.4`;
-read through DoltHub's public API), no Paper runner runs and Live is idle; then, holding the same conditions, it reads
+read through DoltHub's public API), no Paper runner runs (stop them on the Paper page; a move ends none itself) and Live
+is idle; then, holding the same conditions, it reads
 the mirror's head again and checks `main` once more, starts the version's ledger from its definition, whose start
 drops every tracked branch but `main` and fetches `main` and its line tag, and the next tick marks the move done once
 the mirror tracks `main` alone (`Moving the mirror`, `Data generation move started`, `Data generation move done`). The
@@ -277,11 +282,15 @@ explicit request recovery for an uncertain response instead of submitting anothe
 ### Notices
 
 The release tick sends to the same chat, from the host, what fails outside Live: a tick that failed; an admitted
-version that waits before its new data generation ([above](#a-version-that-starts-a-new-data-generation)); a routed Web
+version that waits before its new data generation ([above](#a-version-that-starts-a-new-data-generation)), and each
+Paper run its cutover ends; a routed Web
 that does not answer, or whose Market overview, Agent or Paper controller health fails through the router; a
 `ledger` or `market-import` container that is unhealthy, whose last exit was out of memory, or that restarted (sent
-at 1, 2, 4, ... restarts); a Paper run that stopped and could not resume; and a research ledger whose publish has
-failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web). On each tick that
+at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps, which stop both, until the tick that
+starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
+failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while the admitted
+version, of another line than the routed one, waits for its new data generation, for Live included, since `main` then
+holds the new line's ledger and the old line's mirror has no writes of its own to publish). On each tick that
 releases nothing it also compares the host with the routed version's admitted record: its Web, Agent, Paper
 controller and Live control by revision label, image digest and route, and each running compose service by that
 version's definition. One notice per version says `vX.Y.Z live: N/N services on <revision>` with the Web revisions

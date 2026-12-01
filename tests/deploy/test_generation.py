@@ -152,6 +152,15 @@ class Paper:
         self.unread: dict[str, str] = {"research": "2"}
         self.frozen: list[str] = []
         self.ledger = lambda: True  # whether the ledger service runs: the barrier locks in its Paper database
+        self.open: list[dict] = []  # the routed controller's runs not sealed yet
+        self.stops: list[int] = []  # the runs asked to stop
+        self.listing: str | None = None  # why the controller did not list its runs
+
+    def stop_runs(self):
+        if self.listing:
+            raise RuntimeError(self.listing)
+        self.stops += [run["id"] for run in self.open]
+        return [dict(run) for run in self.open]
 
     def generations(self, service):
         return self.unread
@@ -246,9 +255,48 @@ class GenerationTests(unittest.TestCase):
     def test_a_version_of_the_host_ledger_s_line_changes_nothing(self):
         self.paper.unread = {}
         self.docker.line = "v0.5"
+        self.paper.open = [{"id": 7, "candidate": "c1", "state": "running"}]
         self.assertFalse(self.generation.due(TARGET, A, lambda: True))
         self.assertUntouched()
         self.assertEqual(self.release.waits, {})
+        self.assertEqual(self.paper.stops, [], "a version of the same line leaves Paper runs alone")
+
+    def test_the_cutover_seals_the_old_generation_s_paper_runs_then_goes_on(self):
+        self.paper.open = [{"id": 7, "candidate": "c1", "state": "running", "stop": 202},
+                           {"id": 8, "candidate": "bad name!", "state": "ended", "stop": 503}]
+        self.docker.runners = ["trade-paper-7-runner"]
+        self.assertTrue(self.due())
+        self.assertUntouched()
+        self.assertEqual(self.paper.stops, [7, 8])
+        self.assertEqual(self.paper.frozen, [], "the stops go through the controller's open route")
+        self.assertEqual(sorted(self.release.waits), [f"wait:generation:{B}:sealed:7", f"wait:generation:{B}:sealed:8"])
+        self.assertIn("Paper run 7 (c1): its stop cancels", self.release.waits[f"wait:generation:{B}:sealed:7"])
+        eight = self.release.waits[f"wait:generation:{B}:sealed:8"]
+        self.assertIn("Paper run 8: ", eight, "a candidate a notice may not quote is left out")
+        self.assertIn("answered HTTP 503; the next tick asks again", eight)
+        self.paper.open, self.release.waits = [], {}  # both sealed; a runner still exits
+        self.assertTrue(self.due())
+        self.assertUntouched()
+        self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:paper"])
+        self.docker.runners, self.release.waits = [], {}
+        self.live.busy = True
+        self.assertTrue(self.due())
+        self.assertUntouched()
+        self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:live"], "Live is never stopped")
+        self.live.busy, self.release.waits = False, {}
+        self.assertTrue(self.due())
+        self.assertEqual(self.journal()["phase"], "archived")
+
+    def test_a_cutover_asks_paper_only_once_everything_else_is_ready(self):
+        self.paper.open = [{"id": 7, "candidate": "c1", "state": "running"}]
+        self.published = ("data", "2", "v0.5")
+        self.assertTrue(self.due())
+        self.assertEqual(self.paper.stops, [], "main does not hold the new line yet")
+        self.published = ("data", "2", "v0.6")
+        self.paper.listing = "the Paper controller trade-release-paper-x did not list its runs (HTTP 503)"
+        self.assertTrue(self.due())
+        self.assertUntouched()
+        self.assertIn("HTTP 503", self.release.waits[f"wait:generation:{B}:paper"])
 
     def test_another_line_starts_a_new_generation_even_with_the_same_schema(self):
         self.paper.generations = lambda service: {}
@@ -588,6 +636,17 @@ class GenerationTests(unittest.TestCase):
         self.docker.line = "v0.6"
         self.assertTrue(self.generation.resume(newer["revision"]))
         self.assertEqual((self.journal()["revision"], self.journal()["phase"]), (newer["revision"], "archived"))
+
+
+class LineTests(unittest.TestCase):
+    def test_a_version_s_line_comes_from_its_pyproject_and_the_admitted_one_is_compared_with_the_routed(self):
+        versions = {A: "0.5.3", B: "0.6.0", "c" * 40: "0.6.2", "d" * 40: "1.2.0"}
+        source = Mock()
+        source.git.side_effect = lambda _, spec: f'[project]\nname = "x"\nversion = "{versions[spec[:40]]}"\n'
+        self.assertEqual([generation.version_line(source, sha) for sha in versions], ["v0.5", "v0.6", "v0.6", "v1"])
+        source.approved.return_value = {"revision": B}
+        self.assertTrue(generation.new_line(source, A))
+        self.assertFalse(generation.new_line(source, "c" * 40), "a patch shares its line")
 
 
 class ProbeTests(unittest.TestCase):
