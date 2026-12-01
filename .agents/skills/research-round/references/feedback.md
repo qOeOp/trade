@@ -24,7 +24,7 @@ these included, come from the ledger.
 Rank rule changes, sizing and allocation included, by the gap to the user's targets, expected
 effect, uncertainty, mechanism support, previous exploration, information value and execution cost.
 A sizing or allocation change tests its account effect against the targets, not competing
-explanations. A run that only scales position size or a notional limit on the same path is a retune (SKILL.md):
+explanations. A run that only changes position size or a notional limit on the same path is a retune (SKILL.md):
 its paired difference is nearly a fixed multiple of the control's returns, so its intervals say
 nothing about scale, and you never report them as if they did. Write each action's standing on these grounds in a priority judgment citing its runs
 and ledger commit, separately from the candidate recommendation. Negative evidence updates priority
