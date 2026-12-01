@@ -320,10 +320,13 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
 
     written = db.write(conn, "select_line", choice, "research_line", insert, replay)
     line = read_line(conn, written["record"]["line_id"])
+    # a replay states the years the line opened with: the review read then, not a later one (line_covered)
+    trial_id = opening_precheck(conn, line) if written["replayed"] else None
+    opened = (facts["covered"](conn, trial_id) if trial_id is not None else None) or covered
     return {"line": line["name"], "line_id": line["line_id"], "market_day": line["market_day"],
             "universe_rule": line["universe_rule"], "op_id": written["op_id"], "created": not written["replayed"],
             "targets": line_targets.targets_for(conn, line["line_id"]), "veto_years": veto_years(
-                date.fromisoformat(line["dev_start"]), date.fromisoformat(line["dev_end"]), covered)}
+                date.fromisoformat(line["dev_start"]), date.fromisoformat(line["dev_end"]), opened)}
 
 
 def line_trials(conn: db.LedgerConnection, line: str | int, since_commit: str | None = None) -> dict:
@@ -422,12 +425,18 @@ def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
                       "ORDER BY t.trial_id", (line_id,))
 
 
+def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
+    """The precheck `line select` read the line's coverage from: that of its start's latest passed source review
+    written by the line's opening, so a later review does not move it; None without one."""
+    found = conn.one("SELECT trial_id FROM source_review WHERE source_sha256 = %s AND verdict = 'passed' AND "
+                     "created_at <= %s ORDER BY review_id DESC LIMIT 1", (record["start_sha256"], record["created_at"]))
+    return None if found is None else found["trial_id"]
+
+
 def line_covered(conn: db.LedgerConnection, record: Mapping, market: Mapping) -> date | None:
-    """The line's coverage start as `line select` reads it: run_covered of its start's latest passed source review's
-    precheck on `market`; None without one."""
-    found = conn.one("SELECT trial_id FROM source_review WHERE source_sha256 = %s AND verdict = 'passed' "
-                     "ORDER BY review_id DESC LIMIT 1", (record["start_sha256"],))
-    return None if found is None else run_covered(conn, found["trial_id"], market)
+    """The line's coverage start: run_covered of its opening_precheck on `market`; None without one."""
+    trial_id = opening_precheck(conn, record)
+    return None if trial_id is None else run_covered(conn, trial_id, market)
 
 
 def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after_last: date,
