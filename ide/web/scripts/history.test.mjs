@@ -122,6 +122,8 @@ test("a decided verdict keeps its tips; without the field the old words stand", 
   assert.equal(h.combinedTip(summary({ meets_targets: false, judged_on: "veto", missing: ["holdout"] })),
     "Short of the targets on the veto years, which no reading of a countable holdout can change");
   assert.equal(h.vetoTip(summary({ veto: { whole_years: 0 } })), "No whole veto year to judge");
+  assert.equal(h.vetoTip(summary({ veto: { whole_years: 1, meets_targets: false }, missing: ["veto 2019-10"] })),
+    "Short of the targets on the whole veto years read, which no reading of the 2019-10 veto year can change", "#4072");
 });
 
 test("the picked replay's way on: nothing with nothing picked; Validate only when its row's verdict meets the targets", () => {

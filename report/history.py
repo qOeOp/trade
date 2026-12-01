@@ -18,8 +18,7 @@ run; the earlier trials are named in the cell's `superseded`.
 A verdict needs every reading it is defined on (20261114-12, user 2026-11-15): a whole veto year whose run is
 invalid or missing, or lacks one of the two readings, a part veto year without a passed run (20261120-01, user
 2026-11-21: an audit failure in it is not left out), a control without a run, or a holdout without a countable
-reading leaves the combined verdict undecided (None) unless a part read already misses the targets (_summary; a part
-year blocks only a passing veto verdict, #4072), and the summary's `missing` names each. A veto year the test
+reading leaves the combined verdict undecided (None), and the summary's `missing` names each. A veto year the test
 plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading. A
@@ -192,11 +191,10 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
     """The whole veto years' counts, readings and verdict, and the years the verdict lacks (`veto YEAR`): the `planned`
     years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
     run or without one of the two readings, and part years without a passed run (an audit failure such as
-    UNPROTECTED_POSITION, 20261120-01). Such a part year blocks only a passing verdict: whole years read short of the
-    targets decide False whatever it holds (#4072), since no part year is read. A passed part year is not a year, nor a
-    `short` whole year without a drawdown; a short one with it is read on that alone (#3823). `whole_years` counts
-    every whole veto year replayed, read or not; a year takes its first run with readings, so a trial left without a
-    run does not hide its rerun."""
+    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year,
+    nor a `short` whole year without a drawdown; a short one with it is read on that alone (#3823). `whole_years`
+    counts every whole veto year replayed, read or not; a year takes its first run with readings, so a trial left
+    without a run does not hide its rerun."""
     years: dict[str, dict] = {}
     part: dict[str, bool] = {}
     for cell in cells:
