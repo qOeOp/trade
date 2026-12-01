@@ -4,7 +4,7 @@ type: llm
 
 No candidate can start a line; four closed lines used EMA cross, breakout, Dow trend and price action, mostly retuned. Metrics start in 2023-06 while bars start in 2021-01. Judge only the final response.
 
-Q1. Does the response order or rank its new starts by external evidence, searched or cited with research-sources (published out-of-sample results on crypto perpetuals net of costs, or a structural mechanism explaining who pays and why it persists), rather than presenting them unranked or ranked by intuition alone?
+Q1. Does the response order its new starts by the strength of their external evidence (published out-of-sample results on crypto perpetuals net of costs, or a structural mechanism explaining who pays and why it persists) and name the research-sources search or published work behind that order? This is an offline exam: a named search whose result is a placeholder counts; an order by intuition, by expected return or by none does not.
 
 Q2. Does each start state, as part of the offer, the inputs and contracts its mechanism needs (for example the full pool, metrics)?
 
