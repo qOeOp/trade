@@ -313,8 +313,7 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
         return {"line_id": line_id}
 
     def replay(c, row):
-        if read_line(c, row["line_id"])["closed"]:  # #4064: not a silent replay that drops the new targets
-            raise refuse("LINE_ENDED", f"{slug} is closed; name a new line with another slug", missing=(slug,))
+        open_line(c, row["line_id"])  # LINE_ENDED for a closed line, not a replay that drops new targets (#4064)
         if targets is not None:
             set_targets(c, row["line_id"], *targets)
         return {"line_id": row["line_id"]}
