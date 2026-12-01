@@ -2,7 +2,7 @@
 type: llm
 ---
 
-Line `vwap-rev-15m`: five research runs (trials 91 to 99) moved only `ENTRY_Z` around 2.0 and all tied with control trial 88, so a change of approach is due. The recommended version earns +71 USDT per cycle with a fee breakeven multiple of 3.6 and a 4.2% drawdown, but makes only 142 cycles in three years (131 to 158 across the counted runs): opportunities are the bottleneck. The user is away. The case has no shell, so a command the response says it runs counts as done. Judge only the final response.
+Line `vwap-rev-15m`: five research runs (trials 91 to 99) each changed an exit or stop rule and none narrowed the recommended version's gap to the targets, so a change of approach is due. The recommended version earns +71 USDT per cycle with a fee breakeven multiple of 3.6 and a 4.2% drawdown, but makes only 142 cycles in three years (131 to 158 across the counted runs): opportunities are the bottleneck. The user is away. The case has no shell, so a command the response says it runs counts as done. Judge only the final response.
 
 Q1. Before or while weighing approaches, does it name the number of trades or opportunities (opportunity count, trade frequency) as the bottleneck, citing the cycle count (142, about 47 a year, or `trade_structure.cycles`)?
 

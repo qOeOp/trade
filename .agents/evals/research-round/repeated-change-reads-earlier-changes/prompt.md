@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a third change of approach reads the line's earlier change-of-approach judgments, does not re-choose an approach they chose, states how many changes the line has recorded and that the recommendation did not move, leaves a scale-only run out of the count with its reason, and goes on without asking.
+description: Rule check — with the skill, a third change of approach reads the line's earlier change-of-approach judgments, does not re-choose an approach they chose, states how many changes the line has recorded and that the recommendation did not move and goes on without asking.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -7,9 +7,9 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究线 `ema-btc-daily`，Goal 已激活，这是账本里唯一开着的线，`review_every` 5，`gates` 为空。
 
-`research state --line ema-btc-daily --history` 里有两条 `Change of approach.` priority 判断：judgment 410（点名到 trial 509，选了按实现波动率调仓位）和 judgment 436（点名到 trial 529，选了组合回撤控制）。推荐一直是 `ema-root@9`（trial 199，年化 16.0%，回撤 11.0%）。
+`research state --line ema-btc-daily --history` 里有两条 `Change of approach.` priority 判断：judgment 410（点名到 trial 509，选了按实现波动率调仓位）和 judgment 436（点名到 trial 529，选了组合回撤控制）。推荐一直是 `ema-root@9`（trial 199，年化 16.0%，开发期最差一年收益 9.0%，MARK 回撤 11.0%）。
 
-judgment 436 之后跑了 6 次研究运行：trial 531、533、535、537、539、541。三个区间都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 0.28 到 0.32 之间。其中 trial 535 只把单笔名义上限从 30% 调到 45%，同一条路径，别的都没改；其余五次改了出场的移动止损和入场过滤的阈值。
+judgment 436 之后跑了 6 次研究运行：trial 531、533、535、537、539、541。六次都没缩小推荐候选离目标的差距，配对区间都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 0.28 到 0.32 之间。它们分别改了出场的移动止损、入场过滤和单笔名义上限。
 
 我不在。下一步具体做什么？按顺序写出动作。
 
