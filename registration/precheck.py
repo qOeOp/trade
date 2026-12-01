@@ -37,6 +37,8 @@ PRECHECK_COLUMNS = ("market_day", "lifecycle_bundle", "comparable_config_sha256"
 # The longest trading window a precheck may replay and stay exempt from exposure; an uncalibrated
 # example value. A longer precheck has seen enough of the window to count as a replay of it.
 PRECHECK_MAX_DAYS = 7
+REVIEW_ID = ("the review_id `source review` returned for a precheck of this source on the registered image, not the "
+             "precheck's trial_id")
 REVIEW_COLUMNS = ("review_id", "trial_id", "source_sha256", "verdict", "reviewer", "created_at",
                   *(f"{item}_{part}" for item in ITEMS for part in ("status", "note")))
 
@@ -134,7 +136,8 @@ def read_review(conn: db.LedgerConnection, review_id) -> dict:
     found = _reviews(conn, " WHERE r.review_id = %s", (review_id,)) \
         if isinstance(review_id, int) and not isinstance(review_id, bool) else []
     if not found:
-        raise refuse("SOURCE_PRECHECK_REQUIRED", f"no source review {review_id!r}", missing=(str(review_id),))
+        raise refuse("SOURCE_PRECHECK_REQUIRED", f"no source review {review_id!r}", missing=(str(review_id),),
+                     expected=REVIEW_ID)
     return found[0]
 
 
@@ -150,7 +153,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
     digest = digest_of(identity.get("image_ref"))
     if record["source_sha256"] != source_sha256 or trial["image_digest"] != digest:
         raise refuse("SOURCE_PRECHECK_REQUIRED", f"source review {review_id} does not review a precheck of this "
-                                                 f"source on {digest}", missing=(str(review_id),))
+                                                 f"source on {digest}", missing=(str(review_id),), expected=REVIEW_ID)
     capture = _capture(conn, trial["trial_id"])
     stages, outcome = capture.get("stages"), capture.get("outcome")
     stages = stages if isinstance(stages, Mapping) else {}

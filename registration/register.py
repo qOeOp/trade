@@ -457,7 +457,8 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
         review = plan["prechecks"].get(point["candidate"])
         if review is None:
             raise refuse("SOURCE_PRECHECK_REQUIRED", f"grid candidate {point['candidate']} cites no source review",
-                         missing=(f"prechecks.{point['candidate']}",))
+                         missing=(f"prechecks.{point['candidate']}",),
+                         expected=f'"prechecks": {{"{point["candidate"]}": <{precheck.REVIEW_ID}>}}')
         point["review_id"] = review
         point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution)
     transitions = _check_retry(conn, chain, {**plan, "points": points}, execution)

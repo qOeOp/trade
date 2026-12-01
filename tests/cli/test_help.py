@@ -96,6 +96,14 @@ class UsageRefusalTests(unittest.TestCase):
                                "--bogus", "--", "--start", "2024-01-01T00:00:00Z")
         self.assertEqual(refusal["message"], "unrecognized arguments: --bogus")
         self.assertNotIn("runner", self.refused("research", "state", "--start", "x")["message"])
+        missing = self.refused("replay", "precheck", "--candidate", "s@1", "--start", "2024-01-01T00:00:00Z")
+        self.assertIn("then, after the options: -- --start T", missing["expected"])
+        self.assertNotIn("after the options", self.refused("research", "state", "--bogus")["expected"])
+
+    def test_a_body_field_given_as_an_option_is_named(self):
+        refusal = self.refused("registration", "add", "--body", "b.json", "--retry-of", "3", "--", "--start", "x")
+        self.assertEqual(refusal["message"], "unrecognized arguments: --retry-of 3; retry_of: goes in the --body JSON, "
+                                             "not on the command line")
 
     def test_a_line_on_a_command_its_registration_binds_is_still_refused_and_says_why(self):
         bound = "this command takes the research line from the registration (--registration), not --line"

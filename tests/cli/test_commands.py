@@ -225,6 +225,9 @@ class CommandTests(unittest.TestCase):
         self.assertIn("fresh working directory", refused["message"])
         self.assertFalse(collision.exists())
         self.assertEqual(notes.read_bytes(), original_notes)
+        free = refused["expected"].removeprefix("--output ")
+        self.assertEqual(Path(free).name, "another.py")
+        self.ok("candidate", "export", *ledger, "--candidate", "fixture@1", "--output", free)
         self.refused("NOT_TEMPORARY_PATH", "candidate", "export", *ledger, "--candidate", "fixture@1",
                      "--output", str(NOT_TEMPORARY / "strategy.py"))
 
@@ -327,6 +330,9 @@ class CommandTests(unittest.TestCase):
                          "--based-on", head, "--body", self.write("interpretation.md", "the root trades once"),
                          "--subject", f"role=about,trial={ran['trial_id']}")
         self.assertFalse(judged["replayed"])
+        self.refused("USAGE_ERROR", "judgment", "add", *ledger, "--kind", "interpretation", "--line", line["line"],
+                     "--based-on", head, "--body", self.write("empty-subject.md", "x"),
+                     "--subject", "role=about,candidate=")
         state = self.ok("research", "state", *ledger, "--history")
         self.assertEqual(state["judgment_history"]["entries"][0]["judgment_id"], judged["judgment_id"])
         older = self.ok("research", "state", *ledger, "--history-before", str(judged["judgment_id"]))

@@ -155,6 +155,8 @@ class PrecheckTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case=case):
                 self.assertEqual(refused(precheck.require_precheck, self.conn, *case).code, "SOURCE_PRECHECK_REQUIRED")
+        self.assertIn("not the precheck's trial_id", refused(precheck.require_precheck, self.conn, 999_999,
+                                                             sha(self.data), self.identity()).expected)
 
     def test_review_records_are_the_product_reviews_of_a_source(self):
         trial_id = self.sealed()
