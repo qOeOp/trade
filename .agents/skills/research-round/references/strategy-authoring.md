@@ -240,6 +240,11 @@ without executing the file, which proves nothing about rules, clock or safety. A
 its parent and the difference; a root has none. A new revision of the same strategy ID states in
 its description what it fixes from the previous revision and why, since the difference stays
 relative to the parent. A description gives the rule, its sources and its non-claims.
+The reviewer reads the header and description against the code and the pinned engine, so each
+line states only what the code does: an order by its type, price and time in force, a fill's
+liquidity side or price only as the precheck's native reports show it, each reserve, buffer or cap
+with what it subtracts or bounds in the code, and each input with the event it is read at. A line
+the code does not carry out is fixed in the code or the line before publishing.
 
 A draft can be tried before publishing with `replay explore`.
 In the precheck, confirm every filled entry has the protection its source gives
