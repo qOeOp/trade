@@ -1,1 +1,0 @@
-- Breaking: `python -m engine.compare_reports` drops `--account-tolerance` and its `INVALID_TOLERANCE` refusal; account metrics always compare within the fixed one hundred-millionth, which no caller changed.
