@@ -65,7 +65,7 @@ an option. Draw on hypotheses other lines tested (as ideas for this line's sourc
 parts of different mechanisms and sources outside the ledger (`research-sources`,
 `video-evidence`), not only mechanism keywords. A fusion merges a closed line's candidate rule,
 chosen where its `research history` development or veto cells hold up in years this line's
-candidate fails (never a holdout cell overlapping this line's holdout), into this
+candidate fails (never a cell ending after this line's holdout start), into this
 line's source as one change; `rationale.local` names each part and those years, which never count
 toward its targets. Each approach names the bottleneck it targets, its first experiment and control, the outcome that would change the next step,
 and what its source states apart from your own design.

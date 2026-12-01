@@ -7,9 +7,9 @@ it informs hypotheses and is never a record, figure or source of this ledger. Re
 below, and replay, recompute or `research history` nothing of it.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
-  old line (`research_line`) only if its `dev_end` is no later than that holdout's start, and of it only
+  old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
   its research registrations' bodies and the judgments (`judgment`) created before its first
-  `history` trial. Never its `line_close` summary, validation trials, history trials ending after
+  `history` trial. Never its `line_close` summary (`line list --full`), validation trials, history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
 - **No fitting.** Carry per hypothesis its mechanism, contracts and inputs, its verdict as its
   interpretation states it (falsified, no detectable effect at the difference the comparison could
