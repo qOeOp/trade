@@ -44,6 +44,45 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.2 (2026-12-01)
+
+- Breaking (deploy): the one-time move of the v0.5 ledger from the research repository's branch `v0.5` onto `main`
+  (0.5.4) is removed, now that the v0.6 cutover has run on the workstation and the release host. A ledger or mirror
+  that still tracks any branch but `main` is refused by `deploy/update.sh` and the release tick, with nothing changed;
+  a mirror's start no longer drops other tracking branches or fetches a missing line tag.
+- Breaking (deploy): the release host's data generation journal (`generation.json`) drops its `kind` key and always
+  holds `archive`; a journal an earlier version left is refused, as every earlier format is before 1.0.
+- `hypothesis compare`: the limitations say the intervals use the predeclared alpha divided by the grid's points while
+  `p_one_sided` is not grid-adjusted.
+- research-start: a line's Goal objective names the line, the targets and the stopping rule but no start `ID@N`, so
+  each line option carries its exact Goal when the user chooses.
+- research-start: while a running `market-import` is `lagging` on months a line needs, the Agent tells the user the
+  months left and waits with the host's wait tool, as for an outage.
+- research-round: a registration changing only its core's sizing (position size or a notional limit) on the same trade
+  path is a retune of that core, so the retune cap does not reset on it.
+- Added (replay): `replay report --trial-id P --directory D --review R` writes the directory a precheck's fresh source
+  reviewer receives (its brief, the source, the parent and diff, the technical report and the input coverage, with no
+  return, fee or PnL); research-round hands the reviewer that directory instead of a hand-composed brief.
+- Fixed (registration): a failed source review now also refuses starting a line from, or registering, any published
+  source whose code is the same once comments and layout are set aside (`START_REVIEW_REQUIRED`,
+  `SOURCE_PRECHECK_FAILED`); a comment-only rewrite no longer escapes a failed causal, api or readiness review.
+- Fixed (research): a closing history test whose whole veto years already miss a target now falsifies the candidate
+  (judged on the veto) when only a part veto year has no passed run; before, it stayed undecided and
+  `validation registration` looped on `HISTORY_UNDECIDED` → `line history`. Such a part year still blocks a passing
+  verdict, and the History page's veto tip says which. `line select --help` and the `veto_years` docstring no longer
+  say a part year is read in no verdict.
+- `line close --help` no longer states one fixed count of the earlier ledger generations' holdout searches, which
+  left out v0.5's: it says to count each generation from v0.4 on its branch and keeps only the figure of those
+  before v0.4, which no branch holds.
+- `research state` reports `LINE_ENDED` as the gate of a closed line or one whose closing has begun, before its record
+  gates, as registration refuses. `HISTORY_UNDECIDED` and the Live launch page's history row no longer send a
+  candidate without a history trial to `line history` unconditionally: only a participant of an open line's test can
+  be decided.
+- `LINE_ENDED`'s repair names how a line whose closing has begun ends: `line history --line LINE` (it resumes), then
+  `line close`.
+- `line select` with a closed line's name and choice is refused `LINE_ENDED` instead of returning the closed line
+  unchanged and dropping new targets.
+
 ## 0.6.1 (2026-12-01)
 
 - Breaking (research): `research state` no longer returns `undistinguished_runs`, and the IDE's line menu no longer
