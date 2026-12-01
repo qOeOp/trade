@@ -11,8 +11,6 @@ type LineState = {
   ledger_commit: string;
   gates: { code: string; message: string }[];
   review_every: number;
-  /** The line's latest research runs read back for a due change of approach; null without a line. */
-  undistinguished_runs: { trials: number[]; uncompared: number[]; distinguished: number | null } | null;
   /** The line's research runs since its latest recommendation, of its execution identity. */
   unreviewed_trials: number[];
 };

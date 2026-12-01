@@ -1,6 +1,6 @@
 ---
 name: research-round
-description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop telling candidate and control apart or a change of approach is due, recommending a candidate or planning user-requested validation.
+description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop narrowing the gap to the targets or a change of approach is due, recommending a candidate or planning user-requested validation.
 ---
 
 # Research round
@@ -116,22 +116,32 @@ An input-clock failure follows [diagnosis.md](references/diagnosis.md).
 Complete every registered grid point once before reading performance or registering another
 batch. Do not add points or tune source within a batch.
 
+A candidate meets the targets on development data only on a plateau: every point of one registered
+grid holding it and its neighbours, each constant it tuned (sizing included) moved one step you
+state either way, one at a time, meets both. A peak whose neighbours miss is a miss. A registration
+whose candidates change only constants of their core (the nearest ancestor whose change added,
+removed or altered a rule) is a retune, a neighbourhood grid included; its runs count as research
+runs and trials like any other. After two retunes of one core, the next registration descending from
+it changes a rule: before each registration, count them from `research graph --line LINE` and the
+candidates' differences, and give the count in its priority judgment.
+
 Keep iterating within the turn after interpreting results and recording priority. Reports,
 judgments and a due change of approach do not end the loop. Stop only for the user, an authority
 boundary or a line that cannot continue ([changes.md](references/changes.md)). Reaching both targets is no
-stop and raises no validation question: keep working, asking nothing.
-A change of approach is due when the last `review_every` research runs in a row each
-leave candidate and control undistinguished (none of `mean_log_basic_interval`,
-`mean_log_studentized_interval`, `annual_return_difference_interval` and
-`max_drawdown_difference_interval` excludes zero;
-[feedback.md](references/feedback.md)), whether or not the recommendation moved among them.
-`research state` lists these runs (`undistinguished_runs`) beside `review_every`. Count only runs
+stop and raises no validation question: keep working. When the recommended candidate, on its
+plateau, meets the annual target in every development year (`dev_years`) and the drawdown target in
+its development MARK drawdown, tell the user once, asking nothing, that the line's closing history
+test (`line history`, research-start) can now judge it; closing is the user's choice.
+A change of approach is due when none of the last `review_every` research runs narrowed the
+recommended candidate's gap to the targets: its shortfall of `worst_dev_year_return` below the annual
+target and of `mark_max_drawdown` above the drawdown target (zero once met; `research status`'s
+table; where `dev_years` is null, a development period of one year or less, `annual_return` stands
+for the worst year here and in the hint above). A run narrows it when it shrinks one shortfall without widening the other. Paired intervals
+describe a run ([feedback.md](references/feedback.md)), never count toward or clear this. Count only runs
 after the line's latest change of approach, yours or the user's: a priority judgment whose body
 begins `Change of approach.` answers every trial up to the newest it names (`research state --line
 LINE --history`, paging with `--history-before`); record a choice of approach the user states,
-continuing as before included, the same way. The ledger does not tell which runs only scale: leave
-them out of the count yourself, judging them against the targets
-([feedback.md](references/feedback.md)), even when one ended the list. When due, choose an approach
+continuing as before included, the same way. When due, choose an approach
 inside this line yourself, record it and keep working ([feedback.md](references/feedback.md),
 Change approach); the user may redirect at any time. Before each change of approach, registration
 batch or recommendation, read `research state --line LINE --history` again: build on a newer

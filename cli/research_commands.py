@@ -721,11 +721,7 @@ COMMANDS = [
         "--image`; null without it), targets, open_lines "
         "[{name, start, dev_start, dev_end, market_day}], recommendation, priority (each judgment with its subjects, their null "
         "keys left out, and with --full their read-time facts), "
-        "review_every, undistinguished_runs {trials, uncompared, distinguished} (the line's latest runs read back "
-        "for a due change of approach, null without a line: trials leave candidate and control undistinguished, uncompared "
-        "have no comparison and neither count nor clear, distinguished ended the reading; reported, not a gate; "
-        "the Agent discounts runs a recorded change of approach answers (a priority judgment, research-round) and scale-only "
-        "runs, which this list does not tell), interpretations, search_exposures, unreviewed_trials (of the line's execution identity), "
+        "review_every, interpretations, search_exposures, unreviewed_trials (of the line's execution identity), "
         "trials_on_line (a count: the line's trials of every identity), gates [{code, message, missing}] "
         "(INTERPRETATION_REQUIRED, REVIEW_DUE, MARKET_DAY_UNRESOLVED, "
         "RESEARCH_LINE_REQUIRED (no open line), LINE_AMBIGUOUS (several open lines, no --line): reported, not "
@@ -733,8 +729,7 @@ COMMANDS = [
         "read, not the "
         "line's own; large with --full",
         "LINE_UNKNOWN (--line is no research line); UNKNOWN_REF (--at); LEDGER_UNAVAILABLE, LEDGER_PERMISSION, "
-        "SCHEMA_MISMATCH, MARKET_UNREACHABLE (a service undistinguished_runs' comparisons read is unreachable, "
-        "refuses the account or holds another schema: the read refuses rather than list runs it never compared)"),
+        "SCHEMA_MISMATCH"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
          option("--history", action="store_true",
                 help="include up to 20 original judgments, newest first, including superseded text and subjects"),

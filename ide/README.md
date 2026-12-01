@@ -116,8 +116,7 @@ window and Open/Closed state. Switching changes `?line=`, retains an explicit `a
 previous line's `since` and selected-version fragment. It does not write a selection to the ledger.
 Opening the menu also reads the line's `research state` at the drawn commit (`/api/state`, kept per line and
 commit): every gate before the next registration, the graph's two until it answers, and under Review the runs since
-the last recommendation and the undistinguished runs in a row, each against `review_every`, with a dot when it is
-reached. The second compares the line's latest runs, which is why the graph leaves it out.
+the last recommendation against `review_every`, with a dot when it is reached.
 
 The service warms the line index before exposing a newly synchronized head, caches up to eight
 exact commits, and coalesces concurrent reads of the same commit into one product call. A navigation

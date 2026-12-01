@@ -34,11 +34,11 @@ function Row({ held, label, value, detail, title, mark }: {
 }
 
 /** What the line menu reads on opening (`research state`): every gate before the next registration, the graph's two
- *  until it answers, and how near the line is to a recommendation review and to a due change of approach. */
+ *  until it answers, and how near the line is to a recommendation review. */
 function LineState({ line, drawn }: { line: string; drawn: { code: string; message: string }[] }) {
   const read = useLineState(line);
   const state = read?.kind === "ready" ? read.state : null, gates = state?.gates ?? drawn;
-  const every = state?.review_every, runs = state?.undistinguished_runs, unreviewed = state?.unreviewed_trials ?? [];
+  const every = state?.review_every, unreviewed = state?.unreviewed_trials ?? [];
   return <>
     {gates.length > 0 && <>
       <DropdownLabel>Before the next registration · {gates.length}</DropdownLabel>
@@ -52,7 +52,6 @@ function LineState({ line, drawn }: { line: string; drawn: { code: string; messa
     <ul className="flex w-0 min-w-full flex-col gap-1 px-2 pb-1.5">
       {read?.kind === "reading" && <>
         <Row held={false} label="Runs since the last review" value={<Skeleton className="w-10" />} />
-        <Row held={false} label="Undistinguished runs in a row" value={<Skeleton className="w-10" />} />
       </>}
       {read?.kind === "failed" && <Row held={false} mark={<Icon name="warning" size={12} className="text-misses" />}
         label="Could not read the review" detail={`${read.message} · reopen the menu to try again`} />}
@@ -62,12 +61,6 @@ function LineState({ line, drawn }: { line: string; drawn: { code: string; messa
           label={unreviewed.length >= every ? "Review due" : "Runs since the last review"} value={`${unreviewed.length} of ${every}`}
           title="Research runs of the line's execution identity since its latest recommendation, or since it started."
           detail={unreviewed.length ? trialList(unreviewed) : undefined} />
-        {runs && <Row held={runs.trials.length >= every}
-          label={runs.trials.length >= every ? "Change of approach due" : "Undistinguished runs in a row"}
-          value={`${runs.trials.length} of ${every}`}
-          title="Every run counts here; the Agent leaves out scale-only runs and those a recorded change of approach answered."
-          detail={[runs.trials.length ? trialList(runs.trials) : runs.distinguished !== null ? `trial ${runs.distinguished} told candidate and control apart` : "",
-                   runs.uncompared.length ? `${runs.uncompared.length} ${runs.uncompared.length === 1 ? "run" : "runs"} without a comparison` : ""].filter(Boolean).join(" · ") || undefined} />}
       </>}
     </ul>
     <DropdownSeparator />
@@ -75,8 +68,8 @@ function LineState({ line, drawn }: { line: string; drawn: { code: string; messa
 }
 
 /** The research line, as IntelliJ's project widget: its name, and in the menu first the gates its next
- *  registration meets (a dot on the name while any the graph knows holds), how near a review and a change of
- *  approach are, and the direction research takes next, then the lines to switch to and what defines this one. */
+ *  registration meets (a dot on the name while any the graph knows holds), how near a review is, and the
+ *  direction research takes next, then the lines to switch to and what defines this one. */
 export function LineWidget() {
   const { line, scope } = useView();
   const priority = useWidget<SummaryWidget>("summary")?.priority;

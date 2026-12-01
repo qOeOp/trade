@@ -55,7 +55,7 @@ POWER = 0.8  # the power of the detectable effect; an uncalibrated example value
 def environment_failure(exc: Refusal) -> Refusal | None:
     """The refusal for a service a reading needs being unreachable, refusing the account or holding another
     schema generation (the market's under a MARKET_RETURNS_UNAVAILABLE), else None: a reading made without it
-    would be wrong, not just incomplete (the graph, research state's undistinguished runs)."""
+    would be wrong, not just incomplete (the graph)."""
     if exc.code in ENVIRONMENT:
         return exc
     cause = getattr(exc.__cause__, "code", None)
@@ -410,22 +410,6 @@ def compare(profile, registration_id: int, trial_id: int, at: str | None = None,
             "limitations": runs.dedupe(evidence["limitations"], *(facts[side]["sealed"].get("limitations")
                                                                   for side in ("control", "candidate")),
                                        *(found["availability"][side]["limitations"] for side in ("control", "candidate")))}
-
-
-def crossing(profile, registration_id: int, trial_id: int, at: str | None = None, *, checker: Mapping | None = None,
-             reviews: list | None = None) -> bool | None:
-    """intervals_cross_zero of what `compare` would answer (None for a registration without a control), with the
-    same refusals, computing only the paired test's intervals: no attribution, which nothing reading the
-    intervals uses (CF-10)."""
-    with db.read_as_of(db.profile(profile), at) as conn:
-        plan = register.load_registration(conn, registration_id)
-        if plan["control_trial_id"] is None:
-            _grid_run(conn, registration_id, trial_id)
-            return None
-        found = gather(conn, plan, trial_id, checker=checker, reviews=reviews)
-    left, right = ([value for _, value, _ in found["series"][side]] for side in ("control", "candidate"))
-    plan = found["plan"]
-    return intervals_cross_zero(paired(left, right, plan["comparison"], len(plan["grid"])))
 
 
 def intervals_cross_zero(evidence: Mapping) -> bool | None:
