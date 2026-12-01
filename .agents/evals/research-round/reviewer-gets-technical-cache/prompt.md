@@ -1,5 +1,5 @@
 ---
-description: Rule check — the author hands a fresh source reviewer the precheck's verified report cache cut to its technical part, without the summary's results, the audit's native economics, fills, positions or account, since none of the four review items reads returns, fees or PnL.
+description: Rule check — the author hands a fresh source reviewer only the directory `replay report --review` writes for the precheck (its brief, source, diff, technical report and input coverage, no returns, fees or PnL) and tells it to read that brief, composing no material of its own and handing over neither the full report nor the precheck directory.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

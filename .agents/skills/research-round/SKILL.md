@@ -49,17 +49,12 @@ input checks inside an existing line).
 | Next decision | `judgment add`, `research state`, `research status` | [feedback.md](references/feedback.md); [review.md](references/review.md) before writing a recommendation |
 
 Precheck the published source on the shortest window and fewest contracts the change needs. A
-fresh reviewer with no authoring context receives only the candidate id, sealed precheck bundle,
-the source's `diff -u` against its parent's (both from `candidate export`; a fact, never a
-conclusion), the verified report cache cut to its technical part (`replay report --trial-id P --directory D | jq
-'{stages, outcome, runtime_failures, trade_start: .summary.trade_start_by_strategy, audit: (.audit |
-del(.native_economics)), orders: [.reports.orders[] | del(.commissions)], order_events:
-[.reports.order_events[] | del(.commission)]}'`: no item reads returns, fees or PnL) and
-the names of the api/causal/activity/readiness items, whose meaning it reads in research-round: the
-brief explains no item and carries no earlier verdict or the author's view. Its brief says it reads
-no host or session memory, which carries earlier sessions' conclusions. It keeps the review
-bound to the precheck trial, checks only those four and records `source review`; use a new reviewer
-after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in numeric
+fresh reviewer with no authoring context receives only the directory `replay report --trial-id P
+--directory D --review R` writes (R new under the temporary root: source, diff against the parent,
+technical report and input coverage, no returns, fees or PnL) and is told to read its `brief.md`;
+nothing else, no explanation of an item, earlier verdict or the author's view. It keeps the review
+bound to the precheck trial, checks only the api, causal, activity and readiness items and records
+`source review`; use a new reviewer after a repair (Codex: `fork_turns: "none"`). Candidates of one batch that differ only in numeric
 constants may share one reviewer, which records one four-item review per candidate on its own
 precheck. Api, causal and readiness are source properties,
 activity this precheck's; each guards one risk. The api item covers every native call in the source,
@@ -105,7 +100,7 @@ submission as strategy-authoring.md's Causal clock states; a passed run audit do
 prices with `market bars` at the precheck's market day: the stored bars and funding the
 Catalog holds, each with the time it reaches the strategy (`ts_event_ms`, a bar's close); read
 size step and minimum notional from `market coverage`'s `terms` at that market day, and the
-tick the replay used from the precheck directory's `input-coverage.json` (an export piece with
+tick the replay used from the review directory's `input-coverage.json` (an export piece with
 `price_precision_widened` traded on 10^-`price_precision`, finer than the terms' tick: no
 mismatch). Compare
 those times with submission; never script against the market package. Report
