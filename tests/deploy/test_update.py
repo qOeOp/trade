@@ -174,8 +174,7 @@ PUBLISH = ("exec", LEDGER, "python", "-m", "cli.main", "ledger", "publish", "--l
 class Workstation(Fake):
     """Docker on a workstation whose ledger is of line v0.5 on main of the research repository, the version (v0.6
     unless a test says otherwise) being admitted: the version's checks, where the ledger publishes, its publish, the
-    archive (run on the temporary data with the version's own code) and compose. A ledger 0.5.3 left tracks `v0.5`;
-    once the version's ledger runs, its publish moves it onto main (ledger/publish.py onto_main)."""
+    archive (run on the temporary data with the version's own code) and compose."""
 
     def __init__(self, data: Path, volume: Path):
         super().__init__({})
@@ -186,7 +185,6 @@ class Workstation(Fake):
         self.stored, self.tracked, self.ledger_line = BASE, ["main"], "v0.5"  # where and what the running ledger is
         self.volumes = {generation.VOLUME}
         self.started = False  # whether the version's ledger runs
-        self.moves = True  # whether its publish moves a ledger 0.5.3 left onto main
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.before = "healthy"  # the health of the ledger container an `up` finds
@@ -235,9 +233,7 @@ class Workstation(Fake):
         if FIRST_START in args:
             return SimpleNamespace(returncode=0 if self.first_start else 1, stderr="", stdout=f"{self.first_start}\n")
         if args[0] == "exec":
-            if self.published and self.started and self.moves and self.tracked == ["v0.5"]:
-                self.tracked, self.ledger_line = ["main"], "v0.5"
-            elif self.published and not self.tracked:
+            if self.published and not self.tracked:
                 self.tracked = ["main"]
             return SimpleNamespace(returncode=0 if self.published else 1, stderr="PUBLISH_FAILED",
                                    stdout=json.dumps({"remote": self.stored}) if self.published else "")
@@ -266,8 +262,7 @@ class DoltHub:
 
 
 class CutoverTests(unittest.TestCase):
-    """A version of a later line starts a new data generation on the workstation, and the first 0.5.4 update moves
-    the v0.5 ledger onto main (deploy/update.py Cutover; docs/plans/main-is-the-ledger-in-use-20261123.zh.md)."""
+    """A version of a later line starts a new data generation on the workstation (deploy/update.py Cutover)."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -353,11 +348,11 @@ class CutoverTests(unittest.TestCase):
 
     def test_an_unnamed_repository_is_the_one_the_ledger_publishes_to_named_once_checked(self):
         self.env.write_text(f"TRADE_DATA={self.data}\n")
-        self.docker.line, self.docker.tracked, self.docker.ledger_line = "v0.5", ["v0.5"], None
-        self.assertEqual(self.cutover.assess(self.running, check=True), ({}, "move"))
+        self.docker.line = "v0.5"
+        self.assertEqual(self.cutover.assess(self.running, check=True), ({}, "same"))
         self.assertNotIn("TRADE_RESEARCH_ORIGIN", read_env(self.env), "--check changes nothing")
         self.assertEqual(self.cutover.wanted["origin"], BASE)
-        self.assertEqual(self.cutover.assess(self.running), ({}, "move"))
+        self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
         self.assertEqual(read_env(self.env)["TRADE_RESEARCH_ORIGIN"], BASE)
         self.env.write_text(f"TRADE_DATA={self.data}\n")
         self.docker.unread = {"research"}  # refused: nothing named
@@ -368,8 +363,8 @@ class CutoverTests(unittest.TestCase):
     def test_a_ledger_publishing_elsewhere_tracking_other_branches_or_without_a_line_is_refused(self):
         for stored, tracked, line, text in ((f"{BASE}-other", ["main"], "v0.5", "publishes to .*-other, not to"),
                                             (f"{BASE}-g2", ["main"], "v0.5", "not to"),
-                                            (BASE, ["main", "v0.4"], "v0.5", "does not move onto main"),
-                                            (BASE, ["v0.5"], None, "does not move onto main"),
+                                            (BASE, ["main", "v0.4"], "v0.5", "not only main"),
+                                            (BASE, ["v0.5"], None, "not only main"),
                                             (BASE, ["main"], None, "no line tag")):
             with self.subTest(stored=stored, tracked=tracked, line=line):
                 self.docker.stored, self.docker.tracked, self.docker.ledger_line = stored, tracked, line
@@ -388,47 +383,6 @@ class CutoverTests(unittest.TestCase):
         self.docker.tracked, self.docker.published = [], False
         with self.assertRaisesRegex(RuntimeError, "has not published to main"):
             self.cutover.assess(self.running)
-
-    def test_the_v0_5_ledger_0_5_3_left_moves_onto_main(self):
-        self.docker.line, self.docker.tracked, self.docker.ledger_line = "v0.5", ["v0.5"], None
-        self.assertEqual(self.cutover.assess(self.running)[1], "move")
-        self.docker.published = False
-        with self.assertRaisesRegex(RuntimeError, "publish failed"):
-            self.cutover.move(check=False)
-        self.docker.published = True
-        self.docker.calls.clear()
-        self.cutover.move(check=False)
-        self.assertFalse(self.stopped())
-        self.assertEqual(self.docker.tracked, ["v0.5"], "the old ledger publishes as it did")
-        self.cutover.moved(["compose"])
-        up = self.docker.calls.index(("compose", "up", "--detach", "--wait", "--wait-timeout", "1800", "ledger"))
-        publishes = [index for index, call in enumerate(self.docker.calls) if call == PUBLISH]
-        self.assertEqual(len(publishes), 2)
-        self.assertLess(publishes[0], up, "the old copy is complete before the version's ledger starts")
-        self.assertGreater(publishes[1], up, "then the version's ledger moves onto main")
-        self.assertEqual((self.docker.tracked, self.docker.ledger_line), (["main"], "v0.5"))
-        self.assertEqual(self.cutover.assess(self.running), ({}, "same"), "the next update has nothing to do")
-        self.assertEqual(self.hub.requests, [], "a move asks DoltHub nothing: the ledger's own publish checks")
-
-    def test_a_move_waits_for_the_ledger_s_own_rounds_and_then_gives_up_loudly(self):
-        self.docker.line, self.docker.tracked, self.docker.ledger_line = "v0.5", ["v0.5"], None
-        self.cutover.assess(self.running)
-        self.docker.moves = False  # a publish round of the ledger holds the move
-        rounds = iter(range(5))
-
-        def later(seconds):
-            self.sleep(seconds)
-            if next(rounds) == 3:
-                self.docker.tracked, self.docker.ledger_line = ["main"], "v0.5"
-
-        self.cutover.sleep = later
-        self.cutover.moved(["compose"])
-        self.assertEqual(self.now, 4 * 20)
-        self.docker.tracked, self.docker.ledger_line, self.now = ["v0.5"], None, 0.0
-        self.cutover.sleep = self.sleep
-        with self.assertRaisesRegex(RuntimeError, "is not on main yet"):
-            self.cutover.moved(["compose"])
-        self.assertGreaterEqual(self.now, 1800)
 
     def test_a_version_older_than_0_5_4_is_refused(self):
         for line in (None, "v0.5", "v0.6"):
@@ -702,24 +656,6 @@ class MainTests(unittest.TestCase):
             self.assertFalse((data / "deploy" / ADMITTED).exists())
             self.assertFalse([call for call in docker.calls if call[0] == "compose"])
 
-    def test_the_first_0_5_4_update_moves_the_ledger_onto_main_then_moves_the_services(self):
-        with tempfile.TemporaryDirectory() as directory:
-            data = Path(directory)
-            docker = Workstation(data, fill(data))
-            docker.line, docker.tracked, docker.ledger_line = "v0.5", ["v0.5"], None
-            (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
-            hub = DoltHub("data", None)
-            self.update(data, docker, hub)
-            self.assertEqual(read_env(data / ".env")["TRADE_SERVICE_IMAGE"], SERVICE)
-            self.assertEqual((docker.tracked, docker.ledger_line), (["main"], "v0.5"))
-            self.assertEqual(hub.requests, [])
-            composed = [call for call in docker.calls if call[0] == "compose"]
-            self.assertFalse([call for call in composed if call[-1] == "stop"], "nothing is archived")
-            ledger = next(index for index, call in enumerate(docker.calls) if call[0] == "compose"
-                          and call[-1] == "ledger")
-            everything = next(index for index, call in enumerate(docker.calls) if call[0] == "compose"
-                              and call[-2:] == ("up", "-d"))
-            self.assertLess(ledger, everything, "the moved ledger is on main before the other services move")
 
 
 def fill(data: Path) -> Path:

@@ -323,10 +323,10 @@ class Notices(unittest.TestCase):
         stopped = {market: {"running": False, "health": "unhealthy", "oom": False, "restarts": 0}}
         journal = self.state / "generation.json"
         for phase in ("archiving", "archived"):
-            journal.write_text(json.dumps({"kind": "cutover", "phase": phase}))
+            journal.write_text(json.dumps({"phase": phase}))
             self.tick(services=stopped)
         self.assertEqual(self.call.texts(), [])
-        journal.write_text(json.dumps({"kind": "cutover", "phase": "started"}))  # started, yet still down: named
+        journal.write_text(json.dumps({"phase": "started"}))  # started, yet still down: named
         self.tick(services=stopped)
         self.assertEqual(self.call.texts(), ["The market-import service reports unhealthy: an import is stopped or "
                                              "lagging, or its status is a day old."])
