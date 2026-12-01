@@ -630,9 +630,9 @@ COMMANDS = [
                      "tried, results with their run IDs, failures and why, lessons and advice; how the closing history "
                      "test came out, veto and holdout apart, as a falsification test, never validation, without "
                      "copying each candidate's verdicts (`research history` gives them); the holdout's earlier "
-                     "searches (holdout_prior_trials of `research history`, and outside this ledger: the three earlier "
-                     "ledger generations searched 2024-10 to 2026-10 about 3,100 times, which this ledger does not "
-                     "count); the date `line history` read the forward segment, after which only Paper and later data "
+                     "searches (holdout_prior_trials of `research history`, and outside this ledger: the trials of the "
+                     "earlier ledger generations whose trading window overlaps the holdout, counted with SELECTs on "
+                     "their branches, which this ledger does not count); the date `line history` read the forward segment, after which only Paper and later data "
                      "are unseen; other numbers stay in the reports")),
     command(registration_add, "registration", "add", "lock a registration", (
         "--body and --source files; the open line (--line), its trials, judgments and source reviews (writer, head); "
