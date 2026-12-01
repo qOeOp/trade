@@ -227,15 +227,14 @@ class PrecheckTests(unittest.TestCase):
         trial_id, passed = precheck_of(quiet, 3)
         self.assertEqual(precheck.require_precheck(self.conn, passed, sha(quiet), self.identity()), trial_id)
 
-    def test_a_rewording_keeps_the_failed_review_of_the_same_code(self):
+    def test_a_comment_or_layout_rewrite_keeps_the_failed_review_of_the_same_code(self):
         failed = self.world.publish("reworded")
         self.review(self.sealed(failed["source"]), "failed", causal={"status": "failed", "note": "reads the next close"})
         parent = failed["candidate"]
         for change, data, code in (
                 ("reword a comment", failed["source"].replace(b"TAG = 'reworded'", b"TAG = (  'reworded')") + b"\n# note\n",
                  "SOURCE_PRECHECK_FAILED"),
-                ("reword the docstring", failed["source"].replace(b"Fixture strategy.", b"A fixture strategy."),
-                 "SOURCE_PRECHECK_FAILED"),
+                ("correct the header", failed["source"].replace(b"Fixture strategy.", b"A fixture strategy."), None),
                 ("change the code", failed["source"] + b"LIMIT = 5\n", None)):
             with self.subTest(change=change):
                 strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", change, parent=parent,
@@ -377,6 +376,11 @@ class LineStartTests(unittest.TestCase):
         precheck.record_review(world.profile, world.review_body(
             trial_id, "failed", causal={"status": "failed", "note": "reads the next bar's close"}), "reviewer-b")
         self.assertEqual(code(failing["candidate"]), "START_REVIEW_REQUIRED")
+        reworded = failing["source"] + b"# reworded\n"
+        rewritten = strategies.publish_candidate(world.profile, reworded, "rsi", "Fixture", "reworded",
+                                                 parent=failing["candidate"], difference="reword a comment")
+        world.prechecked(reworded)
+        self.assertEqual(code(rewritten["candidate"]), "START_REVIEW_REQUIRED", "a comment repairs no causal failure")
         passing = world.publish("passing")
         world.prechecked(passing["source"])
         selected = select(passing["candidate"])

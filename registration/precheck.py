@@ -10,7 +10,7 @@ cites does not when its trading window is short, nor does a precheck that sealed
 An Agent that did not write the source reviews the sealed precheck capture under four items; the
 review is one source_review row of that precheck trial and its source. Passing says the source runs,
 not that it is economic evidence; any failed review of the source, on any image, fails it, as does one of a source
-with the same code once comments, layout and docstrings are set aside (require_precheck, same_code).
+with the same code once comments and layout are set aside (review_records, same_code).
 
 What a precheck is compared with is an execution identity: {image_ref, market_day, universe_rule,
 lifecycle_bundle, comparable_config_sha256, symbols}, the trial columns a registration fixes (its
@@ -128,9 +128,26 @@ def _reviews(conn: db.LedgerConnection, where: str = "", args: tuple = ()) -> li
                                                args)]
 
 
+def same_code(conn: db.LedgerConnection, source_sha256: str) -> list[str]:
+    """The other published sources with a failed review whose syntax tree equals this source's, its docstrings
+    included: a comment or layout rewrite repairs none of api, causal or readiness."""
+    own = conn.one("SELECT source FROM candidate WHERE source_sha256 = %s", (source_sha256,))
+    if own is None:
+        return []
+    code = ast.dump(ast.parse(bytes(own["source"])))
+    return [row["source_sha256"] for row in conn.dicts(
+        "SELECT source_sha256, source FROM candidate WHERE source_sha256 <> %s AND source_sha256 IN "
+        "(SELECT source_sha256 FROM source_review WHERE verdict = 'failed') ORDER BY source_sha256", (source_sha256,))
+        if ast.dump(ast.parse(bytes(row["source"]))) == code]
+
+
 def review_records(conn: db.LedgerConnection, source_sha256: str | None = None) -> list[dict]:
-    """Every source review (or those of one source), oldest first, as review records."""
-    return _reviews(conn) if source_sha256 is None else _reviews(conn, " WHERE r.source_sha256 = %s", (source_sha256,))
+    """Every source review (or those of one source and of the sources with its code, same_code), oldest first, as
+    review records."""
+    if source_sha256 is None:
+        return _reviews(conn)
+    shas = (source_sha256, *same_code(conn, source_sha256))
+    return _reviews(conn, " WHERE r.source_sha256 IN (" + ", ".join(["%s"] * len(shas)) + ")", shas)
 
 
 def read_review(conn: db.LedgerConnection, review_id) -> dict:
@@ -141,30 +158,6 @@ def read_review(conn: db.LedgerConnection, review_id) -> dict:
         raise refuse("SOURCE_PRECHECK_REQUIRED", f"no source review {review_id!r}", missing=(str(review_id),),
                      expected=REVIEW_ID)
     return found[0]
-
-
-def _code(source: bytes) -> str:
-    """The source's syntax tree without comments, layout or docstrings: what api, causal and readiness judge."""
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if (isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body
-                and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)
-                and isinstance(node.body[0].value.value, str)):
-            node.body = node.body[1:] or [ast.Pass()]
-    return ast.dump(tree)
-
-
-def same_code(conn: db.LedgerConnection, source_sha256: str) -> list[str]:
-    """The other published sources with a failed review whose code equals this source's once comments, layout and
-    docstrings are set aside (_code): a rewording repairs none of api, causal or readiness."""
-    own = conn.one("SELECT source FROM candidate WHERE source_sha256 = %s", (source_sha256,))
-    if own is None:
-        return []
-    code = _code(bytes(own["source"]))
-    return [row["source_sha256"] for row in conn.dicts(
-        "SELECT source_sha256, source FROM candidate WHERE source_sha256 <> %s AND source_sha256 IN "
-        "(SELECT source_sha256 FROM source_review WHERE verdict = 'failed') ORDER BY source_sha256", (source_sha256,))
-        if _code(bytes(row["source"])) == code]
 
 
 def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: str, identity: Mapping) -> int:
@@ -197,14 +190,13 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
         raise refuse("SOURCE_PRECHECK_FAILED", f"source review {review_id} did not pass: "
                      + ", ".join(item for item in ITEMS if record[item]["status"] != "passed"),
                      missing=(str(review_id),))
-    reviewed = sorted((item for sha in (source_sha256, *same_code(conn, source_sha256))
-                       for item in review_records(conn, sha)), key=lambda item: item["review_id"])
+    reviewed = review_records(conn, source_sha256)
     failed = [str(item["review_id"]) for item in reviewed if item["verdict"] == "failed"
               and (item["trial_id"] == trial["trial_id"] or not review_activity.resolved(
                   conn, item, [other for other in reviewed if other["image_digest"] == item["image_digest"]]))]
     if failed:
-        raise refuse("SOURCE_PRECHECK_FAILED", "the source, or one with the same code, has failed reviews: " + ", ".join(failed),
-                     missing=tuple(failed))
+        raise refuse("SOURCE_PRECHECK_FAILED", "the source, or one with the same code, has failed reviews: "
+                     + ", ".join(failed), missing=tuple(failed))
     return trial["trial_id"]
 
 
