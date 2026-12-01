@@ -22,6 +22,8 @@ reading leaves the combined verdict undecided (None), and the summary's `missing
 plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading. A
+whole year of the line (from its start's coverage) that a participant's data does not cover whole is no reading
+either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
 control that does not reproduce the research run voids the row: it has no summary. A validation registration takes
 only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21).
 
@@ -237,7 +239,8 @@ def _holdout(cells: list[dict], targets: dict | None) -> tuple[dict, list[str]]:
     return found, [] if _read(measures) else ["holdout"]
 
 
-def _summary(cells: list[dict], targets: dict | None, control: bool, planned: Iterable[str]) -> dict:
+def _summary(cells: list[dict], targets: dict | None, control: bool, planned: Iterable[str],
+             uncovered: Iterable[str] = ()) -> dict:
     """The veto and holdout verdicts and the combined one (`planned`: the veto years the test plans, _veto).
     `missing` names what the combined verdict lacks, in the order veto years, `control` (no control run: `control`
     False), `holdout`, and `targets` for a line without any. The combination is a three-valued `and` (#3895, owner
@@ -245,8 +248,10 @@ def _summary(cells: list[dict], targets: dict | None, control: bool, planned: It
     judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; but not without a
     control run, which may yet void the row (line_history); otherwise it is undecided (meets_targets and judged_on
     None). With nothing missing `judged_on` names what it read: both, or the
-    holdout alone when the test has no whole veto year."""
+    holdout alone when the test has no whole veto year. The veto part names its `uncovered` years
+    (history_plan): whole years of the line its participant's data did not cover, so read in no verdict of it."""
     (veto, years), (holdout, held) = _veto(cells, targets, planned), _holdout(cells, targets)
+    veto["uncovered"] = sorted(uncovered)
     missing = [*years, *([] if control else ["control"]), *held, *(["targets"] if targets is None else [])]
     short = [name for name, part in (("veto", veto), ("holdout", holdout)) if part["meets_targets"] is False]
     if missing and short and control:
@@ -334,9 +339,12 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     rows: list[dict] = []
     kept, without = candidates(conn, record["line_id"], checker, records)
     planned: dict[str, list[str]] = {}
+    uncovered: dict[str, list[str]] = {}
     for item in lines.history_plan(conn, record["line_id"], *days, kept):
         if item["kind"] == "veto" and item["window"] is not None:
             planned.setdefault(item["source_sha256"], []).append(item["label"])
+        if item["uncovered"]:
+            uncovered.setdefault(item["source_sha256"], []).append(item["label"])
 
     def kind(row: dict) -> str:
         return _kind(row, dev_start, dev_end, held)
@@ -362,7 +370,8 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
                      "run": participant["trial_id"],
                      "development": development, "cells": cells, "control_reproduces": reproduces,
                      "summary": None if reproduces is False else _summary(
-                         cells, targets, reproduces is True, planned.get(participant["source_sha256"], ()))})
+                         cells, targets, reproduces is True, planned.get(participant["source_sha256"], ()),
+                         uncovered.get(participant["source_sha256"], []))})
     rows.sort(key=lambda row: (row["development"]["measures"]["sharpe_365"] is None,
                                -(row["development"]["measures"]["sharpe_365"] or 0), row["run"]))
     prior = None if counted is None else _prior_trials(

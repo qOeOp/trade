@@ -20,7 +20,8 @@ from report import graph, history as report_history, measures, runs, status
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP
 from tests.registration.test_register import second_line
-from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, config, months_rows
+from tests.ledger.dolt import market as line_market, source
+from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
 from tests.helpers import refused, tempdir
@@ -703,6 +704,36 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(sorted(item["segment"] for item in ran["ran"]), ["2025-01", "development", "holdout"])
         (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
         self.assertEqual(row["summary"]["missing"], [], "the years before 2025 are no veto years the verdict lacks")
+        self.assertEqual(row["summary"]["veto"]["uncovered"], ["2024-01"],
+                         "but the line's start covered 2024 whole (2023 starts in December), so the verdict names it")
+
+    def test_a_run_requiring_data_the_line_start_did_not_names_the_years_it_cannot_cover(self):
+        """A participant's --metrics run loses a whole veto year the line's start covered: the plan marks it
+        uncovered, from the review line select read; a later review of the start with metrics does not move it."""
+        world = self.world
+        world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
+        world.market.tracks = {"metrics": months_rows([month for month in YEARS_MONTHS if month >= "2025-01"])}
+        registration, (ref,) = registered_grid(world, ["kept"])
+        passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, [*RUNNER_ARGV, "--metrics"],
+                           registration=registration)
+        world.prechecked(source("root"))  # the start's review a line opened now reads: bars only
+        line = lines.select_line(world.conn, MARKET_DAY, "rsi@1", slug="rsi-reviewed",
+                                 market=line_market(latest_complete_day=date(2026, 3, 31)),
+                                 reviews=precheck.review_records)
+        participant = {"trial_id": passed["trial_id"], "source_sha256": world.conn.one(
+            "SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))["source_sha256"]}
+
+        def uncovered():
+            return [item["label"] for item in lines.history_plan(
+                world.conn, line["line_id"], *report_history.market_days(world.market), [participant])
+                    if item["uncovered"]]
+
+        self.assertEqual(uncovered(), ["2024-01"], "2023 starts in December, a part year of the line")
+        trial_id = world.open_precheck(source("root"), identity_overrides={
+            "receipts": {"AAAUSDT": {"pieces": [{"counts": {"bar": 1, "metrics": 1}}]}}})
+        capture(world.conn, trial_id, source("root"))
+        precheck.record_review(world.profile, world.review_body(trial_id), "reviewer-c")
+        self.assertEqual(uncovered(), ["2024-01"], "a review after the line opened does not move its coverage")
 
     def test_named_contracts_count_from_their_listing(self):
         """#3759: a contract listed in 2024-12 and in the universe from 2025-02 gives a run naming it no veto year
@@ -718,9 +749,10 @@ class HistoryRunTests(unittest.TestCase):
                                   [{"source_sha256": world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s",
                                                                     (passed["trial_id"],))["source_sha256"],
                                     "trial_id": passed["trial_id"]}])
-        self.assertEqual([(item["label"], item["window"] and item["window"]["trade_start"].date()) for item in plan
-                          if item["kind"] == "veto"],
-                         [("2023-01", None), ("2024-01", date(2024, 12, 21)), ("2025-01", date(2025, 1, 1))])
+        self.assertEqual([(item["label"], item["window"] and item["window"]["trade_start"].date(), item["uncovered"])
+                          for item in plan if item["kind"] == "veto"],
+                         [("2023-01", None, False), ("2024-01", date(2024, 12, 21), True),
+                          ("2025-01", date(2025, 1, 1), False)])
 
     def test_a_holdout_cut_by_an_earlier_market_day_decides_nothing(self):
         """20261122-20 (user 2026-11-22, 「授权」): `line history --market-day` at a day whose market ends inside the

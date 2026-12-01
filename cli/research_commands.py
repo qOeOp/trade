@@ -270,7 +270,7 @@ def line_select(args):
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},
             "market_day": selected["market_day"], "universe_rule": selected["universe_rule"],
-            "created": selected["created"], "targets": selected["targets"]}
+            "created": selected["created"], "targets": selected["targets"], "veto_years": selected["veto_years"]}
 
 
 def line_targets(args):
@@ -554,7 +554,8 @@ COMMANDS = [
         "line, line_id, start, window {start, end} (the development period: the calendar quarters before the "
         "holdout, the 8 quarters ending at the last quarter end before today that the market covers; C - 12 of them "
         "but at least 4 and at most 12, C the quarters of the start's precheck instruments' coverage before it), market_day, "
-        "universe_rule, created, targets",
+        "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
+        "where the start's precheck data begins; a part year is read in no verdict)",
         "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
         "LINE_HISTORY_SHORT (those instruments have fewer than 12 quarters of coverage before it); "
         "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_SLUG_INVALID; "
@@ -773,7 +774,8 @@ COMMANDS = [
         "mark_max_drawdown, sharpe_365, cycles, plan_win_rate} (passed runs only), superseded (the segment's earlier "
         "history trials: an invalid run `line history` replayed again)}], control_reproduces, summary "
         "{veto {whole_years, profitable_years, median_annual_return, worst_annual_return, worst_mark_max_drawdown, "
-        "years_meeting_targets, meets_targets}, holdout {annual_return, mark_max_drawdown, meets_targets, "
+        "years_meeting_targets, meets_targets, uncovered [YEAR] (whole years of the line this run's data does not cover "
+        "whole)}, holdout {annual_return, mark_max_drawdown, meets_targets, "
         "deflated_sharpe (at the participant count), deflated_sharpe_with_prior_trials (at the participants plus "
         "holdout_prior_trials, same variance; null without that count)}, meets_targets, judged_on (veto and holdout, veto, holdout, or null), missing [veto YEAR, "
         "control, holdout or targets]} or null when the control does not reproduce}], discount {trials (the participants), trials_with_prior (plus holdout_prior_trials), holdouts_with_returns, daily_sharpe_variance (of "

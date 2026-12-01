@@ -296,6 +296,7 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     passed = max((record for record in reviewed if record["verdict"] == "passed"), key=lambda record: record["review_id"])
     covered = facts["covered"](conn, passed["trial_id"])
     window_start, window_end = development_period(today, latest_day, covered)
+    assert covered is not None  # development_period refuses a start the market never covered
     choice = {"name": slug, "start_source_sha256": candidate["source_sha256"], "market_day": facts["market_day"],
               "universe_rule": facts["universe_rule"], "dev_start": window_start.isoformat(),
               "dev_end": window_end.isoformat()}
@@ -319,9 +320,13 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
 
     written = db.write(conn, "select_line", choice, "research_line", insert, replay)
     line = read_line(conn, written["record"]["line_id"])
+    # a replay states the years the line opened with: the review read then, not a later one (line_covered)
+    trial_id = opening_precheck(conn, line) if written["replayed"] else None
+    opened = (facts["covered"](conn, trial_id) if trial_id is not None else None) or covered
     return {"line": line["name"], "line_id": line["line_id"], "market_day": line["market_day"],
             "universe_rule": line["universe_rule"], "op_id": written["op_id"], "created": not written["replayed"],
-            "targets": line_targets.targets_for(conn, line["line_id"])}
+            "targets": line_targets.targets_for(conn, line["line_id"]), "veto_years": veto_years(
+                date.fromisoformat(line["dev_start"]), date.fromisoformat(line["dev_end"]), opened)}
 
 
 def line_trials(conn: db.LedgerConnection, line: str | int, since_commit: str | None = None) -> dict:
@@ -346,6 +351,16 @@ def veto_year_start(end: date) -> date:
     quarters before a longer period is one whole year, which a calendar cut gave only when the period started in
     January (0.5.0 release run, 2026-11-22: market from 2020-01, period 2021-10, no whole veto year)."""
     return date(end.year - 1, end.month, end.day)
+
+
+def veto_years(dev_start: date, dev_end: date, covered: date) -> list[dict]:
+    """The veto years of a line's closing history test as `line select` states them: history_segments cut at the
+    start's coverage (`covered`, covered_from of the data its precheck required), each {year (label), start, end,
+    whole}. A part year is shown but read in no verdict, so a line with no whole year is judged on its holdout
+    alone (report.history); the Agent learns it before research starts, not at the close."""
+    return [{"year": item["label"], "start": item["start"].isoformat(), "end": item["end"].isoformat(),
+             "whole": item["start"] == veto_year_start(item["end"])}
+            for item in history_segments(dev_start, dev_end, covered, dev_end) if item["kind"] == "veto"]
 
 
 def history_segments(dev_start: date, dev_end: date, first_day: date, after_last: date) -> list[dict]:
@@ -410,6 +425,20 @@ def history_trials(conn: db.LedgerConnection, line_id: int) -> list[dict]:
                       "ORDER BY t.trial_id", (line_id,))
 
 
+def opening_precheck(conn: db.LedgerConnection, record: Mapping) -> int | None:
+    """The precheck `line select` read the line's coverage from: that of its start's latest passed source review
+    written by the line's opening, so a later review does not move it; None without one."""
+    found = conn.one("SELECT trial_id FROM source_review WHERE source_sha256 = %s AND verdict = 'passed' AND "
+                     "created_at <= %s ORDER BY review_id DESC LIMIT 1", (record["start_sha256"], record["created_at"]))
+    return None if found is None else found["trial_id"]
+
+
+def line_covered(conn: db.LedgerConnection, record: Mapping, market: Mapping) -> date | None:
+    """The line's coverage start: run_covered of its opening_precheck on `market`; None without one."""
+    trial_id = opening_precheck(conn, record)
+    return None if trial_id is None else run_covered(conn, trial_id, market)
+
+
 def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after_last: date,
                  market: Mapping, participants: list[dict]) -> list[dict]:
     """Every pair of participant and segment of the line's closing history test (`participants`: the
@@ -421,11 +450,14 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     `first_day` and its run_covered on `market` (registration.seams.coverage, `listed`: from the pool's first
     universe month, or its named contracts' listing, holding the data the run required), the first day when there
     is none: a year before it is no veto year to replay. A forward segment is covered by any history run trading from the holdout's end: its end moves with
-    the market."""
+    the market. A veto segment's `uncovered` is true when the line's coverage (line_covered) holds its year whole but
+    the participant's does not: the run required data or named contracts the line's start did not, so that year
+    reads nothing of it."""
     record = read_line(conn, line_id)
     dev_start, dev_end = date.fromisoformat(record["dev_start"]), date.fromisoformat(record["dev_end"])
     segments = history_segments(dev_start, dev_end, first_day, after_last)
     ran = [row for row in history_trials(conn, line_id) if row["status"] is not None]
+    line_from = max(first_day, line_covered(conn, record, market) or first_day)
     plan = []
     for participant in participants:
         trial = conn.one("SELECT input_start, trade_start FROM trial WHERE trial_id = %s", (participant["trial_id"],))
@@ -433,6 +465,7 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
         warmup = trial["trade_start"] - trial["input_start"]
         covered = run_covered(conn, participant["trial_id"], market, listed=True) or first_day
         earliest = datetime.combine(max(first_day, covered), time()) + warmup
+        own_from = max(first_day, covered)
         own = [row for row in reversed(ran) if row["source_sha256"] == participant["source_sha256"]]
         for segment in segments:
             start = max(datetime.combine(segment["start"], time()), earliest)
@@ -445,7 +478,9 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
             else:
                 done = next((row for row in own if window is not None
                              and (row["trade_start"], row["trade_end"]) == (start, end)), None)
-            plan.append({**segment, "source_sha256": participant["source_sha256"],
+            year = veto_year_start(segment["end"])
+            uncovered = segment["kind"] == "veto" and line_from <= year < own_from
+            plan.append({**segment, "source_sha256": participant["source_sha256"], "uncovered": uncovered,
                          "trial_id": participant["trial_id"], "window": window,
                          "done": done["trial_id"] if done else None, "status": done["status"] if done else None})
     return plan

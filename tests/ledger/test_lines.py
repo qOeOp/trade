@@ -157,6 +157,11 @@ class ResearchLineTests(unittest.TestCase):
         line = self.select()
         self.assertEqual((line["line"], lines.read_line(self.conn, line["line_id"])["dev_start"]),
                          ("ema-trend", "2021-04-01"))
+        # a line states its veto years when it opens, cut at its start's coverage
+        self.assertEqual([(item["year"], item["start"], item["whole"]) for item in line["veto_years"]],
+                         [("2019-04", "2019-09-01", False), ("2020-04", "2020-04-01", True)])
+        self.assertEqual(lines.veto_years(date(2023, 10, 1), date(2024, 10, 1), date(2023, 10, 1)), [],
+                         "12 quarters of coverage: no veto year, judged on the holdout alone")
 
     def test_explore_and_precheck_trade_only_inside_a_development_period(self):
         """B5 (line-close-history-test 3.2, user 2026-11-11): a replay with a line trades inside that line's period;
