@@ -248,8 +248,8 @@ def check_replay_window(conn: db.LedgerConnection, line: str | None, trade_start
 def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *, slug: str, market: Callable[[str], dict],
                 reviews: Callable[[db.LedgerConnection, str], list[dict]],
                 targets: tuple[float, float] | None = None, today: date | None = None) -> dict:
-    """Append the user's chosen line named `slug`; the same choice as an open line under that name is a replay.
-    Another choice under a name already taken is LINE_CONFLICT: the Agent names the direction more precisely.
+    """Append the user's chosen line named `slug`; the same choice as an open line under that name is a replay, as
+    a closed one LINE_ENDED. Another choice under a name already taken is LINE_CONFLICT: the Agent names the direction more precisely.
     `targets` (maximum drawdown, minimum annual return) are the user's for this line, written in the same commit;
     without them the line reads the ledger default.
 
@@ -313,8 +313,9 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
         return {"line_id": line_id}
 
     def replay(c, row):
-        record = read_line(c, row["line_id"])
-        if targets is not None and not record["closed"]:
+        if read_line(c, row["line_id"])["closed"]:  # #4064: not a silent replay that drops the new targets
+            raise refuse("LINE_ENDED", f"{slug} is closed; name a new line with another slug", missing=(slug,))
+        if targets is not None:
             set_targets(c, row["line_id"], *targets)
         return {"line_id": row["line_id"]}
 

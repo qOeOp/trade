@@ -59,6 +59,8 @@ class TargetTests(unittest.TestCase):
                                                         "t.target_id)", (second,)), [(1,)], "one chain end per scope")
         lines.close_line(self.profile, "ema-trend", b"ema trend summary", MARKET_DAYS)
         self.assertEqual(self.code(first, 0.15, 0.2), "LINE_ENDED")
+        self.assertEqual(refused(self.select, "ema-trend", date(2026, 2, 1), (0.15, 0.25)).code, "LINE_ENDED",
+                         "#4064: the same choice again was a silent replay that dropped the new targets")
         self.assertEqual(self.code(first + second + 1, 0.15, 0.2), "LINE_UNKNOWN")
         for drawdown, annual in ((0, 0.2), (1, 0.2), (0.15, 0), (0.15, -0.1), ("nan", 0.2), (0.15, "inf"), (None, 0.2)):
             with self.subTest(drawdown=drawdown, annual=annual):
