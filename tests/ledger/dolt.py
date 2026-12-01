@@ -87,9 +87,9 @@ def duty_line(duty: str, rule: str | None = None) -> bytes:
 
 def source(tag: str, *changed: str) -> bytes:
     """A strategy file: its header of the 27 duty lines, `tag` the rule of the `changed` duties, then SOURCE and a
-    comment naming `tag`."""
+    constant naming `tag` (code, so two tags are two codes to precheck.same_code)."""
     lines = b"".join(duty_line(duty, tag if duty in changed else None) for duty in sorted(DUTIES))
-    return b'"""Fixture strategy.\n\n' + lines + b'"""\n' + SOURCE + f"# {tag}\n".encode()
+    return b'"""Fixture strategy.\n\n' + lines + b'"""\n' + SOURCE + f"TAG = {tag!r}\n".encode()
 
 
 def sha(data: bytes) -> str:

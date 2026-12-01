@@ -7,7 +7,7 @@ import hashlib
 import json
 import unittest
 
-from ledger import db, evidence, execution, lines, problems, trials
+from ledger import db, evidence, execution, lines, problems, strategies, trials
 from registration import precheck
 from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market,
                                product_bundle, sha)
@@ -226,6 +226,27 @@ class PrecheckTests(unittest.TestCase):
         precheck_of(quiet, 0, "failed", activity={"status": "unresolved", "note": "no order filled"})
         trial_id, passed = precheck_of(quiet, 3)
         self.assertEqual(precheck.require_precheck(self.conn, passed, sha(quiet), self.identity()), trial_id)
+
+    def test_a_rewording_keeps_the_failed_review_of_the_same_code(self):
+        failed = self.world.publish("reworded")
+        self.review(self.sealed(failed["source"]), "failed", causal={"status": "failed", "note": "reads the next close"})
+        parent = failed["candidate"]
+        for change, data, code in (
+                ("reword a comment", failed["source"].replace(b"TAG = 'reworded'", b"TAG = (  'reworded')") + b"\n# note\n",
+                 "SOURCE_PRECHECK_FAILED"),
+                ("reword the docstring", failed["source"].replace(b"Fixture strategy.", b"A fixture strategy."),
+                 "SOURCE_PRECHECK_FAILED"),
+                ("change the code", failed["source"] + b"LIMIT = 5\n", None)):
+            with self.subTest(change=change):
+                strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", change, parent=parent,
+                                             difference=change)
+                trial_id = self.sealed(data)
+                passed = self.review(trial_id)
+                if code is None:
+                    self.assertEqual(precheck.require_precheck(self.conn, passed, sha(data), self.identity()), trial_id)
+                else:
+                    self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(data),
+                                             self.identity()).code, code)
 
     def test_a_failed_precheck_or_review_item_fails_admission(self):
         cases = [{"native_exit": 1}, {"audit_exit": 2}, {"audit_exit": None}, {"outcome": "interrupted"},
