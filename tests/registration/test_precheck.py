@@ -7,7 +7,7 @@ import hashlib
 import json
 import unittest
 
-from ledger import db, evidence, execution, lines, problems, trials
+from ledger import db, evidence, execution, lines, problems, strategies, trials
 from registration import precheck
 from tests.ledger.dolt import (BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market,
                                product_bundle, sha)
@@ -227,6 +227,26 @@ class PrecheckTests(unittest.TestCase):
         trial_id, passed = precheck_of(quiet, 3)
         self.assertEqual(precheck.require_precheck(self.conn, passed, sha(quiet), self.identity()), trial_id)
 
+    def test_a_comment_or_layout_rewrite_keeps_the_failed_review_of_the_same_code(self):
+        failed = self.world.publish("reworded")
+        self.review(self.sealed(failed["source"]), "failed", causal={"status": "failed", "note": "reads the next close"})
+        parent = failed["candidate"]
+        for change, data, code in (
+                ("reword a comment", failed["source"].replace(b"TAG = 'reworded'", b"TAG = (  'reworded')") + b"\n# note\n",
+                 "SOURCE_PRECHECK_FAILED"),
+                ("correct the header", failed["source"].replace(b"Fixture strategy.", b"A fixture strategy."), None),
+                ("change the code", failed["source"] + b"LIMIT = 5\n", None)):
+            with self.subTest(change=change):
+                strategies.publish_candidate(self.world.profile, data, "rsi", "Fixture", change, parent=parent,
+                                             difference=change)
+                trial_id = self.sealed(data)
+                passed = self.review(trial_id)
+                if code is None:
+                    self.assertEqual(precheck.require_precheck(self.conn, passed, sha(data), self.identity()), trial_id)
+                else:
+                    self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(data),
+                                             self.identity()).code, code)
+
     def test_a_failed_precheck_or_review_item_fails_admission(self):
         cases = [{"native_exit": 1}, {"audit_exit": 2}, {"audit_exit": None}, {"outcome": "interrupted"},
                  {"runtime_errors": b'{"callback": "on_bar", "error": "KeyError"}\n'}]
@@ -356,6 +376,11 @@ class LineStartTests(unittest.TestCase):
         precheck.record_review(world.profile, world.review_body(
             trial_id, "failed", causal={"status": "failed", "note": "reads the next bar's close"}), "reviewer-b")
         self.assertEqual(code(failing["candidate"]), "START_REVIEW_REQUIRED")
+        reworded = failing["source"] + b"# reworded\n"
+        rewritten = strategies.publish_candidate(world.profile, reworded, "rsi", "Fixture", "reworded",
+                                                 parent=failing["candidate"], difference="reword a comment")
+        world.prechecked(reworded)
+        self.assertEqual(code(rewritten["candidate"]), "START_REVIEW_REQUIRED", "a comment repairs no causal failure")
         passing = world.publish("passing")
         world.prechecked(passing["source"])
         selected = select(passing["candidate"])
