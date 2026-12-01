@@ -51,7 +51,8 @@ def replay_run(args):
 
 
 def replay_report(profile, trial_id: int | None, directory: str | None, at: str | None, tables: bool,
-                  reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool) -> dict:
+                  reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool,
+                  review: str | None = None) -> dict:
     """replay report: a sealed run's report (with --tables its drill-down tables, native ones from the
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
     from report import runs
@@ -65,6 +66,11 @@ def replay_report(profile, trial_id: int | None, directory: str | None, at: str 
     if directory and reproduction:
         raise refuse("USAGE_ERROR", "give either --directory (original cache) or --reproduction (regenerated cache)")
     cache_directory = directory or reproduction
+    if review is not None:
+        if trial is None or trial["purpose"] != "precheck" or directory is None:
+            raise refuse("USAGE_ERROR", "--review writes a precheck's reviewer directory: give its --trial-id and "
+                                        "--directory")
+        return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at)}
     if trial is not None and trial["purpose"] == "precheck":
         return {"source": "precheck", **runs.precheck_report(
             profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
@@ -85,7 +91,7 @@ def _replay_report(args):
     # --directory alone reads no ledger, so it needs none to be found.
     profile = None if args.directory is not None and args.trial_id is None else _research(args)
     return replay_report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
-                         args.reproduction_trial, args.account, args.exposures)
+                         args.reproduction_trial, args.account, args.exposures, args.review)
 
 
 def replay_reproduce(args):
@@ -186,8 +192,8 @@ COMMANDS = [
         "the trial at --at (reader) and, for a sealed run, market daily returns from its market (a "
         "failure only empties the market measures); --directory or --reproduction files; --directory alone "
         "reads no ledger",
-        "nothing",
-        "source (sealed, precheck or directory) and that report: sealed gives status, audit, populations, "
+        "nothing; --review: a new directory under the temporary root",
+        "source (sealed, precheck, directory or review) and that report: sealed gives status, audit, populations, "
         "activity, order_funnel, plans, headline, annual_return_interval (the block-bootstrap interval of the "
         "registration's design, read now, no verdict; null without a design; absent without economic evidence), "
         "slices, closed_by_year, closed_by_instrument (closed cycles by instrument: closed_trades, win_rate, "
@@ -207,7 +213,8 @@ COMMANDS = [
         "the fills' notional times the extra bps taken from the final equity, a first-order read-time reading), "
         "limitations, availability (performance null without economic evidence), plus tables with --tables, "
         "--account, --exposures, --directory or --reproduction; precheck gives capture, stages, outcome, "
-        "runtime_failures, audit, reports, reports_verified; directory is marked unverified",
+        "runtime_failures, audit, reports, reports_verified; directory is marked unverified; review gives "
+        "trial_id, candidate, review_directory, files, ledger_commit",
         "UNKNOWN_RUN (an explore trial or no run); RUN_NOT_PASSED, ECONOMIC_EVIDENCE_UNAVAILABLE (tables); "
         "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_PARSE_FAILED"), LEDGER,
          option("--trial-id", type=int, help="trial holding a sealed result or original precheck"),
@@ -218,6 +225,10 @@ COMMANDS = [
          option("--reproduction-trial", type=int, help="the reproduction_trial_id `replay reproduce` returned"),
          option("--account", action="store_true", help="add the native account table"),
          option("--exposures", action="store_true", help="add the capital exposures table"),
+         option("--review", help="with a precheck's --trial-id and --directory: write the directory its source "
+                                 "reviewer receives (brief.md, strategy.py, parent.py, source.diff, report.json, "
+                                 "input-coverage.json; no return, fee or PnL) to this new temporary path and "
+                                 "return only its path"),
          epilog="For a precheck, --directory verifies its original cache; for a run, the directory replay run "
                 "--output kept. When the cache is lost, run replay reproduce and pass its --reproduction "
                 "directory and --reproduction-trial; a reproduction never replaces the original's failures."),

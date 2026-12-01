@@ -1,5 +1,5 @@
 """The single-run report and the one drill-down reader (`report.run_report`, `report.tables`,
-`report.directory_report`, `report.load_directory`).
+`report.directory_report`, `report.load_directory`, `report.review_directory`).
 
 A sealed run's report is its reading plus the measures derived at read time from its
 position cycles and daily series, in the catalogue's column order, all behind the qualification
@@ -17,10 +17,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 import contextlib
 from decimal import Decimal
+import difflib
 import hashlib
+import json
+import os
 from pathlib import Path
 
-from ledger import db, execution, metrics, problems
+from ledger import db, execution, metrics, problems, strategies
 from ledger import targets as line_targets
 from shared import clock, paths
 from shared.errors import Refusal
@@ -199,6 +202,64 @@ remain authoritative; regenerated diagnostics never replace the original executi
         output.update(reports=_reproduced(directory, account, exposures, positions=True), reports_verified=True,
                       directory=str(directory), reproduction_trial_id=reproduction)
         return output
+
+
+REVIEW_BRIEF = """# Source review of precheck trial {trial_id}
+
+You review candidate {candidate} (source {source_sha256}) on {image_ref}; someone else wrote it. Read
+research-round's review requirements (the source review paragraphs of its SKILL.md and what they name) for the
+meaning of the api, causal, activity and readiness items, and read no host or session memory: it carries earlier
+sessions' conclusions.
+
+This directory holds what the review reads, written by `replay report --review` from the ledger and the precheck's
+verified cache:
+- strategy.py: the source.
+- parent.py, source.diff: the parent's source and `diff -u` against it (a fact, not a conclusion); absent for a root.
+- report.json: the precheck's stages, outcome, runtime failures, trading start, audit and orders and order events,
+  with no return, fee or PnL.
+- input-coverage.json: the precheck's inputs and effective configuration.
+
+Check only those four items, bound to this precheck, and record them with `source review --candidate {candidate}
+--runtime {image_ref} --trial-id {trial_id}` (its --help gives the items file).
+"""
+
+
+def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: str | None = None) -> dict:
+    """Write the directory a fresh reviewer of a precheck receives into `output` (new, under the temporary root):
+    its brief, source, parent and diff, input coverage and the technical part of its verified report cache, none
+    holding a return, fee or PnL (the review items read none)."""
+    output = paths.temporary_path(output)
+    report = precheck_report(ledger, trial_id, at, directory=directory)
+    with db.read_as_of(db.profile(ledger), report["ledger_commit"]) as conn:
+        candidate = strategies.candidate_by_sha(conn, report["source_sha256"])
+        parent = (strategies.candidate_by_sha(conn, candidate["parent_source_sha256"])
+                  if candidate["parent_source_sha256"] is not None else None)
+        coverage = execution.read_capture(conn, trial_id)["input_coverage_bytes"]
+    audit, reports = report["audit"], report["reports"]
+    technical = {"trial_id": trial_id, "stages": report["stages"], "outcome": report["outcome"],
+                 "runtime_failures": report["runtime_failures"],
+                 "trade_start": (report["summary"] or {}).get("trade_start_by_strategy"),
+                 "audit": {key: value for key, value in audit.items() if key != "native_economics"} if audit else audit,
+                 "orders": [{key: value for key, value in row.items() if key != "commissions"}
+                            for row in reports["orders"]],
+                 "order_events": [{key: value for key, value in row.items() if key != "commission"}
+                                  for row in reports["order_events"]]}
+    files = {"brief.md": REVIEW_BRIEF.format(trial_id=trial_id, candidate=strategies.name(candidate),
+                                             source_sha256=report["source_sha256"], image_ref=report["image_ref"]),
+             "strategy.py": candidate["source"],
+             "report.json": json.dumps(technical, indent=2, sort_keys=True, default=str) + "\n",
+             "input-coverage.json": coverage}
+    if parent is not None:
+        files["parent.py"] = parent["source"]
+        files["source.diff"] = "".join(difflib.unified_diff(
+            parent["source"].decode("utf-8").splitlines(keepends=True),
+            candidate["source"].decode("utf-8").splitlines(keepends=True), "parent.py", "strategy.py"))
+    output.mkdir(parents=True)
+    for name, data in files.items():
+        with open(os.open(output / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+            stream.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+    return {"trial_id": trial_id, "candidate": strategies.name(candidate), "review_directory": str(output),
+            "files": sorted(files), "ledger_commit": report["ledger_commit"]}
 
 
 def _typed_cycles(cycles: list[dict]) -> list[dict]:

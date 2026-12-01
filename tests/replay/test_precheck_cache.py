@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import shutil
 import unittest
 
@@ -28,10 +29,10 @@ class PrecheckCacheTests(unittest.TestCase):
         self.world = ReplayWorld("pre-cache")
         self.addCleanup(self.world.close)
 
-    def checked(self, name="original"):
+    def checked(self, name="original", candidate="rsi@1"):
         world = self.world
         with contextlib.redirect_stderr(io.StringIO()):
-            return entry.precheck(world.profile, world.market, MARKET_DAY, "rsi@1", IDENTITY["image_ref"],
+            return entry.precheck(world.profile, world.market, MARKET_DAY, candidate, IDENTITY["image_ref"],
                                   ARGV, world.output(name))
 
     def report(self, trial_id, directory=None, regenerated=None, reproduction_trial=None):
@@ -66,6 +67,28 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertEqual(self.world.seq(), before, "verified cache reads write nothing")
         self.assertEqual(refused(metrics.load_run, self.world.conn,
                                  trial_id).code, "UNKNOWN_RUN", "a precheck has no economic result")
+
+    def test_the_reviewer_directory_holds_the_technical_cache_and_no_economics(self):
+        child = self.world.publish("reviewed")
+        trial_id = self.checked(candidate=child["candidate"])["trial_id"]
+        written = replay_report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None,
+                                None, False, False, str(self.world.output("review")))
+        directory = self.world.output("review")
+        self.assertEqual(written["files"], sorted(path.name for path in directory.iterdir()))
+        self.assertEqual(set(written["files"]), {"brief.md", "strategy.py", "parent.py", "source.diff", "report.json",
+                                                 "input-coverage.json"})
+        self.assertEqual((directory / "strategy.py").read_bytes(), child["source"])
+        self.assertIn("+G3 fixture duty: adopted | reviewed", (directory / "source.diff").read_text())
+        self.assertIn(f"--trial-id {trial_id}", (directory / "brief.md").read_text())
+        technical = json.loads((directory / "report.json").read_text())
+        self.assertEqual(len(technical["orders"]), 2)
+        handed = "".join(path.read_text() for path in directory.iterdir())
+        for economic in ("realized_pnl", "native_economics", "commission", "final_equity", "returns"):
+            self.assertNotIn(economic, handed)
+        self.assertEqual(refused(replay_report, self.world.profile, trial_id, None, None, False, None, None, False,
+                                 False, str(self.world.output("again"))).code, "USAGE_ERROR")
+        self.assertEqual(refused(replay_report, self.world.profile, trial_id, str(self.world.output("original")), None,
+                                 False, None, None, False, False, str(directory)).code, "PATH_EXISTS")
 
     def test_original_cache_rejects_modified_missing_extra_and_linked_reports(self):
         original = self.checked()
