@@ -356,8 +356,9 @@ def veto_year_start(end: date) -> date:
 def veto_years(dev_start: date, dev_end: date, covered: date) -> list[dict]:
     """The veto years of a line's closing history test as `line select` states them: history_segments cut at the
     start's coverage (`covered`, covered_from of the data its precheck required), each {year (label), start, end,
-    whole}. A part year is shown but read in no verdict, so a line with no whole year is judged on its holdout
-    alone (report.history); the Agent learns it before research starts, not at the close."""
+    whole}. A part year's readings count in no verdict, but without a passed run it blocks a passing one, and a line
+    with no whole year is judged on its holdout alone (report.history); the Agent learns it before research starts,
+    not at the close."""
     return [{"year": item["label"], "start": item["start"].isoformat(), "end": item["end"].isoformat(),
              "whole": item["start"] == veto_year_start(item["end"])}
             for item in history_segments(dev_start, dev_end, covered, dev_end) if item["kind"] == "veto"]
