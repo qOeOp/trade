@@ -14,9 +14,7 @@ definition, the env file or a non-`pr-` tag does not name: this repository's and
 reports and changes nothing.
 
 Before `up -d`, a version of a later line than this ledger starts a new data generation here (`Cutover`,
-deploy/generation.py), once the Paper controller has stopped and sealed every run of the old one; the first 0.5.4
-update moves the v0.5 ledger, which 0.5.3 published as the research repository's branch `v0.5`, onto its `main`
-(ledger/publish.py onto_main).
+deploy/generation.py), once the Paper controller has stopped and sealed every run of the old one.
 """
 
 import argparse
@@ -218,9 +216,7 @@ class Cutover:
     publish again, stop the ledger, archive its data under $TRADE_DATA/archive/, start the ledger alone (its first
     start archives the repository's `main` as the old line's branch and puts the new line's ledger on `main`, or
     fetches the one already there), put market.json back and keep only this archive. The journal
-    $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step. A move
-    (deploy/generation.py) publishes the old ledger, then starts the version's ledger, whose publish moves it onto
-    `main`, and waits until it tracks `main`."""
+    $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
     def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=urllib.request.urlopen,
                  sleep=time.sleep, clock=time.monotonic):
@@ -249,7 +245,7 @@ class Cutover:
         return value
 
     def assess(self, running: dict[str, dict], check: bool = False) -> tuple[dict[str, str], str]:
-        """What the version does with this ledger (generation.place: "same", "cutover" or "move"; "first" without
+        """What the version does with this ledger (generation.place: "same" or "cutover"; "first" without
         one) and the databases its code does not read (their schema generation, "" when the refusal names none). Both
         are read by the version's own code, read-only, in containers of its service image."""
         item = running.get("ledger")
@@ -363,37 +359,6 @@ class Cutover:
         if state in ("waiting", "blocked"):
             print("The ledger's first start failed before (its log says why); starting it again", flush=True)
             self.docker("stop", LEDGER)
-
-    def move(self, check: bool) -> None:
-        """Before anything changes: publish what the old ledger holds to the branch it tracks (`v0.5` under 0.5.3)."""
-        print(f"Version {self.sha} moves this ledger onto main of {self.wanted['origin']}", flush=True)
-        if check:
-            print("An update would publish the ledger, start the version's ledger and publish it: the repository's "
-                  "main (the previous generation) goes to the branch v0.4, the ledger onto main, and "
-                  f"{generation.MOVED_LINE} is deleted once main holds its head")
-            return
-        if self.publish() is None:
-            raise RuntimeError("the ledger's publish failed, so its public copy may lack what this ledger holds; fix "
-                               "the publish (the ledger's log, `ledger publish`) and update again; nothing was "
-                               "changed")
-
-    def moved(self, base: list[str]) -> None:
-        """Start the version's ledger and publish it (its publish moves it onto main, ledger/publish.py onto_main),
-        then wait until it tracks only main and reads its line there: a publish round of the ledger may hold the
-        move when this publish asks."""
-        self.docker(*base, "up", "--detach", "--wait", "--wait-timeout", "1800", "ledger")
-        self.publish()
-        deadline = self.clock() + MOVE_SECONDS
-        while True:
-            where = self.where(self.user)
-            if where.get("tracked") == [generation.MAIN] and where.get("line") == self.wanted["line"]:
-                break
-            if self.clock() >= deadline:
-                raise RuntimeError(f"after {MOVE_SECONDS} s the ledger tracks {', '.join(where.get('tracked') or [])} "
-                                   f"and reads line {where.get('line')}, so it is not on main yet; its publish rounds "
-                                   "retry (the ledger's log), and the next update checks again")
-            self.sleep(MOVE_POLL)
-        print(f"The ledger now publishes on main of {self.wanted['origin']} (line {self.wanted['line']})", flush=True)
 
     def begin(self, found: dict[str, str], check: bool) -> dict | None:
         """Everything the cutover needs before it changes anything; its journal, or None with --check."""
@@ -547,8 +512,6 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
                 print(f"A data generation cutover is pending at its {pending['phase']} step; an update finishes it")
             elif how == "cutover":
                 cutover.begin(found, check=True)
-            elif how == "move":
-                cutover.move(check=True)
             env = Path(state) / "env"
             env.write_text(args.env.read_text())
             write_env(env, values)
@@ -568,8 +531,6 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
 
     # Everything a cutover checks comes before the first write: a refusal leaves the env file naming the old images.
     journal = pending or (cutover.begin(found, check=False) if how == "cutover" else None)
-    if how == "move":
-        cutover.move(check=False)
     target = root / sha
     target.mkdir(parents=True, exist_ok=True)
     write_file(target / "compose.yaml", text)
@@ -578,9 +539,6 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     base = compose(args.env, target / "compose.yaml")
     if journal is not None:
         cutover.run(journal, base)
-        running = services(docker)
-    elif how == "move":
-        cutover.moved(base)
         running = services(docker)
     steps = plan(hashes(docker, base), running)
     print("\n".join(report(running, sha, ancestor, steps)), flush=True)

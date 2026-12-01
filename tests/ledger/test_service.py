@@ -501,6 +501,25 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.remote(origin)["branches"], before, "main is not replaced; the archive is not rewritten")
         self.assertEqual(list(self.data.iterdir()), [], "nothing is kept")
 
+    def test_an_archive_branch_that_does_not_show_main_s_head_stops_the_new_line_before_main_changes(self):
+        origin = self.copy("unheard")
+        original = publish.dolt_cli
+
+        def unheard(binary, directory, environment, *arguments):
+            if arguments[0] == "push":  # the branch ends up at another commit than main's head (its parent)
+                head = arguments[2].split(":")[0]
+                (parent,), = publish._cli_rows(binary, directory, environment, "SELECT parent_hash FROM "
+                                               f"dolt_commit_ancestors WHERE commit_hash = '{head}'")
+                arguments = (*arguments[:2], f"{parent}:{arguments[2].split(':')[1]}")
+            return original(binary, directory, environment, *arguments)
+
+        before = self.remote(origin)["branches"]
+        self.later()
+        with patch.object(publish, "dolt_cli", side_effect=unheard):
+            self.assertEqual(refused(self.start, origin=origin.as_uri()).code, "BOOTSTRAP_FAILED")
+        self.assertEqual(self.remote(origin)["branches"]["main"], before["main"], "main is never forced without its "
+                                                                                  "archive")
+
     def test_main_of_another_or_no_line_is_never_replaced(self):
         origin = self.copy("guard")
         before = self.remote(origin)["branches"]

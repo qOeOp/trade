@@ -21,8 +21,7 @@ publish again. A ledger of another line than this code's is not published.
 
 `replace` is the one forced push: a new line's first ledger takes `main` from the previous line's, which `archive`
 has pushed to the branch named after that line and checked (ledger/service.py bootstrap). Archive branches are
-pushed without force, so an archived line is never rewritten. `onto_main` is the one-time move of the v0.5 ledger,
-which 0.5.3 published as the branch `v0.5`, onto `main` (removed in the next line).
+pushed without force, so an archived line is never rewritten.
 
 The service runs with its own Dolt home (`<service>/home`), so the user's DoltHub key from `dolt
 login` is copied there when an https remote is set. The service reads that key only when it starts
@@ -38,7 +37,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import time
@@ -65,9 +63,6 @@ BRANCHES = f"refs/heads/{db.BRANCH}:refs/{TRACKING}"  # the one branch ever fetc
 PUSHED = f"{db.BRANCH}:{db.BRANCH}"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
 LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(LINE_TAG)}) = '{LINE_TAG}'"
-# The one-time move onto main (onto_main): the line 0.5.3 published as a branch, and the line before it, whose
-# ledger (schema generation 1, no line tag) is on main until the move archives it.
-MOVED_LINE, PREVIOUS_LINE, PREVIOUS_SCHEMA = "v0.5", "v0.4", 1
 
 
 def ledger_line(select) -> str | None:
@@ -98,7 +93,7 @@ def _tracked(cursor) -> list[str]:
 def where(profile: db.LedgerProfile) -> dict:
     """Where the database publishes, read with its reader account and no schema check (a deployment asks this of a
     ledger another version made): its origin's URL (None without one), the branches of origin it tracks (a published
-    or fetched ledger tracks `main`; one 0.5.3 published tracks `v0.5`), its line (its line tag, None without one) and
+    or fetched ledger tracks `main`), its line (its line tag, None without one) and
     its local head."""
     config = server.service_config(profile.service_root) or {}
     accounts = config.get("databases", {}).get(profile.database, {})
@@ -266,20 +261,18 @@ def unpublished(profile: db.LedgerProfile) -> bool:
     return state(profile)["unpublished"]
 
 
-def _remote_head(cursor, branch: str = db.BRANCH) -> str | None:
-    found = server.cursor_rows(cursor, "SELECT hash FROM dolt_remote_branches WHERE name = %s",
-                               (f"remotes/{server.REMOTE}/{branch}",))
+def _remote_head(cursor) -> str | None:
+    found = server.cursor_rows(cursor, "SELECT hash FROM dolt_remote_branches WHERE name = %s", (TRACKING,))
     return found[0][0] if found else None
 
 
-def _fetch(cursor, url: str, branch: str = db.BRANCH) -> str | None:
-    """Fetch origin's `branch` (main); the remote's head of it. A remote without branches or without it (named
+def _fetch(cursor, url: str) -> str | None:
+    """Fetch origin's `main`; the remote's head of it. A remote without branches or without it (named
     explicitly, the branch spec fails rather than keeping the last tracking head) has no head."""
     try:
-        cursor.execute("CALL DOLT_FETCH(%s, %s)",
-                       (server.REMOTE, f"refs/heads/{branch}:refs/remotes/{server.REMOTE}/{branch}"))
+        cursor.execute("CALL DOLT_FETCH(%s, %s)", (server.REMOTE, BRANCHES))
         cursor.fetchall()
-        return _remote_head(cursor, branch)
+        return _remote_head(cursor)
     except pymysql.MySQLError as exc:
         if any(text in str(exc.args[1] if len(exc.args) > 1 else exc) for text in UNPUBLISHED):
             return None
@@ -344,7 +337,6 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
                 raise refuse("REMOTE_UNSET", f"{profile.database} has no {server.REMOTE} remote", missing=(server.REMOTE,))
             _allowed(profile, url)
             _locked(cursor, profile, timed)
-            onto_main(cursor, profile, url)
             _own_line(cursor, profile)
             head = _local_head(cursor)
             before = _remote_head(cursor)
@@ -366,7 +358,6 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
                         raise rejected
                     raise refuse("PUBLISH_FAILED", f"the head of {db.BRANCH} at {url} is {published or 'missing'}, "
                                  f"which does not contain {head}", missing=(url,))
-            _drop_moved_branch(cursor, profile, url, published)
     finally:
         conn.close()  # also releases the publish lock
     return {"database": profile.database, "remote": url, "branch": db.BRANCH, "line": LINE, "head": published,
@@ -404,7 +395,7 @@ def replace(profile: db.LedgerProfile, config: dict | None = None) -> dict:
 
 
 # The remote's main read into a scratch Dolt directory with the Dolt CLI: a new line's first start reads the main it
-# replaces there (its data directory, before the new ledger exists) and onto_main the previous generation's.
+# replaces there (its data directory, before the new ledger exists).
 
 class DoltFailed(RuntimeError):
     """A Dolt command failed; its message is what Dolt printed."""
@@ -427,9 +418,8 @@ def _cli_rows(binary: str, directory: Path, environment: dict, statement: str) -
 
 def read_main(binary: str, directory: Path, environment: dict, origin: str) -> dict | None:
     """Make the new `directory` a Dolt database whose `main` is origin's `main`, fetching only it (and the tags on
-    its history); its `head`, `line` (None without a line tag), schema generation (`schema`, None without a
-    ledger_schema) and whether it holds commit `contains(hash)`. None when origin holds no `main`. A failed step raises
-    DoltFailed; the directory stays for the caller to remove."""
+    its history); its `head` and `line` (None without a line tag). None when origin holds no `main`. A failed step
+    raises DoltFailed; the directory stays for the caller to remove."""
     directory.mkdir(mode=0o700)
     for arguments in (("init",), ("remote", "add", server.REMOTE, origin)):
         dolt_cli(binary, directory, environment, *arguments)
@@ -445,13 +435,7 @@ def read_main(binary: str, directory: Path, environment: dict, origin: str) -> d
         return _cli_rows(binary, directory, environment, statement)
 
     (head,), = select("SELECT DOLT_HASHOF('main')")
-    try:
-        schema = select("SELECT version FROM ledger_schema WHERE singleton = 1")
-    except DoltFailed:
-        schema = []
-    return {"head": head, "line": ledger_line(select), "schema": int(schema[0][0]) if schema else None,
-            "contains": lambda commit: COMMIT.fullmatch(commit) is not None and int(select(
-                f"SELECT COUNT(*) FROM dolt_log WHERE commit_hash = '{commit}'")[0][0]) > 0}
+    return {"head": head, "line": ledger_line(select)}
 
 
 def archive(binary: str, directory: Path, environment: dict, branch: str, head: str) -> None:
@@ -469,76 +453,3 @@ def archive(binary: str, directory: Path, environment: dict, branch: str, head: 
                       f"SELECT hash FROM dolt_remote_branches WHERE name = 'remotes/{server.REMOTE}/{branch}'")
     if found != [(head,)]:
         raise DoltFailed(f"the archive branch {branch} holds {found[0][0] if found else 'nothing'}, not {head}")
-
-
-def onto_main(cursor, profile: db.LedgerProfile, url: str) -> None:
-    """The one-time move of a v0.5 ledger 0.5.3 published as origin's branch `v0.5` onto `main`, which holds the
-    previous generation (line v0.4: schema generation 1, no line tag), under the publish lock; nothing for a ledger
-    that tracks only `main`. Read origin's `main` into `<service>/line-archive` (removed after): unless it already is
-    this ledger (an interrupted move), it must be the previous generation, which `archive` pushes to the branch `v0.4`
-    and checks. Then the ledger gets its line tag, the tag is pushed, `main` is forced to the ledger and a fetch must
-    show the local head. publish() then publishes as usual and _drop_moved_branch deletes `v0.5`. Every step can run
-    again after an interruption. To be removed in the next line."""
-    stale = [branch for branch in _tracked(cursor) if branch != db.BRANCH]
-    if not stale:
-        return
-    if LINE != MOVED_LINE or stale != [MOVED_LINE]:
-        raise refuse("PUBLISH_FAILED", f"{profile.database} tracks {', '.join(stale)} of {url}; this version publishes "
-                     f"line {LINE} only as {db.BRANCH}, so nothing was published", missing=(url,))
-    found = cursor_line(cursor)
-    if found not in (None, LINE):
-        raise refuse("PUBLISH_FAILED", f"{profile.database} is a ledger of line {found}, not {MOVED_LINE}",
-                     missing=(TAG,))
-    (root,), = server.cursor_rows(cursor, "SELECT commit_hash FROM dolt_log WHERE commit_order = 1")
-    config = server.service_config(profile.service_root) or {}
-    binary = server.binary(config.get("binary"))
-    directory = Path(profile.service_root) / "line-archive"
-    shutil.rmtree(directory, ignore_errors=True)
-    try:
-        environment = server.dolt_env(Path(profile.service_root) / "home")
-        main = read_main(binary, directory, environment, url)
-        if main is not None and main["line"] == LINE:
-            if not main["contains"](root):
-                raise refuse("PUBLISH_FAILED", f"{db.BRANCH} of {url} holds another ledger of line {LINE}; nothing "
-                             "was published. Report it: that branch is the owner's to look at", missing=(url,))
-            replacing = False  # an interrupted move already put the ledger there
-        elif main is not None and (main["line"] is not None or main["schema"] != PREVIOUS_SCHEMA
-                                   or main["contains"](root)):
-            raise refuse("PUBLISH_FAILED", f"{db.BRANCH} of {url} holds neither this ledger nor the previous "
-                         f"generation (line {main['line']}, schema generation {main['schema']}); nothing was "
-                         "published. Report it: that branch is the owner's to look at", missing=(url,))
-        else:
-            if main is not None:
-                archive(binary, directory, environment, PREVIOUS_LINE, main["head"])
-            replacing = main is not None
-    except DoltFailed as failed:
-        raise refuse("PUBLISH_FAILED", f"moving the ledger onto {db.BRANCH} of {url} failed: {str(failed)[-300:]}",
-                     missing=(url,)) from failed
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-    if found is None:
-        cursor.execute("CALL DOLT_TAG(%s, %s)", (TAG, root))
-        cursor.fetchall()
-    if replacing:
-        head = _local_head(cursor)
-        _push(cursor, profile, url, TAG)
-        _push(cursor, profile, url, PUSHED, True)
-        if not _contains(cursor, _fetch(cursor, url), head):
-            raise refuse("PUBLISH_FAILED", f"after moving the ledger onto {db.BRANCH} of {url}, it does not hold "
-                         f"{head}", missing=(url,))
-
-
-def _drop_moved_branch(cursor, profile: db.LedgerProfile, url: str, published: str | None) -> None:
-    """The last step of onto_main: delete origin's `v0.5` once origin's `main` (`published`, just checked) holds its
-    head, so the ledger has one public copy; a `v0.5` already gone leaves only the tracking branch to remove."""
-    if MOVED_LINE not in _tracked(cursor):
-        return
-    held = _fetch(cursor, url, MOVED_LINE)
-    if held is None:
-        cursor.execute("CALL DOLT_BRANCH('-d', '-r', %s)", (f"{server.REMOTE}/{MOVED_LINE}",))
-        cursor.fetchall()
-        return
-    if not _contains(cursor, published, held):
-        raise refuse("PUBLISH_FAILED", f"{db.BRANCH} of {url} does not hold the head {held} of {MOVED_LINE}, so "
-                     f"{MOVED_LINE} stays", missing=(url,))
-    _push(cursor, profile, url, f":{MOVED_LINE}")  # removes the tracking branch too

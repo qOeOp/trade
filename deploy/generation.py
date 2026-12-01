@@ -23,10 +23,6 @@ the same archive, but its lock, only when its members were recorded under anothe
 (market/universe.py RULE, raised only with a new line): market import builds it anew from the deployment's range
 (`TRADE_MARKET_ARGS`). Otherwise it stays.
 
-`move` is the one-time move of the v0.5 ledger, which 0.5.3 published as the repository's branch `v0.5`, onto
-`main`: a workstation's ledger does it at its first publish under 0.5.4 (ledger/publish.py onto_main); the release
-host's mirror follows once `main` holds its head (a 0.5.4 mirror tracks only `main`). To be removed in the next line.
-
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the workstation's.
 """
 
@@ -61,10 +57,8 @@ MARKET_KEPT = "lock"  # the market directory's import lock stays: market import 
 JOURNAL = "generation.json"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
 # runs and older archives are being removed; done (kept until a version that reads it is routed, deploy/release.py).
-# The release host takes one step per tick, so a tick stays within trade-release.service's TimeoutStartSec. A move
-# starts at "archived" (nothing is archived) and removes no archive.
+# The release host takes one step per tick, so a tick stays within trade-release.service's TimeoutStartSec.
 PHASES = ("archiving", "archived", "started", "done")
-KINDS = ("cutover", "move")
 # DoltHub's answers (2026-11-23, read from public repositories): no such branch holds no ledger yet; a branch without
 # the table holds something else; any other error is not an answer about the ledger.
 NO_BRANCH = "query error: branch not found"
@@ -78,7 +72,6 @@ TAG = "line/"  # a ledger's line tag, on its first commit
 LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(TAG)}) = '{TAG}'"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
 MAIN = "main"  # the repository's branch of the ledger in use
-MOVED_LINE = "v0.5"  # the line 0.5.3 published as a branch, which `move` takes onto main
 # Run in the version's service image: the line and generations of that version's code, and whether it publishes its
 # ledger on main (0.5.4 on: publish.TAG).
 ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line': getattr(publish, 'LINE', None), "
@@ -126,9 +119,8 @@ def version(docker, service: str, base: str) -> dict:
 
 def place(where: dict, wanted: dict) -> str:
     """What the version `wanted` (version()) does with the host's ledger, which publishes as `where` says
-    (publish.where): "same" (its line: nothing), "cutover" (an earlier line: a new generation), "move" (the v0.5
-    ledger 0.5.3 published as the branch `v0.5`, onto `main`) or "unpublished" (it has not published or fetched yet:
-    ask again after it has). Any other origin, a ledger without a line or of a later line raises: moving a ledger's
+    (publish.where): "same" (its line: nothing), "cutover" (an earlier line: a new generation) or "unpublished" (it
+    has not published or fetched yet: ask again after it has). Any other origin, a ledger without a line or of a later line raises: moving a ledger's
     public copy, or going back a line, is the user's."""
     remote, tracked, base, line = where.get("remote"), where.get("tracked"), wanted["origin"], wanted["line"]
     if not isinstance(tracked, list) or not all(isinstance(item, str) for item in tracked):
@@ -137,10 +129,7 @@ def place(where: dict, wanted: dict) -> str:
         raise RuntimeError(f"the ledger publishes to {remote}, not to {base} (TRADE_RESEARCH_ORIGIN); nothing was "
                            "changed. Report it: moving a ledger's public copy is the user's decision")
     if other := [branch for branch in tracked if branch != MAIN]:
-        if other == [MOVED_LINE] and line == MOVED_LINE:
-            return "move"
-        raise RuntimeError(f"the ledger tracks {', '.join(other)} of {base}, which version line {line} does not move "
-                           "onto main; nothing was changed")
+        raise RuntimeError(f"the ledger tracks {', '.join(other)} of {base}, not only {MAIN}; nothing was changed")
     if not tracked:
         return "unpublished"
     held = where.get("line")
@@ -317,10 +306,7 @@ class Generation:
     stops the ledger and market import and archives. Each later tick takes the next step from its
     journal (JOURNAL in the release state) before anything else: start both from the version's own definition, whose
     first start mirrors `main` afresh (nothing is merged into the old history), and check that the version reads the
-    new ledger; then remove older archives. The release itself follows on the tick after.
-    A move (the module's docstring) waits until `main` holds the v0.5 ledger and the mirror's head, then, in the same
-    hold, starts the version's ledger (whose mirror then tracks only `main`) without archiving anything; it is started
-    once the mirror tracks `main` and reads line v0.5 there."""
+    new ledger; then remove older archives. The release itself follows on the tick after."""
 
     def __init__(self, release):
         self.release, self.host = release, release.host
@@ -331,9 +317,8 @@ class Generation:
             return None
         value = read_journal(self.journal, frozenset({"kind", "line", "revision", "service", "phase", "market"}),
                              frozenset({"archive"}))
-        archived = value["kind"] == "cutover" and ARCHIVE_NAME.fullmatch(value.get("archive", ""))
-        if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"])
-                or not (archived or (value["kind"] == "move" and "archive" not in value))):
+        if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"]) or value["kind"] != "cutover"
+                or not ARCHIVE_NAME.fullmatch(value.get("archive", ""))):
             raise RuntimeError(JOURNAL_FORMAT)
         return value
 
@@ -342,7 +327,7 @@ class Generation:
         return value
 
     def done(self) -> bool:
-        """The host holds a new generation (or a moved mirror) that the routed version may not read: a rollback
+        """The host holds a new generation that the routed version may not read: a rollback
         cannot check it."""
         try:
             value = self.read()
@@ -376,8 +361,7 @@ class Generation:
                                            timeout=180))
 
     def due(self, target: dict, owner: str, ready: Callable[[], bool]) -> bool:
-        """Whether version `target` is of another line than the host's ledger (or must move it); if so it cuts over
-        (or moves) when it may, and the release waits for the next tick either way. It needs only the version's service image
+        """Whether version `target` is of another line than the host's ledger; if so it cuts over when it may, and the release waits for the next tick either way. It needs only the version's service image
         until it may act; `ready` then pulls the rest and says whether the version can be released (it printed why not)."""
         sha, service = target["revision"], target["service"]
         found = self.release.paper().host.generations(service)
@@ -405,32 +389,8 @@ class Generation:
         print(f"Version {target['revision']} publishes a ledger of line {wanted['line']} on main of {base}; the host's "
               f"ledger is of line {where.get('line') or '?'} and tracks {', '.join(where['tracked'])}: {how}",
               flush=True)
-        if how == "move":
-            self.move(target, owner, ready, wanted, where)
-        else:
-            self.cut(target, owner, ready, wanted, where)
+        self.cut(target, owner, ready, wanted, where)
         return True
-
-    def move(self, target: dict, owner: str, ready: Callable[[], bool], wanted: dict, where: dict) -> None:
-        sha, service = target["revision"], target["service"]
-        if busy := self.runners():
-            self.wait(sha, "paper", f"{len(busy)} Paper run(s) still run ({', '.join(busy)}). Stop them on the "
-                                    "Paper page.")
-            return
-        if not self.held(sha, wanted, MAIN, where["head"]) or not ready():
-            return
-        self.release.github.ensure(target)
-        self.release.live.prepare(owner, target)
-
-        def start(held_lock) -> None:
-            if not self.held(sha, wanted, MAIN, self.where(service)["head"]):  # the mirror synced on meanwhile
-                return
-            journal = self.write({"kind": "move", "line": wanted["line"], "revision": sha, "service": service,
-                                  "phase": "archived", "market": "stopped"})
-            print(f"Moving the mirror from {MOVED_LINE} to main of {wanted['origin']}", flush=True)
-            self.step(journal, held_lock)
-
-        self.hold(sha, WEB + owner, WEB + sha, service, start)
 
     def held(self, sha: str, wanted: dict, branch: str, head: str) -> bool:
         """Whether `main` of the research repository holds the ledger of the version's line (and schema generation)
@@ -538,7 +498,7 @@ class Generation:
         return True
 
     def step(self, journal: dict, held) -> None:
-        """One step of the cutover (or move) from the journal's phase; each can run again after an interruption."""
+        """One step of the cutover from the journal's phase; each can run again after an interruption."""
         sha, service, data = journal["revision"], journal["service"], self.host.config.data
         if journal["phase"] == "archiving":
             for name in (MARKET_IMPORT, LEDGER):
@@ -563,30 +523,19 @@ class Generation:
             # the admitted image read at the handover may be gone by now.
             self.host.pull(service, SERVICE_REF, sha)
             # No --force-recreate: a ledger a resumed cutover finds already started is waited for, never restarted
-            # in the middle of its first start. A move recreates the ledger: its image changed.
+            # in the middle of its first start.
             self.host.compose(files, "up", "--detach", "--no-deps", "--pull", "never", "--wait", "--wait-timeout",
                               str(FOLLOW_WAIT_SECONDS), "ledger", env=env, timeout=FOLLOW_WAIT_SECONDS + 180)
             if journal["market"] == "running":
                 self.host.compose(files, "up", "--detach", "--no-deps", "--pull", "never", "market-import", env=env)
             if self.release.paper().host.generations(service):
                 raise RuntimeError("the new data generation's ledger is not the version's schema generation")
-            if journal["kind"] == "move":
-                moved = self.where(service)
-                if moved["tracked"] != [MAIN] or moved["line"] != journal["line"]:
-                    # Its start dropped the v0.5 tracking branch and fetched main; a fetch that failed is the next
-                    # sync's. The next tick checks again.
-                    print(f"The moved mirror tracks {', '.join(moved['tracked']) or 'nothing'} and reads line "
-                          f"{moved['line'] or '?'}; the next tick checks again", flush=True)
-                    return
             self.write({**journal, "phase": "started"})
-            print(f"Data generation {journal['kind']} started for {sha}"
-                  + ("; the next tick removes older archives" if journal["kind"] == "cutover" else ""), flush=True)
+            print(f"Data generation cutover started for {sha}; the next tick removes older archives", flush=True)
         elif journal["phase"] == "started":
-            removed = (self.host.docker(*pruner(data, journal["archive"], service), timeout=1800)
-                       if journal["kind"] == "cutover" else "")
+            removed = self.host.docker(*pruner(data, journal["archive"], service), timeout=1800)
             self.write({**journal, "phase": "done"})
-            print(f"Data generation {journal['kind']} done"
-                  + (f"; archived in {data / ARCHIVE / journal['archive']}" if "archive" in journal else "")
+            print(f"Data generation cutover done; archived in {data / ARCHIVE / journal['archive']}"
                   + (f", removed older archives {removed}" if removed else ""), flush=True)
 
 

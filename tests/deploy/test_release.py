@@ -479,18 +479,17 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(self.waiting(), ["service"])
         self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:mirror"])
 
-    def test_a_cutover_or_move_changes_nothing_until_the_version_is_ready(self):
+    def test_a_cutover_changes_nothing_until_the_version_is_ready(self):
         self.host.docker.return_value = ""  # no Paper run
-        for how in ("cutover", "move"):
-            with self.subTest(how), patch.object(generation, "place", return_value=how), \
-                    patch.object(release.Generation, "held", return_value=True), \
-                    patch.object(release.Generation, "hold") as hold:
-                with patch.object(self.controller, "memory_available", return_value=False):
-                    self.assertEqual(self.waiting(), ["service", "image"])
-                self.assertEqual([key.split(":")[1] for key in self.release.waits], ["host"])
-                hold.assert_not_called()
-                self.assertEqual(self.waiting(), ["service", "image", "runtime"])
-                hold.assert_called_once()
+        with patch.object(generation, "place", return_value="cutover"), \
+                patch.object(release.Generation, "held", return_value=True), \
+                patch.object(release.Generation, "hold") as hold:
+            with patch.object(self.controller, "memory_available", return_value=False):
+                self.assertEqual(self.waiting(), ["service", "image"])
+            self.assertEqual([key.split(":")[1] for key in self.release.waits], ["host"])
+            hold.assert_not_called()
+            self.assertEqual(self.waiting(), ["service", "image", "runtime"])
+            hold.assert_called_once()
 
     def cut_over(self):
         (self.host.state / "generation.json").write_text(json.dumps(

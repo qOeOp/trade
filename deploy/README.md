@@ -251,18 +251,6 @@ version starts a new generation and changes nothing. Every refusal comes before 
 release host waits for this publication before its own cutover
 ([remote/README.md](remote/README.md#a-version-that-starts-a-new-data-generation)).
 
-The first update to 0.5.4 or later moves the v0.5 ledger, which 0.5.3 published as the repository's branch `v0.5`,
-onto `main`, which holds the previous generation (0.5.0 and 0.5.1, schema generation 1, no line tag): it publishes the
-ledger once more with 0.5.3 (a failed publish stops it before anything changes), names the new images, starts the
-version's ledger alone (`up --wait ledger`) and publishes it, which, in a scratch Dolt directory beside the ledger's
-data, pushes `main`'s head as the branch `v0.4` and checks it, tags the ledger's first commit `line/v0.5`, pushes the
-tag, force-pushes the ledger to `main`, checks that `main` holds its head, and only then deletes the branch `v0.5`
-(kept when `main` does not hold its head). The update waits until the ledger tracks `main` alone (up to 30 minutes:
-the ledger's own publish round may be holding the move) before the other services move. It archives nothing; an
-interrupted move is finished by the next publish, from its step. A `main` that is neither the previous generation nor
-this ledger stops it, with nothing pushed. An update to a version before 0.5.4 is refused: it would publish the ledger
-as its line's branch again. `<TRADE_RESEARCH_ORIGIN>-g2` is not touched.
-
 DoltHub shows a repository's default branch first: `main`, the ledger in use. Keep it so; the earlier lines' branches
 are listed beside it.
 

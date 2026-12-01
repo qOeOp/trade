@@ -103,7 +103,6 @@ class Host:
         self.compose_fail = False
         self.pulled: set[str] = set()  # images present; compose runs with --pull never
         self.starting = 0  # Paper runs being started
-        self.moves = True  # whether the version's mirror tracks main once it starts
 
     def pull(self, reference, pattern, sha=None):
         self.docker.seconds += 600
@@ -131,10 +130,7 @@ class Host:
         self.docker.containers.add(started)
         self.docker.stopped.discard(started)
         where = self.docker.where
-        if args[-1] == "ledger" and where["tracked"] == ["v0.5"]:
-            if self.moves:  # the version's mirror dropped v0.5 and fetched main with its line's tag
-                self.docker.where = {**where, "tracked": ["main"], "line": "v0.5"}
-        elif args[-1] == "ledger" and where["line"] != self.docker.line:
+        if args[-1] == "ledger" and where["line"] != self.docker.line:
             self.docker.where = {**where, "line": self.docker.line}  # a new generation's mirror of main
         return ""
 
@@ -328,69 +324,6 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not to .*owner/research"):
             self.generation.due(TARGET, A, lambda: True)
         self.assertUntouched()
-
-    def test_the_v0_5_mirror_moves_to_main_only_once_main_holds_the_ledger_and_its_head(self):
-        self.docker.line = "v0.5"
-        self.docker.where = {"remote": BASE, "tracked": ["v0.5"], "line": None, "head": HEAD}
-        self.paper.unread = {}
-        self.published = ("data", "1", None)  # main still holds the previous generation
-        self.assertTrue(self.due())
-        self.assertUntouched()
-        self.assertIn("holds no ledger of line v0.5", self.release.waits[f"wait:generation:{B}:published"])
-        self.published, self.held = ("data", "2", "v0.5"), False
-        self.release.waits.clear()
-        self.assertTrue(self.due())
-        self.assertUntouched()
-        self.assertIn(f"main of {BASE} does not hold the mirror's head {HEAD}",
-                      self.release.waits[f"wait:generation:{B}:held"])
-        self.held = True
-        self.assertTrue(self.due())
-        self.assertEqual(self.asked[-1], ("main", HEAD))
-        self.assertEqual(self.journal(), {"kind": "move", "line": "v0.5", "revision": B, "service": SERVICE,
-                                          "phase": "started", "market": "stopped"})
-        self.assertEqual([call[-1] for call in self.host.composed], ["ledger"], "the version's ledger alone")
-        self.assertEqual(self.docker.where["tracked"], ["main"])
-        self.assertFalse([call for call in self.docker.calls if call[0] in ("stop", "rm") or generation.ARCHIVER_SCRIPT in call],
-                         "nothing is archived")
-        self.assertIn(VOLUME, self.docker.volumes, "the volume holds the host's Paper database too")
-        self.assertTrue((self.data / "dolt/service.json").exists())
-        self.assertEqual(self.live.inspected, [WEB + B], "the same hold as a cutover")
-        self.assertTrue(self.generation.done(), "a rollback's version would refuse the moved mirror")
-        self.assertTrue(self.generation.resume(B))
-        self.assertEqual(self.journal()["phase"], "done")
-        self.assertFalse([call for call in self.docker.calls if "deploy.generation" in call], "no archive is pruned")
-        with self.assertRaisesRegex(RuntimeError, "does not move onto main"):  # 0.6.0 on a mirror 0.5.4 never moved
-            generation.place({"remote": BASE, "tracked": ["v0.5"], "line": None, "head": HEAD}, {"origin": BASE, "line": "v0.6"})
-
-    def test_a_move_waits_when_the_mirror_synced_past_main_before_the_hold(self):
-        self.docker.line = "v0.5"
-        before = {"remote": BASE, "tracked": ["v0.5"], "line": None, "head": HEAD}
-        self.paper.unread = {}
-        self.published = ("data", "2", "v0.5")
-        newer = "n" * 32
-        reads = [before, {**before, "head": newer}]
-        with patch.object(self.generation, "where", side_effect=lambda service: reads.pop(0)), \
-                patch.object(generation, "probe", side_effect=lambda origin: self.published), \
-                patch.object(generation, "contains", side_effect=lambda origin, branch, head: head == HEAD):
-            self.assertTrue(self.generation.due(TARGET, A, lambda: True))
-        self.assertEqual(reads, [], "read again inside the hold")
-        self.assertUntouched()
-        self.assertIn(f"does not hold the mirror's head {newer}", self.release.waits[f"wait:generation:{B}:held"])
-        self.assertEqual(self.paper.frozen[-1:], [None], "Paper's writes are never left paused")
-
-    def test_a_mirror_that_does_not_track_main_yet_is_checked_again_by_the_next_tick(self):
-        self.docker.line = "v0.5"
-        self.docker.where = {"remote": BASE, "tracked": ["v0.5"], "line": None, "head": HEAD}
-        self.paper.unread = {}
-        self.published = ("data", "2", "v0.5")
-        self.host.moves = False  # its start could not fetch main
-        self.assertTrue(self.due())
-        self.assertEqual(self.journal()["phase"], "archived")
-        self.assertTrue(self.generation.resume(B))
-        self.assertEqual(self.journal()["phase"], "archived", "still not on main: not started")
-        self.host.moves = True
-        self.assertTrue(self.generation.resume(B))
-        self.assertEqual(self.journal()["phase"], "started")
 
     def test_it_waits_with_one_notice_while_any_condition_is_unmet(self):
         cases = {
@@ -757,7 +690,7 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(generation.place({**here, "tracked": [], "line": None}, wanted), "unpublished")
         for where, text in (({**here, "line": "v0.7"}, "does not go back"), ({**here, "line": None}, "no line tag"),
                             ({**here, "line": "v0.6", "remote": BASE + "-g2"}, "not to"),
-                            ({**here, "line": "v0.6", "tracked": ["main", "v0.4"]}, "does not move onto main"),
+                            ({**here, "line": "v0.6", "tracked": ["main", "v0.4"]}, "not only main"),
                             ({**here, "tracked": "main"}, "which branches")):
             with self.subTest(where=where), self.assertRaisesRegex(RuntimeError, text):
                 generation.place(where, wanted)

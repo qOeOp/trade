@@ -150,19 +150,6 @@ commits: until then a failed release rolls back to the earlier version without w
 since it cannot read the new ledger. Watch it with `journalctl -u trade-release.service` (`Starting line`,
 `Archived the ledger's data`, `Data generation cutover started`, `Data generation cutover done`) and the notices.
 
-The first release of 0.5.4 or later moves the v0.5 mirror, which follows the repository's branch `v0.5` (0.5.3
-published the ledger there), onto `main`, archiving nothing: the volume keeps the mirror and the Paper database. It
-waits, as above, until `main` holds the v0.5 ledger (tagged `line/v0.5`, schema generation 2) and the mirror's head (a
-workstation's first 0.5.4 update moves its ledger there first, keeping the previous generation as the branch `v0.4`;
-read through DoltHub's public API), no Paper runner runs (stop them on the Paper page; a move ends none itself) and Live
-is idle; then, holding the same conditions, it reads
-the mirror's head again and checks `main` once more, starts the version's ledger from its definition, whose start
-drops every tracked branch but `main` and fetches `main` and its line tag, and the next tick marks the move done once
-the mirror tracks `main` alone (`Moving the mirror`, `Data generation move started`, `Data generation move done`). The
-same journal records it and the same rollback applies. Between the workstation's move, which deletes the branch `v0.5`
-once `main` holds it, and this release, a 0.5.3 mirror's syncs fail and it keeps its head; a rollback to 0.5.3 after the
-move does the same until a version of 0.5.4 or later is released again.
-
 ### Compose services
 
 The long-lived compose services follow the version the release committed

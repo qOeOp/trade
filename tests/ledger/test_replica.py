@@ -131,31 +131,6 @@ class ReplicaTests(unittest.TestCase):
         self.addCleanup(log.close)
         self.addCleanup(server.stop, self.process)
 
-    def test_a_mirror_that_followed_its_line_s_branch_follows_main_from_its_next_start(self):
-        """0.5.3's mirror tracked origin's v0.5; once main holds its head, a 0.5.4 start leaves it tracking main
-        alone, with the line's tag, and its syncs fast-forward from there."""
-        conn = server.connect_root(server.service_config(self.research.service_root), database=self.research.database)
-        with conn.cursor() as cursor:
-            cursor.execute("CALL DOLT_PUSH('origin', 'main:v0.5')")
-            cursor.execute("CALL DOLT_BRANCH('-d', '-r', 'origin/v0.5')")
-        conn.close()
-        mirror = server.admin(self.mirror)
-        try:
-            with mirror.cursor() as cursor:
-                cursor.execute("CALL DOLT_FETCH('origin', 'refs/heads/v0.5:refs/remotes/origin/v0.5')")
-                cursor.execute("CALL DOLT_BRANCH('-d', '-r', 'origin/main')")
-                cursor.execute("CALL DOLT_TAG('-d', %s)", (publish.TAG,))  # 0.5.3's ledger had no line tag
-        finally:
-            mirror.close()
-        self.assertEqual(publish.where(self.mirror) | {"head": None},
-                         {"remote": self.origin, "tracked": ["v0.5"], "line": None, "head": None})
-        strategies.publish_candidate(self.research, source("moved"), "moved", "Fixture", "after the move")
-        published = publish.publish(self.research)["head"]
-        self.restart()
-        self.assertEqual(publish.where(self.mirror) | {"head": None},
-                         {"remote": self.origin, "tracked": ["main"], "line": publish.LINE, "head": None})
-        self.assertEqual(replica.sync(self.mirror)["ledger_commit"], published)
-
     def test_a_mirror_of_an_earlier_line_keeps_its_head_when_main_is_replaced(self):
         """After a new line forces main, the old version's mirror cannot fast-forward: it keeps what it has until its
         own cutover mirrors main afresh."""
