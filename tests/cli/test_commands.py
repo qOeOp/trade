@@ -226,7 +226,7 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(collision.exists())
         self.assertEqual(notes.read_bytes(), original_notes)
         free = refused["expected"].removeprefix("--output ")
-        self.assertEqual(Path(free).name, "another.py")
+        self.assertEqual((Path(free).name, Path(free).parent.parent), ("another.py", collision.parent.parent))
         self.ok("candidate", "export", *ledger, "--candidate", "fixture@1", "--output", free)
         self.refused("NOT_TEMPORARY_PATH", "candidate", "export", *ledger, "--candidate", "fixture@1",
                      "--output", str(NOT_TEMPORARY / "strategy.py"))

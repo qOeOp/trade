@@ -104,6 +104,8 @@ class UsageRefusalTests(unittest.TestCase):
         refusal = self.refused("registration", "add", "--body", "b.json", "--retry-of", "3", "--", "--start", "x")
         self.assertEqual(refusal["message"], "unrecognized arguments: --retry-of 3; retry_of: goes in the --body JSON, "
                                              "not on the command line")
+        refusal = self.refused("registration", "add", "--body", "b.json", "--retry-of", "3")
+        self.assertNotIn("runner arguments", refusal["message"])
 
     def test_a_line_on_a_command_its_registration_binds_is_still_refused_and_says_why(self):
         bound = "this command takes the research line from the registration (--registration), not --line"

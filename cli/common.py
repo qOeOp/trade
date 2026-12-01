@@ -97,13 +97,13 @@ class Parser(argparse.ArgumentParser):
         declared = self._option_string_actions
         options = {argument.split("=")[0] for argument in unrecognized if argument.startswith("-")}
         bound = "--registration" in declared and "--line" not in declared and "--line" in options
+        fields = self.get_default("body_fields")
+        named = [option for option in sorted(options) if fields and option[2:].replace("-", "_") in fields()]
         notes = []
-        if self.get_default("takes_runner") and not separated and options - ({"--line"} if bound else set()):
+        if self.get_default("takes_runner") and not separated and options - {*named, *(["--line"] if bound else [])}:
             notes.append("runner arguments go after --")
         if bound:
             notes.append("this command takes the research line from the registration (--registration), not --line")
-        fields = self.get_default("body_fields")
-        named = [option for option in sorted(options) if fields and option[2:].replace("-", "_") in fields()]
         if named:
             notes.append(f"{', '.join(option[2:].replace('-', '_') for option in named)}: goes in the --body JSON, "
                          "not on the command line")
