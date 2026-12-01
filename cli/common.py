@@ -97,18 +97,26 @@ class Parser(argparse.ArgumentParser):
         declared = self._option_string_actions
         options = {argument.split("=")[0] for argument in unrecognized if argument.startswith("-")}
         bound = "--registration" in declared and "--line" not in declared and "--line" in options
+        fields = self.get_default("body_fields")
+        named = [option for option in sorted(options) if fields and option[2:].replace("-", "_") in fields()]
         notes = []
-        if self.get_default("takes_runner") and not separated and options - ({"--line"} if bound else set()):
+        if self.get_default("takes_runner") and not separated and options - {*named, *(["--line"] if bound else [])}:
             notes.append("runner arguments go after --")
         if bound:
             notes.append("this command takes the research line from the registration (--registration), not --line")
+        if named:
+            notes.append(f"{', '.join(option[2:].replace('-', '_') for option in named)}: goes in the --body JSON, "
+                         "not on the command line")
         formatter = self._get_formatter()
         formatter.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
         for group in self._action_groups:
             formatter.start_section(group.title)
             formatter.add_arguments(group._group_actions)
             formatter.end_section()
-        return refuse("USAGE_ERROR", "; ".join((message, *notes)), expected=formatter.format_help().strip())
+        expected = formatter.format_help().strip()
+        if self.get_default("takes_runner"):
+            expected += "\n\nthen, after the options: " + RUNNER_USAGE
+        return refuse("USAGE_ERROR", "; ".join((message, *notes)), expected=expected)
 
 
 Option = Callable[[Any], object]  # a parser or a mutually exclusive group
@@ -177,6 +185,8 @@ CANDIDATE_HELP = "candidate as ID@N (strategy ID and revision)"
 RUNTIME_HELP = "runtime image tag or digest; a tag resolves to its digest"
 RUNTIME_DEFAULT_HELP = RUNTIME_HELP + " (default: the main tag)"
 EXECUTION_DEFAULT_HELP = RUNTIME_HELP + " (default: the exec-main tag, the execution image Paper and Live run)"
+RUNNER_USAGE = ("-- --start T [--trade-start T] --end T (--symbols SYMBOL ... | --universe pool) [the other runner "
+                "arguments --help lists]")
 RUNNER_EPILOG = """runner arguments after -- (engine/README.md):
   --symbols SYMBOL ... | --universe pool   Binance symbols such as BTCUSDT, or every universe member among the
                                            contracts this deployment's market holds (not every listed contract)

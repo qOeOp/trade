@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 from importlib.resources import files
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -17,7 +18,7 @@ from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, R
 from cli.ledger_commands import ledger_export
 from cli.strategy_stub import STRATEGY_STUB
 from ledger import db, evidence, judgments, lines, strategies
-from shared import profiles
+from shared import paths, profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -53,12 +54,20 @@ def _workdir_notes(directory: Path, candidate: str) -> list[str]:
     return written
 
 
-def _require_absent(*targets: Path) -> None:
-    for target in targets:
+def _require_absent(source: Path, candidate: str) -> None:
+    """PATH_EXISTS unless the source file and the notes beside it are all new; `expected` names a free --output."""
+    for target in (source, source.parent / "AGENTS.md", source.parent / HEADER_TEMPLATE):
         if os.path.lexists(target):
+            # a sibling of the used working directory (or a child of the temporary root it is in), never inside it
+            base = source.parent.parent if paths.is_temporary(source.parent) else source.parent
+            name = re.sub(r"[^A-Za-z0-9_-]", "-", candidate)
+            free, n = base / name, 1
+            while os.path.lexists(free):
+                n += 1
+                free = base / f"{name}-{n}"
             raise refuse("PATH_EXISTS", f"{target} already exists; candidate export needs a fresh working directory "
                          "for its source, candidate-specific AGENTS.md and strategy-header.md",
-                         missing=(str(target),))
+                         missing=(str(target),), expected=f"--output {free / source.name}")
 
 
 def candidate_publish(args):
@@ -90,8 +99,8 @@ def candidate_show(args):
 def candidate_export(args):
     """The source bytes to a new file under the temporary root, with the working directory notes beside it."""
     candidate = args.candidate
+    _require_absent(paths.temporary_path(args.output, require_new=False), candidate)
     target = _new_temporary(args.output)
-    _require_absent(target.parent / "AGENTS.md", target.parent / HEADER_TEMPLATE)
     with db.read_as_of(_research(args), args.at) as conn:
         row = strategies.read_candidate(conn, candidate)
         commit = conn.resolved_commit
@@ -186,7 +195,7 @@ def _subject(text: str) -> dict:
     found = {}
     for part in text.split(","):
         key, sep, value = part.partition("=")
-        if not sep or not key.strip():
+        if not sep or not key.strip() or not value.strip():
             raise refuse("USAGE_ERROR", f"--subject {text!r} is not {SUBJECT_FORM} ({SUBJECT_ROLES_HELP})")
         found[key.strip()] = value.strip()
     subject: dict[str, str | int | None] = {"role": found.pop("role", None)}
@@ -197,7 +206,7 @@ def _subject(text: str) -> dict:
                 raise refuse("USAGE_ERROR", f"--subject {key}={value!r} is not an ID")
             subject[target] = int(value) if target != "candidate" else value
     if found:
-        raise refuse("USAGE_ERROR", f"--subject has unknown keys {sorted(found)}")
+        raise refuse("USAGE_ERROR", f"--subject has unknown keys {sorted(found)}; the form is {SUBJECT_FORM}")
     return subject
 
 
@@ -296,6 +305,11 @@ def _line_close(args):
 
 
 # registration, hypothesis
+
+def _registration_fields() -> tuple[str, ...]:
+    from registration import register
+    return tuple(register.plan_schema()["properties"])
+
 
 def registration_add(args):
     """Lock the registration body, test conditions, grid and execution identity."""
@@ -641,6 +655,7 @@ COMMANDS = [
          option("--runtime", help=RUNTIME_DEFAULT_HELP),
          option("--line", help="the open research line to register on (default: the only open line)"),
          option("--source", action="append", default=[], help="a source original file (repeatable)"),
+         lambda parser: parser.set_defaults(body_fields=_registration_fields),
          runner=True,
          epilog="Locks the body and its runtime and input identity as an immutable registration; the runner arguments "
                 "must match replay run. body.prechecks names each grid candidate's passed source review by review_id. "
