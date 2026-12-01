@@ -67,6 +67,13 @@ test("a stop is sent only on its confirming second click", async () => {
   } finally { Date.now = realNow; }
 });
 
+test("a run whose stop Live has recorded says Stopping… and cannot be asked again", async () => {
+  const exports = await component("LiveStop", {}, true);
+  exports.reset();
+  const tree = exports.StopButtons({ stop: exports.useStopRequest({ id: "run-review", candidate: "fixture", stopRequested: true }, { stop: () => {} }) });
+  assert.equal(control(tree, "Stopping…").props.disabled, true);
+});
+
 test("copy sends the complete selected identity to the clipboard helper", async () => {
   const copied = [];
   const render = await component("LiveRunIdentity", { "lib/clipboard": { copyText: async (text) => { copied.push(text); return true; } } });

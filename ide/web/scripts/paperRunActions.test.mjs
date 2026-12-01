@@ -1,14 +1,21 @@
 // Stop, resume and delete of a Paper run: each asks the server for its action, holds the run busy meanwhile, then
-// says so and reads the listing again, or shows the refusal; resume and delete ignore a second click while one runs.
+// says so and reads the listing again, or shows the refusal; each ignores a second click while one runs, and a stop
+// ignores a run the listing already shows stopping.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { loader, namespace as real } from "./load.mjs";
 
 globalThis.window ??= { setTimeout: () => 0 };
 
 async function load(refused = null) {
   const asked = [];
-  const { namespace } = loader({ stubs: { "state/phone": { phoneNow: () => false }, "state/stage": { chooseRun() {}, pickWanted() {} },
+  const { namespace } = loader({ stubs: { "state/editors": { locate() {}, openSource() {} }, "lib/clipboard": { copyText() {} },
+    "ui/ContextMenu": { Menu: () => null, MenuItem: () => null, MenuSeparator: () => null }, "state/timeZone": { useTimeZone: () => "UTC" },
+    "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
+    // A server render reads each atom as it stands.
+    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() }, "state/phone": { phoneNow: () => false, usePhone: () => false }, "state/stage": { chooseRun() {}, pickWanted() {} },
     "state/shell": { showRunsPage() {} }, "state/session": { sessionRequired: { set() {} } }, "lib/paperApi": { ...await real("lib/paperApi.ts"),
     async paperApi(path, init) {
       const busy = [paper.stopping, paper.resuming, paper.deleting].map((a) => [...a.get()]);
@@ -18,7 +25,7 @@ async function load(refused = null) {
     },
   } } });
   const paper = await namespace("state/paper.ts");
-  return { paper, asked };
+  return { paper, asked, tile: await namespace("widgets/runs/RunTile.tsx") };
 }
 const run = { paper_id: 7, candidate: "rsi@3" };
 
@@ -44,8 +51,8 @@ test("a refused action shows its own refusal, reads no listing and frees the run
   }
 });
 
-test("a second resume or delete while one runs asks nothing", async () => {
-  for (const [action, busy] of [["resume", "resuming"], ["delete", "deleting"]]) {
+test("a second stop, resume or delete while one runs asks nothing", async () => {
+  for (const [action, busy] of [["stop", "stopping"], ["resume", "resuming"], ["delete", "deleting"]]) {
     const { paper, asked } = await load();
     paper[busy].set(new Set([7]));
     await paper[`${action}Paper`](run);
@@ -53,8 +60,31 @@ test("a second resume or delete while one runs asks nothing", async () => {
   }
 });
 
+test("a stop is held busy from the click, before the server answers, and a run listed stopping is not asked again", async () => {
+  const { paper, asked } = await load();
+  const sent = paper.stopPaper(run);
+  assert.deepEqual([...paper.stopping.get()], [7], "busy in the same frame as the click");
+  await paper.stopPaper(run);
+  await sent;
+  assert.equal(asked.filter(([path]) => path === "/runs/7/stop").length, 1);
+  await paper.stopPaper({ ...run, state: "stopping" });
+  assert.equal(asked.filter(([path]) => path === "/runs/7/stop").length, 1);
+});
+
 async function paper_(action, refused) {
   const loaded = await load(refused);
   await loaded.paper[`${action}Paper`](run);
   return loaded;
 }
+
+test("the run's Stop says Stopping… and is off from the click, and while the listing shows it stopping", async () => {
+  const { paper, tile } = await load();
+  const live = { ...run, state: "running", symbols: [], recovery: null };
+  const stop = () => renderToStaticMarkup(createElement(tile.RunButton, { run: live }));
+  assert.match(stop(), /<button[^>]*>.*Stop<\/button>/s);
+  paper.stopping.set(new Set([7]));
+  assert.match(stop(), /<button[^>]*disabled=""[^>]*>.*Stopping…<\/button>/s);
+  paper.stopping.set(new Set());
+  live.state = "stopping";
+  assert.match(stop(), /<button[^>]*disabled=""[^>]*>.*Stopping…<\/button>/s);
+});

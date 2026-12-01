@@ -5,7 +5,7 @@ import { useView } from "../../model/view";
 import { locate, openSource } from "../../state/editors";
 import { select } from "../../state/selection";
 import { useAtom } from "../../state/atom";
-import { activeRun, full, startDialog, starting, stopDialog, usePaperRuns, usePaperService } from "../../state/paper";
+import { activeRun, full, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStopping } from "../../state/paper";
 import { showRunsPage, showToolWindow } from "../../state/shell";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 
@@ -13,7 +13,7 @@ import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 export function VersionMenu({ id, children }: { id: string; children: ReactNode }) {
   const { line } = useView();
   const paper = usePaperService() === "present";
-  const listing = usePaperRuns(), run = activeRun(listing, id), pending = useAtom(starting).has(id);
+  const listing = usePaperRuns(), run = activeRun(listing, id), pending = useAtom(starting).has(id), halting = useStopping(run);
   const taken = full(listing) ? " · memory full" : "";
   return (
     <Menu title={id} items={<>
@@ -23,7 +23,7 @@ export function VersionMenu({ id, children }: { id: string; children: ReactNode 
       <MenuItem icon="tool.runs" label="Open runs" run={() => { select(id); showRunsPage(); }} />
       {paper && <>
         <MenuSeparator />
-        {run ? <MenuItem icon="stop" label="Stop paper…" run={() => stopDialog.set(run)} />
+        {run ? <MenuItem icon="stop" label={halting ? "Stopping paper…" : "Stop paper…"} disabled={halting} run={() => stopDialog.set(run)} />
           : <MenuItem icon="run" label={pending ? "Starting paper…" : `Run paper…${taken}`} disabled={pending} run={() => startDialog.set(id)} />}
       </>}
       <MenuSeparator />
