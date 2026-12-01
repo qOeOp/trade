@@ -354,11 +354,8 @@ class GenerationTests(unittest.TestCase):
             self.assertTrue(self.generation.due(TARGET, A, lambda: True))
         self.assertUntouched()
         self.assertIn("HTTP 503", self.release.waits[f"wait:generation:{B}:dolthub"])
-        self.setUp()
-        self.docker.line = "v0.5"
-        self.paper.unread = {}
-        self.docker.where = {"remote": BASE, "tracked": ["v0.5"], "line": None, "head": HEAD}
-        with patch.object(generation, "probe", return_value=("data", "2", "v0.5")), \
+        self.setUp()  # the old line's branch cannot be read
+        with patch.object(generation, "probe", return_value=self.published), \
                 patch.object(generation, "contains", side_effect=OriginUnreadable("DoltHub answered HTTP 503")):
             self.assertTrue(self.generation.due(TARGET, A, lambda: True))
         self.assertUntouched()
