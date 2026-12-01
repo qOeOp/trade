@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from shared import clock
+from shared import clock, refusals
 from shared.errors import Refusal
 from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
@@ -56,6 +56,10 @@ class OpenLinesStateTests(unittest.TestCase):
         self.assertIsNone(status.research_status(world.profile)["comparison"])
         lines.close_line(world.profile, mine, b"rsi root summary", MARKET_DAYS)
         self.assertEqual(status.research_state(world.profile)["line"]["name"], other)
+        ended = status.research_state(world.profile, mine)
+        self.assertEqual(([gate["code"] for gate in ended["gates"]], ended["next_actions"][:1]),
+                         (["LINE_ENDED"], [refusals.CATALOGUE["LINE_ENDED"][0]]),
+                         "#4062: the refusal registration meets first, not the line's record gates")
 
 
 class StoppedBeforeStrategyTests(unittest.TestCase):

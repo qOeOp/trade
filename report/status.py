@@ -835,7 +835,9 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]
-        try:
+        try:  # in registration's order: a line closed or closing refuses before its records (#4062)
+            lines.open_line(pinned, line_id)
+            lines.require_not_closing(pinned, line_id)
             register.require_line_records(pinned, line_id)
             gates: list[dict] = []
             steps: list[str] = []

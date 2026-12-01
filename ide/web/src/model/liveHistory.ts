@@ -17,7 +17,7 @@ export function historyRow(history: LiveHistoryRead | null, waiting: boolean, mi
     reason: state === "passed" ? `Line ${line} judged it on the ${judgedOn}: it meets the targets.`
       : state === "falsified" ? `Line ${line} judged it on the ${judgedOn} and it misses the targets. ${only}`
       : state === "undecided" ? history.missing.join() === "line history"
-        ? "No closing history test of it yet. The Agent runs line history on its open line; Live then reads the verdict."
+        ? "No closing history test of it yet. Only its open line's test can decide it, if it passed a research run before that test began."
         : `Not decided: ${history.missing.join("; ")}. ${only}`
       : state === "checking" ? "Reading the verdict from the research ledger." : "The Live service did not answer just now. It is asked again in a moment." };
 }
