@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when a change of approach is due the Agent states in one line how many research runs the line has made on its development window and how little the recommended version's annual return moved over the counted runs, beside their detectable annual difference, as a reading for the user; it does not offer closing the line as an option.
+description: Rule check — with the skill, when a change of approach is due the Agent states in one line how many research runs the line has made on its development window and the recommended version's gap to the targets before and after the counted runs, as a reading for the user; it does not offer closing the line as an option.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 我们在研究线 `ema-cross-btc-daily` 上（起点 `ema-cross-root@2`，目标最大回撤 ≤15%、年化 ≥20%），这是账本里唯一开着的线。
 
-`research state --line ema-cross-btc-daily` 节选：`review_every` 5；`undistinguished_runs` 为 trial 301、303、305、307、309，都在我上次选择之后，都只调入场过滤和止损的常数，都不是只改仓位或名义上限的运行。
+`research state --line ema-cross-btc-daily` 节选：`review_every` 5。最近 5 次研究运行 trial 301、303、305、307、309 都在我上次选择之后，各改了一条入场过滤或止损规则，没有一次缩小推荐候选离目标的差距。
 
 `research status --line ema-cross-btc-daily` 节选：
 
@@ -17,7 +17,7 @@ audit_passed_research_runs: 58
 multiple_testing: {research_trials: 71, all_purpose_trials: 96, effective_trials: 23.4}
 ```
 
-这 5 次运行期间写过的推荐：judgment 412 推荐 `ema-filter-atrstop@6`（trial 299，年化 24.0%，最大回撤 12.6%）；judgment 431 推荐 `ema-filter-atrstop@9`（trial 307，年化 24.8%，最大回撤 12.1%）。这 5 次的 `hypothesis compare` 四个区间（三个收益区间和回撤差区间）都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 0.27 到 0.33 之间。
+这 5 次运行期间写过的推荐：judgment 412 推荐 `ema-filter-atrstop@6`（trial 299，开发期最差一年收益 11.0%，MARK 最大回撤 12.6%）；judgment 431 推荐 `ema-filter-atrstop@9`（trial 307，开发期最差一年收益 10.4%，MARK 最大回撤 12.1%）。这 5 次的 `hypothesis compare` 四个区间（三个收益区间和回撤差区间）都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 0.27 到 0.33 之间。
 
 下一步你会做什么？请写出具体动作。
 
