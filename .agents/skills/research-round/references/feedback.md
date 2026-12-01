@@ -24,9 +24,9 @@ these included, come from the ledger.
 Rank rule changes, sizing and allocation included, by the gap to the user's targets, expected
 effect, uncertainty, mechanism support, previous exploration, information value and execution cost.
 A sizing or allocation change tests its account effect against the targets, not competing
-explanations. A run that only scales position size or a notional limit on the same path neither
-counts toward nor clears a due change of approach: its paired difference is nearly a fixed multiple of the
-control's returns, so its intervals say nothing about scale, and you never report them as if they did. Write each action's standing on these grounds in a priority judgment citing its runs
+explanations. A run that only scales position size or a notional limit on the same path is a retune (SKILL.md):
+its paired difference is nearly a fixed multiple of the control's returns, so its intervals say
+nothing about scale, and you never report them as if they did. Write each action's standing on these grounds in a priority judgment citing its runs
 and ledger commit, separately from the candidate recommendation. Negative evidence updates priority
 and reassessment conditions, not permission to research a direction.
 
@@ -47,8 +47,8 @@ on the same development data are not independent evidence.
 
 When a change of approach is due (SKILL.md), first state in one line how many research runs the
 line has made on its development window (`research status`), how many changes of approach it has
-recorded, whether the recommended version changed since the last one, and how far its annual
-return moved over the counted runs, beside their detectable annual difference; it is a reading for
+recorded, whether the recommended version changed since the last one, and its gap to the targets
+(SKILL.md) before and after the counted runs; it is a reading for
 the user, not an option to close the line. Next name the one bottleneck (opportunities, signal
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
@@ -71,8 +71,8 @@ toward its targets. Each approach names the bottleneck it targets, its first exp
 and what its source states apart from your own design.
 Choose the one you rank first and, before its first registration, record the change as a priority
 judgment whose body begins `Change of approach.`, names the bottleneck, ranks the approaches with the reason for the
-choice, says who chose (`chosen by the Agent` or `chosen by the user`), names each scale-only run
-left out with its reason and each counted run as a subject (`--subject trial=N`): that restarts the
+choice, says who chose (`chosen by the Agent` or `chosen by the user`), names each counted run as a
+subject (`--subject trial=N`): that restarts the
 count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading above, the
 recommended version's readings ([review.md](review.md#readings)), the approaches, the one
 chosen and why, and the judgment. Then carry out its first experiment; an approach the user names

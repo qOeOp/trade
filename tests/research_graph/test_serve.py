@@ -122,8 +122,7 @@ class FakeProduct:
         self.stated.append((line, commit))
         if line == "unknown":
             raise serve.ProductError({"code": "LINE_UNKNOWN", "message": "no research line unknown"})
-        return {"ledger_commit": commit, "gates": [], "review_every": 5, "unreviewed_trials": [3],
-                "undistinguished_runs": {"trials": [3], "uncompared": [], "distinguished": 1}}
+        return {"ledger_commit": commit, "gates": [], "review_every": 5, "unreviewed_trials": [3]}
 
     def bars(self, symbol, start, end, market_day):
         self.read_bars.append((symbol, start, end, market_day))
@@ -759,7 +758,7 @@ class HttpTests(unittest.TestCase):
     def test_the_line_state_reads_research_state_without_an_image_and_keeps_what_the_menu_reads(self):
         product = serve.Product.__new__(serve.Product)
         product.ledger = "copy"
-        full = {"ledger_commit": "c", "gates": [], "review_every": 5, "unreviewed_trials": [], "undistinguished_runs": None,
+        full = {"ledger_commit": "c", "gates": [], "review_every": 5, "unreviewed_trials": [],
                 "interpretations": [{"body": "long"}], "line": {"name": "line-a"}}
         with mock.patch.object(serve.Product, "run", return_value=full) as run:
             found = product.state("line-a", "c" * 32)

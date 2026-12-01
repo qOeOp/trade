@@ -117,7 +117,7 @@ LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"))
 MARGIN = 64 * 2**20
 CGROUP = Path("/sys/fs/cgroup")
 # What the line menu reads of `research state`; the judgments stay with the Agent's tool.
-STATE_KEYS = ("ledger_commit", "gates", "review_every", "undistinguished_runs", "unreviewed_trials")
+STATE_KEYS = ("ledger_commit", "gates", "review_every", "unreviewed_trials")
 # `/api/about`'s ledger state (its `behind_seconds` moves with time) is read again after this many seconds or a new head.
 STATUS_SECONDS = 30
 SYMBOL = re.compile(r"[^\W_]+\Z")  # market.sources.SYMBOL: a contract as the market holds it, a non-ASCII coin included

@@ -23,7 +23,7 @@ from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
-from report import candidates as report_candidates, comparison, measures, seams, splits
+from report import candidates as report_candidates, measures, seams, splits
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -765,32 +765,6 @@ def _facts(profile, commit: str) -> dict:
             "counts": research_status(profile, commit)}
 
 
-def _undistinguished_runs(profile, commit: str, trials: Sequence[tuple[int, int]], checker: Mapping, reviews: list) -> dict:
-    """The line's latest research runs (trial, registration ID; oldest first) read back from the newest for a due line
-    change (research-round): `trials` leave candidate and control undistinguished, `uncompared` have no
-    comparison and so neither count nor clear, `distinguished` is the run that ended the reading. It also ends
-    when either list reaches `review_every`, so one read compares a bounded number of runs. A report, not a gate:
-    it leaves out neither the runs a recorded change of approach answers nor scale-only runs, which the Agent discounts. A
-    comparison the research refuses leaves its run uncompared; an unreachable service (comparison.ENVIRONMENT)
-    refuses the read, which would otherwise fill `uncompared` with runs it never read."""
-    found: dict = {"trials": [], "uncompared": [], "distinguished": None}
-    for trial_id, registration_id in reversed(trials):
-        try:
-            crossing = comparison.crossing(profile, registration_id, trial_id, commit, checker=checker, reviews=reviews)
-        except Refusal as exc:
-            failure = comparison.environment_failure(exc)
-            if failure is not None:
-                raise failure from exc
-            crossing = None
-        if crossing is False:
-            found["distinguished"] = trial_id
-            break
-        found["trials" if crossing else "uncompared"].append(trial_id)
-        if register.REVIEW_EVERY in (len(found["trials"]), len(found["uncompared"])):
-            break
-    return {**found, "trials": found["trials"][::-1], "uncompared": found["uncompared"][::-1]}
-
-
 @seams.reading_once
 def research_state(ledger, line: str | None = None, at: str | None = None, *,
                    history: bool = False, history_before: int | None = None, full: bool = False,
@@ -798,7 +772,6 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     """The research line's whole record (`line`: ledger.read_line's line_id, name, start, development window,
     market day, universe rule and closing), its execution identity (`execution_identity`, line_identity), the user's targets in force for it (`targets`: the line's own, else the ledger default, else
     null), the open lines (`open_lines`: name, start, development window and market day of each), its current judgments, the fixed review cadence (`review_every`),
-    the line's latest runs read for a due change of approach (`undistinguished_runs`, _undistinguished_runs),
     the trials of the line's execution identity since the last recommendation (`unreviewed_trials`), the trial count of
     the line (every identity: the search on the same data) and the gates the next registration would meet
     (with MARKET_DAY_UNRESOLVED when the active market does not hold the line's market day). The
@@ -830,7 +803,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                 needed = [{"code": "RESEARCH_LINE_REQUIRED", "message": "the ledger has no open research line",
                            "missing": ["research-line"]}]
                 step = "Select the user's research line with `line select`."
-            return {"ledger_commit": commit, "gates": needed, "undistinguished_runs": None, "line": None, "execution_identity": None, "targets": line_targets.targets_for(pinned, None),
+            return {"ledger_commit": commit, "gates": needed, "line": None, "execution_identity": None, "targets": line_targets.targets_for(pinned, None),
                     "open_lines": open_lines, **{kind: None for kind in SINGLE_KINDS},
                     "review_every": register.REVIEW_EVERY,
                     "interpretations": [], "search_exposures": [], "unreviewed_trials": [], "trials_on_line": 0,
@@ -873,12 +846,8 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         gates += market
         steps += [MARKET_STEP] if market else []
         behind = _behind(pinned, on_line["trials"], current_image and current_image.rsplit("@", 1)[-1])
-        registered = dict(pinned.rows("SELECT trial_id, research_registration_id FROM trial WHERE line_id = %s "
-                                      "AND research_registration_id IS NOT NULL", (line_id,)))
-    undistinguished = _undistinguished_runs(profile, commit, [(trial_id, registered[trial_id]) for trial_id in on_line["trials"]],
-                                            checker, records)
     # gates first: a consumer that cuts a long answer (the IDE Agent's tools keep the first 20,000 characters) still reads them
-    return {"ledger_commit": commit, "gates": gates, "undistinguished_runs": undistinguished, "line": record, "execution_identity": current, "targets": in_force, "open_lines": open_lines,
+    return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "targets": in_force, "open_lines": open_lines,
             **{kind: (judged[kind][-1] if judged[kind] else None) for kind in SINGLE_KINDS},
             "review_every": register.REVIEW_EVERY, "interpretations": judged["interpretation"], "search_exposures": judged["search_exposure"],
             "unreviewed_trials": unreviewed, "trials_on_line": on_line["count"], "current_image": current_image, "runs_behind_image": behind,

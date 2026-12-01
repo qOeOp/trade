@@ -56,7 +56,8 @@ select`); its development period follows from the date and the start's contracts
   user: its runs move with `replay reproduce` as research-round's
   [changes.md](../research-round/references/changes.md) says.
 - A line stays open until it is closed; selecting another line leaves it open, and several open
-  lines are normal. Close a line only when the user ends it, and never propose closing one; a
+  lines are normal. Close a line only when the user ends it, and never propose closing one beyond
+  research-round's one hint that `line history` can judge its recommended candidate; a
   stopped line stays open. First run its closing history
   test (`line history`, rerun to resume): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
@@ -97,7 +98,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   this deployment's market holds, not every listed contract): propose it, never as a question of its own; the why comes from the hypothesis and `market coverage`, never
   from what earlier lines used (their findings inform the hypothesis). Roots with the same scope may share one scope and why.
 - A due change of approach (research-round) is not a line offer: you choose an approach inside the
-  line yourself (research-round's feedback.md). Poor results (undistinguished runs, repeated
+  line yourself (research-round's feedback.md). Poor results (runs that leave the gap to the targets, repeated
   changes of approach, a target out of reach) never change the line.
 - End with a question once the options are given. Until the user chooses, do not register,
   replay, publish or write a line record, and never treat the first recommendation as chosen.

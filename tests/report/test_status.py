@@ -19,7 +19,7 @@ from shared import clock
 from shared.errors import Refusal
 from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
-from registration import precheck, register, seams as registration_seams
+from registration import precheck, seams as registration_seams
 from replay import entry, reproduce
 from report import measures, runs, seams, splits, status, testing
 from tests.ledger.dolt import MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, market, pinned, reviewed, source
@@ -56,50 +56,6 @@ class OpenLinesStateTests(unittest.TestCase):
         self.assertIsNone(status.research_status(world.profile)["comparison"])
         lines.close_line(world.profile, mine, b"rsi root summary", MARKET_DAYS)
         self.assertEqual(status.research_state(world.profile)["line"]["name"], other)
-
-
-class UndistinguishedRunsTests(unittest.TestCase):
-    """The read `research state` gives for a due change of approach: newest back, reported, refused only when a
-    service its comparisons need is unreachable (CF-10)."""
-    CROSSING, EXCLUDING, NO_CONTROL = True, False, None  # comparison.crossing's answers
-
-    def read(self, answers: dict) -> tuple[dict, list[int]]:
-        asked: list[int] = []
-
-        def answer(_profile, _bundle, trial_id, _at, **_):
-            asked.append(trial_id)
-            found = answers[trial_id]
-            if isinstance(found, Refusal):
-                raise found
-            return found
-        with mock.patch.object(status.comparison, "crossing", side_effect=answer):
-            return status._undistinguished_runs(None, "commit", [(trial_id, "bundle") for trial_id in answers], {}, []), asked
-
-    def test_the_read_ends_at_the_latest_run_an_interval_tells_apart(self):
-        found, asked = self.read({1: self.CROSSING, 2: self.EXCLUDING, 3: self.CROSSING, 4: self.CROSSING})
-        self.assertEqual(found, {"trials": [3, 4], "uncompared": [], "distinguished": 2})
-        self.assertEqual(asked, [4, 3, 2])
-
-    def test_a_run_without_a_comparison_neither_counts_nor_clears(self):
-        refused_run = Refusal("SOURCE_REVIEW_FAILED", "stand-in", write_status="not_written")
-        found, _ = self.read({1: self.EXCLUDING, 2: self.CROSSING, 3: refused_run, 4: self.NO_CONTROL, 5: self.CROSSING})
-        self.assertEqual(found, {"trials": [2, 5], "uncompared": [3, 4], "distinguished": 1})
-
-    def test_the_read_stops_at_review_every_of_either_kind(self):
-        counted, asked = self.read({trial_id: self.CROSSING for trial_id in range(1, 9)})
-        self.assertEqual(counted["trials"], [4, 5, 6, 7, 8])
-        self.assertEqual(len(asked), register.REVIEW_EVERY)
-        unreviewed, asked = self.read({trial_id: Refusal("SOURCE_REVIEW_FAILED", "stand-in", write_status="not_written")
-                                       for trial_id in range(1, 9)})
-        self.assertEqual(unreviewed, {"trials": [], "uncompared": [4, 5, 6, 7, 8], "distinguished": None})
-        self.assertEqual(len(asked), register.REVIEW_EVERY)
-        # CF-10 (user authority 2026-11-11): an outage is no run without a comparison; the read refuses at once.
-        outage = {trial_id: Refusal("LEDGER_UNAVAILABLE", "stand-in", write_status="not_written") for trial_id in range(1, 9)}
-        self.assertEqual(refused(self.read, outage).code, "LEDGER_UNAVAILABLE")
-        market = Refusal("MARKET_RETURNS_UNAVAILABLE", "stand-in", write_status="not_written")
-        market.__cause__ = Refusal("MARKET_UNREACHABLE", "stand-in", write_status="not_written")
-        caught = refused(self.read, {1: self.CROSSING, 2: market})
-        self.assertEqual(caught.code, "MARKET_UNREACHABLE", "a market outage under a returns refusal")
 
 
 class StoppedBeforeStrategyTests(unittest.TestCase):
