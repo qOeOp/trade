@@ -508,11 +508,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
 
 
 def request_stop(profile: db.LedgerProfile, paper_id: int) -> dict:
-    """Persist final user intent before HTTP acknowledges it; recovery must never override STOP.
-
-    It does not wait for the lifecycle lock, which another run's stop holds for minutes: a resume that checked
-    for STOP before it was written starts a runner that reads STOP and ends, and the stop the daemon runs next
-    (serialized) seals the run."""
+    """Persist final user intent before HTTP acknowledges it, without the lifecycle lock; recovery never overrides STOP."""
     with db.connect(profile, "reader") as conn:
         records.read_paper_run(conn, paper_id)
         sealed = records.seal_of(conn, paper_id)
