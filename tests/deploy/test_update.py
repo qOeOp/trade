@@ -12,10 +12,10 @@ import urllib.error
 import urllib.parse
 
 from deploy import generation
-from deploy.paper_host import PaperHost
+from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy.test_generation import run_archive
-from deploy.update import (FIRST_START, LEDGER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
+from deploy.update import (FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
                            clean, stale_replays)
 
 
@@ -75,11 +75,50 @@ class PaperTests(unittest.TestCase):
             env = Path(directory) / ".env"
             env.write_text(f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             docker = Fake({("ps", "--filter"): "trade-paper-x-runner\n"})
-            with self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
-                main(["--env", str(env)], docker)
+            source = Mock()
+            source.git.return_value = "services: {}\n"
+            # Not a new data generation (no ledger yet): the runner refuses the update.
+            with patch("deploy.update.services", return_value={}), \
+                    patch("deploy.update.channel_source", return_value=(source, "deploy")), \
+                    patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
+                    redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
+                main(["--env", str(env), "--arch", "arm64"], docker)
             self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse((Path(directory) / "deploy").exists())
             self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
+
+    def test_the_controller_lists_its_open_runs_and_stops_each_through_its_own_route(self):
+        listing = {"runs": [{"paper_id": 7, "candidate": "c7", "state": "running"},
+                            {"paper_id": 8, "candidate": "c8", "state": "ended"},
+                            {"paper_id": 6, "candidate": "c6", "state": "sealed"}]}
+        requests = []
+
+        def urlopen(request, timeout):
+            requests.append(request)
+            if request.full_url.endswith("/8/stop"):
+                raise urllib.error.HTTPError(request.full_url, 409, "", {}, io.BytesIO(b"{}"))
+            return io.BytesIO(json.dumps(listing if request.data is None else {"state": "stopping"}).encode())
+
+        def docker(*args):
+            self.assertEqual(args[:4], ("exec", PAPER, "python", "-c"))
+            output = io.StringIO()
+            with patch("urllib.request.urlopen", urlopen), patch("sys.argv", ["-c", *args[5:]]), \
+                    redirect_stdout(output):
+                exec(args[4], {})
+            return output.getvalue()
+
+        self.assertEqual(open_runs(docker, PAPER), [{"id": 7, "candidate": "c7", "state": "running"},
+                                                    {"id": 8, "candidate": "c8", "state": "ended"}])
+        self.assertEqual(len(requests), 1, "a listing alone stops nothing")
+        requests.clear()
+        self.assertEqual([(run["id"], run["stop"]) for run in open_runs(docker, PAPER, stop=True)], [(7, 202), (8, 409)])
+        self.assertEqual([(request.get_method(), request.full_url) for request in requests[1:]],
+                         [("POST", "http://127.0.0.1:8767/api/paper/runs/7/stop"),
+                          ("POST", "http://127.0.0.1:8767/api/paper/runs/8/stop")])
+        self.assertEqual({request.get_header("Host") for request in requests}, {"paper:8767"})
+        listing = {}  # a listing of another shape names only its error class
+        with self.assertRaisesRegex(RuntimeError, f"Paper controller {PAPER} did not list its runs \\(KeyError\\)"):
+            open_runs(docker, PAPER)
 
     def test_env_values_lose_one_level_of_quotes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -153,9 +192,19 @@ class Workstation(Fake):
         self.before = "healthy"  # the health of the ledger container an `up` finds
         self.main = True  # whether the version publishes on main (0.5.4 and later)
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
+        self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
+        self.stops: list[int] = []  # the runs asked to stop
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
+        if args[:2] == ("exec", PAPER) and CONTROLLER_STOP in args:
+            runs = [{"id": paper_id, "candidate": f"c{paper_id}", "state": "running"} for paper_id in self.open]
+            if args[-1] == "stop":
+                self.stops += list(self.open)
+            self.open = {paper_id: left - 1 for paper_id, left in self.open.items() if left > 1}
+            return json.dumps({"status": 200, "runs": runs})
+        if args[:2] == ("ps", "--filter"):
+            return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
         if args[:2] == ("volume", "ls"):
             return "\n".join(sorted(self.volumes))
         if args[:2] == ("volume", "rm"):
@@ -238,7 +287,26 @@ class CutoverTests(unittest.TestCase):
         self.now += seconds
 
     def stopped(self) -> bool:
-        return any(call[-1:] == ("stop",) for call in self.docker.calls)
+        return any(call[0] != "exec" and call[-1:] == ("stop",) for call in self.docker.calls)
+
+    def test_a_new_generation_seals_the_old_paper_runs_before_its_journal(self):
+        self.docker.open = {7: 3, 8: 1}
+        self.cutover.assess(self.running)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            journal = self.cutover.begin({}, check=False)
+        self.assertEqual(journal["phase"], "archiving")
+        self.assertEqual(self.docker.open, {}, "every run is sealed before the journal")
+        self.assertEqual(sorted(set(self.docker.stops)), [7, 8])
+        self.assertIn("Ending Paper run 7 (c7) of the old data generation", output.getvalue())
+        self.assertFalse(self.stopped(), "no service stops before the journal")
+        self.cutover.journal.unlink()
+        self.docker.open, self.now = {9: 10**6}, 0.0
+        with self.assertRaisesRegex(RuntimeError, "did not seal the old generation's runs .*nothing was archived"), \
+                redirect_stdout(io.StringIO()):
+            self.cutover.begin({}, check=False)
+        self.assertFalse(self.cutover.journal.exists())
+        self.assertTrue((self.data / "dolt/service.json").is_file())
 
     def test_a_later_line_is_a_new_generation_even_with_the_same_schema(self):
         self.assertEqual(self.cutover.assess(self.running), ({}, "cutover"))
@@ -579,11 +647,11 @@ class CutoverTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def update(self, data: Path, docker: Workstation, hub: DoltHub) -> Path:
+    def update(self, data: Path, docker: Workstation, hub: DoltHub, busy: tuple[str, ...] = ()) -> Path:
         env = data / ".env"
         source = Mock()
         source.git.return_value = "services: {}\n"
-        with patch("deploy.update.paper_busy", return_value=[]), \
+        with patch("deploy.update.paper_busy", return_value=list(busy)), patch("deploy.update.MOVE_POLL", 0), \
                 patch("deploy.update.services", return_value={"ledger": {
                     "state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}}), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
@@ -591,6 +659,36 @@ class MainTests(unittest.TestCase):
                 patch("deploy.update.urllib.request.urlopen", hub), redirect_stdout(io.StringIO()):
             main(["--env", str(env), "--arch", "arm64"], docker)
         return env
+
+    def test_a_running_paper_run_refuses_an_update_of_the_same_line_and_is_sealed_by_a_cutover(self):
+        for line in ("v0.5", "v0.6"):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                docker = Workstation(data, fill(data))
+                docker.line, docker.open = line, {7: 2}
+                (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
+                busy = ("Paper runner trade-paper-7-runner",)
+                if line == "v0.5":
+                    with self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
+                        self.update(data, docker, DoltHub("data"), busy)
+                    self.assertEqual(docker.stops, [], "a version of the same line leaves Paper runs alone")
+                    self.assertFalse([call for call in docker.calls if call[0] == "compose"])
+                else:
+                    with patch("deploy.update.generation.probe", return_value=("data", "2", "v0.5")):
+                        self.update(data, docker, DoltHub("data"), busy)
+                    self.assertEqual(docker.open, {})
+                    stop = docker.calls.index(("exec", PAPER, "python", "-c", CONTROLLER_STOP, "stop"))
+                    archive = next(index for index, call in enumerate(docker.calls)
+                                   if generation.ARCHIVER_SCRIPT in call)
+                    self.assertLess(stop, archive, "the runs are sealed before the archive")
+        with tempfile.TemporaryDirectory() as directory:  # a comparison still refuses a cutover
+            data = Path(directory)
+            docker = Workstation(data, fill(data))
+            (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\n")
+            with patch("deploy.update.paper_busy", return_value=["a Paper comparison"]), \
+                    self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
+                main(["--env", str(data / ".env"), "--arch", "arm64"], docker)
+            self.assertEqual(docker.calls, [])
 
     def test_a_refused_cutover_leaves_the_env_file_and_the_definition_as_they_were(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -43,8 +43,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, LEDGER, MARKET_IMPORT, SERVICE_REF, WEB, durable_json,
-                           read_journal, sync_directory)
+from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, LEDGER, MARKET_IMPORT, NOTICE_TEXT, SERVICE_REF, WEB,
+                           durable_json, read_journal, sync_directory)
 from .paper_host import read_only
 from .services import Follow, images
 
@@ -310,9 +310,10 @@ def prune(data: Path, name: str) -> list[str]:
 class Generation:
     """The release host's cutover (deploy/release.py Release.apply). It waits, with one notice, until the public
     repository's `main` holds the new line's ledger of that version's schema (a workstation put it there) and the
-    branch named after the mirror's line holds the mirror's head (the workstation archived the old line there), no
-    Paper runner runs, no Paper operation is in progress and Live is idle inside its account lock; then, with Paper's
-    writes paused, it stops the ledger and market import and archives. Each later tick takes the next step from its
+    branch named after the mirror's line holds the mirror's head (the workstation archived the old line there); then
+    it ends the old generation's Paper runs itself (`sealing`) and waits until each is sealed, no Paper runner runs,
+    no Paper operation is in progress and Live is idle inside its account lock; then, with Paper's writes paused, it
+    stops the ledger and market import and archives. Each later tick takes the next step from its
     journal (JOURNAL in the release state) before anything else: start both from the version's own definition, whose
     first start mirrors `main` afresh (nothing is merged into the old history), and check that the version reads the
     new ledger; then remove older archives. The release itself follows on the tick after.
@@ -451,17 +452,13 @@ class Generation:
 
     def cut(self, target: dict, owner: str, ready: Callable[[], bool], wanted: dict, where: dict) -> None:
         sha, service = target["revision"], target["service"]
-        if busy := self.runners():
-            self.wait(sha, "paper", f"{len(busy)} Paper run(s) still run ({', '.join(busy)}); their containers mount "
-                                    "the Paper directory the cutover archives. Stop them on the Paper page.")
-            return
-        if not self.held(sha, wanted, where["line"], where["head"]) or not ready():
+        if not self.held(sha, wanted, where["line"], where["head"]) or not ready() or self.sealing(sha):
             return
         self.release.github.ensure(target)
         self.release.live.prepare(owner, target)
 
         def start(held_lock) -> None:
-            market = "running" if self.host.follower(MARKET_IMPORT) is not None else "stopped"
+            market ="running" if self.host.follower(MARKET_IMPORT) is not None else "stopped"
             journal = self.write({"kind": "cutover", "line": wanted["line"], "revision": sha, "service": service,
                                   "archive": archive_name(sha), "phase": "archiving", "market": market})
             print(f"Starting line {wanted['line']} from {wanted['origin']}; archiving into "
@@ -469,6 +466,35 @@ class Generation:
             self.step(journal, held_lock)
 
         self.hold(sha, WEB + owner, WEB + sha, service, start)
+
+    def sealing(self, sha: str) -> bool:
+        """End the old generation's Paper runs once nothing else holds the cutover back (the owner, 2026-12-01,
+        「要改的」): each run the routed controller has not sealed is asked to stop (paper_host.open_runs), which
+        cancels its working orders and seals it with its journal and runner log into the Paper database the archive
+        keeps. True, with one notice per run, until none is open and no runner runs; the hold then checks Paper and
+        Live again."""
+        try:
+            runs = self.release.paper().host.stop_runs()
+        except RuntimeError as error:
+            self.wait(sha, "paper", f"{error}.")
+            return True
+        for run in runs:
+            candidate = run.get("candidate")
+            named = f" ({candidate})" if isinstance(candidate, str) and NOTICE_TEXT.fullmatch(candidate) else ""
+            refused = (f" Its stop answered HTTP {run['stop']}; the next tick asks again."
+                       if run.get("stop") not in (None, 202) else "")
+            print(f"Version {sha} ends Paper run {run['id']}{named} of the old data generation", flush=True)
+            self.release.waits[f"wait:generation:{sha}:sealed:{run['id']}"] = (
+                f"Version {sha[:12]} starts a new data generation on this host and ends the old generation's Paper "
+                f"run {run['id']}{named}: its stop cancels the run's working orders and seals it with its journal and "
+                f"runner log, which the archive keeps with the old ledger.{refused} The cutover goes on once every "
+                "run is sealed (deploy/remote/README.md, A version that starts a new data generation).")
+        if not runs and (busy := self.runners()):
+            self.wait(sha, "paper", f"{len(busy)} Paper runner(s) still run ({', '.join(busy)}) though the routed "
+                                    "controller holds no open run; their containers mount the Paper directory the "
+                                    "cutover archives.")
+            return True
+        return bool(runs)
 
     def hold(self, sha: str, owner: str, live: str, service: str | None, body, resumed: bool = False) -> None:
         """Run `body(held)` in Follow.hold, otherwise wait with a notice. A `resumed` archive stopped the ledger itself,

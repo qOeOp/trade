@@ -9,12 +9,10 @@ import sys
 import time
 
 from .live_configuration import ROOT
-from .release_host import FOLLOWERS, durable_json
+from .release_host import FOLLOWERS, NOTICE_TEXT, durable_json
 from .telegram import Failure, settings, telegram
 
 
-# What a notice may quote from a probe: a Paper run's candidate and its refusal code.
-NOTICE_TEXT = re.compile(r"[A-Za-z0-9_.@:-]{1,80}\Z")
 # What it may quote from the last output of market-import's health check (market/follow.py check), the one check
 # that prints only its own reason: words, numbers, kinds and scopes.
 HEALTH_TEXT = re.compile(r"[A-Za-z0-9_.@:+/(),; -]{1,300}\Z")
@@ -39,7 +37,8 @@ class Notices:
     container that is unhealthy, was killed out of memory or restarted; a Paper run that stopped and could not
     resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
     itself (a refusal, a runner exit, a stop the user did not ask for); a research ledger whose publish has failed
-    for LEDGER_LAG_SECONDS or whose origin history changed elsewhere; a compose service that does not follow the
+    for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
+    data generation, whose line's ledger replaced main); a compose service that does not follow the
     active version (deploy/services.py `drift`); and, once per version, the routed version against its admitted
     record (deploy/services.py `settled`).
 
@@ -139,7 +138,9 @@ class Notices:
             ledger = probe("/api/about")["ledger"]
             if isinstance(ledger, dict):
                 behind = ledger.get("behind_seconds")
-                if ledger.get("diverged") is True:
+                if ledger.get("diverged") is True and self.cutover():
+                    facts = {}  # main holds the new line's ledger; the old line's mirror holds no writes to publish
+                elif ledger.get("diverged") is True:
                     facts = {"ledger:diverged": "The research ledger's origin history changed elsewhere; a "
                                                 "publish retry cannot settle it. New writes stay unpublished."}
                 elif ledger.get("unpublished") is True and type(behind) is int and behind >= LEDGER_LAG_SECONDS:
@@ -150,6 +151,12 @@ class Notices:
                 self.observe("ledger", facts)
         except Exception:
             pass
+
+    def cutover(self) -> bool:
+        """Whether the admitted version waits for its new data generation this tick (deploy/generation.py
+        Generation.wait): DoltHub's main may already hold the new line's ledger, which the old line's mirror reads as
+        a history changed elsewhere."""
+        return any(key.startswith("wait:generation:") for key in self.found.get("wait", {}))
 
     def drifted(self, read) -> None:
         """What on the host does not follow the active version: `read()` is `drift`'s facts."""

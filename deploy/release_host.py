@@ -251,6 +251,8 @@ except Exception as e:
 print(json.dumps(out))
 """
 ERROR_CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+# What a notice may quote from a probe: a Paper run's candidate and its refusal code.
+NOTICE_TEXT = re.compile(r"[A-Za-z0-9_.@:-]{1,80}\Z")
 
 
 def answered(value: dict) -> str:

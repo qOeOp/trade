@@ -103,7 +103,7 @@ class Notices(unittest.TestCase):
         self.call = Telegram()
         self.logged: list[str] = []
 
-    def tick(self, error=None, runs=None, ledger=None, call=None, web=HEALTHY, services=None):
+    def tick(self, error=None, runs=None, ledger=None, call=None, web=HEALTHY, services=None, waits=None):
         """One tick: its own outcome, then what the routed Web showed (None: the probe failed), and the compose
         services' containers by name (absent when not named; None: Docker could not be read)."""
         def probe(path, routed=False):
@@ -125,6 +125,8 @@ class Notices(unittest.TestCase):
 
         notices = notices_module.Notices(self.state, call or self.call, self.logged.append, lambda: NOW)
         notices.released(None if error is None else release.failure_summary(error))
+        if waits is not None:
+            notices.observe("wait", waits)
         notices.watch(probe, condition)
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
@@ -222,6 +224,15 @@ class Notices(unittest.TestCase):
         self.tick(ledger=None)  # the ledger was not read: nothing clears
         self.tick(ledger={"unpublished": True, "behind_seconds": None, "diverged": True})
         self.assertEqual(len(self.call.texts()), 2)
+
+    def test_a_diverged_origin_is_quiet_while_the_version_waits_for_its_new_data_generation(self):
+        diverged = {"unpublished": False, "behind_seconds": None, "diverged": True}
+        waiting = {"wait:generation:" + "b" * 40 + ":published": "Version b waits for its new data generation."}
+        self.tick(ledger=diverged, waits=waiting)
+        self.tick(ledger=diverged, waits={"wait:generation:" + "b" * 40 + ":sealed:7": "Paper run 7 is sealed."})
+        self.assertFalse([text for text in self.call.texts() if "origin history" in text])
+        self.tick(ledger=diverged, waits={})  # no cutover pending: the alarm is real again
+        self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
 
     def test_an_unsent_notice_is_retried_in_order_and_one_telegram_refuses_is_not(self):
         failed = RuntimeError("Agent changed before commit")

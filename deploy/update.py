@@ -5,16 +5,18 @@ $TRADE_DATA/deploy/<revision>/compose.yaml with the images it admitted (images.e
 services were last moved to. Every later recreate uses that file with the same env file and project, so no service runs
 from a scratch or deleted definition.
 
-It refuses while a Paper run or comparison is under way, reports each service's revision against the admitted one
-(flagging one on a build the version does not contain), names the images in the env file, pulls, runs `up -d` (compose
-recreates exactly the services whose definition or image changed, ledger only when its own did), checks every service
-now runs the definition, and then removes what nothing uses: replay containers left exited over an hour, dangling
-anonymous volumes, and images no container runs that the definition, the env file or a non-`pr-` tag does not name:
-this repository's and nameless (dangling) ones. `--check` reports and changes nothing.
+It refuses while a Paper run or comparison is under way (but for the runs a new data generation ends, below), reports
+each service's revision against the admitted one (flagging one on a build the version does not contain), names the
+images in the env file, pulls, runs `up -d` (compose recreates exactly the services whose definition or image changed,
+ledger only when its own did), checks every service now runs the definition, and then removes what nothing uses:
+replay containers left exited over an hour, dangling anonymous volumes, and images no container runs that the
+definition, the env file or a non-`pr-` tag does not name: this repository's and nameless (dangling) ones. `--check`
+reports and changes nothing.
 
 Before `up -d`, a version of a later line than this ledger starts a new data generation here (`Cutover`,
-deploy/generation.py); the first 0.5.4 update moves the v0.5 ledger, which 0.5.3 published as the research
-repository's branch `v0.5`, onto its `main` (ledger/publish.py onto_main).
+deploy/generation.py), once the Paper controller has stopped and sealed every run of the old one; the first 0.5.4
+update moves the v0.5 ledger, which 0.5.3 published as the research repository's branch `v0.5`, onto its `main`
+(ledger/publish.py onto_main).
 """
 
 import argparse
@@ -31,12 +33,13 @@ import urllib.request
 
 from . import generation
 from .images import CHANNELS, architecture_of, channel_source, resolve, write_env, write_file
-from .paper_host import DATABASES, mismatch, profiles, read_only, schema_check
+from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, schema_check
 from .release_host import Registry
 
 
 PROJECT = "trade-ide"
 LEDGER = f"{PROJECT}-ledger-1"
+PAPER = f"{PROJECT}-paper-1"  # the Paper controller
 NETWORK = f"{PROJECT}_default"
 SERVICES = ("ide", "ledger", "market-import", "paper", "docker-api")
 VERSIONED = ("ide", "ledger", "market-import", "paper")  # docker-api moves with its pin, not the revision
@@ -81,10 +84,14 @@ def read_env(path: Path) -> dict[str, str]:
     return values
 
 
+def runners(docker: Docker) -> list[str]:
+    return [f"Paper runner {name}" for name in docker(
+        "ps", "--filter", "label=trade.paper.role=runner", "--format", "{{.Names}}").split()]
+
+
 def paper_busy(docker: Docker) -> list[str]:
     """What a restart of paper or docker-api would interrupt: running Paper runners and a comparison in paper."""
-    busy = [f"Paper runner {name}" for name in docker(
-        "ps", "--filter", "label=trade.paper.role=runner", "--format", "{{.Names}}").split()]
+    busy = runners(docker)
     papers = docker("ps", "-q", "--filter", f"label=com.docker.compose.project={PROJECT}",
                     "--filter", "label=com.docker.compose.service=paper").split()
     busy += ["a Paper comparison" for container in papers if "paper compare" in docker("top", container, check=False)]
@@ -396,7 +403,7 @@ class Cutover:
         print(f"Version {self.sha} publishes a ledger of line {line}{named}: it starts a new data generation",
               flush=True)
         if check:
-            print("An update would publish the old ledger, archive it under "
+            print("An update would publish the old ledger, stop and seal its Paper runs, archive it under "
                   f"{self.data / generation.ARCHIVE} and start the line's ledger")
             return None
         if self.publish() is None:
@@ -425,6 +432,7 @@ class Cutover:
               + ("fetched (it is already there)" if main == line else
                  f"made here; the ledger of line {main} on main goes to the branch {main} first" if state == "data"
                  else "made and published here"), flush=True)
+        self.seal_paper()
         market = self.data / "ledgers" / "market.json"
         # Kept here: the archive is root's, which this user may not read.
         journal = {"revision": self.sha, "line": line, "archive": generation.archive_name(self.sha),
@@ -432,6 +440,29 @@ class Cutover:
         self.journal.parent.mkdir(parents=True, exist_ok=True)
         write_file(self.journal, json.dumps(journal) + "\n")
         return journal
+
+    def seal_paper(self) -> None:
+        """End the old generation's Paper runs before its archive (the owner, 2026-12-01, 「要改的」): ask the Paper
+        controller to stop each run it has not sealed (paper_host.open_runs: its working orders cancelled, then sealed
+        with its journal and runner log into the Paper database the archive keeps), and wait until none is open and no
+        runner runs."""
+        runs = open_runs(self.docker, PAPER, stop=True)
+        ended = bool(runs)
+        for run in runs:
+            print(f"Ending Paper run {run['id']} ({run.get('candidate')}) of the old data generation"
+                  + (f"; its stop answered HTTP {run['stop']}" if run.get("stop") not in (None, 202) else ""),
+                  flush=True)
+        deadline = self.clock() + MOVE_SECONDS
+        while runs or runners(self.docker):
+            if self.clock() > deadline:
+                named = ", ".join(str(run["id"]) for run in runs) or ", ".join(runners(self.docker))
+                raise RuntimeError(f"Paper did not seal the old generation's runs within {MOVE_SECONDS} s ({named}); "
+                                   "see the Paper page and the paper service's log, then update again; nothing was "
+                                   "archived")
+            self.sleep(MOVE_POLL)
+            runs = open_runs(self.docker, PAPER, stop=True)  # a stop being made answers as one; a refused one is asked again
+        if ended:
+            print("The old generation's Paper runs are sealed", flush=True)
 
     def run(self, journal: dict, base: list[str]) -> None:
         """The cutover from the journal's step; every step can run again after an interruption."""
@@ -493,7 +524,9 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         raise RuntimeError(f"{args.env} names no TRADE_DATA (README.md here)")
     root = Path(data) / "deploy"
     busy = paper_busy(docker)
-    if busy and not args.check:
+    # A new data generation ends the old one's Paper runs itself (Cutover.seal_paper); a comparison still waits.
+    comparing = [item for item in busy if not item.startswith("Paper runner")]
+    if comparing and not args.check:
         raise RuntimeError(f"Paper is not idle ({', '.join(busy)}); update once it is")
     architecture = architecture_of(args.arch)
     running = services(docker)
@@ -507,6 +540,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         cutover = Cutover(docker, args.env, Path(data), sha, values["TRADE_SERVICE_IMAGE"])
         pending = cutover.pending()
         found, how = ({}, "pending") if pending else cutover.assess(running, args.check)
+        if busy and how != "cutover" and not args.check:
+            raise RuntimeError(f"Paper is not idle ({', '.join(busy)}); update once it is")
         if args.check:
             if pending:
                 print(f"A data generation cutover is pending at its {pending['phase']} step; an update finishes it")
@@ -524,7 +559,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             references = kept_references(docker, compose(env, definition), values)
             for line in clean(docker, references, datetime.now(UTC), remove=False):
                 print(f"would remove {line}")
-            if busy:
+            if busy and (comparing or how != "cutover"):
                 print(f"Paper is not idle ({', '.join(busy)}): an update would refuse now")
             return 0
 

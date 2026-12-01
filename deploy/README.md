@@ -193,7 +193,7 @@ deploy/update.sh           # staging: deploy/update.sh --channel main
 ```
 
 It refuses while Paper is not idle (a running Paper runner container, or a `paper compare` in paper), since the
-restarts below would interrupt them. Otherwise it names the newest admitted version's images in `.env`
+restarts below would interrupt them, except for the runs a new data generation ends (below). Otherwise it names the newest admitted version's images in `.env`
 (`deploy/images.py`) and keeps that version's own `compose.yaml` (not the checkout's, which may be ahead of the
 images) with the three images it admitted at `$TRADE_DATA/deploy/<revision>/`. It prints each service's state, image
 revision, the definition it was created from and whether `up -d` will recreate it, and flags a service built from a
@@ -223,7 +223,11 @@ old ledger holds to `main` (a failed publish stops it before anything changes) a
 hold this ledger's line (archived as that line's branch at the new ledger's first start) or already the version's line
 of the version's schema (fetched); an empty repository means the ledger is made here. Anything else on `main` stops
 the update, for the owner to look at, and so does a repository that does not exist: create it once on dolthub.com,
-public; no update creates one. It then stops every service but the ledger and publishes once more (a ledger stopped
+public; no update creates one. Next it ends the old generation's Paper runs (the owner, 2026-12-01): it asks the
+Paper controller to stop every run it has not sealed (the Paper page's Stop: working orders cancelled, then sealed
+with its journal and runner log into the Paper database the archive keeps) and waits up to 30 minutes until each is
+sealed and no runner runs (otherwise it stops, nothing archived); a `paper compare` under way still refuses the update.
+They cannot resume in the new generation, whose ledger holds none of their candidates. It then stops every service but the ledger and publishes once more (a ledger stopped
 since an interrupted update starts again for it first; a failed publish stops the update here), stops the project, archives the ledger's data into
 `$TRADE_DATA/archive/<UTC time>-<revision>/` (the contents of `dolt`, `dolt/paper`, `ledgers` and `dolt-backups` by
 rename, the `trade-dolt-data` volume as a tgz before it removes the volume), and starts the ledger alone. Its first
