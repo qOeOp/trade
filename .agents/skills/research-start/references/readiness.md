@@ -1,6 +1,6 @@
 # Readiness
 
-Read coverage facts, imported quotes included, with `market coverage` at the line's pinned market day
+Read coverage facts, imported quotes included, with `market coverage` over the window at the line's pinned market day
 (`--help` for its output).
 
 Before gathering evidence or asking the user about a coverage anomaly or inferred quotes, write

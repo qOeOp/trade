@@ -74,7 +74,7 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   the development period `line select` would give it (only a source that has never run, or a
   candidate whose research runs are already on that period and market day: the exposure check refuses a
   source that has already run, whichever line ran it, so a line beside an open one starts from
-  another source); and `market coverage` at the market day to pin (`line select`'s default, the market
+  another source); and `market coverage` over the period at the market day to pin (`line select`'s default, the market
   head, unless the user names one) has every month the period needs (bars, quotes for a line that executes on them,
   metrics for a source that reads them). State the development period each option gets (by the
   rule in `line select --help`, counted from the latest contract's first month of `member_months` in

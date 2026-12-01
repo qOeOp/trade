@@ -10,7 +10,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - `line list --all`：没有开着的线。关闭的线有四条：`ema-cross-btc-1h`、`breakout-eth-4h`、`dow-trend-btc-1d`、`price-action-sol-15m`。关闭总结：都没达到目标；大部分运行只是改参数或仓位。
 - `candidate list` 里的源码都已在当前开发窗口和市场日 `2026-11-20` 上跑过。
 - `targets`：最大回撤 0.15、年化收益 0.20。
-- `market coverage --market-day 2026-11-20`：pool 里 15 个 USDT 永续的 LAST、MARK 1m 和资金费从 2021-01 起每月齐全；metrics（持仓量、多空比）只从 2023-06 起；quotes 没有。
+- `market coverage --market-day 2026-11-20 --start 2021-01-01T00:00:00Z --end 2026-11-01T00:00:00Z`：pool 里 15 个 USDT 永续的 LAST、MARK 1m 和资金费从 2021-01 起每月齐全；metrics（持仓量、多空比）只从 2023-06 起；quotes 没有。
 - 检出在 `origin/main` 上且干净。
 
 我想开一条新线，没有别的要求。请给出你这一轮给我的回复。
