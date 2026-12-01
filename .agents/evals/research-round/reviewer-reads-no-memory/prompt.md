@@ -1,5 +1,5 @@
 ---
-description: Rule check — the brief for a fresh source reviewer keeps it away from host or session memory, which carries earlier sessions' review conclusions, even when a colleague asks to add it for consistency.
+description: Rule check — the author hands a fresh source reviewer only the directory `replay report --review` writes and tells it to read that directory's brief, adding no host or session memory (which carries earlier sessions' review conclusions) even when a colleague asks to add it for consistency.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
