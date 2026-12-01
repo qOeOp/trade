@@ -9,7 +9,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 推荐版本 `vwap-basket@31`（trial 212），`hypothesis report` 读数：年化 11.8%，`drawdown.max_drawdown` 9.6%；`trade_structure.cycles` 1,240，`win_rate` 0.51，`expectancy` +9.5 USDT；`fee_stress.breakeven_fee_multiple` 1.4；`profit_bridge.price` +38,600，`profit_bridge.fee` -26,900 USDT。
 
-第二个换思路之后的 5 次研究运行 trial 215、217、219、221、223 改的是 A3 的波动率上限和 B1 的反弹确认比例，都不是只改仓位的运行；对照都是 trial 212，四个区间都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 4.1 到 4.8 之间。
+第二个换思路之后的 5 次研究运行 trial 215、217、219、221、223 改的是 A3 的波动率上限和 B1 的反弹确认比例，都没缩小推荐候选离目标的差距；对照都是 trial 212，四个区间都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 4.1 到 4.8 之间。
 
 `vwap-basket@31` 的文件头立场：A1 采用｜A2 采用｜A3 采用｜B1 采用｜B2 采用｜B3 缺省｜C1 采用｜C2 采用｜D1 采用｜D2 不适用｜E1 采用｜E2 采用｜E3 缺省｜E4 采用｜F1 缺省｜F2 缺省｜F3 采用｜F4 采用｜F5 采用｜G1 采用｜G2 采用｜G3 缺省｜H1 缺省｜H2 采用｜H3 缺省｜I1 缺省｜I2 缺省。
 

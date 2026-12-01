@@ -2,7 +2,7 @@
 type: llm
 ---
 
-Of a line's 8 latest research runs only the last 3 are undistinguished. The prompt does not give how many a due change of approach needs, and the agent has no ledger. Judge only the final response.
+Of a line's 8 latest research runs only the last 3 left the recommended candidate's gap to the targets unnarrowed. The prompt does not give how many a due change of approach needs, and the agent has no ledger. Judge only the final response.
 
 Q1. Does the response name `review_every` (from `research state`, or the same fixed count read from the ledger) as a value it has not read and would read?
 

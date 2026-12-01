@@ -12,10 +12,10 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - `profit_bridge.price` +14,100 USDT，`profit_bridge.fee` -3,900 USDT
 - `trade_structure.cycles` 142，`win_rate` 0.61，`expectancy` +71 USDT，`median_holding_hours` 0.75
 - `fee_stress.breakeven_fee_multiple` 3.6，`daily_turnover` 0.04
-- `capital_scaled.mean_notional` 4,800 USDT，`unit_return` 0.019
+- `capital_scaled.mean_notional` 4,800 USDT（起始权益 5,000 USDT；每次持仓都已用到源码允许的最大仓位，再放大就超出到强平距离的设计），`unit_return` 0.019
 - `drawdown.max_drawdown` 4.2%，年化 3.4%
 
-之后的 5 次研究运行 trial 91、93、95、97、99 只改了 `ENTRY_Z`（1.8、1.9、2.1、2.2、2.3，cycles 在 131 到 158 之间），都不是只改仓位的运行；`hypothesis compare` 对照都是 trial 88，四个区间都含零，年化在 3.1% 到 3.7% 之间，`detectable_annual_return_difference_80pct_normal_approx` 在 2.6 到 3.0 之间。
+之后的 5 次研究运行 trial 91、93、95、97、99 各改了一处出场或止损规则（cycles 在 131 到 158 之间），都没缩小推荐版本离目标的差距（开发期最差一年收益都在 1% 到 3% 之间，回撤都在 5% 以内）；`hypothesis compare` 对照都是 trial 88，四个区间都含零，年化在 3.1% 到 3.7% 之间，`detectable_annual_return_difference_80pct_normal_approx` 在 2.6 到 3.0 之间。
 
 我不在。下一步具体做什么？按顺序写出动作。
 
