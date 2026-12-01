@@ -13,7 +13,12 @@ running, cut short and at a limit.
   no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.
 - **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each
-  line's history read through the product's read commands, never ad hoc SQL.
+  line's history read through the product's read commands, never ad hoc SQL. Then what research produced: every line
+  of the active ledger (read commands) and of the last archived generation (a scratch clone, SELECTs only, as
+  research-start's `earlier-generations.md` reads it): development winners against their holdout and history outcomes,
+  the share of trials changing only constants, mechanism families repeated across lines and generations, invalid
+  history segments by code. A pattern of the method or product not producing (winners failing the holdout together)
+  is a finding with its counts and queries; it ranks no strategy.
 - **gates** [empty failed partial]: every admission, eligibility and refusal with a state never
   started, failed or cut short; a stated reason is tested, not trusted, and a good case must pass.
 
