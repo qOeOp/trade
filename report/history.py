@@ -191,10 +191,8 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
     """The whole veto years' counts, readings and verdict, and the years the verdict lacks (`veto YEAR`): the `planned`
     years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
     run or without one of the two readings, and part years without a passed run (an audit failure such as
-    UNPROTECTED_POSITION, 20261120-01). A part year is read in no verdict, so one missing blocks only a passing
-    verdict: the whole years read, all of them, already short of the targets decide it False (#4072, user
-    2026-12-01). A passed part year is not a year, nor a `short` whole year without a drawdown; a
-    short one with it is read on that alone (#3823). `whole_years` counts every whole veto year replayed, read or not; a
+    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a
+    year, nor a `short` whole year without a drawdown; a short one with it is read on that alone (#3823). `whole_years` counts every whole veto year replayed, read or not; a
     year takes its first run with readings, so a trial left without a run does not hide its rerun."""
     years: dict[str, dict] = {}
     part: dict[str, bool] = {}
