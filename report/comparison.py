@@ -31,7 +31,8 @@ ENVIRONMENT = frozenset({"LEDGER_UNAVAILABLE", "LEDGER_PERMISSION", "SCHEMA_MISM
 PAIRED_LIMITATIONS = (
     "The tested object is the daily log difference of the candidate's and the control's account returns on the same "
     "UTC day; the null hypothesis is a mean daily log difference not above zero (one-sided)",
-    "Bonferroni covers only this registration's grid, not the search across registrations",
+    "Bonferroni covers only this registration's grid, not the search across registrations; the intervals use the "
+    "predeclared alpha divided by grid_points, p_one_sided is not grid-adjusted",
     "p is a tail probability under the null model, not the probability that the strategy works",
     "A development-window comparison after an adaptive search is no independent validation",
     "The block bootstrap assumes the daily differences are roughly stationary and weakly dependent",
