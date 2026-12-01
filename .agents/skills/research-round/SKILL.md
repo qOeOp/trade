@@ -29,7 +29,9 @@ search for it.
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
 defect, pass the observed behavior and conflicting product contract to `product-doctor` for focused
-diagnosis; attribution may remain unresolved.
+diagnosis; attribution may remain unresolved. File a confirmed one as an `agent-finding` issue
+(product-doctor's record.md, Issues) and keep researching on what still works; fix it in the session
+only when it blocks the line's next step.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
 liquidation use not yet validated, load `research-start` through the host's skill invocation tool
@@ -194,6 +196,7 @@ and makes no change of approach due.
   rule and universe; otherwise say why it cannot be validated. Only a window
   after the validation registration's timestamp is out-of-sample. Development data, including
   previously unused subsets, support conditional observations, never independent validation or
-  claims of generalization or absence of overfitting.
+  claims of generalization or absence of overfitting. A Paper run is execution evidence (live fills
+  and timing), never out-of-sample validation.
 
 The user's return and drawdown targets guide interpretation and priority, not candidate eligibility.

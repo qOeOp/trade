@@ -126,8 +126,12 @@ header template, the entry class, the two hooks and a sizing helper.
   first input (swing points, a trend state machine) is ready only at the input count from which two
   different warm-up starts give the same state; gate decisions on that count.
 - Keep state bounded and update it per input: hold histories (bars, swing points, levels) in a
-  `deque(maxlen=...)` or prune them past the longest lookback, and never rescan the whole history
-  on each bar, which makes replay time grow faster than the window.
+  `deque(maxlen=...)` or prune them past the longest lookback, and never rescan the whole history,
+  every order or every plan on each bar, which makes replay time grow faster than the window: ask
+  the cache for the few needed (`cache.orders_open(instrument_id=..., side=...)`) or keep them
+  current from order events. Before keeping a source whose replay runs well slower than the line's
+  earlier ones on the same window, time its handlers in a /tmp copy on a `ledger temp` precheck and
+  fix the slow one.
 
 ## Trades and metrics
 
@@ -236,6 +240,11 @@ without executing the file, which proves nothing about rules, clock or safety. A
 its parent and the difference; a root has none. A new revision of the same strategy ID states in
 its description what it fixes from the previous revision and why, since the difference stays
 relative to the parent. A description gives the rule, its sources and its non-claims.
+The reviewer reads the header and description against the code and the pinned engine, so each
+line states only what the code does: an order by its type, price and time in force, a fill's
+liquidity side or price only as the precheck's native reports show it, each reserve, buffer or cap
+with what it subtracts or bounds in the code, and each input with the event it is read at. A line
+the code does not carry out is fixed in the code or the line before publishing.
 
 A draft can be tried before publishing with `replay explore`.
 In the precheck, confirm every filled entry has the protection its source gives
