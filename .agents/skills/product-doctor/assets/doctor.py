@@ -431,7 +431,8 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             kinds = [kind for kind, line in streams[path] if first <= line <= end]
             if len(kinds) >= COPY and not data(kinds):
                 units.append((language, f"{path}:{first}-{end}", end - first + 1,
-                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24])))
+                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24]),
+                              set(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(text.splitlines()[first - 1:end]))) - KEYWORDS))
         values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
         for match in [*TOKEN.finditer(text), None]:
             if match and match[1]:
@@ -489,7 +490,9 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             holders[shingle].append(at)
     shared = Counter((a, b) for held in holders.values() if len(held) < 50 for a in held for b in held if a < b)
     for (a, b), count in shared.items():
-        if count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]:
+        # A definition written twice keeps half its names; one only shaped alike does not.
+        if (count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]
+                and len(units[a][4] & units[b][4]) * 2 >= len(units[a][4] | units[b][4])):
             group[root(a)] = root(b)
     similar = defaultdict(list)
     for at, unit in enumerate(units):
