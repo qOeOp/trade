@@ -51,8 +51,10 @@ TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its co
 REPEATS = 3
 FIXED = 10  # fixes in the window from which a file's next fix restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
-COMMENT = re.compile(r"^\s*(#|//|/\*|\*(\s|/|$)).*|\s(#|//)\s.*", re.MULTILINE)  # a name it mentions is no use
-TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
+STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+# A name a comment mentions is no use of it.
+COMMENT = {True: re.compile(STRING + r"|#[^\n]*"), False: re.compile(STRING + r"|//[^\n]*|/\*.*?\*/", re.DOTALL)}
+TOKEN = re.compile(STRING + r"""|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
@@ -383,8 +385,15 @@ def digest(kinds: Sequence[str]) -> bytes:
 
 
 def data(kinds: Sequence[str]) -> bool:
-    """A table or declarations, not a mechanism: a quarter of it literals, or `key:` pairs of rows `key: value`."""
-    keys = sum(1 for kind, following in zip(kinds, kinds[1:], strict=False) if kind == "I" and following == ":")
+    """A table or declarations, not a mechanism: a quarter of it literals and the keys of `{key: value, ...}` rows."""
+    held, keys = ["{"], 0
+    for at, kind in enumerate(kinds):
+        if kind in ("(", "[", "{"):
+            held.append(kind)
+        elif kind in (")", "]", "}") and len(held) > 1:
+            held.pop()
+        keys += (kind == "I" and kinds[at + 1:at + 2] == [":"] and held[-1] == "{"
+                 and (at == 0 or kinds[at - 1] in ("{", ",", ";")))
     return sum(kind in "SN" for kind in kinds) + keys >= len(kinds) * 0.25
 
 
@@ -419,7 +428,8 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
     for path, text in files.items():
         if not path.startswith("docs/") and not path.endswith(".md"):
             (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(
-                re.findall(r"[\w$]+", COMMENT.sub("", text) if CODE.search(path) else text))
+                re.findall(r"[\w$]+", COMMENT[path.endswith(".py")].sub(lambda found: found[1] or "", text)
+                                  if CODE.search(path) else text))
     streams = {path: tokens(text) for path, text in code.items()}
     units, dead, enumerated = [], [], defaultdict(set)
     for path, text in code.items():
