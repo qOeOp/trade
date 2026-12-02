@@ -422,5 +422,23 @@ class DoctorTests(unittest.TestCase):
             os.kill(int(pid), signal.SIGKILL)
         self.assertEqual(left, [])
 
+    def test_a_probe_reads_an_install_its_lock_names(self):
+        lock = {"packages": {"": {}, "node_modules/widgets": {"version": "2.0.0"}}}
+        self.commit({"web/package.json": '{"type": "module"}\n', "web/package-lock.json": json.dumps(lock),
+                     "web/view.mjs": 'import { label } from "widgets";\nexport const shown = () => label("held");\n'})
+        other = self.home / "other"
+        self.git("worktree", "add", "-q", "--detach", other, "HEAD")
+        for home, version in ((self.repo, "1.0.0"), (other, "2.0.0")):  # installed, never committed; this one stale
+            (home / "web/node_modules/widgets").mkdir(parents=True)
+            (home / "web/node_modules/.package-lock.json").write_text(json.dumps(
+                {"packages": {"node_modules/widgets": {"version": version}}}))
+            (home / "web/node_modules/widgets/package.json").write_text('{"type": "module", "main": "index.js"}\n')
+            (home / "web/node_modules/widgets/index.js").write_text(
+                f"export const label = (state) => `{version}`[0] === '2' ? `[${{state}}]` : state;\n")
+        node = ("import subprocess\ndef probe():\n    return subprocess.run(['node', '--input-type=module', '-e', "
+                "'import { shown } from \"./view.mjs\"; console.log(shown())'], cwd='web', capture_output=True, "
+                "text=True).stdout.strip(), '[held]'\n")
+        self.assertEqual(self.probed(node, "--tree", "HEAD")["main"]["state"], "holds")
+
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("soak", doctor.items())
