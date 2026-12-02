@@ -353,7 +353,10 @@ class DoctorTests(unittest.TestCase):
         retry = "def {}(value, kind):\n    total = 0\n" + body + "    return total\n"
         self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
                      "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
-                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];  // once beside unused\n",
+                     **{f"shop/{name}.ts": f"export const {name.upper()} = {{\n" + "".join(
+                         f'  KEY_{n}: "{name} {n}",\n' for n in range(30)) + "};\n" for name in ("f", "g")},
+                     "shop/h.ts": "export const H = (c) => ({\n" + "".join(f"  key{n}: c.v{n},\n" for n in range(30)) + "});\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
                      "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
                      "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n",
                      "tests/test_a.py": "from shop.a import settle, unused\n"})
@@ -361,8 +364,9 @@ class DoctorTests(unittest.TestCase):
         with redirect_stdout(out):
             doctor.main(["slim", "--tree", "HEAD"])
         found = json.loads(out.getvalue())
-        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("settle", 1), ("settled", 0), ("outer", 0), ("unused", 1)])
+        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("F", 0), ("G", 0), ("H", 0), ("settle", 1), ("settled", 0), ("outer", 0), ("unused", 1)])
         self.assertIn("shop/b.py:1-21", found["copies"][0]["where"])
+        self.assertEqual(len(found["copies"] + found["similar"]), 2, "`key: value` rows are data, not a mechanism")
         self.assertEqual(sorted(found["similar"][0]["where"]), ["shop/a.py:1-21", "shop/b.py:1-21"])
         self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
 
