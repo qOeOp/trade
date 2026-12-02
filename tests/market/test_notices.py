@@ -40,6 +40,10 @@ class ClockTests(unittest.TestCase):
                                                     "body": "<p>x</p>"}}).encode()
         assert_refused(self, "LIFECYCLE_INPUT", lambda: notices.parse_notice("a" * 32, raw))
         self.assertEqual(notices.parse_notice("e" * 32, raw).text, "x")
+        later = json.loads(raw)
+        later["data"]["relatedArticles"] = [{"code": "f" * 32}]  # the catalog's newest announcements change daily
+        self.assertEqual(notices.parse_notice("e" * 32, json.dumps(later).encode()).sha256,
+                         notices.parse_notice("e" * 32, raw).sha256)
 
 
 class EpisodeTests(unittest.TestCase):
@@ -64,6 +68,8 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual((found["uncovered"], found["unused"]), ({}, ["c" * 32]))
         files = {name: json.loads(data) for name, data in found["files"].items()}
         self.assertEqual(files["binance-" + "a" * 32 + ".json"]["excerpts"], [DELIST.text.split(" Users")[0]])
+        # an uncited notice is kept too: the next market day's bundle reads it again
+        self.assertEqual(files["binance-" + "c" * 32 + ".json"]["excerpts"], [FIRST_OMG.text])
         lifecycle.validate_lifecycle(found["manifest"], "2025-03-01", found["files"])
 
     def test_a_contract_without_one_clock_in_the_rules_is_uncovered(self):

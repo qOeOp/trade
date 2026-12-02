@@ -15,7 +15,9 @@ rules against the stored trades (`market.trade_halts`); whoever runs the command
 - A contract is listed only when every halt of it is covered; nothing is guessed. No settlement price is stated by
   the notices, so no InstrumentClose is written.
 
-Each cited notice is kept as its identity, the SHA-256 of the API response and the sentences stating the cited clocks.
+Each notice read is kept as its identity, the SHA-256 of its code, publication time, title and body (canonical JSON)
+and the sentences stating the clocks it is cited for (one not cited: every sentence stating a clock); the next
+market day's bundle reads them all again.
 """
 
 from __future__ import annotations
@@ -96,7 +98,11 @@ def parse_notice(code: str, raw: bytes) -> Notice:
     except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
         raise refuse("LIFECYCLE_INPUT", f"announcement {code} is no published Binance announcement ({exc})",
                      missing=(code,)) from exc
-    return Notice(code, published, title, re.sub(r"\s+", " ", _text(body)).strip(), hashlib.sha256(raw).hexdigest())
+    # The hash covers the announcement's own fields: the response also lists the catalog's newest announcements.
+    own = json.dumps({"code": code, "publishDate": published, "title": title, "body": body}, sort_keys=True,
+                     ensure_ascii=False, separators=(",", ":"))
+    return Notice(code, published, title, re.sub(r"\s+", " ", _text(body)).strip(),
+                  hashlib.sha256(own.encode("utf-8")).hexdigest())
 
 
 def _text(body: str) -> str:
@@ -228,7 +234,9 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
         episodes += built
         for code, at in quoted.items():
             cited.setdefault(code, set()).update(at)
-    files = {f"binance-{code}.json": _notice_file(notices[code], at) for code, at in sorted(cited.items())}
+    # Every notice read is kept, cited or not: a delisting announced before a market day often halts only after it,
+    # and the next bundle reads again only the notices this one keeps.
+    files = {f"binance-{code}.json": _notice_file(notices[code], cited.get(code)) for code in sorted(notices)}
     manifest = None if not episodes else {"format": "native-lifecycle-v1", "market_day": market_day,
                                           "episodes": episodes}
     return {"manifest": manifest, "files": files, "uncovered": uncovered,
@@ -243,13 +251,14 @@ def _sentences(text: str) -> list[tuple[int, int]]:
     return spans + [(begin, len(text))]
 
 
-def _notice_file(notice: Notice, cited: set[int]) -> bytes:
-    """The kept notice: identity, response hash and each sentence stating a clock it is cited for."""
-    marks = [(start, end) for start, end, at in clocks(notice.text) if at in cited]
+def _notice_file(notice: Notice, cited: set[int] | None) -> bytes:
+    """The kept notice: identity, content hash and each sentence stating a clock it is cited for (one not cited:
+    each sentence stating a clock)."""
+    marks = [(start, end) for start, end, at in clocks(notice.text) if cited is None or at in cited]
     excerpts = [notice.text[low:high].strip()[:600] for low, high in _sentences(notice.text)
                 if any(low <= start < high for start, _ in marks)]
     body = {"source": PAGE.format(notice.code), "article_code": notice.code, "title": notice.title,
             "published_ms": notice.published_ms,
             "published_utc": datetime.fromtimestamp(notice.published_ms / 1000, UTC).isoformat(timespec="milliseconds"),
-            "retrieved_from": API.format(notice.code), "response_sha256": notice.sha256, "excerpts": excerpts}
+            "retrieved_from": API.format(notice.code), "content_sha256": notice.sha256, "excerpts": excerpts}
     return (json.dumps(body, indent=1, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")

@@ -418,7 +418,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "UNSUPPORTED_QUOTE": ("Export USDT perpetuals only.",),
     "SYMBOL_SHAPE": ("Export USDT perpetuals by their public names.",),
     "EPISODE_INDEX": ("Number episodes 1, 2, ... in time order.",),
-    "EPISODE_SHAPE": ("Fix the lifecycle manifest and write a new bundle with `market lifecycle`.",),
+    "EPISODE_SHAPE": ("Report the lifecycle bundle named; write the market day's bundle again with `market lifecycle` "
+                      "once fixed.",),
     "SERIES_UNSORTED": ("Report the contract named; the market is inconsistent.",),
     "EXPORT_INEXACT": ("Report the contract named; the exporter never rounds.",),
     "FUNDING_FILE_MISSING": ("Re-import the month named with `market import`; a funding file is never optional.",),
