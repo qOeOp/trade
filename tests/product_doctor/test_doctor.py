@@ -278,15 +278,19 @@ class DoctorTests(unittest.TestCase):
         self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n"})
         for n in range(doctor.FIXED):
             self.commit({"shop/m.py": f"{n}\n", **({"shop/once.py": str(n)} if n else {}),
+                         **{f"shop/f{k}.py": f"{n}\n" for k in range(11)}, f"changes/{n}.md": "x\n",
                          "tests/test_price.py": TEST + "#" * (n + 1), "shop/note.md": str(n)}, "fix(shop): again")
+        self.git("rm", "-qr", "changes")  # a release consumes the change notes
+        self.commit({})
         os.chdir(self.repo / "shop")
         out = io.StringIO()
         with redirect_stdout(out):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
-        self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
+        self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests", "changes"})
         self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 2)
-        self.assertEqual(read["fixed_files"], {"shop/m.py": doctor.FIXED})
+        self.assertEqual((read["objects"]["changes"]["fixes"], read["objects"]["."]["fixes"]), (doctor.FIXED, 0))
+        self.assertEqual(list(read["fixed_files"]), ["shop/f0.py", "shop/f1.py", "shop/f10.py", *(f"shop/f{k}.py" for k in range(2, 9))])
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):
         self.git("rm", "-qr", ".")

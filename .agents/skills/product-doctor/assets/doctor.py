@@ -327,7 +327,6 @@ def scan(args: argparse.Namespace) -> None:
                                         for name, row in tops.items()}
     fixed: dict[str, int] = {}
     # One change is one commit of the main line; a merge's title is the first line of its body.
-    table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
     log = git("log", "--first-parent", "-m", "--no-renames", f"--since={args.days} days ago", "--numstat", "-z",
               "--format=%x01%s%x02%b%x03", rev)
     for change in log.split(b"\x01")[1:]:
@@ -336,7 +335,9 @@ def scan(args: argparse.Namespace) -> None:
         is_fix = bool(re.match(r"fix(\(|:|!)", rest.lstrip() if title.startswith("Merge ") else title))
         touched = set()
         for added, removed, path in numstat(body):
-            name = owner(path, tops) or ROOT
+            # What the tree no longer holds counts for its top directory (changelog.d/ entries a release consumed).
+            name = owner(path, tops) or (path.split("/", 1)[0] if "/" in path else ROOT)
+            table.setdefault(name, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
             touched.add(name)
             table[name]["added"] += added
             table[name]["removed"] += removed
@@ -345,7 +346,7 @@ def scan(args: argparse.Namespace) -> None:
         for name in touched:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
-    most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))
+    most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))[:10]
     print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most)}, indent=1))
 
 
