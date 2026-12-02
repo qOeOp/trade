@@ -8,8 +8,10 @@ rules against the stored trades (`market.trade_halts`); whoever runs the command
 - A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" both are UTC.
 - CLOSE of a halt: the one clock, stated by a delisting notice that names the contract and was published before
   it, that lies 0 to 10 minutes before the stored data stop. None or two different ones: the contract is uncovered.
-- PRE_CLOSE: the publication time of the earliest such notice stating that CLOSE clock. A postponed delisting
-  therefore takes the earliest notice stating the final clock, not the first notice of the delisting.
+- PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
+  notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
+  under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
+  before CLOSE (a delisting postponed since).
 - A halt the contract traded again after starts a new episode at the one clock a launch notice naming the contract
   states 0 to 10 minutes before the first traded minute; none or two: uncovered.
 - A contract is listed only when every halt of it is covered; nothing is guessed. No settlement price is stated by
@@ -153,6 +155,16 @@ def _names(notice: Notice, symbol: str) -> bool:
     return bool(pattern.search(notice.title) or pattern.search(notice.text))
 
 
+def _settles(notice: Notice, symbol: str, low: int, high: int) -> set[int]:
+    """The clocks in (low, high) of the notice's sentences that name the contract by its full symbol and say it is
+    settled or delisted."""
+    name = re.compile(r"(?<![A-Z0-9])" + re.escape(symbol) + r"(?![A-Z0-9])")
+    marks = clocks(notice.text)
+    return {at for begin, end in _sentences(notice.text) if name.search(notice.text, begin, end)
+            and re.search(r"settle|delist", notice.text[begin:end], re.I)
+            for start, _, at in marks if begin <= start < end and low < at < high}
+
+
 def _stated(notice: Notice) -> set[int]:
     return {at for _, _, at in clocks(notice.text)}
 
@@ -198,9 +210,15 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                               "settlement clock 0 to 10 minutes before the data stop")
             relaunch = None
             if close is not None:
+                # The notices of this delisting: those stating the settlement clock, and earlier ones naming the
+                # contract itself that announced a clock it was postponed from (published inside the episode).
+                earlier = {notice.code: _settles(notice, symbol, notice.published_ms, close) for notice in named
+                           if notice.published_ms >= start // 1_000_000 and close not in stating[notice.code]
+                           and re.search(r"delist|settle", notice.title, re.I)}
                 firsts = sorted((notice.published_ms, notice.code) for notice in named
-                                if DELISTING.search(notice.title + " " + notice.text)
-                                and close in stating[notice.code] and notice.published_ms < close)
+                                if notice.published_ms < close and (
+                                    (close in stating[notice.code] and DELISTING.search(notice.title + " " + notice.text))
+                                    or earlier.get(notice.code)))
                 pre_close = firsts[0][0]
                 if pre_close < start // 1_000_000:
                     close, why = None, "the earliest notice stating the settlement clock precedes the relaunch"
@@ -213,7 +231,7 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                 continue
             sources = sorted({*start_sources, *(code for _, code in firsts)})
             for _, code in firsts:
-                quoted.setdefault(code, set()).add(close)
+                quoted.setdefault(code, set()).update({close} if close in stating[code] else earlier[code])
             built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start,
                           "events": [_status(instrument_id, "PRE_CLOSE", pre_close * 1_000_000, "delisting announced"),
                                      _status(instrument_id, "CLOSE", close * 1_000_000, "delisting settlement")],

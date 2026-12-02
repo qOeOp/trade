@@ -24,6 +24,9 @@ POSTPONED = notice("b", "2024-12-14 08:00", "Notice on OMG", "The delisting of O
                    "2025-01-31 09:00 (UTC). Please refer to the earlier notice.")
 FIRST_OMG = notice("c", "2024-12-06 04:00", "Binance Futures Will Delist OMGUSDT",
                    "Binance Futures will settle OMGUSDT at 2024-12-17 09:00 (UTC).")
+SPOT_OMG = notice("g", "2024-06-03 03:00", "Binance Will Delist OMG, WAVES on 2024-06-17",  # not this delisting
+                  "Users may continue trading OMGUSDT Perpetual Contracts. Binance Margin will delist the OMG pairs "
+                  "at 2024-06-12 06:00 (UTC).")
 LAUNCH = notice("d", "2025-01-20 06:00", "Binance Futures Will Launch USDⓈ-M SRMUSDT Perpetual Contract",
                 "Binance Futures will launch SRMUSDT at 2025-02-01 08:00 (UTC+0).")
 
@@ -53,7 +56,8 @@ class EpisodeTests(unittest.TestCase):
     def test_each_clock_comes_from_the_rules(self):
         found = self.build({"RAYUSDT": [(ms("2024-12-20 04:01"), None)],
                             "SRMUSDT": [(ms("2024-12-20 04:31"), ms("2025-02-01 08:00"))],
-                            "OMGUSDT": [(ms("2025-01-31 09:01"), None)]}, DELIST, POSTPONED, FIRST_OMG, LAUNCH)
+                            "OMGUSDT": [(ms("2025-01-31 09:01"), None)]}, DELIST, POSTPONED, FIRST_OMG, LAUNCH,
+                           SPOT_OMG)
         events = {item["instrument_id"]: (item["start_ns"], [(e["action"], e["ts_event"] // 10**6)
                                                             for e in item["events"]], item["sources"])
                   for item in found["manifest"]["episodes"]}
@@ -62,14 +66,17 @@ class EpisodeTests(unittest.TestCase):
             "RAYUSDT-E1-PERP.BINANCE": (0, closing + [("CLOSE", ms("2024-12-20 04:00"))], ["binance-" + "a" * 32 + ".json"]),
             "SRMUSDT-E1-PERP.BINANCE": (0, closing + [("CLOSE", ms("2024-12-20 04:30"))], ["binance-" + "a" * 32 + ".json"]),
             "SRMUSDT-E2-PERP.BINANCE": (ms("2025-02-01 08:00") * 10**6, [], ["binance-" + "d" * 32 + ".json"]),
-            # postponed: the earliest notice stating the final clock, not the first notice of the delisting
-            "OMGUSDT-E1-PERP.BINANCE": (0, [("PRE_CLOSE", ms("2024-12-14 08:00")), ("CLOSE", ms("2025-01-31 09:00"))],
-                                        ["binance-" + "b" * 32 + ".json"])})
-        self.assertEqual((found["uncovered"], found["unused"]), ({}, ["c" * 32]))
+            # postponed: the first notice of the delisting, the final clock
+            "OMGUSDT-E1-PERP.BINANCE": (0, [("PRE_CLOSE", ms("2024-12-06 04:00")), ("CLOSE", ms("2025-01-31 09:00"))],
+                                        ["binance-" + "b" * 32 + ".json", "binance-" + "c" * 32 + ".json"])})
+        self.assertEqual((found["uncovered"], found["unused"]), ({}, ["g" * 32]))
         files = {name: json.loads(data) for name, data in found["files"].items()}
         self.assertEqual(files["binance-" + "a" * 32 + ".json"]["excerpts"], [DELIST.text.split(" Users")[0]])
-        # an uncited notice is kept too: the next market day's bundle reads it again
         self.assertEqual(files["binance-" + "c" * 32 + ".json"]["excerpts"], [FIRST_OMG.text])
+        # an uncited notice is kept too: the next market day's bundle reads it again
+        unrelated = notice("f", "2024-01-01 00:00", "Binance Will Delist XYZ", "XYZ goes at 2024-01-05 09:00 (UTC).")
+        self.assertEqual(json.loads(self.build({}, unrelated)["files"]["binance-" + "f" * 32 + ".json"])["excerpts"],
+                         [unrelated.text])
         lifecycle.validate_lifecycle(found["manifest"], "2025-03-01", found["files"])
 
     def test_a_contract_without_one_clock_in_the_rules_is_uncovered(self):

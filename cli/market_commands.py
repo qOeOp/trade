@@ -306,7 +306,8 @@ COMMANDS = [
          option("--check", action="store_true", help="build and validate the bundle, write nothing"), OP_ID,
          epilog="""The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
 delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
-of the earliest such notice stating that clock; a contract that traded again starts a new episode at the one launch
+of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
+since postponed); a contract that traded again starts a new episode at the one launch
 clock 0 to 10 minutes before its first traded minute. A contract any of whose halts lacks such a clock is listed
 under uncovered and left out (its replay derives a CLOSE at its data end). No settlement price is stated, so no
 InstrumentClose is written. Every bundle reads again each announcement of the newest earlier one, so a later market
