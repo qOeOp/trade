@@ -125,6 +125,28 @@ for await (const { type, data } of run({ files, execArgv: ["--experimental-vm-mo
 writeFileSync(out, JSON.stringify(seen));
 '''
 
+# A run's or probe's Python processes import it first (sitecustomize): each notes, once, every file one of whose
+# functions runs. A test runner, and what it starts, notes nothing: a passing test examines nothing new.
+REACH = r'''
+import os, sys
+argv, events = sys.orig_argv, sys.monitoring.events
+if os.environ.get("DOCTOR_TESTS") or argv[1:2] and argv[1].endswith("pytest") or any(
+        a == "-m" and b in ("unittest", "pytest") for a, b in zip(argv, argv[1:])):
+    os.environ["DOCTOR_TESTS"] = "1"
+elif os.environ.get("DOCTOR_REACH") and sys.monitoring.get_tool(4) is None:
+    noted, out = set(), os.path.join(os.environ["DOCTOR_REACH"], str(os.getpid()))
+    def start(code, offset):
+        file = code.co_filename  # CO_NEWLOCALS: a function, no module or class body; a file, not <frozen os>
+        if code.co_flags & 2 and file not in noted and os.path.isabs(file) and "site-packages" not in file:
+            noted.add(file)
+            with open(out, "a") as notes:
+                notes.write(os.path.realpath(file) + "\n")
+        return sys.monitoring.DISABLE
+    sys.monitoring.use_tool_id(4, "doctor")
+    sys.monitoring.register_callback(4, events.PY_START, start)
+    sys.monitoring.set_events(4, events.PY_START)
+'''
+
 
 def git(*args: str) -> bytes:
     # From the top: ls-tree and archive read their paths, and their whole, from the current directory.
@@ -148,6 +170,26 @@ def installs(folder: Path, lock: Path) -> bool:
         return False
     return bool(held) and all(path in held and held[path].get("version") == entry.get("version")
                               for path, entry in named.items() if path and not entry.get("optional"))
+
+
+def checkouts() -> list[Path]:
+    """This repository's checkouts, this one first."""
+    return [Path(git("rev-parse", "--show-toplevel").decode().strip()), *(Path(line[9:]) for line in git(
+        "worktree", "list", "--porcelain").decode(errors="replace").splitlines() if line.startswith("worktree "))]
+
+
+@contextmanager
+def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
+    """(the environment under which Python processes note what ran; once it is left, the files of this repository's
+    checkouts a function of which ran), `path` kept on the import path."""
+    with tempfile.TemporaryDirectory(prefix="doctor-reach-") as name:
+        (Path(name) / "sitecustomize.py").write_text(REACH)
+        ran: list[str] = []
+        yield {"PYTHONPATH": os.pathsep.join(filter(None, (name, path))), "DOCTOR_REACH": name}, ran
+        roots = sorted((f"{home.resolve()}/" for home in checkouts()), key=len, reverse=True)  # innermost first
+        for file in {line for notes in Path(name).iterdir() if notes.name.isdigit() for line in notes.read_text().splitlines()}:
+            ran += [file[len(root):] for root in roots if file.startswith(root)][:1]
+        ran.sort()
 
 
 @contextmanager
@@ -180,8 +222,7 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 git("-C", str(root), "checkout", f"{rev}^", "--", *before)
             # A tree has no installed packages: each package reads an install of this repository's checkouts (this
             # one first) that holds every package at the version the tree's lock names.
-            homes = [Path(git("rev-parse", "--show-toplevel").decode().strip()), *(Path(line[9:]) for line in git(
-                "worktree", "list", "--porcelain").decode(errors="replace").splitlines() if line.startswith("worktree "))]
+            homes = checkouts()
             for package in {Path(path).parent for path in git("ls-tree", "-r", "--name-only", rev).decode(
                     errors="replace").splitlines() if Path(path).name == "package.json"}:
                 found = next((home / package / "node_modules" for home in homes if installs(
@@ -194,9 +235,10 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 git("worktree", "remove", "--force", str(root))
 
 
-def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool = False) -> tuple[Any, str]:
+def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool = False,
+          extra: dict[str, str] | None = None) -> tuple[Any, str]:
     """(the child's result or None, the end of its output); only `root` is importable as product code. `node` runs
-    `code` as a Node module instead of Python."""
+    `code` as a Node module instead of Python; `extra` is added to its environment."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "GIT_"))}
     with tempfile.TemporaryDirectory(prefix="doctor-out-") as name:
         out, script = Path(name) / "result.json", Path(name) / "child.mjs"
@@ -205,7 +247,7 @@ def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool
                 *(str(out) if arg == "OUT" else arg for arg in args)]
         try:
             started = subprocess.Popen(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                       errors="replace", env={**environment, "PYTHONPATH": str(root)},
+                                       errors="replace", env={**environment, "PYTHONPATH": str(root), **(extra or {})},
                                        start_new_session=True)
         except FileNotFoundError:
             return None, "node is not installed"
@@ -222,8 +264,9 @@ def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool
 
 
 def ask(root: Path, probe: Path, name: str, timeout: float) -> dict:
-    result, tail = child(root, CHILD, [str(root), "OUT", str(probe.resolve()), name, ""], timeout)
-    return result or {"state": "broken", "why": tail or "it returned nothing"}
+    with reach(str(root)) as (environment, ran):
+        result, tail = child(root, CHILD, [str(root), "OUT", str(probe.resolve()), name, ""], timeout, extra=environment)
+    return {**(result or {"state": "broken", "why": tail or "it returned nothing"}), "reached": ran}
 
 
 def verdict(main: dict, control: dict | None) -> str:
@@ -619,11 +662,12 @@ def run(args: argparse.Namespace) -> None:
     before = written(args.artifact)
     began = time.monotonic()
     status, left = None, False
-    with tempfile.TemporaryFile() as kept:
+    with tempfile.TemporaryFile() as kept, reach(os.environ.get("PYTHONPATH", "")) as (environment, ran):
         try:
             # A group of its own, so that what the command leaves in it is told from every other process; output to a
             # file, which no process it leaves holds open for the run to wait on.
-            started = subprocess.Popen(piped(args.command), stdout=kept, stderr=subprocess.STDOUT, start_new_session=True)
+            started = subprocess.Popen(piped(args.command), stdout=kept, stderr=subprocess.STDOUT,
+                                       env={**os.environ, **environment}, start_new_session=True)
         except OSError as error:
             kept.write(str(error).encode())
         else:
@@ -649,7 +693,7 @@ def run(args: argparse.Namespace) -> None:
         "kind": "run", "item": args.item, "subject": args.subject, "command": args.command, "cwd": str(Path.cwd()),
         "checkout": commit("HEAD"), "dirty": bool(git("status", "--porcelain").strip()), "exit": status,
         "seconds": round(time.monotonic() - began, 2), "output": f"{digest[:16]}.out", "output_bytes": len(output),
-        "output_sha256": digest, "stopped_in_group": left,
+        "output_sha256": digest, "stopped_in_group": left, "reached": ran,
         "skipped": sum(int(count) for count in re.findall(rb"skipped=(\d+)", output)),
         "artifact": str(args.artifact) if args.artifact else None,
         "artifact_sha256": None if not shown else hashlib.sha256(shown).hexdigest()})
@@ -853,6 +897,22 @@ def last(reading: dict) -> str:
     return (reading.get("why") or "none").splitlines()[-1]
 
 
+def idle(found: list[dict], rev: str, tops: dict[str, dict[str, Any]], wanted: Sequence[str]) -> str:
+    """Each wanted object's product Python files defining a function of which none ran in a run or probe outside
+    tests."""
+    ran = {path for row in found for reading in (row, row.get("main") or {}, row.get("control") or {})
+           for path in reading.get("reached", ())}
+    left: dict[str, list[str]] = {}
+    for path, text in blobs(rev).items():
+        top = owner(path, tops) or ""
+        if top in wanted and path.endswith(".py") and text and path not in ran and not path.startswith(NOT_PRODUCT) \
+                and not TEST.search(path):
+            with suppress(SyntaxError, ValueError):
+                if any(isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) for node in ast.walk(ast.parse(text))):
+                    left.setdefault(top, []).append(path if top == ROOT else path[len(top) + 1:])
+    return "; ".join(f"{top}: {', '.join(paths)}" for top, paths in sorted(left.items())) or "none"
+
+
 def report(args: argparse.Namespace) -> None:
     found = rows(args.directory)
     rev = commit(args.tree)
@@ -868,6 +928,8 @@ def report(args: argparse.Namespace) -> None:
         print(f"Scope, declared first: {', '.join(declared['items']) or 'no item'}; "
               f"{', '.join(declared['objects']) or 'no object'}. Nothing else is judged here.\n")
     print("Not exercised: " + (", ".join(missing) if missing else "nothing listed") + ".\n")
+    print("Python files of which no function ran outside tests (JavaScript and TypeScript not measured): "
+          f"{idle(found, rev, tops, declared['objects'] if declared else list(tops))}.\n")
     print(f"Evidence: {spent(found)}.\n")
     print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
