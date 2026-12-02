@@ -287,9 +287,9 @@ class DoctorTests(unittest.TestCase):
         with redirect_stdout(out):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
-        self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests", "changes"})
+        self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
         self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 2)
-        self.assertEqual((read["objects"]["changes"]["fixes"], read["objects"]["."]["fixes"]), (doctor.FIXED, 0))
+        self.assertEqual(read["objects"]["."]["fixes"], 0, "change notes a release consumed are no top-level file")
         self.assertEqual(list(read["fixed_files"]), ["shop/f0.py", "shop/f1.py", "shop/f10.py", *(f"shop/f{k}.py" for k in range(2, 9))])
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):

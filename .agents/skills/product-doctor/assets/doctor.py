@@ -327,6 +327,7 @@ def scan(args: argparse.Namespace) -> None:
                                         for name, row in tops.items()}
     fixed: dict[str, int] = {}
     # One change is one commit of the main line; a merge's title is the first line of its body.
+    table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
     log = git("log", "--first-parent", "-m", "--no-renames", f"--since={args.days} days ago", "--numstat", "-z",
               "--format=%x01%s%x02%b%x03", rev)
     for change in log.split(b"\x01")[1:]:
@@ -335,12 +336,12 @@ def scan(args: argparse.Namespace) -> None:
         is_fix = bool(re.match(r"fix(\(|:|!)", rest.lstrip() if title.startswith("Merge ") else title))
         touched = set()
         for added, removed, path in numstat(body):
-            # What the tree no longer holds counts for its top directory (changelog.d/ entries a release consumed).
-            name = owner(path, tops) or (path.split("/", 1)[0] if "/" in path else ROOT)
-            table.setdefault(name, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
-            touched.add(name)
-            table[name]["added"] += added
-            table[name]["removed"] += removed
+            # What no object holds counts for none (changelog.d/ entries a release consumed); top-level files for `.`.
+            name = owner(path, tops) or (None if "/" in path else ROOT)
+            if name:
+                touched.add(name)
+                table[name]["added"] += added
+                table[name]["removed"] += removed
             if is_fix and not path.endswith(".md") and not TEST.search(path):
                 fixed[path] = fixed.get(path, 0) + 1
         for name in touched:
