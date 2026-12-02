@@ -218,6 +218,39 @@ class DoctorTests(unittest.TestCase):
                     "--tree", "HEAD")
         self.assertTrue(idle().endswith(": none."))
 
+    def test_scan_reads_what_earlier_audits_reached_from_their_records(self):
+        self.commit({"shop/tax.py": "def rate(): return 2\n"})
+        self.call("scope", "find", "--items", "gates", "--objects", "shop", "--tree", "HEAD")
+        self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price; print(price.total(1))")
+        record = self.home / "record.json"
+        later = {"objects": ["shop"], "missing": ["gates/gone"], "reached": [], "examined": [["gates", "shop:failed"]],
+                 "unexamined": [["gone", "shop:x"]]}  # the same day, later; an item and a scenario lenses.md no longer list
+        record.write_text(json.dumps([  # newest first, as gh lists them
+            {"createdAt": "2026-12-01T10:00:00Z", "body": f"```doctor-coverage\n{json.dumps(later)}\n```"},
+            {"createdAt": "2026-12-01T09:30:00Z", "body": '```doctor-coverage\n{"examined": "gates"}\n```'},
+            {"createdAt": "2026-12-01T09:00:00Z", "body": self.call("report", "--tree", "HEAD")}]))
+        gh = self.home / "bin" / "gh"
+        gh.parent.mkdir()
+        gh.write_text(f"#!/bin/sh\ncat {record}\n")
+        gh.chmod(0o755)
+        def scan() -> dict:
+            out = io.StringIO()
+            with redirect_stdout(out), mock.patch.dict(os.environ, {"PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}):
+                doctor.main(["scan", "--tree", "HEAD"])
+            return json.loads(out.getvalue())
+
+        found = scan()
+        gh.write_text("#!/bin/sh\necho 'no network' >&2\nexit 1\n")
+        unread = scan()
+        self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01"])
+        shop = found["objects"]["shop"]
+        self.assertEqual(shop.get("audits"), {"Correctness": "2026-12-01"})
+        self.assertEqual(shop.get("never_ran"), ["tax.py"])
+        self.assertEqual(shop.get("unreached"), ["gates/partial"])
+        self.assertEqual(found["objects"]["tests"].get("audits"), {})
+        self.assertEqual(unread.get("records"), "unread: no network")
+        self.assertIn("shop", unread["objects"])
+
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
         self.call("run", "gates", "shop:empty", "--", "sh", "-c", "sleep 60 & echo $!")

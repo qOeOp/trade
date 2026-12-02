@@ -315,6 +315,73 @@ def items() -> dict[str, list[str]]:
     return {name: subjects.split() for name, subjects in found}
 
 
+def groups() -> dict[str, str]:
+    """{item: the lenses.md group it is listed under}."""
+    group, found = "", {}
+    for line in LENSES.read_text().splitlines():
+        group = line[3:] if line.startswith("## ") else group
+        if listed := ITEM.match(line):
+            found[listed[1]] = group
+    return found
+
+
+def records() -> list[tuple[str, dict]] | str:
+    """(day, coverage) of each earlier audit's record, oldest first; or why they could not be read."""
+    try:
+        done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
+                               "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
+        issues = json.loads(done.stdout) if not done.returncode else None
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return f"unread: {error}"
+    if issues is None:
+        return f"unread: {(done.stderr.strip().splitlines() or ['gh failed'])[-1]}"
+    found = []
+    for issue in issues:
+        for block in re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL):
+            with suppress(ValueError):
+                coverage = json.loads(block)
+                # One of another shape is no record of this one: names as strings, (item, subject) pairs.
+                if isinstance(coverage, dict) and all(
+                        isinstance(coverage.get(key, []), list) and all(
+                            isinstance(entry, str) if key in ("objects", "missing", "reached") else isinstance(
+                                entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
+                            for entry in coverage.get(key, []))
+                        for key in ("objects", "missing", "unexamined", "examined", "reached")):
+                    found.append((issue["createdAt"], coverage))
+    return [(at[:10], coverage) for at, coverage in sorted(found, key=lambda pair: pair[0])]
+
+
+def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], rev: str) -> list[str] | str:
+    """Gives each object of `table` what the earlier audits' records say: each lens group's last day (`audits`), the
+    scenarios they named not exercised or not examined that none exercised later (`unreached`) and, once audited, its
+    Python files of which no function ran in any (`never_ran`). Returns the records' days, or why none was read."""
+    found, named, listed, ran = records(), groups(), items(), set()
+    if isinstance(found, str):
+        return found
+    open_: dict[str, dict[tuple[str, str], None]] = {name: {} for name in table}
+    for day, coverage in found:
+        ran |= set(coverage.get("reached", []))
+        for item, subject in coverage.get("examined", []):  # an item lenses.md no longer lists is history
+            for top in (covers(subject, tops) & table.keys()) if item in named else ():
+                table[top].setdefault("audits", {})[named[item]] = day
+                for key in ((item, split(subject)[1]), (item, ANY)):
+                    open_[top].pop(key, None)
+        named_open = [(item, split(subject)[1], covers(subject, tops)) for item, subject in coverage.get("unexamined", [])]
+        named_open += [(item, scenario, set(coverage.get("objects", []))) for wanted in coverage.get("missing", [])
+                       if " " not in wanted for item, _, scenario in [wanted.partition("/")]
+                       if (scenario or ANY) in [*listed.get(item, []), ANY]]  # a scenario lenses.md dropped is history
+        for item, scenario, where in named_open:
+            for top in (where & table.keys()) if item in named else ():
+                open_[top][item, scenario or ANY] = None
+    for top, keys in open_.items():
+        table[top].setdefault("audits", {})
+        if keys:
+            table[top]["unreached"] = [f"{item}/{scenario}" for item, scenario in keys][:10]
+    for top, paths in idle(ran, rev, tops, [name for name in table if table[name]["audits"]]).items():
+        table[top]["never_ran"] = paths[:10]
+    return [day for day, _ in found]
+
+
 def spelled(path: bytes) -> str:
     """A path as a subject writes it: what a subject or a table gives a meaning is percent-encoded."""
     return re.sub(r"[%+:|,@`\s\x00-\x1f\x7f\udc80-\udcff]",
@@ -467,7 +534,9 @@ def scan(args: argparse.Namespace) -> None:
         quiet = table[owner(path, tops) or ROOT].setdefault("quiet", {})
         if len(quiet) < 5:
             quiet[path] = day
-    print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most)}, indent=1))
+    audits = history(table, tops, rev)
+    print(json.dumps({"tree": rev, "days": args.days, "records": audits, "objects": table, "fixed_files": dict(most)},
+                     indent=1))
 
 
 def net(args: argparse.Namespace) -> None:
@@ -913,11 +982,14 @@ def last(reading: dict) -> str:
     return (reading.get("why") or "none").splitlines()[-1]
 
 
-def idle(found: list[dict], rev: str, tops: dict[str, dict[str, Any]], wanted: Sequence[str]) -> str:
-    """Each wanted object's product Python files defining a function of which none ran in a run or probe outside
-    tests."""
-    ran = {path for row in found for reading in (row, row.get("main") or {}, row.get("control") or {})
-           for path in reading.get("reached", ())}
+def reached(found: list[dict]) -> set[str]:
+    """The files a function of which ran in a run or probe outside tests."""
+    return {path for row in found for reading in (row, row.get("main") or {}, row.get("control") or {})
+            for path in reading.get("reached", ())}
+
+
+def idle(ran: set[str], rev: str, tops: dict[str, dict[str, Any]], wanted: Sequence[str]) -> dict[str, list[str]]:
+    """{object: its product Python files defining a function, of which none is in `ran`} for the wanted objects."""
     left: dict[str, list[str]] = {}
     for path, text in blobs(rev).items():
         top = owner(path, tops) or ""
@@ -926,7 +998,7 @@ def idle(found: list[dict], rev: str, tops: dict[str, dict[str, Any]], wanted: S
             with suppress(SyntaxError, ValueError):
                 if any(isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) for node in ast.walk(ast.parse(text))):
                     left.setdefault(top, []).append(path if top == ROOT else path[len(top) + 1:])
-    return "; ".join(f"{top}: {', '.join(paths)}" for top, paths in sorted(left.items())) or "none"
+    return left
 
 
 def report(args: argparse.Namespace) -> None:
@@ -936,6 +1008,8 @@ def report(args: argparse.Namespace) -> None:
     table, missing = coverage(found, tops)
     late = stopped(found)
     declared = next((row for row in found if row["kind"] == "scope"), None)
+    wanted = declared["objects"] if declared else list(tops)
+    left = idle(reached(found), rev, tops, wanted)
     whole = not missing and not late
     title = (f"{'Themed' if whole else 'Partial themed'} audit: {declared['theme']}" if declared
              else "Full audit" if whole else "Partial audit")
@@ -946,7 +1020,7 @@ def report(args: argparse.Namespace) -> None:
     print("Not exercised: " + (", ".join(missing) if missing else "nothing listed") + ".\n")
     print("Python files no function of which ran in a Python process a run or probe started outside tests (a container, "
           "a service already running, `python -I`, an own environment and JavaScript are not seen): "
-          f"{idle(found, rev, tops, declared['objects'] if declared else list(tops))}.\n")
+          f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
     print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
@@ -980,6 +1054,11 @@ def report(args: argparse.Namespace) -> None:
           f"{list(verdicts.values()).count('overturned')}. "
           f"Shown by a refuter's own probe too: "
           f"{sum(verdicts[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
+    # Kept verbatim in the record, from which a later `scan` reads what this audit reached.
+    print("\n```doctor-coverage\n" + json.dumps({
+        "tree": rev, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
+        "examined": sorted(key for key, entries in table.items() if any(said in ("examined", "failed") for _, said in entries)),
+        "reached": sorted(reached(found))}) + "\n```")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -997,7 +1076,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     def named(text: str) -> list[str]:
         return [part for part in text.split(",") if part]
 
-    zero = commands.add_parser("scan", help="list the tree's objects with what changed, and the files fixed most")
+    said = ("list the tree's objects with what changed and fixed in the window, their `quiet` files left longest and "
+            "what earlier audits' records reached, and the files fixed most")
+    zero = commands.add_parser("scan", help=said, description=said)
     zero.add_argument("--days", type=int, default=14)
     zero.set_defaults(function=scan)
     lean = commands.add_parser("slim", help="list whole mechanisms a slimming audit starts from: definitions nothing "

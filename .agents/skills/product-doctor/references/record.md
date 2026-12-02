@@ -54,7 +54,7 @@ records stay as written.
 | Net change | mechanisms, branches, rules and skill words the proposals add and remove |
 
 ## Findings
-The `doctor.py report` finding table and its last line; claims the independent rerun overturned, of how many; then
+The `doctor.py report` finding table and the lines after it; claims the independent rerun overturned, of how many; then
 one line per issue: its link and the remedy kind. State is never copied.
 
 ## Removal list
