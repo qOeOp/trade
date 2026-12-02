@@ -44,6 +44,15 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.3 (2026-12-02)
+
+- Breaking: `market lifecycle` builds the lifecycle bundle itself from Binance's official announcements: it takes
+  announcement codes (`--notice-code`), rereads every announcement of the newest earlier lifecycle bundle, matches
+  them against the halts of the market day's stored trades and sets every PRE_CLOSE, CLOSE and relaunch clock by fixed
+  rules (`market/notices.py`); a contract whose clocks the notices do not give is reported `uncovered` and left out.
+  `--check` builds and validates without writing. `--manifest` and `--notice` are removed: no lifecycle clock is
+  written by hand.
+
 ## 0.6.2 (2026-12-01)
 
 - Breaking (deploy): the one-time move of the v0.5 ledger from the research repository's branch `v0.5` onto `main`
