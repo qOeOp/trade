@@ -92,39 +92,48 @@ def export_fingerprint(inputs: Mapping, semantic: bool) -> dict:
     return {"export_content_sha256": total.hexdigest()}
 
 
-def record_lifecycle(profile, market, at: str | None, manifest: Path, notices: list[Path], op_id: str | None = None) -> dict:
-    """Write the lifecycle evidence bundle lifecycle-<market_day> of one market day: the manifest
-    (lifecycle.json, native-lifecycle-v1) with the exchange notices it cites as sources, validated
-    by market.validate_lifecycle against the market day before anything is written. The bundle is
-    immutable; a correction is a new market day's bundle."""
+def record_lifecycle(profile, market, at: str | None, codes: list[str], check: bool = False,
+                     op_id: str | None = None) -> dict:
+    """Write the lifecycle evidence bundle lifecycle-<market_day> of one market day from Binance's notices
+    (market.notice_episodes): the announcements `codes` and every announcement the newest earlier lifecycle bundle
+    cites, read again from the exchange and matched against the halts of the market day's stored trades. The manifest
+    (lifecycle.json, native-lifecycle-v1) and the notice files it cites are validated by market.validate_lifecycle
+    before anything is written; `check` writes nothing. The bundle is immutable; a correction is a new market day's
+    bundle. Contracts whose clocks the notices do not give are reported uncovered and left out."""
+    from market import notices
     adapter = seams.current.market(market)
     market_day = adapter.resolve_day(at)
-    data = _regular_bytes(Path(manifest), LIFECYCLE)
-    files = {LIFECYCLE: data}
-    for path in notices or ():
-        path = Path(path)
-        if path.name in files:
-            raise refuse("LIFECYCLE_INPUT", f"two sources are named {path.name}", missing=(path.name,))
-        files[path.name] = _regular_bytes(path, path.name)
-    try:
-        body = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise refuse("LIFECYCLE_INPUT", f"{manifest} is not JSON", missing=(LIFECYCLE,)) from exc
-    episodes = adapter.validate_lifecycle(body, market_day, files)
     bundle = f"lifecycle-{market_day}"
+    for code in codes or ():
+        if not notices.CODE.fullmatch(code):
+            raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
+                         missing=(code,))
+    with db.connect(profile, "reader") as conn:
+        extends = evidence.latest_before(conn, "lifecycle", "lifecycle-", bundle)
+        held = evidence.load_bundle(conn, extends)["files"] if extends else {}
+    earlier = sorted(match.group(1) for name in held if (match := notices.FILE.fullmatch(name)))
+    wanted = list(dict.fromkeys([*earlier, *(codes or ())]))
+    if not wanted:
+        raise refuse("LIFECYCLE_INPUT", "no announcement to read and no earlier lifecycle bundle: give --notice-code",
+                      missing=("--notice-code",))
+    found = notices.notice_episodes(adapter.trade_halts(market_day), notices.read_notices(wanted), market_day)
+    if found["manifest"] is None:
+        raise refuse("LIFECYCLE_INPUT", "the notices cover no halted contract of the market day",
+                     missing=tuple(sorted(found["uncovered"])[:20]) or ("--notice-code",))
+    files = {LIFECYCLE: (json.dumps(found["manifest"], indent=1, sort_keys=True) + "\n").encode("utf-8"),
+             **found["files"]}
+    episodes = adapter.validate_lifecycle(found["manifest"], market_day, files)
     digests = evidence.digests(files)
-    with db.connect(profile, "writer") as conn:
-        written = db.write(conn, "record_lifecycle", {"bundle": bundle, "files": digests}, "evidence_bundle",
-                           lambda c, op: evidence.write_files(c, bundle, files, kind="lifecycle", op_id=op), op_id=op_id)
-    return {"bundle": bundle, "market_day": market_day, "files": digests,
-            "episodes": {symbol: len(found) for symbol, found in episodes.items()},
+    written = {"write_status": "not_written", "commit": None}
+    if not check:
+        with db.connect(profile, "writer") as conn:
+            written = db.write(conn, "record_lifecycle", {"bundle": bundle, "files": digests}, "evidence_bundle",
+                               lambda c, op: evidence.write_files(c, bundle, files, kind="lifecycle", op_id=op),
+                               op_id=op_id)
+    return {"bundle": bundle, "market_day": market_day, "extends": extends, "files": digests,
+            "episodes": {symbol: len(items) for symbol, items in episodes.items()},
+            "uncovered": found["uncovered"], "unused_notices": found["unused"],
             "write_status": written["write_status"], "ledger_commit": written["commit"]}
-
-
-def _regular_bytes(path: Path, name: str) -> bytes:
-    if path.is_symlink() or not path.is_file():
-        raise refuse("LIFECYCLE_INPUT", f"{path} is missing, a link or not a regular file", missing=(name,))
-    return path.read_bytes()
 
 
 def cleanup(inputs: Mapping | None) -> None:

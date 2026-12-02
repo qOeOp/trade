@@ -114,12 +114,12 @@ def market_follow(args):
 
 
 def market_lifecycle(args):
-    """The lifecycle evidence bundle lifecycle-<market_day> of a market day, from its manifest and the exchange
-    notices it cites (registration.record_lifecycle)."""
+    """The lifecycle evidence bundle lifecycle-<market_day> of a market day, from Binance's notices and the stored
+    trades (registration.record_lifecycle)."""
     from registration import inputs
     profile = db.profile(args.ledger, holds="research")
-    return inputs.record_lifecycle(profile, profiles.market(args.market), args.market_day, Path(args.manifest),
-                                   [Path(item) for item in args.notices or ()], args.op_id)
+    return inputs.record_lifecycle(profile, profiles.market(args.market), args.market_day, args.notice_codes,
+                                   args.check, args.op_id)
 
 
 def market_coverage(args):
@@ -289,17 +289,29 @@ COMMANDS = [
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "
                 "market.follow.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "
                 "older than 26 hours; skipped months are not."),
-    command(market_lifecycle, "market", "lifecycle", "write the lifecycle bundle of a market day", (
-        "the market day of --market-day (reader); --manifest and each --notice, validated against that market day before "
-        "anything is written",
-        "the ledger bundle lifecycle-<market day> (lifecycle.json and the notices); the same content again is "
-        "a replay",
-        "bundle, market_day, files {path: sha256}, episodes (count per contract), write_status, ledger_commit",
-        "LIFECYCLE_INPUT (a file missing, not regular or not JSON, or the manifest does not fit the market day); "
-        "BUNDLE_EXISTS (a different manifest; a correction belongs to a new market day); "
+    command(market_lifecycle, "market", "lifecycle", "write the lifecycle bundle of a market day from Binance notices", (
+        "the market day of --market-day and the halts of its stored trades (reader); the newest earlier lifecycle "
+        "bundle; each announcement it cites and each --notice-code, read from Binance's CMS API 3 s apart",
+        "the ledger bundle lifecycle-<market day> (lifecycle.json and the notices it cites), nothing with --check; "
+        "the same content again is a replay",
+        "bundle, market_day, extends (the earlier bundle read), files {path: sha256}, episodes (count per contract), "
+        "uncovered {symbol: [{stop, resume, reason}]}, unused_notices, write_status, ledger_commit",
+        "LIFECYCLE_INPUT (not an announcement code, not a published announcement, no contract covered, or the "
+        "manifest does not fit the market day); SOURCE_UNREACHABLE (an announcement did not answer 200); "
+        "BUNDLE_EXISTS (different content; a correction belongs to a new market day); "
         "MARKET_DAY_UNRESOLVED"),
-         LEDGER, MARKET, MARKET_DAY, option("--manifest", required=True, help="lifecycle.json (native-lifecycle-v1)"),
-         option("--notice", action="append", dest="notices", default=[], help="an exchange notice it cites"), OP_ID),
+         LEDGER, MARKET, MARKET_DAY,
+         option("--notice-code", action="append", dest="notice_codes", default=[],
+                help="a Binance announcement code (32 hex digits) of a delisting or relaunch"),
+         option("--check", action="store_true", help="build and validate the bundle, write nothing"), OP_ID,
+         epilog="""The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
+delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
+of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
+since postponed); a contract that traded again starts a new episode at the one launch
+clock 0 to 10 minutes before its first traded minute. A contract any of whose halts lacks such a clock is listed
+under uncovered and left out (its replay derives a CLOSE at its data end). No settlement price is stated, so no
+InstrumentClose is written. Every bundle reads again each announcement of the newest earlier one, so a later market
+day needs only the announcements published since."""),
     command(market_coverage, "market", "coverage", "per-contract coverage facts at a market day", (
         "bars, mark prices, funding, quotes, trades, metrics, instruments and universe members at --market-day "
         "(reader); without --symbols, every member of the months [--start, --end) touches; with --lifecycle-bundle, "

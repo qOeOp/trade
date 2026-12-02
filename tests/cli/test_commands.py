@@ -15,10 +15,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from ledger import db, strategies
+from market import notices
+from registration import inputs, seams
 from shared import profiles
 from shared.refusals import CATALOGUE
 from tests.market.directory import directory, seed
@@ -165,6 +168,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reviewed["precheck_trial"], found["trial_id"])
         return reviewed["review_id"]
 
+    def lifecycle(self, market_day: str) -> dict:
+        """market lifecycle's function on the temporary ledger, with one notice and one halt standing in for Binance's
+        CMS API and the stored trades (the fixture contract never halts)."""
+        code = "a" * 32
+        raw = json.dumps({"success": True, "data": {"code": code, "publishDate": END - 2 * DAY, "title": "Binance "
+                          "Futures Will Delist BTCUSDT", "body": "<p>Binance Futures will settle BTCUSDT at "
+                          "2026-01-31 23:55 (UTC).</p>"}}).encode()
+
+        class Halted(seams.Market):
+            def trade_halts(self, market_day):
+                return {"BTCUSDT": [(END, None)]}
+        with mock.patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)}), seams.use(market=Halted), \
+                mock.patch.object(notices, "fetch_notice", lambda found: raw), mock.patch.object(notices.time, "sleep"):
+            return inputs.record_lifecycle(db.profile(self.ledger, holds="research"), profiles.market(None), market_day,
+                                           [code])
+
     def test_a_research_line_from_selection_to_the_comparison(self):
         ledger = ("--ledger", self.ledger)
         # Service and reads
@@ -251,13 +270,10 @@ class CommandTests(unittest.TestCase):
         commit = coverage["market_day"]
         self.assertEqual((coverage["scope"]["symbols"], coverage["scope"]["expanded"]), (["BTCUSDT"], True))
         self.assertEqual(coverage["coverage"][0]["last"]["missing_minutes"], 0)
-        manifest = self.write("lifecycle.json", {"format": "native-lifecycle-v1", "market_day": commit, "episodes": [
-            {"symbol": "BTCUSDT", "instrument_id": "BTCUSDT-E1-PERP.BINANCE", "start_ns": 0, "sources": ["notice.txt"],
-             "events": []}]})
-        notice = self.write("notice.txt", "the exchange notice")
-        written = self.ok("market", "lifecycle", *ledger, "--manifest", manifest, "--notice", notice)
-        self.assertEqual((written["bundle"], written["episodes"]), (f"lifecycle-{commit}", {"BTCUSDT": 1}))
-        self.refused("LIFECYCLE_INPUT", "market", "lifecycle", *ledger, "--manifest", manifest)
+        self.refused("LIFECYCLE_INPUT", "market", "lifecycle", *ledger, "--notice-code", "not-a-code")
+        written = self.lifecycle(commit)
+        self.assertEqual((written["bundle"], written["episodes"], written["uncovered"]),
+                         (f"lifecycle-{commit}", {"BTCUSDT": 1}, {}))
         listed = self.ok("market", "coverage", "--symbols", "BTCUSDT", "--start", "2025-12-31T00:00:00Z",
                          "--end", "2026-01-02T00:00:00Z", *ledger, "--lifecycle-bundle", written["bundle"])
         self.assertEqual((listed["lifecycle_missing"], len(listed["lifecycle"]["BTCUSDT"])), ([], 1))

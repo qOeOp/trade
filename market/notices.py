@@ -1,0 +1,282 @@
+"""Lifecycle episodes from the exchange's notices (`market.fetch_notice`, `market.notice_episodes`).
+
+The clocks of a lifecycle bundle are a trust boundary: a PRE_CLOSE chosen by hand could end a replay's exposure before
+a loss. So the clocks come only from Binance's official announcements, read through its CMS API, and from fixed
+rules against the stored trades (`market.trade_halts`); whoever runs the command chooses only which notices to read.
+
+- A notice names a contract when its title or text holds the contract's symbol or its base asset as a whole word.
+- A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" both are UTC.
+- CLOSE of a halt: the one clock, stated by a delisting notice that names the contract and was published before
+  it, that lies 0 to 10 minutes before the stored data stop. None or two different ones: the contract is uncovered.
+- PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
+  notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
+  under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
+  before CLOSE (a delisting postponed since).
+- A halt the contract traded again after starts a new episode at the one clock a launch notice naming the contract
+  states 0 to 10 minutes before the first traded minute; none or two: uncovered.
+- A contract is listed only when every halt of it is covered; nothing is guessed. No settlement price is stated by
+  the notices, so no InstrumentClose is written.
+
+Each notice read is kept as its identity, the SHA-256 of its code, publication time, title and body (canonical JSON)
+and the sentences stating the clocks it is cited for (one not cited: every sentence stating a clock); the next
+market day's bundle reads them all again.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+import hashlib
+import html
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+
+from shared.refusals import refuse
+
+
+API = "https://www.binance.com/bapi/composite/v1/public/cms/article/detail/query?articleCode={}"
+PAGE = "https://www.binance.com/en/support/announcement/{}"
+CODE = re.compile(r"[0-9a-f]{32}")
+FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
+PACE_S = 3  # between two requests to the CMS API
+LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
+MINUTE_MS = 60_000
+DELISTING = re.compile(r"delist|settle|terminat|remov|swap|migrat|merg|rebrand|redenominat|suspend", re.I)
+LAUNCH = re.compile(r"launch", re.I)
+_DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s*(?:at\s*)?\(?\s*(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM)\b)?", re.I)
+_UTC = re.compile(r"\s*\(?\s*UTC\b(?!\s*[+-]\s*0*[1-9])", re.I)  # UTC, UTC+0, not UTC+8
+_JOIN = re.compile(r"\s*(?:,|and)\s*", re.I)
+_BLOCKS = frozenset({"p", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "br", "div"})
+
+
+@dataclass(frozen=True)
+class Notice:
+    code: str
+    published_ms: int
+    title: str
+    text: str
+    sha256: str
+
+
+def fetch_notice(code: str) -> bytes:
+    """market.fetch_notice: the CMS API response of one announcement (SOURCE_UNREACHABLE on any other answer than 200)."""
+    if not CODE.fullmatch(code):
+        raise refuse("LIFECYCLE_INPUT", f"{code!r} is not a Binance announcement code (32 hexadecimal digits)",
+                     missing=(code,))
+    request = urllib.request.Request(API.format(code), headers={"User-Agent": "trade-research"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            if answer.status != 200:
+                raise refuse("SOURCE_UNREACHABLE", f"announcement {code} answered {answer.status}", missing=(code,))
+            return answer.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise refuse("SOURCE_UNREACHABLE", f"announcement {code} could not be read: {exc}", missing=(code,)) from exc
+
+
+def read_notices(codes: list[str]) -> dict[str, Notice]:
+    """{code: Notice} of each code, read one after another, PACE_S seconds apart; the first failure stops it."""
+    found: dict[str, Notice] = {}
+    for index, code in enumerate(codes):
+        if index:
+            time.sleep(PACE_S)
+        found[code] = parse_notice(code, fetch_notice(code))
+    return found
+
+
+def parse_notice(code: str, raw: bytes) -> Notice:
+    """The announcement `code` of one API response (LIFECYCLE_INPUT when it is not that announcement)."""
+    try:
+        answer = json.loads(raw.decode("utf-8"))
+        data = answer["data"]
+        if not answer.get("success") or data["code"] != code:
+            raise ValueError("not this announcement")
+        published, title, body = data["publishDate"], data["title"], data["body"]
+        if type(published) is not int or not isinstance(title, str) or not isinstance(body, str):
+            raise ValueError("no publication time, title or body")
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise refuse("LIFECYCLE_INPUT", f"announcement {code} is no published Binance announcement ({exc})",
+                     missing=(code,)) from exc
+    # The hash covers the announcement's own fields: the response also lists the catalog's newest announcements.
+    own = json.dumps({"code": code, "publishDate": published, "title": title, "body": body}, sort_keys=True,
+                     ensure_ascii=False, separators=(",", ":"))
+    return Notice(code, published, title, re.sub(r"\s+", " ", _text(body)).strip(),
+                  hashlib.sha256(own.encode("utf-8")).hexdigest())
+
+
+def _text(body: str) -> str:
+    try:
+        tree = json.loads(body)
+    except ValueError:
+        return html.unescape(re.sub(r"<[^>]+>", " ", body))
+
+    def walk(node) -> str:
+        if isinstance(node, list):
+            return "".join(walk(child) for child in node)
+        if not isinstance(node, dict):
+            return ""
+        own = node.get("text")
+        return (own if isinstance(own, str) else "") + walk(node.get("child") or []) + (" " if node.get("tag") in _BLOCKS else "")
+    return html.unescape(walk(tree))
+
+
+def clocks(text: str) -> list[tuple[int, int, int]]:
+    """(start, end, UTC milliseconds) of each clock the text marks UTC, in text order."""
+    found = [match for match in _DATE_TIME.finditer(text)]
+    utc = [False] * len(found)
+    for index in range(len(found) - 1, -1, -1):
+        after = found[index].end()
+        if _UTC.match(text, after):
+            utc[index] = True
+        elif index + 1 < len(found) and utc[index + 1]:
+            joined = _JOIN.match(text, after)
+            utc[index] = joined is not None and joined.end() == found[index + 1].start()
+    out = []
+    for match, marked in zip(found, utc, strict=True):
+        if not marked:
+            continue
+        year, month, day, hour, minute = (int(match.group(i)) for i in range(1, 6))
+        meridiem = (match.group(6) or "").upper()
+        hour = hour % 12 + 12 if meridiem == "PM" else (hour % 12 if meridiem == "AM" else hour)
+        try:
+            at = datetime(year, month, day, hour, minute, tzinfo=UTC)
+        except ValueError:
+            continue
+        out.append((match.start(), match.end(), int(at.timestamp()) * 1000))
+    return out
+
+
+def _names(notice: Notice, symbol: str) -> bool:
+    base = symbol.removesuffix("USDT")
+    pattern = re.compile(r"(?<![A-Z0-9])(?:" + re.escape(symbol) + "|" + re.escape(base) + r")(?![A-Z0-9])")
+    return bool(pattern.search(notice.title) or pattern.search(notice.text))
+
+
+def _settles(notice: Notice, symbol: str, low: int, high: int) -> set[int]:
+    """The clocks in (low, high) of the notice's sentences that name the contract by its full symbol and say it is
+    settled or delisted."""
+    name = re.compile(r"(?<![A-Z0-9])" + re.escape(symbol) + r"(?![A-Z0-9])")
+    marks = clocks(notice.text)
+    return {at for begin, end in _sentences(notice.text) if name.search(notice.text, begin, end)
+            and re.search(r"settle|delist", notice.text[begin:end], re.I)
+            for start, _, at in marks if begin <= start < end and low < at < high}
+
+
+def _stated(notice: Notice) -> set[int]:
+    return {at for _, _, at in clocks(notice.text)}
+
+
+def _one(candidates: set[int], what: str) -> tuple[int | None, str | None]:
+    if len(candidates) == 1:
+        return next(iter(candidates)), None
+    return None, (f"no notice states a {what}" if not candidates else
+                  f"the notices state {len(candidates)} different {what}s")
+
+
+def _iso(ms: int | None) -> str | None:
+    return None if ms is None else datetime.fromtimestamp(ms / 1000, UTC).isoformat()
+
+
+def _status(instrument_id: str, action: str, ns: int, reason: str) -> dict:
+    return {"type": "InstrumentStatus", "instrument_id": instrument_id, "action": action, "ts_event": ns,
+            "ts_init": ns, "reason": reason, "trading_event": None, "is_trading": None, "is_quoting": None,
+            "is_short_sell_restricted": None}
+
+
+def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: Mapping[str, Notice],
+                    market_day: str) -> dict:
+    """market.notice_episodes: {manifest, files, uncovered, unused} of the halted contracts (`market.trade_halts`, in
+    ms) and the notices read, by the rules of this module. `manifest` is the native-lifecycle-v1 body (None when no
+    contract is covered), `files` the notice files it cites, `uncovered` {symbol: [{stop, resume, reason}]} and
+    `unused` the codes no episode cites."""
+    from market.export import native_symbol
+    episodes: list[dict] = []
+    uncovered: dict[str, list[dict]] = {}
+    cited: dict[str, set[int]] = {}  # code -> the clocks it is cited for
+    for symbol in sorted(halts):
+        named = [notice for notice in notices.values() if _names(notice, symbol)]
+        built: list[dict] = []
+        quoted: dict[str, set[int]] = {}
+        start_sources: list[str] = []
+        start, problems = 0, []
+        for number, (stop, resume) in enumerate(halts[symbol], start=1):
+            instrument_id = native_symbol(symbol, number)
+            stating = {notice.code: _stated(notice) for notice in named}
+            close, why = _one({at for notice in named if DELISTING.search(notice.title + " " + notice.text)
+                               for at in stating[notice.code] if notice.published_ms < at and 0 <= stop - at <= LEAD_MS},
+                              "settlement clock 0 to 10 minutes before the data stop")
+            relaunch = None
+            if close is not None:
+                # The notices of this delisting: those stating the settlement clock, and earlier ones naming the
+                # contract itself that announced a clock it was postponed from (published inside the episode).
+                earlier = {notice.code: _settles(notice, symbol, notice.published_ms, close) for notice in named
+                           if notice.published_ms >= start // 1_000_000 and close not in stating[notice.code]
+                           and re.search(r"delist|settle", notice.title, re.I)}
+                firsts = sorted((notice.published_ms, notice.code) for notice in named
+                                if notice.published_ms < close and (
+                                    (close in stating[notice.code] and DELISTING.search(notice.title + " " + notice.text))
+                                    or earlier.get(notice.code)))
+                pre_close = firsts[0][0]
+                if pre_close < start // 1_000_000:
+                    close, why = None, "the earliest notice stating the settlement clock precedes the relaunch"
+            if close is not None and resume is not None:
+                relaunch, why = _one({at for notice in named if LAUNCH.search(notice.title) for at in stating[notice.code]
+                                      if close < at and 0 <= resume - at <= LEAD_MS},
+                                     "launch clock 0 to 10 minutes before the first traded minute")
+            if close is None or (resume is not None and relaunch is None):
+                problems.append({"stop": _iso(stop), "resume": _iso(resume), "reason": why})
+                continue
+            sources = sorted({*start_sources, *(code for _, code in firsts)})
+            for _, code in firsts:
+                quoted.setdefault(code, set()).update({close} if close in stating[code] else earlier[code])
+            built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start,
+                          "events": [_status(instrument_id, "PRE_CLOSE", pre_close * 1_000_000, "delisting announced"),
+                                     _status(instrument_id, "CLOSE", close * 1_000_000, "delisting settlement")],
+                          "sources": [f"binance-{code}.json" for code in sources]})
+            if relaunch is not None:
+                launches = sorted(notice.code for notice in named if LAUNCH.search(notice.title)
+                                  and relaunch in stating[notice.code])
+                for code in launches:
+                    quoted.setdefault(code, set()).add(relaunch)
+                start, start_sources = relaunch * 1_000_000, launches
+        if problems:
+            uncovered[symbol] = problems
+            continue
+        if halts[symbol] and halts[symbol][-1][1] is not None:  # it trades on after its last relaunch
+            instrument_id = native_symbol(symbol, len(halts[symbol]) + 1)
+            built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start, "events": [],
+                          "sources": [f"binance-{code}.json" for code in start_sources]})
+        episodes += built
+        for code, at in quoted.items():
+            cited.setdefault(code, set()).update(at)
+    # Every notice read is kept, cited or not: a delisting announced before a market day often halts only after it,
+    # and the next bundle reads again only the notices this one keeps.
+    files = {f"binance-{code}.json": _notice_file(notices[code], cited.get(code)) for code in sorted(notices)}
+    manifest = None if not episodes else {"format": "native-lifecycle-v1", "market_day": market_day,
+                                          "episodes": episodes}
+    return {"manifest": manifest, "files": files, "uncovered": uncovered,
+            "unused": sorted(set(notices) - set(cited))}
+
+
+def _sentences(text: str) -> list[tuple[int, int]]:
+    spans, begin = [], 0
+    for split in re.finditer(r"(?<=[.!?])\s+(?=[A-Z])", text):
+        spans.append((begin, split.start()))
+        begin = split.end()
+    return spans + [(begin, len(text))]
+
+
+def _notice_file(notice: Notice, cited: set[int] | None) -> bytes:
+    """The kept notice: identity, content hash and each sentence stating a clock it is cited for (one not cited:
+    each sentence stating a clock)."""
+    marks = [(start, end) for start, end, at in clocks(notice.text) if cited is None or at in cited]
+    excerpts = [notice.text[low:high].strip()[:600] for low, high in _sentences(notice.text)
+                if any(low <= start < high for start, _ in marks)]
+    body = {"source": PAGE.format(notice.code), "article_code": notice.code, "title": notice.title,
+            "published_ms": notice.published_ms,
+            "published_utc": datetime.fromtimestamp(notice.published_ms / 1000, UTC).isoformat(timespec="milliseconds"),
+            "retrieved_from": API.format(notice.code), "content_sha256": notice.sha256, "excerpts": excerpts}
+    return (json.dumps(body, indent=1, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")

@@ -105,6 +105,14 @@ def digests(files: dict[str, bytes]) -> dict[str, str]:
     return {name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())}
 
 
+def latest_before(conn: db.LedgerConnection, kind: str, prefix: str, bundle: str) -> str | None:
+    """The last bundle of `kind` whose name starts with `prefix` and sorts before `bundle` (a dated name sorts by
+    date), or None."""
+    found = conn.rows("SELECT bundle FROM evidence_bundle WHERE kind = %s AND bundle LIKE %s AND bundle < %s "
+                      "ORDER BY bundle DESC LIMIT 1", (kind, prefix + "%", bundle))
+    return found[0][0] if found else None
+
+
 def bundle_digests(conn: db.LedgerConnection, bundle: str) -> dict[str, str] | None:
     if not conn.rows("SELECT 1 FROM evidence_bundle WHERE bundle = %s", (bundle,)):
         return None

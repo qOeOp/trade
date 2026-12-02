@@ -60,6 +60,15 @@ not a substitute for the disposition.
   resolves to exactly one image (`replay precheck` refuses otherwise, `RUNTIME_DIGEST_AMBIGUOUS`);
   the market has every month of the development window; every contract's coverage can be read.
   Report any missing item through the coverage disposition above.
+- A line on the pool replays with `--lifecycle-bundle lifecycle-<its market day>`, so delisted
+  contracts get Binance's PRE_CLOSE and CLOSE clocks. Before its first replay, when
+  `evidence export` refuses that bundle (`UNKNOWN_BUNDLE`), write it yourself, without asking:
+  `market lifecycle --market-day <day> --check` rereads the newest earlier bundle's notices; each
+  contract it lists `uncovered` with a halt after that bundle's market day needs the code of its
+  official Binance delisting or relaunch notice (any site may help find a code; the product reads only
+  Binance's). Add each as `--notice-code`, check again, then run it without `--check`. The product
+  sets every clock; one still uncovered keeps the clock its data end gives. Paper and Live receive no
+  PRE_CLOSE yet (#4093).
 - For a source that reads open interest or long/short ratios (`--metrics`), also read
   `coverage[].metrics`: a month of the trading window with no file refuses the replay
   (`METRICS_MISSING`) and is a missing month in the disposition above. Missing days and rows and empty
