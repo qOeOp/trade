@@ -150,6 +150,15 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
             before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
             if before:
                 git("-C", str(root), "checkout", f"{rev}^", "--", *before)
+            # A tree has no installed packages: each package reads those of this checkout, else of the main one.
+            homes = [Path(git("rev-parse", "--show-toplevel").decode().strip()),
+                     Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent]
+            for package in {Path(path).parent for path in git("ls-tree", "-r", "--name-only", rev).decode(
+                    errors="replace").splitlines() if Path(path).name == "package.json"}:
+                found = next((home / package / "node_modules" for home in homes
+                              if (home / package / "node_modules").is_dir()), None)
+                if found and not (root / package / "node_modules").exists():
+                    (root / package / "node_modules").symlink_to(found)
             yield root
         finally:
             with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
@@ -673,8 +682,6 @@ def recheck(args: argparse.Namespace) -> None:
     modules = [path[:-3].replace("/", ".") for path in paths
                if path.startswith("tests/") and Path(path).name.startswith("test_") and path.endswith(".py")]
     scripts = [path for path in paths if TEST.search(path) and re.search(r"\.([cm]?js|tsx?)$", path)]
-    # A tree has no installed packages: each test's package reads those of the main checkout, where they are.
-    installed = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent
     row = {"kind": "recheck", "item": "fixed", "subject": rev[:9], "tree": main_rev, "modules": modules + scripts}
     if not product or not modules + scripts:
         keep(args.directory, {**row, "verdict": "no test", "tests": []})
@@ -686,10 +693,6 @@ def recheck(args: argparse.Namespace) -> None:
             here = [module for module in modules if (root / (module.replace(".", "/") + ".py")).exists()]
             result, tail = child(root, TESTS, ["OUT", *here], args.timeout) if here else ({}, "")
             there = [path for path in scripts if (root / path).exists()]
-            for package in {next(folder for folder in Path(path).parents if (root / folder / "package.json").exists()
-                                 or folder == Path(".")) for path in there}:
-                if (installed / package / "node_modules").is_dir() and not (root / package / "node_modules").exists():
-                    (root / package / "node_modules").symlink_to(installed / package / "node_modules")
             more, why = child(root, NODE_TESTS, ["OUT", *there], args.timeout, node=True) if there else ({}, "")
             result, tail = (result, tail) if result is None else (None, why) if more is None else ({**result, **more}, tail)
         found.append(result or {})

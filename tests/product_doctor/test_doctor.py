@@ -390,5 +390,16 @@ class DoctorTests(unittest.TestCase):
             os.kill(int(pid), signal.SIGKILL)
         self.assertEqual(left, [])
 
+    def test_a_probe_reads_the_packages_this_checkout_installed(self):
+        self.commit({"web/package.json": '{"type": "module"}\n',
+                     "web/view.mjs": 'import { label } from "widgets";\nexport const shown = () => label("held");\n'})
+        (self.repo / "web/node_modules/widgets").mkdir(parents=True)  # installed, never committed
+        (self.repo / "web/node_modules/widgets/package.json").write_text('{"type": "module", "main": "index.js"}\n')
+        (self.repo / "web/node_modules/widgets/index.js").write_text("export const label = (state) => `[${state}]`;\n")
+        node = ("import subprocess\ndef probe():\n    return subprocess.run(['node', '--input-type=module', '-e', "
+                "'import { shown } from \"./view.mjs\"; console.log(shown())'], cwd='web', capture_output=True, "
+                "text=True).stdout.strip(), '[held]'\n")
+        self.assertEqual(self.probed(node, "--tree", "HEAD")["main"]["state"], "holds")
+
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("soak", doctor.items())
