@@ -32,6 +32,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -141,7 +142,18 @@ def commit(rev: str) -> str:
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
-    with tempfile.TemporaryDirectory(prefix="doctor-tree-") as name:
+    # Each is named for its doctor's pid: one a killed doctor left goes before the next is made.
+    for left, pid in re.findall(r"^worktree (.+/doctor-tree-(\d+)-[^/]+/tree)$", git(
+            "worktree", "list", "--porcelain").decode(errors="replace"), re.MULTILINE):
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            with suppress(SystemExit):
+                git("worktree", "remove", "--force", left)
+            shutil.rmtree(Path(left).parent, ignore_errors=True)
+        except PermissionError:
+            pass  # another user's live process
+    with tempfile.TemporaryDirectory(prefix=f"doctor-tree-{os.getpid()}-") as name:
         root = Path(name).resolve() / "tree"
         try:
             # A stop during the add would leave a worktree without its .git, which no `remove` takes: it waits.
