@@ -53,7 +53,9 @@ FIXED = 10  # fixes in the window from which a file's next fix restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
 STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
 # A name a comment mentions is no use of it.
-COMMENT = {True: re.compile(STRING + r"|#[^\n]*"), False: re.compile(STRING + r"|//[^\n]*|/\*.*?\*/", re.DOTALL)}
+# A JavaScript one opens at a line's start or after a space: `\//` in a regular expression opens none.
+COMMENT = {True: re.compile(STRING + r"|#[^\n]*"),
+           False: re.compile(STRING + r"|(?<!\S)//[^\n]*|(?<!\S)/\*.*?\*/", re.DOTALL)}
 TOKEN = re.compile(STRING + r"""|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))

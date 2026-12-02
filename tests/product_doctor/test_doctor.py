@@ -356,7 +356,9 @@ class DoctorTests(unittest.TestCase):
                  + "    return 'veto'\n")
         self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
                      "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
-                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];  // once beside unused\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];  // once beside unused\n"
+                                 "export const linked = (u) => /^https?:\\/\\//.test(u) && isLink(u);\n"
+                                 "export const isLink = (u) => u.length > 0;\n",
                      **{f"shop/{name}.ts": f"export const {name.upper()} = {{\n" + "".join(
                          f'  KEY_{n}: "{name} {n}",\n' for n in range(30)) + "};\n" for name in ("f", "g")},
                      "shop/h.ts": "export const H = (c) => ({\n" + "".join(f"  key{n}: c.v{n},\n" for n in range(30)) + "});\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
@@ -370,7 +372,7 @@ class DoctorTests(unittest.TestCase):
         with redirect_stdout(out):
             doctor.main(["slim", "--tree", "HEAD"])
         found = json.loads(out.getvalue())
-        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("F", 0), ("G", 0), ("H", 0), ("settle", 1), ("settled", 0), ("tally", 0), ("segment", 0), ("outer", 0), ("unused", 1)])
+        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("F", 0), ("G", 0), ("H", 0), ("settle", 1), ("settled", 0), ("tally", 0), ("segment", 0), ("outer", 0), ("unused", 1), ("linked", 0)])
         self.assertIn("shop/b.py:1-21", found["copies"][0]["where"])
         copied = {place.split(":")[0] for row in found["copies"] for place in row["where"]}
         self.assertEqual(copied & {"shop/f.ts", "shop/g.ts", "shop/h.ts", "shop/p.py"}, {"shop/p.py"},
