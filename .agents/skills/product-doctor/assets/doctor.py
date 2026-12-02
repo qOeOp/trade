@@ -135,12 +135,18 @@ if os.environ.get("DOCTOR_TESTS") or argv[1:2] and argv[1].endswith("pytest") or
     os.environ["DOCTOR_TESTS"] = "1"
 elif os.environ.get("DOCTOR_REACH") and sys.version_info >= (3, 12) and sys.monitoring.get_tool(4) is None:
     # Opened now: a process the run leaves behind keeps writing to it once its directory is gone.
-    noted, notes = set(), open(os.path.join(os.environ["DOCTOR_REACH"], str(os.getpid())), "a", buffering=1)
+    noted = set()
+    notes = os.open(os.path.join(os.environ["DOCTOR_REACH"], str(os.getpid())), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    mine = os.fstat(notes)[1:3]  # a number the process closed and reused names another file
     def start(code, offset):
         file = code.co_filename  # CO_NEWLOCALS: a function, no module or class body; a file, not <frozen os>
         if code.co_flags & 2 and file not in noted and os.path.isabs(file) and "site-packages" not in file:
             noted.add(file)
-            notes.write(os.path.realpath(file) + "\n")
+            try:  # a process that closed what it inherited, or a full disk, is only not measured
+                if os.fstat(notes)[1:3] == mine:
+                    os.write(notes, (os.path.realpath(file) + "\n").encode())
+            except OSError:
+                pass
         return sys.monitoring.DISABLE
     sys.monitoring.use_tool_id(4, "doctor")
     sys.monitoring.register_callback(4, sys.monitoring.events.PY_START, start)
