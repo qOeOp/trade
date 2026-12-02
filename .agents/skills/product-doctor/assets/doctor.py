@@ -346,6 +346,20 @@ def scan(args: argparse.Namespace) -> None:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
     most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))
+    # Each object's product code files of 50 lines or more changed longest ago: what no hot spot brings up.
+    sizes, last = tracked(rev), dict[str, str]()
+    code = {path for path, size in sizes.items() if size >= 50 and CODE.search(path) and not path.startswith(NOT_PRODUCT)
+            and not TEST.search(path)}
+    for entry in git("log", "--format=%x01%cs", "--name-only", "--no-renames", rev).decode(errors="replace").split("\x01"):
+        day, *paths = entry.split("\n")
+        for path in code.intersection(paths) - last.keys():
+            last[path] = day
+        if len(last) == len(code):
+            break
+    for path, day in sorted(last.items(), key=lambda pair: (pair[1], pair[0])):
+        quiet = table[owner(path, tops) or ROOT].setdefault("quiet", {})
+        if len(quiet) < 5:
+            quiet[path] = day
     print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most)}, indent=1))
 
 
