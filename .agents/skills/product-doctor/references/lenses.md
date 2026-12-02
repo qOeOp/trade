@@ -12,12 +12,13 @@ running, cut short and at a limit.
   `line close`, then Paper and `paper compare`, then Live's research-side refusals, short windows,
   no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.
-- **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each
-  line's history read through the product's read commands, never ad hoc SQL. Then what research produced, from scratch
-  clones of the public ledger copy (`main` and the last version line's branch) with SELECTs only: development winners
-  against their holdout and history outcomes, the share of trials changing only constants, mechanism families repeated
-  across lines and generations, invalid history segments by code. A pattern of the method or product not producing
-  (winners failing the holdout together) is a finding with its counts and queries.
+- **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each line's history
+  read through the product's read commands, never ad hoc SQL. Then what research produced, from scratch clones of the
+  public ledger copy (`main` and the last version line's branch, each its own `--depth 1` clone of the `remote`
+  `ledger service status` names, as research-start's earlier-generations reference does) with SELECTs only:
+  development winners against their holdout and history outcomes, the share of trials changing only constants,
+  mechanism families repeated across lines and generations, invalid history segments by code. A pattern of the method
+  or product not producing (winners failing the holdout together) is a finding with its counts and queries.
 - **gates** [empty failed partial]: every admission, eligibility and refusal with a state never
   started, failed or cut short; a stated reason is tested, not trusted, and a good case must pass.
 
