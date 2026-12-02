@@ -45,9 +45,9 @@ Report nothing unproven; stop at the change's reach.
 ## Themed audit
 
 An overall audit takes one theme; a full one runs when the user names it or before a new version line. Read the
-signals: `doctor.py scan` (the tree's objects, two weeks of changes and fixes, the files fixed most), the open
-findings and CI runs by `gh`, the last two records. Take the theme the user names, else the first that holds; say why
-and what is left out:
+signals: `doctor.py scan` (the tree's objects, two weeks of changes and fixes, the files fixed most, each object's
+`quiet` code files left longest), the open findings and CI runs by `gh`, the last two records. Take the theme the user
+names, else the first that holds; say why and what is left out:
 
 1. **Stop harm** (`harm`): an open finding that risks money, records or wrong results and is new, changed or not yet
    rechecked; one only waiting for authority or under a claim does not count. Merge by cause, order by reach and cost
@@ -58,7 +58,8 @@ and what is left out:
 4. **Find** (`find`): otherwise. It stops, saying which, when open findings neither `authority` nor `claimed`
    outnumber twice those closed in the last seven days, or when the last two `find` records confirmed nothing above
    minor and no repair since recurred; the user or a new version line restarts it. Take the object most changed since
-   the last record, under a group of [lenses.md](references/lenses.md) the last two records did not take.
+   the last record, under a group of [lenses.md](references/lenses.md) the last two records did not take, its `quiet`
+   files read with its changes.
 
 Declare one to three objects and their tests, and those lines of the groups that apply to them (a listed one
 as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence, harm its objects alone; `report` judges against it. Then the steps below on those alone: step 1's "every line" and step 5 (slimming aside) belong to a full audit.
@@ -86,7 +87,11 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe`, whose control
    must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
-   copy is a commit of a worktree of this repository, its `--tree`. Only
+   copy is a commit of a worktree of this repository, its `--tree`. State with contents comes from the tests' builders,
+   which a probe imports from its tree: `tests/registration/world.py` and `tests/replay/world.py` (a temporary ledger
+   with lines, registrations and run rows; runtime, market and runner stand in), `tests/live/test_runs.py`'s
+   `LiveFixture` (Live's run state on a fake host), `tests/live_loopback/` (a venue), `ide/web/scripts/load.mjs` (the
+   IDE's modules). What a builder stands in for is not examined; a consumer is fed its producer's real output. Only
    `shown` proves code's behaviour; otherwise say unverified. Findings of use, words or growth (**value**,
    **size**, **delivery**, **agents**, **burden**, **governance**) are claimed from located counts, quotes or a
    removal run and refuted from their sources; those passes judge, not only count. A help call or a script alone is

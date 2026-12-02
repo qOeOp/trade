@@ -32,6 +32,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -51,7 +52,12 @@ TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its co
 REPEATS = 3
 FIXED = 10  # fixes in the window from which a file's next fix restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
-TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
+STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+# A name a comment mentions is no use of it.
+# A JavaScript one opens at a line's start or after a space: `\//` in a regular expression opens none.
+COMMENT = {True: re.compile(STRING + r"|#[^\n]*"),
+           False: re.compile(STRING + r"|(?<!\S)//[^\n]*|(?<!\S)/\*.*?\*/", re.DOTALL)}
+TOKEN = re.compile(STRING + r"""|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
@@ -133,10 +139,32 @@ def commit(rev: str) -> str:
     return git("rev-parse", "--verify", rev + "^{commit}").decode().strip()
 
 
+def installs(folder: Path, lock: Path) -> bool:
+    """`folder` holds packages: each one `lock` needs, at the version it names (any, without a lock)."""
+    try:
+        held = json.loads((folder / ".package-lock.json").read_text())["packages"]
+        named = json.loads(lock.read_text())["packages"] if lock.exists() else {}
+    except (OSError, ValueError, KeyError):
+        return False
+    return bool(held) and all(path in held and held[path].get("version") == entry.get("version")
+                              for path, entry in named.items() if path and not entry.get("optional"))
+
+
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
-    with tempfile.TemporaryDirectory(prefix="doctor-tree-") as name:
+    # Each is named for its doctor's pid: one a killed doctor left goes before the next is made.
+    for left, pid in re.findall(r"^worktree (.+/doctor-tree-(\d+)-[^/]+/tree)$", git(
+            "worktree", "list", "--porcelain").decode(errors="replace"), re.MULTILINE):
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            with suppress(SystemExit):
+                git("worktree", "remove", "--force", left)
+            shutil.rmtree(Path(left).parent, ignore_errors=True)
+        except PermissionError:
+            pass  # another user's live process
+    with tempfile.TemporaryDirectory(prefix=f"doctor-tree-{os.getpid()}-") as name:
         root = Path(name).resolve() / "tree"
         try:
             # A stop during the add would leave a worktree without its .git, which no `remove` takes: it waits.
@@ -150,6 +178,16 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
             before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
             if before:
                 git("-C", str(root), "checkout", f"{rev}^", "--", *before)
+            # A tree has no installed packages: each package reads an install of this repository's checkouts (this
+            # one first) that holds every package at the version the tree's lock names.
+            homes = [Path(git("rev-parse", "--show-toplevel").decode().strip()), *(Path(line[9:]) for line in git(
+                "worktree", "list", "--porcelain").decode(errors="replace").splitlines() if line.startswith("worktree "))]
+            for package in {Path(path).parent for path in git("ls-tree", "-r", "--name-only", rev).decode(
+                    errors="replace").splitlines() if Path(path).name == "package.json"}:
+                found = next((home / package / "node_modules" for home in homes if installs(
+                    home / package / "node_modules", root / package / "package-lock.json")), None)
+                if found and not (root / package / "node_modules").exists():
+                    (root / package / "node_modules").symlink_to(found)
             yield root
         finally:
             with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
@@ -326,6 +364,7 @@ def scan(args: argparse.Namespace) -> None:
     table: dict[str, dict[str, Any]] = {name: {**row, "commits": 0, "fixes": 0, "added": 0, "removed": 0}
                                         for name, row in tops.items()}
     fixed: dict[str, int] = {}
+    recent = set[str]()
     # One change is one commit of the main line; a merge's title is the first line of its body.
     table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
     log = git("log", "--first-parent", "-m", "--no-renames", f"--since={args.days} days ago", "--numstat", "-z",
@@ -336,6 +375,7 @@ def scan(args: argparse.Namespace) -> None:
         is_fix = bool(re.match(r"fix(\(|:|!)", rest.lstrip() if title.startswith("Merge ") else title))
         touched = set()
         for added, removed, path in numstat(body):
+            recent.add(path)
             # What no object holds counts for none (changelog.d/ entries a release consumed); top-level files for `.`.
             name = owner(path, tops) or (None if "/" in path else ROOT)
             if name:
@@ -348,6 +388,26 @@ def scan(args: argparse.Namespace) -> None:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
     most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))[:10]
+    # Each object's product code files of 50 lines or more the window left alone, changed longest ago: what no hot
+    # spot brings up. The history is read only until each such file is seen.
+    last: dict[str, str] = {}
+    code = {path for path, size in tracked(rev).items() if size >= 50 and CODE.search(path) and path not in recent
+            and not path.startswith(NOT_PRODUCT) and not TEST.search(path)}
+    day = ""
+    with subprocess.Popen(["git", "log", "--format=%x01%cs", "--name-only", "--no-renames", rev], text=True,
+                          errors="replace", stdout=subprocess.PIPE) as reading:
+        for line in reading.stdout or ():
+            if len(last) == len(code):
+                reading.kill()
+                break
+            if line.startswith("\x01"):
+                day = line[1:].strip()
+            elif line.strip() in code:
+                last.setdefault(line.strip(), day)
+    for path, day in sorted(last.items(), key=lambda pair: (pair[1], pair[0])):
+        quiet = table[owner(path, tops) or ROOT].setdefault("quiet", {})
+        if len(quiet) < 5:
+            quiet[path] = day
     print(json.dumps({"tree": rev, "days": args.days, "objects": table, "fixed_files": dict(most)}, indent=1))
 
 
@@ -383,6 +443,19 @@ def digest(kinds: Sequence[str]) -> bytes:
     return hashlib.blake2b(" ".join(kinds).encode(), digest_size=8).digest()
 
 
+def data(kinds: Sequence[str]) -> bool:
+    """A table or declarations, not a mechanism: a quarter of it literals and the keys of `{key: value, ...}` rows."""
+    held, keys = ["{"], 0
+    for at, kind in enumerate(kinds):
+        if kind in ("(", "[", "{"):
+            held.append(kind)
+        elif kind in (")", "]", "}") and len(held) > 1:
+            held.pop()
+        keys += (kind == "I" and kinds[at + 1:at + 2] == [":"] and held[-1] == "{"
+                 and (at == 0 or kinds[at - 1] in ("{", ",", ";")))
+    return sum(kind in "SN" for kind in kinds) + keys >= len(kinds) * 0.25
+
+
 def definitions(path: str, text: str) -> list[tuple[str, int, int, bool]]:
     """[(name, first line, last line, decorated)]: Python's top-level definitions and the methods of classes deriving
     from nothing (an override is called by its base), and what a JavaScript line starts at its margin, to its braces'
@@ -413,7 +486,9 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
     named, tested = Counter[str](), Counter[str]()
     for path, text in files.items():
         if not path.startswith("docs/") and not path.endswith(".md"):
-            (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(re.findall(r"[\w$]+", text))
+            (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(
+                re.findall(r"[\w$]+", COMMENT[path.endswith(".py")].sub(lambda found: found[1] or "", text)
+                                  if CODE.search(path) else text))
     streams = {path: tokens(text) for path, text in code.items()}
     units, dead, enumerated = [], [], defaultdict(set)
     for path, text in code.items():
@@ -423,9 +498,10 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 dead.append({"where": [f"{path}:{first}-{end}"], "lines": end - first + 1, "name": name,
                              "tests": tested[name]})
             kinds = [kind for kind, line in streams[path] if first <= line <= end]
-            if len(kinds) >= COPY and sum(kind in "SN" for kind in kinds) <= len(kinds) * 0.25:  # a table is data
+            if len(kinds) >= COPY and not data(kinds):
                 units.append((language, f"{path}:{first}-{end}", end - first + 1,
-                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24])))
+                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24]),
+                              set(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(text.splitlines()[first - 1:end]))) - KEYWORDS))
         values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
         for match in [*TOKEN.finditer(text), None]:
             if match and match[1]:
@@ -459,7 +535,8 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             while (at + size < len(kinds) and start + size < len(other) and other[start + size][0] == kinds[at + size]
                    and (seen[0] != path or start + size < at)):
                 size += 1
-            if sum(kind in "SN" for kind in kinds[at:at + size]) <= size * 0.25:
+            run = kinds[at:at + size]  # nor one short row repeated
+            if not data(run) and not any(run[row:] == run[:-row] for row in range(1, 21)):
                 copied[f"{seen[0]}:{other[start][1]}-{other[start + size - 1][1]}",
                        f"{path}:{stream[at][1]}-{stream[at + size - 1][1]}"].append(stream[at + size - 1][1] - stream[at][1] + 1)
             at += size
@@ -482,7 +559,9 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             holders[shingle].append(at)
     shared = Counter((a, b) for held in holders.values() if len(held) < 50 for a in held for b in held if a < b)
     for (a, b), count in shared.items():
-        if count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]:
+        # A definition written twice keeps half its names; one only shaped alike does not.
+        if (count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]
+                and len(units[a][4] & units[b][4]) * 2 >= len(units[a][4] | units[b][4])):
             group[root(a)] = root(b)
     similar = defaultdict(list)
     for at, unit in enumerate(units):
@@ -675,8 +754,6 @@ def recheck(args: argparse.Namespace) -> None:
     modules = [path[:-3].replace("/", ".") for path in paths
                if path.startswith("tests/") and Path(path).name.startswith("test_") and path.endswith(".py")]
     scripts = [path for path in paths if TEST.search(path) and re.search(r"\.([cm]?js|tsx?)$", path)]
-    # A tree has no installed packages: each test's package reads those of the main checkout, where they are.
-    installed = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent
     row = {"kind": "recheck", "item": "fixed", "subject": rev[:9], "tree": main_rev, "modules": modules + scripts}
     if not product or not modules + scripts:
         keep(args.directory, {**row, "verdict": "no test", "tests": []})
@@ -688,10 +765,6 @@ def recheck(args: argparse.Namespace) -> None:
             here = [module for module in modules if (root / (module.replace(".", "/") + ".py")).exists()]
             result, tail = child(root, TESTS, ["OUT", *here], args.timeout) if here else ({}, "")
             there = [path for path in scripts if (root / path).exists()]
-            for package in {next(folder for folder in Path(path).parents if (root / folder / "package.json").exists()
-                                 or folder == Path(".")) for path in there}:
-                if (installed / package / "node_modules").is_dir() and not (root / package / "node_modules").exists():
-                    (root / package / "node_modules").symlink_to(installed / package / "node_modules")
             more, why = child(root, NODE_TESTS, ["OUT", *there], args.timeout, node=True) if there else ({}, "")
             result, tail = (result, tail) if result is None else (None, why) if more is None else ({**result, **more}, tail)
         found.append(result or {})

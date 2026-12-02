@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("doctor", ROOT / ".agents/skills/product-doctor/assets/doctor.py")
@@ -136,6 +137,18 @@ class DoctorTests(unittest.TestCase):
         stopped.wait(timeout=30)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
         self.git("config", "--unset", "core.hooksPath")
+        (self.home / "nap.py").write_text("import time\ndef probe(): time.sleep(5)\n")
+        killed = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "k", self.home / "nap.py",
+                                   "--tree", self.broken])
+        while len(self.git("worktree", "list").splitlines()) == 1:
+            time.sleep(0.05)
+        killed.kill()  # no stop it can answer
+        killed.wait()
+        busy = self.home / f"doctor-tree-{os.getpid()}-x" / "tree"  # a running doctor's
+        self.git("worktree", "add", "-q", "--detach", str(busy), self.broken)
+        self.probed(text, "--tree", self.broken)
+        self.assertEqual([line.split()[0] for line in self.git("worktree", "list").splitlines()],
+                         [str(self.repo), str(busy)], "a killed doctor's tree goes with the next one")
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 
@@ -275,7 +288,10 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Partial themed audit: harm"))
 
     def test_scan_lists_the_tree_and_the_product_files_fixed_most(self):
-        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n"})
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"}):
+            self.commit({"shop/old.py": "x = 1\n" * 50})  # before the window
+        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n", "shop/new.py": "x = 1\n" * 50,
+                     "shop/old.md": "x\n" * 50, "shop/old.test.ts": "x;\n" * 50})
         for n in range(doctor.FIXED):
             self.commit({"shop/m.py": f"{n}\n", **({"shop/once.py": str(n)} if n else {}),
                          **{f"shop/f{k}.py": f"{n}\n" for k in range(11)}, f"changes/{n}.md": "x\n",
@@ -288,9 +304,10 @@ class DoctorTests(unittest.TestCase):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
         self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
-        self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 2)
+        self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 1)  # the walk ends at the dated one
         self.assertEqual(read["objects"]["."]["fixes"], 0, "change notes a release consumed are no top-level file")
         self.assertEqual(list(read["fixed_files"]), ["shop/f0.py", "shop/f1.py", "shop/f10.py", *(f"shop/f{k}.py" for k in range(2, 9))])
+        self.assertEqual(read["objects"]["shop"].get("quiet"), {"shop/old.py": "2020-01-01"}, "code the window left")
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):
         self.git("rm", "-qr", ".")
@@ -355,19 +372,34 @@ class DoctorTests(unittest.TestCase):
     def test_slim_lists_whole_mechanisms_nothing_names_or_written_twice(self):
         body = "".join(f"    if kind == 'k{n}':\n        total = total + {n} * value\n" for n in range(9))
         retry = "def {}(value, kind):\n    total = 0\n" + body + "    return total\n"
+        typed = ("def {}(row: dict, start: int, end: int, held: int) -> str:\n"  # annotations are no `key: value` rows
+                 + "".join(f"    if row['start'] >= {bound}:\n        return '{bound}'\n" for bound in ("held", "end", "start", "open"))
+                 + "    return 'veto'\n")
         self.commit({"shop/a.py": retry.format("settle") + "def unused():\n    return 1\n",
                      "shop/b.py": retry.format("settled").replace("k8", "k9") + "x = ('bar', 'tick', 'volume')\n",
-                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
+                     "shop/c.ts": "export const kinds = ['bar', 'tick', 'volume'];  // once beside unused\n"
+                                 "export const linked = (u) => /^https?:\\/\\//.test(u) && isLink(u);\n"
+                                 "export const isLink = (u) => u.length > 0;\n",
+                     **{f"shop/{name}.ts": f"export const {name.upper()} = {{\n" + "".join(
+                         f'  KEY_{n}: "{name} {n}",\n' for n in range(30)) + "};\n" for name in ("f", "g")},
+                     "shop/h.ts": "export const H = (c) => ({\n" + "".join(f"  key{n}: c.v{n},\n" for n in range(30)) + "});\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
+                     "shop/k.py": retry.format("tally").replace("total", "amount").replace("value", "weight").replace("kind", "sort").replace("'k", "'q"),
                      "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
-                     "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n",
+                     "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n"
+                                  "def size():\n    return 3\nAREA = (2\n        * size())  # a wrapped line, no comment\n",
+                     "shop/p.py": typed.format("kind"), "shop/q.py": typed.format("segment"),
                      "tests/test_a.py": "from shop.a import settle, unused\n"})
         out = io.StringIO()
         with redirect_stdout(out):
             doctor.main(["slim", "--tree", "HEAD"])
         found = json.loads(out.getvalue())
-        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("settle", 1), ("settled", 0), ("outer", 0), ("unused", 1)])
+        self.assertEqual([(row["name"], row["tests"]) for row in found["dead"]], [("F", 0), ("G", 0), ("H", 0), ("settle", 1), ("settled", 0), ("tally", 0), ("segment", 0), ("outer", 0), ("unused", 1), ("linked", 0)])
         self.assertIn("shop/b.py:1-21", found["copies"][0]["where"])
-        self.assertEqual(sorted(found["similar"][0]["where"]), ["shop/a.py:1-21", "shop/b.py:1-21"])
+        copied = {place.split(":")[0] for row in found["copies"] for place in row["where"]}
+        self.assertEqual(copied & {"shop/f.ts", "shop/g.ts", "shop/h.ts", "shop/p.py"}, {"shop/p.py"},
+                         "`key: value` rows are data; a typed function is not")
+        self.assertEqual([sorted(row["where"]) for row in found["similar"]], [["shop/a.py:1-21", "shop/b.py:1-21"], ["shop/p.py:1-10", "shop/q.py:1-10"]],
+                         "a body shaped alike under other names is a copy, not a similar definition")
         self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
 
     def test_a_repair_of_javascript_is_rechecked_by_its_node_tests(self):
@@ -393,6 +425,24 @@ class DoctorTests(unittest.TestCase):
         for pid in left:
             os.kill(int(pid), signal.SIGKILL)
         self.assertEqual(left, [])
+
+    def test_a_probe_reads_an_install_its_lock_names(self):
+        lock = {"packages": {"": {}, "node_modules/widgets": {"version": "2.0.0"}}}
+        self.commit({"web/package.json": '{"type": "module"}\n', "web/package-lock.json": json.dumps(lock),
+                     "web/view.mjs": 'import { label } from "widgets";\nexport const shown = () => label("held");\n'})
+        other = self.home / "other"
+        self.git("worktree", "add", "-q", "--detach", other, "HEAD")
+        for home, version in ((self.repo, "1.0.0"), (other, "2.0.0")):  # installed, never committed; this one stale
+            (home / "web/node_modules/widgets").mkdir(parents=True)
+            (home / "web/node_modules/.package-lock.json").write_text(json.dumps(
+                {"packages": {"node_modules/widgets": {"version": version}}}))
+            (home / "web/node_modules/widgets/package.json").write_text('{"type": "module", "main": "index.js"}\n')
+            (home / "web/node_modules/widgets/index.js").write_text(
+                f"export const label = (state) => `{version}`[0] === '2' ? `[${{state}}]` : state;\n")
+        node = ("import subprocess\ndef probe():\n    return subprocess.run(['node', '--input-type=module', '-e', "
+                "'import { shown } from \"./view.mjs\"; console.log(shown())'], cwd='web', capture_output=True, "
+                "text=True).stdout.strip(), '[held]'\n")
+        self.assertEqual(self.probed(node, "--tree", "HEAD")["main"]["state"], "holds")
 
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("soak", doctor.items())
