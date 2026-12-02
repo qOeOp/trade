@@ -294,7 +294,10 @@ class DoctorTests(unittest.TestCase):
                      "shop/old.md": "x\n" * 50, "shop/old.test.ts": "x;\n" * 50})
         for n in range(doctor.FIXED):
             self.commit({"shop/m.py": f"{n}\n", **({"shop/once.py": str(n)} if n else {}),
+                         **{f"shop/f{k}.py": f"{n}\n" for k in range(11)}, f"changes/{n}.md": "x\n",
                          "tests/test_price.py": TEST + "#" * (n + 1), "shop/note.md": str(n)}, "fix(shop): again")
+        self.git("rm", "-qr", "changes")  # a release consumes the change notes
+        self.commit({})
         os.chdir(self.repo / "shop")
         out = io.StringIO()
         with redirect_stdout(out):
@@ -302,7 +305,8 @@ class DoctorTests(unittest.TestCase):
         read = json.loads(out.getvalue())
         self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
         self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 1)  # the walk ends at the dated one
-        self.assertEqual(read["fixed_files"], {"shop/m.py": doctor.FIXED})
+        self.assertEqual(read["objects"]["."]["fixes"], 0, "change notes a release consumed are no top-level file")
+        self.assertEqual(list(read["fixed_files"]), ["shop/f0.py", "shop/f1.py", "shop/f10.py", *(f"shop/f{k}.py" for k in range(2, 9))])
         self.assertEqual(read["objects"]["shop"].get("quiet"), {"shop/old.py": "2020-01-01"}, "code the window left")
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):

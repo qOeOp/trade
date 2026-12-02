@@ -376,16 +376,18 @@ def scan(args: argparse.Namespace) -> None:
         touched = set()
         for added, removed, path in numstat(body):
             recent.add(path)
-            name = owner(path, tops) or ROOT
-            touched.add(name)
-            table[name]["added"] += added
-            table[name]["removed"] += removed
+            # What no object holds counts for none (changelog.d/ entries a release consumed); top-level files for `.`.
+            name = owner(path, tops) or (None if "/" in path else ROOT)
+            if name:
+                touched.add(name)
+                table[name]["added"] += added
+                table[name]["removed"] += removed
             if is_fix and not path.endswith(".md") and not TEST.search(path):
                 fixed[path] = fixed.get(path, 0) + 1
         for name in touched:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
-    most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))
+    most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))[:10]
     # Each object's product code files of 50 lines or more the window left alone, changed longest ago: what no hot
     # spot brings up. The history is read only until each such file is seen.
     last: dict[str, str] = {}
