@@ -206,8 +206,8 @@ class DoctorTests(unittest.TestCase):
                                           "class T(unittest.TestCase):\n    def test_rate(self): tax.rate()\n"})
 
         def idle() -> str:
-            return next(line for line in self.call("report", "--tree", "HEAD").splitlines()
-                        if line.startswith("Python files"))
+            return next((line for line in self.call("report", "--tree", "HEAD").splitlines()
+                         if line.startswith("Python files")), "")
 
         self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price, tax; price.total(1)")
         self.assertTrue(idle().endswith(": shop: tax.py."))  # imported is not run; a file without a function is no path

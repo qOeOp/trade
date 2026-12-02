@@ -129,22 +129,32 @@ writeFileSync(out, JSON.stringify(seen));
 # functions runs. A test runner, and what it starts, notes nothing: a passing test examines nothing new.
 REACH = r'''
 import os, sys
-argv, events = sys.orig_argv, sys.monitoring.events
+here, argv = os.path.dirname(os.path.abspath(__file__)), getattr(sys, "orig_argv", [])
 if os.environ.get("DOCTOR_TESTS") or argv[1:2] and argv[1].endswith("pytest") or any(
         a == "-m" and b in ("unittest", "pytest") for a, b in zip(argv, argv[1:])):
     os.environ["DOCTOR_TESTS"] = "1"
-elif os.environ.get("DOCTOR_REACH") and sys.monitoring.get_tool(4) is None:
-    noted, out = set(), os.path.join(os.environ["DOCTOR_REACH"], str(os.getpid()))
+elif os.environ.get("DOCTOR_REACH") and sys.version_info >= (3, 12) and sys.monitoring.get_tool(4) is None:
+    # Opened now: a process the run leaves behind keeps writing to it once its directory is gone.
+    noted, notes = set(), open(os.path.join(os.environ["DOCTOR_REACH"], str(os.getpid())), "a", buffering=1)
     def start(code, offset):
         file = code.co_filename  # CO_NEWLOCALS: a function, no module or class body; a file, not <frozen os>
         if code.co_flags & 2 and file not in noted and os.path.isabs(file) and "site-packages" not in file:
             noted.add(file)
-            with open(out, "a") as notes:
-                notes.write(os.path.realpath(file) + "\n")
+            notes.write(os.path.realpath(file) + "\n")
         return sys.monitoring.DISABLE
     sys.monitoring.use_tool_id(4, "doctor")
-    sys.monitoring.register_callback(4, events.PY_START, start)
-    sys.monitoring.set_events(4, events.PY_START)
+    sys.monitoring.register_callback(4, sys.monitoring.events.PY_START, start)
+    sys.monitoring.set_events(4, sys.monitoring.events.PY_START)
+path, sys.path[:] = sys.path[:], [entry for entry in sys.path if os.path.abspath(entry or ".") != here]
+me = sys.modules.pop("sitecustomize", None)  # the one this hides runs as before
+try:
+    import sitecustomize
+except ModuleNotFoundError as error:
+    if error.name != "sitecustomize":
+        raise
+    sys.modules["sitecustomize"] = me
+finally:
+    sys.path[:] = path
 '''
 
 
@@ -928,7 +938,8 @@ def report(args: argparse.Namespace) -> None:
         print(f"Scope, declared first: {', '.join(declared['items']) or 'no item'}; "
               f"{', '.join(declared['objects']) or 'no object'}. Nothing else is judged here.\n")
     print("Not exercised: " + (", ".join(missing) if missing else "nothing listed") + ".\n")
-    print("Python files of which no function ran outside tests (JavaScript and TypeScript not measured): "
+    print("Python files no function of which ran in a Python process a run or probe started outside tests (a container, "
+          "a service already running, `python -I`, an own environment and JavaScript are not seen): "
           f"{idle(found, rev, tops, declared['objects'] if declared else list(tops))}.\n")
     print(f"Evidence: {spent(found)}.\n")
     print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
