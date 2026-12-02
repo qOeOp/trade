@@ -143,11 +143,11 @@ class DoctorTests(unittest.TestCase):
             time.sleep(0.05)
         killed.kill()  # no stop it can answer
         killed.wait()
-        self.git("worktree", "add", "-q", "--detach", "--lock", "--reason", f"doctor pid {os.getpid()}",
-                 str(self.home / "busy"), self.broken)  # a running doctor's
+        busy = self.home / f"doctor-tree-{os.getpid()}-x" / "tree"  # a running doctor's
+        self.git("worktree", "add", "-q", "--detach", str(busy), self.broken)
         self.probed(text, "--tree", self.broken)
         self.assertEqual([line.split()[0] for line in self.git("worktree", "list").splitlines()],
-                         [str(self.repo), str(self.home / "busy")], "a killed doctor's tree goes with the next one")
+                         [str(self.repo), str(busy)], "a killed doctor's tree goes with the next one")
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 
