@@ -326,6 +326,7 @@ def scan(args: argparse.Namespace) -> None:
     table: dict[str, dict[str, Any]] = {name: {**row, "commits": 0, "fixes": 0, "added": 0, "removed": 0}
                                         for name, row in tops.items()}
     fixed: dict[str, int] = {}
+    recent = set[str]()
     # One change is one commit of the main line; a merge's title is the first line of its body.
     table.setdefault(ROOT, {"lines": 0, "folded": [], "commits": 0, "fixes": 0, "added": 0, "removed": 0})
     log = git("log", "--first-parent", "-m", "--no-renames", f"--since={args.days} days ago", "--numstat", "-z",
@@ -336,6 +337,7 @@ def scan(args: argparse.Namespace) -> None:
         is_fix = bool(re.match(r"fix(\(|:|!)", rest.lstrip() if title.startswith("Merge ") else title))
         touched = set()
         for added, removed, path in numstat(body):
+            recent.add(path)
             name = owner(path, tops) or ROOT
             touched.add(name)
             table[name]["added"] += added
@@ -346,16 +348,22 @@ def scan(args: argparse.Namespace) -> None:
             table[name]["commits"] += 1
             table[name]["fixes"] += is_fix
     most = sorted(((path, count) for path, count in fixed.items() if count >= FIXED), key=lambda pair: (-pair[1], pair[0]))
-    # Each object's product code files of 50 lines or more changed longest ago: what no hot spot brings up.
-    sizes, last = tracked(rev), dict[str, str]()
-    code = {path for path, size in sizes.items() if size >= 50 and CODE.search(path) and not path.startswith(NOT_PRODUCT)
-            and not TEST.search(path)}
-    for entry in git("log", "--format=%x01%cs", "--name-only", "--no-renames", rev).decode(errors="replace").split("\x01"):
-        day, *paths = entry.split("\n")
-        for path in code.intersection(paths) - last.keys():
-            last[path] = day
-        if len(last) == len(code):
-            break
+    # Each object's product code files of 50 lines or more the window left alone, changed longest ago: what no hot
+    # spot brings up. The history is read only until each such file is seen.
+    last: dict[str, str] = {}
+    code = {path for path, size in tracked(rev).items() if size >= 50 and CODE.search(path) and path not in recent
+            and not path.startswith(NOT_PRODUCT) and not TEST.search(path)}
+    day = ""
+    with subprocess.Popen(["git", "log", "--format=%x01%cs", "--name-only", "--no-renames", rev], text=True,
+                          errors="replace", stdout=subprocess.PIPE) as reading:
+        for line in reading.stdout or ():
+            if len(last) == len(code):
+                reading.kill()
+                break
+            if line.startswith("\x01"):
+                day = line[1:].strip()
+            elif line.strip() in code:
+                last.setdefault(line.strip(), day)
     for path, day in sorted(last.items(), key=lambda pair: (pair[1], pair[0])):
         quiet = table[owner(path, tops) or ROOT].setdefault("quiet", {})
         if len(quiet) < 5:

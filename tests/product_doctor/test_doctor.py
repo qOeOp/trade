@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("doctor", ROOT / ".agents/skills/product-doctor/assets/doctor.py")
@@ -275,7 +276,9 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Partial themed audit: harm"))
 
     def test_scan_lists_the_tree_and_the_product_files_fixed_most(self):
-        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n", "shop/old.py": "x = 1\n" * 50,
+        with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"}):
+            self.commit({"shop/old.py": "x = 1\n" * 50})  # before the window
+        self.commit({"README.md": "a\n", "notes/a.md": "a\n", "docs/x.mdx": "a\n", "shop/new.py": "x = 1\n" * 50,
                      "shop/old.md": "x\n" * 50, "shop/old.test.ts": "x;\n" * 50})
         for n in range(doctor.FIXED):
             self.commit({"shop/m.py": f"{n}\n", **({"shop/once.py": str(n)} if n else {}),
@@ -286,9 +289,9 @@ class DoctorTests(unittest.TestCase):
             doctor.main(["scan", "--tree", "HEAD"])
         read = json.loads(out.getvalue())
         self.assertEqual(set(read["objects"]), {"docs", "notes", ".", "shop", "tests"})
-        self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 3)
+        self.assertEqual(read["objects"]["shop"]["commits"], doctor.FIXED + 1)  # the walk ends at the dated one
         self.assertEqual(read["fixed_files"], {"shop/m.py": doctor.FIXED})
-        self.assertEqual(list(read["objects"]["shop"]["quiet"]), ["shop/old.py"], "code of 50 lines, left longest")
+        self.assertEqual(read["objects"]["shop"].get("quiet"), {"shop/old.py": "2020-01-01"}, "code the window left")
 
     def test_every_file_belongs_to_one_object_in_any_layout(self):
         self.git("rm", "-qr", ".")
