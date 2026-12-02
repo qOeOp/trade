@@ -136,6 +136,18 @@ class DoctorTests(unittest.TestCase):
         stopped.wait(timeout=30)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
         self.git("config", "--unset", "core.hooksPath")
+        (self.home / "nap.py").write_text("import time\ndef probe(): time.sleep(5)\n")
+        killed = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "k", self.home / "nap.py",
+                                   "--tree", self.broken])
+        while len(self.git("worktree", "list").splitlines()) == 1:
+            time.sleep(0.05)
+        killed.kill()  # no stop it can answer
+        killed.wait()
+        self.git("worktree", "add", "-q", "--detach", "--lock", "--reason", f"doctor pid {os.getpid()}",
+                 str(self.home / "busy"), self.broken)  # a running doctor's
+        self.probed(text, "--tree", self.broken)
+        self.assertEqual([line.split()[0] for line in self.git("worktree", "list").splitlines()],
+                         [str(self.repo), str(self.home / "busy")], "a killed doctor's tree goes with the next one")
         outside = f"import sys; sys.path.insert(0, {str(self.repo)!r})\n" + text
         self.assertIn("was imported from", self.probed(outside, "--tree", self.broken)["main"]["why"])
 

@@ -32,6 +32,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import statistics
 import subprocess
@@ -136,13 +137,25 @@ def commit(rev: str) -> str:
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
+    # Each is locked with its doctor's pid: one a killed doctor left goes before the next is made.
+    for left, pid in re.findall(r"^worktree (.+)\n(?:.+\n)*?locked doctor pid (\d+)$", git(
+            "worktree", "list", "--porcelain").decode(errors="replace"), re.MULTILINE):
+        try:
+            os.kill(int(pid), 0)
+        except ProcessLookupError:
+            with suppress(SystemExit):
+                git("worktree", "remove", "--force", "--force", left)
+            shutil.rmtree(Path(left).parent, ignore_errors=True)
+        except PermissionError:
+            pass  # another user's live process
     with tempfile.TemporaryDirectory(prefix="doctor-tree-") as name:
         root = Path(name).resolve() / "tree"
         try:
             # A stop during the add would leave a worktree without its .git, which no `remove` takes: it waits.
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM, signal.SIGINT})
             try:
-                git("worktree", "add", "--quiet", "--detach", str(root), rev)
+                git("worktree", "add", "--quiet", "--detach", "--lock", "--reason", f"doctor pid {os.getpid()}",
+                    str(root), rev)
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGINT})
             for path in reverted:
@@ -153,7 +166,7 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
             yield root
         finally:
             with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
-                git("worktree", "remove", "--force", str(root))
+                git("worktree", "remove", "--force", "--force", str(root))
 
 
 def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool = False) -> tuple[Any, str]:
