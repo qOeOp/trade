@@ -488,4 +488,7 @@ class CommandTests(unittest.TestCase):
         self.refused("NATIVE_SUMMARY_MISSING", "replay", "report", "--directory", str(empty), env=env)
         for argv in (("--trial-id", "1"), ("--trial-id", "1", "--directory", str(empty)), ()):
             self.refused("LEDGER_UNKNOWN", "replay", "report", *argv, env=env)
+        # a ledger with no history trials has no line to plan on a market's days, so it needs no market profile
+        self.assertEqual(self.ok("research", "history", "--ledger", self.ledger, env=env)["lines"], [])
+        self.refused("LEDGER_UNKNOWN", "research", "history", "--ledger", self.ledger, "--market", "no-such-market", env=env)
         self.refused("NOT_TEMPORARY_PATH", "ledger", "temp", "--root", str(NOT_TEMPORARY / "ledger"))
