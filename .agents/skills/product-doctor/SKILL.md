@@ -86,7 +86,10 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
 3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe`, whose control
    must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
-   copy is a commit of a worktree of this repository, its `--tree`. Only
+   copy is a commit of a worktree of this repository, its `--tree`. State with contents comes from the tests' builders,
+   which a probe imports from its tree: `tests/registration/world.py` and `tests/replay/world.py` (a ledger with lines,
+   registrations and runs), `tests/live/test_runs.py` and `tests/live_loopback/` (Live, a venue),
+   `ide/web/scripts/load.mjs` (the IDE's modules); a consumer is fed its producer's real output. Only
    `shown` proves code's behaviour; otherwise say unverified. Findings of use, words or growth (**value**,
    **size**, **delivery**, **agents**, **burden**, **governance**) are claimed from located counts, quotes or a
    removal run and refuted from their sources; those passes judge, not only count. A help call or a script alone is
