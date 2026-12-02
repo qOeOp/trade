@@ -51,7 +51,12 @@ TEST = re.compile(r"(^|/)tests/|[._]test[.-]")  # also a test file beside its co
 REPEATS = 3
 FIXED = 10  # fixes in the window from which a file's next fix restates it
 CODE = re.compile(r"\.(py|tsx?|m?js)$")
-TOKEN = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
+STRING = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)"""
+# A name a comment mentions is no use of it.
+# A JavaScript one opens at a line's start or after a space: `\//` in a regular expression opens none.
+COMMENT = {True: re.compile(STRING + r"|#[^\n]*"),
+           False: re.compile(STRING + r"|(?<!\S)//[^\n]*|(?<!\S)/\*.*?\*/", re.DOTALL)}
+TOKEN = re.compile(STRING + r"""|(\d[\w.]*)|([A-Za-z_$][\w$]*)|(\S)""")
 KEYWORDS = set(re.findall(r"\w+", """and as async await break case catch class const continue def elif else except export extends
 finally for function if in is lambda let match new not of or raise return switch throw try while with yield"""))
 COPY = 60  # tokens two places must share, names and values aside, to count as one mechanism written twice
@@ -381,6 +386,19 @@ def digest(kinds: Sequence[str]) -> bytes:
     return hashlib.blake2b(" ".join(kinds).encode(), digest_size=8).digest()
 
 
+def data(kinds: Sequence[str]) -> bool:
+    """A table or declarations, not a mechanism: a quarter of it literals and the keys of `{key: value, ...}` rows."""
+    held, keys = ["{"], 0
+    for at, kind in enumerate(kinds):
+        if kind in ("(", "[", "{"):
+            held.append(kind)
+        elif kind in (")", "]", "}") and len(held) > 1:
+            held.pop()
+        keys += (kind == "I" and kinds[at + 1:at + 2] == [":"] and held[-1] == "{"
+                 and (at == 0 or kinds[at - 1] in ("{", ",", ";")))
+    return sum(kind in "SN" for kind in kinds) + keys >= len(kinds) * 0.25
+
+
 def definitions(path: str, text: str) -> list[tuple[str, int, int, bool]]:
     """[(name, first line, last line, decorated)]: Python's top-level definitions and the methods of classes deriving
     from nothing (an override is called by its base), and what a JavaScript line starts at its margin, to its braces'
@@ -411,7 +429,9 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
     named, tested = Counter[str](), Counter[str]()
     for path, text in files.items():
         if not path.startswith("docs/") and not path.endswith(".md"):
-            (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(re.findall(r"[\w$]+", text))
+            (tested if TEST.search(path) or path.startswith(NOT_PRODUCT) else named).update(
+                re.findall(r"[\w$]+", COMMENT[path.endswith(".py")].sub(lambda found: found[1] or "", text)
+                                  if CODE.search(path) else text))
     streams = {path: tokens(text) for path, text in code.items()}
     units, dead, enumerated = [], [], defaultdict(set)
     for path, text in code.items():
@@ -421,9 +441,10 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 dead.append({"where": [f"{path}:{first}-{end}"], "lines": end - first + 1, "name": name,
                              "tests": tested[name]})
             kinds = [kind for kind, line in streams[path] if first <= line <= end]
-            if len(kinds) >= COPY and sum(kind in "SN" for kind in kinds) <= len(kinds) * 0.25:  # a table is data
+            if len(kinds) >= COPY and not data(kinds):
                 units.append((language, f"{path}:{first}-{end}", end - first + 1,
-                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24])))
+                              set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24]),
+                              set(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(text.splitlines()[first - 1:end]))) - KEYWORDS))
         values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
         for match in [*TOKEN.finditer(text), None]:
             if match and match[1]:
@@ -457,7 +478,8 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             while (at + size < len(kinds) and start + size < len(other) and other[start + size][0] == kinds[at + size]
                    and (seen[0] != path or start + size < at)):
                 size += 1
-            if sum(kind in "SN" for kind in kinds[at:at + size]) <= size * 0.25:
+            run = kinds[at:at + size]  # nor one short row repeated
+            if not data(run) and not any(run[row:] == run[:-row] for row in range(1, 21)):
                 copied[f"{seen[0]}:{other[start][1]}-{other[start + size - 1][1]}",
                        f"{path}:{stream[at][1]}-{stream[at + size - 1][1]}"].append(stream[at + size - 1][1] - stream[at][1] + 1)
             at += size
@@ -480,7 +502,9 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
             holders[shingle].append(at)
     shared = Counter((a, b) for held in holders.values() if len(held) < 50 for a in held for b in held if a < b)
     for (a, b), count in shared.items():
-        if count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]:
+        # A definition written twice keeps half its names; one only shaped alike does not.
+        if (count >= 10 and units[a][0] == units[b][0] and units[a][1].split(":")[0] != units[b][1].split(":")[0]
+                and len(units[a][4] & units[b][4]) * 2 >= len(units[a][4] | units[b][4])):
             group[root(a)] = root(b)
     similar = defaultdict(list)
     for at, unit in enumerate(units):
