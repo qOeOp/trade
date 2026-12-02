@@ -410,7 +410,7 @@ class HistoryRunTests(unittest.TestCase):
         one_at_a_time = AssertionError("one run read at a time")
         with patch.object(execution, "read_capture", side_effect=one_at_a_time), \
                 patch.object(measures, "run_facts", side_effect=one_at_a_time):
-            read = report_history.research_history(world.profile, world.market, line=line)["lines"][0]
+            read = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
         self.assertEqual(read["participants"], 1)
         (row,) = read["rows"]
         self.assertEqual(row["run"], passed["trial_id"])
@@ -496,12 +496,12 @@ class HistoryRunTests(unittest.TestCase):
                     "WHERE e.bundle = %s AND e.path = 'reports/summary.json'", (f"trial-{trial['trial_id']}-capture",))
                 with self.subTest(**trial):
                     tamper("DELETE FROM evidence_content WHERE sha256 = %s", (stored["sha256"],))
-                    for read in (lambda: report_history.research_history(world.profile, world.market, line=line),
+                    for read in (lambda: report_history.research_history(world.profile, lambda: world.market, line=line),
                                  lambda: report_history.require_unfalsified(world.conn, source["source_sha256"],
                                                                             world.market)):
                         self.assertEqual(refused(read).code, "LEDGER_CORRUPT")
                     tamper("INSERT INTO evidence_content (content) VALUES (%s)", (stored["content"],))
-            report_history.research_history(world.profile, world.market, line=line)
+            report_history.research_history(world.profile, lambda: world.market, line=line)
 
         self.assertEqual([*run(1), *run(1, audit_passed=False, audit_exit=1)], ["passed", "invalid"])
         check()  # with an invalid control
@@ -539,7 +539,7 @@ class HistoryRunTests(unittest.TestCase):
                   registration=world.register(body, line=other)["registration_id"])
 
         def prior(line):
-            return report_history.research_history(world.profile, world.market, line=line)["lines"][0]["holdout_prior_trials"]
+            return report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["holdout_prior_trials"]
 
         history.run_history(world.profile, world.market, MARKET_DAY, mine)
         self.assertEqual((prior(mine)["trials"], prior(mine)["by_line"]), (0, []),
@@ -550,7 +550,7 @@ class HistoryRunTests(unittest.TestCase):
         history.run_history(world.profile, world.market, MARKET_DAY, other)
         self.assertEqual(prior(mine)["by_line"], [{"line": other, "purpose": "history", "trials": 1}])
         self.assertEqual(prior(other)["trials"], 1, "unchanged by its own closing")
-        by_line = report_history.research_history(world.profile, world.market)["lines"]
+        by_line = report_history.research_history(world.profile, lambda: world.market)["lines"]
         self.assertEqual([item["holdout_prior_trials"]["trials"] for item in by_line], [1, 1])
 
     def test_a_control_that_does_not_reproduce_the_run_voids_its_row(self):
@@ -560,7 +560,7 @@ class HistoryRunTests(unittest.TestCase):
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         world.fingerprint = {"fills": {"rows": 3, "sha256": "1" * 64, "by_utc_day": {}}}
         history.run_history(world.profile, world.market, MARKET_DAY, line)
-        (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+        (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], False)
         self.assertIsNone(row["summary"])
 
@@ -582,12 +582,12 @@ class HistoryRunTests(unittest.TestCase):
                 history.run_history(world.profile, world.market, MARKET_DAY, line)
         (control,) = lines.history_trials(world.conn, world.line["line_id"])
         self.assertIsNone(control["status"], "a control trial without a run")
-        (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+        (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIsNone(row["control_reproduces"])
         self.assertIn("control", row["summary"]["missing"])
         self.assertIsNone(row["summary"]["meets_targets"])
         history.run_history(world.profile, world.market, MARKET_DAY, line)
-        (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+        (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], True, "resuming replays the control")
         self.assertNotIn("control", row["summary"]["missing"])
 
@@ -603,7 +603,7 @@ class HistoryRunTests(unittest.TestCase):
         segments = lines.history_segments
 
         def summary():
-            (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+            (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
             return row["control_reproduces"], row["summary"]
 
         def replay(count, **scenario):
@@ -645,7 +645,7 @@ class HistoryRunTests(unittest.TestCase):
         reproduces, found = summary()
         self.assertEqual((found["meets_targets"], found["judged_on"], found["missing"]),
                          (True, "veto and holdout", []), "the rerun supersedes the invalid year")
-        (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+        (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         (year,) = [cell for cell in row["cells"] if cell["label"] == "2024-01"]
         self.assertEqual((year["status"], year["superseded"], len(row["cells"])),
                          ("passed", [first, again["ran"][0]["history_trial_id"]], 5),
@@ -673,7 +673,7 @@ class HistoryRunTests(unittest.TestCase):
                         history.run_history(world.profile, world.market, MARKET_DAY, line)["ran"]]
 
         def verdict():
-            (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+            (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
             caught = refused(report_history.require_unfalsified, world.conn, source["source_sha256"], world.market)
             return (row["summary"]["holdout"]["meets_targets"], row["summary"]["meets_targets"],
                     row["summary"]["missing"], caught.code, list(caught.missing))
@@ -707,7 +707,7 @@ class HistoryRunTests(unittest.TestCase):
         with patch.object(replay_world, "inspect_stand_in", windowed):
             ran = history.run_history(world.profile, world.market, MARKET_DAY, line)
         self.assertEqual(sorted(item["segment"] for item in ran["ran"]), ["2025-01", "development", "holdout"])
-        (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+        (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertEqual(row["summary"]["missing"], [], "the years before 2025 are no veto years the verdict lacks")
         self.assertEqual(row["summary"]["veto"]["uncovered"], ["2024-01"],
                          "but the line's start covered 2024 whole (2023 starts in December), so the verdict names it")
@@ -784,7 +784,7 @@ class HistoryRunTests(unittest.TestCase):
         with patch.object(replay_world, "inspect_stand_in", windowed):
             cut = history.run_history(world.profile, world.market, MARKET_DAY, line)
             self.assertIn("holdout", [item["segment"] for item in cut["ran"]])
-            (row,) = report_history.research_history(world.profile, world.market, line=line)["lines"][0]["rows"]
+            (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
             holdout = next(cell for cell in row["cells"] if cell["kind"] == "holdout")
             self.assertEqual((holdout["trade_end"], holdout["short"]), ("2026-06-01T00:00:00", False))
             self.assertEqual((row["summary"]["meets_targets"], row["summary"]["missing"]), (None, ["holdout"]))
@@ -813,7 +813,7 @@ class HistoryRunTests(unittest.TestCase):
                 trial_id, "failed", causal={"status": "failed", "note": "found after the run was sealed"}), "reviewer-z")
 
         def read():
-            found = report_history.research_history(world.profile, world.market, line=line)["lines"][0]
+            found = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]
             return ([row["candidate"] for row in found["rows"]], found["participants"], found["discount"]["trials"],
                     [(item["candidate"], item["run"], item["reasons"][0].split(":")[0])
                      for item in found["without_economic_evidence"]])

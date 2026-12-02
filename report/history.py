@@ -50,7 +50,7 @@ from datetime import date, datetime, time, timedelta
 import math
 import statistics
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from ledger import db, execution, lines, metrics
 from ledger import targets as line_targets
@@ -452,9 +452,9 @@ def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -
     return verdict(source_sha256, tested_lines(conn, source_sha256, market))
 
 
-def research_history(ledger, market, at: str | None = None, line: str | None = None) -> dict:
-    """`research history`: the closing history test of `line`, or of every line with history trials, planned on
-    `market`'s days (market_days, read only when there is a line to read)."""
+def research_history(ledger, market: Callable[[], dict], at: str | None = None, line: str | None = None) -> dict:
+    """`research history`: the closing history test of `line`, or of every line with history trials, planned on the
+    days of the market `market()` names, resolved only when there is a line to read: a ledger with none needs none."""
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
         counted = status.counted_trials(conn)["counted"]
@@ -464,6 +464,6 @@ def research_history(ledger, market, at: str | None = None, line: str | None = N
             "WHERE t.purpose = 'history' ORDER BY l.name")]
         found = []
         if named:
-            days = market_days(market)
+            days = market_days(market())
             found = [line_history(conn, name, counted, checker, records, days) for name in named]
     return {"ledger_commit": commit, "short_days": SHORT_DAYS, "lines": found}

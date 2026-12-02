@@ -359,7 +359,7 @@ def research_runs(args):
 
 def research_history(args):
     from report import history
-    return history.research_history(_research(args), profiles.market(args.market), args.at, args.line)
+    return history.research_history(_research(args), lambda: profiles.market(args.market), args.at, args.line)
 
 
 def research_unchanged(args):
