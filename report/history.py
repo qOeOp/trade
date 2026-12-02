@@ -454,7 +454,7 @@ def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -
 
 def research_history(ledger, market: Callable[[], dict], at: str | None = None, line: str | None = None) -> dict:
     """`research history`: the closing history test of `line`, or of every line with history trials, planned on the
-    days of the market `market()` names, resolved only when there is a line to read: a ledger with none needs none."""
+    days of the market `market()` names, resolved only when a line is named or has history trials."""
     with db.read_as_of(db.profile(ledger), at) as conn:
         commit = db.head_commit(conn)
         counted = status.counted_trials(conn)["counted"]

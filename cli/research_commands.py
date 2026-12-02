@@ -359,7 +359,9 @@ def research_runs(args):
 
 def research_history(args):
     from report import history
-    return history.research_history(_research(args), lambda: profiles.market(args.market), args.at, args.line)
+    # A market the command names is checked now; the active one only when a line is read.
+    named = None if args.market is None else profiles.market(args.market)
+    return history.research_history(_research(args), lambda: named or profiles.market(None), args.at, args.line)
 
 
 def research_unchanged(args):
