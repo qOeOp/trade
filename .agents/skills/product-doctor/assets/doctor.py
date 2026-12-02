@@ -133,6 +133,17 @@ def commit(rev: str) -> str:
     return git("rev-parse", "--verify", rev + "^{commit}").decode().strip()
 
 
+def installs(folder: Path, lock: Path) -> bool:
+    """`folder` holds packages: each one `lock` needs, at the version it names (any, without a lock)."""
+    try:
+        held = json.loads((folder / ".package-lock.json").read_text())["packages"]
+        named = json.loads(lock.read_text())["packages"] if lock.exists() else {}
+    except (OSError, ValueError, KeyError):
+        return False
+    return bool(held) and all(path in held and held[path].get("version") == entry.get("version")
+                              for path, entry in named.items() if path and not entry.get("optional"))
+
+
 @contextmanager
 def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
     """A detached worktree of `rev`, with the paths in `reverted` as its parent holds them."""
@@ -150,13 +161,14 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
             before = [path for path in reverted if git("ls-tree", "--name-only", f"{rev}^", "--", path).strip()]
             if before:
                 git("-C", str(root), "checkout", f"{rev}^", "--", *before)
-            # A tree has no installed packages: each package reads those of this checkout, else of the main one.
-            homes = [Path(git("rev-parse", "--show-toplevel").decode().strip()),
-                     Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").decode().strip()).parent]
+            # A tree has no installed packages: each package reads an install of this repository's checkouts (this
+            # one first) that holds every package at the version the tree's lock names.
+            homes = [Path(git("rev-parse", "--show-toplevel").decode().strip()), *(Path(line[9:]) for line in git(
+                "worktree", "list", "--porcelain").decode(errors="replace").splitlines() if line.startswith("worktree "))]
             for package in {Path(path).parent for path in git("ls-tree", "-r", "--name-only", rev).decode(
                     errors="replace").splitlines() if Path(path).name == "package.json"}:
-                found = next((home / package / "node_modules" for home in homes
-                              if (home / package / "node_modules").is_dir()), None)
+                found = next((home / package / "node_modules" for home in homes if installs(
+                    home / package / "node_modules", root / package / "package-lock.json")), None)
                 if found and not (root / package / "node_modules").exists():
                     (root / package / "node_modules").symlink_to(found)
             yield root
