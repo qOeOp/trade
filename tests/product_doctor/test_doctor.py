@@ -200,6 +200,24 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("soak/loopback", text.splitlines()[2])
         self.assertIn("| soak | shop:loopback | failed |", text)
 
+    def test_the_report_names_the_files_no_function_of_which_ran_outside_tests(self):
+        self.commit({"shop/tax.py": "RATE = 2\ndef rate(): return RATE\n", "shop/table.py": "ROWS = [1]\n",
+                     "tests/test_tax.py": "import unittest\nfrom shop import tax\n"
+                                          "class T(unittest.TestCase):\n    def test_rate(self): tax.rate()\n"})
+
+        def idle() -> str:
+            return next((line for line in self.call("report", "--tree", "HEAD").splitlines()
+                         if line.startswith("Python files")), "")
+
+        self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price, tax; price.total(1)")
+        self.assertTrue(idle().endswith(": shop: tax.py."))  # imported is not run; a file without a function is no path
+        self.call("run", "gates", "shop:failed", "--", sys.executable, "-m", "unittest", "tests.test_tax")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
+        self.assertTrue(idle().endswith(": shop: tax.py."))  # a passing test examines nothing new
+        self.probed("from shop import tax\ndef probe(): return tax.rate(), 2\ndef control(): return tax.rate(), 3\n",
+                    "--tree", "HEAD")
+        self.assertTrue(idle().endswith(": none."))
+
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
         self.call("run", "gates", "shop:empty", "--", "sh", "-c", "sleep 60 & echo $!")
