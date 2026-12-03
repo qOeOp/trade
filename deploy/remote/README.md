@@ -441,6 +441,12 @@ limits and 4-core/8-GB evaluation scope.
 
 ## Logs
 
+The owner's workstation reaches this host as `ssh trade-release`, an alias in its `~/.ssh/config` that names the
+host, user and key; the address and key stay out of this repository. An Agent there reads with it (`journalctl`,
+`systemctl status`, `docker ps`, `docker logs`, `docker inspect`) and changes nothing on the host without the owner's
+word (AGENTS.md). A workstation without the alias cannot read this host: say so (an audit records the host's logs
+unexamined) rather than guess an address.
+
 Every long-lived container on this host logs to the host journal through Docker's `journald` driver, tagged with
 its container name: the release's Web, Agent, Paper controller and Live control containers (`deploy/release_host.py`
 `contained`), the compose services ledger, market-import and docker-api, and the routers, OAuth2 Proxy and Caddy
