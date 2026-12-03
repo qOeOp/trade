@@ -1304,6 +1304,155 @@ def report(args: argparse.Namespace) -> None:
     }) + "\n```")
 
 
+RUNTIME = "ghcr.io/qoeop/trade-runtime"  # the execution image's repository (runtime/image.py)
+WORKFLOW = ".github/workflows/runtime-image.yml"  # its push paths are those whose change publishes exec-sha-REV
+SANDBOX_MIB = 6144  # the sandbox's Paper containers together: a 518-contract run reserves 4 736 MiB
+SPARE_MIB = 4096  # what Docker's VM keeps for the user's own containers beside them
+SIZE = re.compile(r"([0-9.]+)\s*([KMGT]?i?B)")
+
+
+def docker(*argv: str, timeout: float = 600, check: bool = True) -> str:
+    done = subprocess.run(["docker", *argv], capture_output=True, text=True, timeout=timeout, check=False)
+    if check and done.returncode:
+        raise SystemExit(f"docker {' '.join(argv[:2])}: {done.stderr.strip()[-SHOWN:]}")
+    return done.stdout if not done.returncode else ""
+
+
+def mebibytes(text: str) -> float:
+    found = SIZE.match(text.strip())
+    if not found:
+        return 0.0
+    scale = {"B": 0, "KB": 1, "KiB": 1, "MB": 2, "MiB": 2, "GB": 3, "GiB": 3, "TB": 4, "TiB": 4}[found.group(2)]
+    return float(found.group(1)) * 1024 ** scale / 2**20
+
+
+def product(root: Path, home: Path, *argv: str, timeout: float) -> dict:
+    """One product command of the tree at `root`, on the sandbox's profile directory alone: its JSON result."""
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("PYTHON", "GIT_", "TRADE_"))}  # no budget, profile or data of the user's
+    done = subprocess.run([sys.executable, "-m", "cli.main", *argv], cwd=root, capture_output=True, text=True,
+                          timeout=timeout, check=False,
+                          env={**environment, "PYTHONPATH": str(root), "TRADE_LEDGER_HOME": str(home)})
+    if done.returncode:
+        raise SystemExit(f"{' '.join(argv[:2])} refused: {(done.stderr or done.stdout).strip()[-SHOWN:]}")
+    return json.loads(done.stdout)
+
+
+def image_of(root: Path, rev: str, key: str, state: dict, save) -> str:
+    """The execution image of the tree, by digest: CI's build of the last commit that changed its inputs, else one
+    built here from the tree and tagged for this sandbox alone."""
+    found = re.search(r"^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", git("show", f"{rev}:{WORKFLOW}").decode(),
+                      re.MULTILINE)
+    if not found:
+        raise SystemExit(f"{WORKFLOW} of {rev} names no push paths")
+    paths = [":(glob)" + line.split("- ", 1)[1].strip() for line in found.group(1).splitlines()]
+    last = git("log", "-1", "--format=%H", rev, "--", *paths).decode().strip()
+    reference = f"{RUNTIME}:exec-sha-{last}"
+    if not docker("pull", "--quiet", reference, timeout=1800, check=False):
+        reference = f"{RUNTIME}:doctor-{key}"
+        state["built"] = reference
+        save()
+        docker("build", "--quiet", "--file", str(root / "engine/runtime/Dockerfile"), "--tag", reference, str(root),
+               timeout=3600)
+    digests = json.loads(docker("image", "inspect", "--format", "{{json .RepoDigests}}", reference) or "null") or []
+    found = next((value for value in digests if value.startswith(RUNTIME + "@")), None)
+    if not found:
+        raise SystemExit(f"{reference} has no {RUNTIME} digest to pass as --runtime")
+    return found
+
+
+def months(count: int) -> list[str]:
+    """The `count` UTC months that end with the current one, oldest first: a first import takes the oldest, each
+    next one extends the market (market import)."""
+    now = datetime.now(UTC)
+    index = now.year * 12 + now.month - 1
+    return [f"{at // 12:04d}-{at % 12 + 1:02d}" for at in range(index - count + 1, index + 1)]
+
+
+def sandbox_up(args: argparse.Namespace) -> None:
+    box = args.directory / "sandbox"
+    if box.exists():
+        raise SystemExit(f"{box} exists: one sandbox per evidence directory (`sandbox down` removes it)")
+    total = int(docker("info", "--format", "{{.MemTotal}}").strip() or 0) / 2**20
+    used = sum(mebibytes(line.split("/")[0]) for line in docker(
+        "stats", "--no-stream", "--format", "{{.MemUsage}}", timeout=120).splitlines())
+    if total - used < SANDBOX_MIB + SPARE_MIB:
+        raise SystemExit(f"Docker's VM has {total - used:.0f} of {total:.0f} MiB free; the sandbox takes up to "
+                         f"{SANDBOX_MIB} and leaves {SPARE_MIB} to the rest")
+    home = box / "home"
+    home.mkdir(mode=0o700, parents=True)
+    state: dict[str, Any] = {"tree": commit(args.tree), "home": str(home)}
+
+    def save() -> None:  # after every step, so that `down` finds whatever a failed `up` left
+        (box / "sandbox.json").write_text(json.dumps(state, indent=1))
+
+    save()
+    with tree(state["tree"]) as root:
+        def run_(*argv: str, timeout: float = 600) -> dict:
+            return product(root, home, *argv, timeout=timeout)
+        for name, holds in (("research", "research"), ("paper", "paper")):
+            made = run_("ledger", "init", "--name", f"doctor-{name}", "--kind", "temporary", "--holds", holds,
+                        "--service-root", str(box / name))
+            state[name] = made["profile"]
+            save()
+        state["market"] = run_("market", "init", "--name", "doctor-market", "--kind", "temporary",
+                               "--root", str(box / "market"))["profile"]
+        found = subprocess.run([sys.executable, "-c", "import sys; from ledger import db; from paper.runs import "
+                                "ledger_key; print(ledger_key(db.profile(sys.argv[1], holds=\"paper\")))", state["paper"]],
+                               cwd=root, capture_output=True, text=True, check=False,
+                               env={**os.environ, "PYTHONPATH": str(root), "TRADE_LEDGER_HOME": str(home)})
+        if found.returncode:
+            raise SystemExit(f"the Paper database's container label: {found.stderr.strip()[-SHOWN:]}")
+        state["label"] = f"trade.paper.ledger={found.stdout.strip()}"
+        save()
+        state["runtime"] = image_of(root, state["tree"], found.stdout.strip(), state, save)
+        save()
+        for month in months(args.months):
+            run_("market", "import", "--market", state["market"], "--month", month,
+                 *(["--symbols", *args.symbols] if args.symbols else []), timeout=args.timeout)
+        state["months"] = months(args.months)
+        save()
+    # The deployment's default budget stays for admission's own states; a pool-sized run takes the sandbox's.
+    print(json.dumps({**state, "environment": {"TRADE_LEDGER_HOME": str(home)},
+                      "pool_environment": {"TRADE_PAPER_MEMORY": f"{SANDBOX_MIB}m"}, "arguments": [
+        "--ledger", state["paper"], "--research-ledger", state["research"], "--market", state["market"],
+        "--runtime", state["runtime"]]}, indent=1))
+
+
+def sandbox_down(args: argparse.Namespace) -> None:
+    box = args.directory / "sandbox"
+    if not (box / "sandbox.json").is_file():
+        raise SystemExit(f"{box} holds no sandbox")
+    state = json.loads((box / "sandbox.json").read_text())
+    removed: dict[str, list[str]] = {"containers": [], "networks": [], "images": []}
+    if state.get("label"):  # its Paper runs' containers and networks alone, by the label only its database gives
+        removed["containers"] = docker("ps", "--all", "--quiet", "--filter", f"label={state['label']}").split()
+        if removed["containers"]:
+            docker("rm", "--force", *removed["containers"])
+        removed["networks"] = docker("network", "ls", "--quiet", "--filter", f"label={state['label']}").split()
+        if removed["networks"]:
+            docker("network", "rm", *removed["networks"])
+    top = Path(git("rev-parse", "--show-toplevel").decode().strip())
+    stopped, running = [], []
+    for name in ("research", "paper"):
+        if state.get(name):
+            try:
+                product(top, Path(state["home"]), "ledger", "service", "stop", "--ledger", state[name], timeout=120)
+                stopped.append(name)
+            except SystemExit as refused:
+                if Path(state[name]).is_file():  # a profile `up` wrote names a service that may still run
+                    running.append(f"{name}: {refused}")
+    if state.get("built") and docker("image", "inspect", state["built"], check=False):
+        docker("rmi", state["built"])
+        removed["images"].append(state["built"])
+    if state.get("label") and docker("ps", "--all", "--quiet", "--filter", f"label={state['label']}").split():
+        raise SystemExit(f"containers of {state['label']} are still there; {box} is kept")
+    if running:
+        raise SystemExit(f"ledger services did not stop ({'; '.join(running)}); {box} is kept")
+    shutil.rmtree(box)
+    print(json.dumps({**removed, "services_stopped": stopped, "directory": str(box)}))
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(required=True)
@@ -1366,8 +1515,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     four.add_argument("item")
     four.add_argument("subject")
     four.add_argument("why", help="what stopped it")
+    up = add("sandbox-up", sandbox_up, "start the audit's own Paper sandbox in DIR/sandbox, as the tree's product "
+                                      "commands make it: a profile directory holding a temporary research ledger, "
+                                      "Paper database and market (its last --months imported), and the tree's "
+                                      "execution image by digest; prints the environment and arguments its commands "
+                                      "take. Refused when Docker's VM lacks room for it beside what runs", 7200)
+    up.add_argument("--months", type=int, default=3, help="months imported, ending with the current one "
+                                                          "(default: %(default)s)")
+    up.add_argument("--symbols", nargs="+", help="import only these contracts (default: every eligible one)")
+    add("sandbox-down", sandbox_down, "remove the sandbox: its Paper containers and networks (by its database's "
+                                      "label alone), its ledger services, the image it built, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
-    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five):
+    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []

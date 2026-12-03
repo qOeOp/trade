@@ -13,7 +13,7 @@ its method could not reach, found outside it or by its `self` or `governance` le
 ## Boundaries
 
 - Read the checkout, transcripts, CI and service logs, and commands whose `--help` `writes` line names nothing in
-  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own.
+  the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own; Paper runs, `doctor.py sandbox-up`'s (its containers only; `sandbox-down` removes them), never faked Docker.
   AGENTS.md owns authority and credentials; a diagnosis grants none, picks no candidate and changes
   no target. Outside literature goes through `research-sources`, its keys included. The skill and `doctor.py` run
   as `origin/main` holds them: `scan` and `report` say whether they do (`doctor`).
