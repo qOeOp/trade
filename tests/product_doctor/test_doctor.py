@@ -264,6 +264,22 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
 
+    def test_the_doctor_says_whether_its_skill_is_the_one_the_tree_holds(self):
+        def said() -> dict:
+            out = io.StringIO()
+            with redirect_stdout(out), mock.patch.object(doctor, "records", return_value=([], [])):
+                doctor.main(["scan", "--tree", "HEAD"])
+            return json.loads(out.getvalue()).get("doctor", {})
+
+        self.assertIs(said().get("same_as_tree"), False)
+        files = {str(Path(*doctor.SKILL.parts[-3:]) / path.relative_to(doctor.SKILL)): path.read_text()
+                 for path in doctor.SKILL.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
+        self.commit(files)
+        self.assertIs(said().get("same_as_tree"), True)
+        self.commit({next(iter(files)): "an older doctor\n"})
+        self.assertFalse(said()["same_as_tree"])
+        self.assertIn("its skill not the one", self.call("report", "--tree", "HEAD"))
+
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
         self.call("run", "gates", "shop:empty", "--", "sh", "-c", "sleep 60 & echo $!")
