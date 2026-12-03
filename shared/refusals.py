@@ -434,7 +434,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                    "run is a new account, not a recovery.",),
     "PAPER_RUN_UNKNOWN": ("List the runs with `paper list`.",),
     "PAPER_RUN_ACTIVE": ("Stop it with `paper stop --paper-id N`, which also seals it.",),
-    "PAPER_MEMORY_FULL": ("Stop a running one with `paper stop --paper-id N`, then start again.",),
+    "PAPER_MEMORY_FULL": ("Stop a running one with `paper stop --paper-id N`, then start again; a run larger than "
+                          "the budget or the host's headroom needs fewer contracts or a larger TRADE_PAPER_MEMORY.",),
+    "PAPER_NOT_IN_UNIVERSE": ("Name only current members with --symbols, or take them all with --universe pool.",),
     "PAPER_RECOVERY_UNDECLARED": ("Publish a new candidate whose entry class declares `PAPER_RECOVERY = 1` and "
                                   "implements `on_save` and `on_load` (research-round "
                                   "`references/strategy-authoring.md`), then start that one.",),
