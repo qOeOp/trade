@@ -39,6 +39,7 @@ live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
 from __future__ import annotations
 
 import concurrent.futures
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -78,7 +79,40 @@ ACTORS: list[WarmupActor] = []
 # The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
 # cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
 WORKERS = 8
-POOL = concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="binance-rest")
+
+
+class Pool:
+    """A few daemon threads running submitted reads, each answered by a concurrent.futures.Future: unlike a
+    ThreadPoolExecutor's, they never hold the process's exit for the reads still queued or running."""
+
+    def __init__(self, workers: int) -> None:
+        self.workers = workers
+        self.jobs: queue.SimpleQueue[tuple[concurrent.futures.Future, Callable, tuple]] = queue.SimpleQueue()
+        self.threads: list[threading.Thread] = []
+        self.lock = threading.Lock()
+
+    def submit(self, fn: Callable, *args) -> concurrent.futures.Future:
+        found: concurrent.futures.Future = concurrent.futures.Future()
+        self.jobs.put((found, fn, args))
+        with self.lock:
+            if len(self.threads) < self.workers:
+                thread = threading.Thread(target=self.work, name=f"binance-rest-{len(self.threads)}", daemon=True)
+                self.threads.append(thread)
+                thread.start()
+        return found
+
+    def work(self) -> None:
+        while True:
+            found, fn, args = self.jobs.get()
+            if not found.set_running_or_notify_cancel():
+                continue
+            try:
+                found.set_result(fn(*args))
+            except BaseException as exc:  # handed to whoever waits on the future
+                found.set_exception(exc)
+
+
+POOL = Pool(WORKERS)
 FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
 PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
 # The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
@@ -323,7 +357,8 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
     for instrument_id in instrument_ids:
         for period, (first, last) in spans(requests(at, declared)).items():
             first_open = warmup.bucket_start(first, period)
-            last_open = min(klines.last_open(period, last), cut - warmup.period_ns(period))
+            # the last open whose bar closed by the cut, on the period's own boundaries
+            last_open = min(klines.last_open(period, last), warmup.bucket_start(cut, period) - warmup.period_ns(period))
             if first_open <= last_open:
                 jobs.append(POOL.submit(read, instrument_id, period, first_open, last_open))
     if instrument_ids and funding:
@@ -334,6 +369,12 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
     failed = [job.exception() for job in jobs if job.exception() is not None]
     return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed),
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
+
+
+def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | None = None) -> None:
+    """preread for a Paper or Live runner's source (engine.load.LoadedStrategy) now, its summary on stdout."""
+    print("warm-up pre-read:", preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url,
+                                       base=base), flush=True)
 
 
 def _same(found, expected) -> bool:

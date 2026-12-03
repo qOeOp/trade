@@ -537,27 +537,33 @@ class FetchTests(unittest.TestCase):
         self.assertEqual([bar.ts_event for bar in answers[0]], list(range(cut_bucket + 60_000 * NS - NS, at, 60_000 * NS)))
         self.assertEqual([bar.ts_event for bar in answers[3]], [cut_bucket - 15 * 60_000 * NS - NS, cut_bucket - NS])
 
-    def test_a_pre_read_leaves_t_only_the_minutes_closed_since_and_changes_no_answer(self):
+    def test_a_pre_read_leaves_t_only_the_bars_closed_since_and_changes_no_answer(self):
         """docs/plans/paced-two-phase-warmup-20261203.zh.md: what the pre-read holds and what T reads are made bars
-        together, the same bars, catalog and answers as one read at T."""
-        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        together, the same bars, catalog and answers as one read at T; a period's cut is on its own boundaries."""
+        day = 1_767_225_600_000 * NS
         self.addCleanup(history.clear)
-        found = []
-        for pre in (False, True):
-            history.clear()
-            get, asked = binance()
-            if pre:  # 45 s before T: the minutes that closed by T - 60 s are read now
-                self.assertEqual(history.preread([IID], self.DECLARED, 0, at - 45 * history.SECOND_NS, None, get),
-                                 {"cut_ns": at - 60_000 * NS, "reads": 2, "failed": 0, "errors": []})
-                asked.clear()
-            with tempfile.TemporaryDirectory() as root:
-                answers, _, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
-                bars = ParquetDataCatalog(root).query_bars([f"{IID}-1-MINUTE-LAST-EXTERNAL"])
-            found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))
-            if pre:  # T asks only for the minute that closed after the cut
-                self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["startTime"] for url in asked],
-                                 [str((at - 60_000 * NS) // NS)])
-        self.assertEqual(found[0], found[1])
+        # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes)
+        for declared, at, before, reads, asks in (
+                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS]),
+                # the cut 10:34 holds 5-minute bars to the one that opened 10:25; the minutes of T's bucket are new
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 35 * 60_000 * NS, day + 30 * 60_000 * NS])):
+            found = []
+            for pre in (False, True):
+                history.clear()
+                get, asked = binance()
+                if pre:
+                    summary = history.preread([IID], declared, 0, at - before * history.SECOND_NS, None, get)
+                    self.assertEqual((summary["reads"], summary["failed"]), (reads, 0))
+                    asked.clear()
+                with tempfile.TemporaryDirectory() as root:
+                    answers, _, _ = history.fetch(IID, at, declared, (2, 3), Path(root), None, get)
+                    period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
+                    bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
+                found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))
+                if pre:  # T asks only for what closed after the cut
+                    self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["startTime"] for url in asked],
+                                     [str(first // NS) for first in asks])
+            self.assertEqual(found[0], found[1])
 
     def test_a_history_binance_lacks_is_refused(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS

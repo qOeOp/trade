@@ -138,7 +138,7 @@ class LiveEvidenceTests(unittest.TestCase):
     def on_historical_bars(self, bars):
         self.observed.append((str(bars[0].bar_type).split("-", 2)[2], [bar.ts_event for bar in bars]))
 ''')
-        with unittest.mock.patch.object(history, "preread", return_value={}):  # Binance is `klines` here, at T
+        with unittest.mock.patch.object(history, "preread_source"):  # Binance is `klines` here, at T
             session.sources = live_source_runtime.live_source(loaded, session)
         [source] = session.sources.values()
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
