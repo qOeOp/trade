@@ -517,8 +517,17 @@ class Warming:
             return self._warming_stop("WARMUP_INSUFFICIENT", f"{state['instrument_id']}: the venue gave no instrument")
         precisions = (instrument.price_precision, instrument.size_precision)
 
-        state["read"] = lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
-                                               funding=state["funding"], follow=state["follow"], since=state["since"])
+        priming = state["priming"]
+
+        def read():
+            # after the contract's prime (queued on POOL before it, so running or done): their Catalog writes would
+            # overlap, and the refused write would wait RETRY_NS
+            if priming is not None:
+                priming.exception()
+            return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
+                                  funding=state["funding"], follow=state["follow"], since=state["since"])
+
+        state["read"] = read
         state["thread"] = POOL.submit(state["read"])
         self._warming_clock().set_timer("runner-warmup-wait", WAIT, callback=self._warming_wait)
 
