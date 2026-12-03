@@ -1120,6 +1120,10 @@ def _main(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
+    # The warm-up's first part reads what has closed already, paced (engine.history.preread); T follows it.
+    print("warm-up pre-read:", history.preread(
+        [instrument_id(symbol) for symbol in args.symbols], loaded.warmup, loaded.funding, time.time_ns(),
+        args.proxy_url), flush=True)
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = history.start_at(time.time_ns())

@@ -18,10 +18,10 @@ from decimal import Decimal
 
 from nautilus_trader.model import Bar, Price, Quantity
 
-from engine import binance_ban, warmup
+from engine import binance_ban, rest_pace, warmup
 
 REST_BASE = "https://fapi.binance.com"
-LIMIT = 1500  # Binance's most klines per request
+LIMIT = 499  # klines per request: the most that weighs 2 (engine.rest_pace.kline_weight), a sixth of 1 500's 10 per row
 FUNDING_LIMIT = 1000  # Binance's most settlements per request
 INTERVALS = {"1-MINUTE": "1m", "3-MINUTE": "3m", "5-MINUTE": "5m", "15-MINUTE": "15m", "30-MINUTE": "30m",
              "1-HOUR": "1h", "2-HOUR": "2h", "4-HOUR": "4h", "6-HOUR": "6h", "8-HOUR": "8h", "12-HOUR": "12h",
@@ -36,6 +36,7 @@ def get_json(url: str, proxy_url: str | None, timeout: float = 10):
     """Nothing is sent before the end of a ban Binance gave the host (engine.binance_ban)."""
     if (banned := binance_ban.left(url)) > 0:
         raise urllib.error.URLError(f"not sent: {banned:.0f} s of a Binance ban are left")
+    rest_pace.take(url)
     handlers = [urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url} if proxy_url else {})]
     try:
         with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
@@ -45,31 +46,53 @@ def get_json(url: str, proxy_url: str | None, timeout: float = 10):
         raise
 
 
+def rows(instrument_id, period: str, first_open_ns: int, last_open_ns: int, proxy_url: str | None, get=get_json,
+         base: str | None = None) -> list[list]:
+    """Binance's `period` kline rows of `instrument_id` that open in [first_open_ns, last_open_ns], ascending, as it
+    answers them, LIMIT a page. `base`: the REST origin (REST_BASE, production, when None; a Live run's environment:
+    engine.live_venue.VENUES)."""
+    symbol = str(instrument_id).split("-PERP.")[0]
+    step = warmup.period_ns(period)
+    found: list[list] = []
+    start = first_open_ns
+    while start <= last_open_ns:
+        limit = min(LIMIT, (last_open_ns - start) // step + 1)
+        query = {"symbol": symbol, "interval": INTERVALS[period], "startTime": start // NS_PER_MS,
+                 "endTime": last_open_ns // NS_PER_MS, "limit": limit}
+        page = get(f"{base or REST_BASE}/fapi/v1/klines?{urllib.parse.urlencode(query)}", proxy_url)
+        found.extend(row for row in page if start <= int(row[0]) * NS_PER_MS <= last_open_ns)
+        if len(page) < limit:
+            break
+        start = int(page[-1][0]) * NS_PER_MS + step
+    return found
+
+
+def to_bars(instrument_id, period: str, found: list[list], last_close_ns: int, precisions: tuple[int, int]) -> list[Bar]:
+    """Kline rows (rows) as bars stamped at their close, with the contract's price and size precisions; a row that
+    closes after `last_close_ns` is left out."""
+    kind = warmup.bar_type(instrument_id, period)
+    price, size = precisions
+    result: list[Bar] = []
+    for row in found:
+        stamp = int(row[6]) * NS_PER_MS
+        if stamp > last_close_ns:
+            continue
+        o, h, low, c = (Price.from_str(f"{Decimal(value):.{price}f}") for value in row[1:5])
+        result.append(Bar(kind, o, h, low, c, Quantity.from_str(f"{Decimal(row[5]):.{size}f}"), stamp, stamp))
+    return result
+
+
+def last_open(period: str, last_close_ns: int) -> int:
+    """The open of the last `period` kline that closes at or before `last_close_ns`."""
+    return last_close_ns + warmup.MILLISECOND_NS - warmup.period_ns(period)
+
+
 def bars(instrument_id, period: str, first_open_ns: int, last_close_ns: int, precisions: tuple[int, int],
          proxy_url: str | None, get=get_json, base: str | None = None) -> list[Bar]:
     """The `period` klines of `instrument_id` that open at or after `first_open_ns` and close at or before
-    `last_close_ns`, ascending, as bars with the contract's price and size precisions. `base`: the REST origin
-    (REST_BASE, production, when None; a Live run's environment: engine.live_venue.VENUES)."""
-    symbol = str(instrument_id).split("-PERP.")[0]
-    kind = warmup.bar_type(instrument_id, period)
-    price, size = precisions
-    found: list[Bar] = []
-    start = first_open_ns
-    last_open = last_close_ns + warmup.MILLISECOND_NS - warmup.period_ns(period)
-    while start <= last_open:
-        query = {"symbol": symbol, "interval": INTERVALS[period], "startTime": start // NS_PER_MS,
-                 "endTime": last_open // NS_PER_MS, "limit": LIMIT}
-        rows = get(f"{base or REST_BASE}/fapi/v1/klines?{urllib.parse.urlencode(query)}", proxy_url)
-        for row in rows:
-            stamp = int(row[6]) * NS_PER_MS
-            if int(row[0]) * NS_PER_MS < start or stamp > last_close_ns:
-                continue
-            o, h, low, c = (Price.from_str(f"{Decimal(value):.{price}f}") for value in row[1:5])
-            found.append(Bar(kind, o, h, low, c, Quantity.from_str(f"{Decimal(row[5]):.{size}f}"), stamp, stamp))
-        if len(rows) < LIMIT:
-            break
-        start = int(rows[-1][0]) * NS_PER_MS + warmup.period_ns(period)
-    return found
+    `last_close_ns`, ascending, as bars with the contract's price and size precisions (rows, to_bars)."""
+    return to_bars(instrument_id, period, rows(instrument_id, period, first_open_ns, last_open(period, last_close_ns),
+                                               proxy_url, get, base), last_close_ns, precisions)
 
 
 def settlements(instrument_id, at_ns: int, count: int, proxy_url: str | None, get=get_json,
@@ -90,6 +113,31 @@ def settlements(instrument_id, at_ns: int, count: int, proxy_url: str | None, ge
             break
         end_ms = page[0][0] - 1
     return found
+
+
+def all_settlements(start_ms: int, end_ms: int, proxy_url: str | None, get=get_json,
+                    base: str | None = None) -> dict[str, dict[int, str]]:
+    """Every contract's settlements stamped in [start_ms, end_ms]: {symbol: {fundingTime ms: rate}}. Without a symbol
+    the endpoint answers all contracts' in time order, at most FUNDING_LIMIT rows a page (2026-12-03 probe: 75 hours of
+    822 contracts in 18 pages, the same rows a per-symbol read gives); the next page starts at the last time read."""
+    found: dict[str, dict[int, str]] = {}
+    while True:
+        query = {"startTime": start_ms, "endTime": end_ms, "limit": FUNDING_LIMIT}
+        rows = get(f"{base or REST_BASE}/fapi/v1/fundingRate?{urllib.parse.urlencode(query)}", proxy_url)
+        for row in rows:
+            found.setdefault(str(row["symbol"]), {})[int(row["fundingTime"])] = str(row["fundingRate"])
+        if len(rows) < FUNDING_LIMIT:
+            return found
+        last = int(rows[-1]["fundingTime"])
+        if last == start_ms:
+            raise ValueError(f"Binance's funding-rate page at {start_ms} holds one time only; it cannot be paged")
+        start_ms = last
+
+
+def funding_intervals(proxy_url: str | None, get=get_json, base: str | None = None) -> dict[str, int]:
+    """Every listed contract's funding interval now, in nanoseconds (``fapi/v1/fundingInfo``, see funding_interval)."""
+    return {row["symbol"]: int(row["fundingIntervalHours"]) * 3600 * 1_000_000_000
+            for row in get(f"{base or REST_BASE}/fapi/v1/fundingInfo", proxy_url)}
 
 
 def funding_interval(instrument_id, proxy_url: str | None, get=get_json, base: str | None = None) -> int:

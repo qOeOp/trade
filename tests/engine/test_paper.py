@@ -801,7 +801,7 @@ class InterruptionReadTests(unittest.TestCase):
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
-        state["thread"].join(5)
+        state["thread"].exception(5)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})
 
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).
@@ -856,7 +856,7 @@ class StartedTests(unittest.TestCase):
                 backend = mock.Mock(output=root, **{"state.return_value": None})
                 with mock.patch.object(paper, "JOURNAL", None), mock.patch.object(paper, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
-                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls)), \
+                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0)), \
                         mock.patch.object(paper, "read_universe"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
                         mock.patch.object(paper, "Journal", return_value=written), \

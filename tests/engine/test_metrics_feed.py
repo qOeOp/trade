@@ -53,7 +53,7 @@ class Host(metrics.Feed, strategy_runtime.Subscriptions):
             after = [state["thread"] for state in self._metrics_followed.values()]
             for thread in after:
                 if thread is not None:
-                    thread.join()
+                    thread.exception()
             if after == before:
                 return
 

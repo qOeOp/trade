@@ -173,10 +173,8 @@ class FundingTests(unittest.TestCase):
             if url.endswith("/fapi/v1/fundingInfo"):
                 return [{"symbol": "AAAUSDT", "fundingIntervalHours": 8}]
             asked.append(url)
-            query = dict(urllib.parse.parse_qsl(url.split("?")[1], strict_parsing=True))
-            held = [at for at in times if at <= int(query["endTime"])][-int(query["limit"]):]
             return [{"symbol": "AAAUSDT", "fundingTime": at, "fundingRate": "0.00010000", "markPrice": "1"}
-                    for at in held]
+                    for at in funding_page(url, times)]
         hour = (times[2400] - 13) * NS  # its settlement is 13 ms later: known only at the next minute
         found = klines.settlements(IID, hour, 1500, None, get)
         self.assertEqual([update.ts_event for update in found], [stamp * NS for stamp in times[900:2400]])
@@ -193,6 +191,33 @@ class FundingTests(unittest.TestCase):
                                      funding=9, error=Refusal).code, "WARMUP_INSUFFICIENT")
 
 
+    def test_a_pool_reads_every_contracts_settlements_once_and_later_only_the_tail(self):
+        hour = 3_600_000
+        base = 1_759_276_800_000
+        held = {"AAAUSDT": [base + index * 8 * hour for index in range(4)],
+                "BBBUSDT": [base + index * hour for index in range(30)]}
+        asked = []
+
+        def get(url, proxy_url):
+            if url.endswith("/fapi/v1/fundingInfo"):
+                return [{"symbol": "AAAUSDT", "fundingIntervalHours": 8}, {"symbol": "BBBUSDT", "fundingIntervalHours": 1}]
+            asked.append(dict(urllib.parse.parse_qsl(url.split("?")[1])))
+            return sorted(({"symbol": symbol, "fundingTime": at, "fundingRate": "0.0001"}
+                           for symbol, times in held.items() for at in funding_page(url, times)),
+                          key=lambda row: row["fundingTime"])
+        self.addCleanup(history.clear)
+        at = (base + 24 * hour + 30 * 60_000) * NS
+        for symbol in ("AAAUSDT", "BBBUSDT"):
+            known, _ = history.settlements(f"{symbol}-PERP.BINANCE", at, 3, None, get)
+            self.assertEqual([update.ts_event // NS for update in known], held[symbol][-3:] if symbol == "AAAUSDT"
+                             else [base + 22 * hour, base + 23 * hour, base + 24 * hour])
+        self.assertEqual(len(asked), 1)  # both contracts from one read, no symbol named
+        self.assertNotIn("symbol", asked[0])
+        later = at + 5 * hour * NS
+        known, _ = history.settlements("BBBUSDT-PERP.BINANCE", later, 3, None, get)
+        self.assertEqual([update.ts_event // NS for update in known], [base + 27 * hour, base + 28 * hour, base + 29 * hour])
+        self.assertEqual(asked[1]["startTime"], str(base + 23 * hour))  # the tail, from an hour before the newest held
+
     def test_a_start_at_a_settlement_hour_waits_until_binance_publishes_it(self):
         hour = 3_600_000
 
@@ -200,9 +225,8 @@ class FundingTests(unittest.TestCase):
             def get(url, proxy_url):
                 if url.endswith("/fapi/v1/fundingInfo"):
                     return [{"symbol": "AAAUSDT", "fundingIntervalHours": interval_hours}]
-                query = dict(urllib.parse.parse_qsl(url.split("?")[1], strict_parsing=True))
-                held = [at for at in times if at <= int(query["endTime"])][-int(query["limit"]):]
-                return [{"fundingTime": at, "fundingRate": "0.0001"} for at in held]
+                return [{"symbol": "AAAUSDT", "fundingTime": at, "fundingRate": "0.0001"}
+                        for at in funding_page(url, times)]
             return get
         base = 1_759_276_800_000
         published = [base + index * 8 * hour for index in range(4)]
@@ -402,9 +426,18 @@ class ReplayWarmupTests(unittest.TestCase):
 IID = "AAAUSDT-PERP.BINANCE"
 
 
+def funding_page(url: str, times: list[int]) -> list[int]:
+    """A stand-in for fapi/v1/fundingRate over one contract's settlement `times` (ms): with a symbol, the last `limit` at
+    or before endTime; without one (every contract's), the first `limit` in [startTime, endTime]."""
+    query = dict(urllib.parse.parse_qsl(url.split("?")[1], strict_parsing=True))
+    if "symbol" in query:
+        return [at for at in times if at <= int(query["endTime"])][-int(query["limit"]):]
+    return [at for at in times if int(query["startTime"]) <= at <= int(query["endTime"])][:int(query["limit"])]
+
+
 def binance(gaps=()):
     """A stand-in for fapi/v1/klines: every kline in the asked window, `gaps` (open times in ms) left out, at most
-    klines.LIMIT a page; the URLs asked are kept."""
+    the asked limit a page; the URLs asked are kept."""
     asked = []
 
     def get(url, proxy_url):
@@ -413,7 +446,7 @@ def binance(gaps=()):
         step = warmup.period_ns(next(period for period, name in klines.INTERVALS.items()
                                      if name == query["interval"])) // 1_000_000
         opens = [stamp for stamp in range(int(query["startTime"]), int(query["endTime"]) + 1, step)
-                 if stamp not in gaps][:klines.LIMIT]
+                 if stamp not in gaps][:int(query["limit"])]
         return [[stamp, "100.123", "101.2", "99.3", "100.4", "12.3456", stamp + step - 1] for stamp in opens]
     return get, asked
 
@@ -424,7 +457,9 @@ class KlineTests(unittest.TestCase):
         start = 1_767_225_600_000 * NS  # 2026-01-01
         found = klines.bars(IID, "1-MINUTE", start, start + 2000 * 60_000 * NS - NS, (2, 3), None, get)
         self.assertEqual(len(found), 2000)
-        self.assertEqual(len(asked), 2)
+        # pages of klines.LIMIT, the last asking only what is left: each weighs 2, not 1 500's 10
+        self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["limit"] for url in asked],
+                         ["499", "499", "499", "499", "4"])
         self.assertEqual([bar.ts_event for bar in found[:2]], [start + 60_000 * NS - NS, start + 120_000 * NS - NS])
         self.assertEqual(found[-1].ts_event, start + 2000 * 60_000 * NS - NS)
         self.assertEqual((str(found[0].bar_type), str(found[0].open), str(found[0].volume)),
@@ -501,6 +536,28 @@ class FetchTests(unittest.TestCase):
             answers, _, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, binance()[0], since=since)
         self.assertEqual([bar.ts_event for bar in answers[0]], list(range(cut_bucket + 60_000 * NS - NS, at, 60_000 * NS)))
         self.assertEqual([bar.ts_event for bar in answers[3]], [cut_bucket - 15 * 60_000 * NS - NS, cut_bucket - NS])
+
+    def test_a_pre_read_leaves_t_only_the_minutes_closed_since_and_changes_no_answer(self):
+        """docs/plans/paced-two-phase-warmup-20261203.zh.md: what the pre-read holds and what T reads are made bars
+        together, the same bars, catalog and answers as one read at T."""
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        self.addCleanup(history.clear)
+        found = []
+        for pre in (False, True):
+            history.clear()
+            get, asked = binance()
+            if pre:  # 45 s before T: the minutes that closed by T - 60 s are read now
+                self.assertEqual(history.preread([IID], self.DECLARED, 0, at - 45 * history.SECOND_NS, None, get),
+                                 {"cut_ns": at - 60_000 * NS, "reads": 2, "failed": 0})
+                asked.clear()
+            with tempfile.TemporaryDirectory() as root:
+                answers, _, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
+                bars = ParquetDataCatalog(root).query_bars([f"{IID}-1-MINUTE-LAST-EXTERNAL"])
+            found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))
+            if pre:  # T asks only for the minute that closed after the cut
+                self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["startTime"] for url in asked],
+                                 [str((at - 60_000 * NS) // NS)])
+        self.assertEqual(found[0], found[1])
 
     def test_a_history_binance_lacks_is_refused(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS

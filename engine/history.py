@@ -3,6 +3,7 @@
 A runner class puts Warming before the source's class, and engine.strategy.deferred_start has moved the source's
 on_start and on_historical_bars aside. At T the runner:
 
+0. (Paper and Live) has read, before T was chosen, what had closed already (preread);
 1. (Paper and Live) waits SETTLE_NS, while Binance can still revise the kline that closed at T (2026-11-11 probe:
    close, volume and trade count changed until 5 to 10 s after T, never later), then reads every bar its requests
    cover from Binance's public klines (engine.klines) into the run's temporary Catalog, and the declared funding
@@ -37,6 +38,7 @@ live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
 """
 from __future__ import annotations
 
+import concurrent.futures
 import threading
 import time
 from collections.abc import Callable
@@ -73,6 +75,15 @@ WAIT = timedelta(milliseconds=200)
 # Per strategy ID: an instance's warm-up, out of the source's reach.
 STATES: dict[str, dict] = {}
 ACTORS: list[WarmupActor] = []
+# The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
+# cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
+WORKERS = 8
+POOL = concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="binance-rest")
+FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
+PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
+# The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
+# closed before it began.
+PREREAD: dict[tuple[str, str, str], dict] = {}
 
 
 def _aligned_step(bar_type: str) -> int | None:
@@ -105,6 +116,8 @@ def late_aggregate(bar, now: int) -> bool:
 def clear() -> None:
     STATES.clear()
     ACTORS.clear()
+    PREREAD.clear()
+    TABLE.clear()
 
 
 def read_until(fn: Callable[[], Any], deadline_ns: int, retry_ns: int = RETRY_NS) -> Any:
@@ -148,6 +161,58 @@ class FundingPending(OSError):
     deadline, as a network failure is."""
 
 
+class FundingTable:
+    """Every contract's funding settlements and intervals as one read gives them, per REST origin (and reader): a pool's
+    warm-up reads Binance's funding-rate history a few pages at a time for all its contracts instead of once each
+    (engine.klines.all_settlements; fundingRate and fundingInfo share 500 requests in 5 minutes an IP). A window that
+    reaches past the one held, or a call while a settlement of its end may still be published, reads the tail again
+    from an hour before the newest held, at most every RETRY_NS: the contracts' reads of one T share it."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.held: dict[tuple, dict] = {}
+        self.known: dict[tuple, dict] = {}
+
+    def clear(self) -> None:
+        with self.lock:
+            self.held.clear()
+            self.known.clear()
+
+    def settled(self, symbol: str, start_ms: int, end_ms: int, proxy_url: str | None, get=klines.get_json,
+                base: str | None = None) -> list[tuple[int, str]]:
+        """(fundingTime ms, rate) of `symbol`'s settlements in [start_ms, end_ms], ascending."""
+        key = (base or klines.REST_BASE, get)
+        with self.lock:
+            entry, now = self.held.get(key), time.time_ns()
+            if entry is None or start_ms < entry["start"]:
+                entry = self.held[key] = {"start": start_ms, "end": end_ms, "read_ns": now,
+                                          "rows": klines.all_settlements(start_ms, end_ms, proxy_url, get, base)}
+            elif end_ms > entry["end"] or (entry["read_ns"] < end_ms * klines.NS_PER_MS + PUBLISH_NS
+                                           and now - entry["read_ns"] >= RETRY_NS):
+                newest = max((stamp for rows in entry["rows"].values() for stamp in rows), default=entry["start"])
+                end = max(end_ms, entry["end"])
+                tail = klines.all_settlements(max(entry["start"], newest - HOUR_NS // klines.NS_PER_MS), end,
+                                              proxy_url, get, base)
+                for name, rows in tail.items():
+                    entry["rows"].setdefault(name, {}).update(rows)
+                entry.update(end=end, read_ns=now)
+            return sorted((stamp, rate) for stamp, rate in entry["rows"].get(symbol, {}).items()
+                          if start_ms <= stamp <= end_ms)
+
+    def intervals(self, proxy_url: str | None, get=klines.get_json, base: str | None = None) -> dict[str, int]:
+        """Every listed contract's funding interval (engine.klines.funding_intervals), read again only in a later
+        hour: Binance changes it only after a settlement, which is on a whole hour."""
+        key = (base or klines.REST_BASE, get)
+        with self.lock:
+            hour = time.time_ns() // HOUR_NS
+            if self.known.get(key, {}).get("hour") != hour:
+                self.known[key] = {"hour": hour, "intervals": klines.funding_intervals(proxy_url, get, base)}
+            return self.known[key]["intervals"]
+
+
+TABLE = FundingTable()
+
+
 def _slot(ns: int) -> int:
     """The settlement hour of a funding time (market.store.funding_slot): Binance stamps a settlement up to some
     milliseconds after its hour."""
@@ -163,10 +228,16 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     hour gets it as a replay does; WARMUP_INSUFFICIENT when Binance holds fewer. The interval, not the latest
     settlements' spacing: Binance changes it after a settlement (2026-11 probe: 8 to 1 hours, 1 to 4), and either
     interval makes that settlement due."""
-    seen = klines.settlements(instrument_id, at + MINUTE_NS, max(count, 1) + 1, proxy_url, get, base)
+    wanted = max(count, 1) + 1
+    end_ms = (at + MINUTE_NS) // klines.NS_PER_MS
+    held = TABLE.settled(klines.symbol(instrument_id), (at - wanted * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS,
+                         end_ms, proxy_url, get, base)
+    # Fewer in the window than asked: Binance may hold older ones (a contract suspended a while), read as before.
+    seen = ([warmup.funding_update(instrument_id, stamp * klines.NS_PER_MS, rate) for stamp, rate in held[-wanted:]]
+            if len(held) >= wanted else klines.settlements(instrument_id, at + MINUTE_NS, wanted, proxy_url, get, base))
     known = [update for update in seen if update.ts_event <= at]
     if known:
-        interval = klines.funding_interval(instrument_id, proxy_url, get, base)
+        interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
         due = at // interval * interval
         if due > _slot(known[-1].ts_event) and not any(_slot(update.ts_event) == due for update in seen):
             raise FundingPending(f"{instrument_id}: the settlement of {utc(due)} is not in Binance's funding-rate "
@@ -188,15 +259,9 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
     settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
     since = since or {}
     planned = requests(at, declared, since)
-    spans: dict[str, tuple[int, int]] = {}
-    for role, period, first, last in planned:
-        source = "1-MINUTE" if role == "warm" else period
-        low, high = spans.get(source, (first, last))
-        spans[source] = (min(low, first), max(high, last))
     written = {}
-    for period, (first, last) in spans.items():
-        found = klines.bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url,
-                            get, base)
+    for period, (first, last) in spans(planned).items():
+        found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base)
         if not found:
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance has no {period} kline in "
                                                  f"[{utc(first)}, {utc(last)}]")
@@ -212,6 +277,61 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
                                                  f"{period} bars that end at {utc(last)}")
         answers.append(found)
     return answers, settled, following
+
+
+def spans(planned) -> dict[str, tuple[int, int]]:
+    """Each bar type read for `planned` (requests) and the span of ts_event its requests cover: a warm-up's minutes
+    are read as the one-minute type."""
+    found: dict[str, tuple[int, int]] = {}
+    for role, period, first, last in planned:
+        source = "1-MINUTE" if role == "warm" else period
+        low, high = found.get(source, (first, last))
+        found[source] = (min(low, first), max(high, last))
+    return found
+
+
+def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tuple[int, int], proxy_url: str | None,
+          get=klines.get_json, base: str | None = None) -> list:
+    """engine.klines.bars of [first_open, last]: the rows the pre-read holds from first_open on, then the rest read
+    now, made bars together."""
+    held = PREREAD.get((base or klines.REST_BASE, str(instrument_id), period))
+    if held is None or held["first"] > first_open:
+        return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
+    last_open = klines.last_open(period, last)
+    found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
+    start = max(first_open, held["last"] + warmup.period_ns(period))
+    if start <= last_open:
+        found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    return klines.to_bars(instrument_id, period, found, last, precisions)
+
+
+def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str | None,
+            get=klines.get_json, base: str | None = None) -> dict:
+    """The warm-up's first part (docs/plans/paced-two-phase-warmup-20261203.zh.md), before its T is chosen: for a T
+    as start_at would give it now, every contract's kline rows that had closed SETTLE_NS before now (Binance no longer
+    revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
+    engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
+    is newer. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
+    at, cut = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS
+    origin = base or klines.REST_BASE
+
+    def read(instrument_id, period, first_open, last_open):
+        rows = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
+        PREREAD[(origin, str(instrument_id), period)] = {"first": first_open, "last": last_open, "rows": rows}
+
+    jobs = []
+    for instrument_id in instrument_ids:
+        for period, (first, last) in spans(requests(at, declared)).items():
+            first_open = warmup.bucket_start(first, period)
+            last_open = min(klines.last_open(period, last), cut - warmup.period_ns(period))
+            if first_open <= last_open:
+                jobs.append(POOL.submit(read, instrument_id, period, first_open, last_open))
+    if instrument_ids and funding:
+        start_ms = (at - (max(funding, 1) + 1) * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS
+        jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
+        jobs.append(POOL.submit(TABLE.intervals, proxy_url, get, base))
+    concurrent.futures.wait(jobs)
+    return {"cut_ns": cut, "reads": len(jobs), "failed": sum(job.exception() is not None for job in jobs)}
 
 
 def _same(found, expected) -> bool:
@@ -272,42 +392,40 @@ class Warming:
             return self._warming_stop("WARMUP_INSUFFICIENT", f"{state['instrument_id']}: the venue gave no instrument")
         precisions = (instrument.price_precision, instrument.size_precision)
 
-        def fetch():
-            try:
-                return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
-                                      funding=state["funding"], follow=state["follow"], since=state["since"])
-            except OSError as exc:  # a timeout while it is read again names it
-                state["result"] = exc
-                raise
-
-        def work():
-            try:
-                state["result"] = read_until(fetch, state["at"] + DEADLINE_NS)
-            except BaseException as exc:  # handed to the node's thread by _warming_wait
-                state["result"] = exc
-
-        state["thread"] = threading.Thread(target=work, name=f"warmup-{state['instrument_id']}", daemon=True)
-        state["thread"].start()
+        state["read"] = lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
+                                               funding=state["funding"], follow=state["follow"], since=state["since"])
+        state["thread"] = POOL.submit(state["read"])
         self._warming_clock().set_timer("runner-warmup-wait", WAIT, callback=self._warming_wait)
 
     def _warming_wait(self, _event=None) -> None:
+        """The warm-up's read, on POOL: a network failure (OSError) is read again RETRY_NS later, on this timer
+        rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
         state = self._warming_state()
         if state["done"]:
             return self._warming_clock().cancel_timer("runner-warmup-wait")
-        if self._warming_clock().timestamp_ns() >= state["at"] + DEADLINE_NS:
+        now = self._warming_clock().timestamp_ns()
+        if now >= state["at"] + DEADLINE_NS:
             found = state["result"]
             return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
                                       f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])}"
                                       + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
-        if state["requested"] or state["thread"].is_alive():
+        if state["requested"] or not state["thread"].done():
             return None
-        found = state["result"]
-        if isinstance(found, Refusal):
-            return self._warming_stop(found.code, str(found))
-        if isinstance(found, BaseException):
+        failed = state["thread"].exception()
+        if isinstance(failed, OSError) and now + RETRY_NS < state["at"] + DEADLINE_NS:
+            state["result"] = failed
+            if state.get("retry_at") is None:
+                state["retry_at"] = now + RETRY_NS
+            elif now >= state["retry_at"]:
+                state["retry_at"] = None
+                state["thread"] = POOL.submit(state["read"])
+            return None
+        if isinstance(failed, Refusal):
+            return self._warming_stop(failed.code, str(failed))
+        if failed is not None:
             return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: Binance's history could not be read "
-                                                        f"({type(found).__name__}: {found})")
-        answers, state["settlements"], state["following"] = found
+                                                         f"({type(failed).__name__}: {failed})")
+        answers, state["settlements"], state["following"] = state["thread"].result()
         return self._warming_request(requests(state["at"], state["declared"], state["since"]), answers)
 
     def _warming_request(self, planned, answers) -> None:

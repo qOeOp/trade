@@ -138,7 +138,8 @@ class LiveEvidenceTests(unittest.TestCase):
     def on_historical_bars(self, bars):
         self.observed.append((str(bars[0].bar_type).split("-", 2)[2], [bar.ts_event for bar in bars]))
 ''')
-        session.sources = live_source_runtime.live_source(loaded, session)
+        with unittest.mock.patch.object(history, "preread", return_value={}):  # Binance is `klines` here, at T
+            session.sources = live_source_runtime.live_source(loaded, session)
         [source] = session.sources.values()
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                      catalogs=[DataCatalogConfig(path=str(session.catalog()))]))
@@ -160,7 +161,7 @@ class LiveEvidenceTests(unittest.TestCase):
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts) for ts in (at, settled)],
                      settled)
                 if state["thread"]:
-                    state["thread"].join(5)
+                    state["thread"].exception(5)
             for second in range(1, 30):
                 ts = at + history.SETTLE_NS + second * 200_000_000
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts)], ts)
