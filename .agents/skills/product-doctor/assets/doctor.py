@@ -166,6 +166,25 @@ finally:
     sys.path[:] = path
 '''
 
+# A run's or probe's Node processes load it first (NODE_OPTIONS): a test runner, a test, and what either starts note
+# nothing, in Node or in Python.
+NODE_REACH = r'''
+if (process.env.NODE_TEST_CONTEXT || process.execArgv.includes("--test")) {
+  delete process.env.NODE_V8_COVERAGE;
+  process.env.DOCTOR_TESTS = "1";
+}
+'''
+
+# Runs in Node: stdin is {path: TypeScript}; prints each without its types, so that a function type is no function.
+STRIP = r'''
+const { stripTypeScriptTypes } = require("node:module");
+const out = {};
+for (const [path, text] of Object.entries(JSON.parse(require("node:fs").readFileSync(0, "utf8")))) {
+  try { out[path] = stripTypeScriptTypes(text); } catch { out[path] = text; }
+}
+process.stdout.write(JSON.stringify(out));
+'''
+
 
 def git(*args: str) -> bytes:
     # From the top: ls-tree and archive read their paths, and their whole, from the current directory.
@@ -241,9 +260,11 @@ def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
     repository's checkouts a function of which ran), `path` kept on the import path."""
     with tempfile.TemporaryDirectory(prefix="doctor-reach-") as name:
         (Path(name) / "sitecustomize.py").write_text(REACH)
+        (Path(name) / "reach.cjs").write_text(NODE_REACH)
         ran: list[str] = []
+        options = " ".join(filter(None, (os.environ.get("NODE_OPTIONS"), f"--require={Path(name) / 'reach.cjs'}")))
         yield {"PYTHONPATH": os.pathsep.join(filter(None, (name, path))), "DOCTOR_REACH": name,
-               "NODE_V8_COVERAGE": str(Path(name) / "node")}, ran
+               "NODE_V8_COVERAGE": str(Path(name) / "node"), "NODE_OPTIONS": options}, ran
         roots = sorted((f"{home.resolve()}/" for home in checkouts()), key=len, reverse=True)  # innermost first
         python = {line for notes in Path(name).iterdir() if notes.name.isdigit() for line in notes.read_text().splitlines()}
         for file in python | node_ran(Path(name) / "node"):
@@ -1063,13 +1084,23 @@ def reached(found: list[dict]) -> set[str]:
             for path in reading.get("reached", ())}
 
 
-def defines(path: str, text: bytes) -> bool:
-    """Whether a Python or JavaScript/TypeScript file defines a function: one that does not is no path to run."""
+def stripped(texts: dict[str, str]) -> dict[str, str]:
+    """TypeScript without its types, by Node; as written where Node cannot (JSX, no Node)."""
+    with suppress(OSError, ValueError, subprocess.SubprocessError):
+        if texts:
+            done = subprocess.run(["node", "--no-warnings", "-e", STRIP], input=json.dumps(texts), capture_output=True,
+                                  text=True, timeout=300, check=True)
+            return {**texts, **json.loads(done.stdout)}
+    return texts
+
+
+def defines(path: str, text: str) -> bool:
+    """Whether a Python or JavaScript file (TypeScript stripped of its types) defines a function: one that does not is
+    no path to run."""
     with suppress(SyntaxError, ValueError):
         if path.endswith(".py"):
             return any(isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) for node in ast.walk(ast.parse(text)))
-        code = COMMENT[False].sub(lambda found: found[1] or "", text.decode(errors="replace"))
-        return not path.endswith(".d.ts") and bool(re.search(r"\bfunction\b|=>", code))
+        return bool(re.search(r"\bfunction\b|=>", COMMENT[False].sub(lambda found: found[1] or "", text)))
     return False
 
 
@@ -1077,10 +1108,13 @@ def idle(ran: set[str], rev: str, tops: dict[str, dict[str, Any]], wanted: Seque
     """{object: its product Python and JavaScript/TypeScript files defining a function, of which none is in `ran`} for
     the wanted objects."""
     left: dict[str, list[str]] = {}
-    for path, text in blobs(rev).items():
-        top = owner(path, tops) or ""
-        if top in wanted and CODE.search(path) and text and path not in ran and not path.startswith(NOT_PRODUCT) \
-                and not TEST.search(path) and defines(path, text):
+    found = {path: text.decode(errors="replace") for path, text in blobs(rev).items()
+             if (owner(path, tops) or "") in wanted and CODE.search(path) and text and path not in ran
+             and not path.startswith(NOT_PRODUCT) and not TEST.search(path) and not path.endswith(".d.ts")}
+    found |= stripped({path: text for path, text in found.items() if path.endswith(".ts")})
+    for path, text in found.items():
+        if defines(path, text):
+            top = owner(path, tops) or ""
             left.setdefault(top, []).append(path if top == ROOT else path[len(top) + 1:])
     return left
 
