@@ -1072,7 +1072,11 @@ def mutate(args: argparse.Namespace) -> None:
     rev = commit(args.tree)
     if not args.path.endswith(".py") or TEST.search(args.path) or args.path.startswith(NOT_PRODUCT):
         raise SystemExit(f"{args.path} is not a product Python file")
-    row: dict[str, Any] = {"kind": "mutate", "lens": "checks", "path": args.path, "tree": rev, "tests": args.tests}
+    first, _, last = args.lines.partition("-") if args.lines else ("0", "", "")
+    if not (first.isdigit() and (last or first).isdigit()):
+        raise SystemExit(f"{args.lines} is not START-END")
+    row: dict[str, Any] = {"kind": "mutate", "item": "checks", "subject": f"{spelled(args.path.encode())}:mutants",
+                           "path": args.path, "lines": args.lines, "tree": rev, "tests": args.tests}
     with tree(rev) as root:
         target = root / args.path
         if not target.is_file():
@@ -1080,18 +1084,21 @@ def mutate(args: argparse.Namespace) -> None:
         text = target.read_text()
         counted = Mutant()
         counted.visit(ast.parse(text))
-        places = counted.seen
-        chosen = sorted({index * len(places) // args.most for index in range(args.most)}) if len(places) > args.most \
-            else list(range(len(places)))
-        before, why = child(root, TESTS, ["OUT", *args.tests], args.timeout)
+        places = [(index, place) for index, place in enumerate(counted.seen)
+                  if not args.lines or int(first) <= place[0] <= int(last or first)]
+        chosen = [places[index * len(places) // args.most] for index in range(args.most)] if len(places) > args.most \
+            else places
+        # No bytecode: a mutant of the same size written in the same second would otherwise run its predecessor's.
+        quiet = {"PYTHONDONTWRITEBYTECODE": "1"}
+        before, why = child(root, TESTS, ["OUT", *args.tests], args.timeout, extra=quiet)
         passing = sorted(name for name, said in (before or {}).items() if said == "ok")
         mutants = []
-        for at in chosen if passing else ():
+        for at, (line, what) in chosen if passing else ():
             changed = Mutant(at)
             target.write_text(ast.unparse(changed.visit(ast.parse(text))) + "\n")
-            result, tail = child(root, TESTS, ["OUT", *args.tests], args.timeout)
-            killers = sorted(name for name in passing if (result or {}).get(name) in ("fail", "error"))
-            line, what = places[at]
+            result, tail = child(root, TESTS, ["OUT", *args.tests], args.timeout, extra=quiet)
+            # A test that no longer runs (its module fails to import) is killed as surely as one that fails.
+            killers = sorted(name for name in passing if (result or {}).get(name, "error") in ("fail", "error"))
             mutants.append({"line": line, "change": what, "state": "timed out" if result is None and "timed out" in tail
                             else "unread" if result is None else "killed" if killers else "survived",
                             "killers": killers[:3]})
@@ -1110,6 +1117,8 @@ def state(row: dict, seen: list[dict]) -> str:
         return "examined" if row["verdict"] == "measured" else row["verdict"]
     if row["kind"] == "recheck":
         return "examined" if row["verdict"] in ("confirmed", "regressed") else row["verdict"]
+    if row["kind"] == "mutate":
+        return "examined" if row["mutants"] else "no passing test" if not row["passing"] else "empty"
     if row["exit"] is None:
         return "not run"
     if not row["output_bytes"] and not row["artifact_sha256"]:
@@ -1263,6 +1272,7 @@ def report(args: argparse.Namespace) -> None:
             evidence = (f"`{cell(' '.join(row['command']))}` exit {row['exit']}, {row['checkout'][:9]}"
                         f"{' with changes' if row['dirty'] else ''}" if row["kind"] == "run"
                         else f"exponent {row.get('exponent')}, warm {row.get('warm_s')}" if row["kind"] == "cost"
+                        else f"{row['killed']} of {len(row['mutants'])} mutants killed" if row["kind"] == "mutate"
                         else f"{len(row['tests'])} telling tests")
             more = f" (of {len(entries)} attempts: {tried})" if tried and len(entries) > 1 else ""
             print(f"| {item} | {cell(subject)} | {said} | {evidence}{more} |")
@@ -1350,6 +1360,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     five.add_argument("path", help="a product Python file of the tree")
     five.add_argument("tests", nargs="+", help="unittest names: modules, classes or tests")
     five.add_argument("--most", type=int, default=20, help="mutants at most (default: %(default)s)")
+    five.add_argument("--lines", metavar="START-END", help="only places on these lines (the merged code, a test's lines)")
     four = add("unexamined", unexamined, "name what a pass did not reach; the audit is partial until a run of the same "
                                          "ITEM and SUBJECT exercises it", 0)
     four.add_argument("item")
