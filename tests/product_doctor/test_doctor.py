@@ -322,6 +322,43 @@ class DoctorTests(unittest.TestCase):
         self.assertFalse(said()["same_as_tree"])
         self.assertIn("its skill not the one", self.call("report", "--tree", "HEAD"))
 
+    def test_a_mutant_survives_only_where_every_passing_test_still_passes(self):
+        self.commit({"shop/price.py": "def total(n):\n    return n * 2\n\n\ndef free(n):\n    return n == 0\n"})
+        with self.assertRaises(SystemExit):
+            self.call("mutate", "tests/test_price.py", "tests.test_price", "--tree", "HEAD")
+        out = self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD")
+        row = doctor.rows(self.evidence)[-1]
+        said = {(mutant["line"], mutant["change"]): mutant["state"] for mutant in row["mutants"]}
+        self.assertEqual(said, {(2, "returns None"): "killed", (2, "2 to 3"): "killed",
+                                (6, "Eq to NotEq"): "survived", (6, "0 to 1"): "survived", (6, "returns None"): "survived"})
+        self.assertIn("2 of 5 mutants killed by 2 passing tests", out)
+        self.assertEqual((self.repo / "shop/price.py").read_text().count("n * 2"), 1)  # the checkout is never touched
+        report = self.call("report", "--tree", "HEAD")
+        self.assertIn("Mutants: shop/price.py, 2 of 5 killed by 2 passing tests; survived line 6, 0 to 1", report)
+        self.assertIn("| checks | shop/price.py:mutants | examined | 2 of 5 mutants killed |", report)
+        self.assertNotIn("checks", report.splitlines()[2])  # mutants exercise the checks perspective
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--lines", "5-6")
+        self.assertEqual({mutant["line"] for mutant in doctor.rows(self.evidence)[-1]["mutants"]}, {6})
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", self.broken)  # no passing test: no mutant
+        self.assertEqual((doctor.rows(self.evidence)[-1]["passing"], doctor.rows(self.evidence)[-1]["mutants"]), (0, []))
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--most", "2")
+        self.assertEqual(len(doctor.rows(self.evidence)[-1]["mutants"]), 2)
+
+    def test_a_mutant_runs_its_own_code_and_breaking_the_tests_import_kills_it(self):
+        # Eight mutants of one size in a row, killed and surviving in turn: none may run the one before it from a cached
+        # bytecode file.
+        self.commit({"shop/price.py": "import sys\nif sys.version_info >= (3,):\n    pass\nelse:\n    import nowhere\n"
+                                      + "".join(f"X{index} = {index}\n" for index in range(1, 9)),
+                     "tests/test_price.py": "import unittest\nfrom shop import price\nclass T(unittest.TestCase):\n"
+                                            "    def test_x(self):\n        self.assertEqual([getattr(price, f'X{i}') "
+                                            "for i in range(1, 9, 2)], list(range(1, 9, 2)))\n"})
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--most", "40")
+        said = {(mutant["line"], mutant["change"]): mutant["state"] for mutant in doctor.rows(self.evidence)[-1]["mutants"]}
+        self.assertEqual({key: value for key, value in said.items() if key[0] >= 6},
+                         {(5 + index, f"{index} to {index + 1}"): "killed" if index % 2 else "survived"
+                          for index in range(1, 9)})
+        self.assertEqual(said[2, "if negated"], "killed")  # the test module no longer imports
+
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
         self.call("run", "gates", "shop:empty", "--", "sh", "-c", "sleep 60 & echo $!")
