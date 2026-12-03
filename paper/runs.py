@@ -55,7 +55,10 @@ from paper.recovery import bind, identity as recovery_identity, launched, serial
 RUNNER_BASE_MIB = 512
 RUNNER_PER_CONTRACT_MIB = 8
 RUNNER_STEP_MIB = 64
-RUNNER_CPUS = "0.5"
+# A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
+# CPU the release host (Skylake vCPUs, single-threaded Python about 7 times slower than the Mac) finished none of 209
+# contracts (#4143).
+RUNNER_CPUS = "2"
 EGRESS_MEMORY = "64m"
 BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"

@@ -347,18 +347,24 @@ def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tu
     key = (base or klines.REST_BASE, str(instrument_id), period)
     held = PREREAD.get(key)
     last_open = klines.last_open(period, last)
+    step = warmup.period_ns(period)
+    made: list = []
     if held is None or held["first"] > first_open:
         if not keep:
             return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
         found = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
     else:
         found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
-        start = max(first_open, held["last"] + warmup.period_ns(period))
+        if held.get("precisions") == precisions:  # prime's bars: T makes only the rows read since (#4143)
+            made = [bar for bar in held["bars"]
+                    if first_open <= bar.ts_event + warmup.MILLISECOND_NS - step and bar.ts_event <= last]
+        start = max(first_open, held["last"] + step)
         if start <= last_open:
             found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    made += klines.to_bars(instrument_id, period, found[len(made):], last, precisions)
     if keep:
-        PREREAD[key] = {"first": first_open, "last": last_open, "rows": found}
-    return klines.to_bars(instrument_id, period, found, last, precisions)
+        PREREAD[key] = {"first": first_open, "last": last_open, "rows": found, "bars": made, "precisions": precisions}
+    return made
 
 
 def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
@@ -419,7 +425,16 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
 
 
 def _same(found, expected) -> bool:
-    return [bar.to_dict() for bar in found] == [bar.to_dict() for bar in expected]
+    """Whether the bars are equal as to_dict gives them (each price's and size's value and precision too), without
+    to_dict: it decodes JSON, and a pool's warm-up answers compared that way took 40 % of a slow node's event loop."""
+    return len(found) == len(expected) and all(map(_fields_equal, found, expected, strict=True))
+
+
+def _fields_equal(one, other) -> bool:
+    return (one.bar_type == other.bar_type and one.ts_event == other.ts_event and one.ts_init == other.ts_init
+            and all(a.raw == b.raw and a.precision == b.precision for a, b in (
+                (one.open, other.open), (one.high, other.high), (one.low, other.low), (one.close, other.close),
+                (one.volume, other.volume))))
 
 
 class Warming:
@@ -444,7 +459,7 @@ class Warming:
         STATES[str(strategy_id)] = {
             "at": at, "instrument_id": instrument_id, "declared": declared, "funding": funding, "fetch": fetch,
             "settlements": settlements if fetch is None else None, "pending": set(), "received": {}, "expected": {},
-            "delivered": {}, "result": None, "thread": None, "priming": None, "requested": False, "done": False,
+            "delivered": {}, "result": None, "thread": None, "priming": None, "primed": False, "requested": False, "done": False,
             "follow": fetch is not None and follows and at % HOUR_NS == 0, "subscribed": False, "following": [],
             "reads": fetch is not None and reads, "since": dict(since or {})}
 
@@ -493,9 +508,12 @@ class Warming:
         self._warming_clock().set_timer("runner-warmup-primed", WAIT, callback=self._warming_primed)
 
     def _warming_primed(self, _event=None) -> None:
+        """Hand the prime's ranges to WarmupActor.prime once: a slow node delivers the WAIT timer's events it queued
+        before the timer was cancelled (#4143 on the release host: each contract's prime requested about 70 times)."""
         state = self._warming_state()
-        if not state["priming"].done() and not state["done"]:
+        if state["primed"] or not state["priming"].done() and not state["done"]:
             return
+        state["primed"] = True
         self._warming_clock().cancel_timer("runner-warmup-primed")
         if not state["done"] and state["priming"].exception() is None and state["priming"].result():
             ACTORS[0].prime(self, state["instrument_id"], state["at"], state["priming"].result())
