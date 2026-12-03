@@ -69,6 +69,14 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("--trade-ticks", argv)
         self.assertEqual(argv[:len(window) - 2 + len(quotes)], [*window[:4], *quotes])
 
+    def test_the_entry_s_options_are_dropped_with_their_values_and_the_inputs_are_mounted_read_only(self):
+        argv, mounts = runner.container_runner_args(
+            ["--start", "a", "--symbols", "AAAUSDT", "BBBUSDT", "--leverage", "3", "--lifecycle-bundle=lifecycle-x",
+             "--end", "b"], {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"], "root": "/x",
+                             "membership_file": "/x/membership.json"})
+        self.assertEqual(argv[:6], ["--start", "a", "--leverage", "3", "--end", "b"])
+        self.assertEqual([read_only for _, _, read_only in mounts], [True, True], "a strategy never writes its inputs")
+
     def test_metrics_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):
         from engine import config
         window = ["--start", "2025-12-31T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--symbols", "AAAUSDT"]

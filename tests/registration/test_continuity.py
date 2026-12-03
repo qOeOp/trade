@@ -30,6 +30,17 @@ class SourceGridTests(unittest.TestCase):
                     {**execution, "image_digest": "new"}, prior), expected)
 
 
+    def test_a_rebuild_keeps_whether_the_grid_has_a_control(self):
+        execution = dict.fromkeys(("comparable_config_sha256", "export_sha256", "market_day", "universe_rule",
+                                   "lifecycle_bundle"), "same")
+        plan = {"body": {}, "comparison": None, "points": [{"candidate": "rsi@2"}]}
+        for new, old in ((7, None), (None, 7)):
+            with self.subTest(control=new, prior=old):
+                prior = {**plan, "control_trial_id": old, "execution": {**execution, "image_digest": "old"},
+                         "grid": [{"candidate": "rsi@2"}]}
+                self.assertIs(register._runtime_transition(MagicMock(), {**plan, "control_trial_id": new},
+                                                           {**execution, "image_digest": "new"}, prior), False)
+
 @unittest.skipUnless(BINARY, SKIP)
 class ContinuityTests(unittest.TestCase):
     def setUp(self):
