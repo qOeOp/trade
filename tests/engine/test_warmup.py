@@ -548,7 +548,7 @@ class FetchTests(unittest.TestCase):
                 # the cut 10:34 holds 5-minute bars to the one that opened 10:25; the minutes of T's bucket are new
                 ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 35 * 60_000 * NS, day + 30 * 60_000 * NS])):
             found = []
-            for pre in (False, True):
+            for pre, prime in ((False, False), (True, False), (True, True)):
                 history.clear()
                 get, asked = binance()
                 if pre:
@@ -556,6 +556,11 @@ class FetchTests(unittest.TestCase):
                     self.assertEqual((summary["reads"], summary["failed"]), (reads, 0))
                     asked.clear()
                 with tempfile.TemporaryDirectory() as root:
+                    if prime:  # the minutes up to T - 1 min, written and held before T; T writes only the rest
+                        ranges = history.fetch(IID, at, declared, (2, 3), Path(root), None, get, prime=True)
+                        cut = at - history.MINUTE_NS - 1_000_000
+                        self.assertEqual([last for _, last in ranges], [cut] * len(ranges))
+                        self.assertEqual(len(ranges), 3 if len(declared) > 1 else 0)
                     answers, _, _ = history.fetch(IID, at, declared, (2, 3), Path(root), None, get)
                     period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
                     bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
@@ -564,6 +569,37 @@ class FetchTests(unittest.TestCase):
                     self.assertEqual([dict(urllib.parse.parse_qsl(url.split("?")[1]))["startTime"] for url in asked],
                                      [str(first // NS) for first in asks])
             self.assertEqual(found[0], found[1])
+            self.assertEqual(found[0], found[2])
+
+    def test_a_primed_cache_subscribes_the_first_live_minute_once_every_primed_request_is_answered(self):
+        """#4143: prime requests the minutes up to T - 1 min in the warm-up's order and subscribes then; a warm-up's
+        own answer is not taken for one, and the check still holds the first live minute to T + 1 min."""
+        self.addCleanup(history.clear)
+        minute = 60_000 * NS
+        at = 1_767_225_600_000 * NS + 7 * minute
+        kind = BarType.from_str(f"{IID}-1-MINUTE-LAST-EXTERNAL")
+
+        def closing(*ends):  # one-minute bars closing at these times
+            return [Bar(kind, *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), end - NS, end - NS)
+                    for end in ends]
+
+        actor, source = history.WarmupActor(history.WarmupActorConfig(live=True)), mock.Mock()
+        cut = at - minute - NS
+        with mock.patch.object(actor, "request_bars") as request, mock.patch.object(actor, "subscribe_bars") as subscribe:
+            actor.prime(source, IID, at, [(at - 7 * minute + minute - NS, cut), (at - 2 * minute - NS, cut)])
+            self.assertEqual(request.call_count, 2)
+            actor.on_historical_bars(closing(*range(at - 6 * minute, at - minute + 1, minute)))
+            subscribe.assert_not_called()
+            actor.pending[str(kind)] = [(at - 6 * minute - NS, at - NS, None, source, "15-MINUTE")]
+            actor.on_historical_bars(closing(*range(at - 6 * minute, at + 1, minute)))  # the warm-up's, not prime's
+            source._warming_warmed.assert_called_once_with("15-MINUTE")
+            subscribe.assert_not_called()
+            actor.on_historical_bars(closing(at - 2 * minute, at - minute))
+            subscribe.assert_called_once_with(kind)
+        actor.on_bar(closing(at)[0])  # the minute closing at T, live: not the first after T
+        source._warming_failed.assert_not_called()
+        actor.on_bar(closing(at + 2 * minute)[0])
+        self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
     def test_a_history_binance_lacks_is_refused(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS

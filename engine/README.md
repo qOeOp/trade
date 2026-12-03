@@ -112,6 +112,10 @@ of Binance's per-IP limits (`rest_pace.py`), so hundreds of contracts spread the
 the history and the minutes of [floor(T, P), T) from Binance's public klines (`klines.py`, no credential) into a
 temporary Catalog, the pre-read's rows and those that closed since made bars together, and request them natively
 as a replay does, and read the declared funding settlements. The first live minute must close at T + 1 min.
+Nautilus subscribes a Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's minute
+subscriptions take up to a minute. From T − 45 s each contract's minutes of those requests up to T − 1 min are
+written and requested first, in the same order, so the native cache holds the same minutes as a replay's (rc7 skips
+a cached bar older than the newest), and only then is the minute stream subscribed (`history.WarmupActor.prime`).
 Binance stamps a settlement at its hour or some milliseconds after it. At a T on a settlement hour, a replay streams
 a settlement stamped after T to a source subscribed in `on_start`, and never one stamped T itself (a declared funding
 history holds it); the live stream passes it before a Paper or Live source subscribes. For a source that defines

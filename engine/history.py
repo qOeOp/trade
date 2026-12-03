@@ -3,7 +3,9 @@
 A runner class puts Warming before the source's class, and engine.strategy.deferred_start has moved the source's
 on_start and on_historical_bars aside. At T the runner:
 
-0. (Paper and Live) has read, before T was chosen, what had closed already (preread);
+0. (Paper and Live) has read, before T was chosen, what had closed already (preread), and from T - PRIME_LEAD_NS
+   puts the one-minute bars of its requests up to T - 1 min into the native cache, then subscribes the first live
+   minute's check (prime; `_warming_prime`);
 1. (Paper and Live) waits SETTLE_NS, while Binance can still revise the kline that closed at T (2026-11-11 probe:
    close, volume and trade count changed until 5 to 10 s after T, never later), then reads every bar its requests
    cover from Binance's public klines (engine.klines) into the run's temporary Catalog, and the declared funding
@@ -72,9 +74,12 @@ DAY_NS = 24 * HOUR_NS
 # after the end.
 AGGREGATE_LATE_NS = 60 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
-# Paper and Live subscribe the first live minute's check this long after T: Binance pushed the minute that closed at T
-# by then in every trial (0.1 to 1.3 s, 2026-12-03), so the subscription sees the same bars as one made later.
+# Paper and Live subscribe the first live minute's check this long after T when the cache was not primed (prime):
+# Binance pushed the minute that closed at T by then in every trial (0.1 to 1.3 s, 2026-12-03), so the subscription
+# sees the same bars as one made later.
 FOLLOW_NS = 3 * SECOND_NS
+# Paper and Live prime the cache this long before T (prime), once the minute that closed at T - 1 min has settled.
+PRIME_LEAD_NS = MINUTE_NS - SETTLE_NS
 
 # Per strategy ID: an instance's warm-up, out of the source's reach.
 STATES: dict[str, dict] = {}
@@ -121,6 +126,8 @@ PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by th
 # The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
 # closed before it began.
 PREREAD: dict[tuple[str, str, str], dict] = {}
+# (Catalog, instrument ID) -> the last one-minute ts_event prime wrote there: fetch writes only the minutes after it.
+PRIMED: dict[tuple[str, str], int] = {}
 
 
 def _aligned_step(bar_type: str) -> int | None:
@@ -154,6 +161,7 @@ def clear() -> None:
     STATES.clear()
     ACTORS.clear()
     PREREAD.clear()
+    PRIMED.clear()
     TABLE.clear()
 
 
@@ -287,22 +295,27 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
 
 def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
           get=klines.get_json, funding: int = 0, follow: bool = False,
-          since: dict[str, int] | None = None, base: str | None = None) -> tuple[list[list], list, list]:
+          since: dict[str, int] | None = None, base: str | None = None, prime: bool = False):
     """Read the bars of every request at `at` from Binance's klines into `catalog`, each bar type once over the
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
     Binance lacks a declared history or the minutes of a bucket. `since`: see requests. `base`: the REST origin
-    (engine.klines.bars)."""
-    settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
+    (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again."""
     since = since or {}
     planned = requests(at, declared, since)
+    if prime:
+        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
+    settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
     written = {}
     for period, (first, last) in spans(planned).items():
         found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base)
         if not found:
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance has no {period} kline in "
                                                  f"[{utc(first)}, {utc(last)}]")
-        ParquetDataCatalog(str(catalog)).write_bars(found, start=first, end=last)
+        primed = PRIMED.get((str(catalog), str(instrument_id))) if period == "1-MINUTE" else None
+        fresh = found if primed is None else [bar for bar in found if bar.ts_event > primed]
+        if fresh:
+            ParquetDataCatalog(str(catalog)).write_bars(fresh, start=first if primed is None else primed + 1, end=last)
         written[period] = found
     answers = []
     for role, period, first, last in planned:
@@ -328,18 +341,43 @@ def spans(planned) -> dict[str, tuple[int, int]]:
 
 
 def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tuple[int, int], proxy_url: str | None,
-          get=klines.get_json, base: str | None = None) -> list:
+          get=klines.get_json, base: str | None = None, keep: bool = False) -> list:
     """engine.klines.bars of [first_open, last]: the rows the pre-read holds from first_open on, then the rest read
-    now, made bars together."""
-    held = PREREAD.get((base or klines.REST_BASE, str(instrument_id), period))
-    if held is None or held["first"] > first_open:
-        return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
+    now, made bars together. `keep`: the pre-read holds them all afterwards."""
+    key = (base or klines.REST_BASE, str(instrument_id), period)
+    held = PREREAD.get(key)
     last_open = klines.last_open(period, last)
-    found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
-    start = max(first_open, held["last"] + warmup.period_ns(period))
-    if start <= last_open:
-        found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    if held is None or held["first"] > first_open:
+        if not keep:
+            return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
+        found = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
+    else:
+        found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
+        start = max(first_open, held["last"] + warmup.period_ns(period))
+        if start <= last_open:
+            found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    if keep:
+        PREREAD[key] = {"first": first_open, "last": last_open, "rows": found}
     return klines.to_bars(instrument_id, period, found, last, precisions)
+
+
+def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
+           get=klines.get_json, base: str | None = None) -> list[tuple[int, int]]:
+    """The one-minute requests of `planned` up to the minute that closed at `at` - 1 min (see prime): their bars
+    written into `catalog` and held for fetch; returns each request's [first, last] so bounded, in `planned`'s order.
+    None written when Binance has no such minute."""
+    cut = at - MINUTE_NS - warmup.MILLISECOND_NS
+    ranges = [(first, min(last, cut)) for role, period, first, last in planned
+              if (role == "warm" or period == "1-MINUTE") and first <= cut]
+    if not ranges:
+        return []
+    first = min(low for low, _ in ranges)
+    found = _bars(instrument_id, "1-MINUTE", first, cut, precisions, proxy_url, get, base, keep=True)
+    if not found:
+        return []
+    ParquetDataCatalog(str(catalog)).write_bars(found, start=first, end=cut)
+    PRIMED[(str(catalog), str(instrument_id))] = cut
+    return ranges
 
 
 def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str | None,
@@ -406,7 +444,7 @@ class Warming:
         STATES[str(strategy_id)] = {
             "at": at, "instrument_id": instrument_id, "declared": declared, "funding": funding, "fetch": fetch,
             "settlements": settlements if fetch is None else None, "pending": set(), "received": {}, "expected": {},
-            "delivered": {}, "result": None, "thread": None, "requested": False, "done": False,
+            "delivered": {}, "result": None, "thread": None, "priming": None, "requested": False, "done": False,
             "follow": fetch is not None and follows and at % HOUR_NS == 0, "subscribed": False, "following": [],
             "reads": fetch is not None and reads, "since": dict(since or {})}
 
@@ -423,7 +461,11 @@ class Warming:
                                        or state["reads"])
         when = state["at"] + (SETTLE_NS if fetching else 0)
         clock = self._warming_clock()
-        if state["fetch"] is not None:  # Paper and Live: the first live minute's check subscribes at T + FOLLOW_NS
+        if state["fetch"] is not None:  # Paper and Live: prime, and the first live minute's check by T + FOLLOW_NS
+            if clock.timestamp_ns() < state["at"] - PRIME_LEAD_NS:
+                clock.set_time_alert_ns("runner-warmup-prime", state["at"] - PRIME_LEAD_NS, self._warming_prime)
+            elif clock.timestamp_ns() < state["at"] + SETTLE_NS:
+                self._warming_prime()
             if clock.timestamp_ns() > state["at"] + FOLLOW_NS:
                 self._warming_follow()
             else:
@@ -433,10 +475,34 @@ class Warming:
         else:
             clock.set_time_alert_ns("runner-warmup", when, self._warming_go)
 
+    def _warming_prime(self, _event=None) -> None:
+        """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min, read on
+        POOL (fetch with `prime`), then subscribe the first live minute's check (WarmupActor.prime): rc7 subscribes a
+        Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
+        minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). Nothing refuses
+        here: without a primed cache the check subscribes at T + FOLLOW_NS (_warming_follow)."""
+        state = self._warming_state()
+        if state["done"] or not ACTORS:
+            return
+        instrument = Strategy.cache.__get__(self, type(self)).instrument(state["instrument_id"])
+        if instrument is None:
+            return
+        precisions = (instrument.price_precision, instrument.size_precision)
+        state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
+                                                              precisions, since=state["since"], prime=True))
+        self._warming_clock().set_timer("runner-warmup-primed", WAIT, callback=self._warming_primed)
+
+    def _warming_primed(self, _event=None) -> None:
+        state = self._warming_state()
+        if not state["priming"].done() and not state["done"]:
+            return
+        self._warming_clock().cancel_timer("runner-warmup-primed")
+        if not state["done"] and state["priming"].exception() is None and state["priming"].result():
+            ACTORS[0].prime(self, state["instrument_id"], state["at"], state["priming"].result())
+
     def _warming_follow(self, _event=None) -> None:
-        """Subscribe the first live minute's check (WarmupActor.follow) once the minute that closed at T has passed,
-        not when the warm-up ends: hundreds of contracts' subscriptions after their warm-ups reached Binance after the
-        minute closing at T + 1 min for some (#4143: 66 of 518 contracts)."""
+        """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
+        closed at T has passed, so that no live minute reaches the cache before the warm-up's."""
         state = self._warming_state()
         if ACTORS and not state["done"]:
             ACTORS[0].follow(self, state["instrument_id"], state["at"])
@@ -602,6 +668,7 @@ class WarmupActor(DataActor):
         self.live = bool(config and config.live)
         self.pending: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, expected, source, period)
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
+        self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
 
     def warm(self, source, instrument_id, period: str, first: int, last: int, expected) -> None:
         minute = warmup.bar_type(instrument_id, "1-MINUTE")
@@ -610,11 +677,28 @@ class WarmupActor(DataActor):
             "bar_types": [str(warmup.aggregated_type(instrument_id, period))], "update_subscriptions": True,
             "skip_first_non_full_bar": False})
 
+    def prime(self, source, instrument_id, at: int, ranges) -> None:
+        """Request the one-minute bars fetch wrote for `ranges` (fetch with `prime`), in the warm-up's order, so the
+        cache holds the warm-up's minutes up to T - 1 min as a replay's does (rc7 skips a cached bar older than the
+        newest one, a requested one too); once they are answered, subscribe the first live minute's check: no live
+        minute is older then, and the subscriptions have until the minute closing at T + 1 min, not T + 3 s to it."""
+        minute = warmup.bar_type(instrument_id, "1-MINUTE")
+        for first, last in ranges:
+            self.priming.setdefault(str(minute), []).append((first, last, source, at))
+            self.request_bars(minute, start=utc(first), end=utc(last))
+
     def on_historical_bars(self, bars) -> None:
         if not bars:
             return
-        queue = self.pending.get(str(bars[0].bar_type), [])
         stamps = [bar.ts_event for bar in bars]
+        primes = self.priming.get(str(bars[0].bar_type), [])
+        for index, (first, last, source, at) in enumerate(primes):
+            if first <= stamps[0] and stamps[-1] <= last:
+                del primes[index]
+                if not primes:
+                    self.follow(source, bars[0].bar_type.instrument_id, at)
+                return None
+        queue = self.pending.get(str(bars[0].bar_type), [])
         for index, (first, last, expected, source, period) in enumerate(queue):
             if expected is not None and _same(bars, expected) or expected is None and (
                     stamps == sorted(set(stamps)) and first <= stamps[0] and stamps[-1] <= last):

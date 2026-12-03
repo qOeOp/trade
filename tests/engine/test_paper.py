@@ -797,7 +797,8 @@ class InterruptionReadTests(unittest.TestCase):
         source._warming_request = mock.Mock()  # type: ignore[method-assign]
         source.on_start()
         self.assertEqual(clock.set_time_alert_ns.call_args_list,
-                         [mock.call("runner-warmup-follow", at + history.FOLLOW_NS, source._warming_follow),
+                         [mock.call("runner-warmup-prime", at - history.PRIME_LEAD_NS, source._warming_prime),
+                          mock.call("runner-warmup-follow", at + history.FOLLOW_NS, source._warming_follow),
                           mock.call("runner-warmup", at + history.SETTLE_NS, source._warming_go)])
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
