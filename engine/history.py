@@ -348,13 +348,13 @@ def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tu
     held = PREREAD.get(key)
     last_open = klines.last_open(period, last)
     step = warmup.period_ns(period)
+    made: list = []
     if held is None or held["first"] > first_open:
         if not keep:
             return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
-        found, made = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base), []
+        found = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
     else:
         found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
-        made = []
         if held.get("precisions") == precisions:  # prime's bars: T makes only the rows read since (#4143)
             made = [bar for bar in held["bars"]
                     if first_open <= bar.ts_event + warmup.MILLISECOND_NS - step and bar.ts_event <= last]
