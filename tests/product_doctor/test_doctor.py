@@ -269,13 +269,13 @@ class DoctorTests(unittest.TestCase):
             out = io.StringIO()
             with redirect_stdout(out), mock.patch.object(doctor, "records", return_value=[]):
                 doctor.main(["scan", "--tree", "HEAD"])
-            return json.loads(out.getvalue())["doctor"]
+            return json.loads(out.getvalue()).get("doctor", {})
 
-        self.assertFalse(said()["same_as_tree"])
+        self.assertIs(said().get("same_as_tree"), False)
         files = {str(Path(*doctor.SKILL.parts[-3:]) / path.relative_to(doctor.SKILL)): path.read_text()
                  for path in doctor.SKILL.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
         self.commit(files)
-        self.assertTrue(said()["same_as_tree"])
+        self.assertIs(said().get("same_as_tree"), True)
         self.commit({next(iter(files)): "an older doctor\n"})
         self.assertFalse(said()["same_as_tree"])
         self.assertIn("its skill not the one", self.call("report", "--tree", "HEAD"))

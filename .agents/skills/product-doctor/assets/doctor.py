@@ -206,8 +206,11 @@ def own(rev: str) -> dict[str, Any]:
         if entry:
             meta, path = entry.split(b"\t", 1)
             held[os.fsdecode(path)[len(where) + 1:]] = meta.split()[2].decode()
-    files = sorted(str(path.relative_to(SKILL)) for path in SKILL.rglob("*")
-                   if path.is_file() and "__pycache__" not in path.parts)
+    # What git ignores there (a cache, .DS_Store) is no part of the skill; outside a checkout every file is.
+    listed = at("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")
+    files = sorted(set(listed.split("\0")) - {""} if listed is not None else (
+        str(path.relative_to(SKILL)) for path in SKILL.rglob("*") if path.is_file() and "__pycache__" not in path.parts))
+    files = [name for name in files if (SKILL / name).is_file()]  # a tracked file deleted here is not held
     hashed = subprocess.run(["git", "hash-object", "--no-filters", "--stdin-paths"], input="\n".join(
         str(SKILL / name) for name in files), capture_output=True, text=True, check=True).stdout.split()
     head = at("rev-parse", "HEAD")
