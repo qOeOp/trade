@@ -133,9 +133,32 @@ class MarketInputTests(unittest.TestCase):
         self.assertEqual(chosen["symbols"], ["BBBUSDT"])
         self.assertNotEqual(chosen["export_content_sha256"], identity["export_content_sha256"])
 
+    def test_halts_split_only_when_the_membership_ends_with_the_input_window(self):
+        given = []
+        export = self.market.export_catalogs
+
+        def recorded(*args, **kwargs):
+            given.append(kwargs["split_halts"])
+            return export(*args, **kwargs)
+        with patch.object(self.market, "export_catalogs", recorded), seams.use(market=lambda profile: profile):
+            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None)
+            inputs.market_inputs(self.market, MARKET_DAY, LINE_WINDOW, {"universe": True}, None, True, None,
+                                 membership_end=LINE_WINDOW["end"])
+        self.assertEqual(given, [True, False])
+
+    def test_cleanup_removes_a_fresh_export_root_and_keeps_a_shared_one(self):
+        for fresh in (True, False):
+            with self.subTest(fresh=fresh):
+                root = Path(tempfile.mkdtemp(dir=self.root))
+                membership = Path(tempfile.mkdtemp(dir=self.root)) / "membership.json"
+                membership.write_text("{}")
+                inputs.cleanup({"root": root, "fresh": fresh, "membership_file": membership})
+                self.assertFalse(membership.parent.exists())
+                self.assertEqual(root.exists(), not fresh, "a cache root other replays read stays")
+
     def test_selection_universe_timeframe_and_market_day_refusals(self):
         for selection in ({"universe": True, "symbols": ["AAAUSDT"]}, {}, {"symbols": ["AAAUSDT", "AAAUSDT"]},
-                          {"symbols": []}, {"universe": False}):
+                          {"symbols": []}, {"symbols": [""]}, {"universe": False}):
             with self.subTest(selection=selection):
                 self.assertEqual(self.code(selection=selection), "SYMBOL_SELECTION_INVALID")
         self.assertEqual(self.code(at="e" * 32), "UNIVERSE_EMPTY")
