@@ -273,6 +273,20 @@ class PublishTests(unittest.TestCase):
         found = publish.state(self.profile)
         self.assertEqual((found["unpublished"], found["behind_seconds"], found["diverged"]), (True, None, True))
 
+    def test_an_origin_fetched_ahead_of_the_branch_is_neither_diverged_nor_unpublished(self):
+        # A mirror between its fetch and its fast-forward: the release host's tick read it as diverged (2026-12-03)
+        publish.set_remote(self.profile, self.url)
+        self.write("first")
+        publish.publish(self.profile)
+        copy, environment = self.clone()
+        for arguments in (("sql", "-q", "CREATE TABLE ahead (a INT PRIMARY KEY)"), ("commit", "-Am", "ahead"),
+                          ("push", "origin", db.BRANCH)):
+            subprocess.run([BINARY, *arguments], cwd=copy, env=environment, check=True, capture_output=True)
+        self.service.sql(self.profile, f"CALL DOLT_FETCH('origin', '{db.BRANCH}')")
+        found = publish.state(self.profile)
+        self.assertNotEqual(self.remote_head(), self.head(), "origin is ahead of the branch")
+        self.assertEqual((found["unpublished"], found["behind_seconds"], found["diverged"]), (False, None, False))
+
     def test_no_command_but_ledger_publish_publishes(self):
         publish.set_remote(self.profile, self.url)
         for read in (("ledger", "sql", "SELECT 1"), ("candidate", "list"), ("research", "status")):
