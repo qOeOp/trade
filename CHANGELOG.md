@@ -44,6 +44,23 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.5 (2026-12-03)
+
+- A research ledger whose origin is ahead of it, with every local commit already in origin, is neither diverged nor
+  unpublished. The release host's mirror between its fetch and its fast-forward used to read as diverged, and its
+  tick sent the Telegram notice "origin history changed elsewhere" although nothing had changed.
+- Paper and Live warm up a pool of hundreds of contracts on a slow host: on the release host the warm-up of a
+  209-contract pool finished no contract within 45 s of T and the run was refused `WARMUP_TIMEOUT` (#4143). Fixed:
+  - Each contract's prime is requested once. A slow node delivered the timer events it had queued before the timer
+    was cancelled, and each requested the prime again (about 70 times a contract); the first live minute's check
+    waited for every answer.
+  - Binance REST reads share one opener per proxy, instead of loading the CA certificates into a new TLS context for
+    every read (a quarter of the warm-up's CPU).
+  - At T the one-minute klines prime already made into bars are not made again; only the minutes read since are.
+  - An answer is compared with the bars written without `to_dict`, which decodes JSON (40 % of a slow node's event
+    loop).
+  - A Paper runner's CPU limit is 2, not 0.5. It is a limit, not a reservation; CPU is not admitted.
+
 ## 0.6.4 (2026-12-03)
 
 - product-doctor: `doctor.py report` ends with a `doctor-coverage` block the audit record keeps, and `doctor.py scan`
