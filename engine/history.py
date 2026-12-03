@@ -72,6 +72,9 @@ DAY_NS = 24 * HOUR_NS
 # after the end.
 AGGREGATE_LATE_NS = 60 * SECOND_NS
 WAIT = timedelta(milliseconds=200)
+# Paper and Live subscribe the first live minute's check this long after T: Binance pushed the minute that closed at T
+# by then in every trial (0.1 to 1.3 s, 2026-12-03), so the subscription sees the same bars as one made later.
+FOLLOW_NS = 3 * SECOND_NS
 
 # Per strategy ID: an instance's warm-up, out of the source's reach.
 STATES: dict[str, dict] = {}
@@ -420,10 +423,23 @@ class Warming:
                                        or state["reads"])
         when = state["at"] + (SETTLE_NS if fetching else 0)
         clock = self._warming_clock()
+        if state["fetch"] is not None:  # Paper and Live: the first live minute's check subscribes at T + FOLLOW_NS
+            if clock.timestamp_ns() > state["at"] + FOLLOW_NS:
+                self._warming_follow()
+            else:
+                clock.set_time_alert_ns("runner-warmup-follow", state["at"] + FOLLOW_NS, self._warming_follow)
         if clock.timestamp_ns() > when:
             self._warming_go()
         else:
             clock.set_time_alert_ns("runner-warmup", when, self._warming_go)
+
+    def _warming_follow(self, _event=None) -> None:
+        """Subscribe the first live minute's check (WarmupActor.follow) once the minute that closed at T has passed,
+        not when the warm-up ends: hundreds of contracts' subscriptions after their warm-ups reached Binance after the
+        minute closing at T + 1 min for some (#4143: 66 of 518 contracts)."""
+        state = self._warming_state()
+        if ACTORS and not state["done"]:
+            ACTORS[0].follow(self, state["instrument_id"], state["at"])
 
     def _warming_go(self, _event=None) -> None:
         state = self._warming_state()
