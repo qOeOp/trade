@@ -121,7 +121,7 @@ contracts, 2026-11-07:
 | ledger volume | 2.09 GB after 2,358 trials | about 0.9 MB a trial |
 
 In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. Paper runs share a 3.5 GiB
-budget, each runner limited to 256 MiB plus 16 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored plus 100 to 231 GB of archive cache (the
+budget, each runner limited to 384 MiB plus 6 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored plus 100 to 231 GB of archive cache (the
 two estimates disagree) and days of importing; it has never been run whole. A pool replay needs far more memory than one over
 a few contracts (214 contracts over a year exhausted 48 GB).
 

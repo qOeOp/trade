@@ -46,11 +46,13 @@ from market.universe import selection
 from paper.recovery import bind, identity as recovery_identity, launched, serialized
 
 
-# A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP, from the peaks
-# in docs/plans/paper-admission-by-memory.zh.md §4 (199 MiB at 1 contract and 324 at 21 over 6 hours, at
-# most 188 at 1 contract over 22-43 hours): 320 MiB at 1 contract, 640 at 21. The egress proxy holds about 20 MiB.
-RUNNER_BASE_MIB = 256
-RUNNER_PER_CONTRACT_MIB = 16
+# A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP, about 1.55 times the
+# peak docs/plans/paper-admission-by-memory.zh.md §6 projects (2026-12-03 pools of 209 and 518 contracts: flat at
+# 814 and 1 645 MiB once the native cache held its 10 000 one-second marks and funding updates a contract, after
+# 2.8 hours; one-minute bars add about 1 MiB a contract until their own cap a week in): 448 MiB at 1 contract,
+# 512 at 21, 1 664 at 209, 3 520 at 518. The egress proxy holds about 20 MiB.
+RUNNER_BASE_MIB = 384
+RUNNER_PER_CONTRACT_MIB = 6
 RUNNER_STEP_MIB = 64
 RUNNER_CPUS = "0.5"
 EGRESS_MEMORY = "64m"
