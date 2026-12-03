@@ -605,6 +605,32 @@ class FetchTests(unittest.TestCase):
         actor.on_bar(closing(at + 2 * minute)[0])
         self.assertEqual(source._warming_failed.call_args.args[0], "WARMUP_NOT_ADJACENT")
 
+    def test_the_read_at_t_waits_for_its_contracts_prime(self):
+        """A node started after T - 45 s primes at once: the read at T + 15 s must not write the Catalog beside it."""
+        import concurrent.futures
+        from types import SimpleNamespace
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        primed, order = concurrent.futures.Future(), []
+        fetch = mock.Mock(side_effect=lambda *_, **__: order.append("fetch") or ([], [], []))
+        source = history.Warming()
+        history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, fetch)
+        state = history.STATES["R1-BTCUSDT"]
+        state["priming"] = primed
+        clock = mock.Mock(timestamp_ns=mock.Mock(return_value=at + history.SETTLE_NS))
+        source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
+        instrument = SimpleNamespace(price_precision=1, size_precision=3)
+        cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
+        with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
+            source._warming_go()
+        with self.assertRaises(concurrent.futures.TimeoutError):  # held by the prime
+            state["thread"].result(0.2)
+        self.assertEqual(order, [])
+        order.append("primed")
+        primed.set_result([])
+        state["thread"].exception(5)
+        self.assertEqual(order, ["primed", "fetch"])
+
     def test_a_history_binance_lacks_is_refused(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         get, _ = binance(gaps={at // NS - 2 * 60_000})  # the second of the three minutes

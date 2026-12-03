@@ -156,7 +156,9 @@ class LiveEvidenceTests(unittest.TestCase):
             engine.add_instrument(fixture.INSTRUMENT)
             engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
             engine.add_strategy(source)
-            with unittest.mock.patch.object(history.klines, "bars", klines):
+            # Binance is `klines` alone: the prime's row reads fail, so the first live minute subscribes at T + 3 s
+            with unittest.mock.patch.object(history.klines, "bars", klines), \
+                    unittest.mock.patch.object(history.klines, "rows", side_effect=OSError("no network in tests")):
                 settled = at + history.SETTLE_NS  # the backtest clock fires timers up to its last data
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts) for ts in (at, settled)],
                      settled)
