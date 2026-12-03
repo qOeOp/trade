@@ -484,6 +484,10 @@ class KlineTests(unittest.TestCase):
 class FetchTests(unittest.TestCase):
     DECLARED = (("1-MINUTE", 3), ("15-MINUTE", 2), ("1-DAY", 0))
 
+    def setUp(self):
+        history.clear()  # rows another test's pre-read or prime held would hide the gaps planted here
+        self.addCleanup(history.clear)
+
     def test_a_read_is_tried_again_on_network_errors_until_the_deadline_and_never_on_others(self):
         now = [0]
         answers = [OSError("reset"), OSError("reset"), "read"]

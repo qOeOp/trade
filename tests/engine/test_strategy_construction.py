@@ -58,6 +58,7 @@ class ConstructionTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.path = self.root / "source.py"
         strategy_runtime.clear_failures()
+        self.addCleanup(history.clear)  # the pre-read and primed minutes are process state
         self.addCleanup(strategy_runtime.clear_failures)
 
     def load(self, source=SOURCE, entry="ConfiguredSource"):
