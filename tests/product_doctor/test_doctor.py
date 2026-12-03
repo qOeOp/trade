@@ -297,7 +297,7 @@ class DoctorTests(unittest.TestCase):
         shop = found["objects"]["shop"]
         self.assertEqual(shop.get("audits"), {"Correctness": "2026-12-01"})
         self.assertEqual(shop.get("never_ran"), ["tax.py"])
-        self.assertEqual(shop.get("unreached"), ["gates/partial"])
+        self.assertEqual(shop.get("unreached"), ["gates/partial", "gates/limit"])
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))

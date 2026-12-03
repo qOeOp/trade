@@ -9,8 +9,8 @@ running, cut short and at a limit.
 
 - **results** [market]: a read-only invariant scan over every contract of the active market.
 - **flow** [single pool]: research end to end on a temporary ledger and market, `line select` to
-  `line close`, then Paper and `paper compare`, then Live's research-side refusals, short windows,
-  no credential and no run.
+  `line close`, then Paper and `paper compare` (a pool candidate also started on its last replay's contracts and on
+  `--universe pool`), then Live's research-side refusals, short windows, no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.
 - **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each line's history
   read through the product's read commands, never ad hoc SQL. Then what research produced, from scratch clones of the
@@ -19,14 +19,16 @@ running, cut short and at a limit.
   development winners against their holdout and history outcomes, the share of trials changing only constants,
   mechanism families repeated across lines and generations, invalid history segments by code. A pattern of the method
   or product not producing (winners failing the holdout together) is a finding with its counts and queries.
-- **gates** [empty failed partial]: every admission, eligibility and refusal with a state never
-  started, failed or cut short; a stated reason is tested, not trusted, and a good case must pass.
+- **gates** [empty failed partial limit]: every admission, eligibility and refusal with a state never
+  started, failed or cut short; one by a resource (memory, a slot) also over its limit with nothing running, over it
+  beside a running run, and exactly at it. A stated reason or repair is tested in that state, not trusted, and a good
+  case must pass.
 
 ## Failure
 
 - **soak** [loopback paper upgrade]: deployed-shape strategies on several contracts for accelerated hours on the
-  loopback venue (`tests/live_loopback/`) or a temporary Paper run: memory, request weight against exchange limits,
-  restart and resume; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
+  loopback venue (`tests/live_loopback/`), and sandbox Paper runs, one per kind of input a source may follow and one
+  of a pool's size: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
   traced to the code that wrote it; a log that starts later leaves the gap unexamined. A finding names a line's
