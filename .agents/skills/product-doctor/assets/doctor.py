@@ -40,6 +40,7 @@ import sys
 import tempfile
 import time
 from typing import Any
+from urllib.parse import unquote
 
 SKILL = Path(__file__).resolve().parents[1]
 LENSES = SKILL / "references/lenses.md"
@@ -134,6 +135,7 @@ here, argv = os.path.dirname(os.path.abspath(__file__)), getattr(sys, "orig_argv
 if os.environ.get("DOCTOR_TESTS") or argv[1:2] and argv[1].endswith("pytest") or any(
         a == "-m" and b in ("unittest", "pytest") for a, b in zip(argv, argv[1:])):
     os.environ["DOCTOR_TESTS"] = "1"
+    os.environ.pop("NODE_V8_COVERAGE", None)  # nor what a test starts in Node
 elif os.environ.get("DOCTOR_REACH") and sys.version_info >= (3, 12) and sys.monitoring.get_tool(4) is None:
     # Opened now: a process the run leaves behind keeps writing to it once its directory is gone.
     noted = set()
@@ -218,16 +220,33 @@ def own(rev: str) -> dict[str, Any]:
             "same_as_tree": held == dict(zip(files, hashed, strict=True))}
 
 
+def node_ran(folder: Path) -> set[str]:
+    """The files a function of which ran in a Node process that wrote its V8 coverage to `folder` on exit (one killed
+    writes none), but for a process that loaded a test file: a passing test examines nothing new."""
+    found: set[str] = set()
+    for notes in folder.glob("*.json") if folder.is_dir() else ():
+        with suppress(OSError, ValueError, KeyError, TypeError):
+            scripts = [(os.path.realpath(unquote(script["url"][len("file://"):])), script["functions"])
+                       for script in json.loads(notes.read_text())["result"] if script["url"].startswith("file://")]
+            mine = [(file, functions) for file, functions in scripts if "/node_modules/" not in file]
+            if not any(TEST.search(file) for file, _ in mine):
+                # The first is the script's own body: a file only loaded is no path run.
+                found |= {file for file, functions in mine if any(one["ranges"][0]["count"] for one in functions[1:])}
+    return found
+
+
 @contextmanager
 def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
-    """(the environment under which Python processes note what ran; once it is left, the files of this repository's
-    checkouts a function of which ran), `path` kept on the import path."""
+    """(the environment under which Python and Node processes note what ran; once it is left, the files of this
+    repository's checkouts a function of which ran), `path` kept on the import path."""
     with tempfile.TemporaryDirectory(prefix="doctor-reach-") as name:
         (Path(name) / "sitecustomize.py").write_text(REACH)
         ran: list[str] = []
-        yield {"PYTHONPATH": os.pathsep.join(filter(None, (name, path))), "DOCTOR_REACH": name}, ran
+        yield {"PYTHONPATH": os.pathsep.join(filter(None, (name, path))), "DOCTOR_REACH": name,
+               "NODE_V8_COVERAGE": str(Path(name) / "node")}, ran
         roots = sorted((f"{home.resolve()}/" for home in checkouts()), key=len, reverse=True)  # innermost first
-        for file in {line for notes in Path(name).iterdir() if notes.name.isdigit() for line in notes.read_text().splitlines()}:
+        python = {line for notes in Path(name).iterdir() if notes.name.isdigit() for line in notes.read_text().splitlines()}
+        for file in python | node_ran(Path(name) / "node"):
             ran += [file[len(root):] for root in roots if file.startswith(root)][:1]
         ran.sort()
 
@@ -387,8 +406,8 @@ def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], r
             found: list[tuple[str, dict]]) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Gives each object of `table` what the earlier audits' records say: each lens group's last day (`audits`), the
     scenarios they named not exercised or not examined that none exercised later (`unreached`) and, once audited, its
-    Python files of which no function ran in any (`never_ran`). Returns the records' days and, per item, how many
-    audits examined it, how many claims it showed and the last day it did (`lenses`)."""
+    Python and JavaScript/TypeScript files of which no function ran in any (`never_ran`). Returns the records' days
+    and, per item, how many audits examined it, how many claims it showed and the last day it did (`lenses`)."""
     named, listed, ran = groups(), items(), set[str]()
     lenses: dict[str, dict[str, Any]] = {}
     open_: dict[str, dict[tuple[str, str], None]] = {name: {} for name in table}
@@ -1044,16 +1063,25 @@ def reached(found: list[dict]) -> set[str]:
             for path in reading.get("reached", ())}
 
 
+def defines(path: str, text: bytes) -> bool:
+    """Whether a Python or JavaScript/TypeScript file defines a function: one that does not is no path to run."""
+    with suppress(SyntaxError, ValueError):
+        if path.endswith(".py"):
+            return any(isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) for node in ast.walk(ast.parse(text)))
+        code = COMMENT[False].sub(lambda found: found[1] or "", text.decode(errors="replace"))
+        return not path.endswith(".d.ts") and bool(re.search(r"\bfunction\b|=>", code))
+    return False
+
+
 def idle(ran: set[str], rev: str, tops: dict[str, dict[str, Any]], wanted: Sequence[str]) -> dict[str, list[str]]:
-    """{object: its product Python files defining a function, of which none is in `ran`} for the wanted objects."""
+    """{object: its product Python and JavaScript/TypeScript files defining a function, of which none is in `ran`} for
+    the wanted objects."""
     left: dict[str, list[str]] = {}
     for path, text in blobs(rev).items():
         top = owner(path, tops) or ""
-        if top in wanted and path.endswith(".py") and text and path not in ran and not path.startswith(NOT_PRODUCT) \
-                and not TEST.search(path):
-            with suppress(SyntaxError, ValueError):
-                if any(isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) for node in ast.walk(ast.parse(text))):
-                    left.setdefault(top, []).append(path if top == ROOT else path[len(top) + 1:])
+        if top in wanted and CODE.search(path) and text and path not in ran and not path.startswith(NOT_PRODUCT) \
+                and not TEST.search(path) and defines(path, text):
+            left.setdefault(top, []).append(path if top == ROOT else path[len(top) + 1:])
     return left
 
 
@@ -1074,8 +1102,9 @@ def report(args: argparse.Namespace) -> None:
         print(f"Scope, declared first: {', '.join(declared['items']) or 'no item'}; "
               f"{', '.join(declared['objects']) or 'no object'}. Nothing else is judged here.\n")
     print("Not exercised: " + (", ".join(missing) if missing else "nothing listed") + ".\n")
-    print("Python files no function of which ran in a Python process a run or probe started outside tests (a container, "
-          "a service already running, `python -I`, an own environment and JavaScript are not seen): "
+    print("Files no function of which ran in a Python or Node process a run or probe started outside tests (a container, "
+          "a browser, a service already running, `python -I`, an own environment and a killed Node process are not "
+          "seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
     doctor = own(rev)
