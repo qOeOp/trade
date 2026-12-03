@@ -631,6 +631,40 @@ class FetchTests(unittest.TestCase):
         state["thread"].exception(5)
         self.assertEqual(order, ["primed", "fetch"])
 
+    def test_a_contracts_prime_is_requested_once_however_often_its_timer_fires(self):
+        """#4143 on the release host: a slow node delivers the timer events it queued before the timer was cancelled,
+        and each requested the prime again (about 70 times a contract); the first live minute waited for them all."""
+        import concurrent.futures
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        source = history.Warming()
+        history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, mock.Mock())
+        state = history.STATES["R1-BTCUSDT"]
+        state["priming"] = concurrent.futures.Future()
+        clock = mock.Mock()
+        source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
+        actor = mock.Mock()
+        with mock.patch.object(history, "ACTORS", [actor]):
+            source._warming_primed()
+            actor.prime.assert_not_called()
+            state["priming"].set_result([(at - 60_000 * NS, at - 60_000 * NS - 1_000_000)])
+            for _ in range(3):
+                source._warming_primed()
+        actor.prime.assert_called_once()
+
+    def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
+        """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""
+        kind = BarType.from_str(f"{IID}-1-MINUTE-LAST-EXTERNAL")
+
+        def bar(open_="1.00", volume="1.000", ts=NS):
+            return Bar(kind, Price.from_str(open_), *(Price.from_str("1.00"),) * 3, Quantity.from_str(volume), ts, ts)
+
+        written = [bar(), bar(ts=2 * NS)]
+        for answered in ([bar(), bar(ts=2 * NS)], [bar("1.0"), bar(ts=2 * NS)], [bar(), bar(volume="1.00", ts=2 * NS)],
+                         [bar(), bar(ts=3 * NS)], [bar()]):
+            self.assertEqual(history._same(answered, written),
+                             [one.to_dict() for one in answered] == [one.to_dict() for one in written])
+
     def test_a_history_binance_lacks_is_refused(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         get, _ = binance(gaps={at // NS - 2 * 60_000})  # the second of the three minutes

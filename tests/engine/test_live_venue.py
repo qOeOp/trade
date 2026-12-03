@@ -515,7 +515,7 @@ class ReadRetryTest(unittest.TestCase):
             with self.subTest(answer=answer), patch.dict(binance_ban._ends, clear=True):
                 self.assertEqual(self.read(answer), ("LIVE_ACCOUNT_UNAVAILABLE", 1, []))
                 self.assertEqual(self.read({"symbols": []}), ("LIVE_ACCOUNT_UNAVAILABLE", 0, []))
-                with patch("engine.klines.urllib.request.build_opener") as opener:
+                with patch("engine.klines._opener") as opener:
                     self.assertRaises(urllib.error.URLError, klines.get_json, BinanceReadOnly.ORIGIN + "/fapi/v1/time",
                                       None)
                 opener.assert_not_called()

@@ -133,7 +133,7 @@ func TestCreateAsRecordedPassesAndForwardsOnlyWhatWasChecked(t *testing.T) {
 	}
 }
 
-// A paper runner is created with `--cpus 0.5` (paper/runs.py), which docker sends as NanoCpus.
+// A paper runner is created with a `--cpus` limit (paper/runs.py RUNNER_CPUS), which docker sends as NanoCpus.
 func TestCreateWithACpuLimitPassesAndForwardsIt(t *testing.T) {
 	fake, server, root := newTestProxy(t)
 	body := strings.Replace(create(root), `"NanoCpus":0`, `"NanoCpus":500000000`, 1)

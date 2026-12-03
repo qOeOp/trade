@@ -9,6 +9,7 @@ included, and rates (probed on BTCUSDT 2025-10: all 93 equal), which the market 
 """
 from __future__ import annotations
 
+import functools
 import json
 import time
 import urllib.error
@@ -32,14 +33,21 @@ NS_PER_MS = 1_000_000
 TERMS_READ_ATTEMPTS = 3
 
 
+@functools.cache
+def _opener(proxy_url: str | None) -> urllib.request.OpenerDirector:
+    """One opener a proxy, shared by the reads' threads: building one loads the CA certificates into a new TLS context,
+    which took a quarter of a pool warm-up's CPU on the release host (#4143)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url}
+                                                                   if proxy_url else {}))
+
+
 def get_json(url: str, proxy_url: str | None, timeout: float = 10):
     """Nothing is sent before the end of a ban Binance gave the host (engine.binance_ban)."""
     if (banned := binance_ban.left(url)) > 0:
         raise urllib.error.URLError(f"not sent: {banned:.0f} s of a Binance ban are left")
     rest_pace.take(url)
-    handlers = [urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url} if proxy_url else {})]
     try:
-        with urllib.request.build_opener(*handlers).open(url, timeout=timeout) as response:
+        with _opener(proxy_url).open(url, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         binance_ban.record(url, exc.code, exc.headers.get("Retry-After") if exc.headers is not None else None)
