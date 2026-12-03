@@ -212,7 +212,7 @@ class DoctorTests(unittest.TestCase):
 
         def idle() -> str:
             return next((line for line in self.call("report", "--tree", "HEAD").splitlines()
-                         if line.startswith("Python files")), "")
+                         if line.startswith("Files no function")), "")
 
         self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price, tax; price.total(1)")
         self.assertTrue(idle().endswith(": shop: tax.py."))  # imported is not run; a file without a function is no path
@@ -222,6 +222,48 @@ class DoctorTests(unittest.TestCase):
         self.probed("from shop import tax\ndef probe(): return tax.rate(), 2\ndef control(): return tax.rate(), 3\n",
                     "--tree", "HEAD")
         self.assertTrue(idle().endswith(": none."))
+
+    def test_the_report_names_the_javascript_files_no_function_of_which_ran_in_node_outside_tests(self):
+        self.commit({"shop/fmt.mjs": "export function fmt(n) { return String(n); }\n",
+                     "shop/late.mjs": "export const late = () => 1;\n",
+                     "shop/state.ts": "export const ready: { onReady: () => void } | null = null;\n",
+                     "shop/types.d.ts": "export declare function fmt(n: number): string;\n",
+                     "shop/rows.mjs": "export const ROWS = [1];  // => none\n",
+                     "shop/fmt.test.mjs": "import { test } from 'node:test';\nimport { fmt } from './fmt.mjs';\n"
+                                          "test('fmt', () => fmt(1));\n",
+                     "shop/spawn.test.mjs": "import { test } from 'node:test';\nimport { execFileSync } from 'node:child_process';\n"
+                                            "test('spawn', () => { execFileSync('node', ['-e', \"import('./shop/fmt.mjs')"
+                                            ".then(m => m.fmt(1))\"]); execFileSync(" + json.dumps(sys.executable) + ", ['-c', "
+                                            "'from shop import tax; tax.rate()']); });\n",
+                     "shop/tax.py": "def rate(): return 2\n",
+                     "tests/test_node.py": "import subprocess, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n"
+                                           "        subprocess.run(['node', '-e', \"import('./shop/fmt.mjs').then(m => m.fmt(1))\"],"
+                                           " check=True)\n"})
+
+        def idle() -> str:
+            return next((line for line in self.call("report", "--tree", "HEAD").splitlines()
+                         if line.startswith("Files no function")), "")
+
+        self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price; price.total(1)")
+        self.assertIn("shop: fmt.mjs", idle())  # a declaration or a file without a function is no path
+        self.assertNotIn("rows.mjs", idle())
+        self.assertNotIn("types.d.ts", idle())
+        strips = subprocess.run(["node", "-e", "process.exit(require('node:module').stripTypeScriptTypes ? 0 : 1)"]).returncode
+        if not strips:  # a Node without it leaves the types, and the file listed
+            self.assertNotIn("state.ts", idle())  # a function type is no function
+        self.call("run", "gates", "shop:failed", "--", "node", "--test", "shop/fmt.test.mjs")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
+        self.assertIn("fmt.mjs", idle())  # a passing test examines nothing new
+        self.call("run", "gates", "shop:failed", "--", sys.executable, "-m", "unittest", "tests.test_node")
+        self.assertIn("fmt.mjs", idle())  # nor what a Python test starts in Node
+        self.call("run", "gates", "shop:failed", "--", "node", "--test", "shop/spawn.test.mjs")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
+        self.assertIn("fmt.mjs", idle())  # nor what a Node test starts
+        self.assertIn("tax.py", idle())
+        self.call("run", "gates", "shop:partial", "--", "node", "-e",
+                  "import('./shop/late.mjs').then(() => import('./shop/fmt.mjs')).then(m => m.fmt(1))")
+        self.assertNotIn("fmt.mjs", idle())
+        self.assertIn("late.mjs", idle())  # imported is not run
 
     def test_scan_reads_what_earlier_audits_reached_from_their_records(self):
         self.commit({"shop/tax.py": "def rate(): return 2\n"})
