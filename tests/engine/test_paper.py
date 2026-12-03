@@ -796,12 +796,15 @@ class InterruptionReadTests(unittest.TestCase):
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
         source._warming_request = mock.Mock()  # type: ignore[method-assign]
         source.on_start()
-        clock.set_time_alert_ns.assert_called_once_with("runner-warmup", at + history.SETTLE_NS, source._warming_go)
+        self.assertEqual(clock.set_time_alert_ns.call_args_list,
+                         [mock.call("runner-warmup-prime", at - history.PRIME_LEAD_NS, source._warming_prime),
+                          mock.call("runner-warmup-follow", at + history.FOLLOW_NS, source._warming_follow),
+                          mock.call("runner-warmup", at + history.SETTLE_NS, source._warming_go)])
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
-        state["thread"].join(5)
+        state["thread"].exception(5)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})
 
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).
@@ -856,7 +859,7 @@ class StartedTests(unittest.TestCase):
                 backend = mock.Mock(output=root, **{"state.return_value": None})
                 with mock.patch.object(paper, "JOURNAL", None), mock.patch.object(paper, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
-                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls)), \
+                        mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0)), \
                         mock.patch.object(paper, "read_universe"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
                         mock.patch.object(paper, "Journal", return_value=written), \

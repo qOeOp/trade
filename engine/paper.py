@@ -410,7 +410,7 @@ def fetch_at(instrument_id, at: int, declared, precisions: tuple[int, int], *, c
     """engine.history.fetch, and for a recovery of a contract with working orders the contract's klines of the
     interruption on the same reader thread (engine.paper_session.Session.read_downtime)."""
     found = history.fetch(instrument_id, at, declared, precisions, catalog, proxy_url, **kwargs)
-    if str(instrument_id) in session.working:
+    if str(instrument_id) in session.working and not kwargs.get("prime"):
         session.read_downtime(instrument_id, at, precisions, proxy_url)
     return found
 
@@ -1120,6 +1120,7 @@ def _main(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
+    history.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = history.start_at(time.time_ns())

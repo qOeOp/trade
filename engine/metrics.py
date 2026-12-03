@@ -16,7 +16,6 @@ the archive leaves an empty one.
 """
 from __future__ import annotations
 
-import threading
 import urllib.parse
 from datetime import timedelta
 from decimal import Decimal
@@ -25,7 +24,7 @@ from typing import Any
 from nautilus_trader.model import CustomData, InstrumentId
 from nautilus_trader.trading import Strategy
 
-from engine import klines
+from engine import history, klines
 from engine.config import MINUTE_NS
 from engine.strategy import Metrics, metrics_data_type
 
@@ -112,7 +111,7 @@ class Feed:
         before it is due and handed over on the first tick at or after due."""
         due = state["ts_event"] + VISIBLE_NS
         thread = state["thread"]
-        if now < due - READ_AHEAD_NS or thread is not None and thread.is_alive():
+        if now < due - READ_AHEAD_NS or thread is not None and not thread.done():
             return False
         complete = len(state["found"]) == len(ENDPOINTS)
         if now >= due and (complete or thread is not None and now >= due + PERIOD_NS - RETRY_NS):
@@ -126,9 +125,8 @@ class Feed:
                     state["found"].update(self._metrics_read(state["instrument_id"], ts_event, wanted))
                 except Exception as exc:  # the network or an answer REST changed: try again until the deadline
                     state["error"] = f" ({type(exc).__name__}: {exc})"
-            state["thread"] = threading.Thread(target=work, name=f"metrics-{state['instrument_id']}", daemon=True)
             state["retry_ns"] = now + RETRY_NS
-            state["thread"].start()
+            state["thread"] = history.POOL.submit(work)  # a few threads for every contract (engine.history.POOL)
         return False
 
     def _metrics_hand(self, state: dict) -> None:

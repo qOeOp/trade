@@ -365,6 +365,8 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks = strategy_runtime.deferred_start(callbacks)
     combined = type("LiveSource_" + loaded.content_hash,
                     (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
+    history.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
+                           session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
     # One T for every instance: each is warmed then (engine.history), and its input starts with the minute after it.
     start = history.start_at(time.time_ns())
     universe = Path(session.manifest["universe_file"])
