@@ -96,6 +96,8 @@ class DoctorTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.probed(text, "--tree", self.broken, "--refutes")
         self.assertIn("| none |", self.call("report", "--tree", "HEAD"))
+        with self.assertRaises(SystemExit):
+            self.probed(text.replace("(2), 4", "(3), 6"), "--tree", self.broken, "--refutes", "--item", "flow")
         row = self.probed(text.replace("(2), 4", "(3), 6"), "--tree", self.broken, "--refutes")
         self.assertEqual((row["kind"], row["lens"], row["verdict"]), ("refutation", "gates", "shown"))
         said = self.call("report", "--tree", "HEAD")
@@ -232,6 +234,7 @@ class DoctorTests(unittest.TestCase):
         record.write_text(json.dumps([  # newest first, as gh lists them
             {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
+            {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": "2026-12-01T10:00:00Z", "body": f"```doctor-coverage\n{json.dumps(later)}\n```"},
             {"createdAt": "2026-12-01T09:30:00Z", "body": '```doctor-coverage\n{"examined": "gates"}\n```'},
             {"createdAt": "2026-12-01T09:00:00Z", "body": self.call("report", "--tree", "HEAD")}]))
@@ -255,7 +258,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(shop.get("unreached"), ["gates/partial"])
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
-        self.assertEqual(found["sources"]["user"], 1)
+        self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
         self.assertEqual(found["sources"]["items"], {"journey": 1})
         self.assertGreaterEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")

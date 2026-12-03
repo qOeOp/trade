@@ -25,7 +25,7 @@ import ast
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 import math
@@ -325,8 +325,9 @@ def groups() -> dict[str, str]:
     return found
 
 
-# record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses it.
-SOURCE = re.compile(r"^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?\s*\(`?([a-z]+)`?\)", re.MULTILINE)
+# record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses
+# it; a finding of the user's bot may name no item.
+SOURCE = re.compile(r"^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)`?\))?", re.MULTILINE)
 
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
@@ -554,7 +555,7 @@ def scan(args: argparse.Namespace) -> None:
     sources: dict[str, Any] | None = None
     if not isinstance(read, str):
         audits, lenses = history(table, tops, rev, read[0])
-        since = (datetime.now() - timedelta(days=args.days)).date().isoformat()
+        since = (datetime.now(UTC) - timedelta(days=args.days)).date().isoformat()  # gh's days are UTC
         window = [(source, item) for day, source, item in read[1] if day >= since]
         sources = {**Counter(source or "unread" for source, _ in window), "items": dict(Counter(
             item for source, item in window if item))}
@@ -828,6 +829,8 @@ def probe(args: argparse.Namespace) -> None:
         raise SystemExit("this is the claim's own probe; a refutation is written without it")
     if args.item and args.item not in items():
         raise SystemExit(f"{args.item} is not an audit item: {', '.join(items())}")
+    if args.refutes and args.item:
+        raise SystemExit("a refutation is under its claim's item: give none")
     if args.refutes:  # under its claim's item
         args.item = next(row.get("lens") for row in rows(args.directory) if row["kind"] == "probe" and row["id"] == args.id)
     main_rev = commit(args.tree)
