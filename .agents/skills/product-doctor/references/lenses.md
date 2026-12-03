@@ -83,4 +83,4 @@ running, cut short and at a limit.
 - **fixed** [any]: `doctor.py recheck`, telling whose test fails without them, on the code repairs of the closed
   issues and the old rows `docs/plans/doctor/index.zh.md` links, longest without a held comment; name the ones left.
 - **self** [any]: what the user found first, rerun claims overturned, lenses that ran and found
-  nothing for several audits (say so).
+  nothing for several audits (say so; `scan`'s `sources` and `lenses` count them).

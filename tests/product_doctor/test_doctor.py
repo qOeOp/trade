@@ -90,22 +90,25 @@ class DoctorTests(unittest.TestCase):
         text = "from shop import price\ndef probe(): return price.total(2), 4\ndef control(): return price.total(0), 0\n"
         with self.assertRaises(SystemExit):
             self.probed(text, "--tree", self.broken, "--refutes")
-        self.probed(text, "--tree", self.broken)
+        with self.assertRaises(SystemExit):
+            self.probed(text, "--tree", self.broken, "--item", "nosuch")
+        self.probed(text, "--tree", self.broken, "--item", "gates")
         with self.assertRaises(SystemExit):
             self.probed(text, "--tree", self.broken, "--refutes")
         self.assertIn("| none |", self.call("report", "--tree", "HEAD"))
         row = self.probed(text.replace("(2), 4", "(3), 6"), "--tree", self.broken, "--refutes")
-        self.assertEqual((row["kind"], row["verdict"]), ("refutation", "shown"))
+        self.assertEqual((row["kind"], row["lens"], row["verdict"]), ("refutation", "gates", "shown"))
         said = self.call("report", "--tree", "HEAD")
         self.assertIn("Shown: 1 of 1 probed;", said)
         self.assertIn("Shown by a refuter's own probe too: 1.", said)
+        self.assertIn('"shown": [["gates", "f"]]', said)  # the record keeps which item showed it
         later = "from shop import price\ndef probe(): return price.total(2), 4\ndef control(): return price.total(0), 1\n"
         self.assertEqual(self.probed(later, "--tree", self.fixed, "--refutes")["verdict"], "absent")
-        self.assertIn("| f | shown |", self.call("report", "--tree", "HEAD"))  # fixed since, not shown false
+        self.assertIn("| f | gates | shown |", self.call("report", "--tree", "HEAD"))  # fixed since, not shown false
         held = "from shop import price\ndef probe(): return price.total(2), 2\ndef control(): return price.total(0), 1\n"
         self.assertEqual(self.probed(held, "--tree", self.broken, "--refutes")["verdict"], "absent")
         said = self.call("report", "--tree", "HEAD")
-        self.assertIn("| f | overturned |", said)
+        self.assertIn("| f | gates | overturned |", said)
         self.assertIn("Shown: 0 of 1 probed; overturned by a refuter's own probe: 1.", said)
 
     def test_a_probe_that_crashes_exits_or_hangs_proves_nothing(self):
@@ -224,8 +227,11 @@ class DoctorTests(unittest.TestCase):
         self.call("run", "gates", "shop:empty", "--", sys.executable, "-c", "from shop import price; print(price.total(1))")
         record = self.home / "record.json"
         later = {"objects": ["shop"], "missing": ["gates/gone"], "reached": [], "examined": [["gates", "shop:failed"]],
-                 "unexamined": [["gone", "shop:x"]]}  # the same day, later; an item and a scenario lenses.md no longer list
+                 "unexamined": [["gone", "shop:x"]], "shown": [["gates", "f"], ["gone", "g"]]}  # the same day, later; an item and a scenario lenses.md no longer list
+        today = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         record.write_text(json.dumps([  # newest first, as gh lists them
+            {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
+            {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": "2026-12-01T10:00:00Z", "body": f"```doctor-coverage\n{json.dumps(later)}\n```"},
             {"createdAt": "2026-12-01T09:30:00Z", "body": '```doctor-coverage\n{"examined": "gates"}\n```'},
             {"createdAt": "2026-12-01T09:00:00Z", "body": self.call("report", "--tree", "HEAD")}]))
@@ -248,6 +254,10 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(shop.get("never_ran"), ["tax.py"])
         self.assertEqual(shop.get("unreached"), ["gates/partial"])
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
+        self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
+        self.assertEqual(found["sources"]["user"], 1)
+        self.assertEqual(found["sources"]["items"], {"journey": 1})
+        self.assertGreaterEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
 

@@ -15,8 +15,8 @@ component, id, proof or remedy.
   reproduction; the probe's source, and the refuter's, in a collapsed block without local paths); reach (who,
   doing what in normal use, meets it); consumer and decision; action (`fix`, `remove`, `skill`, `authority`, `measure`);
   cost already paid, with its evidence (`none`, `minutes`, `hours`, `wrong output`; `unknown` when not measured),
-  and what it could cost, apart; source (`doctor`, `attach`, `user` or `user-bot`) and the `lenses.md` perspective
-  that found it or, for the last two, should have.
+  and what it could cost, apart; a line `Source / lens: SOURCE (ITEM)`, SOURCE one of `doctor`, `attach`, `user`,
+  `user-bot` and ITEM the `lenses.md` item that found it or, for the last two, should have (`scan` counts them).
 - Minor findings (SKILL.md step 6) are one issue per audit, titled so. A finding with no reach written is minor.
 - `authority` label: the remedy needs the user's authority. Nothing is done on it until the user's own
   words, quoted with the date in a comment, allow it: the issue, its label and other comments never do.

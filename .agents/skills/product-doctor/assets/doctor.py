@@ -25,7 +25,7 @@ import ast
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 import math
@@ -325,8 +325,13 @@ def groups() -> dict[str, str]:
     return found
 
 
-def records() -> list[tuple[str, dict]] | str:
-    """(day, coverage) of each earlier audit's record, oldest first; or why they could not be read."""
+# record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses it.
+SOURCE = re.compile(r"^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?\s*\(`?([a-z]+)`?\)", re.MULTILINE)
+
+
+def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
+    """(day, coverage) of each earlier audit's record, oldest first, and (day, source, item) of each finding, none for
+    one whose body names them otherwise; or why they could not be read."""
     try:
         done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
                                "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
@@ -335,8 +340,10 @@ def records() -> list[tuple[str, dict]] | str:
         return f"unread: {error}"
     if issues is None:
         return f"unread: {(done.stderr.strip().splitlines() or ['gh failed'])[-1]}"
-    found = []
+    found, named = [], []
     for issue in issues:
+        said = SOURCE.search(issue.get("body") or "")
+        named.append((issue["createdAt"][:10], *(said.groups() if said else (None, None))))
         for block in re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL):
             with suppress(ValueError):
                 coverage = json.loads(block)
@@ -346,21 +353,28 @@ def records() -> list[tuple[str, dict]] | str:
                             isinstance(entry, str) if key in ("objects", "missing", "reached") else isinstance(
                                 entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
                             for entry in coverage.get(key, []))
-                        for key in ("objects", "missing", "unexamined", "examined", "reached")):
+                        for key in ("objects", "missing", "unexamined", "examined", "reached", "shown")):
                     found.append((issue["createdAt"], coverage))
-    return [(at[:10], coverage) for at, coverage in sorted(found, key=lambda pair: pair[0])]
+    return [(at[:10], coverage) for at, coverage in sorted(found, key=lambda pair: pair[0])], named
 
 
-def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], rev: str) -> list[str] | str:
+def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], rev: str,
+            found: list[tuple[str, dict]]) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Gives each object of `table` what the earlier audits' records say: each lens group's last day (`audits`), the
     scenarios they named not exercised or not examined that none exercised later (`unreached`) and, once audited, its
-    Python files of which no function ran in any (`never_ran`). Returns the records' days, or why none was read."""
-    found, named, listed, ran = records(), groups(), items(), set()
-    if isinstance(found, str):
-        return found
+    Python files of which no function ran in any (`never_ran`). Returns the records' days and, per item, how many
+    audits examined it, how many claims it showed and the last day it did (`lenses`)."""
+    named, listed, ran = groups(), items(), set[str]()
+    lenses: dict[str, dict[str, Any]] = {}
     open_: dict[str, dict[tuple[str, str], None]] = {name: {} for name in table}
     for day, coverage in found:
         ran |= set(coverage.get("reached", []))
+        for item in {item for item, _ in coverage.get("examined", []) if item in listed}:
+            lenses.setdefault(item, {"audits": 0, "shown": 0, "last_shown": None})["audits"] += 1
+        for item, _ in coverage.get("shown", []):
+            if item in listed:
+                tally = lenses.setdefault(item, {"audits": 0, "shown": 0, "last_shown": None})
+                tally["shown"], tally["last_shown"] = tally["shown"] + 1, day
         for item, subject in coverage.get("examined", []):  # an item lenses.md no longer lists is history
             for top in (covers(subject, tops) & table.keys()) if item in named else ():
                 table[top].setdefault("audits", {})[named[item]] = day
@@ -379,7 +393,7 @@ def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], r
             table[top]["unreached"] = [f"{item}/{scenario}" for item, scenario in keys][:10]
     for top, paths in idle(ran, rev, tops, [name for name in table if table[name]["audits"]]).items():
         table[top]["never_ran"] = paths[:10]
-    return [day for day, _ in found]
+    return [day for day, _ in found], dict(sorted(lenses.items()))
 
 
 def spelled(path: bytes) -> str:
@@ -534,8 +548,18 @@ def scan(args: argparse.Namespace) -> None:
         quiet = table[owner(path, tops) or ROOT].setdefault("quiet", {})
         if len(quiet) < 5:
             quiet[path] = day
-    audits = history(table, tops, rev)
-    print(json.dumps({"tree": rev, "days": args.days, "records": audits, "objects": table, "fixed_files": dict(most)},
+    read = records()
+    audits: list[str] | str = read if isinstance(read, str) else []
+    lenses: dict[str, dict[str, Any]] | None = None
+    sources: dict[str, Any] | None = None
+    if not isinstance(read, str):
+        audits, lenses = history(table, tops, rev, read[0])
+        since = (datetime.now() - timedelta(days=args.days)).date().isoformat()
+        window = [(source, item) for day, source, item in read[1] if day >= since]
+        sources = {**Counter(source or "unread" for source, _ in window), "items": dict(Counter(
+            item for source, item in window if item))}
+    print(json.dumps({"tree": rev, "days": args.days, "records": audits, "lenses": lenses, "sources": sources,
+                      "objects": table, "fixed_files": dict(most)},
                      indent=1))
 
 
@@ -802,6 +826,10 @@ def probe(args: argparse.Namespace) -> None:
     if args.refutes and any(row["kind"] == "probe" and row["id"] == args.id and row["probe_sha256"] == digest
                             for row in rows(args.directory)):
         raise SystemExit("this is the claim's own probe; a refutation is written without it")
+    if args.item and args.item not in items():
+        raise SystemExit(f"{args.item} is not an audit item: {', '.join(items())}")
+    if args.refutes:  # under its claim's item
+        args.item = next(row.get("lens") for row in rows(args.directory) if row["kind"] == "probe" and row["id"] == args.id)
     main_rev = commit(args.tree)
     with tree(main_rev) as root:
         main = ask(root, args.probe, "probe", args.timeout)
@@ -816,7 +844,8 @@ def probe(args: argparse.Namespace) -> None:
     name = f"{args.id}{'.refutes' if args.refutes else ''}.py"
     (args.directory / name).write_bytes(data)
     keep(args.directory, {
-        "kind": "refutation" if args.refutes else "probe", "id": args.id, "probe": name, "probe_sha256": digest,
+        "kind": "refutation" if args.refutes else "probe", "id": args.id, "lens": args.item, "probe": name,
+        "probe_sha256": digest,
         "tree": main_rev, "main": main, "control_tree": control_rev, "control": control,
         "verdict": verdict(main, control)})
 
@@ -1040,14 +1069,14 @@ def report(args: argparse.Namespace) -> None:
     probes = [row for row in found if row["kind"] == "probe"]
     latest = {row["id"]: row for row in probes}
     reruns = {row["id"]: row for row in found if row["kind"] == "refutation"}
-    print("\n| Finding | Verdict | Observed | Expected | Control | Refuter's probe |\n|---|---|---|---|---|---|")
+    print("\n| Finding | Item | Verdict | Observed | Expected | Control | Refuter's probe |\n|---|---|---|---|---|---|---|")
     # A claim whose refuter's own probe reads the property holding on the same tree is overturned.
     verdicts = {name: "overturned" if row["verdict"] == "shown" and name in reruns
                 and (reruns[name]["verdict"], reruns[name]["tree"]) == ("absent", row["tree"])
                 else row["verdict"] for name, row in latest.items()}
     for name, row in latest.items():
         main, control = row["main"], row["control"] or {}
-        print(f"| {cell(name)} | {verdicts[name]} | {cell(main.get('observed', last(main)))} | "
+        print(f"| {cell(name)} | {row.get('lens') or '-'} | {verdicts[name]} | {cell(main.get('observed', last(main)))} | "
               f"{cell(main.get('expected', '-'))} | {cell(control.get('observed', last(control)))} | "
               f"{reruns[name]['verdict'] if name in reruns else 'none'} |")
     print(f"\nShown: {list(verdicts.values()).count('shown')} of {len(latest)} probed; overturned by a refuter's own probe: "
@@ -1058,7 +1087,9 @@ def report(args: argparse.Namespace) -> None:
     print("\n```doctor-coverage\n" + json.dumps({
         "tree": rev, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
         "examined": sorted(key for key, entries in table.items() if any(said in ("examined", "failed") for _, said in entries)),
-        "reached": sorted(reached(found))}) + "\n```")
+        "reached": sorted(reached(found)),
+        "shown": sorted([row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens"))
+    }) + "\n```")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -1102,6 +1133,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     one.add_argument("probe", type=Path)
     one.add_argument("--control-tree", metavar="REV", help="run probe() there instead of control() here")
     one.add_argument("--refutes", action="store_true", help="a refuter's own probe of claim ID, beside the claim's")
+    one.add_argument("--item", help="the audit item whose pass makes the claim (a refuter's takes its claim's)")
     two = add("cost", cost, "time a cost probe at three or more sizes", 600)
     two.add_argument("subject")
     two.add_argument("probe", type=Path)
