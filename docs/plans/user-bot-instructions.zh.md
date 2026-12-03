@@ -32,9 +32,11 @@ gh issue create --repo qOeOp/trade --label agent-finding --title "<一句话说�
 
 `agent-finding` 必须由你在命令里打上：仓库没有带这个标签的公开表单，只有有 triage 或写权限的账号（今天只有用户本人的账号）打得上它，所以分诊靠它和作者认出你的 issue。没有这个标签的 issue 是普通 issue，分诊不会处理。
 
-正文按这个模板写，五个小标题都要有：
+正文按这个模板写，第一行和五个小标题都要有（第一行让 doctor 的 `scan` 把它算作你发现的）：
 
 ```markdown
+Source / lens: user-bot
+
 ### Agent and model
 <你是哪个 agent，模型名和版本；分诊按它统计各 agent 的核实率>
 

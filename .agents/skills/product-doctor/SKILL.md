@@ -83,8 +83,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    a `shown` finding not plainly minor (step 6) gets one more down every other path into the same state (cancel,
    market exit, close, warm-up, restart). Suspects of yours still open after the
    passes you probe yourself; no agent is briefed with them.
-3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe`, whose control
-   must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
+3. **Probe, then claim.** Record exercises with `doctor.py run` and claims with `doctor.py probe` under the pass's
+   item (`--item`), whose control must give the other reading, on current `origin/main`; a cost takes `doctor.py cost`, a rate, not one time
    (`--help` says the forms; run as `uv run --frozen python .agents/skills/product-doctor/assets/doctor.py`); a scratch
    copy is a commit of a worktree of this repository, its `--tree`. State with contents comes from the tests' builders,
    which a probe imports from its tree: `tests/registration/world.py` and `tests/replay/world.py` (a temporary ledger
