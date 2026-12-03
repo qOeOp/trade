@@ -39,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -1000,6 +1000,110 @@ def recheck(args: argparse.Namespace) -> None:
     keep(args.directory, {**row, "verdict": decided, "tests": tests, "outcomes": notes})
 
 
+# A mutant changes one place: an operator to its opposite, a condition to its negation, a value or a returned result.
+OPPOSITE = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.Lt: ast.GtE, ast.GtE: ast.Lt, ast.Gt: ast.LtE, ast.LtE: ast.Gt,
+            ast.In: ast.NotIn, ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is, ast.And: ast.Or, ast.Or: ast.And}
+
+
+class Mutant(ast.NodeTransformer):
+    """Counts the places a mutant can change (`seen`, each as (line, what)) and changes the `at`-th, if any."""
+
+    def __init__(self, at: int = -1) -> None:
+        self.at, self.seen = at, list[tuple[int, str]]()
+
+    def place(self, node: ast.AST, what: str) -> bool:
+        self.seen.append((getattr(node, "lineno", 0), what))
+        return len(self.seen) - 1 == self.at
+
+    def visit_Compare(self, node: ast.Compare) -> ast.AST:
+        self.generic_visit(node)
+        for index, op in enumerate(node.ops):
+            if type(op) in OPPOSITE and self.place(node, f"{type(op).__name__} to {OPPOSITE[type(op)].__name__}"):
+                node.ops[index] = cast(ast.cmpop, OPPOSITE[type(op)]())
+        return node
+
+    def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
+        self.generic_visit(node)
+        if self.place(node, f"{type(node.op).__name__} to {OPPOSITE[type(node.op)].__name__}"):
+            node.op = cast(ast.boolop, OPPOSITE[type(node.op)]())
+        return node
+
+    def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
+        self.generic_visit(node)
+        return node.operand if isinstance(node.op, ast.Not) and self.place(node, "not dropped") else node
+
+    def visit_If(self, node: ast.If) -> ast.AST:
+        self.generic_visit(node)
+        if self.place(node, "if negated"):
+            node.test = ast.UnaryOp(ast.Not(), node.test)
+        return node
+
+    def visit_Return(self, node: ast.Return) -> ast.AST:
+        self.generic_visit(node)
+        if node.value is not None and not (isinstance(node.value, ast.Constant) and node.value.value is None) \
+                and self.place(node, "returns None"):
+            node.value = ast.Constant(None)
+        return node
+
+    def visit_Constant(self, node: ast.Constant) -> ast.AST:
+        if isinstance(node.value, bool) and self.place(node, f"{node.value} to {not node.value}"):
+            return ast.Constant(not node.value)
+        if type(node.value) is int and self.place(node, f"{node.value} to {node.value + 1}"):
+            return ast.Constant(node.value + 1)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        node.body = [self.visit(child) for child in node.body]  # annotations and defaults are no behaviour to test
+        return node
+
+    visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
+
+    def visit_Expr(self, node: ast.Expr) -> ast.AST:
+        return node if isinstance(node.value, ast.Constant) else self.generic_visit(node)  # a docstring
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AST:
+        node.value = node.value and self.visit(node.value)
+        return node
+
+
+def mutate(args: argparse.Namespace) -> None:
+    """Whether the given tests fail for a wrong product: each mutant of one file is killed when a test that passes on the
+    tree fails or errs on it, and survives when every one still passes."""
+    rev = commit(args.tree)
+    if not args.path.endswith(".py") or TEST.search(args.path) or args.path.startswith(NOT_PRODUCT):
+        raise SystemExit(f"{args.path} is not a product Python file")
+    row: dict[str, Any] = {"kind": "mutate", "lens": "checks", "path": args.path, "tree": rev, "tests": args.tests}
+    with tree(rev) as root:
+        target = root / args.path
+        if not target.is_file():
+            raise SystemExit(f"{args.path} is not in {rev[:9]}")
+        text = target.read_text()
+        counted = Mutant()
+        counted.visit(ast.parse(text))
+        places = counted.seen
+        chosen = sorted({index * len(places) // args.most for index in range(args.most)}) if len(places) > args.most \
+            else list(range(len(places)))
+        before, why = child(root, TESTS, ["OUT", *args.tests], args.timeout)
+        passing = sorted(name for name, said in (before or {}).items() if said == "ok")
+        mutants = []
+        for at in chosen if passing else ():
+            changed = Mutant(at)
+            target.write_text(ast.unparse(changed.visit(ast.parse(text))) + "\n")
+            result, tail = child(root, TESTS, ["OUT", *args.tests], args.timeout)
+            killers = sorted(name for name in passing if (result or {}).get(name) in ("fail", "error"))
+            line, what = places[at]
+            mutants.append({"line": line, "change": what, "state": "timed out" if result is None and "timed out" in tail
+                            else "unread" if result is None else "killed" if killers else "survived",
+                            "killers": killers[:3]})
+        target.write_text(text)
+    states = [mutant["state"] for mutant in mutants]
+    keep(args.directory, {**row, "places": len(places), "passing": len(passing), "why": None if passing else why,
+                          "killed": states.count("killed"), "survived": states.count("survived"), "mutants": mutants})
+    print(f"{args.path}: {states.count('killed')} of {len(mutants)} mutants killed by {len(passing)} passing tests "
+          f"({len(places)} places)" + "".join(f"\n  survived: line {one['line']}, {one['change']}"
+                                              for one in mutants if one["state"] == "survived"))
+
+
 def state(row: dict, seen: list[dict]) -> str:
     """What one recorded row says about its subject; only `examined` and `failed` mean it was exercised."""
     if row["kind"] == "cost":
@@ -1141,6 +1245,11 @@ def report(args: argparse.Namespace) -> None:
           "seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
+    for row in (row for row in found if row["kind"] == "mutate"):
+        survivors = "".join(f"; survived line {one['line']}, {one['change']}" for one in row["mutants"]
+                            if one["state"] == "survived")
+        print(f"Mutants: {row['path']}, {row['killed']} of {len(row['mutants'])} killed by {row['passing']} passing "
+              f"tests{survivors}.\n")
     doctor = own(rev)
     print(f"Doctor: {(doctor['commit'] or 'no checkout')[:9]}{' with changes' if doctor['changed'] else ''}, its skill "
           f"{'the one' if doctor['same_as_tree'] else 'not the one'} {rev[:9]} holds.\n")
@@ -1236,13 +1345,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     lines.add_argument("base")
     three = add("recheck", recheck, "whether a repair's own tests fail without it and pass now", 1800)
     three.add_argument("commit")
+    five = add("mutate", mutate, "whether a file's tests fail for wrong versions of it: mutants each changing one "
+                                 "operator, condition, constant or returned value, spread over the file", 300)
+    five.add_argument("path", help="a product Python file of the tree")
+    five.add_argument("tests", nargs="+", help="unittest names: modules, classes or tests")
+    five.add_argument("--most", type=int, default=20, help="mutants at most (default: %(default)s)")
     four = add("unexamined", unexamined, "name what a pass did not reach; the audit is partial until a run of the same "
                                          "ITEM and SUBJECT exercises it", 0)
     four.add_argument("item")
     four.add_argument("subject")
     four.add_argument("why", help="what stopped it")
     final = add("report", report, "print coverage and findings from the evidence", 0)
-    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four):
+    for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
     given = list(sys.argv[1:] if argv is None else argv)
     command: list[str] = []

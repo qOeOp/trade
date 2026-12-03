@@ -322,6 +322,24 @@ class DoctorTests(unittest.TestCase):
         self.assertFalse(said()["same_as_tree"])
         self.assertIn("its skill not the one", self.call("report", "--tree", "HEAD"))
 
+    def test_a_mutant_survives_only_where_every_passing_test_still_passes(self):
+        self.commit({"shop/price.py": "def total(n):\n    return n * 2\n\n\ndef free(n):\n    return n == 0\n"})
+        with self.assertRaises(SystemExit):
+            self.call("mutate", "tests/test_price.py", "tests.test_price", "--tree", "HEAD")
+        out = self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD")
+        row = doctor.rows(self.evidence)[-1]
+        said = {(mutant["line"], mutant["change"]): mutant["state"] for mutant in row["mutants"]}
+        self.assertEqual(said, {(2, "returns None"): "killed", (2, "2 to 3"): "killed",
+                                (6, "Eq to NotEq"): "survived", (6, "0 to 1"): "survived", (6, "returns None"): "survived"})
+        self.assertIn("2 of 5 mutants killed by 2 passing tests", out)
+        self.assertEqual((self.repo / "shop/price.py").read_text().count("n * 2"), 1)  # the checkout is never touched
+        self.assertIn("Mutants: shop/price.py, 2 of 5 killed by 2 passing tests; survived line 6, 0 to 1; survived line 6, Eq to NotEq",
+                      self.call("report", "--tree", "HEAD"))
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", self.broken)  # no passing test: no mutant
+        self.assertEqual((doctor.rows(self.evidence)[-1]["passing"], doctor.rows(self.evidence)[-1]["mutants"]), (0, []))
+        self.call("mutate", "shop/price.py", "tests.test_price", "--tree", "HEAD", "--most", "2")
+        self.assertEqual(len(doctor.rows(self.evidence)[-1]["mutants"]), 2)
+
     def test_a_run_keeps_its_output_and_stops_what_it_left_running(self):
         began = time.monotonic()
         self.call("run", "gates", "shop:empty", "--", "sh", "-c", "sleep 60 & echo $!")
