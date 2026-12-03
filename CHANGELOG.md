@@ -44,6 +44,72 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.4 (2026-12-03)
+
+- product-doctor: `doctor.py report` ends with a `doctor-coverage` block the audit record keeps, and `doctor.py scan`
+  reads those blocks from earlier records: each object's lens groups with the day last taken, the scenarios reported
+  not exercised or not examined that no later audit exercised, and the Python files no audit ran. Find takes the
+  group an object has gone longest without instead of one the last two records did not take (#4140).
+- product-doctor: `doctor.py run` and `probe` note which product Python files had a function run, outside test
+  runners, and `doctor.py report` names each declared object's files of which none did: a coverage table no longer
+  reads complete while whole modules were never opened (#4138).
+- product-doctor: `doctor.py probe --item` keeps the audit item a claim came from (a refutation takes its claim's),
+  `report` shows it and keeps the shown claims' items in the record; findings name who found them with one line,
+  `Source / lens: SOURCE (ITEM)`, and `scan` counts per item the audits that examined it and the claims it showed
+  (`lenses`) and the window's findings by source (`sources`), so the `self` perspective can count them (#4145).
+- product-doctor: `doctor.py mutate DIR PATH TESTS...` measures whether a product Python file's tests fail for wrong
+  versions of it: up to `--most` mutants spread over the file, each changing one comparison, boolean operator, `not`,
+  `if` condition, constant or returned value on a scratch tree; a mutant survives when every test that passed still
+  passes. `report` lists each file's killed count and survivors, which the `checks` perspective judges.
+- product-doctor: `doctor.py run` and `probe` also note which JavaScript and TypeScript files had a function run in a
+  Node process (its V8 coverage, outside test runs), and `report` and `scan`'s `never_ran` name those files too: the
+  IDE and other non-Python objects no longer read as reached while no audit opened them (#4144).
+- product-doctor: `doctor.py scan` and `report` say which doctor ran (its checkout's commit, changes in the skill) and
+  whether its skill is the one the judged tree holds, and the record's coverage block keeps it: an audit no longer
+  runs an older method unnoticed (#4146).
+- product-doctor: every worktree `doctor.py` makes links each package's installed `node_modules`, from a checkout of
+  this repository (the one it runs in first) whose versions match the tree's lock, so a probe can load and render the IDE's TypeScript and React modules
+  (`ide/web/scripts/load.mjs`) as a recheck's node tests already could; before, a probe's tree had no packages.
+- product-doctor: `doctor.py scan` gives each object its `quiet` files, the five product code files of 50 lines or
+  more the `--days` window left alone, changed longest ago, with the day of their last change, and a Find audit reads its object's quiet files with
+  its changes: a file no change or fix touched no longer stays out of sight.
+- product-doctor: `doctor.py scan`'s `fixed_files` is again at most the ten product files fixed most (ten times at
+  least in the window): over 28 days it listed every file fixed ten times, 39 files, each then under the change check's
+  restatement rule. A changed path no object of the tree holds counts for no object, not for `.`: the `changelog.d/`
+  entries a release consumed made `.` look fixed in nearly every fix.
+- product-doctor: `doctor.py slim` counts the keys of `{key: value}` rows beside literals when it tells a table from a
+  mechanism, so JavaScript and TypeScript `KEY: "text"` catalogs and `key: value` maps no longer rank as copies or
+  similar definitions, nor does one short row repeated. Similar definitions must also share half their names, so
+  bodies only shaped alike no longer join; a rewrite under other names is left to `copies`, which ignores names. A name
+  mentioned only in a comment no longer keeps a definition off the `dead` list.
+- product-doctor: a worktree `doctor.py` makes for a probe or recheck is named for its process id, and the next one
+  first removes those whose process is gone, so a doctor killed outright (a timeout's `SIGKILL`) no longer leaves its
+  worktree registered in the repository; `git worktree prune` still drops one whose directory was cleared.
+- `research history` resolves the market profile only when a line has history trials to plan: the IDE's line-close
+  history page of a ledger with none no longer refuses `LEDGER_UNKNOWN` where no active market profile exists. A
+  market the command names is still checked.
+- A Paper runner now reserves 512 MiB plus 8 MiB a contract, not 256 MiB plus 16 MiB. Measured on pools of 209 and
+  518 contracts, memory levels off at about 250 MiB plus 2.7 MiB a contract once the native cache holds its last
+  10 000 marks and funding updates a contract. Up to 28 contracts a run reserves more than before, from 37 on less:
+  518 contracts reserve 4 672 MiB instead of 8 576, which still needs a `TRADE_PAPER_MEMORY` above the default
+  3.5 GiB (#4143).
+- Paper and Live warm up hundreds of contracts: before T they pre-read every contract's klines that have closed
+  already, and the declared funding history of all contracts in a few requests (`fapi/v1/fundingRate` without a
+  symbol). Their reads run on a few shared threads, never one per contract, at half of Binance's per-IP limits.
+  At T + 15 s only the minutes that closed since are read. Kline requests ask for at most 499 rows (weight 2, not
+  10), and the funding interval is read once for all contracts. A start is slower by the pre-read: about 3 minutes
+  for 518 contracts. The warm-up's refusals and deadline are unchanged (#4143).
+- The one-minute streams of a pool are subscribed from T − 45 s, after the minutes up to T − 1 min are in the native
+  cache: made at T + 3 s, a contract past about the 190th of a Binance connection missed the minute closing at
+  T + 1 min and the run was refused `WARMUP_NOT_ADJACENT` (#4143).
+- `paper start` refuses `PAPER_NOT_IN_UNIVERSE` before it declares a run when a contract, named or taken from the
+  last research replay, is not in the current month's universe, instead of the runner refusing it after the run was
+  declared. The Run paper dialog fills in only the replay's current members and names the ones it left out (#4143).
+- `PAPER_MEMORY_FULL` says when stopping runs cannot free enough (a run larger than the budget or the host's headroom)
+  and asks for fewer contracts or a larger `TRADE_PAPER_MEMORY` instead of "stop a run first" (#4143).
+- A Paper or Live node that starts less than 45 s before T reads its warm-up at T + 15 s only after the same
+  contract's prime has written its minutes, instead of failing the Catalog write and reading again 2 s later (#4143).
+
 ## 0.6.3 (2026-12-02)
 
 - Breaking: `market lifecycle` builds the lifecycle bundle itself from Binance's official announcements: it takes
