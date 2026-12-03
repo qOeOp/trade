@@ -41,7 +41,8 @@ import tempfile
 import time
 from typing import Any
 
-LENSES = Path(__file__).resolve().parents[1] / "references/lenses.md"
+SKILL = Path(__file__).resolve().parents[1]
+LENSES = SKILL / "references/lenses.md"
 ITEM = re.compile(r"^- \*\*([a-z]+)\*\* \[([a-z ]+)\]:", re.MULTILINE)
 ANY = "any"
 ROOT = "."  # no path of a tree has this name
@@ -192,6 +193,26 @@ def checkouts() -> list[Path]:
     """This repository's checkouts, this one first."""
     return [Path(git("rev-parse", "--show-toplevel").decode().strip()), *(Path(line[9:]) for line in git(
         "worktree", "list", "--porcelain").decode(errors="replace").splitlines() if line.startswith("worktree "))]
+
+
+def own(rev: str) -> dict[str, Any]:
+    """The doctor that runs: its checkout's commit (none outside one), whether that has changes in the skill, and
+    whether the skill's files are those `rev` holds at the same path, so that an audit says which method it ran."""
+    def at(*args: str) -> str | None:
+        done = subprocess.run(["git", "-C", str(SKILL), *args], capture_output=True, text=True, check=False)
+        return done.stdout if not done.returncode else None
+    held, where = {}, "/".join(SKILL.parts[-3:])  # .agents/skills/product-doctor
+    for entry in git("ls-tree", "-r", "-z", rev, "--", where).split(b"\0"):
+        if entry:
+            meta, path = entry.split(b"\t", 1)
+            held[os.fsdecode(path)[len(where) + 1:]] = meta.split()[2].decode()
+    files = sorted(str(path.relative_to(SKILL)) for path in SKILL.rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts)
+    hashed = subprocess.run(["git", "hash-object", "--no-filters", "--stdin-paths"], input="\n".join(
+        str(SKILL / name) for name in files), capture_output=True, text=True, check=True).stdout.split()
+    head = at("rev-parse", "HEAD")
+    return {"commit": head.strip() if head else None, "changed": bool((at("status", "--porcelain", "--", ".") or "").strip()),
+            "same_as_tree": held == dict(zip(files, hashed, strict=True))}
 
 
 @contextmanager
@@ -559,8 +580,8 @@ def scan(args: argparse.Namespace) -> None:
         window = [(source, item) for day, source, item in read[1] if day >= since]
         sources = {**Counter(source or "unread" for source, _ in window), "items": dict(Counter(
             item for source, item in window if item))}
-    print(json.dumps({"tree": rev, "days": args.days, "records": audits, "lenses": lenses, "sources": sources,
-                      "objects": table, "fixed_files": dict(most)},
+    print(json.dumps({"tree": rev, "doctor": own(rev), "days": args.days, "records": audits, "lenses": lenses,
+                      "sources": sources, "objects": table, "fixed_files": dict(most)},
                      indent=1))
 
 
@@ -1054,6 +1075,9 @@ def report(args: argparse.Namespace) -> None:
           "a service already running, `python -I`, an own environment and JavaScript are not seen): "
           f"{'; '.join(f'{top}: {", ".join(paths)}' for top, paths in sorted(left.items())) or 'none'}.\n")
     print(f"Evidence: {spent(found)}.\n")
+    doctor = own(rev)
+    print(f"Doctor: {(doctor['commit'] or 'no checkout')[:9]}{' with changes' if doctor['changed'] else ''}, its skill "
+          f"{'the one' if doctor['same_as_tree'] else 'not the one'} {rev[:9]} holds.\n")
     print("| Item | Subject | State | Evidence |\n|---|---|---|---|")
     order = list(items())
     for (item, subject), entries in sorted(table.items(), key=lambda pair: order.index(pair[0][0])):
@@ -1088,7 +1112,7 @@ def report(args: argparse.Namespace) -> None:
           f"{sum(verdicts[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
     # Kept verbatim in the record, from which a later `scan` reads what this audit reached.
     print("\n```doctor-coverage\n" + json.dumps({
-        "tree": rev, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
+        "tree": rev, "doctor": doctor, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
         "examined": sorted(key for key, entries in table.items() if any(said in ("examined", "failed") for _, said in entries)),
         "reached": sorted(reached(found)),
         "shown": sorted([row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens"))
@@ -1110,8 +1134,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     def named(text: str) -> list[str]:
         return [part for part in text.split(",") if part]
 
-    said = ("list the tree's objects with what changed and fixed in the window, their `quiet` files left longest and "
-            "what earlier audits' records reached, and the files fixed most")
+    said = ("say whether this doctor's skill is the one the tree holds, and list the tree's objects with what changed and "
+            "fixed in the window, their `quiet` files left longest and what earlier audits' records reached, and the "
+            "files fixed most")
     zero = commands.add_parser("scan", help=said, description=said)
     zero.add_argument("--days", type=int, default=14)
     zero.set_defaults(function=scan)

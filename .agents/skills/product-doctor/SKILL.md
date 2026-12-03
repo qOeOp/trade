@@ -15,7 +15,8 @@ its method could not reach, found outside it or by its `self` or `governance` le
 - Read the checkout, transcripts, CI and service logs, and commands whose `--help` `writes` line names nothing in
   the active ledger or market. Probes that write use a temporary ledger (`ledger temp`), a temporary market and an IDE of the audit's own.
   AGENTS.md owns authority and credentials; a diagnosis grants none, picks no candidate and changes
-  no target. Outside literature goes through `research-sources`, its keys included.
+  no target. Outside literature goes through `research-sources`, its keys included. The skill and `doctor.py` run
+  as `origin/main` holds them: `scan` and `report` say whether they do (`doctor`).
 - A full audit, or focused questions that together cover a session, runs in a fresh session sharing
   no context with the work audited (not the research session, its sub-agents, or one that attached or
   discussed it). Otherwise stop and give the user the steps: end the research session; open a new
