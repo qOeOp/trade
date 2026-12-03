@@ -283,7 +283,7 @@ COMMANDS = [
         "names an empty repository); run publishes every 5 minutes when origin is behind; otherwise never publishes",
         "action, running; start and status add pid, address, branch, ledger_commit (status gives running false "
         "when the ledger is not readable, and adds remote: where it is published, null when nowhere, and unpublished: "
-        "whether that copy's last known head differs from the ledger's, behind_seconds: the age of the oldest "
+        "whether that copy's last known head lacks a commit of the ledger's, behind_seconds: the age of the oldest "
         "commit it lacks, and diverged: its head is not an ancestor of the ledger's); check adds ledger_commit; "
         "run adds server_exit",
         "LEDGER_NOT_INITIALIZED (start: the service holds no such ledger); LEDGER_START; SERVICE_START_FAILED "
