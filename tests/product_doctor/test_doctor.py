@@ -267,7 +267,7 @@ class DoctorTests(unittest.TestCase):
     def test_the_doctor_says_whether_its_skill_is_the_one_the_tree_holds(self):
         def said() -> dict:
             out = io.StringIO()
-            with redirect_stdout(out), mock.patch.object(doctor, "records", return_value=[]):
+            with redirect_stdout(out), mock.patch.object(doctor, "records", return_value=([], [])):
                 doctor.main(["scan", "--tree", "HEAD"])
             return json.loads(out.getvalue()).get("doctor", {})
 
