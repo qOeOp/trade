@@ -427,7 +427,7 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
 def _same(found, expected) -> bool:
     """Whether the bars are equal as to_dict gives them (each price's and size's value and precision too), without
     to_dict: it decodes JSON, and a pool's warm-up answers compared that way took 40 % of a slow node's event loop."""
-    return len(found) == len(expected) and all(map(_fields_equal, found, expected))
+    return len(found) == len(expected) and all(map(_fields_equal, found, expected, strict=True))
 
 
 def _fields_equal(one, other) -> bool:
