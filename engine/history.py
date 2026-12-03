@@ -224,7 +224,7 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     """The last `count` settlements at or before `at` (engine.klines.settlements), and those stamped after `at` up to a
     minute after it (the settlement of `at`'s hour when Binance stamped it some milliseconds after the hour).
     FundingPending while the latest settlement due at or before `at` by the contract's funding interval now
-    (engine.klines.funding_interval) is after the latest known one but not yet published, so a start at a settlement's
+    (engine.klines.funding_intervals) is after the latest known one but not yet published, so a start at a settlement's
     hour gets it as a replay does; WARMUP_INSUFFICIENT when Binance holds fewer. The interval, not the latest
     settlements' spacing: Binance changes it after a settlement (2026-11 probe: 8 to 1 hours, 1 to 4), and either
     interval makes that settlement due."""
@@ -331,7 +331,9 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
         jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
         jobs.append(POOL.submit(TABLE.intervals, proxy_url, get, base))
     concurrent.futures.wait(jobs)
-    return {"cut_ns": cut, "reads": len(jobs), "failed": sum(job.exception() is not None for job in jobs)}
+    failed = [job.exception() for job in jobs if job.exception() is not None]
+    return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed),
+            "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
 
 
 def _same(found, expected) -> bool:

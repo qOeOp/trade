@@ -62,6 +62,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/run.py",
     "engine/load.py",
     "engine/report.py",
+    "engine/rest_pace.py",
     "engine/compare.py",
     "engine/strategy.py",
     "engine/fill.py",

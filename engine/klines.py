@@ -135,20 +135,12 @@ def all_settlements(start_ms: int, end_ms: int, proxy_url: str | None, get=get_j
 
 
 def funding_intervals(proxy_url: str | None, get=get_json, base: str | None = None) -> dict[str, int]:
-    """Every listed contract's funding interval now, in nanoseconds (``fapi/v1/fundingInfo``, see funding_interval)."""
+    """Every listed contract's funding interval now, in nanoseconds (``fapi/v1/fundingInfo``). Binance changes it
+    between 1, 4 and 8 hours and settles at its multiples from the epoch (2026-11-15 probe: every trading perpetual's
+    next funding time, and every settlement in the last 500 of ten contracts, changes included). The endpoint listed
+    every trading perpetual in that probe; one it leaves out has Binance's default, 8 hours (the caller's)."""
     return {row["symbol"]: int(row["fundingIntervalHours"]) * 3600 * 1_000_000_000
             for row in get(f"{base or REST_BASE}/fapi/v1/fundingInfo", proxy_url)}
-
-
-def funding_interval(instrument_id, proxy_url: str | None, get=get_json, base: str | None = None) -> int:
-    """The funding interval of `instrument_id` now, in nanoseconds (``fapi/v1/fundingInfo``). Binance changes it between
-    1, 4 and 8 hours and settles at its multiples from the epoch (2026-11-15 probe: every trading perpetual's next
-    funding time, and every settlement in the last 500 of ten contracts, changes included). The endpoint listed every
-    trading perpetual in that probe; one it leaves out has Binance's default, 8 hours."""
-    symbol = str(instrument_id).split("-PERP.")[0]
-    rows = get(f"{base or REST_BASE}/fapi/v1/fundingInfo", proxy_url)
-    hours = next((int(row["fundingIntervalHours"]) for row in rows if row["symbol"] == symbol), 8)
-    return hours * 3600 * 1_000_000_000
 
 
 def symbol(instrument_id) -> str:

@@ -548,7 +548,7 @@ class FetchTests(unittest.TestCase):
             get, asked = binance()
             if pre:  # 45 s before T: the minutes that closed by T - 60 s are read now
                 self.assertEqual(history.preread([IID], self.DECLARED, 0, at - 45 * history.SECOND_NS, None, get),
-                                 {"cut_ns": at - 60_000 * NS, "reads": 2, "failed": 0})
+                                 {"cut_ns": at - 60_000 * NS, "reads": 2, "failed": 0, "errors": []})
                 asked.clear()
             with tempfile.TemporaryDirectory() as root:
                 answers, _, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
