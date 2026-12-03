@@ -82,6 +82,18 @@ class GateTests(unittest.TestCase):
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
 
+    def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
+        daemon = SimpleNamespace(research_profile=None, market=None)
+        members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
+        with mock.patch.object(serve.db, "read_as_of"), mock.patch.object(serve.strategies, "read_candidate"), \
+                mock.patch.object(serve.profiles, "market"), \
+                mock.patch.object(serve.records, "last_research_symbols",
+                                  side_effect=[{"trial_id": 3, "symbols": ["BTCUSDT", "GONEUSDT"]}, None]), \
+                mock.patch.object(runs, "selection", return_value=("d", {"membership": members}, [])):
+            self.assertEqual(serve.Daemon.last_config(daemon, "a@1"),
+                             {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"]})
+            self.assertIsNone(serve.Daemon.last_config(daemon, "a@1"))
+
     def test_a_length_that_is_not_plain_digits_is_refused_before_the_daemon(self):
         oversized = b'{"x": "' + b"a" * serve.BODY_LIMIT + b'"}'  # -1 would read it all, past BODY_LIMIT
         for length, body in (("-1", oversized), ("abc", b"{}"), ("+2", b"{}"), ("9" * 5000, b"{}")):

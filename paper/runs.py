@@ -148,13 +148,11 @@ def admit(need: int, present: list[dict]) -> None:
     host = state["host_available"]
     if host is not None and host - RELEASE_MEMORY_MIB < state["budget"] - state["reserved"]:
         why = f"the host has {host} MiB available and keeps {RELEASE_MEMORY_MIB} MiB free"
-        alone = host - RELEASE_MEMORY_MIB + state["reserved"]  # what stopping every run could free, at most
     else:
         why = f"running runs reserve {state['reserved']} of the {state['budget']} MiB paper budget"
-        alone = state["budget"]
-    then = ("stop a run first" if need <= min(alone, state["budget"])
-            else f"stopping runs cannot free that much: name fewer contracts or raise {BUDGET_ENV}"
-            if need > state["budget"] else "stopping runs cannot free that much: name fewer contracts")
+    room = float("inf") if host is None else host - RELEASE_MEMORY_MIB + state["reserved"]  # with every run stopped
+    then = ("stop a run first" if need <= min(room, state["budget"]) else "stopping runs cannot free that much: "
+            + (f"name fewer contracts or raise {BUDGET_ENV}" if need <= room else "name fewer contracts"))
     raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}; {then}",
                  expected=f"at most {state['free']} MiB for a new run")
 

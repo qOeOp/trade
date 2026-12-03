@@ -74,16 +74,13 @@ class AdmissionTests(unittest.TestCase):
     def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
         self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
         self.assertIn("host has 1500 MiB available", self.refused(768, 0, 1500))
+        # what stopping every run cannot admit asks for fewer contracts, or a larger budget where the host has room
+        self.assertIn("stop a run first", self.refused(2048, 1024, 3500))
+        self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, None))
+        self.assertTrue(self.refused(4096, 0, 4763).endswith("stopping runs cannot free that much: name fewer contracts"))
         with mock.patch.object(runs, "limits", return_value=0), \
                 mock.patch.object(runs, "_host_available", return_value=None):
             runs.admit(768, RUNNING)
-
-    def test_a_run_no_stop_can_admit_says_so_instead_of_asking_for_one(self):
-        self.assertIn("stop a run first", self.refused(768, 2560, None))
-        self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, None))
-        self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, 4763))
-        self.assertIn("stopping runs cannot free that much: name fewer contracts", self.refused(2048, 0, 3000))
-        self.assertIn("stop a run first", self.refused(2048, 1024, 3500))
 
     def test_an_admitted_run_leaves_the_host_what_a_release_needs(self):
         # 2500 MiB available less a 768 MiB run leaves 1732 MiB: below what a release needs, so the run is refused.
@@ -228,17 +225,13 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
 
-    def test_a_contract_outside_the_current_universe_is_refused_before_its_copy(self):
-        gone = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 1]]}}
-        caught = refused(self.start, membership=gone)
-        self.assertEqual((caught.code, caught.write_status, caught.missing),
-                         ("PAPER_NOT_IN_UNIVERSE", "not_written", ("BTCUSDT",)))
-        self.assertEqual(self.copies(), 0)
-
-    def test_a_source_without_paper_recovery_is_refused_before_its_copy(self):
+    def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")
         self.assertEqual((caught.code, caught.write_status, caught.missing),
                          ("PAPER_RECOVERY_UNDECLARED", "not_written", ("PAPER_RECOVERY", "on_save", "on_load")))
+        caught = refused(self.start, membership={"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 1]]}})
+        self.assertEqual((caught.code, caught.write_status, caught.missing),
+                         ("PAPER_NOT_IN_UNIVERSE", "not_written", ("BTCUSDT",)))
         self.assertEqual(self.copies(), 0)
 
     def test_an_admitted_start_copies_the_source_once(self):
