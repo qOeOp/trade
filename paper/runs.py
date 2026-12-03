@@ -150,8 +150,18 @@ def admit(need: int, present: list[dict]) -> None:
         why = f"the host has {host} MiB available and keeps {RELEASE_MEMORY_MIB} MiB free"
     else:
         why = f"running runs reserve {state['reserved']} of the {state['budget']} MiB paper budget"
-    raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}; stop a run first",
+    room = float("inf") if host is None else host - RELEASE_MEMORY_MIB + state["reserved"]  # with every run stopped
+    then = ("stop a run first" if need <= min(room, state["budget"]) else "stopping runs cannot free that much: "
+            + (f"name fewer contracts or raise {BUDGET_ENV}" if need <= room else "name fewer contracts"))
+    raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}; {then}",
                  expected=f"at most {state['free']} MiB for a new run")
+
+
+def outside(membership: dict, symbols: list[str], now_ns: int) -> list[str]:
+    """The contracts of `symbols` the universe `membership` ({symbol: [[start_ns, end_ns], ...]}) does not hold at
+    `now_ns`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE)."""
+    return [symbol for symbol in symbols
+            if not any(low <= now_ns < high for low, high in membership.get(symbol, []))]
 
 
 def ledger_key(profile: db.LedgerProfile) -> str:
@@ -372,7 +382,12 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running paper run", missing=(candidate,))
         if duration_seconds is not None and duration_seconds < 1:
             raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
-        market_day, membership, chosen = selection(market, at, symbols, time.time_ns())
+        now = time.time_ns()
+        market_day, membership, chosen = selection(market, at, symbols, now)
+        if absent := outside(membership["membership"], chosen, now):
+            raise refuse("PAPER_NOT_IN_UNIVERSE",
+                         f"{len(absent)} of the {len(chosen)} contracts are not in the current month's universe: "
+                         f"{', '.join(absent)}", missing=tuple(absent))
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present)

@@ -38,6 +38,10 @@ class DockerClientTests(unittest.TestCase):
         self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
 
 
+# BTCUSDT a member at any time
+MEMBER = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 2 ** 63 - 1]]}}
+
+
 class AdmissionTests(unittest.TestCase):
     def state(self, reserved: int, host: int | None, budget: str = "3g") -> dict:
         with mock.patch.object(runs, "limits", return_value=reserved) as limits, \
@@ -70,6 +74,10 @@ class AdmissionTests(unittest.TestCase):
     def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
         self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
         self.assertIn("host has 1500 MiB available", self.refused(768, 0, 1500))
+        # what stopping every run cannot admit asks for fewer contracts, or a larger budget where the host has room
+        self.assertIn("stop a run first", self.refused(2048, 1024, 3500))
+        self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, None))
+        self.assertTrue(self.refused(4096, 0, 4763).endswith("stopping runs cannot free that much: name fewer contracts"))
         with mock.patch.object(runs, "limits", return_value=0), \
                 mock.patch.object(runs, "_host_available", return_value=None):
             runs.admit(768, RUNNING)
@@ -149,7 +157,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs.records, "copy_source", return_value=found), \
                 mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=[]), \
-                mock.patch.object(runs, "selection", return_value=("c" * 32, {"universe_rule": "fixed"}, ["BTCUSDT"])), \
+                mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
@@ -194,10 +202,11 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         with db.connect(self.profile, "reader") as conn:
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
-    def start(self, *, present=(), admit=None, declared=None, candidate="start@1"):
+    def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None):
+        membership = membership or MEMBER
         with mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
                 mock.patch.object(runs, "containers", return_value=list(present)), \
-                mock.patch.object(runs, "selection", return_value=("c" * 32, {"universe_rule": "fixed"}, ["BTCUSDT"])), \
+                mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
@@ -216,10 +225,13 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
 
-    def test_a_source_without_paper_recovery_is_refused_before_its_copy(self):
+    def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")
         self.assertEqual((caught.code, caught.write_status, caught.missing),
                          ("PAPER_RECOVERY_UNDECLARED", "not_written", ("PAPER_RECOVERY", "on_save", "on_load")))
+        caught = refused(self.start, membership={"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 1]]}})
+        self.assertEqual((caught.code, caught.write_status, caught.missing),
+                         ("PAPER_NOT_IN_UNIVERSE", "not_written", ("BTCUSDT",)))
         self.assertEqual(self.copies(), 0)
 
     def test_an_admitted_start_copies_the_source_once(self):

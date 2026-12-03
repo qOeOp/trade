@@ -552,9 +552,15 @@ class Daemon:
     # Reads
 
     def last_config(self, candidate: str) -> dict | None:
+        """The last research replay's contracts the current month's universe holds, and the rest (`outside`)."""
         with db.read_as_of(self.research_profile) as conn:
-            found = strategies.read_candidate(conn, candidate)
-            return records.last_research_symbols(conn, found["source_sha256"])
+            last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
+        if last is None:
+            return None
+        now = time.time_ns()
+        absent = runs.outside(runs.selection(profiles.market(self.market), None, last["symbols"], now)[1]["membership"],
+                              last["symbols"], now)
+        return last | {"symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}
 
     def journal(self, paper_id: int) -> Journal:
         journal = self.journals.setdefault(paper_id, Journal())
