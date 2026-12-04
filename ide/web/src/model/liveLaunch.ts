@@ -7,6 +7,7 @@ import { historyBlocker, historyRow, targetRow } from "./liveHistory";
 import { paperRow } from "./livePaper";
 import { walletRow } from "./liveWallet";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
+import { brakeFraction, durationSeconds } from "./liveSettings";
 /** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
 export type Mark = "pass" | "fail" | "wait" | "shown";
 export type LaunchRow = {
@@ -149,19 +150,20 @@ function account({ source, edits, checked, environment }: LaunchInput, closed: s
 
 function limits({ view, edits, checked }: LaunchInput, closed: string | null): LaunchRow[] {
   const brake = value(view, edits, "drawdown_brake"), duration = value(view, edits, "duration_seconds");
-  const seconds = duration !== null && /^\d+$/.test(duration) ? Number(duration) : 0;
-  const percentage = brake !== null && /^\d+(\.\d+)?$/.test(brake.trim()) ? Number(brake) : null;
+  const fraction = brake === null || !brake.trim() ? null : brakeFraction(brake);
+  const until = durationSeconds(duration);
   const others = holding(view.runs, checked?.id ?? null), notify = view.notify;
   return [
     { id: "drawdown_brake", label: "Drawdown brake", value: brake, unit: "%", source: "Your maximum-drawdown target, or tighter",
       editable: true, required: true,
-      mark: percentage !== null && percentage > 0 && percentage <= BRAKE_MAX_PERCENT ? "pass" : "fail",
+      mark: fraction !== null && fraction > 0 && fraction <= BRAKE_MAX_PERCENT / 100 ? "pass" : "fail",
       reason: brake === null ? closed ?? "Not set."
-        : percentage === null || !(percentage > 0) ? "A percentage above 0." : percentage > BRAKE_MAX_PERCENT ? `At most ${BRAKE_MAX_PERCENT} %; only tighter.`
+        : fraction === null || !(fraction > 0) ? "A percentage above 0." : fraction > BRAKE_MAX_PERCENT / 100 ? `At most ${BRAKE_MAX_PERCENT} %; only tighter.`
         : "Once equity (wallet plus open result, fees and funding counted) falls this far below its highest, the run closes, stops and is not started again." },
     { id: "duration_seconds", label: "Stop after", value: duration, span: true, source: "",
-      editable: true, required: false, mark: "shown",
-      reason: duration === null ? closed : seconds < 1 ? "Empty: runs until you stop it." : null },
+      editable: true, required: false, mark: until === undefined ? "fail" : "shown",
+      reason: duration === null ? closed : until === undefined ? "Whole seconds, 1 or more; empty runs until you stop it."
+        : until === null ? "Empty: runs until you stop it." : null },
     { id: "notify", label: "Notifications", source: "Settings", editable: false, required: false, mark: "shown",
       value: notify ? notify.configured ? "Telegram on" : "Off" : null,
       reason: notify ? notify.configured ? null : "Set up Telegram in Settings to hear about fills and stops." : closed },
@@ -188,7 +190,9 @@ export function launchColumns(input: LaunchInput): LaunchColumn[] {
 export const ready = (columns: readonly LaunchColumn[]): boolean =>
   columns.every((column) => column.rows.every((row) => !row.required || (row.value !== null && (row.mark === "pass" || row.mark === "shown"))));
 
-/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts and a key.
+/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts, a key
+ *  whose copy the server still holds, and the leverage, drawdown brake and duration the run is prepared with, each as
+ *  Live is sent it.
  *  Not replay evidence (the check reads the wallet a replay must start near; startBlocker) nor a reconciled Paper run:
  *  Live refuses only the start for those, and their required rows hold Start back (#3894). */
 export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | null {
@@ -200,8 +204,17 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   const history = historyBlocker(source.history);
   if (history) return history;
   if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
-  return selectedCredential(input.view, input.environment) ? null : `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
+  const credential = selectedCredential(input.view, input.environment), name = input.environment === "demo" ? "Demo" : "Live";
+  if (!credential) return `Save a ${name} API key in Settings first.`;
+  if (credential.available === false) return `Save the ${name} API key again in Settings (Account: API key).`;
+  for (const column of launchColumns(input)) {
+    const setting = column.rows.find((row) => PREPARED.has(row.id) && row.mark === "fail");
+    if (setting) return `Needs a valid ${setting.label.toLowerCase()} first (${column.title}: ${setting.label}).`;
+  }
+  return null;
 }
+/** The settings a run is prepared with, which Live refuses to check the account for when invalid. */
+const PREPARED = new Set(["leverage", "drawdown_brake", "duration_seconds"]);
 
 /** Why Start stays shut beyond the columns' rows: no replay of the candidate on these contracts yet. */
 export const startBlocker = ({ source, edits }: LaunchInput): string | null =>

@@ -72,6 +72,8 @@ test("unconnected dialog writes stay disabled and credential saving never implie
   for (const control of credentials.matchAll(/<(?:input|button)\b[^>]*>/g)) {
     if (control[0].startsWith("<input") || control[0].includes('type="submit"')) assert.match(control[0], / disabled=""/);
   }
+  const empty = render("LiveCredentialsDialog", { view: blank, actions: { saveCredentials: async () => null }, close: noOp });
+  assert.match(empty, /<button[^>]* disabled=""[^>]*>Save credentials<\/button>/, "nothing typed, nothing to save");
   const html = details({ ...blank, runs: [run] });
   assert.match(html, /<button[^>]* disabled=""[^>]*>Check account<\/button>/);
   assert.doesNotMatch(html, /Start live/, "Details starts no run");
