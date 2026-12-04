@@ -353,8 +353,9 @@ COMMANDS = [
         "sends each unwitnessed registration commit's hash to the RFC 3161 authority and records the verified "
         "token as one ledger commit each",
         "checked, already, witnessed [{commit, registration_ids, stamped_at}], failed [{commit, reason, "
-        "registration_ids}]; exit 1 when any failed (an unreachable authority is a failure, not a refusal)",
-        "WITNESS_INVALID (a token does not verify or its time is out of range; earlier tokens stay)"), LEDGER,
+        "registration_ids}]; exit 1 when any failed (an unreachable authority, or WITNESS_INVALID: a token does "
+        "not verify or its time is out of range; later commits are still tried and earlier tokens stay)",
+        "nothing"), LEDGER,
          option("--tsa-url", help="the only RFC 3161 timestamp authority to ask (default: DigiCert, "
                                   "then Sectigo when DigiCert grants no token)")),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
