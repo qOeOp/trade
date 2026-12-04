@@ -605,3 +605,28 @@ class DoctorTests(unittest.TestCase):
 
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("soak", doctor.items())
+
+    def test_the_sandbox_runtime_is_ci_s_image_by_digest_or_nothing(self):
+        # The product's --runtime takes only a registry digest, which an image built here never has: no
+        # pull means no runtime, at once, not after an hour's build that cannot yield one.
+        digest = f"{doctor.RUNTIME}@sha256:" + "0" * 64
+        workflow = b"on:\n  push:\n    paths:\n      - engine/**\n"
+        for pulled in (True, False):
+            calls: list[tuple[str, ...]] = []
+
+            def docker(*argv: str, timeout: float = 600, check: bool = True) -> str:
+                calls.append(argv)
+                if argv[0] == "pull":
+                    return "pulled\n" if pulled else ""
+                if argv[:2] == ("image", "inspect"):
+                    return json.dumps([digest])
+                raise AssertionError(argv)
+
+            with mock.patch.object(doctor, "git", side_effect=[workflow, b"abc\n"]), \
+                    mock.patch.object(doctor, "docker", side_effect=docker), self.subTest(pulled=pulled):
+                if pulled:
+                    self.assertEqual(doctor.image_of("HEAD"), digest)
+                else:
+                    with self.assertRaisesRegex(SystemExit, "exec-sha-abc"):
+                        doctor.image_of("HEAD")
+                    self.assertEqual([argv[0] for argv in calls], ["pull"])

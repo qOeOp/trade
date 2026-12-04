@@ -1338,9 +1338,9 @@ def product(root: Path, home: Path, *argv: str, timeout: float) -> dict:
     return json.loads(done.stdout)
 
 
-def image_of(root: Path, rev: str, key: str, state: dict, save) -> str:
-    """The execution image of the tree, by digest: CI's build of the last commit that changed its inputs, else one
-    built here from the tree and tagged for this sandbox alone."""
+def image_of(rev: str) -> str:
+    """The execution image of the tree, by digest: CI's build of the last commit that changed its inputs. The
+    product's --runtime takes a registry digest alone, which an image built here never has."""
     found = re.search(r"^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", git("show", f"{rev}:{WORKFLOW}").decode(),
                       re.MULTILINE)
     if not found:
@@ -1349,11 +1349,8 @@ def image_of(root: Path, rev: str, key: str, state: dict, save) -> str:
     last = git("log", "-1", "--format=%H", rev, "--", *paths).decode().strip()
     reference = f"{RUNTIME}:exec-sha-{last}"
     if not docker("pull", "--quiet", reference, timeout=1800, check=False):
-        reference = f"{RUNTIME}:doctor-{key}"
-        state["built"] = reference
-        save()
-        docker("build", "--quiet", "--file", str(root / "engine/runtime/Dockerfile"), "--tag", reference, str(root),
-               timeout=3600)
+        raise SystemExit(f"cannot pull {reference}: the tree's execution image is CI's build of {last}, published "
+                         f"once that commit is pushed and {WORKFLOW} passes")
     digests = json.loads(docker("image", "inspect", "--format", "{{json .RepoDigests}}", reference) or "null") or []
     found = next((value for value in digests if value.startswith(RUNTIME + "@")), None)
     if not found:
@@ -1405,7 +1402,7 @@ def sandbox_up(args: argparse.Namespace) -> None:
             raise SystemExit(f"the Paper database's container label: {found.stderr.strip()[-SHOWN:]}")
         state["label"] = f"trade.paper.ledger={found.stdout.strip()}"
         save()
-        state["runtime"] = image_of(root, state["tree"], found.stdout.strip(), state, save)
+        state["runtime"] = image_of(state["tree"])
         save()
         for month in months(args.months):
             run_("market", "import", "--market", state["market"], "--month", month,
@@ -1424,7 +1421,7 @@ def sandbox_down(args: argparse.Namespace) -> None:
     if not (box / "sandbox.json").is_file():
         raise SystemExit(f"{box} holds no sandbox")
     state = json.loads((box / "sandbox.json").read_text())
-    removed: dict[str, list[str]] = {"containers": [], "networks": [], "images": []}
+    removed: dict[str, list[str]] = {"containers": [], "networks": []}
     if state.get("label"):  # its Paper runs' containers and networks alone, by the label only its database gives
         removed["containers"] = docker("ps", "--all", "--quiet", "--filter", f"label={state['label']}").split()
         if removed["containers"]:
@@ -1442,9 +1439,6 @@ def sandbox_down(args: argparse.Namespace) -> None:
             except SystemExit as refused:
                 if Path(state[name]).is_file():  # a profile `up` wrote names a service that may still run
                     running.append(f"{name}: {refused}")
-    if state.get("built") and docker("image", "inspect", state["built"], check=False):
-        docker("rmi", state["built"])
-        removed["images"].append(state["built"])
     if state.get("label") and docker("ps", "--all", "--quiet", "--filter", f"label={state['label']}").split():
         raise SystemExit(f"containers of {state['label']} are still there; {box} is kept")
     if running:
