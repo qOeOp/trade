@@ -93,7 +93,8 @@ class MembershipTests(Clocked):
 class RunningPaperTests(Clocked):
     """The Paper strategy class in a native engine across the month boundary."""
 
-    def test_after_the_month_a_contract_that_left_only_reduces_and_one_that_stays_enters_again(self):
+    def running(self):
+        """The Paper strategy in a native engine at ten minutes before February, and how to feed it bars."""
         path = self.root / "source.py"
         path.write_text(SOURCE)
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
@@ -124,6 +125,11 @@ class RunningPaperTests(Clocked):
             engine.clear_data()
             self.now = until
 
+        return engine, source, feed
+
+    def test_after_the_month_a_contract_that_left_only_reduces_and_one_that_stays_enters_again(self):
+        engine, source, feed = self.running()
+
         def entry():
             order = source.order_factory.limit(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010"),
                                                Price.from_str("100.50"))
@@ -148,3 +154,19 @@ class RunningPaperTests(Clocked):
         self.assertEqual([kind for kind, _ in self.lines if kind in ("entry_not_sent", "membership_stale", "membership")],
                          ["membership_stale", "entry_not_sent", "membership"])
         self.assertEqual(strategy_runtime.BREACHES, [])
+
+    def rule_breaking_entry(self, member: bool) -> None:
+        """As in Live and a replay, the order rules see an entry before membership does."""
+        engine, source, feed = self.running()
+        if member:
+            self.month(["AAAUSDT"])
+        feed(FEB + 5 * MINUTE)
+        source.submit_order(source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010")))
+        self.assertEqual([code for code, _ in strategy_runtime.BREACHES], ["ORDER_RULE"])
+        self.assertNotIn("entry_not_sent", [kind for kind, _ in self.lines])
+
+    def test_a_members_entry_that_breaks_the_order_rules_is_a_breach(self):
+        self.rule_breaking_entry(member=True)
+
+    def test_an_entry_that_breaks_the_order_rules_is_a_breach_outside_membership_too(self):
+        self.rule_breaking_entry(member=False)
