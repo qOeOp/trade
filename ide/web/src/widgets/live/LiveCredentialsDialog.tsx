@@ -29,7 +29,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   };
   return <LiveDialogFrame notice={view.notice} open close={close} narrow title="Live settings" description="Exchange API keys for your Live runs, and where Live sends its notifications."
     footer={editing ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
-      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
+      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || !key.trim() || !secret.trim()}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
       <LiveNoReplies view={view} actions={actions} which={(request) => request.action === "credential_save" || request.action === "credential_remove"} />

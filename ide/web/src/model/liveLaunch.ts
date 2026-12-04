@@ -188,7 +188,8 @@ export function launchColumns(input: LaunchInput): LaunchColumn[] {
 export const ready = (columns: readonly LaunchColumn[]): boolean =>
   columns.every((column) => column.rows.every((row) => !row.required || (row.value !== null && (row.mark === "pass" || row.mark === "shown"))));
 
-/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts and a key.
+/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts, a key
+ *  whose copy the server still holds, and the leverage and drawdown brake the run is prepared with.
  *  Not replay evidence (the check reads the wallet a replay must start near; startBlocker) nor a reconciled Paper run:
  *  Live refuses only the start for those, and their required rows hold Start back (#3894). */
 export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | null {
@@ -200,8 +201,17 @@ export function checkBlocker(input: LaunchInput, canPrepare: boolean): string | 
   const history = historyBlocker(source.history);
   if (history) return history;
   if (!launchSymbols(source, input.edits)) return "Needs valid contracts first (Strategy: Contracts).";
-  return selectedCredential(input.view, input.environment) ? null : `Save a ${input.environment === "demo" ? "Demo" : "Live"} API key in Settings first.`;
+  const credential = selectedCredential(input.view, input.environment), name = input.environment === "demo" ? "Demo" : "Live";
+  if (!credential) return `Save a ${name} API key in Settings first.`;
+  if (credential.available === false) return `Save the ${name} API key again in Settings (Account: API key).`;
+  for (const column of launchColumns(input)) {
+    const setting = column.rows.find((row) => PREPARED.has(row.id) && row.mark === "fail");
+    if (setting) return `Needs a valid ${setting.label.toLowerCase()} first (${column.title}: ${setting.label}).`;
+  }
+  return null;
 }
+/** The settings a run is prepared with, which Live refuses to check the account for when invalid. */
+const PREPARED = new Set(["leverage", "drawdown_brake"]);
 
 /** Why Start stays shut beyond the columns' rows: no replay of the candidate on these contracts yet. */
 export const startBlocker = ({ source, edits }: LaunchInput): string | null =>

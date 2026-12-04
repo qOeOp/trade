@@ -124,6 +124,16 @@ test("with no saved key the API key row fails, saying where to save one, and the
   assert.equal(model.ready(cols), false);
 });
 
+test("the account check waits for a key the server still holds and the leverage and brake Live prepares the run with", () => {
+  const input = (over = {}, edits = {}) => ({ view: view(over), source: source(found), edits, checked: null, reading: null, targets: null, environment: "live" });
+  assert.equal(model.checkBlocker(input(), true), null);
+  assert.match(model.checkBlocker(input({ credentials: { live: [{ ...key, available: false }], demo: [] } }), true),
+    /Save the Live API key again in Settings \(Account: API key\)/);
+  assert.match(model.checkBlocker(input({}, { leverage: "0" }), true), /Needs a valid leverage first \(Strategy: Leverage\)/);
+  for (const brake of ["0", "x", "101"])
+    assert.match(model.checkBlocker(input({}, { drawdown_brake: brake }), true), /Needs a valid drawdown brake first \(Limits & start: Drawdown brake\)/, brake);
+});
+
 test("the Demo switch binds the demo key alone, never the live one, and checks no key permissions it cannot read", () => {
   const live = view(), demo = { ...key, ref: "0123demo0123demo" };
   const cols = columns(live, checked(), { environment: "demo" });
