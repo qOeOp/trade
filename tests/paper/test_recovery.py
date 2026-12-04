@@ -88,6 +88,11 @@ class ResumePolicyTests(unittest.TestCase):
         (self.root / "out/STOP").touch()
         self.refused()
 
+    def test_a_runner_killed_at_its_memory_limit_refuses(self):
+        """A restart would run into the limit that killed it (#4215): the run is sealed OUT_OF_MEMORY instead."""
+        with mock.patch.object(runs, "_state", return_value={"OOMKilled": True, "ExitCode": 137}):
+            self.refused()
+
     def test_changed_source_or_pinned_container_refuses(self):
         original = (self.root / "inputs/strategy.py").read_bytes()
         (self.root / "inputs/strategy.py").write_bytes(original + b"# changed\n")

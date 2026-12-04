@@ -303,6 +303,13 @@ def _state(name: str) -> dict | None:
     return json.loads(found.stdout) if found.returncode == 0 else None
 
 
+def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
+    """Whether Docker killed the run's runner at its memory limit: an end to seal OUT_OF_MEMORY, never one to resume,
+    since the runner would restart into the limit that killed it."""
+    state = _state(names(profile, paper_id)["runner"])
+    return bool(state and state.get("OOMKilled"))
+
+
 def _logs(name: str) -> bytes:
     found = _docker("logs", "--tail", LOG_TAIL_LINES, name)
     return found.stdout + found.stderr if found.returncode == 0 else b""
@@ -495,6 +502,9 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     named = names(profile, paper_id)
     if _running(named["runner"]):
         return {"paper_id": paper_id, "write_status": "replayed", "state": "running"}
+    if oom_killed(profile, paper_id):
+        raise refuse("PAPER_RECOVERY_UNAVAILABLE", "Docker killed the runner at its memory limit; a restart would run "
+                                                   "into the same limit, so the run is sealed (paper seal), not resumed")
     try:
         universe = (directory / "inputs" / "universe.json").read_bytes()
         source = (directory / "inputs" / "strategy.py").read_bytes()
