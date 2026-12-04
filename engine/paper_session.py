@@ -234,6 +234,10 @@ class Session:
         self.stopped_ns: int | None = None  # when a pause stopped the node (before_stop)
         # (what is handed, the instant the order would have worked from, the receiver's minutes up to T, its contract)
         self.handing: tuple | None = None
+        if saved and self.declared and not saved.get("sources") and backend.accounts():
+            # A held checkpoint (the account and no source state): an earlier recovery of the run fell back (`hold`),
+            # so this one is held too, before engine.paper._main journals `resumed` and its refusal (#4228).
+            self.hold("an earlier recovery of this run was held")
         # A recovery's T, and the start of the bucket the checkpoint was cut in of each aggregation it back-fills.
         self.warm_at, self.since = self.crossed(warm_at)
         if self.missed_settlement(self.warm_at):
@@ -261,7 +265,7 @@ class Session:
     def hold(self, reason: str) -> None:
         """Hold this recovery of a source with the protocol, as one without it is held: a recovery that crossed a
         funding settlement (user decision 2026-11-17), and every later recovery of the run, whose held checkpoint has
-        the account and no source state (engine.paper.build_node). From here the run is a held one: `supported` is
+        the account and no source state (`__init__`). From here the run is a held one: `supported` is
         false for the cut, the pause and the end."""
         self.supported, self.fallen = False, reason
 
