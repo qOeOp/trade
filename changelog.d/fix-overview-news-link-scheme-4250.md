@@ -1,0 +1,1 @@
+- Binance Square, Bybit and OKX headlines whose link is not an http(s) URL are dropped, as the RSS and Bithumb ones already were; a feed could hand the Market news window a `data:` or same-origin link (#4250).
