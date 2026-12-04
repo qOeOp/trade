@@ -20,6 +20,7 @@ const { stoppedPositions, observedCloses } = await namespace("model/stoppedPosit
 const { waitingUntil, waitingText, observedThrough } = await namespace("model/observation.ts");
 const { trades, holdings } = await namespace("model/trades.ts");
 const { tradeBoxes } = await namespace("widgets/paper/tradeBoxes.ts");
+const { eventsOf } = await namespace("widgets/paper/candleEvents.ts");
 const stage = await namespace("model/stage.ts");
 const { resolveRunSelection } = await namespace("model/runSelection.ts");
 const history = await namespace("model/paperHistory.ts");
@@ -344,6 +345,10 @@ test("a joined account picks up where the run before it ended, its return compou
   assert.equal(s.closes.BTCUSDT.length, 4);
   assert.equal(paper.describe(restart), "Docker or host restart, started again after 48m offline · 1 contract");
   assert.equal(paper.categoryOf(restart), "system");
+  const settled = { kind: "funding_settlement", instrument_id: "BTCUSDT-PERP.BINANCE", settlement_ns: T0, stream_rate: "0.0001", mark: "60000" };
+  assert.equal(paper.categoryOf({ ...settled, positions: [] }), null, "a settlement nothing was held at is not an event");
+  assert.equal(paper.categoryOf({ ...settled, positions: [{ position_id: "P-1", signed_qty: "0.1" }] }), "account");
+  assert.deepEqual(eventsOf([{ ...settled, positions: [] }], "BTCUSDT"), [], "nor a flag on its chart");
   assert.equal(joined([], b), b);
   const stopped = { ...a, seal: { ...a.seal, stop_reason: "STOP_FILE" } }, pause = (p) => joined([p], b).lines.find((l) => l.kind === "restart");
   assert.equal(paper.describe(pause(stopped)), "Continued after you paused it for 48m · 1 contract");

@@ -15,8 +15,11 @@ const KIND: Record<string, Category> = {
   position: "position", funding_settlement: "account", protection_gap: "strategy", refusal: "strategy",
   instrument_status: "lifecycle", restart: "system",
 };
-/** A line's category in the Events list; bars and minute snapshots are not events. */
-export const categoryOf = (line: JournalLine): Category | null => KIND[line.kind] ?? null;
+/** A funding settlement no position was held at: the journal keeps one per contract and funding hour. */
+export const flatSettlement = (line: JournalLine) =>
+  line.kind === "funding_settlement" && Array.isArray(line.positions) && !line.positions.length;
+/** A line's category in the Events list; bars, minute snapshots and flat settlements are not events. */
+export const categoryOf = (line: JournalLine): Category | null => (flatSettlement(line) ? null : KIND[line.kind] ?? null);
 
 const MS = 1e6;
 /** When the event happened, in ms: the venue's stamp where it has one, else the runner's clock. */
