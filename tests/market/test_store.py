@@ -262,7 +262,7 @@ class ImportTests(unittest.TestCase):
                                        datetime(2025, 3, 2, tzinfo=UTC), datetime(2025, 3, 4, tzinfo=UTC))
         # the closes decode only the columns they use, not a bar's open, high, low and volume (#4279)
         self.assertTrue(decoded)
-        self.assertTrue(all(names == list(read.CLOSE_COLUMNS) for names in decoded), decoded)
+        self.assertTrue(all(names == ["symbol", "price_type", "ts_open", "close"] for names in decoded), decoded)
         self.assertEqual(found["days"], ["2025-03-02", "2025-03-03"])
         self.assertEqual(found["btc"], found["basket"])  # both members walk the same prices
         assert_refused(self, "MARKET_RETURNS_WINDOW", read.daily_returns, self.profile, self.market_days[MAR],
