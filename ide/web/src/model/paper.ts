@@ -54,9 +54,10 @@ const NONE: Precision = { price: -1, size: -1 };
 const BY: Record<string, string> = { STOP_FILE: "by you", DURATION: "at its set duration", SIGTERM: "by a Docker or host restart", KILLED: "by a Docker or host restart", SIGINT: "by an interrupt", HELD_FLAT: "once its held positions closed" };
 const by = (reason: unknown) => BY[String(reason)] ?? `by ${word(reason).toLowerCase()}`;
 
-/** A bar type as its period: BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL → 5-minute bar. */
+/** A bar type as its period: BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL, or -5-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL
+ *  as Paper aggregates it, → 5-minute bar. */
 const bar = (type: unknown) => {
-  const t = String(type ?? ""), m = /-(\d+)-([A-Z]+)-[A-Z]+-[A-Z]+$/.exec(t);
+  const t = String(type ?? ""), m = /-(\d+)-([A-Z]+)-/.exec(t);
   return m ? `${m[1]}-${m[2]!.toLowerCase()} bar` : `Bar ${t}`;
 };
 
