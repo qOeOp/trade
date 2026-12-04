@@ -40,6 +40,8 @@ test("candidate_show takes every candidate name the ledger takes", () => {
   assert.ok(shown.safeParse({ candidate: `a${"b".repeat(99)}@12` }).success, "a strategy ID is up to 100 characters");
   assert.equal(shown.safeParse({ candidate: `a${"b".repeat(100)}@12` }).success, false);
   assert.equal(shown.safeParse({ candidate: "-x@1" }).success, false, "it starts with a letter or digit");
+  assert.ok(shown.safeParse({ candidate: "x@123456789" }).success, "a revision is up to nine digits");
+  for (const revision of ["0", "01", "1234567890"]) assert.equal(shown.safeParse({ candidate: `x@${revision}` }).success, false, revision);
 });
 
 test("long JSON loses items of its largest arrays, keeps every key and says what it left out", () => {
