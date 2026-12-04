@@ -541,18 +541,26 @@ def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=p
            clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one JSON
     line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
-    marks the last status running (running_since), which the IDE shows. Stops last until the process restarts."""
+    marks the last status running (running_since), which the IDE shows. Stops last until the process restarts.
+    A restart starts from the status file as the last process left it: a round it never finished keeps its
+    running_since, so a crash loop ages into check()'s stuck round instead of looking like a fresh first round."""
     store._scope(scope.bar_symbols)
     if scope.symbols:
         store._scope(scope.symbols)
     memory = Memory()
     done = 0
-    status: dict = {}
+    try:
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
     until = clock() + timedelta(seconds=START_DELAY)
     while rounds is None or done < rounds:
         while (now := clock()) < until:
             sleep(min(NAP, (until - now).total_seconds()))
-        write_status(status_path, {**status, "at": status.get("at", now.isoformat()), "running_since": now.isoformat()})
+        write_status(status_path, {**status, "at": status.get("at", now.isoformat()),
+                                   "running_since": status.get("running_since", now.isoformat())})
         status = run_round(profile, scope, cache, memory, now, log)
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))

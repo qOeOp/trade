@@ -477,6 +477,29 @@ class LoopTests(unittest.TestCase):
                          [start.isoformat(), (start + timedelta(hours=1)).isoformat()])
         self.assertEqual(seen[0]["at"], start.isoformat())  # the first round has no status before it
 
+    def test_a_crash_loop_ages_into_a_stuck_round_instead_of_a_fresh_first_round(self):
+        class Killed(BaseException):  # the OOM kill: the process dies inside the round
+            pass
+
+        first = at(FEB)
+        kinds = {"bars": {"scope": {"state": "lagging"}}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "status.json"
+            follow.write_status(path, {"at": (first - timedelta(hours=1)).isoformat(), "kinds": kinds})
+            start = first
+            while start < first + follow.STALE + timedelta(hours=1):  # one restart every few minutes
+                clock = iter([start, start + timedelta(seconds=follow.START_DELAY)])
+                with patch.object(follow, "run_round", side_effect=Killed):
+                    with self.assertRaises(Killed):
+                        follow.follow({}, scope(), Path(temp), path, clock=lambda: next(clock), sleep=lambda _: None)
+                start += timedelta(seconds=follow.START_DELAY + 38)
+            left = json.loads(path.read_text())
+            said: list[str] = []
+            self.assertEqual(follow.check(path, start, said.append), 1)
+        running = (first + timedelta(seconds=follow.START_DELAY)).isoformat()
+        self.assertEqual(left, {"at": (first - timedelta(hours=1)).isoformat(), "kinds": kinds, "running_since": running})
+        self.assertEqual(said, [f"a round running since {running} is stuck"])
+
     def test_an_empty_bar_list_is_refused_at_start(self):
         caught = refused(follow.follow, {}, scope(bar_symbols=[]), Path("."), Path("status.json"), rounds=1)
         self.assertEqual(caught.code, "EMPTY_SYMBOLS")
