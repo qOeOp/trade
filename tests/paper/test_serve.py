@@ -26,7 +26,7 @@ from unittest import mock
 
 from ledger import db, paper as records, run_journal, strategies
 from shared.errors import Refusal
-from paper import runs, serve
+from paper import journal as paper_journal, runs, serve
 from replay import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, line, snapshot, START, MINUTE
@@ -263,7 +263,7 @@ class JournalTests(unittest.TestCase):
             self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in ("bars", "last_bar_ns")},
                              {key: value for key, value in serve.readings(ROW, without).items() if key not in ("bars", "last_bar_ns")})
             for waiting in (found.receipts, found.sent):
-                self.assertLessEqual(len(waiting), serve.UNMATCHED_NS // MINUTE + 1)
+                self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
                 self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
             with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed, \
                     mock.patch.object(serve.compare, "held_since", wraps=serve.compare.held_since) as held:
