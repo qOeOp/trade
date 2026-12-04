@@ -22,8 +22,9 @@ data generation, even when its schema did not change: each deployment archives i
 ledger, published as `main` of the one research repository after the old line's ledger is kept there as the branch
 of its line's name, when it reaches that version
 ([`deploy/README.md`](deploy/README.md#updating), [`deploy/remote/README.md`](deploy/remote/README.md#a-version-that-starts-a-new-data-generation)).
-So a version whose ledger schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`) differs
-from the newest release's must raise the line: the workflow refuses a patch version that changes it
+So a version whose ledger schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`) or market
+universe rule (`RULE` in `market/universe.py`, which the market directory records) differs from the newest release's
+must raise the line: the workflow refuses a patch version that changes either
 (`.github/scripts/release-generation.py`). Starting the workflow for a new line is also the owner's authority for its
 new ledger.
 
