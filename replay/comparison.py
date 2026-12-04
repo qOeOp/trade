@@ -386,11 +386,11 @@ def bars(run_bars: list[dict], archive: Mapping[str, list[list]], start: int, en
 
     A bar reaches the source after its close, so an early one means the run's clock was behind the venue's. The
     Sandbox matches a bar at its ts_init, so Paper sees a GTD order expire at that close one bar late (probe
-    2026-11-14)."""
+    2026-11-14). Of a minute's bars the first stands: the source drops a repeat (docs/plans/repeated-bar-20261121.zh.md)."""
     live: dict[str, dict[int, dict]] = {}
     for line in run_bars:
         if start < line["ts_event"] <= end:
-            live.setdefault(symbol_of(line["instrument_id"]), {})[line["ts_event"]] = line
+            live.setdefault(symbol_of(line["instrument_id"]), {}).setdefault(line["ts_event"], line)
     sent = received([bar for rows in live.values() for bar in rows.values()], events, sockets, starts)
     result = {}
     for symbol, rows in archive.items():
