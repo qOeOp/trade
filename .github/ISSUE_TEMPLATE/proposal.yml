@@ -5,7 +5,7 @@ body:
     attributes:
       value: >-
         AGENTS.md decides what product code is warranted and what needs the owner's authority. A proposal that
-        relaxes or tightens a check, adds a stored field or changes a research target is the owner's call.
+        weakens (relaxes) an existing refusal or audit check, adds a stored field or changes a research target is the owner's call.
   - type: textarea
     id: problem
     attributes:
