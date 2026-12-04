@@ -28,6 +28,7 @@ from engine import run
 from engine.config import ACCOUNT_CONTRACT
 from engine.load import load_strategy
 from market.instrument import build_instrument
+from shared.errors import Refusal
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT, INSTRUMENT_ID, START, fees
 from tests.helpers import tempdir
 
@@ -136,3 +137,13 @@ class ScaffoldTests(unittest.TestCase):
 
         self.assertEqual(equity(state(0, "USDT", 5000), state(1, "USDT", 4000), state(2, "BNB", 1)), 4000)
         self.assertIsNone(equity(state(0, "BNB", 1)))
+
+
+class EntryClassTests(unittest.TestCase):
+    def test_a_keyword_is_not_a_class_name_and_writes_no_scaffold(self):
+        root = tempdir(self.addCleanup, prefix="scaffold-")
+        for name in ("class", "None", "def"):
+            with self.subTest(name=name), self.assertRaises(Refusal) as caught:
+                research_commands.candidate_new(str(root / name), "fresh", name)
+            self.assertEqual(caught.exception.code, "ENTRY_CLASS_INVALID")
+            self.assertFalse((root / name).exists())

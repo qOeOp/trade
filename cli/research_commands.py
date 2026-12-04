@@ -6,6 +6,7 @@ from collections.abc import Mapping
 import contextlib
 import hashlib
 from importlib.resources import files
+import keyword
 import os
 import re
 from pathlib import Path
@@ -125,7 +126,7 @@ def _header_block(template: str) -> str:
 def candidate_new(output: str, strategy_id: str, entry_class: str) -> dict:
     """candidate new: a strategy scaffold in a new temporary directory; writes no ledger."""
     directory = _new_temporary(output)
-    if not entry_class.isidentifier():
+    if not entry_class.isidentifier() or keyword.iskeyword(entry_class):
         raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not one Python class name")
     header = _header_block(TEMPLATES.joinpath(HEADER_TEMPLATE).read_text(encoding="utf-8"))
     directory.mkdir(mode=0o700, parents=True)
