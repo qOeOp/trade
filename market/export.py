@@ -684,6 +684,8 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         if lifecycle_files:
             key += "-l" + hashlib.sha256(json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in
                                                      sorted(lifecycle_files.items())}).encode()).hexdigest()[:16]
+        if episodes:
+            key += "-e" + hashlib.sha256(json.dumps(episodes, sort_keys=True, default=str).encode()).hexdigest()[:16]
         window = Path(root or default_cache()) / market_day / key
     receipts: dict[str, dict] = {}
     jobs: list[dict[str, Any]] = []
