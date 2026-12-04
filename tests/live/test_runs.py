@@ -448,6 +448,12 @@ class LiveCustodyTests(LiveFixture):
         now = max(row["observed_ns"] for row in state.events(self.directory / "lifecycle.jsonl"))
         self.assertFalse(runs.restarts_due(self.directory, now))
         self.assertTrue(runs.restarts_due(self.directory, now + runs.HOUR_NS))
+        # #4234: a first start more than an hour old is no restart, and three restarts in the hour are the limit
+        (self.directory / "lifecycle.jsonl").unlink()
+        for at in (now - 2 * runs.HOUR_NS, now - 2, now - 1, now):
+            state.append(self.directory / "lifecycle.jsonl", "launch_requested", self.run_id, mode="run",
+                         observed_ns=at)
+        self.assertFalse(runs.restarts_due(self.directory, now))
 
     def test_a_running_runs_key_is_checked_hourly_and_each_failure_and_recovery_journalled_once(self):
         from live import control

@@ -152,14 +152,10 @@ def write_months_locked(root: Path, run_id: str, market_root: Path, now_ns: int)
 
 
 def restarts_due(directory: Path, now_ns: int) -> bool:
-    """Whether the control may start an interrupted run again: at most RESTARTS_PER_HOUR restarts (the first start
-    and its restarts are all run launches) in the last hour."""
-    return _run_launches(directory, now_ns) <= RESTARTS_PER_HOUR
-
-
-def _run_launches(directory: Path, now_ns: int) -> int:
-    return sum(row["event"] == "launch_requested" and row.get("mode") == "run"
-               and now_ns - row.get("observed_ns", 0) < HOUR_NS for row in host_events(directory))
+    """Whether the control may start an interrupted run again: fewer than RESTARTS_PER_HOUR restarts (the run
+    launches after the first start) in the last hour."""
+    launches = [row for row in host_events(directory) if row["event"] == "launch_requested" and row.get("mode") == "run"]
+    return sum(now_ns - row.get("observed_ns", 0) < HOUR_NS for row in launches[1:]) < RESTARTS_PER_HOUR
 
 
 def active_run(root: Path) -> str | None:
