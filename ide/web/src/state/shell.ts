@@ -50,6 +50,9 @@ const update = (f: (s: ShellState) => ShellState) => {
   });
 };
 
+// A link naming a research line opens that line, or its refusal, not the page the reader last left (#4254).
+if (shell.get().page !== "research" && new URLSearchParams(window.location.search).has("line")) update((s) => ({ ...s, page: "research" }));
+
 /** Opens `id` on `side`, or hides the side when `id` is what it shows. */
 export function toggleToolWindow(id: string, side: Side): void {
   update((s) => (s.open[side] === id
