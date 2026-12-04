@@ -1,0 +1,110 @@
+"""A running Paper run's journal as the paper daemon follows it (paper.serve): read as it grows, kept as small as
+the readings a seal computes need, and those readings derived again only once it gains a line they read."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from engine.kline_events import LATE_NS
+from ledger import run_journal
+
+
+def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
+    """The complete journal lines appended after `offset`: the new offset, the lines, the unreadable count.
+    A line still being written is read next time."""
+    try:
+        with path.open("rb") as stream:
+            stream.seek(offset)
+            data = stream.read()
+    except FileNotFoundError:
+        return offset, [], 0
+    end = data.rfind(b"\n") + 1
+    lines, unreadable = run_journal.journal_lines(data[:end])
+    return offset + end, lines, unreadable
+
+
+UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
+# How far behind the newest close a bar or kline event still waits for the other: Binance sends a close's kline once,
+# as it closes, and the runner journals bars as they arrive, so a pair this far apart never completes.
+UNMATCHED_NS = 3600 * 10**9
+
+
+@dataclass
+class Journal:
+    """A run's journal read so far: its lines except bars (kept as a count), kline events (matched to their bar:
+    the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines (derived())."""
+    offset: int = 0
+    lines: list[dict] = field(default_factory=list)
+    bars: int = 0
+    last_bar_ns: int | None = None
+    unreadable: int = 0
+    late_bars: int = 0
+    # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
+    receipts: dict[tuple[str, int], int] = field(default_factory=dict)
+    sent: dict[tuple[str, int], int] = field(default_factory=dict)
+    newest_close: int = 0
+    # name -> what derived() computed from `lines` when it held `derived_from` of them
+    known: dict[str, object] = field(default_factory=dict)
+    derived_from: int = 0
+
+    def read(self, path: Path) -> None:
+        self.offset, lines, unreadable = read_lines(path, self.offset)
+        self.unreadable += unreadable
+        for line in lines:
+            if line["kind"] == "bar":
+                self.bars += 1
+                self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
+                if isinstance(line.get("ts_init"), int):
+                    self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
+            elif line["kind"] == "kline_event":
+                if isinstance(line.get("event_ns"), int):
+                    self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
+            elif line["kind"] != UNREAD:
+                self.lines.append(line)
+        self._forget(self.receipts)
+        self._forget(self.sent)
+
+    def derived(self, name: str, compute):
+        """compute(lines), computed again only once lines were added since."""
+        if self.derived_from != len(self.lines):
+            self.known, self.derived_from = {}, len(self.lines)
+        if name not in self.known:
+            self.known[name] = compute(self.lines)
+        return self.known[name]
+
+    def _bar(self, key: tuple[str, int], receipt: int) -> None:
+        self.newest_close = max(self.newest_close, key[1])
+        if key in self.sent:
+            self.late_bars += receipt - self.sent.pop(key) > LATE_NS
+        else:
+            self.receipts[key] = receipt
+
+    def _sent(self, key: tuple[str, int], sent: int) -> None:
+        self.newest_close = max(self.newest_close, key[1])
+        if key in self.receipts:
+            self.late_bars += self.receipts.pop(key) - sent > LATE_NS
+        else:
+            self.sent.setdefault(key, sent)  # the first event of a close stands
+
+    def _forget(self, waiting: dict[tuple[str, int], int]) -> None:
+        """Drop the entries UNMATCHED_NS behind the newest close, oldest inserted first."""
+        while waiting and (key := next(iter(waiting)))[1] < self.newest_close - UNMATCHED_NS:
+            del waiting[key]
+
+
+def readings(row: dict, journal: Journal) -> dict:
+    """The readings a seal would compute from the journal so far, with the equity path behind them."""
+    return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
+        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars}
+
+
+def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
+    path, funding = run_journal.equity_path(lines)
+    found = run_journal.readings(row, lines, unreadable, None, None, None, path_and_funding=(path, funding))
+    return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
+                                        "fills", "orders_submitted", "positions_closed", "missing_bars",
+                                        "protection_gaps", "started_ns")} | {
+        "input_start_ns": next((line.get("until_ns") for line in lines if line["kind"] == "waiting"), None),
+        "starting_balance_usdt": found["starting_balance_usdt"],
+        "equity": [[minute, float(equity)] for minute, equity in path]}

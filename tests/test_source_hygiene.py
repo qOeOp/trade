@@ -26,7 +26,7 @@ OVERSIZED = {
     "engine/run.py": 938,
     "ide/research_graph/serve.py": 1130,
     "ledger/metrics.py": 994,
-    "paper/serve.py": 882,
+    "paper/serve.py": 802,
     "report/status.py": 832,
 }
 # Runtime dependencies no product module imports by name: nautilus_trader.analysis imports plotly when loaded, and
