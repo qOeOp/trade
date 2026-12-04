@@ -4,6 +4,7 @@ active market or real network."""
 
 from datetime import UTC, date, datetime, timedelta
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -476,6 +477,38 @@ class LoopTests(unittest.TestCase):
         self.assertEqual([item["running_since"] for item in seen],
                          [start.isoformat(), (start + timedelta(hours=1)).isoformat()])
         self.assertEqual(seen[0]["at"], start.isoformat())  # the first round has no status before it
+
+    def test_a_restart_keeps_an_unfinished_round_so_a_crash_loop_ages_into_a_stuck_round(self):
+        class Killed(BaseException):  # the OOM kill: the process dies inside the round
+            pass
+
+        def restart(path: Path, start: datetime) -> None:
+            clock = iter([start, start + timedelta(seconds=follow.START_DELAY)])
+            with patch.object(follow, "run_round", side_effect=Killed), self.assertRaises(Killed):
+                follow.follow({}, scope(), path.parent, path, clock=lambda: next(clock), sleep=lambda _: None)
+            written = (start + timedelta(seconds=follow.START_DELAY)).timestamp()
+            os.utime(path, (written, written))
+
+        first, last_round = at(FEB), (at(FEB) - timedelta(hours=1)).isoformat()
+        stopped = {"bars": {"scope": {"state": "stopped", "refusal": {"code": "SOURCE_SHAPE"}}}}
+        running = (first + timedelta(seconds=follow.START_DELAY)).isoformat()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "status.json"
+            follow.write_status(path, {"at": last_round, "kinds": stopped})
+            start = first
+            while start < first + follow.STALE + timedelta(hours=1):  # one restart every few minutes
+                restart(path, start)
+                start += timedelta(seconds=follow.START_DELAY + 38)
+            said: list[str] = []
+            self.assertEqual(follow.check(path, start, said.append), 1)
+            self.assertEqual(said, [f"a round running since {running} is stuck"])
+            # the kinds are the round's: a restart lifts the stop
+            self.assertEqual(json.loads(path.read_text()), {"at": last_round, "running_since": running})
+            back = start + follow.STALE  # back from an outage longer than STALE: the round starts afresh
+            restart(path, back)
+            self.assertEqual(json.loads(path.read_text())["running_since"],
+                             (back + timedelta(seconds=follow.START_DELAY)).isoformat())
+            self.assertEqual(follow.check(path, back + timedelta(hours=4), said.append), 0)
 
     def test_an_empty_bar_list_is_refused_at_start(self):
         caught = refused(follow.follow, {}, scope(bar_symbols=[]), Path("."), Path("status.json"), rounds=1)
