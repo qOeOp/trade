@@ -30,7 +30,7 @@ Five services on one Docker engine:
   keeps restarting, and the rest of the deployment runs. Same image. It is the only
   writer of the market directory `$TRADE_DATA/market`, mounted read-write. Its market profile is the
   compose config `market`, mounted at `/run/trade/market-import.json`. It reaches `data.binance.vision` and `fapi.binance.com` for bars. Its archive cache
-  (kept, about 3 GB of aggTrades a month) and status file stay in the `trade-market-import` volume.
+  (only what a later import still reads: each archive is dropped once the market holds its data) and status file stay in the `trade-market-import` volume.
   `docker compose ps market-import` shows unhealthy while anything is stopped or lagging, and
   `docker compose logs market-import` gives each round; restarting it retries what stopped. Its memory is capped at
   `TRADE_MARKET_IMPORT_MEMORY` (default `3g`, sized from the code in `compose.yaml`, not measured at its peak).
@@ -115,14 +115,14 @@ contracts, 2026-11-07:
 | Part | Stored | Note |
 |---|---|---|
 | bars and funding | 2.1 GB, up to 30 contracts since 2020-01 | the deployment's `--bar-symbols` list then |
-| bars and funding, every eligible contract | about 26 GB, 680 contracts since 2020-01 (about 250 universe members a month) | estimated from the archive listing on 2026-11-21, not yet imported whole; about 45 GB of kline archive cache, kept; 10 to 15 hours from empty |
-| aggTrades | 56 GB, 3 contracts since 2020-01 | 16 to 25 minutes to import a month; about 3 GB of archive cache a month, kept |
+| bars and funding, every eligible contract | about 26 GB, 680 contracts since 2020-01 (about 250 universe members a month) | estimated from the archive listing on 2026-11-21, not yet imported whole; 10 to 15 hours from empty |
+| aggTrades | 56 GB, 3 contracts since 2020-01 | 16 to 25 minutes to import a month; about 3 GB of archive downloads a month, dropped once imported |
 | quotes | 23 GB, the same 3 contracts | |
 | ledger volume | 2.09 GB after 2,358 trials | about 0.9 MB a trial |
 
 In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. Paper runs share a 3.5 GiB
-budget, each runner limited to 512 MiB plus 8 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored plus 100 to 231 GB of archive cache (the
-two estimates disagree) and days of importing; it has never been run whole. A pool replay needs far more memory than one over
+budget, each runner limited to 512 MiB plus 8 MiB a contract (`paper/runs.py`). No minimum machine has been tested. That whole range from empty is estimated at 81 GB stored, a few GB of archive cache
+while a month imports, and days of importing; it has never been run whole. A pool replay needs far more memory than one over
 a few contracts (214 contracts over a year exhausted 48 GB).
 
 The import reaches `data.binance.vision` and `fapi.binance.com`, and a new market cannot start without the latter. Binance

@@ -259,6 +259,65 @@ class RepublishedTests(unittest.TestCase):
                 self.assertFalse(follow._republished(cache, "BTCUSDT", FEB, False))
 
 
+class EvictTests(unittest.TestCase):
+    """The archive cache keeps only what a later import reads: on a temporary cache, against a listing of what the
+    market holds."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="follow-evict-")
+        self.addCleanup(temp.cleanup)
+        self.cache = Path(temp.name)
+
+    def cached(self, *keys: str) -> list[str]:
+        for key in keys:
+            target, checksum = sources._cached(self.cache, key)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"zip")
+            checksum.write_text("aa  " + target.name)
+        return list(keys)
+
+    def left(self) -> set[str]:
+        root = self.cache / sources.UM
+        return {str(path.relative_to(self.cache)) for path in root.rglob("*") if path.is_file()}
+
+    def test_archives_the_market_holds_are_dropped_and_those_a_later_import_reads_stay(self):
+        trades = lambda symbol, day: sources.aggtrades_key(symbol, day)
+        bars = lambda kind, period: (f"{sources.UM}/{'daily' if len(period) == 10 else 'monthly'}/{kind}/BTCUSDT/"
+                                     + ("" if kind == "fundingRate" else "1m/")
+                                     + (f"BTCUSDT-fundingRate-{period}.zip" if kind == "fundingRate"
+                                        else f"BTCUSDT-1m-{period}.zip"))
+        spent = self.cached(
+            trades("BTCUSDT", "2025-01-01"), trades("BTCUSDT", "2025-01-30"),
+            trades("BTCUSDT", "2025-01-31"),  # January's last day: February, its next import, is held
+            trades("BTCUSDT", "2025-02-10"),
+            sources.metrics_key("BTCUSDT", "2025-01-05"),
+            bars("klines", "2025-01"), bars("markPriceKlines", "2025-01"), bars("fundingRate", "2025-01"),
+            bars("klines", "2025-01-31"))
+        kept = self.cached(
+            trades("BTCUSDT", "2025-02-28"),  # the eve of March, not yet imported
+            trades("BTCUSDT", "2025-03-01"),  # an open or hole month
+            trades("ETHUSDT", "2025-01-01"),  # a contract holding nothing
+            sources.metrics_key("BTCUSDT", "2025-01-06"),  # a day not held
+            bars("klines", "2025-02"), bars("klines", "2025-02-27"),  # the bars' latest month: read again
+            f"{sources.UM}/daily/aggTrades/BTCUSDT/notes.zip")
+        partial = self.cache / sources.aggtrades_key("BTCUSDT", "2025-01-02")
+        partial = partial.with_name(partial.name + ".part")
+        partial.write_bytes(b"downloading")
+        listing = {"trades": {"BTCUSDT": {JAN, FEB}}, "metrics": {"BTCUSDT": {date(2025, 1, 5)}},
+                   "bars": {JAN: FEB, FEB: date(2025, 2, 28)}}
+        size = sum(path.stat().st_size for key in spent for path in sources._cached(self.cache, key))
+        self.assertEqual(follow.evict(self.cache, listing), size)
+        self.assertEqual(self.left(), {key + suffix for key in kept for suffix in ("", ".CHECKSUM")}
+                         | {str(partial.relative_to(self.cache))})
+
+    def test_a_holes_archives_and_its_eve_stay_for_its_retry(self):
+        # January and March held, February a hole: January's last day is February's eve.
+        keys = self.cached(*(sources.aggtrades_key("BTCUSDT", day) for day in ("2025-01-31", "2025-02-01",
+                                                                                "2025-02-28", "2025-03-31")))
+        follow.evict(self.cache, {"trades": {"BTCUSDT": {JAN, MAR, APR}}, "metrics": {}, "bars": {}})
+        self.assertEqual(self.left(), {key + suffix for key in keys[:3] for suffix in ("", ".CHECKSUM")})
+
+
 class BarsTests(unittest.TestCase):
     def setUp(self):
         self.ready: set[date] = set()
@@ -534,6 +593,15 @@ class RoundTests(unittest.TestCase):
         self.assertEqual({kind: status["kinds"][kind] for kind in ("trades", "quotes")}, {"trades": {}, "quotes": {}})
         self.assertEqual({symbol: entry["missing_from"] for symbol, entry in status["kinds"]["metrics"].items()},
                          {"BTCUSDT": "2025-01-31", "ETHUSDT": "2025-01-31"})
+
+    def test_a_round_drops_the_archives_of_the_days_it_imported(self):
+        profile = self.market(("BTCUSDT",))
+        key = sources.metrics_key("BTCUSDT", "2025-01-31")
+        with serving(self.exchange({"BTCUSDT": [date(2025, 1, 31)]})):
+            status = self.round(profile, follow.Memory(), at(FEB), ("BTCUSDT",))
+        self.assertEqual(status["contracts"]["BTCUSDT"]["state"], "caught_up")
+        self.assertEqual(list((self.cache / sources.UM).rglob("*.zip*")), [])
+        self.assertFalse(sources._cached(self.cache, key)[0].exists())
 
     def test_a_contract_another_import_added_is_kept_current_from_its_last_day(self):
         # ETHUSDT's metrics from Jan 20, added by a manual import; the deployment names only BTCUSDT. Unfollowed, its

@@ -400,6 +400,54 @@ def _stop(kind: str, symbol: str, exc: BaseException, memory: Memory) -> bool:
     return True
 
 
+# The archive cache: what no later import reads is dropped
+
+def _bars_done(through: dict[date, date], month: date) -> bool:
+    """The bars hold `month` through its end and the month after has begun: no import or wait reads its archives."""
+    after = clock.next_month(month)
+    return through.get(month) == after and after in through
+
+
+def _spent(kind: str, symbol: str, day: str, listing: dict) -> bool:
+    """Whether the stored market already holds what an archive of `kind` for `day` (YYYY-MM or YYYY-MM-DD) gives, so
+    that no later import reads it: a metrics day held; an aggTrades day of a held month, the last one only once the
+    month after is held too (its import reads it as the eve), so a hole's archives and its eve stay for its retry; a
+    bars archive of a month the bars hold through its end once the month after has begun."""
+    month = date.fromisoformat(day[:7] + "-01")
+    if kind == "metrics":
+        return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
+    if kind == "aggTrades":
+        held = listing["trades"].get(symbol, set())
+        last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)
+        return month in held and (not last or clock.next_month(month) in held)
+    return _bars_done(listing["bars"], month)
+
+
+def evict(cache: Path, listing: dict) -> int:
+    """Drop from the cache each archive (and its .CHECKSUM) whose data the market holds and no later import reads
+    (`_spent`); the bytes freed. A month imported again (a re-download, a hole filled) downloads them again."""
+    freed = 0
+    root = Path(cache) / sources.UM
+    for kind, frequency in (("aggTrades", "daily"), ("metrics", "daily"),
+                            *((kind, frequency) for kind in sources.KINDS for frequency in ("monthly", "daily"))):
+        folder = root / frequency / kind
+        if not folder.is_dir():
+            continue
+        for path in folder.rglob("*"):
+            name = path.name.removesuffix(".CHECKSUM")
+            if not name.endswith(".zip") or not path.is_file():
+                continue
+            symbol = path.relative_to(folder).parts[0]
+            try:
+                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing)
+            except ValueError:  # not an archive name this cache writes
+                continue
+            if spent:
+                freed += path.stat().st_size
+                path.unlink(missing_ok=True)
+    return freed
+
+
 # A round
 
 def _listings(profile: dict, scope: Scope) -> dict:
@@ -519,6 +567,12 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     except Exception as exc:
         status["round_refusal"] = status["round_refusal"] or _refusal(exc)
         listing = None
+    if listing is not None:
+        try:
+            if freed := evict(cache, listing):
+                log(f"archive cache: dropped {freed} bytes the market holds")
+        except OSError as exc:  # the cache is a working copy: a failure to drop it never fails the round
+            log(f"archive cache: {exc}")
     _states(listing, scope, memory, now, kinds)
     for kind in MONTHLY:
         for symbol, entry in kinds[kind].items():
