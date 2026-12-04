@@ -314,17 +314,22 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
                 raise Refusal("LIVE_ACCOUNT_RESPONSE", "v2 assets require unique nonempty asset names")
             names.add(name)
             wallet = Decimal(row["walletBalance"])
-            if not wallet.is_finite() or wallet < 0:
-                raise Refusal("LIVE_FUNDS", "fresh arming requires finite nonnegative wallet balances for every asset")
+            if not wallet.is_finite():
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not report a finite {name} wallet balance")
+            if wallet < 0:
+                raise Refusal("LIVE_FUNDS", "fresh arming requires nonnegative wallet balances for every asset")
             if name == "USDT":
                 usdt = row
         if usdt is None:
             raise Refusal("LIVE_FUNDS", "the venue did not report USDT cash for the declared trial budget")
         wallet = Decimal(usdt["walletBalance"])
         available = Decimal(usdt["availableBalance"])
-        if not available.is_finite() or usdt["marginAvailable"] is not True \
-                or min(wallet, available) < budget:
-            raise Refusal("LIVE_FUNDS", "the run's cash floor exceeds eligible USDT wallet cash or available balance")
+        if not available.is_finite():
+            raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT available balance")
+        if usdt["marginAvailable"] is not True:
+            raise Refusal("LIVE_ACCOUNT_MODE", "the venue does not report USDT as usable margin (marginAvailable)")
+        if min(wallet, available) < budget:
+            raise Refusal("LIVE_FUNDS", "the run's cash floor exceeds USDT wallet cash or available balance")
         equity = min(wallet, available)
         for symbol in manifest["symbols"] if symbols is None else symbols:
             details = snapshot["symbols"][symbol]
@@ -339,7 +344,9 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             minimum = Decimal(filters["MIN_NOTIONAL"]["notional"])
             mark = Decimal(details["mark"]["markPrice"])
             lot = Decimal(filters["LOT_SIZE"]["minQty"])
-            if not mark.is_finite() or mark <= 0 or max(minimum, lot * mark) > ENTRY_EQUITY_MULTIPLE * equity:
+            if not mark.is_finite() or mark <= 0:
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not report a positive mark price of {symbol}")
+            if max(minimum, lot * mark) > ENTRY_EQUITY_MULTIPLE * equity:
                 raise Refusal("LIVE_MINIMUM_SIZE", f"the venue minimum of {symbol} exceeds the entry limit of 3 times "
                                                    "USDT equity")
         if flat:

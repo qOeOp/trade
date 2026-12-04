@@ -65,7 +65,9 @@ def budget(snapshot: dict) -> Decimal:
         raise
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise Refusal("LIVE_ACCOUNT_RESPONSE", "a complete USDT wallet observation is required") from exc
-    if not wallet.is_finite() or wallet <= 0:
+    if not wallet.is_finite():
+        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT wallet balance")
+    if wallet <= 0:
         raise Refusal("LIVE_FUNDS", "the run requires a positive USDT wallet")
     return (wallet * BUDGET_SHARE).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 

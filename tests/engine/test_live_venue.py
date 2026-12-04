@@ -201,15 +201,19 @@ class LiveAdmissionTest(unittest.TestCase):
         self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
                                  error=Refusal).code, "LIVE_FUNDS")
 
-    def test_usdt_available_and_margin_eligibility_are_required(self):
-        for available, eligible in [("50", True), ("NaN", True), ("Infinity", True),
-                                    ("-1", True), ("199.93889229", False),
-                                    ("199.93889229", "true")]:
+    def test_usdt_available_and_margin_eligibility_are_required_each_with_its_own_reason(self):
+        # Only cash below the floor is LIVE_FUNDS ("add USDT"); an unusable answer or margin flag is not.
+        for available, eligible, code in [("50", True, "LIVE_FUNDS"), ("-1", True, "LIVE_FUNDS"),
+                                          ("NaN", True, "LIVE_ACCOUNT_RESPONSE"),
+                                          ("Infinity", True, "LIVE_ACCOUNT_RESPONSE"),
+                                          ("199.93889229", False, "LIVE_ACCOUNT_MODE"),
+                                          ("199.93889229", "true", "LIVE_ACCOUNT_MODE")]:
             observation, manifest = fixture()
             observation["account"]["assets"][0].update(availableBalance=available,
                                                        marginAvailable=eligible)
-            with self.subTest(available=available, eligible=eligible), self.assertRaises(Refusal):
-                require_admission(observation, manifest, Decimal("100"))
+            with self.subTest(available=available, eligible=eligible):
+                self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
+                                         error=Refusal).code, code)
 
     def test_all_reported_assets_require_unique_nonempty_names(self):
         for asset in ["USDT", "USDC", "", " ", " USDC", None]:
@@ -219,11 +223,16 @@ class LiveAdmissionTest(unittest.TestCase):
                 require_admission(observation, manifest, Decimal("100"))
 
     def test_other_asset_nonfinite_or_negative_wallet_refuses_fresh_entry(self):
-        for wallet in ["NaN", "sNaN", "Infinity", "-Infinity", "-0.01"]:
-            observation, manifest = fixture()
-            observation["account"]["assets"][1]["walletBalance"] = wallet
-            with self.subTest(wallet=wallet), self.assertRaises(Refusal):
-                require_admission(observation, manifest, Decimal("100"))
+        # A wallet that is no number is an incomplete answer (read again), not missing cash (add USDT).
+        for wallet, code in [("NaN", "LIVE_ACCOUNT_RESPONSE"), ("sNaN", "LIVE_ACCOUNT_RESPONSE"),
+                             ("Infinity", "LIVE_ACCOUNT_RESPONSE"), ("-Infinity", "LIVE_ACCOUNT_RESPONSE"),
+                             ("-0.01", "LIVE_FUNDS")]:
+            for asset in (0, 1):
+                observation, manifest = fixture()
+                observation["account"]["assets"][asset]["walletBalance"] = wallet
+                with self.subTest(wallet=wallet, asset=asset):
+                    self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
+                                             error=Refusal).code, code)
 
     def test_asset_count_is_not_fixed_and_zero_wallet_assets_are_kept(self):
         for count in [0, 1, 12]:
@@ -276,6 +285,14 @@ class LiveAdmissionTest(unittest.TestCase):
         observation, manifest = fixture()
         observation["symbols"]["BTCUSDT"]["mark"]["markPrice"] = "300000"
         require_admission(observation, manifest, Decimal("100"))
+
+    def test_a_mark_price_that_is_not_positive_is_an_incomplete_answer_not_a_minimum_size(self):
+        for mark in ("0", "-1", "NaN"):
+            observation, manifest = fixture()
+            observation["symbols"]["BTCUSDT"]["mark"]["markPrice"] = mark
+            with self.subTest(mark=mark):
+                self.assertEqual(refused(require_admission, observation, manifest, Decimal("10"),
+                                         error=Refusal).code, "LIVE_ACCOUNT_RESPONSE")
 
     def test_terms_other_than_the_markets_are_refused_with_both_values(self):
         for name, filter_type, field, value in (("price_increment", "PRICE_FILTER", "tickSize", "0.01"),
