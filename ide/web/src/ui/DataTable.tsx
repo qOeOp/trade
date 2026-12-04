@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useState, type KeyboardEvent, type ReactElement } from "react";
 import {
   createColumnHelper, createSortedRowModel, flexRender, rowSortingFeature, sortFn_alphanumeric, sortFn_basic, tableFeatures,
   useTable, type ColumnDef, type RowData, type SortingState,
@@ -39,19 +39,27 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
             {group.headers.map((header) => {
               const dir = header.column.getIsSorted();
               const numeric = right(header.column.columnDef.meta);
+              const sortable = header.column.getCanSort();
+              // the sort arrow sits outside the label, so headers line up with their column's values, and centred on
+              // the label's line
+              const label = (
+                <>
+                  {flexRender(header.column.columnDef.header, header.getContext())}
+                  {dir && (
+                    <span className={`absolute top-1/2 flex -translate-y-1/2 text-fg-ghost ${numeric ? "right-full" : "left-full"}`}>
+                      <Icon name={dir === "asc" ? "arrow-up" : "arrow-down"} size={12} />
+                    </span>
+                  )}
+                </>
+              );
               return (
-                <th key={header.id} onClick={header.column.getToggleSortingHandler()}
-                    className={`cursor-pointer select-none whitespace-nowrap border-b border-line-strong px-2 py-1 font-normal text-fg-faint ${numeric ? "text-right" : "text-left"} ${(header.column.columnDef.meta as Meta)?.width ?? ""}`}>
-                  {/* the sort arrow sits outside the label, so headers line up with their column's values, and
-                      centred on the label's line */}
-                  <span className="relative inline-flex items-center">
-                    {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                    {dir && (
-                      <span className={`absolute top-1/2 flex -translate-y-1/2 text-fg-ghost ${numeric ? "right-full" : "left-full"}`}>
-                        <Icon name={dir === "asc" ? "arrow-up" : "arrow-down"} size={12} />
-                      </span>
-                    )}
-                  </span>
+                <th key={header.id} aria-sort={sortable ? ariaSort[dir || "none"] : undefined}
+                    className={`select-none whitespace-nowrap border-b border-line-strong px-2 py-1 font-normal text-fg-faint ${numeric ? "text-right" : "text-left"} ${(header.column.columnDef.meta as Meta)?.width ?? ""}`}>
+                  {header.isPlaceholder ? null : sortable ? (
+                    <button type="button" onClick={header.column.getToggleSortingHandler()} className="relative inline-flex cursor-pointer items-center">
+                      {label}
+                    </button>
+                  ) : <span className="relative inline-flex items-center">{label}</span>}
                 </th>
               );
             })}
@@ -62,7 +70,7 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
         {table.getRowModel().rows.map((row) => {
           const id = version?.(row.original) ?? null;
           const tr = (
-            <tr key={row.id} {...hoverProps(id)} onClick={() => onRow?.(row.original)} data-selected={id && id === selected ? "" : undefined}
+            <tr key={row.id} {...hoverProps(id)} {...(onRow && activates(() => onRow(row.original)))} data-selected={id && id === selected ? "" : undefined}
                 className={onRow ? "cursor-pointer transition-colors hover:bg-row-hover active:bg-hover" : undefined}>
               {row.getAllCells().map((cell) => (
                 <td key={cell.id} className={`h-6 whitespace-nowrap border-b border-line px-2 py-0 ${right(cell.column.columnDef.meta) ? "text-right" : ""}`}>
@@ -78,5 +86,18 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
   );
   return sticky ? body : <div className="overflow-x-auto">{body}</div>;
 }
+
+const ariaSort = { asc: "ascending", desc: "descending", none: "none" } as const;
+
+/** A clickable row's props: it takes focus and opens on Enter or Space as on a click, unless the key was pressed on a
+ *  control inside the row. */
+const activates = (open: () => void) => ({
+  tabIndex: 0, onClick: open,
+  onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    open();
+  },
+});
 
 const WrapKey = ({ children }: { children: ReactElement }) => children;
