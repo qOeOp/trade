@@ -141,9 +141,12 @@ def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> 
     {period: digest}}) lie in it: the opening of the first of each period's bars (engine.warmup.history_range), as the
     replay builds a history only from the window's one-minute bars (engine.run.history_stamps), and the minute of the
     first funding settlement, as the replay reads settlements from its window (engine.run.funding_settlements); daily
-    bars come from the market's own."""
-    from engine.warmup import FUNDING, PERIODS
-    first = start
+    bars come from the market's own. It is never later than the start of `start`'s UTC day, the earliest bucket
+    holding `start` of any aggregation (every period divides a day): the run did not record the aggregations its
+    source declares, whose warm-ups Paper and Live fed the minutes of that bucket before `start` (engine.history), and
+    a replay whose window lacks them defers the source's start (engine.run.plan_instances)."""
+    from engine.warmup import FUNDING, PERIODS, bucket_start
+    first = bucket_start(start, "1-DAY")
     for periods in received.values():
         for period, got in periods.items():
             count = int((got or {}).get("bars") or 0)

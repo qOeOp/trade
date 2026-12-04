@@ -488,6 +488,9 @@ class Warmup(unittest.TestCase):
         self.assertFalse(comparison.warmup({BTC: {FUNDING: journaled}}, {"BTCUSDT": {FUNDING: archived}})["BTCUSDT"]["same"])
         self.assertEqual(rerun.history_start(at, {BTC: {FUNDING: journaled}}),
                          stored[0][0] * 10**6 // MINUTE * MINUTE)
+        # #4217: whatever it received, the replay exports T's day, where every declared aggregation's bucket at T
+        # starts (the run does not record them), so its warm-up feeds the same minutes as Paper's and Live's.
+        self.assertEqual(rerun.history_start(at + 7 * MINUTE, {}), (at + 7 * MINUTE) // (1440 * MINUTE) * (1440 * MINUTE))
 
 
 class Replay(unittest.TestCase):

@@ -326,6 +326,38 @@ class ReplayWarmupTests(unittest.TestCase):
         self.assertEqual(refused(self.replay, source(self.root, {"1-DAY": 2}), START + 3_600_000,
                                  error=Refusal).code, "WARMUP_INSUFFICIENT")
 
+    def test_an_aggregation_warms_only_on_a_bucket_its_minutes_hold_or_the_start_waits_for_one(self):
+        """#4217: a warm-up request for minutes the export lacks is never answered, and the aggregation then gives no
+        bar for the whole run; the start waits for a bucket that lies in the window and, at a listing, in its life."""
+        loaded = source(self.root, {"1-HOUR": 0})
+        opens = START + 30 * MIN  # an export and a T inside the first hour
+        contract(self.root / "late", "AAAUSDT", np.arange(30, DAYS * 1440), [], seed=1)
+        receipt_path = self.root / "late" / "AAAUSDT" / "export.json"
+        receipt_path.write_text(json.dumps(json.loads(receipt_path.read_text()) | {"start_ns": opens * NS}))
+        rows = read_market(self.root / "late", ["AAAUSDT"], "c" * 32, opens * NS, END * NS)
+        window = parse_window(utc_text(opens * NS), utc_text(opens * NS), utc_text(END * NS))
+        output = self.root / "out-late"
+        output.mkdir()
+        finished, strategies, limitations = run.replay(rows, window, loaded, self.universe, output)
+        finished.engine.dispose()
+        seen, hour = strategies["AAA"].seen, START + 3_600_000
+        self.assertEqual(next(event for event in seen if event[0] == "start"), ("start", hour * NS))
+        self.assertTrue(any("warm-up first holds at 2026-01-01T01:00:00Z" in item for item in limitations), limitations)
+        hourly = [event for event in seen if event[0] == "bar" and "-1-HOUR-" in event[1]]
+        self.assertEqual(len(hourly), DAYS * 24 - 2)  # every hour from 01:00 but the one closing at the window's end
+        expected = next(bar for bar in warmup.derive(minutes(rows[0]), "1-HOUR", rows[0]["instrument_id"], 0)
+                        if bar.ts_event > hour * NS)
+        self.assertEqual(hourly[0][2:], (expected.ts_event + NS, str(expected.open), str(expected.high),
+                                         str(expected.low), str(expected.close), str(expected.volume)))
+        # A contract listed inside a bucket starts at the next one; a window too short for one is refused.
+        listed = {**self.rows[0], "episode": {"start_ns": (START + 9 * 3_600_000) * NS, "events": []}}
+        four = source(self.root, {"4-HOUR": 0})
+        whole = parse_window(utc_text(START * NS), None, utc_text(END * NS))
+        self.assertEqual(run.plan_instances([listed], whole, four, {})[0][0][1], (START + 12 * 3_600_000) * NS)
+        short = parse_window(utc_text(opens * NS), None, utc_text((START + 50 * MIN) * NS))
+        self.assertEqual(refused(run.plan_instances, rows, short, loaded, {}, error=Refusal).code,
+                         "WARMUP_INSUFFICIENT")
+
     def test_the_funding_history_arrives_before_on_start_and_the_start_waits_for_it(self):
         settlements = [START + hour * 3_600_000 for hour in range(0, 48, 8)]
         contract(self.root / "funded", "BBBUSDT", np.arange(DAYS * 1440), settlements, seed=2)

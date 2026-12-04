@@ -99,7 +99,10 @@ millisecond jitter included, and rates; fewer than n is `WARMUP_INSUFFICIENT`.
   so it can differ from a derived bar on a bucket that opens with untraded minutes.
 - For each declared aggregation, an actor feeds the native aggregator the minutes of [floor(T, P), T), so the
   first aggregated bar the source sees covers its whole bucket. A native aggregation is stamped at the end of its
-  bucket.
+  bucket. The export holds no minute before the window's start or the contract's listing, and a request without
+  minutes is never answered (the aggregation would give no bar for the whole run), so T also waits until that
+  bucket starts at or after both. `paper compare` and `live compare` export from the start of T's UTC day, where
+  every period's bucket holding T starts, so their replay warms on Paper's and Live's minutes.
 
 A contract whose history never holds in the window gets no instance. A deferred start and a missing instance
 are summary limitations, and a run in which no contract can start is `WARMUP_INSUFFICIENT`.

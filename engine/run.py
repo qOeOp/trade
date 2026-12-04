@@ -691,11 +691,14 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
 
     A contract gets an instance when its lifecycle intersects the window. Its T is the first whole minute at or
     after the later of the trade start and its listing at which every history its WARMUP declares is adjacent
-    (engine.warmup, from `stamps`) and its declared funding settlements are known (from `settled`, the export's
-    updates); a contract where none is before its window ends gets none.
+    (engine.warmup, from `stamps`), the bucket holding T of every aggregation it declares starts at or after the
+    later of the window's start and its listing (the export holds no minute before them, and a warm-up request
+    without minutes is never answered: the aggregation would give no bar for the whole run), and its declared
+    funding settlements are known (from `settled`, the export's updates); a contract where none is before its
+    window ends gets none.
     """
     planned, limitations, waiting = [], [], 0
-    needed = any(count for _, count in strategy.warmup) or strategy.funding > 0
+    needed = any(count or period != "1-MINUTE" for period, count in strategy.warmup) or strategy.funding > 0
     for row in rows:
         episode = row["episode"]
         if not episode_active(episode, window.trade_start_ns, window.end_ns):
@@ -705,7 +708,8 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
         ready = warmup.funding_start([update.ts_event for update in (settled or {}).get(str(row["instrument_id"]), [])],
                                      strategy.funding)
         found = None if ready is None else warmup.first_start(
-            stamps.get(str(row["instrument_id"]), {}), strategy.warmup, max(earliest, ready), end)
+            stamps.get(str(row["instrument_id"]), {}), strategy.warmup, max(earliest, ready), end,
+            max(window.start_ns, (episode or {}).get("start_ns") or 0))
         if found is None:
             waiting += needed
             limitations.append(f"{row['symbol']}: its declared warm-up {declared_text(strategy)} never holds in the "
