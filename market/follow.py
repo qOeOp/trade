@@ -537,25 +537,38 @@ def write_status(path: Path, status: dict) -> None:
     atomic_write(path, (json.dumps(status, separators=(",", ":"), ensure_ascii=False) + "\n").encode())
 
 
+def _left(path: Path, now: datetime) -> dict:
+    """What a restart keeps of the status the last process wrote: when its last round finished (at) and, when that
+    process died inside a round and wrote the file less than STALE ago, when that round began (running_since). A
+    crash loop thus keeps one running_since until check() calls it stuck, while a service back from a longer outage
+    starts its round afresh. The kinds are not kept: a restart lifts every stop and the next round finds them again."""
+    try:
+        last = json.loads(path.read_text(encoding="utf-8"))
+        written = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(last, dict) or not isinstance(last.get("at"), str):
+        return {}
+    running = last.get("running_since")
+    return {"at": last["at"], **({"running_since": running} if isinstance(running, str) and now - written < STALE
+                                 else {})}
+
+
 def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=print, report=print,
            clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one JSON
     line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
     marks the last status running (running_since), which the IDE shows. Stops last until the process restarts.
-    A restart starts from the status file as the last process left it: a round it never finished keeps its
-    running_since, so a crash loop ages into check()'s stuck round instead of looking like a fresh first round."""
+    A restart keeps what _left() keeps of the last process's status, so a crash loop ages into check()'s stuck
+    round instead of reading as a fresh first round for ever."""
     store._scope(scope.bar_symbols)
     if scope.symbols:
         store._scope(scope.symbols)
     memory = Memory()
     done = 0
-    try:
-        status = json.loads(status_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        status = {}
-    if not isinstance(status, dict):
-        status = {}
-    until = clock() + timedelta(seconds=START_DELAY)
+    started = clock()
+    status = _left(status_path, started)
+    until = started + timedelta(seconds=START_DELAY)
     while rounds is None or done < rounds:
         while (now := clock()) < until:
             sleep(min(NAP, (until - now).total_seconds()))
