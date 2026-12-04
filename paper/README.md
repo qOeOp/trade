@@ -189,8 +189,9 @@ identifier or a string (`PAPER_RECOVERY_UNDECLARED`, user delegation 2026-11-21)
 pieces. One that names all three starts and gets the runner's verdict.
 
 A recovery of a `PAPER_RECOVERY` source whose interruption crossed a funding settlement its source or recorder was
-following is held the same way instead of refused (user 2026-11-17): the source would never see that settlement as it
-happened. Its runner journals a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`, the reason naming the settlement and the hold)
+following, one due by the recovery's T included, is held the same way instead of refused (user 2026-11-17, and
+2026-12-03 for one due by T): the source starts only at T and would never see that settlement as it happened. Its
+runner journals a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`, the reason naming the settlement and the hold)
 right after `resumed`, so the seal says the source's recovery was refused, and from then on the run is a held one: its
 checkpoints have the account and no source state, which a source with the protocol has only after such a fall-back, so
 every later recovery of the run is held too. `paper compare` takes the held start from that `resumed`, followed at once

@@ -234,11 +234,13 @@ class Session:
         self.stopped_ns: int | None = None  # when a pause stopped the node (before_stop)
         # (what is handed, the instant the order would have worked from, the receiver's minutes up to T, its contract)
         self.handing: tuple | None = None
-        if self.missed_settlement():
-            # The source would never see that settlement as it happened: the run is held instead of ended.
-            self.hold("the recovery crossed an unobserved funding settlement")
         # A recovery's T, and the start of the bucket the checkpoint was cut in of each aggregation it back-fills.
         self.warm_at, self.since = self.crossed(warm_at)
+        if self.missed_settlement(self.warm_at):
+            # The source, started at T, would never see that settlement as it happened: the run is held instead of
+            # ended (#4162: one between now and T too), and a held recovery back-fills nothing.
+            self.hold("the recovery crossed an unobserved funding settlement")
+            self.warm_at, self.since = self.crossed(warm_at)
         # The sources start once warmed: T, its settling and its deadline (engine.history), and some slack.
         self.restore_deadline = (time.monotonic() + max(0, self.warm_at - time.time_ns()) / history.SECOND_NS
                                  + (history.DEADLINE_NS + history.SETTLE_NS) / history.SECOND_NS)
@@ -283,16 +285,17 @@ class Session:
                 return at, since
             at += MINUTE_NS
 
-    def missed_settlement(self) -> bool:
-        """Whether a funding settlement the checkpoint's source or recorder was following is due by now. A waiting
-        checkpoint has started no settlement cadence, and a held recovery has no source to miss it (the seal settles
-        it for the journal's positions)."""
+    def missed_settlement(self, at: int = 0) -> bool:
+        """Whether a funding settlement the checkpoint's source or recorder was following is due by now, or by `at` if
+        later. A waiting checkpoint has started no settlement cadence, and a held recovery has no source to miss it
+        (the seal settles it for the journal's positions)."""
         if self.held or not self.saved or not self.saved.get("sources"):
             return False
+        due = max(at, time.time_ns())
         following = list((self.saved.get("recorder") or {}).get("funding", {}).values())
         following.extend(cadence["next_funding_ns"] for value in self.saved["sources"].values()
                          for cadence in value["cadence"].values())
-        return any(value is not None and time.time_ns() >= value for value in following)
+        return any(value is not None and due >= value for value in following)
 
     @contextmanager
     def callback(self):
