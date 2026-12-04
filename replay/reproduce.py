@@ -6,7 +6,8 @@ native detail, the run is replayed by that identity into a new temporary directo
 directory is handed over only when the fingerprint its own fingerprint stage sealed equals the
 recorded one. A product update moves a run to a new image: replayed there, on a main build, it must
 give the same RESULT_TABLES (`reproduction.matches`), and later replays use the newest image it reached. The replay writes one trial (purpose explore: the trial table has no reproduce
-purpose) with its start receipt and execution capture; the directory itself is never stored.
+purpose) with its start receipt and execution capture; the directory itself is never stored. A run with no
+recorded fingerprint is refused before that trial, which would expose its source to no purpose.
 
 `reseal` replaces a passed run's one reading (L10): from a reproduction whose every fingerprint table equals the
 run's, the current metrics code computes the report again, and one `reseal:<op_id>` commit writes it with the
@@ -70,6 +71,10 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
         trial = stored["trial"]
         revision = strategies.candidate_by_sha(conn, trial["source_sha256"])
         reached = reproduction.reproductions(conn, trial_id)
+    if expected is None:  # no reproduction can match: refused before its trial would expose the source
+        raise refuse("TRIAL_NOT_FINGERPRINTED", f"trial {trial_id} recorded no semantic fingerprint, so no "
+                                                "reproduction can match it; nothing was replayed or written",
+                     missing=("fingerprints",))
     window = {"start": clock.moment_ns(trial["input_start"]), "trade_start": clock.moment_ns(trial["trade_start"]),
               "end": clock.moment_ns(trial["trade_end"])}
     recorded, runner_argv, flags = stored_runner_argv(stored, trial["input_start"], trial["trade_start"],
@@ -104,10 +109,9 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
             identical = reproduction.matches(conn, reproduction_id, trial_id)
     finally:
         registration_inputs.cleanup(exported)
-    differing = reproduction.differing_tables(fingerprints or {}, expected or {})
-    if expected is None or fingerprints is None or not identical or (same_image and fingerprints != expected):
-        why = ("the run has no recorded semantic fingerprint" if expected is None else
-               "the runtime image computed no semantic fingerprint" if fingerprints is None else
+    differing = reproduction.differing_tables(fingerprints or {}, expected)
+    if fingerprints is None or not identical or (same_image and fingerprints != expected):
+        why = ("the runtime image computed no semantic fingerprint" if fingerprints is None else
                f"the semantic fingerprints or sealed execution facts differ (tables: {', '.join(differing) or 'none'})")
         # The reproduction's own trial and capture were committed before this check.
         raise refuse("REPRODUCTION_MISMATCH", f"run {trial_id} is not reproduced in {output}: {why} (trial "
