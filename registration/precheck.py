@@ -20,7 +20,7 @@ window, export content and instruments set aside, since a precheck replays a sho
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 
 from ledger import db, execution, problems, review_activity
@@ -128,25 +128,36 @@ def _reviews(conn: db.LedgerConnection, where: str = "", args: tuple = ()) -> li
                                                args)]
 
 
-def same_code(conn: db.LedgerConnection, source_sha256: str) -> list[str]:
+FailedCode = Callable[[], Mapping[str, str]]  # failed_code of a read, read once on first use (register.validate)
+
+
+def failed_code(conn: db.LedgerConnection) -> dict[str, str]:
+    """The syntax tree (ast.dump, docstrings included) of every published source with a failed review, by source
+    hash, in hash order."""
+    return {row["source_sha256"]: ast.dump(ast.parse(bytes(row["source"]))) for row in conn.dicts(
+        "SELECT source_sha256, source FROM candidate WHERE source_sha256 IN "
+        "(SELECT source_sha256 FROM source_review WHERE verdict = 'failed') ORDER BY source_sha256")}
+
+
+def same_code(conn: db.LedgerConnection, source_sha256: str, trees: FailedCode | None = None) -> list[str]:
     """The other published sources with a failed review whose syntax tree equals this source's, its docstrings
-    included: a comment or layout rewrite repairs none of api, causal or readiness."""
+    included: a comment or layout rewrite repairs none of api, causal or readiness. `trees` gives failed_code when
+    several sources are checked against one read."""
     own = conn.one("SELECT source FROM candidate WHERE source_sha256 = %s", (source_sha256,))
     if own is None:
         return []
     code = ast.dump(ast.parse(bytes(own["source"])))
-    return [row["source_sha256"] for row in conn.dicts(
-        "SELECT source_sha256, source FROM candidate WHERE source_sha256 <> %s AND source_sha256 IN "
-        "(SELECT source_sha256 FROM source_review WHERE verdict = 'failed') ORDER BY source_sha256", (source_sha256,))
-        if ast.dump(ast.parse(bytes(row["source"]))) == code]
+    found = trees() if trees is not None else failed_code(conn)
+    return [other for other, tree in found.items() if other != source_sha256 and tree == code]
 
 
-def review_records(conn: db.LedgerConnection, source_sha256: str | None = None) -> list[dict]:
+def review_records(conn: db.LedgerConnection, source_sha256: str | None = None,
+                   trees: FailedCode | None = None) -> list[dict]:
     """Every source review (or those of one source and of the sources with its code, same_code), oldest first, as
     review records."""
     if source_sha256 is None:
         return _reviews(conn)
-    shas = (source_sha256, *same_code(conn, source_sha256))
+    shas = (source_sha256, *same_code(conn, source_sha256, trees))
     return _reviews(conn, " WHERE r.source_sha256 IN (" + ", ".join(["%s"] * len(shas)) + ")", shas)
 
 
@@ -177,7 +188,8 @@ def read_review(conn: db.LedgerConnection, review_id) -> dict:
     return found[0]
 
 
-def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: str, identity: Mapping) -> int:
+def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: str, identity: Mapping,
+                     trees: FailedCode | None = None) -> int:
     """The precheck trial ID when the review and its native capture bind this source, the image, market
     commit, lifecycle and comparable configuration of `identity`, and both passed; any mismatch is a refusal:
     a review of the precheck reviews the configuration it ran. Any failed review of the cited precheck, or of
@@ -201,7 +213,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
         raise refuse("SOURCE_PRECHECK_FAILED", f"source review {review_id} did not pass: "
                      + ", ".join(item for item in ITEMS if record[item]["status"] != "passed"),
                      missing=(str(review_id),))
-    reviewed = review_records(conn, source_sha256)
+    reviewed = review_records(conn, source_sha256, trees)
     failed = [str(item["review_id"]) for item in reviewed if item["verdict"] == "failed"
               and (item["trial_id"] == trial["trial_id"] or not review_activity.resolved(
                   conn, item, [other for other in reviewed if other["image_digest"] == item["image_digest"]]))]
