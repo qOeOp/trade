@@ -258,7 +258,8 @@
                     "precheck",
                     "research",
                     "explore",
-                    "validation"
+                    "validation",
+                    "history"
                   ]
                 },
                 "status": {
