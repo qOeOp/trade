@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 from ledger import db, evidence, execution, metrics, problems, server, trials
@@ -204,6 +205,27 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(register.retryable(self.world.conn, trial_id))
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
+
+    def test_a_terminated_unrecorded_replay_stops_its_container(self):
+        """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""
+        escaped, stopped = [], []
+        previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+
+        def prepare(output, *_):
+            output.mkdir(parents=True)
+            return None, [], []
+
+        def terminate(command, stdout, stderr, timeout):
+            signal.raise_signal(signal.SIGTERM)
+            return 0
+        with patch.object(entry, "_export", return_value=({}, None)), \
+                patch.object(entry, "_prepare", side_effect=prepare), \
+                patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
+                seams.use(container_command=lambda *args: ["stand-in"], run=terminate, stop=stopped.append), \
+                self.assertRaises(SystemExit):
+            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare")
+        self.assertEqual((escaped, stopped), ([], ["compare-native"]))
 
     def test_a_stage_killed_at_its_memory_limit_is_sealed_and_refused_by_its_code(self):
         run = seams.current.run

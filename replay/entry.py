@@ -380,35 +380,36 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
-    is read from (registration.inputs.market_inputs)."""
+    is read from (registration.inputs.market_inputs). SIGTERM stops the running stage as SIGINT does."""
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
-    exported = None
-    try:
-        # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
-        # directory persists.
-        _, exported = _export(market, at, runner_argv, True, research, membership_end)
-        inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
-        _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
-                                   inspection, exported, runner_argv)
-        layout = LAYOUT
-        deadline = None if timeout is None else time.monotonic() + timeout
+    with _terminate_as_interrupt():
+        exported = None
+        try:
+            # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
+            # directory persists.
+            _, exported = _export(market, at, runner_argv, True, research, membership_end)
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
+                                       inspection, exported, runner_argv)
+            layout = LAYOUT
+            deadline = None if timeout is None else time.monotonic() + timeout
 
-        def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
-            left = None if deadline is None else max(1.0, deadline - time.monotonic())
-            named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
-            command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named)
-            try:
-                return _stage(command, named, output, stage, left, timeout)
-            except seams.MemoryLimit as exc:
-                raise _memory_refusal(stage, exc, "not_written") from exc
+            def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
+                left = None if deadline is None else max(1.0, deadline - time.monotonic())
+                named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
+                command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named)
+                try:
+                    return _stage(command, named, output, stage, left, timeout)
+                except seams.MemoryLimit as exc:
+                    raise _memory_refusal(stage, exc, "not_written") from exc
 
-        native_exit = run("native", layout["runner_module"], mounts, argv)
-        audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
-        found = audit_problems(output, native_exit, audit_exit)
-        return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
-    finally:
-        registration_inputs.cleanup(exported)
+            native_exit = run("native", layout["runner_module"], mounts, argv)
+            audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
+            found = audit_problems(output, native_exit, audit_exit)
+            return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
+        finally:
+            registration_inputs.cleanup(exported)
 
 
 # Explorations and prechecks
