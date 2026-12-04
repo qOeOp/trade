@@ -257,6 +257,17 @@ class SealedTamperTests(unittest.TestCase):
                          "the profit bridge no longer adds up to the sealed equity change")
         self.assertIn("CYCLE_REALIZED_MISMATCH", found["findings"][0]["detail"])
 
+    def test_4b_a_cycle_stripped_of_its_plan_tag_is_found(self):
+        (message,), = self.world.service.sql(self.world.profile, "SELECT message FROM dolt_log LIMIT 1")
+        self.admin_sql(f"UPDATE run_cycle SET plan_tag = NULL WHERE trial_id = {self.late['trial_id']}",
+                       "CALL DOLT_COMMIT('-a', '--amend', '-m', %s)", params=(message,))
+        found = self.review()
+        details = [item["detail"] for item in found["findings"]
+                   if (item["code"], item["table"], item["record_id"]) ==
+                   ("READING_MISMATCH", "run_cycle", str(self.late["trial_id"]))]
+        # the ledger keeps the earlier test's tampering, so other findings of this run may be present
+        self.assertEqual(sum("carry no plan tag" in detail for detail in details), 1, found["findings"])
+
     def test_5_a_reading_replaced_outside_a_reseal_is_found(self):
         trial_id = self.control["trial_id"]
         self.admin_sql("UPDATE run_reading SET product_commit = REPEAT('e', 40) WHERE trial_id = %s",
