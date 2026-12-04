@@ -417,6 +417,21 @@ class LiveCustodyTests(LiveFixture):
                 patch.object(runs.key, "require_limits", side_effect=Reached):
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
+            state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            # #4213: a runner killed in a begun stop, of any reason, starts again under STOP only to finish it
+            state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
+            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
+            with self.assertRaises(Reached):
+                launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
+            # a damaged journal under STOP hides no state: it reads as no begun stop
+            journal = (self.directory / "out" / "events.jsonl").read_bytes()
+            (self.directory / "out" / "events.jsonl").write_bytes(journal + b'{"event": "unres')
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(runs.observe(self.root, self.run_id)["state"], "unresolved")
+            (self.directory / "out" / "events.jsonl").write_bytes(journal)
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)
             caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
                              error=LiveRefusal)
