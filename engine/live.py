@@ -117,8 +117,8 @@ def latest_start(output: Path) -> list[dict]:
 
 
 def resumable(output: Path) -> bool:
-    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for, or a stop
-    that ends the run was begun, of any reason, which the start then finishes (engine.live_stop.begun_stop, issue 4213)."""
+    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for unless one
+    that ends the run was begun, which the start then finishes (issue 4213)."""
     try:
         if (output / "STOP").exists() and begun_stop(journal(output)) is None:
             return False
@@ -228,8 +228,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             raise
         # Before anything was built or written: nothing changed, so this start ends as an interruption does and the
         # control starts the run again, within its hourly limit, once a ban's end (held in this process alone), a STOP
-        # or a blocked signal comes (#4030). A STOP adds nothing to a start that finishes a begun stop (#4213): it waits
-        # the ban out. `live logs` shows the line.
+        # or a blocked signal comes (#4030); one finishing a begun stop waits it out under STOP too (#4213); `live logs` shows it.
         print(str(exc), file=sys.stderr)
         while binance_ban.left(observer.origin) > 0 \
                 and (session.begun_stop is not None or not (args.output / "STOP").exists()) \

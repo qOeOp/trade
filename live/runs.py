@@ -117,19 +117,13 @@ def _flat(directory: Path, run_id: str) -> str | None:
 
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:
     """The latest start was a run that armed and ended in no ending event, no stop was asked for (or a stop that ends
-    the run was begun, which the start again finishes: engine.live_stop.begun_stop, issue 4213), and its runner
-    (`actual`, the inspected container, when there is one) did not end by its own failure or refusal. A damaged journal
-    must not hide the state: under STOP it reads as no begun stop."""
-    if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json"):
+    the run was begun, of any reason, which the start again finishes: issue 4213), and its runner (`actual`, the
+    inspected container, when there is one) did not end by its own failure or refusal."""
+    if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json") \
+            or os.path.lexists(directory / "out" / "STOP") and stop_reason(directory, begun_stop) is None:
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
-    if os.path.lexists(directory / "out" / "STOP"):
-        try:
-            if begun_stop(state.events(directory / "out" / "events.jsonl")) is None:
-                return False
-        except LiveRefusal:
-            return False
     return not any(row.get("event") in RUN_ENDED for row in _since(directory, launch))
 
 
@@ -667,13 +661,13 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     return result, actual["State"].get("ExitCode") if actual else None
 
 
-def stop_reason(directory: Path) -> str | None:
-    """The run's own cause (engine.live_stop.first_stop). A damaged journal must not hide the state."""
+def stop_reason(directory: Path, reason=first_stop) -> str | None:
+    """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
     try:
         rows = state.events(directory / "out" / "events.jsonl")
     except LiveRefusal:
         return None
-    return first_stop(rows)
+    return reason(rows)
 
 
 def maintain_locked(root: Path, run_id: str) -> dict:
