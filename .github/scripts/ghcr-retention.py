@@ -1,5 +1,8 @@
 """Delete pull request image versions of trade-ide, trade-service and trade-docker-api from GHCR after 30 days.
 
+A pull request version is one whose commit no branch or tag holds: only a build of a commit since dropped from
+every branch (a `workflow_dispatch` on a deleted branch) looks the same, and it is removed alike.
+
 Usage: python .github/scripts/ghcr-retention.py [--delete]
 
 Without --delete it only prints what it would delete. A pull request build publishes three versions per image: the
@@ -55,8 +58,7 @@ def held_commits(root: Path) -> set[str]:
     if git("rev-parse", "--is-shallow-repository") != "false":
         raise SystemExit("a shallow checkout misses commits of main; fetch every commit (fetch-depth 0)")
     held = set(git("rev-list", "--all").split())
-    if git("rev-parse", "--verify", "origin/main^{commit}") not in held:
-        raise SystemExit("origin/main is not in this checkout")
+    git("rev-parse", "--verify", "origin/main^{commit}")  # refuses a checkout without main
     return held
 
 
