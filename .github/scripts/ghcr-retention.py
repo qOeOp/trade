@@ -5,10 +5,12 @@ Usage: python .github/scripts/ghcr-retention.py [--delete]
 Without --delete it only prints what it would delete. A pull request build publishes three versions per image: the
 platform index tagged `pr-N` and `sha-<merge commit>`, and its two native manifests tagged `pr-N-<arch>` and
 `sha-<merge commit>-<arch>` (ide-image.yml, publish-platform-image.sh). Each is its own package version, so each is
-deleted by its own tags. A version is deleted only when every tag is one of those shapes, at least one is `pr-N`,
-no `sha-` names a commit of main, its digest is not pinned in this checkout, and it was last updated (tagged) more
-than 30 days ago. Untagged versions and every other image (trade-runtime above all: ledger trials and Live manifests
-name its digests) are never touched.
+deleted by its own tags. A later push to the pull request moves its `pr-N` tags on, leaving the earlier push's
+versions tagged only `sha-`; the merge commit they name is GitHub's own and no branch or tag of this repository
+holds it. A version is deleted only when every tag is one of those shapes, no `sha-` names a commit that a branch or
+tag of this checkout holds (main and every release among them), its digest is not pinned in this checkout, and it
+was last updated (tagged) more than 30 days ago. Untagged versions and every other image (trade-runtime above all:
+ledger trials and Live manifests name its digests) are never touched.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -29,12 +31,12 @@ TAG = re.compile(r"(?:pr-[1-9][0-9]*|sha-(?P<sha>[0-9a-f]{40}))(?:-amd64|-arm64)
 API = "https://api.github.com"
 
 
-def removable(version: dict[str, Any], now: datetime, on_main: Any, pinned: set[str]) -> bool:
+def removable(version: dict[str, Any], now: datetime, held: set[str], pinned: set[str]) -> bool:
     tags = version["metadata"]["container"]["tags"]
     matches = [TAG.fullmatch(tag) for tag in tags]
-    if not tags or not all(matches) or not any(tag.startswith("pr-") for tag in tags):
+    if not tags or not all(matches):
         return False
-    if any(match and match["sha"] and on_main(match["sha"]) for match in matches):
+    if any(match and match["sha"] in held for match in matches):
         return False
     if version["name"] in pinned:
         return False
@@ -42,15 +44,20 @@ def removable(version: dict[str, Any], now: datetime, on_main: Any, pinned: set[
     return now - updated > AGE
 
 
-def is_on_main(sha: str) -> bool:
-    """A commit of main's history; the checkout holds all of it, so an unknown commit is not on main."""
-    result = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/main"], capture_output=True)
-    if result.returncode in (0, 1):
-        return result.returncode == 0
-    known = subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode == 0
-    if known:
-        raise SystemExit(f"cannot tell whether {sha} is on main: {result.stderr.decode().strip()}")
-    return False
+def held_commits(root: Path) -> set[str]:
+    """Every commit a branch or tag of the checkout holds; the workflow fetches all of them (fetch-depth 0)."""
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        if done.returncode != 0:
+            raise SystemExit(f"git {args[0]} failed: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    if git("rev-parse", "--is-shallow-repository") != "false":
+        raise SystemExit("a shallow checkout misses commits of main; fetch every commit (fetch-depth 0)")
+    held = set(git("rev-list", "--all").split())
+    if git("rev-parse", "--verify", "origin/main^{commit}") not in held:
+        raise SystemExit("origin/main is not in this checkout")
+    return held
 
 
 def pinned_digests(root: Path) -> set[str]:
@@ -87,9 +94,10 @@ def main(argv: list[str]) -> None:
     delete = argv == ["--delete"]
     now = datetime.now(UTC)
     pinned = pinned_digests(Path.cwd())
+    held = held_commits(Path.cwd())
     failed = 0
     for package in PACKAGES:
-        chosen = [version for version in versions(package) if removable(version, now, is_on_main, pinned)]
+        chosen = [version for version in versions(package) if removable(version, now, held, pinned)]
         print(f"{package}: {len(chosen)} pull request versions older than {AGE.days} days")
         for version in chosen:
             tags = ",".join(version["metadata"]["container"]["tags"])
