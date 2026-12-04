@@ -112,16 +112,28 @@ def adjacent(stamps: list[int], at_ns: int, period: str, count: int) -> bool:
     return stamps[index - count] == first
 
 
+def first_open(piece: dict | None) -> int:
+    """The open of an exported piece's first minute (its receipt's first_bar_ns), 0 when it names none: a replay's
+    request is answered only from that minute on (engine.history.requests)."""
+    first = (piece or {}).get("first_bar_ns")
+    return first + MILLISECOND_NS - MINUTE_NS if isinstance(first, int) else 0
+
+
 def first_start(stamps: dict[str, list[int]], warmup: tuple[tuple[str, int], ...], earliest: int,
-                end: int) -> int | None:
+                end: int, opens: int = 0) -> int | None:
     """The first whole minute at or after `earliest` and before `end` at which every declared history is adjacent
-    (`stamps`: each period's bar ts_event, ascending); None when there is none."""
+    (`stamps`: each period's bar ts_event, ascending) and, from `opens` (the first instant the contract's minutes
+    cover), every declared aggregation's bucket lies in those minutes, so its warm-up feeds the whole bucket; None
+    when there is none."""
     needed = [(period, count) for period, count in warmup if count > 0]
+    aggregations = [period for period, _ in warmup if period != "1-MINUTE"]
     first = -(-earliest // MINUTE_NS) * MINUTE_NS
-    candidates = {first} | {stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
-                            if first <= stamp + MILLISECOND_NS < end}
+    candidates = ({first} | {stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
+                             if first <= stamp + MILLISECOND_NS < end}
+                  | {-(-opens // period_ns(period)) * period_ns(period) for period in aggregations})
     for moment in sorted(candidates):
-        if moment < end and all(adjacent(stamps[period], moment, period, count) for period, count in needed):
+        if (first <= moment < end and all(adjacent(stamps[period], moment, period, count) for period, count in needed)
+                and all(bucket_start(moment, period) >= opens for period in aggregations)):
             return moment
     return None
 
