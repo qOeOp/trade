@@ -27,6 +27,18 @@ class LiveCacheTests(unittest.TestCase):
                 live_cache.LiveCache(Path(directory), resume=True)
             start.assert_not_called()
 
+    def test_a_cache_that_never_becomes_ready_keeps_its_own_refusal(self):
+        for exits in (False, True):
+            process = mock.Mock(returncode=None if not exits else 1)
+            process.poll.return_value = 1 if exits else None
+            process.wait.side_effect = lambda timeout: setattr(process, "returncode", -15)
+            with self.subTest(exits=exits), tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(redis_child, "start", return_value=(process, 1)), \
+                    mock.patch.object(redis_child, "ready", return_value=False), \
+                    mock.patch.object(redis_child, "command", side_effect=OSError("no answer")):
+                with self.assertRaisesRegex(LiveRefusal, "^LIVE_CACHE_UNAVAILABLE"):
+                    live_cache.LiveCache(Path(directory), resume=False)
+
     def test_child_death_is_latched_and_cannot_be_hidden_by_later_health(self):
         cache = self.cache()
         cache.process.poll.return_value = 1

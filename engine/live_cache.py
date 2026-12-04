@@ -43,7 +43,11 @@ class LiveCache:
             self.config = redis_child.config(self.port)
             self.health()
         except BaseException:
-            self.close()
+            try:
+                self.close()
+            except Refusal as closing:  # the reason it never opened stays the refusal; a child left running does not
+                if closing.code != "LIVE_CACHE_HEALTH":
+                    raise
             raise
 
     def _persistence(self) -> None:
