@@ -125,12 +125,14 @@ def _header_block(template: str) -> str:
 def candidate_new(output: str, strategy_id: str, entry_class: str) -> dict:
     """candidate new: a strategy scaffold in a new temporary directory; writes no ledger."""
     directory = _new_temporary(output)
-    if not entry_class.isidentifier():
-        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not one Python class name")
     header = _header_block(TEMPLATES.joinpath(HEADER_TEMPLATE).read_text(encoding="utf-8"))
+    stub = STRATEGY_STUB.format(header=header, entry_class=entry_class)
+    try:  # a keyword, or a spelling Python reads as another name, names no class of the stub
+        strategies.check_source(stub.encode(), entry_class)
+    except Refusal:
+        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not one Python class name") from None
     directory.mkdir(mode=0o700, parents=True)
-    (directory / "strategy.py").write_text(STRATEGY_STUB.format(header=header, entry_class=entry_class),
-                                           encoding="utf-8")
+    (directory / "strategy.py").write_text(stub, encoding="utf-8")
     notes = _workdir_notes(directory, f"{strategy_id}@<revision>")
     return {"output": str(directory), "files": ["strategy.py", *notes]}
 
