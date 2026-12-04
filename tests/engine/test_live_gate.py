@@ -260,10 +260,12 @@ class GateTests(unittest.TestCase):
         with mock.patch("engine.live_connection.time.time_ns", return_value=first.deadline_ns + 1):
             with self.assertRaisesRegex(LiveRefusal, "LIVE_CONNECTION_UNVERIFIED.*entry_hold_expired"):
                 live_connection.require_send_time(first)
-        # Every GTD entry, held or not, leaves with at least 605 s before it expires.
+        # Every GTD entry, held or not, leaves with more than Binance's 600 s before it expires: one at rule 5's minimum
+        # lead (605 s from its submit) is sent after a one-second account check (#4212).
         with self.assertRaisesRegex(LiveRefusal, "LIVE_ORDER_UNSUPPORTED"):
-            live_connection.require_send_time(self.pending(now - 56 * 10**9, gtd_seconds=660))
-        live_connection.require_send_time(self.pending(now - 54 * 10**9, gtd_seconds=660))
+            live_connection.require_send_time(self.pending(now - 60 * 10**9, gtd_seconds=660))
+        live_connection.require_send_time(self.pending(now - 59 * 10**9, gtd_seconds=660))
+        live_connection.require_send_time(self.pending(now - 10**9, gtd_seconds=605))
 
     def test_reconnect_starts_a_check_and_a_long_outage_is_noticed(self):
         self.socket(SocketState.DISCONNECTED, "market")
