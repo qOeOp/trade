@@ -170,6 +170,7 @@ def quote_month(job: dict) -> dict:
     eve = clock.ms_day(start - DAY).isoformat()
     if any(entry.start_ms < start for entry in job["trades"]):
         derive(trades(start - DAY), tick, state, f"{symbol} {eve}")
+        held.clear()  # the month before is read for its last day only: its mapped file stays resident otherwise
         read_eve = True
     else:
         found = aggtrades.eve(Path(job["cache"]), symbol, start, job["earlier"], aggtrades.State())
