@@ -352,6 +352,8 @@ def _minute_results(rows):
 
 GATE_EVENTS = frozenset({"entries_closed", "entries_checking", "entries_opened", "entries_held", "connection_lost",
                          "connection_renewed", "entry_held", "entry_released", "entry_refused", "orphan_orders"})
+# A process ending or starting again (the IDE's liveTradingMap PROCESS_ENDS): the gate starts anew after it.
+PROCESS_STARTS = frozenset({"interrupted", "rewarming", "resuming"})
 GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "bars_missing", "account_mode", "foreign",
                           "contract_status", "open"})
 
@@ -360,8 +362,10 @@ def _gate(rows):
     """The entry gate's events (engine.live_connection): when entries closed, why, and when they reopened."""
     if rows is None:
         return None
-    result = []
+    result, start = [], 0
     for row in rows:
+        if row.get("event") in PROCESS_STARTS:
+            start = len(result)
         if row.get("event") not in GATE_EVENTS or type(row.get("observed_ns")) is not int:
             continue
         reasons = row.get("reasons") if isinstance(row.get("reasons"), list) else [row.get("reason")]
@@ -369,7 +373,12 @@ def _gate(rows):
                        "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                        "socket": _text(row.get("socket"), re.compile(r"[A-Za-z0-9_.:/ -]{1,200}\Z")),
                        "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))})
-    return result[-MAX_ROWS:]
+    # Entries held or refused while the gate stays closed can outnumber the last rows; the gate's state keeps, beyond
+    # them, its latest reopening and each closing since it and since the process last started (the engine writes one
+    # per new reason, and a start opens the gate anew), or it reads as open.
+    opened = max((i for i, item in enumerate(result) if item["event"] == "entries_opened"), default=-1)
+    return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i == opened
+            or (i > opened and i >= start and item["event"] in ("entries_closed", "connection_lost"))]
 
 
 def _held_verdict(row) -> dict:
