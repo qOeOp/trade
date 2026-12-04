@@ -265,7 +265,7 @@ def line_select(args):
     profile, market = _research(args), profiles.market(args.market)
     with db.connect(profile, "writer") as conn:
         selected = lines.select_line(conn, args.market_day, args.start, slug=args.slug, market=_market_facts(market),
-                                     reviews=precheck.review_records, targets=_targets(args))
+                                     reviews=precheck.start_reviews, targets=_targets(args))
         line = lines.read_line(conn, selected["line_id"])
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},

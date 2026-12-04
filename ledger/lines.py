@@ -257,8 +257,8 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     universe rule and latest complete day, and `covered(conn, trial_id)`: run_covered on the market there); the
     development period follows from that day, `today` (default the ledger server's UTC date) and the coverage of
     the start's latest passed precheck (its instruments and the data it required; LINE_HISTORY_SHORT when too
-    short). `reviews(conn, source_sha256)` is registration.review_records: the start revision needs a passed
-    source review of its own source hash (record_review passes only a precheck that completed cleanly) and none
+    short). `reviews(conn, source_sha256)` is registration.start_reviews: the start revision needs a passed
+    source review of its own source hash (on a precheck that completed cleanly) and none
     failed, its own or a same_code source's, read at the head this connection sees; a review that failed
     only on activity (unresolved, or failed on a precheck that did not trade) is not counted once a later precheck
     on its image traded and passed (`review_activity.resolved`).

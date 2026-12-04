@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unittest
+from unittest.mock import patch
 
 from ledger import db, evidence, execution, lines, problems, strategies, trials
 from registration import precheck
@@ -252,8 +253,13 @@ class PrecheckTests(unittest.TestCase):
                  {"runtime_errors": b'{"callback": "on_bar", "error": "KeyError"}\n'}]
         for options in cases:
             with self.subTest(options=options):
-                self.assertEqual(refused(self.review, self.sealed(**options)).code, "REVIEW_INVALID",
+                trial_id = self.sealed(**options)
+                self.assertEqual(refused(self.review, trial_id).code, "REVIEW_INVALID",
                                  "a precheck that did not complete cleanly shows no running source")
+                with patch.object(execution, "completed_cleanly", return_value=True):
+                    review = self.review(trial_id)  # a passed review record_review once admitted
+                self.assertEqual(refused(precheck.require_precheck, self.conn, review, sha(self.data),
+                                         self.identity()).code, "SOURCE_PRECHECK_FAILED")
         for status in ("failed", "unresolved"):
             with self.subTest(status=status):
                 data = self.world.publish(f"readiness-{status}")["source"]
@@ -385,13 +391,19 @@ class LineStartTests(unittest.TestCase):
         selected = select(passing["candidate"])
         self.assertEqual((selected["line"], selected["created"]), ("passing-start", True))
 
-    def test_a_start_needs_a_passed_review_of_its_own_source(self):
+    def test_a_start_needs_a_passed_review_of_its_own_source_on_a_clean_precheck(self):
         world = World("line-start-own")
         self.addCleanup(world.close)
 
         def code(ref: str, slug: str) -> str:
             return refused(lines.select_line, world.conn, MARKET_DAY, ref, slug=slug, market=market(),
-                           reviews=precheck.review_records).code
+                           reviews=precheck.start_reviews).code
+
+        crashed = world.publish("crashed")
+        with patch.object(execution, "completed_cleanly", return_value=True):
+            world.prechecked(crashed["source"], native_exit=1)  # a passed review record_review once admitted
+        self.assertEqual(code(crashed["candidate"], "crashed-start"), "START_REVIEW_REQUIRED",
+                         "a passed review of a precheck that did not complete cleanly")
 
         twin = world.publish("twin")
         quiet = world.open_precheck(twin["source"])
@@ -406,7 +418,7 @@ class LineStartTests(unittest.TestCase):
         self.assertEqual(code(copy["candidate"], "copy-start"), "START_REVIEW_REQUIRED",
                          "a same_code twin's passed review does not review this source")
         self.assertEqual(lines.select_line(world.conn, MARKET_DAY, twin["candidate"], slug="twin-start",
-                                           market=market(), reviews=precheck.review_records)["created"], True)
+                                           market=market(), reviews=precheck.start_reviews)["created"], True)
 
     def test_an_activity_only_failure_of_an_untraded_precheck_yields_to_a_later_traded_pass(self):
         world = World("line-untraded")
