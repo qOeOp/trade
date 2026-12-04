@@ -63,7 +63,8 @@ import time
 from nautilus_trader.model import Price, Venue
 from nautilus_trader.trading import Strategy
 
-from engine import history, klines, metrics, paper_checkpoint as checkpoint, paper_terms, strategy as strategy_runtime, warmup
+from engine import history, klines, metrics, paper_checkpoint as checkpoint, paper_terms, rest_pace, warmup
+from engine import strategy as strategy_runtime
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 
@@ -408,6 +409,7 @@ class Session:
             for state in source._metrics_owed(self.warm_at):
                 other = state["instrument_id"]
                 for ts_event in range(state["ts_event"], self.warm_at - metrics.VISIBLE_NS + 1, metrics.PERIOD_NS):
+                    rest_pace.reserve(klines.REST_BASE, len(metrics.ENDPOINTS), wait=True)  # as the Feed reads (#4226)
                     try:
                         row = source._metrics_read(other, ts_event, list(metrics.ENDPOINTS))
                     except Exception as exc:  # the network or an answer REST changed
