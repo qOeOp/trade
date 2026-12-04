@@ -53,7 +53,7 @@ export const COMMANDS = {
   },
   candidate_show: {
     description: "One candidate version: its description, parent, difference from the parent and source hash. The source text itself: ledger_sql \"SELECT CAST(source AS CHAR) AS source FROM candidate WHERE strategy_id='ID' AND revision=N\".",
-    input: z.object({ candidate: z.string().regex(/^[\w.-]{1,80}@\d{1,6}$/).describe("ID@N"), at }),
+    input: z.object({ candidate: z.string().regex(/^[A-Za-z0-9][\w.-]{0,99}@[1-9]\d{0,8}$/).describe("ID@N"), at }),
     argv: (i: { candidate: string; at?: string }) => ["candidate", "show", `--candidate=${i.candidate}`, ...opt("at", i.at)],
   },
   replay_report: {
