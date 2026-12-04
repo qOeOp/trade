@@ -17,9 +17,11 @@ test("a full budget and a host short of its headroom say which one stops the nex
     "The host has 2.4 GiB available and keeps 2.0 GiB free, too little for another paper run; stop one on the Runs page first");
 });
 
-test("with no paper run holding memory, stopping one is not offered", () => {
-  const why = full({ budget: 3072, reserved: 0, host_available: 600, headroom: 2048, free: 0, smallest: 896 });
-  assert.match(why, /^The host has 0\.6 GiB available/);
-  assert.doesNotMatch(why, /stop one/i);
-  assert.match(why, /no paper run holds any of it/);
+test("stopping a run is offered only when, with every run stopped, the smallest one would fit", () => {
+  const idle = full({ budget: 3072, reserved: 0, host_available: 1229, headroom: 2048, free: 0, smallest: 896 });
+  assert.match(idle, /^The host has 1\.2 GiB available.*; stopping runs cannot free that much: free memory on the host$/);
+  const short = full({ budget: 3072, reserved: 640, host_available: 1024, headroom: 2048, free: 0, smallest: 896 });
+  assert.match(short, /; stopping runs cannot free that much: free memory on the host$/, "1.0 GiB + 0.6 GiB is still under the headroom");
+  const small = full({ budget: 512, reserved: 0, host_available: null, headroom: 2048, free: 512, smallest: 640 });
+  assert.match(small, /; stopping runs cannot free that much: raise the paper budget \(TRADE_PAPER_MEMORY\)$/);
 });

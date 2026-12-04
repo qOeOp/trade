@@ -1,3 +1,3 @@
-- When no Paper run holds any of the paper memory and the host is short of it, the IDE no longer tells you to stop a
-  run on the Runs page: it says no run holds the memory and that it frees up only as other work on the host ends
-  (#4261).
+- When another Paper run does not fit the paper memory, the IDE offers to stop a run only when stopping every run would
+  make room for one, as the Paper daemon's own refusal says. Otherwise it says stopping runs cannot free that much and
+  names what can: freeing memory on the host, or raising the paper budget (`TRADE_PAPER_MEMORY`) (#4261).
