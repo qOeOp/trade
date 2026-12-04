@@ -149,8 +149,8 @@ class JudgmentTests(unittest.TestCase):
                            ("priority", "Line decision. Old line stopped; the user delegated the switch."),
                            ("priority", "Priority after trial 6: exits first"),
                            ("interpretation", "Line of the decision rule held"),
-                           ("priority", "Exits next; no change of approach due before trial 9"),
-                           ("interpretation", "This line decision rule held")):
+                           ("priority", "Exits next; the approach stays until trial 9"),
+                           ("interpretation", "Trial 7 held the edge; no change of approach.")):
             with self.subTest(accepted=body):
                 self.assertIsNone(judgments.check_decision_opening(kind, body))
         for kind, body in (("priority", "change of approach: chosen by the Agent"),
@@ -158,8 +158,8 @@ class JudgmentTests(unittest.TestCase):
                            ("interpretation", "Change of approach. chosen by the Agent"),
                            ("priority", "Next priority (change of approach): wider legs; chosen by the Agent"),
                            ("priority", "Next priority: change of approach. chosen by the user"),
-                           ("priority", "Round 4 [Line decision] stop; the user delegated it"),
-                           ("priority", "Round 4 - line decision - stop; the user delegated it")):
+                           ("priority", "Next priority: change-of-approach, wider legs; chosen by the user"),
+                           ("priority", "Round 4 [Line decision] stop; the user delegated it")):
             with self.subTest(kind=kind, body=body):
                 self.assertEqual(self.code(kind=kind, body=body), "DECISION_OPENING_INVALID")
         self.assertEqual(self.code(kind="priority", body="Change of approach. Exits next."), "APPROACH_CHOOSER_MISSING")

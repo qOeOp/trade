@@ -23,9 +23,8 @@ VARIANTS_LINE = re.compile(r"Evaluated variants: (0|[1-9][0-9]*)")
 # A priority body opening with one of these records a decision made for the user (research-round feedback.md,
 # research-start): readers match them exactly, so `judgment add` refuses near misses.
 DECISION_OPENINGS = ("Change of approach.", "Line decision.")
-# A decision named as a label anywhere on the first line (`Next priority (change of approach): ...`) is a near miss too.
-_LABELS = "|".join(re.escape(opening.rstrip(".").casefold()) for opening in DECISION_OPENINGS)
-DECISION_LABEL = re.compile(rf"[(\[]\s*(?:{_LABELS})\b|\b(?:{_LABELS})\s*[:.)\]—–-]")
+# On a priority's first line a decision named anywhere else (`Next priority (change of approach): ...`) is one too.
+DECISION_NAMED = re.compile(r"\b(?:" + "|".join(re.escape(o.rstrip(".").casefold()) for o in DECISION_OPENINGS) + r")\b")
 CHOOSERS = ("chosen by the Agent", "chosen by the user")
 CANDIDATE_ROLES = ("recommended", "parent", "control")  # with `about`, the judgment_subject.role ENUM
 TARGETS = ("candidate", "trial_id", "registration_id")
@@ -84,7 +83,7 @@ def check_decision_opening(kind: str, body: str) -> None:
     first = body.split("\n", 1)[0]
     near = " ".join(first.split()).casefold()
     if (not any(near.startswith(opening.rstrip(".").casefold()) for opening in DECISION_OPENINGS)
-            and DECISION_LABEL.search(near) is None):
+            and (kind != "priority" or DECISION_NAMED.search(near.replace("-", " ")) is None)):
         return
     if kind != "priority" or not first.startswith(DECISION_OPENINGS):
         raise refuse("DECISION_OPENING_INVALID", f"{first[:60]!r} is no exact decision opening on a priority judgment",
