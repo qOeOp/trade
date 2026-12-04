@@ -210,8 +210,9 @@ class JournalTests(unittest.TestCase):
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
         sealed = run_journal.readings(ROW, journal(), 0, None, None, None)
-        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"]),
-                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"]))
+        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
+                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
+        self.assertEqual(live["missing_bars"], 1, "the bar closing at 23:59 never came; the one at 23:58 did")
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
 

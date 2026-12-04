@@ -323,23 +323,27 @@ def late_bars(lines: list[dict]) -> int:
     return sum(len(item["late"]) for item in found.values())
 
 
-def missing_bars(lines: list[dict], stopped_ns: int | None) -> int:
-    """The one-minute bars each of the run's contracts (its started line's symbols) did not receive: every close in
-    (T, stop] that Binance would have sent more than engine.kline_events.LATE_NS before the stop, less the distinct
-    closes the journal took. A feed that comes up late, drops before the stop or never answers counts, as does one
-    down across a recovery."""
+def due_bars(lines: list[dict], stopped_ns: int | None) -> tuple[list[str], int, int]:
+    """(the run's contracts, the one-minute bars due for each, the last due close): every close after T (the started
+    line's input start) that Binance would have sent more than engine.kline_events.LATE_NS before the stop."""
     started = next((line for line in lines if line["kind"] == "started"), None)
     if started is None or not isinstance(started.get("input_start_ns"), int) or not stopped_ns:
-        return 0
+        return [], 0, 0
     start = started["input_start_ns"]
     # The closes start + k minutes - 1 ms, k from 1, with close + LATE_NS before the stop.
     due = max(0, (stopped_ns - LATE_NS + MILLISECOND_NS - start - 1) // MINUTE_NS)
-    last = start + due * MINUTE_NS - MILLISECOND_NS
+    return [instrument_id(symbol) for symbol in started.get("symbols") or ()], due, start + due * MINUTE_NS - MILLISECOND_NS
+
+
+def missing_bars(lines: list[dict], stopped_ns: int | None) -> int:
+    """The bars due for each of the run's contracts (due_bars) less the distinct closes the journal took: a feed that
+    comes up late, drops before the stop or never answers counts, as does one down across a recovery."""
+    contracts, due, last = due_bars(lines, stopped_ns)
     taken: dict[str, set[int]] = {}
     for line in lines:
-        if line["kind"] == "bar" and isinstance(line.get("ts_event"), int) and start < line["ts_event"] <= last:
+        if line["kind"] == "bar" and isinstance(line.get("ts_event"), int) and last - due * MINUTE_NS < line["ts_event"] <= last:
             taken.setdefault(str(line.get("instrument_id")), set()).add(line["ts_event"])
-    return sum(due - len(taken.get(instrument_id(symbol), ())) for symbol in started.get("symbols") or ())
+    return sum(due - len(taken.get(iid, ())) for iid in contracts)
 
 
 def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None, exit_code: int | None,

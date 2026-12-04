@@ -40,6 +40,7 @@ class Journal:
     last_bar_ns: int | None = None
     unreadable: int = 0
     late_bars: int = 0
+    closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
     # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
@@ -55,6 +56,9 @@ class Journal:
             if line["kind"] == "bar":
                 self.bars += 1
                 self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
+                count, latest = self.closes.get(str(line.get("instrument_id")), (0, 0))
+                if (line.get("ts_event") or 0) > latest:  # a contract's bars arrive in order: a repeat is no new close
+                    self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
                 if isinstance(line.get("ts_init"), int):
                     self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
             elif line["kind"] == "kline_event":
@@ -96,14 +100,23 @@ class Journal:
 def readings(row: dict, journal: Journal) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them."""
     return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
-        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars}
+        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars,
+        "missing_bars": missing_bars(journal)}
+
+
+def missing_bars(journal: Journal) -> int:
+    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: at
+    most a contract's latest close is not yet due."""
+    contracts, due, last = run_journal.due_bars(journal.lines, journal.lines[-1]["wall_ns"] if journal.lines else None)
+    taken = {iid: count - (latest > last) for iid, (count, latest) in journal.closes.items()}
+    return sum(due - taken.get(iid, 0) for iid in contracts)
 
 
 def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
     path, funding = run_journal.equity_path(lines)
     found = run_journal.readings(row, lines, unreadable, None, None, None, path_and_funding=(path, funding))
     return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
-                                        "fills", "orders_submitted", "positions_closed", "missing_bars",
+                                        "fills", "orders_submitted", "positions_closed",
                                         "protection_gaps", "started_ns")} | {
         "input_start_ns": next((line.get("until_ns") for line in lines if line["kind"] == "waiting"), None),
         "starting_balance_usdt": found["starting_balance_usdt"],

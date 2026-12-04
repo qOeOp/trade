@@ -60,7 +60,7 @@ def journal() -> list[dict]:
              instrument_id="BTCUSDT-PERP.BINANCE", stream_rate="0.0001",
              mark="100000", positions=[{"signed_qty": "0.01"}]),
         snapshot(START + 2 * MINUTE, "99990", "20"),
-        line("data_gap", START + 3 * MINUTE, missing_bars=2),  # bar of 23:59, missing until the stop
+        line("data_gap", START + 3 * MINUTE, missing_bars=2),
     ]
 
 
