@@ -261,7 +261,7 @@ class LiveTests(unittest.TestCase):
                         session.node.handle.return_value.stop.assert_not_called()
                         release.set()
                         future.result(timeout=1)
-                        observer.cache.orders.return_value = []  # nothing was sent
+                        observer.cache.orders.return_value = observer.cache.orders_inflight.return_value = []  # nothing was sent
                         with mock.patch.object(live_lifecycle.live_connection, "phantom", return_value=False):
                             live_lifecycle.Observer.observe(observer)
                         self.assertEqual((session.account_verified, session.native_flat, session.failed),
