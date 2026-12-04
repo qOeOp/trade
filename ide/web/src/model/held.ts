@@ -25,7 +25,10 @@ export function sidesHeld(spans: readonly (readonly [number, number, boolean])[]
 }
 
 /** Where any contract held a position between `start` and `end` (ms), and which way: every contract's
- *  spans (an open one running to `end`) as one timeline (sidesHeld). */
+ *  spans (an open one running to `end`) as one timeline (sidesHeld). The fills are split by contract once,
+ *  so each contract's spans read only its own. */
 export function heldSides(found: readonly Fill[], start: number, end: number, restarts: readonly Restart[] = []): Leaning[] {
-  return sidesHeld([...new Set(found.map((f) => f.symbol))].flatMap((s) => spans(found, s, restarts).map(([from, to, long]) => [Math.max(from, start), Math.min(to ?? end, end), long] as const)));
+  const bySymbol = new Map<string, Fill[]>();
+  for (const f of found) { const s = f.symbol, own = bySymbol.get(s); if (own) own.push(f); else bySymbol.set(s, [f]); }
+  return sidesHeld([...bySymbol].flatMap(([s, own]) => spans(own, s, restarts).map(([from, to, long]) => [Math.max(from, start), Math.min(to ?? end, end), long] as const)));
 }

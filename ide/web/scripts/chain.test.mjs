@@ -387,6 +387,18 @@ test("nothing is held across a restart: fills, spans and trade boxes start flat 
   assert.equal(boxes[0].long, true);
 });
 
+test("#4277: a pool's held sides read each fill's contract once, not once per contract", () => {
+  let reads = 0;
+  const found = Array.from({ length: 400 }, (_, i) => {
+    const symbol = `C${i % 40}USDT`, buy = Math.floor(i / 40) % 2 === 0;
+    return Object.defineProperty({ ms: 1000 + i, buy, px: 1, qty: 1, opening: buy, exit: null, line: { last_qty: "1" } }, "symbol", { get: () => { reads++; return symbol; } });
+  });
+  const sides = held.heldSides(found, 0, 2000), counted = reads;
+  const each = Array.from({ length: 40 }, (_, c) => paper.spans(found, `C${c}USDT`)).flat().map(([x, y, long]) => [x, y ?? 2000, long]);
+  assert.deepEqual(sides, held.sidesHeld(each), "the same timeline as every contract's spans");
+  assert.ok(counted <= 2 * found.length, `${counted} reads of 400 fills' contract`);
+});
+
 test("trades read a joined journal run by run: the same ids in two runs never meet", () => {
   const closed = (wall, ids, side) => [
     fill(wall, side, 0.01, { client_order_id: ids.open, position_id: "P-000" }),
