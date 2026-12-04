@@ -348,6 +348,16 @@ def stage_ok(stage) -> bool:
     return isinstance(stage, Mapping) and stage.get("state") == "exited" and stage.get("exit_code") == 0
 
 
+def completed_cleanly(capture: Mapping) -> bool:
+    """Whether a read_capture result is captured, its native and audit stages exited 0, its outcome completed and it
+    holds no runtime failure."""
+    stages, outcome = capture.get("stages"), capture.get("outcome")
+    stages = stages if isinstance(stages, Mapping) else {}
+    return (capture.get("status") == "captured" and stage_ok(stages.get("native")) and stage_ok(stages.get("audit"))
+            and isinstance(outcome, Mapping) and outcome.get("kind") == "completed"
+            and not capture.get("runtime_failures"))
+
+
 def _capture_files(workdir: Path, purpose: str, facts: Mapping,
                    outcome: Mapping | None = None) -> tuple[dict, dict[str, bytes]]:
     """(manifest entries, stored bytes) of what exists in the working directory, by the capture rule.

@@ -242,7 +242,10 @@ class RegisterTests(unittest.TestCase):
     def test_every_grid_source_needs_a_passing_review_and_no_prior_exposure(self):
         self.assertEqual(self.code(self.derived(prechecks={})), "SOURCE_PRECHECK_REQUIRED")
         failing = self.world.publish("fails its precheck")
-        review = self.world.prechecked(failing["source"], native_exit=1)
+        crashed = self.world.open_precheck(failing["source"])
+        capture(self.world.conn, crashed, failing["source"], native_exit=1)
+        review = precheck.record_review(self.world.profile, self.world.review_body(crashed, "failed", api={
+            "status": "failed", "note": "the native run exited 1"}), "reviewer-b")["review_id"]
         self.assertEqual(self.code(self.derived(grid=[failing["candidate"]], prechecks={failing["candidate"]: review})),
                          "SOURCE_PRECHECK_FAILED")
         explored = self.world.publish("explored first")

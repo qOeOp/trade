@@ -165,13 +165,13 @@ class PrecheckCacheTests(unittest.TestCase):
         original = self.checked()
         captured = execution.read_capture(world.conn, original["trial_id"])
         self.assertIn("reports/orders.csv", captured["files"])
-        self.review(original["trial_id"], "failed")
+        failed = self.review(original["trial_id"], "failed")
         world.scenario = {}
         with self.assertRaises(Refusal):
             reproduce.reproduce(original["trial_id"], world.output("later"), ledger=world.profile, market=world.market)
         self.assertEqual(execution.read_capture(world.conn, original["trial_id"])["stages"]["audit"]["exit_code"], 1)
-        passed = self.review(original["trial_id"])
-        self.assertEqual(refused(world.register, self.body(passed)).code, "SOURCE_PRECHECK_FAILED")
+        self.assertEqual(refused(self.review, original["trial_id"]).code, "REVIEW_INVALID")
+        self.assertEqual(refused(world.register, self.body(failed)).code, "SOURCE_PRECHECK_FAILED")
 
     def test_failed_review_of_a_clean_precheck_is_not_erased_by_regeneration(self):
         world = self.world
