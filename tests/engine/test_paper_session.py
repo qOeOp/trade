@@ -70,7 +70,7 @@ QUIET = minutes(*[("99500.0", "100500.0")] * 4)
 
 
 class SessionTests(unittest.TestCase):
-    def session(self, cls=Hooks, saved=None):
+    def session(self, cls=Hooks, saved=None, warm_at=2):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -78,7 +78,7 @@ class SessionTests(unittest.TestCase):
         (root / "events.jsonl").write_bytes(b"")
         backend.root.mkdir()
         loaded = SimpleNamespace(strategy_class=cls, warmup=())
-        result = Session(backend, mock.Mock(), loaded, saved, 1, 2, 2)
+        result = Session(backend, mock.Mock(), loaded, saved, 1, 2, warm_at)
         result.ready = True
         self.addCleanup(strategy_runtime.clear_failures)
         return result
@@ -296,6 +296,10 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual((session.held, session.supported, session.declared), (held, not held, True))
                 self.assertEqual(session.fallen, "the recovery crossed an unobserved funding settlement" if held
                                  else None)
+        # #4162: one between the process's start and its T is held too, not refused when the sources start
+        with mock.patch("engine.paper_session.time.time_ns", return_value=T - 2 * MINUTE_NS):
+            session = self.session(saved=saved, warm_at=T)
+        self.assertEqual((session.held, session.warm_at), (True, T))
         with mock.patch("engine.paper_session.time.time_ns", return_value=T):
             session = SessionTests.session(self, saved=saved)
             session.loaded = SimpleNamespace(strategy_class=Hooks, warmup=(("15-MINUTE", 3),))
