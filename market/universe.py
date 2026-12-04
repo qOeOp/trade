@@ -25,7 +25,7 @@ RULE = "usdt-perp-listed30d-v2"
 LISTED_DAYS = 30  # uncalibrated example value, fixed with the rule
 STABLECOINS = frozenset({"USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD"})
 # Index contracts by name, for when exchangeInfo no longer lists them (every one has archives).
-INDEX_ALIASES = frozenset({"ALLUSDT", "BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "FOOTBALLUSDT"})
+INDEX_ALIASES = frozenset({"ALLUSDT", "BLUEBIRDUSDT", "BTCDOMUSDT", "DEFIUSDT", "DOTECOUSDT", "FOOTBALLUSDT"})
 
 
 def classify_contract(symbol: str, exchange_info_item: dict | None) -> dict:
