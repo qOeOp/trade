@@ -4,7 +4,7 @@ import { test } from "node:test";
 import * as React from "react";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveTrading", "model/liveWallet"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveSettings", "model/liveTrading", "model/liveWallet"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -130,8 +130,12 @@ test("the account check waits for a key the server still holds and the leverage 
   assert.match(model.checkBlocker(input({ credentials: { live: [{ ...key, available: false }], demo: [] } }), true),
     /Save the Live API key again in Settings \(Account: API key\)/);
   assert.match(model.checkBlocker(input({}, { leverage: "0" }), true), /Needs a valid leverage first \(Strategy: Leverage\)/);
-  for (const brake of ["0", "x", "101"])
+  for (const brake of ["0", "x", "101", "", "0.00001"])
     assert.match(model.checkBlocker(input({}, { drawdown_brake: brake }), true), /Needs a valid drawdown brake first \(Limits & start: Drawdown brake\)/, brake);
+  for (const brake of [".5", "5.", "15.00001", " 10 "]) assert.equal(model.checkBlocker(input({}, { drawdown_brake: brake }), true), null, `Live takes ${brake} as sent`);
+  for (const duration of ["-5", "1.5", "x"])
+    assert.match(model.checkBlocker(input({}, { duration_seconds: duration }), true), /Needs a valid stop after first \(Limits & start: Stop after\)/, duration);
+  for (const duration of ["", "0", "60"]) assert.equal(model.checkBlocker(input({}, { duration_seconds: duration }), true), null, duration);
 });
 
 test("the Demo switch binds the demo key alone, never the live one, and checks no key permissions it cannot read", () => {

@@ -2,6 +2,7 @@ import { atom, useAtom } from "./atom";
 import { sessionRequired } from "./session";
 import { LIVE_UNAVAILABLE, type LiveTradingActions, type LiveTradingView } from "../model/liveTrading";
 import { liveHomePresentation } from "../model/liveTradingMap";
+import { brakeFraction, durationSeconds } from "../model/liveSettings";
 import { liveApi, LiveApiError } from "../lib/liveTradingApi";
 import { createLiveCommands, newLiveRunId, type LiveRequest } from "../lib/liveTradingCommands";
 import { polled } from "../lib/polled";
@@ -36,10 +37,11 @@ const writes: LiveTradingActions = {
   removeCredential: async (ref, environment) => { await client.invoke("credential_remove", `/credentials/${encodeURIComponent(ref)}/remove`, { credential_ref: ref }, () => ({ environment })); },
   prepare: (input) => {
     const id = newLiveRunId(), credential = home?.credentials[input.environment].find((item) => item.selected && !item.removed);
+    const seconds = durationSeconds(input.values.duration_seconds ?? null);  // anything else is sent as typed: Live refuses it
     return client.invoke("prepare", "/runs", { run_id: id }, () => ({
       run_id: id, candidate: input.candidate, symbols: [...input.symbols], credential_ref: credential?.credential_ref ?? "",
-      config: { environment: input.environment, drawdown_brake: String(Math.round(Number(input.values.drawdown_brake) * 1e4) / 1e6),
-        duration_seconds: input.values.duration_seconds ? Number(input.values.duration_seconds) : null,
+      config: { environment: input.environment, drawdown_brake: String(brakeFraction(input.values.drawdown_brake ?? "")),
+        duration_seconds: seconds === undefined ? Number(input.values.duration_seconds) : seconds,
         leverage: input.values.leverage },
     }));
   },

@@ -9,6 +9,9 @@ import { LiveNotifications } from "./LiveNotifications";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { useLiveEnvironment } from "../../state/liveWorkspace";
 
+/** A key or secret Live saves: nonempty, with no space or line break at either end (live/credentials.py). */
+const typed = (value: string) => value !== "" && value === value.trim();
+
 /** This component unmounts when closed; secrets live only in this form and its explicit save call, which keeps them in
  *  memory only until Live replies, so Send again can repeat that save (lib/liveTradingCommands.ts). */
 export function LiveCredentialsDialog({ view, actions, close }: {
@@ -29,7 +32,7 @@ export function LiveCredentialsDialog({ view, actions, close }: {
   };
   return <LiveDialogFrame notice={view.notice} open close={close} narrow title="Live settings" description="Exchange API keys for your Live runs, and where Live sends its notifications."
     footer={editing ? <><FormButton onClick={() => { clear(); edit(false); }}>Cancel editing</FormButton>
-      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || !key.trim() || !secret.trim()}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
+      <FormButton primary type="submit" form={form} disabled={!actions.saveCredentials || action.busy || !typed(key) || !typed(secret)}>{action.busy ? "Submitting…" : "Save credentials"}</FormButton></>
       : <FormButton onClick={close}>Done</FormButton>}>
     <div className="space-y-4">
       <LiveNoReplies view={view} actions={actions} which={(request) => request.action === "credential_save" || request.action === "credential_remove"} />
