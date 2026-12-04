@@ -184,6 +184,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REPRODUCTION_IMAGE_DIFFERS": ("Reproduce it without --image, or precheck the source again on the new image.",),
     "REPRODUCTION_CONFIG_DIFFERS": ("The run cannot move to this image: keep it as history on the image it reached; "
                                     "a line that needs it there restarts under the new identity.",),
+    "RUN_NOT_FINGERPRINTED": ("The run cannot be reproduced: read its failure_reasons with `ledger sql` on the `run` "
+                              "table, and register the repaired source with retry_of naming the run's registration.",),
     "REPRODUCTION_MISMATCH": ("Diagnose the kept directory; reproduce the run (replay.reproduce) and read native detail with "
                               "the directory and the trial ID it returned.",),
     # Judgments

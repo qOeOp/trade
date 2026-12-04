@@ -105,8 +105,7 @@ class ReproduceTests(unittest.TestCase):
 
     def test_a_different_or_absent_fingerprint_refuses_and_keeps_the_directory(self):
         cases = [(self.fingerprinted, {"fills": {"rows": 3}}, "changed"),
-                 (self.fingerprinted, None, "stage-failed"),
-                 (self.unprinted, None, "never-recorded")]
+                 (self.fingerprinted, None, "stage-failed")]
         for trial_id, computed, name in cases:
             self.world.fingerprint = computed
             with self.subTest(name=name):
@@ -116,6 +115,33 @@ class ReproduceTests(unittest.TestCase):
             self.assertTrue((self.world.output(name) / "reports").is_dir())
         self.assertEqual(refused(self.reproduce, 9999, "unknown").code, "UNKNOWN_RUN")
 
+    def test_a_run_without_a_recorded_fingerprint_is_refused_before_any_trial(self):
+        """#4239: the reproduction's explore trial would expose the source and lock out retry_of."""
+        count = lambda: self.world.service.sql(self.world.profile, "SELECT COUNT(*) FROM trial")[0][0]
+        before = count()
+        self.world.fingerprint = FINGERPRINT
+        caught = refused(self.reproduce, self.unprinted, "never-recorded")
+        self.assertEqual((caught.code, caught.write_status, count()), ("RUN_NOT_FINGERPRINTED", "not_written", before))
+        self.assertFalse(self.world.output("never-recorded").exists())
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class InvalidRunRetryTests(unittest.TestCase):
+    """#4239: reproducing an invalid run leaves its registration's stated repair, retry_of, admitted."""
+
+    def test_retry_of_is_admitted_after_reproducing_an_invalid_run(self):
+        world = ReplayWorld("reproduce_invalid_retry")
+        self.addCleanup(world.close)
+        published = world.publish("v1", parent=None)
+        body = world.body([published["candidate"]], {published["candidate"]: world.prechecked(published["source"])})
+        registration = world.register(body)["registration_id"]
+        world.fingerprint = None
+        trial_id = entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, RUNNER_ARGV,
+                             registration=registration)["trial_id"]
+        world.fingerprint = FINGERPRINT
+        self.assertEqual(refused(reproduce.reproduce, trial_id, world.output("invalid"), ledger=world.profile,
+                                 market=world.market).code, "RUN_NOT_FINGERPRINTED")
+        self.assertIn("registration_id", world.register({**body, "retry_of": registration}))
 
 @unittest.skipUnless(BINARY, SKIP)
 class HistoryReproduceTests(unittest.TestCase):
