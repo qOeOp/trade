@@ -157,13 +157,16 @@ def quote_month(job: dict) -> dict:
     held: dict[str, pa.Buffer] = {}
 
     def trades(low: int) -> pa.Table:
-        """One UTC day's stored trades, from the file holding it."""
+        """One UTC day's stored trades, from the file holding it. A file no longer read is let go: the month before
+        is read only for its last day, and its mapped pages would otherwise stay resident beside the month's."""
         found: list[pa.RecordBatch] = []
-        for entry in job["trades"]:
-            if entry.start_ms < low + DAY and entry.end_ms > low:
-                if entry.relative not in held:
-                    held[entry.relative] = files.file_bytes(market, entry)
-                found += files.file_batches(held[entry.relative], files.AGG_TRADE, None, low, low + DAY)
+        wanted = [entry for entry in job["trades"] if entry.start_ms < low + DAY and entry.end_ms > low]
+        for relative in set(held) - {entry.relative for entry in wanted}:
+            del held[relative]
+        for entry in wanted:
+            if entry.relative not in held:
+                held[entry.relative] = files.file_bytes(market, entry)
+            found += files.file_batches(held[entry.relative], files.AGG_TRADE, None, low, low + DAY)
         return pa.Table.from_batches(found, files.AGG_TRADE.schema)
 
     state = State()

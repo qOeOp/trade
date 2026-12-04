@@ -4,11 +4,13 @@ exports that read it."""
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+import gc
 from pathlib import Path
 import random
 import tempfile
 import unittest
 from unittest.mock import patch
+import weakref
 
 import pyarrow as pa
 
@@ -284,16 +286,37 @@ class EveTests(unittest.TestCase):
         them, else from the archive, the same bytes either way."""
         cache = tempdir(self.addCleanup, prefix="market-cache-")
         made = {}
+        buffers: dict[str, weakref.ref] = {}
+        alive: list[str] = []
+        file_bytes, derive = files.file_bytes, quotes.derive
+
+        def mapped(market, entry):
+            found = file_bytes(market, entry)
+            buffers[entry.relative] = weakref.ref(found)
+            return found
+
+        def deriving(table, tick, state, label):
+            if label >= "BTCUSDT 2025-02":
+                gc.collect()
+                alive.extend(relative for relative, ref in buffers.items()
+                             if relative.startswith("agg_trade/2025-01/") and ref() is not None)
+            return derive(table, tick, state, label)
+
         with serving(exchange(gap=False)):
             for months in ((JAN, FEB), (FEB,)):
                 profile = directory(self.addCleanup)
                 store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda _: None)
                 for month in months:
                     aggtrades.import_month(profile, month, cache, ["BTCUSDT"], log=lambda _: None)
-                with patch.object(sources, "fetch_archive", wraps=sources.fetch_archive) as fetched:
+                with (patch.object(sources, "fetch_archive", wraps=sources.fetch_archive) as fetched,
+                      patch.object(files, "file_bytes", side_effect=mapped),
+                      patch.object(quotes, "derive", side_effect=deriving)):
                     found = quotes.import_quotes(profile, FEB, cache, ["BTCUSDT"], log=lambda _: None)
                 held = Path(profile["root"]) / "quote" / "2025-02" / "BTCUSDT.parquet"
                 made[months] = (held.read_bytes(), found["per_symbol"]["BTCUSDT"]["eve"], fetched.call_count)
         self.assertEqual(made[(JAN, FEB)][1:], (True, 0))  # January's file: no archive read
+        # January's file is read for its last day only: let go before February's days are derived.
+        self.assertIn("agg_trade/2025-01/BTCUSDT.parquet", buffers)
+        self.assertEqual(alive, [])
         self.assertEqual(made[(FEB,)][1:], (True, 1))  # the eve's archive
         self.assertEqual(made[(JAN, FEB)][0], made[(FEB,)][0])
