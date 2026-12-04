@@ -21,7 +21,7 @@ def line_testing(ledger, line: str, at: str | None = None) -> dict:
             return {trial_id for trial_id, reading in report_candidates.assess_runs(conn, trial_ids, checker, records).items()
                     if reading["economic_evidence_available"]}
         testing = status.multiple_testing(conn, line, status.counted_trials(conn)["counted"], available)
-        passed, _ = status.passed_research_runs(conn, checker, records, line_ids=[record["line_id"]])
+        passed, _ = report_candidates.passed_research_runs(conn, checker, records, line_ids=[record["line_id"]])
         ranges = {str(trial_id): status.deflated_range(facts, testing)
                   for trial_id, facts in measures.runs_facts(conn, [row["trial_id"] for row in passed])}
         return {"ledger_commit": db.head_commit(conn), "multiple_testing": testing, "deflated_sharpe": ranges}

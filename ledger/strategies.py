@@ -58,6 +58,15 @@ def header_lines(source: bytes) -> dict[str, str]:
     return found
 
 
+def _stance(line: str) -> str:
+    return line.partition("|")[0].rpartition(":")[2].strip()
+
+
+def stances_of(source: bytes) -> dict[str, str]:
+    """The stance each duty line of a strategy file's header states (header_lines), by duty ID, as written."""
+    return {duty: _stance(line) for duty, line in header_lines(source).items()}
+
+
 def check_header(source: bytes) -> None:
     """The file header holds a line for each of the 27 duties, `ID title: stance | reason | source label` (the
     template `candidate new` writes), its stance one of STANCES and a hard contract's never `not applicable`."""
@@ -66,7 +75,7 @@ def check_header(source: bytes) -> None:
     if missing:
         raise refuse("DUTY_HEADER_INVALID", "the file header has no duty line for " + ", ".join(missing),
                      missing=tuple(missing))
-    stances = {duty: line.partition("|")[0].rpartition(":")[2].strip() for duty, line in lines.items()}
+    stances = {duty: _stance(line) for duty, line in lines.items()}
     invalid = sorted(duty for duty, stance in stances.items()
                      if stance not in STANCES or (duty in HARD_CONTRACTS and stance == "not applicable"))
     if invalid:
