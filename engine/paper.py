@@ -940,12 +940,10 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
         session.working = session.backend.open_contracts()
     if accounts:
         # A held checkpoint has the account and no source state: of a source without the protocol, or of one with
-        # it whose earlier recovery fell back to held (Session.hold), the only cut that leaves its state out.
+        # it whose earlier recovery fell back to held, which the Session already holds (Session.hold).
         sources = bool((session.saved or {}).get("sources"))
-        if len(accounts) != 1 or sources and not session.declared:
+        if len(accounts) != 1 or sources and not session.declared or session.supported and not sources:
             raise checkpoint.fail("native accounts and checkpoint strategy state disagree")
-        if session.supported and not sources:
-            session.hold("an earlier recovery of this run was held")
         original = next(iter(accounts.values()))
         if "SANDBOX" not in str(original.id):
             raise checkpoint.fail("the checkpoint account is not a Sandbox account")

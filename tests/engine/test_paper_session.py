@@ -74,7 +74,8 @@ class SessionTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        backend = SimpleNamespace(output=root, root=root / "recovery", snapshot=mock.Mock(return_value={}))
+        backend = SimpleNamespace(output=root, root=root / "recovery", snapshot=mock.Mock(return_value={}),
+                                  accounts=lambda: {"SANDBOX-001": object()})
         (root / "events.jsonl").write_bytes(b"")
         backend.root.mkdir()
         loaded = SimpleNamespace(strategy_class=cls, warmup=())
@@ -285,6 +286,23 @@ class SessionTests(unittest.TestCase):
         session.start(lambda: seen.append("ETH"))
         self.assertEqual(seen, ["recorder", "BTC", "ETH"])
 
+    def test_a_recovery_of_a_held_checkpoint_is_held_before_resumed_is_journalled(self):
+        """#4228: a checkpoint with the account and no source state was cut by a held recovery; the Session holds the
+        next one at once, so engine.paper._main follows `resumed` with the refusal paper compare reads (held_since).
+        A waiting checkpoint (no account) is not held, and a source without the protocol is held without a refusal."""
+        saved = {"sources": {}, "cut_ns": T, "recorder": {"funding": {}}}
+        for cls, accounts, fallen in ((Hooks, {"a": object()}, "an earlier recovery of this run was held"),
+                                      (Hooks, {}, None), (Empty, {"a": object()}, None)):
+            with self.subTest(cls=cls.__name__, accounts=bool(accounts)):
+                temporary = tempfile.TemporaryDirectory()
+                self.addCleanup(temporary.cleanup)
+                root = Path(temporary.name)
+                (root / "events.jsonl").write_bytes(b"")
+                backend = SimpleNamespace(output=root, root=root / "recovery", accounts=lambda value=accounts: value)
+                session = Session(backend, mock.Mock(), SimpleNamespace(strategy_class=cls, warmup=()), saved, 1, 2, T)
+                self.assertEqual(session.fallen, fallen)
+                self.assertEqual(session.held, bool(accounts) or cls is Empty)
+
     def test_a_recovery_that_crossed_a_funding_settlement_is_held_instead(self):
         """The source would never see the settlement as it happened (user decision 2026-11-17): the run is held, as one
         of a source without the protocol, and no aggregation is back-filled for it."""
@@ -339,7 +357,8 @@ class BackfillTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        backend = SimpleNamespace(output=root, root=root / "recovery", snapshot=mock.Mock(return_value={}))
+        backend = SimpleNamespace(output=root, root=root / "recovery", snapshot=mock.Mock(return_value={}),
+                                  accounts=lambda: {"SANDBOX-001": object()})
         (root / "events.jsonl").write_bytes(b"")
         backend.root.mkdir()
         loaded = SimpleNamespace(strategy_class=Hooks, warmup=warmup)
@@ -825,7 +844,8 @@ class HeldTests(unittest.TestCase):
         saved = {"sources": {}, "cut_ns": 0, "recorder": {"funding": {IID: 100}}}
         session = self.session(Empty, saved=saved)
         self.assertTrue(session.held)
-        self.assertFalse(self.session(saved=saved).held, "a recovery-capable source is restored, not held")
+        restored = {**saved, "sources": {IID: {"cadence": {}}}, "recorder": {"funding": {}}}
+        self.assertFalse(self.session(saved=restored).held, "a recovery-capable source is restored, not held")
         account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
         session.ready, session.expected_starts, session.warm_at = False, 2, T
         session.cache = SimpleNamespace(account_for_venue=lambda _: account, orders=list)
@@ -841,10 +861,10 @@ class HeldTests(unittest.TestCase):
         the gap it already journalled."""
         saved = {"sources": {}, "cut_ns": 0, "recorder": {
             "minute": 1, "marks": {}, "funding": {}, "protection": {"since": {"P-1": 0}, "reported": ["P-1"]}}}
-        for cls, again in ((Empty, ["P-1"]), (Hooks, [])):
+        for cls, sources, again in ((Empty, {}, ["P-1"]), (Hooks, {IID: {"cadence": {}}}, [])):
             with self.subTest(cls=cls.__name__):
                 recorder = SimpleNamespace(gaps=protection.Gaps(), cadence={})
-                self.session(cls, saved=saved).restore_recorder(recorder)
+                self.session(cls, saved={**saved, "sources": sources}).restore_recorder(recorder)
                 self.assertEqual(recorder.gaps.since, {"P-1": 0})
                 self.assertEqual(recorder.gaps.update(T, ["P-1"]), again)
                 self.assertEqual(recorder.gaps.update(T + 1, ["P-1"]), [], "once per gap")

@@ -234,6 +234,10 @@ class Session:
         self.stopped_ns: int | None = None  # when a pause stopped the node (before_stop)
         # (what is handed, the instant the order would have worked from, the receiver's minutes up to T, its contract)
         self.handing: tuple | None = None
+        if saved and self.declared and not saved.get("sources") and backend.accounts():
+            # A held checkpoint (the account and no source state): an earlier recovery of the run fell back (`hold`),
+            # so this one is held too, before engine.paper._main journals `resumed` and its refusal (#4228).
+            self.hold("an earlier recovery of this run was held")
         # A recovery's T, and the start of the bucket the checkpoint was cut in of each aggregation it back-fills.
         self.warm_at, self.since = self.crossed(warm_at)
         if self.missed_settlement(self.warm_at):

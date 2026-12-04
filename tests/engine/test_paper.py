@@ -1334,9 +1334,9 @@ class SandboxConfigTests(unittest.TestCase):
                                                                                        paper.Currency.from_str("USDT")))
         planned = [paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY, None, None, None)]  # type: ignore[arg-type]
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
-        # A source with the protocol whose checkpoint has the account and no state was held by an earlier recovery
-        # (Session.hold): it is held again.
-        for supported, sources, refuses in ((False, {}, False), (True, {}, False), (False, {"BTC": {}}, True),
+        # A source with the protocol whose checkpoint has the account and no state was held by an earlier recovery:
+        # the Session holds it again before the node is built, so a node asked to restore it is refused.
+        for supported, sources, refuses in ((False, {}, False), (True, {}, True), (False, {"BTC": {}}, True),
                                             (True, {"BTC": {}}, False)):
             with self.subTest(supported=supported, sources=sources):
                 session = paper.Session.__new__(paper.Session)
@@ -1360,8 +1360,6 @@ class SandboxConfigTests(unittest.TestCase):
                 added = node.add_strategy.call_args.args[0]
                 self.assertEqual(isinstance(added, paper.Holder), not (supported and sources))
                 self.assertEqual(configure.called, bool(supported and sources))
-                self.assertEqual(session.fallen, "an earlier recovery of this run was held" if supported and not sources
-                                 else None)
 
     def test_the_sandbox_takes_the_contracts_matching_terms_a_replay_venue_takes(self):
         """liquidity_consumption and queue_position come from the account contract, as in engine.run.add_venue, so
