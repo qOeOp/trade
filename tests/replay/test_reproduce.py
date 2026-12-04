@@ -9,10 +9,12 @@ import unittest
 from unittest.mock import patch
 
 from engine import config as engine_config
-from ledger import execution, metrics, strategies, trials
+from ledger import db, execution, metrics, strategies, trials
 from registration import reproduction
 from shared.refusals import refuse
-from registration import comparability, register, runner as registration_runner, seams as registration_seams
+from shared.errors import Refusal
+from registration import comparability, inputs as registration_inputs, register, runner as registration_runner
+from registration import seams as registration_seams
 from replay import entry, reproduce
 from report import runs, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, RUNTIME, SKIP, context, sha
@@ -113,6 +115,34 @@ class ReproduceTests(unittest.TestCase):
                              ("REPRODUCTION_MISMATCH", "written"), "the reproduction's own trial was committed")
             self.assertTrue((self.world.output(name) / "reports").is_dir())
         self.assertEqual(refused(self.reproduce, 9999, "unknown").code, "UNKNOWN_RUN")
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class HistoryReproduceTests(unittest.TestCase):
+    """#4241: a line's history run is a sealed run like the others (its own world: it begins the line's closing)."""
+
+    def test_a_history_run_reproduces(self):
+        world = ReplayWorld("reproduce_history")
+        self.addCleanup(world.close)
+        published = world.publish("h1", parent=None)
+        with db.connect(world.profile, "reader") as conn:
+            revision = strategies.candidate_by_sha(conn, published["source_sha256"])
+        parsed = registration_runner.runner_inputs(list(RUNNER_ARGV))
+        exported = registration_inputs.market_inputs(world.market, MARKET_DAY, parsed["window"], parsed["selection"],
+                                                     None, True, world.profile, **parsed["tracks"])
+        world.fingerprint = FINGERPRINT
+        try:
+            sealed = entry.seal(world.profile, revision, RUNTIME["image_ref"], exported, list(RUNNER_ARGV), None, None,
+                                market=world.market, history=world.line["line_id"])
+        finally:
+            registration_inputs.cleanup(exported)
+        self.assertEqual(sealed["status"], "passed")
+        try:
+            done = reproduce.reproduce(sealed["trial_id"], world.output("history"), ledger=world.profile,
+                                       market=world.market)
+        except Refusal as caught:
+            self.fail(f"the history run is not reproduced: {caught}")
+        self.assertEqual((done["trial_id"], done["fingerprints_match"]), (sealed["trial_id"], True))
 
 
 @unittest.skipUnless(BINARY, SKIP)
