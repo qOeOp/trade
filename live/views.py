@@ -369,7 +369,11 @@ def _gate(rows):
                        "reasons": [reason for reason in reasons if reason in GATE_REASONS] if reasons else [],
                        "socket": _text(row.get("socket"), re.compile(r"[A-Za-z0-9_.:/ -]{1,200}\Z")),
                        "status": _text(row.get("status"), re.compile(r"[A-Z_]{1,40}\Z"))})
-    return result[-MAX_ROWS:]
+    # Entries held or refused while the gate stays closed can outnumber the last rows; the gate's state keeps, beyond
+    # them, its latest reopening and each closing since (the engine writes one per new reason), or it reads as open.
+    opened = max((i for i, item in enumerate(result) if item["event"] == "entries_opened"), default=-1)
+    return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i == opened
+            or (i > opened and item["event"] in ("entries_closed", "connection_lost"))]
 
 
 def _held_verdict(row) -> dict:
