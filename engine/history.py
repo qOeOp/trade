@@ -425,6 +425,24 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
                                        base=base), flush=True)
 
 
+def release(state: dict) -> None:
+    """(Paper and Live) Drop what a completed warm-up no longer reads, held otherwise for the whole run (#4267): its
+    histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. The
+    warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill). Once
+    every instance's warm-up is over, the pre-read, the primed minutes and the funding table go too: only fetch, at T,
+    reads them. On POOL, not the node's thread: a failed instance's read may still hold the table's lock."""
+    state.update(received={}, delivered={}, settlements=None, thread=None,
+                 expected={key: bars for key, bars in state["expected"].items() if key[0] == "warm"})
+    if all(other["done"] for other in STATES.values()):
+        POOL.submit(_forget_reads)
+
+
+def _forget_reads() -> None:
+    PREREAD.clear()
+    PRIMED.clear()
+    TABLE.clear()
+
+
 def _same(found, expected) -> bool:
     """Whether the bars are equal as to_dict gives them (each price's and size's value and precision too), without
     to_dict: it decodes JSON, and a pool's warm-up answers compared that way took 40 % of a slow node's event loop."""
@@ -651,6 +669,8 @@ class Warming:
             state["delivered"][warmup.FUNDING] = settled
             self._source_on_historical_funding_rates(list(settled))
         self._warming_begin()
+        if state["fetch"] is not None:
+            release(state)
 
     def _warming_stop(self, code: str, text: str) -> None:
         state = self._warming_state()
