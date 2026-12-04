@@ -152,9 +152,10 @@ def witness(conn: db.LedgerConnection, commit: str | None, tsa_url: str | None =
         return {**result, "status": "failed", "stamped_at": None, "reason": "WITNESS_UNAVAILABLE"}
     moment = token_time(token, commit, nonce)
     registration_id, created_at = registered
-    earliest = created_at.replace(tzinfo=UTC)
-    if moment.microsecond == 0:  # a whole-second genTime is compared at its own resolution
-        earliest = earliest.replace(microsecond=0)
+    # Both bounds allow CLOCK_TOLERANCE: created_at is the Dolt server's clock and the upper bound the CLI host's,
+    # clocks the operator controls. The ordering guarantee is the authority's signature over the commit hash, which
+    # cannot exist before the commit.
+    earliest = created_at.replace(tzinfo=UTC) - CLOCK_TOLERANCE
     if moment < earliest or moment > datetime.now(UTC) + CLOCK_TOLERANCE:
         raise _invalid(commit, "has a genTime before the registration or after the local clock")
 
@@ -191,7 +192,7 @@ def registration_stamp(conn: db.LedgerConnection, registration_id: int) -> tuple
 
 def sync_witness(conn: db.LedgerConnection, tsa_url: str | None = None) -> dict:
     """Timestamp the commit of every validation registration that has no token yet, oldest first; each
-    witnessed or failed commit comes with the registration it added."""
+    witnessed or failed commit (a refused one with its refusal code) comes with the registration it added."""
     pending = conn.rows(
         "SELECT d.to_commit, d.to_registration_id FROM dolt_diff_validation_registration d WHERE d.diff_type = 'added' "
         "AND NOT EXISTS (SELECT 1 FROM witness w WHERE w.registration_id = d.to_registration_id) "
@@ -199,7 +200,10 @@ def sync_witness(conn: db.LedgerConnection, tsa_url: str | None = None) -> dict:
     (already,), = conn.rows("SELECT COUNT(*) FROM witness")
     witnessed, failed = [], []
     for commit, registration_id in pending:
-        outcome = witness(conn, commit, tsa_url)
+        try:
+            outcome = witness(conn, commit, tsa_url)
+        except Refusal as exc:  # the refusal stays this commit's; later registrations still get their witness
+            outcome = {"status": "failed", "reason": exc.code}
         if outcome["status"] == "stamped":
             witnessed.append({"commit": commit, "registration_ids": [registration_id],
                               "stamped_at": outcome["stamped_at"]})

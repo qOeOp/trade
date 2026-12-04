@@ -185,3 +185,31 @@ class WitnessLedgerTests(unittest.TestCase):
         self.assertNotIn(first, [item["commit"] for item in synced["witnessed"]])
         self.assertGreaterEqual(synced["already"], 1)
         self.assertEqual(witness.sync_witness(self.conn)["witnessed"], [])
+
+    def ahead(self, commits: dict[str, timedelta]):
+        """Patch the registration lookup so each named commit's created_at reads as its Dolt host ahead by that much."""
+        real = witness._registered
+
+        def shifted(conn, commit):
+            found = real(conn, commit)
+            return found if found is None else (found[0], found[1] + commits.get(commit, timedelta()))
+
+        return patch.object(witness, "_registered", side_effect=shifted)
+
+    def test_an_honest_token_from_a_fast_dolt_clock_is_kept_within_the_tolerance(self):
+        commit = self.register("fast clock")
+        with self.ahead({commit: timedelta(seconds=2)}):
+            self.assertEqual(self.stamp(commit)["status"], "stamped")
+        late = self.register("far ahead")
+        with self.ahead({late: witness.CLOCK_TOLERANCE + timedelta(minutes=1)}):
+            self.assertEqual(refused(self.stamp, late).code, "WITNESS_INVALID")
+
+    def test_sync_records_a_refused_commit_and_goes_on_with_the_rest(self):
+        witness.sync_witness(self.conn)  # earlier tests' registrations are not this test's subject
+        refused_commit, later = self.register("sync-refused"), self.register("sync-later")
+        with self.ahead({refused_commit: timedelta(days=1)}):
+            synced = witness.sync_witness(self.conn)
+        self.assertEqual([(item["commit"], item["reason"]) for item in synced["failed"]],
+                         [(refused_commit, "WITNESS_INVALID")])
+        self.assertEqual([item["commit"] for item in synced["witnessed"]], [later])
+        self.assertIsNone(witness.stamped_at(self.conn, refused_commit))
