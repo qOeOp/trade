@@ -481,7 +481,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
 
 
 class ReadWeightTest(unittest.TestCase):
-    """Account reads weigh what Binance counts (#4225) and wait for this host's share of its 2 400 a minute."""
+    """Account reads weigh what Binance counts (#4225) and wait for its 2 400 a minute, beside the warm-up's half."""
 
     SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"]
 
@@ -531,11 +531,13 @@ class ReadWeightTest(unittest.TestCase):
             self.assertEqual(len({at for at, _, _ in self.sent[first:]}), 1)
         heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
                        for begin, _, _ in self.sent)
-        self.assertLessEqual(heaviest, rest_pace.WEIGHT_PER_MINUTE)
-        self.assertGreater(self.now, 60)  # the burst was spread, not sent at once
+        self.assertLessEqual(heaviest, 2400)  # Binance's, per IP
+        self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
 
-    def test_a_starts_read_records_each_contracts_commission(self):
+    def test_a_starts_read_records_each_contracts_commission_unheld_by_a_warm_up(self):
+        for _ in range(rest_pace.WEIGHT_PER_MINUTE // 2):  # the warm-up's klines spent their half of the minute
+            rest_pace.take("https://fapi.binance.com/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=499")
         snapshot = self.client().snapshot(self.SYMBOLS, fees=True)
         self.assertEqual(snapshot["symbols"]["DOGEUSDT"]["commission"]["takerCommissionRate"], "0.0005")
         self.assertEqual(sum(weight for _, _, weight in self.sent), 101 + 28 * len(self.SYMBOLS))

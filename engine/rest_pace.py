@@ -3,9 +3,11 @@
 Binance limits an IP to 2 400 request weight a minute on ``fapi/v1`` and to 500 ``fundingRate`` and ``fundingInfo``
 requests in 5 minutes (USDⓈ-M general info, "Limits"). A read waits until it fits half of each, over a sliding window,
 so another run on the same host keeps the rest: a warm-up of hundreds of contracts then spreads over minutes instead of
-drawing a ban (#4143), and so do Live's account reads (engine.live_venue, #4225). ``futures/data`` (engine.metrics) has
-1 000 requests in 5 minutes, and all of them: every contract's row falls due at the same moment, so half would skip rows
-of runs Binance serves whole (reserve). engine.binance_ban still holds a host Binance banned.
+drawing a ban (#4143). Live's account reads (engine.live_venue, #4225) are paced in the same weight budget, but up to
+all of the minute's: an entry's or a connection's must answer within 30 s, so a warm-up's reads never hold them back.
+``futures/data`` (engine.metrics) has 1 000 requests in 5 minutes, and all of them: every contract's row falls due at
+the same moment, so half would skip rows of runs Binance serves whole (reserve). engine.binance_ban still holds a host
+Binance banned.
 """
 from __future__ import annotations
 
@@ -52,18 +54,20 @@ _spent: dict[str, collections.deque[tuple[float, int]]] = {}
 _lock = threading.Lock()
 
 
-def take(url: str, clock=None, sleep=None) -> None:
-    """Wait until a read of `url` fits its budget, then count it."""
+def take(url: str, clock=None, sleep=None, *, account: bool = False) -> None:
+    """Wait until a read of `url` fits its budget, then count it; an `account` read fits all of Binance's minute."""
     found = cost(url)
     if found is not None:
-        _wait(*found, clock or time.monotonic, sleep or time.sleep, count=True)
+        budget, units, window, size = found
+        _wait(budget, units, window, 2 * size if account else size, clock or time.monotonic, sleep or time.sleep,
+              count=True)
 
 
 def room(origin: str, units: int, clock=None, sleep=None) -> None:
-    """Wait until `origin`'s weight budget has `units` free (all of it, for more), without counting them: reads that must
-    be answered close together (an account observation) then wait before the first one, not between them."""
-    _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, WEIGHT_PER_MINUTE), 60.0, WEIGHT_PER_MINUTE,
-          clock or time.monotonic, sleep or time.sleep, count=False)
+    """Wait until `origin`'s weight budget has `units` free for account reads (all of it, for more), without counting
+    them: the reads of one account observation then wait before the first one, not between them."""
+    _wait(f"{urllib.parse.urlsplit(origin).netloc} weight", min(units, 2 * WEIGHT_PER_MINUTE), 60.0,
+          2 * WEIGHT_PER_MINUTE, clock or time.monotonic, sleep or time.sleep, count=False)
 
 
 def _wait(budget: str, units: int, window: float, size: int, clock, sleep, *, count: bool) -> None:

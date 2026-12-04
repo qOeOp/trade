@@ -118,8 +118,8 @@ class BinanceReadOnly:
     def _get_once(self, path: str, params: dict):
         """One signed (when private) GET; a failure worth another attempt raises _Passing."""
         headers = {}
-        # Binance's weight of the read, within this host's share; before the venue's time a signed read carries
-        rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params))
+        # Binance's weight of the read, within its minute; before the venue's time a signed read carries
+        rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params), account=True)
         if path in self.PRIVATE:
             params = {**params, "timestamp": self.server_time(), "recvWindow": 5000}
             headers["X-MBX-APIKEY"] = self.credentials.api_key
