@@ -239,6 +239,31 @@ class RegisterTests(unittest.TestCase):
                          "one registration has one parent")
         self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
 
+    def test_a_grid_checks_every_source_against_one_read_of_the_failed_code(self):
+        """#4282: the failed reviews' sources are read and parsed once per registration, not once per grid source."""
+        failed = self.world.publish("failed code")
+        review = self.world.prechecked(failed["source"])
+        trial_id = precheck.read_review(self.world.conn, review)["trial_id"]
+        precheck.record_review(self.world.profile, self.world.review_body(
+            trial_id, "failed", causal={"status": "failed", "note": "reads the next close"}), "reviewer-f")
+        grid = [self.world.publish(tag) for tag in ("grid one", "grid two", "grid three")]
+        body = self.derived(grid=[item["candidate"] for item in grid],
+                            prechecks={item["candidate"]: self.world.prechecked(item["source"]) for item in grid})
+        read, scans = db.LedgerConnection.dicts, []
+
+        def dicts(conn, statement, params=None):
+            if "SELECT source_sha256, source FROM candidate" in statement:
+                scans.append(statement)
+            return read(conn, statement, params)
+
+        class Checked(Exception):
+            pass
+        with patch.object(db.LedgerConnection, "dicts", dicts), \
+                patch.object(register, "_check_exposure", side_effect=Checked):
+            with self.assertRaises(Checked):
+                self.world.register(body)
+        self.assertEqual(len(scans), 1)
+
     def test_every_grid_source_needs_a_passing_review_and_no_prior_exposure(self):
         self.assertEqual(self.code(self.derived(prechecks={})), "SOURCE_PRECHECK_REQUIRED")
         failing = self.world.publish("fails its precheck")
