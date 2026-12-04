@@ -2,7 +2,7 @@ import { dateTime, type TimeZone } from "../lib/time";
 // What a paper run's journal means on the page: each line's category and description, the fills as
 // chart markers, the positions as spans, the working orders as price lines and the days as returns.
 import { brief, clockSpan, plural } from "../lib/format";
-import { amount, fixed, symbolOf, type JournalLine, type OpenOrder, type OpenPosition, type Precision } from "../lib/paperApi";
+import { amount, fixed, net, places, symbolOf, type JournalLine, type OpenOrder, type OpenPosition, type Precision } from "../lib/paperApi";
 
 export type Category = "system" | "data" | "order" | "position" | "account" | "strategy" | "lifecycle";
 export const CATEGORIES: readonly Category[] = ["system", "data", "order", "position", "account", "strategy", "lifecycle"];
@@ -108,13 +108,14 @@ export function orderKind(o: OpenOrder): { kind: Exit | "entry"; price: number |
 /** The fills in journal order, each opening (adding to the position) or closing with how it closed; a
  *  restart holds nothing (the account died with the run before it). */
 export function fills(lines: readonly JournalLine[]): Fill[] {
-  const held = new Map<string, number>();
+  const held = new Map<string, number>(), digits = new Map<string, number>();
   const found: Fill[] = [];
   for (const line of lines) {
     if (line.kind === "restart") held.clear();
     if (line.kind !== "order" || line.type !== "OrderFilled") continue;
     const symbol = symbolOf(line.instrument_id), buy = last(line.order_side) === "BUY";
-    const qty = amount(line.last_qty) ?? 0, before = held.get(symbol) ?? 0, after = before + (buy ? qty : -qty);
+    digits.set(symbol, Math.max(digits.get(symbol) ?? 0, places(line.last_qty)));
+    const qty = amount(line.last_qty) ?? 0, before = held.get(symbol) ?? 0, after = net(before + (buy ? qty : -qty), digits.get(symbol)!);
     held.set(symbol, after);
     const opening = Math.abs(after) > Math.abs(before) && Math.sign(after) !== -Math.sign(before);
     found.push({ ms: eventMs(line), symbol, buy, px: amount(line.last_px) ?? 0, qty, opening,
@@ -127,7 +128,7 @@ export function fills(lines: readonly JournalLine[]): Fill[] {
  *  at a restart ends where the run before it stopped. */
 export function spans(found: readonly Fill[], symbol: string, restarts: readonly Restart[] = []): [number, number | null, boolean][] {
   const out: [number, number | null, boolean][] = [];
-  let held = 0, r = 0;
+  let held = 0, r = 0, digits = 0;
   const upTo = (ms: number) => {
     for (; r < restarts.length && restarts[r]!.from <= ms; r++) if (held !== 0) { held = 0; const open = out[out.length - 1]; if (open) open[1] = restarts[r]!.from; }
   };
@@ -135,8 +136,8 @@ export function spans(found: readonly Fill[], symbol: string, restarts: readonly
     if (fill.symbol !== symbol) continue;
     upTo(fill.ms);
     const before = held;
-    held += fill.buy ? fill.qty : -fill.qty;
-    if (Math.abs(held) < 1e-12) held = 0;
+    digits = Math.max(digits, places(fill.line.last_qty));
+    held = net(held + (fill.buy ? fill.qty : -fill.qty), digits);
     if (before === 0 && held !== 0) out.push([fill.ms, null, held > 0]);
     else if (before !== 0 && held === 0) { const open = out[out.length - 1]; if (open) open[1] = fill.ms; }
     else if (Math.sign(before) !== Math.sign(held)) {

@@ -2,7 +2,7 @@
 // under one row that says what the bracket was and how it stands; and the Orders list's: each order the run
 // placed as one row, filled or not.
 import { MISSING, plural } from "../lib/format";
-import { amount, fixed, symbolOf, type JournalLine, type Precision } from "../lib/paperApi";
+import { amount, fixed, net, places, symbolOf, type JournalLine, type Precision } from "../lib/paperApi";
 import { eventMs, last, word } from "./paper";
 import { orderType } from "./trades";
 
@@ -103,8 +103,8 @@ export function orders(lines: readonly JournalLine[]): Order[] {
       o.quantity = amount(l.quantity) ?? o.quantity;
     }
     if (o.done || ASIDE.has(what)) continue;
-    if (what === "Filled") o.filled += amount(l.last_qty) ?? 0;
-    const full = what === "Filled" && (o.quantity === null || o.filled >= o.quantity - 1e-12);
+    if (what === "Filled") o.filled = net(o.filled + (amount(l.last_qty) ?? 0), Math.max(places(l.last_qty), places(l.quantity)));
+    const full = what === "Filled" && (o.quantity === null || o.filled >= o.quantity);
     o.state = full ? "Filled" : what === "Filled" ? "Partly filled" : ENDED.has(what) ? what : "Working";
     o.done = full || ENDED.has(what);
     o.failed = FAILED.has(what);

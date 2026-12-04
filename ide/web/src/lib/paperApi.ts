@@ -99,10 +99,14 @@ export const symbolOf = (instrument: unknown) => String(instrument ?? "").split(
 export const baseAsset = (symbol: string) =>
   symbolOf(symbol).replace(/(USDT|USDC|USD)$/, "").replace(/^(1000000|10000|1000|1M)(?=[A-Z])|(?<=[A-Z])(1000000|10000|1000|1M)$/, "") || symbol;
 
-const places = (v: unknown): number => {
+/** The decimals a journal number prints ("51200.3" → 1; -1 when it is not one): a quantity's is its contract's size precision. */
+export const places = (v: unknown): number => {
   const m = /^-?\d+(?:\.(\d+))?$/.exec(String(v ?? "").split(" ")[0] ?? "");
   return m ? m[1]?.length ?? 0 : -1;
 };
+/** A float64 sum of quantities brought back to the `digits` decimals they print: 51200.3 − 30100.1 − 21100.2
+ *  is 0, not 3.6e-12, so a closed position reads as flat. */
+export const net = (sum: number, digits: number): number => Number(sum.toFixed(Math.max(digits, 0)));
 /** A contract's price and size decimals, -1 where the journal has not shown one yet. */
 export type Precision = { price: number; size: number };
 /** Each contract's decimals as the journal prints them: bars and accepted orders carry the instrument's
