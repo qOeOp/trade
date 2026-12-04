@@ -14,6 +14,7 @@ const chain = await namespace("model/chain.ts");
 const { ending } = await namespace("model/ending.ts");
 const { joined, namespaced } = await namespace("model/joined.ts");
 const paper = await namespace("model/paper.ts");
+const { orders } = await namespace("model/events.ts");
 const held = await namespace("model/held.ts");
 const { stoppedPositions, observedCloses } = await namespace("model/stoppedPositions.ts");
 const { waitingUntil, waitingText, observedThrough } = await namespace("model/observation.ts");
@@ -700,6 +701,18 @@ test("20261106-01: an interrupted short stays visible without becoming a closing
   assert.equal(boxes[0].pnl, atStop[0].pnl);
 });
 
+
+test("#4262: a position closed by fractional-lot partial fills reads flat, and the next entry opens", () => {
+  const found = paper.fills([fill(T0 + MIN, "BUY", "51200.3"), fill(T0 + 2 * MIN, "SELL", "30100.1"), fill(T0 + 3 * MIN, "SELL", "21100.2"),
+                             fill(T0 + 8 * MIN, "SELL", "1000.0")]);
+  assert.deepEqual(found.map((f) => f.opening), [true, false, false, true], "the re-entry short opens a position");
+  assert.deepEqual(paper.spans(found, "BTCUSDT"), [[(T0 + MIN) / 1e6, (T0 + 3 * MIN) / 1e6, true], [(T0 + 8 * MIN) / 1e6, null, false]]);
+  const order = (status, fields) => line("order", T0 + MIN, { type: status, client_order_id: "O-1", instrument_id: "BTCUSDT-PERP.BINANCE", ...fields });
+  const [o] = orders([order("OrderSubmitted", { order_side: "OrderSide.BUY", order_type: "OrderType.LIMIT", quantity: "51200.3", price: "0.2" }),
+                      order("OrderFilled", { last_qty: "51200.2", last_px: "0.2" }), order("OrderFilled", { last_qty: "0.1", last_px: "0.2" })]);
+  assert.equal(o.state, "Filled", "51200.2 and 0.1 fill an order of 51200.3");
+  assert.deepEqual(tradeBoxes(found, 1, null, null, null).map((b) => b.to), [(T0 + 2 * MIN) / 1e9], "the chart's trade ends at its last exit's candle, not the re-entry's");
+});
 
 test("20261106-01: actual closing fills are not labeled as interrupted valuations", () => {
   const found = paper.fills([fill(T0 + MIN, "BUY", 0.1, { last_px: "80000" }), fill(T0 + 2 * MIN, "SELL", 0.1, { last_px: "81000" })]);

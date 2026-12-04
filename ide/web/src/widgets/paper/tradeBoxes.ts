@@ -8,14 +8,13 @@
 // A closed trade also has its run-up and drawdown: the best and the worst price the one-minute bars reached
 // from its first entry to its last exit, whatever the period drawn.
 import { candleOpen, type Candle } from "../../lib/bars";
-import { amount, type JournalLine } from "../../lib/paperApi";
+import { amount, net, places, type JournalLine } from "../../lib/paperApi";
 import { lastAtOrBefore } from "../../lib/search";
 import { closeAt } from "../../model/stoppedPositions";
 import type { Fill, Held, Restart } from "../../model/paper";
 
 export type TradeBox = { from: number; to: number; entry: number; exit: number; long: boolean; pnl: number; open: boolean; interrupted?: boolean; best?: number; worst?: number };
 export type Arrow = { id: string; time: number; price: number; buy: boolean; opening: boolean };
-const EPS = 1e-12;
 
 /** The highest high and lowest low of the one-minute `bars` (oldest first) that overlap `from`–`to` (ms). */
 function reach(bars: readonly JournalLine[], from: number, to: number): { high: number; low: number } | null {
@@ -33,7 +32,7 @@ export function tradeBoxes(fills: readonly Fill[], minutes: number, held: Held |
                            restarts: readonly Restart[] = []): TradeBox[] {
   const closes = bars.map((b) => [Number(b.ts_event), amount(b.close) ?? NaN] as const).filter(([, p]) => Number.isFinite(p));
   const candle = (ms: number) => candleOpen(ms * 1e6, minutes), boxes: TradeBox[] = [];
-  let size = 0, long = true, from = 0, fromMs = 0, inQty = 0, inSum = 0, outQty = 0, outSum = 0, r = 0;
+  let size = 0, long = true, from = 0, fromMs = 0, inQty = 0, inSum = 0, outQty = 0, outSum = 0, r = 0, digits = 0;
   const upTo = (ms: number) => {
     for (; r < restarts.length && restarts[r]!.from <= ms; r++) {
       if (size === 0) continue;
@@ -46,20 +45,20 @@ export function tradeBoxes(fills: readonly Fill[], minutes: number, held: Held |
   for (const f of fills) {
     upTo(f.ms);
     const dir = f.buy ? 1 : -1;
+    digits = Math.max(digits, places(f.line.last_qty));
     let qty = f.qty;
     if (size !== 0 && Math.sign(size) !== dir) {
       const closed = Math.min(qty, Math.abs(size));
-      outQty += closed; outSum += closed * f.px; size += dir * closed; qty -= closed;
-      if (Math.abs(size) < EPS) {
-        size = 0;
+      outQty += closed; outSum += closed * f.px; size = net(size + dir * closed, digits); qty = net(qty - closed, digits);
+      if (size === 0) {
         const entry = inSum / inQty, exit = outSum / outQty, r = reach(bars, fromMs, f.ms);
         boxes.push({ from, to: candle(f.ms), entry, exit, long, pnl: (exit - entry) * outQty * (long ? 1 : -1), open: false,
                      ...(r && { best: long ? r.high : r.low, worst: long ? r.low : r.high }) });
       }
     }
-    if (qty > EPS) {
+    if (qty > 0) {
       if (size === 0) { long = dir > 0; from = candle(f.ms); fromMs = f.ms; inQty = inSum = outQty = outSum = 0; }
-      inQty += qty; inSum += qty * f.px; size += dir * qty;
+      inQty += qty; inSum += qty * f.px; size = net(size + dir * qty, digits);
     }
   }
   upTo(Infinity);
