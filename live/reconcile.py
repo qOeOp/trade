@@ -216,7 +216,7 @@ class Reconciliation(Asked):
     again, listing the runs matching it again, so a run sealed later counts. Each run's comparison is kept for the
     control's life, except one that was not done (the market did not cover the run yet, a refusal a later comparison
     can pass), which is compared again after RETRY_NS. A comparison that failed (ComparisonFailed) is also compared
-    again after RETRY_NS; until then, and when the runs cannot be read at all, the key is `failed` with the reason,
+    again after RETRY_NS; until then, and when the runs or Live's own replay code cannot be read at all, the key is `failed` with the reason,
     not `checking`."""
 
     RETRY_NS = 3600 * 1_000_000_000
@@ -247,8 +247,11 @@ class Reconciliation(Asked):
     def answer(self, config: configuration.Configuration, key: Key) -> dict:
         source_sha256, symbols = key
         live = self._code(config.runtime, symbols)
+        if live is None:  # no Paper run can be held against it: Live's image is at fault, read again next time
+            return {"state": "failed", "paper_id": None,
+                    "reasons": [f"the replay code of Live's runtime image {config.runtime} could not be read now"]}
         found = [row for row in matching(config.paper_ledger, source_sha256, list(symbols))
-                 if live is not None and self._code(row["image_ref"], symbols) == live]
+                 if self._code(row["image_ref"], symbols) == live]
         if not found:
             return {"state": "unreconciled", "paper_id": None,
                     "reasons": ["no sealed, complete Paper run of this source on these contracts runs Live's replay "
