@@ -55,6 +55,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 import ast
+from bisect import bisect_left, bisect_right
 from decimal import Decimal
 import itertools
 import json
@@ -218,16 +219,20 @@ def _terms_of(order: Mapping | None) -> tuple:
 def pair(run: list[dict], replay: list[dict]) -> list[tuple[dict | None, dict | None]]:
     """Run and replay groups paired per contract and side, the nearest entry decisions within PAIR_NS first (an equal
     order before a different one at the same distance); the rest stand alone. By the earlier side's start."""
+    def kind(group: Mapping) -> tuple:
+        return group["instrument"], group["side"], group["entry"] is None
+
+    starts: dict[tuple, list[tuple[int, int]]] = {}  # each kind's replay groups by start, to find those within PAIR_NS
+    for j, other in enumerate(replay):
+        starts.setdefault(kind(other), []).append((_start(other), j))
+    for held in starts.values():
+        held.sort()
     candidates = []
     for i, mine in enumerate(run):
-        for j, other in enumerate(replay):
-            if (mine["instrument"], mine["side"]) != (other["instrument"], other["side"]):
-                continue
-            if (mine["entry"] is None) != (other["entry"] is None):
-                continue
-            distance = abs(_start(mine) - _start(other))
-            if distance <= PAIR_NS:
-                candidates.append((distance, _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
+        start, near = _start(mine), starts.get(kind(mine), [])
+        for at, j in near[bisect_left(near, (start - PAIR_NS, -1)):bisect_right(near, (start + PAIR_NS, len(replay)))]:
+            other = replay[j]
+            candidates.append((abs(start - at), _terms_of(mine["entry"]) != _terms_of(other["entry"]), i, j))
     taken_run: set[int] = set()
     taken_replay: set[int] = set()
     pairs: list[tuple[dict | None, dict | None]] = []
