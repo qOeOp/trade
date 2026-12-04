@@ -346,14 +346,15 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             binding: release.Binding | None = None) -> tuple[int, dict]:
     """Called only by `live web-command` for the paired Web, never a general command-line proxy."""
     if action in notify.ACTIONS:
-        # Notification settings are not account operations: no request ID or journal, and the account lock is held
-        # only for the release admission, never through a Telegram call. Only a control that owns LIVE_ROOT (or hands
-        # it over, like its sender thread) writes LIVE_ROOT/notify.
+        # Notification settings are not account operations: no request ID or journal. The release admission (as for
+        # maintenance) is checked before any Telegram call and again, under the account lock, around each settings
+        # write; the account lock is never held across a Telegram call.
         try:
             scope = authority.retained(config, binding)
-            with scope.serialized(config.root) as root:
-                scope.admit_locked(root, maintenance=True)
-            return 200, {"ok": True, "data": {"notify": notify.execute(config, action, body)}}
+            with scope.mutation(maintenance=True):
+                pass
+            admitted = partial(scope.mutation, maintenance=True)
+            return 200, {"ok": True, "data": {"notify": notify.execute(config, action, body, admitted=admitted)}}
         except Exception as exc:
             code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
             return (503 if code == "LIVE_RELEASE_UNAVAILABLE" else 502 if code == "LIVE_NOTIFY_TELEGRAM"

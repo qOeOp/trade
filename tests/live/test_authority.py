@@ -14,7 +14,7 @@ from cli import main as cli
 from deploy.release_host import durable_json, route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
-from live import authority, control, release, runs, serve, state
+from live import authority, control, notify, release, runs, serve, state
 from tests.live.authority_fixture import WEB, inject_cli, install, launch
 from tests.helpers import refused
 
@@ -133,12 +133,24 @@ class InstalledAuthorityTests(unittest.TestCase):
         state.write_new(self.root / "notify/telegram.json", state.encode({"bot_token": "fake", "chat_id": 1}))
         durable_json(self.fixture.state / "router/active.json", route_config(OTHER))
         before = self.files()
-        with patch("live.notify.telegram", side_effect=AssertionError("Telegram called")):
+        with patch.object(notify, "telegram", side_effect=AssertionError("Telegram called")):
             for action, body in (("notify_save", {"bot_token": "1:" + "A" * 35}), ("notify_test", {}),
                                  ("notify_remove", {})):
                 status, refused = control.execute(self.fixture.config, action, None, body, binding=self.fixture.binding)
                 self.assertEqual((status, refused["error"]["code"]), (503, "LIVE_RELEASE_UNAVAILABLE"), action)
         self.assertEqual(before, self.files())
+
+    def test_a_release_committed_during_a_telegram_call_refuses_the_settings_write(self):
+        def committed_meanwhile(token, method, payload):
+            durable_json(self.fixture.state / "router/active.json", route_config(OTHER))
+            return {"ok": True, "result": [{"update_id": 1, "message": {"chat": {"id": 7, "type": "private"}}}]}
+
+        execute = notify.execute
+        with patch.object(notify, "execute", lambda *a, **k: execute(*a, **k, call=committed_meanwhile)):
+            status, refused = control.execute(self.fixture.config, "notify_save", None, {"bot_token": "1:" + "A" * 35},
+                                              binding=self.fixture.binding)
+        self.assertEqual((status, refused["error"]["code"]), (503, "LIVE_RELEASE_UNAVAILABLE"))
+        self.assertFalse((self.root / "notify/telegram.json").exists())
 
     def test_actual_web_command_child_preserves_original_stop_without_current_authority(self):
         directory, manifest = prepared(self.root)

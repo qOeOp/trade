@@ -12,6 +12,7 @@ docs/plans/live-telegram-notify-20261110.zh.md records the decision.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 import copy
 from datetime import date, datetime, timedelta, UTC
 import json
@@ -124,8 +125,10 @@ def _chats(updates: dict) -> set[int]:
     return chats
 
 
-def execute(config: configuration.Configuration, action: str, body: dict, *, call: Call = telegram) -> dict:
-    """The page's settings commands. Not account operations: no request journal and no account lock."""
+def execute(config: configuration.Configuration, action: str, body: dict, *, call: Call = telegram,
+            admitted: Callable[[], AbstractContextManager] = nullcontext) -> dict:
+    """The page's settings commands. Not account operations: no request journal, and every write is made inside
+    `admitted` (the control's release admission), never across a Telegram call."""
     if action == "notify_save":
         configuration.fields(body, {"bot_token"})
         token = body["bot_token"]
@@ -140,11 +143,12 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
         if not acquired:
             raise state.fail("LIVE_NOTIFY_BUSY", "another control is sending notifications")
         if action == "notify_remove":
-            for name in ("telegram.json", "state.json"):
-                path = directory / name
-                _private(path, stat.S_IFREG)
-                path.unlink(missing_ok=True)
-            state.fsync_parent(directory / "telegram.json")
+            with admitted():
+                for name in ("telegram.json", "state.json"):
+                    path = directory / name
+                    _private(path, stat.S_IFREG)
+                    path.unlink(missing_ok=True)
+                state.fsync_parent(directory / "telegram.json")
             return view(config.root)
         record = _load(directory)
         if action == "notify_save":
@@ -157,7 +161,8 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
                 raise state.fail("LIVE_NOTIFY_NO_CHAT", "no private chat has messaged this bot")
             if len(chats) > 1:
                 raise state.fail("LIVE_NOTIFY_CHATS", "more than one private chat has messaged this bot")
-            _replace(directory / "telegram.json", state.encode({"bot_token": token, "chat_id": chats.pop()}))
+            with admitted():
+                _replace(directory / "telegram.json", state.encode({"bot_token": token, "chat_id": chats.pop()}))
             record["last_error"] = None
         else:
             token, chat = _settings(directory)
@@ -168,10 +173,12 @@ def execute(config: configuration.Configuration, action: str, body: dict, *, cal
                                             "come to this chat."})
             except Failure as exc:
                 record["last_error"] = {"code": exc.code, "at_ns": now}
-                _save(directory, record)
+                with admitted():
+                    _save(directory, record)
                 raise state.fail("LIVE_NOTIFY_TELEGRAM", "Telegram did not deliver the test message") from None
             record.update(last_sent_ns=now, last_error=None)
-        _save(directory, record)
+        with admitted():
+            _save(directory, record)
     return view(config.root)
 
 
