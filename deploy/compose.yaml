@@ -130,7 +130,7 @@ services:
         target: /run/trade/market-import.json
     volumes:
       - ${TRADE_DATA}/market:${TRADE_DATA}/market
-      # The archive cache (about 3 GB of aggTrades a month, kept) and the status file, on a volume: a host
+      # The archive cache (the archives a later import still reads; market.follow.evict drops the rest) and the status file, on a volume: a host
       # directory refuses the chmod of multiprocessing's forkserver socket (macOS bind mounts), and a new
       # volume mounted elsewhere belongs to root, which TRADE_UID cannot write.
       - trade-market-import:/tmp

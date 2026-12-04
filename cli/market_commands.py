@@ -256,7 +256,9 @@ COMMANDS = [
         "month after the contract's latest, from --trades-from and --quotes-from when it holds none; a month 40 days "
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
         "configured one to a contract's latest quotes or aggTrades that is not held, when its archives are new to the "
-        "cache or were republished; --status marked running at the start and rewritten after every "
+        "cache or were republished; after each import and each round, every archive under --cache-root whose data the "
+        "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
+        "--status marked running at the start and rewritten after every "
         "round",
         "nothing until stopped; one JSON line per round on stdout, as written to --status: at, last_closed_day, "
         "kinds {bars {scope}, metrics, quotes, trades {contract}: state (caught_up, waiting, lagging: still missing "
