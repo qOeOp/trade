@@ -56,7 +56,7 @@ class DeferredAccount:
     def clock(self):
         return venue_clock()
 
-    def snapshot(self, symbols):
+    def snapshot(self, symbols, fees=False):
         self.calls.append(tuple(symbols))
         self.started.set()
         if not self.release.wait(5):

@@ -214,7 +214,7 @@ class LiveTests(unittest.TestCase):
                 session.account_observation.result.result(timeout=1)
                 live_lifecycle.Observer.observe(observer)
                 # The connected check's read; a run's brake then reads the account too (engine.live_brake).
-                self.assertEqual(session.account_reader.snapshot.call_args_list[0], mock.call(["BTCUSDT"]))
+                self.assertEqual(session.account_reader.snapshot.call_args_list[0], mock.call(["BTCUSDT"], fees=True))
                 self.assertEqual(session.account_verified, not changed_mode)
                 self.assertEqual(session.connection_failed, changed_mode)
                 if changed_mode:
@@ -232,7 +232,7 @@ class LiveTests(unittest.TestCase):
                 snapshot["credential_binding"] = self.credentials.binding
                 entered, release = threading.Event(), threading.Event()
 
-                def read(_symbols):
+                def read(_symbols, fees):
                     entered.set()
                     if not release.wait(2):
                         raise TimeoutError("fixture read was not released")
@@ -1141,7 +1141,7 @@ class LiveTests(unittest.TestCase):
         """#4030: the ban's end lives in this process, so the control's next start would send a read during it."""
         args = self.armed_run()
 
-        def banned(reader, *_):
+        def banned(reader, *_, **__):
             binance_ban.record(reader.origin, 418, "3600")
             raise LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "Binance GET /fapi/v2/account returned HTTP 418")
 
@@ -1189,7 +1189,7 @@ class LiveTests(unittest.TestCase):
                 def run():
                     session.account_reader = mock.Mock()
                     if read is overdue:
-                        session.account_reader.snapshot.side_effect = lambda _: overdue.wait(5)
+                        session.account_reader.snapshot.side_effect = lambda _, fees: overdue.wait(5)
                     else:
                         session.account_reader.snapshot.side_effect = [read]
                     live_observation.start_observation(session, "connected")
