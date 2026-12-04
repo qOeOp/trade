@@ -60,6 +60,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 256m
+    memswap_limit: 256m
     pids_limit: 128
     networks: [edge, frontend]
     command:
@@ -83,6 +84,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 128m
+    memswap_limit: 128m
     pids_limit: 128
     ports: ["80:80", "443:443"]
     networks: [edge]

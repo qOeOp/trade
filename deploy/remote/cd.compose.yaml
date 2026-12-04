@@ -9,6 +9,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 128m
+    memswap_limit: 128m
     pids_limit: 128
     networks: [frontend]
     command: [caddy, run, --config, /etc/caddy/release/active.json]

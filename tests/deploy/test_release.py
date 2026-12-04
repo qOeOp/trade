@@ -2085,3 +2085,38 @@ class SettledTests(unittest.TestCase):
             checked.settle()
         self.assertIsNone(checked.settled)
         self.assertIn("Settled check skipped", said.getvalue())
+
+
+def compose_services(path: Path) -> dict[str, dict[str, str]]:
+    """Each service's top-level scalar keys of compose file `path`."""
+    services: dict[str, dict[str, str]] = {}
+    section = None
+    current: dict[str, str] = {}
+    for line in path.read_text().splitlines():
+        if line[:1] not in ("", " ", "#"):
+            section = line.rstrip(":")
+        elif section == "services" and line.startswith("  ") and not line.startswith("   ") and line.rstrip().endswith(":"):
+            current = services.setdefault(line.strip().rstrip(":"), {})
+        elif section == "services" and line.startswith("    ") and not line.startswith("     ") and ":" in line:
+            key, _, value = line.strip().partition(":")
+            current[key] = value.strip()
+    return services
+
+
+class ContainerLimitTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2] / "deploy"
+    FILES = ("compose.yaml", "remote/compose.yaml", "remote/cd.compose.yaml", "remote/paper-cd.compose.yaml")
+
+    def test_every_memory_limited_compose_service_swaps_nothing_and_the_proxies_cap_pids(self):
+        services = {(name, file): keys for file in self.FILES for name, keys in compose_services(self.ROOT / file).items()}
+        for (name, file), keys in services.items():
+            if "mem_limit" in keys:
+                self.assertEqual(keys.get("memswap_limit"), keys["mem_limit"], f"{file} {name}")
+        for name, file in (("docker-api", "compose.yaml"), ("oauth2", "remote/compose.yaml"), ("edge", "remote/compose.yaml"),
+                           ("ide-router", "remote/cd.compose.yaml"), ("paper-router", "remote/paper-cd.compose.yaml")):
+            self.assertIn("mem_limit", services[name, file], name)
+            self.assertIn("pids_limit", services[name, file], name)
+
+    def test_release_containers_cap_pids(self):
+        args = release_host.contained("1024m", "0.5")
+        self.assertEqual(args[args.index("--pids-limit") + 1], release_host.PIDS)
