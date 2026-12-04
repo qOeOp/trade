@@ -1,4 +1,5 @@
-- A Paper or Live container's checks read each mount as Docker will: a symlinked source whose real path holds a comma
-  is refused like a comma in the path itself, and the Live egress proxy is refused an exchange credential mounted at
-  any spelling of `/run/secrets/binance.json` (`/run/secrets//binance.json` used to pass). A CPU limit of `0.0` or
-  `0.00`, which Docker reads as no limit, is refused like `0` (#4261).
+- A Paper or Live container's checks read each mount as Docker will. A mount source or target holding a comma, quote or
+  line break (one that ends a field of Docker's `--mount` value and could drop `,readonly`) is refused, including a
+  symlinked source whose real path holds one. The Live egress proxy is refused any mount that holds the exchange
+  credential's path (`/run/secrets//binance.json` or the `/run/secrets` directory used to pass). A CPU limit of `0.0`
+  or `0.00`, which Docker reads as no limit, is refused like `0` (#4261).

@@ -50,6 +50,8 @@ class StageCommandTests(unittest.TestCase):
                  ({}, [(self.root / "reports", "/reports", True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "reports", "inputs", True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "linked", "/inputs", True), reports], "MOUNT_TARGET_INVALID"),
+                 ({}, [(self.root / "reports", "/inputs\n", True), reports], "MOUNT_TARGET_INVALID"),
+                 ({}, [(self.root / "reports", '/in"puts', True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "reports", "/native/reports", False), reports], "MOUNT_WRITABLE_NOT_REPORTS"),
                  ({}, [(self.root / "reports", "/native/reports", True)], "REPORTS_MOUNT_MISSING"),
                  ({"argv": ["--run", 1]}, [reports], "ARGV_INVALID")]

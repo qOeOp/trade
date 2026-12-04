@@ -38,6 +38,9 @@ LIVE_STOP_SECONDS = 120  # a Live runner is never force-stopped early (live.host
 # The docker client's own variables; nothing else of the host's environment reaches a Paper or Live docker call.
 DOCKER_ENV = ("PATH", "HOME", "TMPDIR", "USER", "LANG", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT",
               "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")
+# Characters that end a field or record of Docker's CSV --mount value, so a source or target holding one would carry
+# options of its own (such as dropping ",readonly").
+MOUNT_SEPARATORS = (",", '"', "\n", "\r")
 # A stage mount may not cover the root, the container's scratch space or the image's own code.
 PROTECTED_TARGETS = ("/tmp", "/opt/trade")
 
@@ -65,7 +68,7 @@ def _check_mounts(mounts: list[tuple[Path, str, bool]], require_reports: bool) -
                          missing=(str(host),))
         normal, source = _normal(target), Path(host).resolve()  # the --mount value names the resolved source
         if (normal is None or not target.startswith("/") or normal in targets or normal == "/"
-                or "," in normal or "," in str(source)
+                or any(mark in normal + str(source) for mark in MOUNT_SEPARATORS)
                 or any(_covers(normal, protected) for protected in PROTECTED_TARGETS)):
             raise refuse("MOUNT_TARGET_INVALID", f"mount target {target!r} is not absolute, repeats, is the root, or "
                                                  "lies over or under /tmp or the image's code", missing=(str(target),))
@@ -156,6 +159,9 @@ def paper_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: 
                      memory=memory, labels=labels, stop_seconds=PAPER_STOP_SECONDS, cpus=cpus)
 
 
+SECRET = "/run/secrets/binance.json"  # where a Live runner reads its trading credential
+
+
 def live_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,
                  name: str, network: str, memory: str, labels: dict[str, str]) -> list[str]:
     """A separate private Live runner or egress container (`_detached`), with LIVE_STOP_SECONDS to stop.
@@ -164,11 +170,10 @@ def live_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: s
     values are forwarded. A runner is never force-stopped; containers stay until the run has ended.
     """
     identity = validate_identity(identity)
-    secrets = [(path, target, readonly) for path, target, readonly in mounts
-               if _normal(target) == "/run/secrets/binance.json"]
+    secrets = [(path, target, readonly) for path, target, readonly in mounts if _normal(target) == SECRET]
     if module == "engine.live" and (len(secrets) != 1 or not secrets[0][2] or not secrets[0][0].is_file()):
         raise refuse("ARGV_INVALID", "Live requires one read-only Binance credential file mount")
-    if module == "engine.egress" and secrets:
+    if module == "engine.egress" and any(_covers(_normal(target) or "", SECRET) for _, target, _ in mounts):
         raise refuse("ARGV_INVALID", "the Live egress proxy cannot mount exchange credentials")
     return _detached(identity, mounts, module, argv, ("live_module", "egress_module"), name=name, network=network,
                      memory=memory, labels=labels, stop_seconds=LIVE_STOP_SECONDS)
