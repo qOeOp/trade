@@ -99,7 +99,10 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   from what earlier lines used (their findings inform the hypothesis). Roots with the same scope may share one scope and why.
   Rank the starts you design by external evidence (`research-sources`): a published out-of-sample
   effect on crypto perpetuals net of costs, or a structural mechanism with who pays and why it
-  persists, above a retune or resize of a rule earlier lines ran. Each start names at opening every
+  persists, above a retune or resize of a rule earlier lines ran. Group the lines you read by
+  mechanism family (where the edge comes from, whatever a line was named) with their verdicts; a
+  start in a family they falsified or found no effect in names that family and the new evidence
+  that justifies it (external, or a reason earlier-generations.md's No repeat names), or is not offered. Each start names at opening every
   input and contract its mechanism family needs (the full pool, metrics), since the line cannot add
   them later, and the cost: a later-covered contract or input shortens the development period.
 - A due change of approach (research-round) is not a line offer: you choose an approach inside the
