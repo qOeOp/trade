@@ -89,6 +89,25 @@ class LocalAuthorityTests(unittest.TestCase):
                 self.assertEqual(self.code(self.execute(action, {"request_id": f"{action}-live-run"}, "live-run")),
                                  "LIVE_DEMO_ONLY")
 
+    def test_a_new_effect_needs_a_clear_inventory_and_maintenance_does_not(self):
+        checked = []
+
+        def busy(root):
+            checked.append(root)
+            raise LiveRefusal("LIVE_RUN_CONFLICT", "a foreign container is running")
+
+        with patch.object(inventory, "require_clear", busy):
+            self.assertEqual(refused(lambda: self.scope.admit_locked(self.root), error=LiveRefusal).code,
+                             "LIVE_RUN_CONFLICT")
+            self.assertEqual(checked, [self.root])
+            self.scope.admit_locked(self.root, maintenance=True)
+            self.assertEqual(checked, [self.root])
+            before = sorted(str(path) for path in self.root.rglob("*"))
+            answer = self.execute("credential_save", {"request_id": "save-busy", "environment": "demo",
+                                                      "api_key": KEY, "api_secret": SECRET})
+            self.assertEqual(self.code(answer), "LIVE_RUN_CONFLICT")
+            self.assertEqual(before, sorted(str(path) for path in self.root.rglob("*")))
+
     def test_a_demo_key_is_saved_as_the_page_saves_one(self):
         answer = self.execute("credential_save", {"request_id": "save-demo-key", "environment": "demo",
                                                   "api_key": KEY, "api_secret": SECRET})
