@@ -430,4 +430,4 @@ class Tick(unittest.TestCase):
         self.assertEqual(notices.drifted.call_count, 2)
         with patch.object(release, "drift", return_value={}) as drift:
             notices.drifted.call_args.args[0]()
-        drift.assert_called_once_with(host, source.return_value, made.return_value.present)
+        drift.assert_called_once_with(host, source.return_value, made.return_value.followed.present)

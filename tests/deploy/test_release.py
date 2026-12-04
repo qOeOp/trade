@@ -1413,7 +1413,7 @@ class FollowTests(unittest.TestCase):
         self.assertIn(("held",), self.controller.calls, "lifecycle operations already admitted drained first")
         self.assertEqual(self.live.held[-1], "released")
         self.unfrozen()
-        self.assertIsNone(self.release.present, "moved: the settled and drift checks read them again")
+        self.assertIsNone(self.release.followed.present, "moved: the settled and drift checks read them again")
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
@@ -1424,10 +1424,10 @@ class FollowTests(unittest.TestCase):
         self.host.services[MARKET_IMPORT] = running(TARGET["service"], BEFORE, "market-import")
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [])
-        self.assertEqual(self.release.present, services.followers(self.host))
-        self.assertEqual(self.release.wanted, self.wanted)
+        self.assertEqual(self.release.followed.present, services.followers(self.host))
+        self.assertEqual(self.release.followed.wanted, self.wanted)
         with patch.object(self.host, "follower", side_effect=AssertionError("read again")):
-            self.assertEqual(services.drift(self.host, self.github, self.release.present), {})
+            self.assertEqual(services.drift(self.host, self.github, self.release.followed.present), {})
 
     def test_docker_api_moves_to_the_pin_of_the_version_under_the_same_conditions(self):
         # Doctor 20261116-04, the user 2026-11-16: a version whose Paper controller passes runtime options its own

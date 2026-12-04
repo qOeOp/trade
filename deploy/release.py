@@ -161,10 +161,7 @@ class Release:
         self.waits: dict[str, str] = {}  # why the admitted version waits this tick, as notice facts (deploy/notices.py)
         self.cleaned: list[str] = []  # what this tick's prune removed
         self.settled: dict[str, str] | None = None  # the routed version against its record, once a tick checked it
-        # What this tick's follow read of the compose services (deploy/services.py Follow.run), for the settled and
-        # drift checks: the running ones (None once a move began), and the routed version's definition of them.
-        self.present: dict[str, tuple[str, dict]] | None = None
-        self.wanted: dict[str, dict] | None = None
+        self.followed = Follow(self, report_failure)  # its reads of the compose services serve the later checks
 
     def stop_controls(self, kept: str) -> None:
         """Inside the account lock, once the route is committed: stop every Live control but `kept`'s. A failure
@@ -420,9 +417,7 @@ class Release:
     def follow(self, active: str) -> None:
         """Recreate the long-lived compose services whose definition the committed version changed (deploy/services.py),
         on a settled tick, while no Paper operation is in progress and Live is idle."""
-        follow = Follow(self, report_failure)
-        follow.run(active)
-        self.present, self.wanted = follow.present, follow.wanted
+        self.followed.run(active)
 
     def generation(self) -> Generation:
         if self._generation is None:
@@ -515,7 +510,7 @@ class Release:
         """Compare the host with the routed version's admitted record (deploy/services.py `settled`). Like prune it
         never fails the tick: one it cannot read leaves the notice as it was."""
         try:
-            self.settled = settled(self, self.cleaned, self.present, self.wanted)
+            self.settled = settled(self, self.cleaned, self.followed.present, self.followed.wanted)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("settled", error)
 
@@ -619,7 +614,7 @@ def tick(host: DockerHost, notices: Notices) -> bool:
     finally:
         notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,
                       lambda: new_line(github, revision(host.disk_route())))
-        notices.drifted(lambda: drift(host, github, release.present if release is not None else None))
+        notices.drifted(lambda: drift(host, github, release.followed.present if release else None))
         notices.send()
 
 
