@@ -24,13 +24,15 @@ from typing import Any
 from nautilus_trader.model import CustomData, InstrumentId
 from nautilus_trader.trading import Strategy
 
-from engine import history, klines
+from engine import history, klines, rest_pace
 from engine.config import MINUTE_NS
 from engine.strategy import Metrics, metrics_data_type
 
 PERIOD_NS = 5 * MINUTE_NS  # one row per five minutes
 VISIBLE_NS = 5 * MINUTE_NS  # ts_init less ts_event (market.export: create_time + 10 min less create_time + 5 min)
-RETRY_NS = 30 * 1_000_000_000  # REST allows 1000 requests per 5 minutes per IP; a row costs 4 when published on time
+# REST allows 1000 requests per 5 minutes per IP; a row costs 4 when published on time. A run reads within half of them
+# (engine.rest_pace.reserve), the rows of 125 contracts a period: past that, a row read too late is skipped.
+RETRY_NS = 30 * 1_000_000_000
 # A row's first read, 240 s after its timestamp: REST has published it by then (above), and a row it has not yet is
 # read again RETRY_NS later and at ts_init. Reading at ts_init instead handed it over a read and a tick late (1 to 2 s,
 # 2026-11-15 Paper trial).
@@ -86,7 +88,7 @@ class Feed:
         start = max(getattr(self, "_replay_input_start_ns", 0), after - VISIBLE_NS + 1)
         first = -(-start // PERIOD_NS) * PERIOD_NS
         self._metrics_followed[instrument_id] = {"instrument_id": instrument_id, "ts_event": first, "found": {},
-                                                 "thread": None, "retry_ns": 0}
+                                                 "thread": None, "retry_ns": 0, "error": ""}
         if TIMER not in clock.timer_names():
             clock.set_timer(TIMER, TICK, callback=self._metrics_tick)
 
@@ -114,11 +116,14 @@ class Feed:
         if now < due - READ_AHEAD_NS or thread is not None and not thread.done():
             return False
         complete = len(state["found"]) == len(ENDPOINTS)
-        if now >= due and (complete or thread is not None and now >= due + PERIOD_NS - RETRY_NS):
+        if now >= due and (complete or (thread is not None or state["error"]) and now >= due + PERIOD_NS - RETRY_NS):
             self._metrics_hand(state)
             return True
         if not complete and now >= state["retry_ns"]:
             wanted = [name for name in ENDPOINTS if name not in state["found"]]
+            if not rest_pace.reserve(klines.REST_BASE, len(wanted)):  # a later tick reads it, or the row is skipped
+                state["error"] = " (past this run's share of Binance's 1 000 futures/data requests in 5 minutes)"
+                return False
 
             def work(state=state, ts_event=state["ts_event"]):
                 try:
@@ -140,5 +145,5 @@ class Feed:
             self.on_data(CustomData(metrics_data_type(state["instrument_id"]), row))
         else:
             self.log.warning(f"metrics of {state['instrument_id']} at {state['ts_event']} were not read by the "
-                             f"next row's time{state.get('error', '')}; skipped")
+                             f"next row's time{state['error']}; skipped")
         state.update(ts_event=state["ts_event"] + PERIOD_NS, found={}, thread=None, retry_ns=0, error="")
