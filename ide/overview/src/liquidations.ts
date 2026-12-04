@@ -77,8 +77,8 @@ export function gateDay(rows: Rows, now: number): Sides {
 /** The pushed liquidations of the last 24 hours, each once, and when each venue's recording began. */
 export class Liquidations {
   since: Partial<Record<LiquidationVenue, number>> = {};
-  private events: Liquidation[] = [];
-  private keys = new Set<string>();
+  private events = new Map<string, Liquidation>();  // by key, in arrival order
+  private expiry: Liquidation[] = [];                  // min-heap on `at`: the next to expire is first
   private now: () => number;
   constructor(now: () => number = Date.now) { this.now = now; }
 
@@ -89,22 +89,22 @@ export class Liquidations {
     this.prune();
     const from = this.now() - DAY_MS;
     for (const e of list) {
-      if (e.at < from || this.keys.has(e.key)) continue;
-      this.keys.add(e.key);
-      this.events.push(e);
+      if (e.at < from || this.events.has(e.key)) continue;
+      this.events.set(e.key, e);
+      this.push(e);
     }
   }
 
   /** The contracts on `venue` with a liquidation since `from`. */
   markets(venue: LiquidationVenue, from: number): Set<string> {
-    return new Set(this.events.filter((e) => e.venue === venue && e.at >= from).map((e) => e.market));
+    return new Set([...this.events.values()].filter((e) => e.venue === venue && e.at >= from).map((e) => e.market));
   }
 
   /** Each coin's liquidations of the last 24 hours, by venue. */
   byCoin(): Map<string, Map<LiquidationVenue, Sides>> {
     this.prune();
     const out = new Map<string, Map<LiquidationVenue, Sides>>();
-    for (const e of this.events) {
+    for (const e of this.events.values()) {
       const venues = out.get(e.coin) ?? new Map<LiquidationVenue, Sides>(), sides = venues.get(e.venue) ?? { long: 0, short: 0 };
       sides[e.side] += e.usd;
       venues.set(e.venue, sides);
@@ -113,10 +113,38 @@ export class Liquidations {
     return out;
   }
 
+  /** Drops what is older than 24 hours, one heap pop each, so a message costs what it expires. */
   private prune(): void {
-    const from = this.now() - DAY_MS;
-    if (!this.events.some((e) => e.at < from)) return;
-    this.events = this.events.filter((e) => e.at >= from);
-    this.keys = new Set(this.events.map((e) => e.key));
+    const from = this.now() - DAY_MS, heap = this.expiry;
+    while (heap.length && heap[0]!.at < from) {
+      this.events.delete(heap[0]!.key);
+      const last = heap.pop()!;
+      if (heap.length) { heap[0] = last; this.down(0); }
+    }
+  }
+
+  private push(e: Liquidation): void {
+    const heap = this.expiry;
+    let i = heap.push(e) - 1;
+    while (i > 0) {
+      const up = (i - 1) >> 1;
+      if (heap[up]!.at <= e.at) break;
+      heap[i] = heap[up]!;
+      i = up;
+    }
+    heap[i] = e;
+  }
+
+  private down(i: number): void {
+    const heap = this.expiry, e = heap[i]!;
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= heap.length) break;
+      if (c + 1 < heap.length && heap[c + 1]!.at < heap[c]!.at) c++;
+      if (heap[c]!.at >= e.at) break;
+      heap[i] = heap[c]!;
+      i = c;
+    }
+    heap[i] = e;
   }
 }
