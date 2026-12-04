@@ -103,6 +103,8 @@ Tests, demos and engineering trials of product code write only to an isolated Do
 - Code changes: `uv run --frozen python .github/scripts/run-tests.py` (the tests `unittest discover` finds, one
   process per module, several at once, as CI runs them; Dolt integration tests: `README.md`).
 - Skill text is product code: a skill change follows `.agents/README.md`.
+- All GitHub issues and pull requests (titles, bodies, and comments) are written in English; quote a
+  user's decision verbatim as said.
 - A PR's title and body follow `.github/pull_request_template.md`; the body reports only checks
   actually run.
 - Before a PR that changes product code is opened, a fresh sub-agent given only its base, branch and description
