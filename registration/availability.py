@@ -180,15 +180,20 @@ def mask(output: dict, value: dict) -> dict:
 def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | None = None,
                    scope: Mapping | None = None) -> dict:
     """The independent source reviews of this run's source: failed ones on any image (api, causal and readiness judge
-    the source, as registration does), passed ones on the run's image only.
+    the source, as registration does), and those of a source with the same code (precheck.same_code), passed ones of
+    this source on the run's image only.
 
     `records` are precheck.review_records already read for this call; `scope` {review_ids} counts only the named
     reviews (the facts fixed when a run was sealed: the reviews its registration cited, which existed
     before it). An activity failure is resolved (review_activity.resolved) only by this filtered set's reviews on
     its own image."""
+    own = run["source_sha256"]
+    records = precheck.review_records(conn, own) if records is None else records
+    twins = set(precheck.same_code(conn, own)) if any(
+        record["verdict"] == "failed" and record["source_sha256"] != own for record in records) else set()
     reviews, ignored, eligible = [], [], []
-    for record in records if records is not None else precheck.review_records(conn, run["source_sha256"]):
-        if record["source_sha256"] != run["source_sha256"]:
+    for record in records:
+        if record["source_sha256"] != own and record["source_sha256"] not in twins:
             continue  # another candidate's review
         if scope is not None and record["review_id"] not in scope.get("review_ids", ()):
             if record["verdict"] == "failed" or record["image_digest"] == run["image_digest"]:
@@ -197,8 +202,9 @@ def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | N
             continue
         eligible.append(record)
     for record in eligible:
-        if record["verdict"] != "failed" and record["image_digest"] != run["image_digest"]:
-            continue  # a passed review on another runtime
+        if record["verdict"] != "failed" and (record["image_digest"] != run["image_digest"]
+                                              or record["source_sha256"] != own):
+            continue  # a passed review on another runtime or of another source
         if review_activity.resolved(conn, record, [other for other in eligible
                                                    if other["image_digest"] == record["image_digest"]]):
             ignored.append({"review_id": record["review_id"], "reason": "activity unresolved, or failed without "

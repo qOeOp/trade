@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ledger import db
+from ledger import db, strategies
 from registration import availability, precheck, register, seams
 from replay import entry
 from report import runs
@@ -148,3 +148,33 @@ class ReviewActivityTests(unittest.TestCase):
             trial_id, "failed", causal=QUIET), "reviewer-c")
         self.assertEqual(self.check(data)["status"], "failed")
         self.assertEqual(self.check(data, {"review_ids": [old, passed]})["status"], "passed")
+
+    def test_a_failed_review_of_the_same_code_fails_the_source_and_its_pass_reviews_nothing(self):
+        """A comment-only copy of a source whose review failed keeps that failure (precheck.same_code), as
+        registration does; the copy's own passed review is no review of the original (#4240)."""
+        world = self.world
+        original = world.publish("same-code")
+        data = original["source"]
+        copy = data + b"\n# a comment-only copy\n"
+        strategies.publish_candidate(world.profile, copy, "rsi", "Fixture", "add a comment",
+                                     parent=original["candidate"], difference="add a comment")
+        self.reviewed(data, 2, 1, verdict="passed")
+        self.reviewed(copy, 2, 1, verdict="passed")
+        self.assertEqual(self.check(data)["status"], "passed")
+        failed = self.reviewed(copy, 2, 1, causal={"status": "failed", "note": "reads the next close"})
+        found = self.check(data)
+        self.assertEqual(found["status"], "failed")
+        self.assertIn(failed, [item["review_id"] for item in found["reviews"]])
+        records = precheck.review_records(world.conn)
+        self.assertEqual(availability.source_reviews(world.conn, {"source_sha256": sha(data),
+                                                                  "image_digest": IDENTITY["image_digest"]},
+                                                     records=records)["status"], "failed")
+        bare = world.publish("same-code-unreviewed")
+        twin = bare["source"] + b"\n# twin\n"
+        strategies.publish_candidate(world.profile, twin, "rsi", "Fixture", "twin", parent=bare["candidate"],
+                                     difference="add a comment")
+        self.reviewed(twin, activity=QUIET)
+        self.reviewed(twin, 2, 1, verdict="passed")
+        self.assertEqual(self.check(twin)["status"], "passed")
+        bare = bare["source"]
+        self.assertEqual(self.check(bare)["status"], "unreviewed", "a twin's pass reviews no run of this source")
