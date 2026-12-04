@@ -223,11 +223,16 @@ class LiveAdmissionTest(unittest.TestCase):
                 require_admission(observation, manifest, Decimal("100"))
 
     def test_other_asset_nonfinite_or_negative_wallet_refuses_fresh_entry(self):
-        for wallet in ["NaN", "sNaN", "Infinity", "-Infinity", "-0.01"]:
-            observation, manifest = fixture()
-            observation["account"]["assets"][1]["walletBalance"] = wallet
-            with self.subTest(wallet=wallet), self.assertRaises(Refusal):
-                require_admission(observation, manifest, Decimal("100"))
+        # A wallet that is no number is an incomplete answer (read again), not missing cash (add USDT).
+        for wallet, code in [("NaN", "LIVE_ACCOUNT_RESPONSE"), ("sNaN", "LIVE_ACCOUNT_RESPONSE"),
+                             ("Infinity", "LIVE_ACCOUNT_RESPONSE"), ("-Infinity", "LIVE_ACCOUNT_RESPONSE"),
+                             ("-0.01", "LIVE_FUNDS")]:
+            for asset in (0, 1):
+                observation, manifest = fixture()
+                observation["account"]["assets"][asset]["walletBalance"] = wallet
+                with self.subTest(wallet=wallet, asset=asset):
+                    self.assertEqual(refused(require_admission, observation, manifest, Decimal("100"),
+                                             error=Refusal).code, code)
 
     def test_asset_count_is_not_fixed_and_zero_wallet_assets_are_kept(self):
         for count in [0, 1, 12]:

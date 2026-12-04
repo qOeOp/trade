@@ -38,9 +38,10 @@ class BrakeTests(unittest.TestCase):
         live_brake.arm(self.session, self.read("117.65", "-3"))
         self.assertEqual(self.session.brake.budget, Decimal("100.00"))  # 99.9525 would round up: down to the cent
         self.assertEqual(self.session.brake.peak, Decimal("114.65"))
-        for wallet in ("0", "-1", "NaN"):
-            with self.subTest(wallet=wallet), self.assertRaises(LiveRefusal):
+        for wallet, code in (("0", "LIVE_FUNDS"), ("-1", "LIVE_FUNDS"), ("NaN", "LIVE_ACCOUNT_RESPONSE")):
+            with self.subTest(wallet=wallet), self.assertRaises(LiveRefusal) as caught:
                 live_brake.budget(self.read(wallet))
+            self.assertEqual(caught.exception.code, code)
 
     def test_a_start_again_keeps_the_first_cash_floor_and_the_highest_equity(self):
         (self.output / "preflight-1.json").write_text(json.dumps(self.read("100")))

@@ -314,8 +314,10 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
                 raise Refusal("LIVE_ACCOUNT_RESPONSE", "v2 assets require unique nonempty asset names")
             names.add(name)
             wallet = Decimal(row["walletBalance"])
-            if not wallet.is_finite() or wallet < 0:
-                raise Refusal("LIVE_FUNDS", "fresh arming requires finite nonnegative wallet balances for every asset")
+            if not wallet.is_finite():
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not report a finite {name} wallet balance")
+            if wallet < 0:
+                raise Refusal("LIVE_FUNDS", "fresh arming requires nonnegative wallet balances for every asset")
             if name == "USDT":
                 usdt = row
         if usdt is None:
