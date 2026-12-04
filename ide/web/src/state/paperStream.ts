@@ -104,11 +104,12 @@ export function follow(paperId: number | null, symbol: string | null): void {
     const lines = JSON.parse((event as MessageEvent).data) as JournalLine[];
     const bars = lines.filter((l) => l.kind === "bar"), rest = lines.filter((l) => l.kind !== "bar");
     // The first batch is what came since, when resumed; else the whole journal again, which replaces what
-    // an earlier stream of the run gave.
+    // an earlier stream of the run gave. A later batch that adds nothing to either keeps it as it was, so what
+    // is derived from it once per list (trades) is not derived again.
     update((s) => {
       const next = { ...s, link: "open" as const, loaded: true,
-        lines: !first ? [...s.lines, ...rest] : from ? linesAfter(s.lines, from.lines, rest) : again(s.lines, rest),
-        bars: !first ? [...s.bars, ...bars] : from ? barsAfter(s.bars, from.bars, bars) : again(s.bars, bars) };
+        lines: !first ? (rest.length ? [...s.lines, ...rest] : s.lines) : from ? linesAfter(s.lines, from.lines, rest) : again(s.lines, rest),
+        bars: !first ? (bars.length ? [...s.bars, ...bars] : s.bars) : from ? barsAfter(s.bars, from.bars, bars) : again(s.bars, bars) };
       if (symbol) cached.bars.set(symbol, next.bars);
       return next;
     });
