@@ -30,6 +30,7 @@ BACKEND = "trade-ide_default"
 FRONTEND = "trade-ide_frontend"
 READERS = "trade-ide_trade-ledger-readers"
 AGENTS = "trade-ide_trade-ide-agent"
+MARKET_STATUS = "trade-ide_trade-market-import"  # market-import's volume, its status file for the Web status bar
 WARM_SECONDS, PROBE_SECONDS = 1800, 5  # how long a candidate may take to warm, and the interval between probes
 # CD serves the author's own deployment only: the source, image names and digest patterns below are the
 # author's repository and GHCR namespace, deliberately not settings (deploy/remote/README.md, Who this is for).
@@ -612,8 +613,11 @@ class DockerHost:
             args += [
                 "--tmpfs",
                 "/data/agent:rw,nosuid,size=1048576",
+                "--mount",
+                f"type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
                 image,
                 "--paper=http://paper-router:8767",
+                "--market-import=/run/trade/market-import/market-import/status.json",
                 "--research=http://ledger:8769",
                 "--agent=http://agent:8766",
                 f"--allow-host={self.config.domain}",
