@@ -1349,8 +1349,8 @@ def image_of(rev: str) -> str:
     last = git("log", "-1", "--format=%H", rev, "--", *paths).decode().strip()
     reference = f"{RUNTIME}:exec-sha-{last}"
     if not docker("pull", "--quiet", reference, timeout=1800, check=False):
-        raise SystemExit(f"cannot pull {reference}: the tree's execution image is CI's build of {last}, published "
-                         f"once that commit is pushed and {WORKFLOW} passes")
+        raise SystemExit(f"cannot pull {reference}: {WORKFLOW} publishes exec-sha-COMMIT for commits on main alone, "
+                         f"so a tree whose last change to the image's inputs ({last}) is not on main has no image")
     digests = json.loads(docker("image", "inspect", "--format", "{{json .RepoDigests}}", reference) or "null") or []
     found = next((value for value in digests if value.startswith(RUNTIME + "@")), None)
     if not found:
@@ -1518,7 +1518,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                                                           "(default: %(default)s)")
     up.add_argument("--symbols", nargs="+", help="import only these contracts (default: every eligible one)")
     add("sandbox-down", sandbox_down, "remove the sandbox: its Paper containers and networks (by its database's "
-                                      "label alone), its ledger services, the image it built, its directory", 0)
+                                      "label alone), its ledger services, its directory", 0)
     final = add("report", report, "print coverage and findings from the evidence", 0)
     for parsed in (zero, lean, declared, final, ran, one, two, three, lines, four, five, up):
         parsed.add_argument("--tree", default="origin/main", metavar="REV", help="product tree (default: %(default)s)")
