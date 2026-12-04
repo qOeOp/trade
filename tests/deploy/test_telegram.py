@@ -156,7 +156,8 @@ class Notices(unittest.TestCase):
     def test_a_paper_run_that_could_not_resume_is_named_by_its_code_and_a_failed_probe_resends_nothing(self):
         runs = [{"id": 7, "candidate": "rsi2@3", "state": "ended", "recovery": "PAPER_RECOVERY_UNAVAILABLE"},
                 {"id": 8, "candidate": "<b>odd</b>", "state": "unsealed", "recovery": "free text, not a code"},
-                {"id": 9, "candidate": "rsi2@4", "state": "running", "recovery": None}]
+                {"id": 9, "candidate": "rsi2@4", "state": "running", "recovery": None},
+                {"id": 10, "candidate": "rsi2@5", "state": "ended", "recovery": "PAPER_LIFECYCLE_BUSY"}]
         self.tick(runs=runs)
         self.assertEqual(self.call.texts(), [
             "Paper run 7 (rsi2@3) stopped and could not resume: PAPER_RECOVERY_UNAVAILABLE. It stays stopped with "

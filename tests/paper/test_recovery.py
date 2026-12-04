@@ -163,7 +163,7 @@ class LifecycleLockTests(unittest.TestCase):
         cls.service.close()
 
     def test_a_lock_held_past_the_wait_is_a_busy_refusal_not_a_recovery_one(self):
-        with db.connect(self.profile, "reader") as holder, mock.patch.object(recovery, "WAIT_SECONDS", 0):
+        with db.connect(self.profile, "reader") as holder, mock.patch.object(recovery, "WAIT_SECONDS", 0, create=True):
             self.assertEqual(holder.rows("SELECT GET_LOCK(%s, 0)", (recovery.lock_name(self.profile),)), [(1,)])
             try:
                 with self.assertRaises(Refusal) as caught, recovery.operation(self.profile):
