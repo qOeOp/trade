@@ -6,6 +6,7 @@ last settlements before T, the same native updates in replay (the export) and in
 import hashlib
 import json
 import tempfile
+import time
 import unittest
 from unittest import mock
 import urllib.parse
@@ -683,7 +684,12 @@ class FetchTests(unittest.TestCase):
         self.assertEqual((first["received"], first["delivered"], first["thread"]), ({}, {}, None))
         self.assertEqual(first["expected"], {("warm", "15-MINUTE"): ["minute"]})
         self.assertTrue(history.PREREAD and history.PRIMED and history.TABLE.held)  # the other contract reads them
-        sources[1]._warming_complete()
+        with history.TABLE.lock:  # a failed instance's funding read still running: the node's thread does not wait
+            sources[1]._warming_complete()
+            self.assertEqual(len(seen), 2)
+        deadline = time.monotonic() + 5
+        while (history.PREREAD or history.PRIMED or history.TABLE.held) and time.monotonic() < deadline:
+            time.sleep(0.01)
         self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):

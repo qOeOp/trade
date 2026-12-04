@@ -430,13 +430,17 @@ def release(state: dict) -> None:
     histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. The
     warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill). Once
     every instance's warm-up is over, the pre-read, the primed minutes and the funding table go too: only fetch, at T,
-    reads them."""
+    reads them. On POOL, not the node's thread: a failed instance's read may still hold the table's lock."""
     state.update(received={}, delivered={}, settlements=None, thread=None,
                  expected={key: bars for key, bars in state["expected"].items() if key[0] == "warm"})
     if all(other["done"] for other in STATES.values()):
-        PREREAD.clear()
-        PRIMED.clear()
-        TABLE.clear()
+        POOL.submit(_forget_reads)
+
+
+def _forget_reads() -> None:
+    PREREAD.clear()
+    PRIMED.clear()
+    TABLE.clear()
 
 
 def _same(found, expected) -> bool:
