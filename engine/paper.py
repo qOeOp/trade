@@ -332,13 +332,16 @@ class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, Order
 
     def submit_order(self, order, position_id=None, client_id=None, params=None):
         """An entry of a contract outside its membership now is not sent and the journal records it; the run goes
-        on and the contract only reduces (coverage U9). An order on a back-filled bar that cannot wait for T is not
+        on and the contract only reduces (coverage U9); one that breaks the order rules is their breach first, as in
+        Live (engine.live_source) and a replay. An order on a back-filled bar that cannot wait for T is not
         sent either: the recovery is refused (engine.paper_session.Session.submitted). Any other entry waits for its
         terms read, unless Nautilus denies it or the order rules refuse it now (rule 8 during the warm-up: refused at
         once, as in a replay, as Live checks an entry before its account read; engine.paper_terms). The order rules
         see every order sent."""
         now = NOW()
         if not order.is_reduce_only and not self._paper_membership.member_at(now):
+            if violation(self, order, position_id, client_id, params):
+                return super().submit_order(order, position_id, client_id, params)  # the order rules report it
             journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
                     client_order_id=str(order.client_order_id), ts_ns=now)
             return None
