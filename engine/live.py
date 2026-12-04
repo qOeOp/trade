@@ -42,7 +42,7 @@ from engine.live_commands import pending_orders
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import ENDED_EVENTS, Session
 from engine.live_source import source_for_run
-from engine.live_stop import begun_stop
+from engine.live_stop import begun_stop, finishes_requested
 from engine import binance_ban, live_brake, live_connection
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
@@ -117,10 +117,11 @@ def latest_start(output: Path) -> list[dict]:
 
 
 def resumable(output: Path) -> bool:
-    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for."""
-    if (output / "STOP").exists():
-        return False
+    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for, or only
+    the stop it asked for was begun, which the start then finishes (engine.live_stop.finishes_requested, issue 4213)."""
     try:
+        if (output / "STOP").exists() and not finishes_requested(journal(output)):
+            return False
         rows = latest_start(output)
     except (OSError, ValueError, Refusal):
         return False
@@ -227,9 +228,11 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
             raise
         # Before anything was built or written: nothing changed, so this start ends as an interruption does and the
         # control starts the run again, within its hourly limit, once a ban's end (held in this process alone), a STOP
-        # or a blocked signal comes (#4030). `live logs` shows the line.
+        # or a blocked signal comes (#4030). A STOP adds nothing to a start that finishes a begun stop (#4213): it waits
+        # the ban out. `live logs` shows the line.
         print(str(exc), file=sys.stderr)
-        while binance_ban.left(observer.origin) > 0 and not (args.output / "STOP").exists() \
+        while binance_ban.left(observer.origin) > 0 \
+                and (session.begun_stop is not None or not (args.output / "STOP").exists()) \
                 and not signal.sigpending() & SIGNALS:
             time.sleep(1)
         return INTERRUPTED

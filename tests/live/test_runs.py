@@ -417,6 +417,14 @@ class LiveCustodyTests(LiveFixture):
                 patch.object(runs.key, "require_limits", side_effect=Reached):
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
+            state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            # #4213: a runner killed in the stop STOP asked for starts again, only to finish it
+            state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
+            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="requested")
+            with self.assertRaises(Reached):
+                launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)
             caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
                              error=LiveRefusal)

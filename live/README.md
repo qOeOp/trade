@@ -289,7 +289,7 @@ host restart, a release, `docker stop`) interrupts it instead of stopping it (de
 `docs/plans/live-continuous-operation-design-20261110.zh.md` §3.4): working entries get their cancels, positions and
 their exchange stops stay, and the runner records `interrupted` and exits 3. An armed run whose latest start ended
 with no ending event (`clean_stop`, `reconciled_flat`, `venue_flat`, `reconcile_stopped`, `unresolved`) and no
-`STOP` file, so also a killed runner, is started again as itself by the paired control, with the credential it was
+`STOP` file (or one whose `requested` stop was begun: below), so also a killed runner, is started again as itself by the paired control, with the credential it was
 started with, from the same native cache; at most four run launches an hour (the first start and three restarts),
 then the control records `restart_limited` once and the user decides. A runner that ends by its own refusal or
 failure is not interrupted, and its run is over: once armed, every such exit of a `run` records `unresolved` (with
@@ -330,7 +330,9 @@ verified it takes the STOP path with the begun stop's reason, through the run's 
 entries are canceled, positions closed for what Binance still holds (after the latest bars were requested natively:
 the risk engine denies a market order on a contract without a price), protective orders kept until flat. It ends
 `clean_stop` (failed when the begun stop failed the run), `venue_flat` or `unresolved`; SIGTERM before the account is
-verified interrupts it like any start; a connection that cannot be verified ends it `unresolved`, as any start's. The STOP file still refuses a start again. Telegram and the Live page say that
+verified interrupts it like any start; a connection that cannot be verified ends it `unresolved`, as any start's. The
+`STOP` file admits only the start that finishes the stop it asked for (`requested`, issue 4213); it refuses every other
+start again, also one whose begun stop had another reason. Telegram and the Live page say that
 such a start only finishes the stop.
 
 A held start checks what protects the positions it inherited, and says so (`engine/live_connection.py`, finding
@@ -492,7 +494,8 @@ write journals `evidence_unavailable` once per part and the run goes on.
 `status` says `unresolved` when a run ended without proof that the account is flat: a failed check, a
 rejected or failed close, a runner that failed or refused (exit status 1 or 2, with or without an `unresolved`
 event), or a `reconcile` stopped before flat. A killed or interrupted
-runner is not unresolved: the control starts it again. A position may remain at Binance,
+runner is not unresolved: the control starts it again, unless `STOP` was asked for and the runner had journalled no
+`requested` stop to finish (see the restart rules above). A position may remain at Binance,
 with or without its stop, and nothing will close it. When Telegram notifications are set up on the Live page,
 the paired control sends a message within about ten seconds of seeing the run unresolved, but only from its
 retained records and with no delivery guarantee: someone must still watch `status` for the whole of a real run and

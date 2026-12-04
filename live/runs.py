@@ -20,7 +20,7 @@ from typing import Any
 
 from engine.config import Refusal as EngineRefusal
 from engine.live_errors import LiveRefusal
-from engine.live_stop import first_stop
+from engine.live_stop import finishes_requested, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from shared.errors import Refusal
@@ -116,10 +116,13 @@ def _flat(directory: Path, run_id: str) -> str | None:
 
 
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:
-    """The latest start was a run that armed and ended in no ending event, no stop was asked for, and its runner
-    (`actual`, the inspected container, when there is one) did not end by its own failure or refusal."""
-    if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json") \
-            or os.path.lexists(directory / "out" / "STOP"):
+    """The latest start was a run that armed and ended in no ending event, no stop was asked for (or only the asked
+    stop was begun, which the start again finishes: engine.live_stop.finishes_requested), and its runner (`actual`,
+    the inspected container, when there is one) did not end by its own failure or refusal."""
+    if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json"):
+        return False
+    if os.path.lexists(directory / "out" / "STOP") \
+            and not finishes_requested(state.events(directory / "out" / "events.jsonl")):
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False

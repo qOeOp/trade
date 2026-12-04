@@ -863,13 +863,17 @@ class LiveTests(unittest.TestCase):
         return status, found[0], source
 
     def test_a_start_killed_in_a_stop_that_ends_the_run_is_only_finished(self):
-        """#3521: no source, on a flat account too; the begun stop's reason, and its failure, are carried on."""
+        """#3521: no source, on a flat account too; the begun stop's reason, and its failure, are carried on. #4213: the
+        STOP file of a `requested` stop admits the start that finishes it."""
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
-        for reason, failed in (("drawdown", 0), ("duration", 0), ("protection_missing", 1), ("source_failure", 1)):
+        for reason, failed in (("drawdown", 0), ("duration", 0), ("protection_missing", 1), ("source_failure", 1),
+                               ("requested", 0)):
             for first in (self.flat_snapshot(), self.held_snapshot()):
                 with self.subTest(reason=reason, positions=first["positions"]):
                     (self.output / "events.jsonl").write_text(journal)
+                    if reason == "requested":
+                        (self.output / "STOP").write_text("operator stop\n")
                     status, session, source = self.finishing(args, [first, self.flat_snapshot()], reason=reason)
                     source.assert_not_called()
                     self.assertEqual((status, session.mode, session.failed), (failed, "finish", bool(failed)))
@@ -1152,6 +1156,16 @@ class LiveTests(unittest.TestCase):
                                       len(slept) == 3 and end()):
                 self.assertEqual(live.execute(args), live.INTERRUPTED)
                 self.assertEqual(slept, [1, 1, 1])
+        # #4213: the STOP of a begun `requested` stop admits its finishing start, which waits the ban out
+        live.Session(self.manifest, self.output, "run").event("stopping", reason="requested")
+        slept = []
+        with mock.patch.dict(binance_ban._ends, clear=True), \
+                mock.patch.object(live.BinanceReadOnly, "snapshot", autospec=True, side_effect=banned), \
+                mock.patch.object(live.signal, "sigpending", return_value=set()), \
+                mock.patch.object(live.time, "sleep", side_effect=lambda seconds: slept.append(seconds) or
+                                  len(slept) == 3 and binance_ban._ends.clear()):
+            self.assertEqual(live.execute(args), live.INTERRUPTED)
+        self.assertEqual(slept, [1, 1, 1])
 
     def test_a_start_again_whose_connected_read_fails_or_is_overdue_is_interrupted(self):
         args = self.armed_run()
