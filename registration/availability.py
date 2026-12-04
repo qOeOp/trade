@@ -16,6 +16,7 @@ failed silently.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Mapping
 import functools
 import hashlib
@@ -177,18 +178,42 @@ def mask(output: dict, value: dict) -> dict:
     return output
 
 
+_CODES: dict[str, str] = {}  # source_sha256: the digest of its syntax tree (a hash names one source for good)
+
+
+def _codes(conn: db.LedgerConnection, shas: set[str]) -> dict[str, str]:
+    """The syntax-tree digest of each published source named, as precheck.same_code compares them; each source is read
+    and parsed once per process, so a listing assessing many runs does not repeat it per run."""
+    missing = sorted(sha for sha in shas if sha not in _CODES)
+    if missing:
+        for row in conn.dicts("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN ("
+                              + ", ".join(["%s"] * len(missing)) + ")", tuple(missing)):
+            _CODES[row["source_sha256"]] = hashlib.sha256(
+                ast.dump(ast.parse(bytes(row["source"]))).encode()).hexdigest()
+    return {sha: _CODES[sha] for sha in shas if sha in _CODES}
+
+
 def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | None = None,
                    scope: Mapping | None = None) -> dict:
     """The independent source reviews of this run's source: failed ones on any image (api, causal and readiness judge
-    the source, as registration does), passed ones on the run's image only.
+    the source, as registration does), and those of a source with the same code (precheck.same_code), passed ones of
+    this source on the run's image only.
 
     `records` are precheck.review_records already read for this call; `scope` {review_ids} counts only the named
     reviews (the facts fixed when a run was sealed: the reviews its registration cited, which existed
     before it). An activity failure is resolved (review_activity.resolved) only by this filtered set's reviews on
     its own image."""
+    own = run["source_sha256"]
+    if records is None:
+        records = precheck.review_records(conn, own)  # its own and those of the sources with its code
+        twins = {record["source_sha256"] for record in records} - {own}
+    else:
+        failed = {record["source_sha256"] for record in records if record["verdict"] == "failed"} - {own}
+        codes = _codes(conn, failed | {own}) if failed else {}
+        twins = {sha for sha in failed if own in codes and codes.get(sha) == codes[own]}
     reviews, ignored, eligible = [], [], []
-    for record in records if records is not None else precheck.review_records(conn, run["source_sha256"]):
-        if record["source_sha256"] != run["source_sha256"]:
+    for record in records:
+        if record["source_sha256"] != own and record["source_sha256"] not in twins:
             continue  # another candidate's review
         if scope is not None and record["review_id"] not in scope.get("review_ids", ()):
             if record["verdict"] == "failed" or record["image_digest"] == run["image_digest"]:
@@ -197,8 +222,9 @@ def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | N
             continue
         eligible.append(record)
     for record in eligible:
-        if record["verdict"] != "failed" and record["image_digest"] != run["image_digest"]:
-            continue  # a passed review on another runtime
+        if record["verdict"] != "failed" and (record["image_digest"] != run["image_digest"]
+                                              or record["source_sha256"] != own):
+            continue  # a passed review on another runtime or of another source
         if review_activity.resolved(conn, record, [other for other in eligible
                                                    if other["image_digest"] == record["image_digest"]]):
             ignored.append({"review_id": record["review_id"], "reason": "activity unresolved, or failed without "
