@@ -47,15 +47,16 @@ on the same development data are not independent evidence.
 
 When a change of approach is due (SKILL.md), first state in one line how many research runs the
 line has made on its development window (`research status`), how many changes of approach it has
-recorded, whether the recommended version changed since the last one, and its gap to the targets
+recorded, whether the recommended version changed since the last one, the changed duties of recent registrations
+(`iteration.recent_changed_duties`), and its gap to the targets
 (SKILL.md) before and after the counted runs; it is a reading for
 the user, not an option to close the line. Next name the one bottleneck (opportunities, signal
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
-never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list the
-duties no version of the line has changed (`duties` in `research graph --line LINE --without-comparisons
---without-counts`) and the recommended header's `default` duties: at least one approach changes one of them, or say
+never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list
+`research state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
+(added against removed): at least one approach changes one of those duties or removes an adopted one, or say
 in one line why none can act on the bottleneck. Each
 removes an unseparated rule (above) or changes a part of the strategy the counted runs left alone, aims above their detectable annual
 difference (`hypothesis compare`'s `detectable_annual_return_difference_80pct_normal_approx`;

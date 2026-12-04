@@ -21,8 +21,9 @@ from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
 from registration import precheck, seams as registration_seams
 from replay import entry, reproduce
-from report import measures, runs, seams, splits, status, testing
-from tests.ledger.dolt import MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, market, pinned, reviewed, source
+from report import iteration, measures, runs, seams, splits, status, testing
+from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
+                               pinned, reviewed, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.report.test_reports import CANDIDATE_RETURNS, FINGERPRINT
@@ -430,6 +431,38 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual((default["recommendation"], default["gates"], default["unreviewed_trials"]),
                          (full["recommendation"], full["gates"], full["unreviewed_trials"]))
 
+    def test_y_the_state_counts_the_runs_since_the_recommended_gap_last_narrowed(self):
+        first, second = self.refs
+        ids = [self.runs[ref]["trial_id"] for ref in self.refs]
+        self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": first}])
+        self.assertEqual(status.research_state(self.world.profile)["iteration"]["gap"]["null_reason"],
+                         "no targets in force")
+        lines.set_targets(self.world.conn, None, 0.15, 0.0005)  # both runs meet both: the later one narrows nothing
+        found = status.research_state(self.world.profile)["iteration"]
+        self.assertEqual((found["recommended"], found["core"], found["retunes_of_core"]), (first, first, 0),
+                         "a root is its own core; a grid of roots is no retune")
+        self.assertEqual(found["gap"], {"reference_trial": ids[0], "annual_shortfall": 0.0, "drawdown_shortfall": 0.0,
+                                        "runs_without_narrowing": 1, "null_reason": None})
+        judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
+                               "Change of approach. The fixture's bottleneck, chosen by the Agent.",
+                               subjects=[{"trial_id": ids[1]}])
+        found = status.research_state(self.world.profile)["iteration"]
+        self.assertEqual((found["approach_changed_through"], found["gap"]["runs_without_narrowing"]), (ids[1], 0),
+                         "a change of approach answers the runs it names")
+        lines.set_targets(self.world.conn, None, 0.15, 0.2)
+        with db.read_as_of(self.world.profile) as conn:
+            gaps = [iteration.shortfalls(measures.run_facts(conn, trial_id), {"annual_return": 0.2, "max_drawdown": 0.15})
+                    for trial_id in ids]
+        self.assertTrue(iteration.narrows(gaps[1], gaps[0]), "the second run returns more: its shortfall shrinks")
+        found = status.research_state(self.world.profile)["iteration"]
+        self.assertEqual(found["gap"], {"reference_trial": ids[1], "annual_shortfall": gaps[1][0],
+                                        "drawdown_shortfall": gaps[1][1], "runs_without_narrowing": 0,
+                                        "null_reason": None}, "the narrowing run becomes the reference")
+        self.assertEqual((found["untouched_duties"], len(found["recommended_default_duties"])),
+                         (sorted(strategies.DUTIES), len(strategies.DUTIES)), "a root registration changes no duty")
+        self.assertEqual((found["recent_changed_duties"][-1]["changed_duties"], found["adopted_duties"]),
+                         ([], {"added": 0, "removed": 0}))
+
     def test_z_a_later_failed_review_lists_the_run_apart_and_flags_its_earlier_report(self):
         first, second = self.refs
         trial_id = self.runs[second]["trial_id"]
@@ -640,3 +673,93 @@ class ExecutionIdentityTests(unittest.TestCase):
     def test_d_a_recommendation_of_the_new_identity_need_not_name_the_old_one(self):
         self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": self.third}])
         self.assertEqual(status.research_state(self.world.profile)["unreviewed_trials"], [])
+
+
+class RulesTests(unittest.TestCase):
+    """A retune changes only numbers (research-round): rules_of reads every number literal, and arithmetic over
+    numbers only, as one placeholder and drops docstrings, the duty header included."""
+
+    @staticmethod
+    def code(header: str, body: str) -> bytes:
+        return f'"""{header}"""\nclass S:\n    """Doc."""\n{body}'.encode()
+
+    def test_only_numbers_and_docstrings_may_differ_between_sources_of_one_rule(self):
+        base = self.code("G3 x: default | a | b", "    LIMIT = 5\n    SCALE = -0.5\n")
+        same = {"another number": self.code("G3 x: default | a | b", "    LIMIT = 6\n    SCALE = -0.5\n"),
+                "arithmetic over numbers": self.code("G3 x: default | a | b", "    LIMIT = 2 * 3\n    SCALE = 1 / 4\n"),
+                "another header": self.code("G3 x: adopted | c | d", "    LIMIT = 5\n    SCALE = -0.5\n")}
+        other = {"a string": self.code("", "    LIMIT = 5\n    SCALE = -0.5\n    SIDE = 'BUY'\n"),
+                 "a flag": self.code("", "    LIMIT = True\n    SCALE = -0.5\n"),
+                 "a name in the arithmetic": self.code("", "    LIMIT = 5\n    SCALE = -LIMIT\n"),
+                 "a new assignment": self.code("", "    LIMIT = 5\n    SCALE = -0.5\n    CAP = 1\n")}
+        for label, data in same.items():
+            with self.subTest(label=label):
+                self.assertEqual(iteration.rules_of(data), iteration.rules_of(base))
+        for label, data in other.items():
+            with self.subTest(label=label):
+                self.assertNotEqual(iteration.rules_of(data), iteration.rules_of(base))
+
+    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_the_other_does_not_widen(self):
+        reference = (0.12, 0.0)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
+        self.assertTrue(iteration.narrows((0.09, 0.0), reference))
+        self.assertFalse(iteration.narrows((0.07, 0.03), reference), "the drawdown shortfall widened")
+        self.assertFalse(iteration.narrows(reference, reference))
+        self.assertFalse(iteration.narrows(None, reference), "a run without both measures")
+
+    def test_the_stances_are_the_header_lines_as_written(self):
+        data = b'"""Fixture.\n\n' + b"".join(duty_line(duty, "rule" if duty == "G3" else None)
+                                             for duty in sorted(strategies.DUTIES)) + b'"""\n'
+        found = strategies.stances_of(data)
+        self.assertEqual((len(found), found["G3"], found["A1"]), (len(strategies.DUTIES), "adopted", "default"))
+
+
+def coded(limit: int, adopted: bool) -> bytes:
+    """A strategy whose code differs from another only by LIMIT, its header by G3's stance."""
+    header = b"".join(duty_line(duty, f"limit {limit}" if adopted and duty == "G3" else None)
+                      for duty in sorted(strategies.DUTIES))
+    return b'"""Fixture strategy.\n\n' + header + b'"""\n' + SOURCE + f"TAG = 'coded'\nLIMIT = {limit}\n".encode()
+
+
+@unittest.skipUnless(BINARY, SKIP)
+class IterationTests(unittest.TestCase):
+    """A line from rsi@1 to P (a rule: G3 adopted), R1 (LIMIT only) and R2 (LIMIT, G3 back to default), each registered
+    after its parent's one run was invalid: R1 and R2 are two retunes of the core P."""
+
+    registrations: list[int]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world = world = World("state-iteration")
+        cls.addClassCleanup(world.close)
+        cls.registrations = []
+
+        def registered(ref: str, data: bytes, duties: list[str]) -> None:
+            body = world.body([ref], {ref: world.prechecked(data)}, duties=duties,
+                              **({} if duties else {"comparison": None}))
+            registration = world.register(body)["registration_id"]
+            world.seal_run(world.research_trial(registration, data), "invalid")
+            world.judge("interpretation", subjects=[{"role": "about", "registration_id": registration}])
+            cls.registrations.append(registration)
+
+        registered("rsi@1", source("root"), [])
+        cls.refs = ["rsi@1"]
+        for limit, adopted in ((5, True), (6, True), (7, False)):
+            data = coded(limit, adopted)
+            ref = strategies.publish_candidate(world.profile, data, "rsi", "Fixture", f"limit {limit}",
+                                               parent=cls.refs[-1], difference=f"limit {limit}")["candidate"]
+            registered(ref, data, ["G3"])
+            cls.refs.append(ref)
+
+    def test_the_state_counts_the_retunes_of_the_recommended_core_and_the_duties_left_alone(self):
+        _, core, first, second = self.refs
+        self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": first}])
+        found = status.research_state(self.world.profile)["iteration"]
+        self.assertEqual((found["recommended"], found["core"], found["retunes_of_core"], found["retune_registrations"]),
+                         (first, core, 2, self.registrations[2:]), "a retune below a retune keeps the core")
+        self.assertEqual(found["untouched_duties"], sorted(strategies.DUTIES - {"G3"}))
+        self.assertEqual(found["recommended_default_duties"], sorted(strategies.DUTIES - {"G3"}))
+        self.assertEqual(found["recent_changed_duties"],
+                         [{"registration_id": registration, "changed_duties": duties} for registration, duties
+                          in zip(self.registrations, ([], ["G3"], ["G3"], ["G3"]), strict=True)])
+        self.assertEqual(found["adopted_duties"], {"added": 1, "removed": 1})
+        self.assertIsNone(found["gap"]["runs_without_narrowing"], "no passed run of the recommended candidate")

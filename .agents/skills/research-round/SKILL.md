@@ -117,8 +117,9 @@ state either way, one at a time, meets both. A peak whose neighbours miss is a m
 whose candidates change only constants of their core, or only its sizing on the same trade path
 (core: the nearest ancestor whose change added, removed or altered another rule), is a retune, a neighbourhood grid included; its runs count as research
 runs and trials like any other. After two retunes of one core, the next registration descending from
-it changes a rule: before each registration, count them from `research graph --line LINE` and the
-candidates' differences, and give the count in its priority judgment.
+it changes a rule: before each registration, read `retunes_of_core` in `research state --line LINE`'s
+`iteration` (a sizing change written as code counts there as a rule: add it) and give the count in its
+priority judgment.
 
 Keep iterating within the turn after interpreting results and recording priority. Reports,
 judgments and a due change of approach do not end the loop. Stop only for the user, an authority
@@ -134,8 +135,8 @@ table; where `dev_years` is null, a development period of one year or less, `ann
 for the worst year here and in the hint above). A run narrows it when it shrinks one shortfall without widening the other. Paired intervals
 describe a run ([feedback.md](references/feedback.md)), never count toward or clear this. Count only runs
 after the line's latest change of approach, yours or the user's: a priority judgment whose body
-begins `Change of approach.` answers every trial up to the newest it names (`research state --line
-LINE --history`, paging with `--history-before`); record a choice of approach the user states,
+begins `Change of approach.` answers every trial up to the newest it names. Read the count, never
+make it: `iteration.gap.runs_without_narrowing` in `research state`. Record a choice of approach the user states,
 continuing as before included, the same way. When due, choose an approach
 inside this line yourself, record it and keep working ([feedback.md](references/feedback.md),
 Change approach); the user may redirect at any time. Before each change of approach, registration

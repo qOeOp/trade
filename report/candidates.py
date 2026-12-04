@@ -2,12 +2,15 @@
 each research trial of a registration grid point with its run status and current economic evidence availability, at an
 exact ledger version. No score, eligibility mark or ranking; candidates in (strategy_id, revision)
 order only for a stable output. A run whose stored records do not verify (LEDGER_CORRUPT,
-EXECUTION_IDENTITY) is listed unavailable with that reason; it does not stop the list.
+EXECUTION_IDENTITY) is listed unavailable with that reason; it does not stop the list. The passed research runs with and
+without economic evidence (`passed_research_runs`) are the one population the comparison table, `research runs`, the
+multiple-testing reading and the state's gap reading read.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 from ledger import db, metrics
 from shared.errors import Refusal
@@ -77,3 +80,32 @@ def candidates(profile, at: str | None = None) -> dict:
         listed.append({**row, "attempts": mine,
                        "valid_evidence": any(item["availability"]["economic_evidence_available"] for item in mine)})
     return {"ledger_commit": commit, "checker": checker, "candidates": listed}
+
+
+def passed_research_runs(conn: db.LedgerConnection, checker: Mapping, records: list,
+                         window: tuple[datetime, datetime] | None = None, universe_rule: object = None,
+                         line_ids: Sequence[int] | None = None, from_trial: int = 0) -> tuple[list[dict], list[dict]]:
+    """(with, without) economic evidence: every passed research run in trial order, as {candidate, trial_id,
+    trade_start, trade_end, universe_rule} (`without` adds the reasons). With `window`, only runs of that trading
+    window and `universe_rule`: a line's comparison table. With `line_ids`, only the runs of those lines; with
+    `from_trial`, only trials from it on."""
+    found, excluded = [], []
+    on = "" if line_ids is None else f" AND t.line_id IN ({db.marks(line_ids)})"
+    if line_ids is not None and not line_ids:
+        return [], []
+    rows = [row for row in conn.dicts(
+                "SELECT r.trial_id, t.trade_start, t.trade_end, t.universe_rule, c.strategy_id, c.revision FROM run r "
+                "JOIN trial t ON t.trial_id = r.trial_id JOIN candidate c ON c.source_sha256 = t.source_sha256 "
+                f"WHERE t.purpose = 'research' AND r.status = 'passed'{on} ORDER BY r.trial_id", tuple(line_ids or ()))
+            if row["trial_id"] >= from_trial and (window is None or ((row["trade_start"], row["trade_end"]) == window
+                                                                     and row["universe_rule"] == universe_rule))]
+    assessments = assess_runs(conn, [row["trial_id"] for row in rows], checker, records)
+    for row in rows:
+        assessed = assessments[row["trial_id"]]
+        item = {"candidate": f"{row['strategy_id']}@{row['revision']}", "trial_id": row["trial_id"],
+                "trade_start": row["trade_start"], "trade_end": row["trade_end"], "universe_rule": row["universe_rule"]}
+        if assessed["economic_evidence_available"]:
+            found.append(item)
+        else:
+            excluded.append({**item, "reasons": assessed["reasons"]})
+    return found, excluded

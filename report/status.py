@@ -23,7 +23,7 @@ from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
-from report import candidates as report_candidates, measures, seams, splits
+from report import candidates as report_candidates, iteration as report_iteration, measures, seams, splits
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -444,35 +444,6 @@ def _stamp(conn: db.LedgerConnection, registration_id: int):
 
 # The comparison table
 
-def passed_research_runs(conn: db.LedgerConnection, checker: Mapping, records: list,
-                         window: tuple[datetime, datetime] | None = None, universe_rule: object = None,
-                         line_ids: Sequence[int] | None = None) -> tuple[list[dict], list[dict]]:
-    """(with, without) economic evidence: every passed research run in trial order, as {candidate, trial_id,
-    trade_start, trade_end, universe_rule} (`without` adds the reasons). With `window`, only runs of that trading
-    window and `universe_rule`: a line's comparison table. With `line_ids`, only the runs of those lines. The one
-    population the comparison table and `research runs` read."""
-    found, excluded = [], []
-    on = "" if line_ids is None else f" AND t.line_id IN ({db.marks(line_ids)})"
-    if line_ids is not None and not line_ids:
-        return [], []
-    rows = [row for row in conn.dicts(
-                "SELECT r.trial_id, t.trade_start, t.trade_end, t.universe_rule, c.strategy_id, c.revision FROM run r "
-                "JOIN trial t ON t.trial_id = r.trial_id JOIN candidate c ON c.source_sha256 = t.source_sha256 "
-                f"WHERE t.purpose = 'research' AND r.status = 'passed'{on} ORDER BY r.trial_id", tuple(line_ids or ()))
-            if window is None or ((row["trade_start"], row["trade_end"]) == window
-                                  and row["universe_rule"] == universe_rule)]
-    assessments = report_candidates.assess_runs(conn, [row["trial_id"] for row in rows], checker, records)
-    for row in rows:
-        assessed = assessments[row["trial_id"]]
-        item = {"candidate": f"{row['strategy_id']}@{row['revision']}", "trial_id": row["trial_id"],
-                "trade_start": row["trade_start"], "trade_end": row["trade_end"], "universe_rule": row["universe_rule"]}
-        if assessed["economic_evidence_available"]:
-            found.append(item)
-        else:
-            excluded.append({**item, "reasons": assessed["reasons"]})
-    return found, excluded
-
-
 def _dominates(better: Mapping, worse: Mapping) -> bool:
     """Whether `better` is at least as good on every dominance measure and better on one; None never compares."""
     pairs = []
@@ -520,7 +491,7 @@ def comparison_table(conn: db.LedgerConnection, line: str | int, checker: Mappin
     identities = _identities(conn)
     current = line_identity(conn, record["line_id"], identities)
     own = set(lines.line_trials(conn, record["line_id"])["trials"])
-    passed, without = passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
+    passed, without = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
     candidates = sorted({row["candidate"] for row in passed if _same(identities[row["trial_id"]], current)
                          and (row["trial_id"] in own or row["candidate"] == record["start"])})
     read = {}
@@ -601,10 +572,10 @@ def research_runs(ledger, at: str | None = None, line: str | None = None, by: st
         records = precheck.review_records(conn)
         if line is not None:
             record = lines.read_line(conn, line)  # LINE_UNKNOWN for a bad name
-            found, without = passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
+            found, without = report_candidates.passed_research_runs(conn, checker, records, lines.dev_window(record), record["universe_rule"])
         else:  # L11: the open lines' runs
             opened = [item["line_id"] for item in lines.lines(conn, open_only=True)]
-            found, without = passed_research_runs(conn, checker, records, line_ids=opened)
+            found, without = report_candidates.passed_research_runs(conn, checker, records, line_ids=opened)
         identities = _identities(conn, {row["trial_id"] for row in found})
         groups = _identity_groups(found, identities)
         line_ids = {item["name"]: item["line_id"] for item in lines.lines(conn)}
@@ -773,7 +744,9 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     market day, universe rule and closing), its execution identity (`execution_identity`, line_identity), the user's targets in force for it (`targets`: the line's own, else the ledger default, else
     null), the open lines (`open_lines`: name, start, development window and market day of each), its current judgments, the fixed review cadence (`review_every`),
     the trials of the line's execution identity since the last recommendation (`unreviewed_trials`), the trial count of
-    the line (every identity: the search on the same data) and the gates the next registration would meet
+    the line (every identity: the search on the same data), what its search has repeated or left alone (`iteration`: the
+    recommended candidate's retunes, runs without narrowing its gap and the duties no version changed; null without a
+    line) and the gates the next registration would meet
     (with MARKET_DAY_UNRESOLVED when the active market does not hold the line's market day). The
     line is the one named `line`, else the only open line; with no open line `line` is null with
     `line select` as the next step (gate RESEARCH_LINE_REQUIRED), with several the gate is LINE_AMBIGUOUS
@@ -805,6 +778,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                     "open_lines": open_lines, **{kind: None for kind in SINGLE_KINDS},
                     "review_every": register.REVIEW_EVERY,
                     "interpretations": [], "search_exposures": [], "unreviewed_trials": [], "trials_on_line": 0,
+                    "iteration": None,
                     "current_image": current_image, "runs_behind_image": None,
                     "judgment_history": {"total": 0, "superseded": 0, "entries": [], "next_before": None},
                     "earlier": None,
@@ -817,6 +791,10 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
         judged = _judgments(pinned, line_id)
         original = _judgment_history(pinned, line_id, history or history_before is not None, history_before)
         recommendation = judged["recommendation"][-1] if judged["recommendation"] else None
+        recommended = next((f"{subject['strategy_id']}@{subject['revision']}" for subject in
+                            (recommendation or {}).get("subjects", ())
+                            if subject["role"] == "recommended" and subject["strategy_id"] is not None), None)
+        searched = report_iteration.iteration(pinned, record, recommended, in_force)
         identities = _identities(pinned, on_line["trials"])
         current = line_identity(pinned, line_id, identities)
         unreviewed = [trial_id for trial_id in (
@@ -849,6 +827,6 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     return {"ledger_commit": commit, "gates": gates, "line": record, "execution_identity": current, "targets": in_force, "open_lines": open_lines,
             **{kind: (judged[kind][-1] if judged[kind] else None) for kind in SINGLE_KINDS},
             "review_every": register.REVIEW_EVERY, "interpretations": judged["interpretation"], "search_exposures": judged["search_exposure"],
-            "unreviewed_trials": unreviewed, "trials_on_line": on_line["count"], "current_image": current_image, "runs_behind_image": behind,
+            "unreviewed_trials": unreviewed, "trials_on_line": on_line["count"], "iteration": searched, "current_image": current_image, "runs_behind_image": behind,
             "judgment_history": original, "earlier": earlier,
             "facts": _facts(profile, commit) if full else None, "next_actions": steps}
