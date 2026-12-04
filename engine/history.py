@@ -189,11 +189,14 @@ def utc(ns: int) -> datetime:
 
 def requests(at: int, declared, since: dict[str, int] | None = None) -> list[tuple[str, str, int, int]]:
     """(role, period, first, last) of every request at `at`: "warm" for the one-minute bars of an aggregation's
-    current bucket, "history" for a declared history; `first` and `last` bound the requested ts_event. `since` maps an
-    aggregation a Paper recovery back-fills to the start of the bucket its checkpoint was cut in: its warm-up starts
-    there and its history ends just before it."""
+    current bucket, "history" for a declared history; `first` and `last` bound the requested ts_event, a warm-up's
+    `first` its bucket's first minute's (a replay's export Catalog covers ts_event from its first minute's on, and rc7
+    asks the venue's client, which a replay lacks, for a requested span before that: the request is never answered).
+    `since` maps an aggregation a Paper recovery back-fills to the start of the bucket its checkpoint was cut in: its
+    warm-up starts there and its history ends just before it."""
     since = since or {}
-    found = [("warm", period, since.get(period, warmup.bucket_start(at, period)), at - warmup.MILLISECOND_NS)
+    found = [("warm", period, since.get(period, warmup.bucket_start(at, period)) + MINUTE_NS - warmup.MILLISECOND_NS,
+              at - warmup.MILLISECOND_NS)
              for period, _ in declared if period != "1-MINUTE" and (period in since
                                                                     or warmup.bucket_start(at, period) < at)]
     found.extend(("history", period, *warmup.history_range(since.get(period, at), period, count))
