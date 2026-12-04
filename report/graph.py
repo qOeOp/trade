@@ -115,7 +115,7 @@ def _run_reading(conn: db.LedgerConnection, trial_id: int, checker: Mapping, rec
     return reading, value.get("source_check")
 
 
-def _recommendation(conn: db.LedgerConnection, line_id: int, on_line: set[int], members: list[dict], checker: Mapping,
+def _recommendation(conn: db.LedgerConnection, line_id: int, members: list[dict], checker: Mapping,
                     records: list) -> dict | None:
     """What a line's graph summary says of its recommendation, read without drawing the graph: the version its latest
     current recommendation judgment names, since when it has named it (the first of the unbroken latest
@@ -141,9 +141,9 @@ def _recommendation(conn: db.LedgerConnection, line_id: int, on_line: set[int], 
         if named.get(row["judgment_id"]) != version:
             break
         since = row
-    trials = conn.dicts("SELECT t.trial_id, t.source_sha256, t.created_at, r.status FROM trial t LEFT JOIN run r ON "
-                        "r.trial_id = t.trial_id WHERE t.purpose = 'research' ORDER BY t.trial_id")
-    mine = [row for row in trials if row["trial_id"] in on_line]
+    mine = conn.dicts("SELECT t.trial_id, t.source_sha256, t.created_at, r.status FROM trial t LEFT JOIN run r ON "
+                      "r.trial_id = t.trial_id WHERE t.purpose = 'research' AND t.line_id = %s ORDER BY t.trial_id",
+                      (line_id,))
     source = next((r["source_sha256"] for r in members if f"{r['strategy_id']}@{r['revision']}" == version), None)
     last = next((row for row in reversed(mine) if row["source_sha256"] == source and row["status"] is not None), None)
     found = {"recommended": version, "since": _iso(since["created_at"]), "research_runs": len(mine),
@@ -169,10 +169,10 @@ def line_list(profile, at: str | None = None, every: bool = False, readings: boo
         checker: dict = availability.check_identity() if readings else {}
         records: list[dict] = precheck.review_records(conn) if readings else []
         for item in listed["lines"]:
-            members, on_line = lineage.members(item["line_id"], item["start"])
+            members, _ = lineage.members(item["line_id"], item["start"])
             item["candidates"] = [f"{r['strategy_id']}@{r['revision']}" for r in members]
             if readings:
-                item["recommendation"] = _recommendation(conn, item["line_id"], on_line, members, checker, records)
+                item["recommendation"] = _recommendation(conn, item["line_id"], members, checker, records)
     return listed
 
 
@@ -464,12 +464,15 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
                     source_checks[row["trial_id"]] = check
             trials_of[key].append(trial)
         plans: dict[str, tuple[int, dict]] = {}
+        registered: dict[int, dict] = {}  # each registration read once, however many grid points it has
         for key, trials in trials_of.items():  # the registration the latest run was bound through, else the latest trial
             ran = [t for t in trials if t["status"] is not None]
             registration = next((attempts[t["trial_id"]] for t in (*reversed(ran), *reversed(trials))
                                  if t["trial_id"] in attempts), None)
             if registration is not None:
-                plans[key] = (registration, register.load_registration(conn, registration))
+                if registration not in registered:
+                    registered[registration] = register.load_registration(conn, registration)
+                plans[key] = (registration, registered[registration])
 
     current = [row for row in judged if row["judgment_id"] not in replaced]
     recommendations = [row for row in current if row["kind"] == "recommendation"]

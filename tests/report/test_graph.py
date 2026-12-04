@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from ledger import db, execution, lines, metrics, problems, strategies
+from ledger import db, execution, judgments, lines, metrics, problems, strategies
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import precheck, register, seams as registration_seams
@@ -83,10 +83,10 @@ class RecommendationHoldTests(unittest.TestCase):
         trials = [{"trial_id": 10, "source_sha256": "a", "created_at": date(2026, 1, 2), "status": None},
                   {"trial_id": 11, "source_sha256": "a", "created_at": date(2026, 1, 4), "status": None}]
         ledger = self.Ledger(judgments, [(1, "s", 1), (2, "s", 1)], trials)
-        found = graph._recommendation(ledger, 1, {10, 11}, [], {}, [])
+        found = graph._recommendation(ledger, 1, [], {}, [])
         self.assertEqual((found["recommended"], found["since"], found["runs_since"]), ("s@1", "2026-01-01", 2))
         ledger.named = [(1, "s", 2), (2, "s", 1)]
-        found = graph._recommendation(ledger, 1, {10, 11}, [], {}, [])
+        found = graph._recommendation(ledger, 1, [], {}, [])
         self.assertEqual((found["since"], found["runs_since"]), ("2026-01-03", 1),
                          "a change of version restarts the hold")
 
@@ -168,6 +168,16 @@ class ResearchGraphTests(unittest.TestCase):
         for each in bundles.call_args_list:
             self.assertEqual(each.args[2], (problems.COVERAGE, *execution.LISTING_FILES))
         self.assertEqual(found, self.graph(), "the document is unchanged")
+        load, drawn = register.load_registration, []
+
+        def plan(conn, registration_id):
+            if sys._getframe(1).f_code is graph._document.__code__:
+                drawn.append(registration_id)
+            return load(conn, registration_id)
+        with patch.object(register, "load_registration", plan):
+            self.graph(comparisons=False, counts=False)
+        self.assertEqual(drawn, [self.registration], "#4283: the grid's registration is drawn from one read for both "
+                                                     "its versions")
 
     def test_2_a_failed_review_masks_the_run_and_becomes_an_event(self):
         first, second = self.refs
@@ -319,6 +329,24 @@ class ResearchGraphTests(unittest.TestCase):
         for each in (bundle, self.world.line["line"]):
             self.assertEqual(set(listed[each]), {c["id"] for c in graph.research_graph(self.world.profile, each)["candidates"]},
                              "line list names the versions each line's graph draws")
+        judgments.add_judgment(self.world.profile, "recommendation", bundle, db.head_commit(self.world.conn),
+                               "recommendation fixture", subjects=[{"role": "recommended", "candidate": first}])
+        read_rows = db.LedgerConnection.dicts
+        trial_rows: list[int] = []
+
+        def dicts(conn, statement, params=None):
+            found = read_rows(conn, statement, params)
+            if "FROM trial t LEFT JOIN run r" in statement:
+                trial_rows.extend(row["trial_id"] for row in found)
+            return found
+        with patch.object(db.LedgerConnection, "dicts", dicts):
+            readings = {item["name"]: item["recommendation"]
+                        for item in graph.line_list(self.world.profile, readings=True)["lines"]}
+        mine = sorted(row["trial_id"] for row in graph.research_trials(self.world.conn)
+                      if row["line_id"] == self.world.line["line_id"])
+        self.assertEqual((readings[bundle]["research_runs"], readings[self.world.line["line"]]["research_runs"]),
+                         (0, len(mine)))
+        self.assertEqual(sorted(trial_rows), mine, "#4283: each line reads its own research trials, not every line's")
 
     def test_4_an_unreachable_ledger_refuses_the_graph(self):
         line = self.world.line["line"]
