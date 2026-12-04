@@ -1113,6 +1113,19 @@ class SelectionTests(unittest.TestCase):
                 host.stop(name)
         host.docker.assert_not_called()
 
+    def test_web_reads_market_imports_status_file_as_the_workstations_ide_does(self):
+        """#4248: deploy/compose.yaml gives the ide market-import's volume and --market-import; a remote Web had
+        neither, so its status bar never showed whether the market lags."""
+        host = DockerHost(Config())
+        host.docker, host.discard_failed = Mock(return_value=""), Mock()
+        for name, agent in ((WEB + B, False), (AGENT + B, True)):
+            host.docker.reset_mock()
+            host.create(name, TARGET["image"], agent=agent)
+            create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
+            mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
+            self.assertEqual((mount in create, "--market-import=/run/trade/market-import/market-import/status.json"
+                              in create), (not agent, not agent))
+
     def test_real_start_boundary_refuses_another_agent(self):
         host = DockerHost(Config())
         states = {AGENT + B: False, AGENT + C: True}
