@@ -440,7 +440,7 @@ class ComparisonTableTests(unittest.TestCase):
         lines.set_targets(self.world.conn, None, 0.15, 0.0005)  # both runs meet both: the later one narrows nothing
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["recommended"], found["retunes"]), (first, []), "a grid of roots is no retune")
-        self.assertEqual(found["gap"], {"reference_trial": ids[0], "annual_shortfall": 0.0, "drawdown_shortfall": 0.0,
+        self.assertEqual(found["gap"], {"reference_trial": ids[0], "worst_year_shortfall": 0.0, "drawdown_shortfall": 0.0,
                                         "runs_without_narrowing": 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
                                "Change of approach. The fixture's bottleneck, chosen by the Agent.",
@@ -454,7 +454,7 @@ class ComparisonTableTests(unittest.TestCase):
                     for trial_id in ids]
         self.assertTrue(iteration.narrows(gaps[1], gaps[0]), "the second run returns more: its shortfall shrinks")
         found = status.research_state(self.world.profile)["iteration"]
-        self.assertEqual(found["gap"], {"reference_trial": ids[1], "annual_shortfall": gaps[1][0],
+        self.assertEqual(found["gap"], {"reference_trial": ids[1], "worst_year_shortfall": gaps[1][0],
                                         "drawdown_shortfall": gaps[1][1], "runs_without_narrowing": 0,
                                         "null_reason": None}, "the narrowing run becomes the reference")
         self.assertEqual((found["untouched_duties"], len(found["recommended_default_duties"])),
@@ -698,12 +698,17 @@ class RulesTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertNotEqual(iteration.rules_of(data), iteration.rules_of(base))
 
-    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_the_other_does_not_widen(self):
-        reference = (0.12, 0.0)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
-        self.assertTrue(iteration.narrows((0.09, 0.0), reference))
-        self.assertFalse(iteration.narrows((0.07, 0.03), reference), "the drawdown shortfall widened")
+    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_no_other_widens(self):
+        reference = (0.12, 0.0, 0.03)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
+        self.assertTrue(iteration.narrows((0.09, 0.0, 0.03), reference))
+        self.assertFalse(iteration.narrows((0.07, 0.03, 0.0), reference), "the drawdown shortfall widened")
         self.assertFalse(iteration.narrows(reference, reference))
-        self.assertFalse(iteration.narrows(None, reference), "a run without both measures")
+        self.assertFalse(iteration.narrows((0.12, 0.0, 0.0), reference), "only the annual return's shortfall shrank")
+        self.assertFalse(iteration.narrows(None, reference), "a run without every measure")
+        # #4264: a de-leveraged run shrinks a losing worst year (-5.96% to -4.26%) while its annual return falls from
+        # 25.41% to 7.80% against 20%
+        self.assertFalse(iteration.narrows((0.2426, 0.0, 0.122), (0.2596, 0.0, 0.0)),
+                         "the annual return's shortfall widened")
 
     def test_the_stances_are_the_header_lines_as_written(self):
         data = b'"""Fixture.\n\n' + b"".join(duty_line(duty, "rule" if duty == "G3" else None)

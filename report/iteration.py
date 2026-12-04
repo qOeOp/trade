@@ -54,23 +54,27 @@ def rules_of(source: bytes) -> str:
     return ast.dump(_Numbers().visit(tree))
 
 
-def shortfalls(facts: Mapping, targets: Mapping) -> tuple[float, float] | None:
+def shortfalls(facts: Mapping, targets: Mapping) -> tuple[float, float, float] | None:
     """A run's gap to the targets (research-round): the shortfall of its worst development year (splits.dev_years;
-    its annual return for a window of one year or less) below the annual target and of its MARK maximum drawdown
-    above the drawdown target, each zero once met; None when one is missing."""
+    its annual return for a window of one year or less) below the annual target, of its MARK maximum drawdown
+    above the drawdown target and of its annual return below the annual target, each zero once met; None when one
+    is missing."""
     measured = measures.derive_measures(facts, wanted=("annual_return", "mark_max_drawdown"))
     years = splits.dev_years(facts)
-    worst = years["worst_year_return"] if years else measured["annual_return"]["value"]
+    annual = measured["annual_return"]["value"]
+    worst = years["worst_year_return"] if years else annual
     drawdown = measured["mark_max_drawdown"]["value"]
-    if worst is None or drawdown is None:
+    if worst is None or drawdown is None or annual is None:
         return None
-    return max(targets["annual_return"] - worst, 0.0), max(drawdown - targets["max_drawdown"], 0.0)
+    return (max(targets["annual_return"] - worst, 0.0), max(drawdown - targets["max_drawdown"], 0.0),
+            max(targets["annual_return"] - annual, 0.0))
 
 
-def narrows(gap: tuple[float, float] | None, reference: tuple[float, float]) -> bool:
-    """Whether a run's gap narrows the reference: one shortfall shrinks and the other does not widen."""
+def narrows(gap: tuple[float, float, float] | None, reference: tuple[float, float, float]) -> bool:
+    """Whether a run's gap narrows the reference: the worst-year or the drawdown shortfall shrinks and no shortfall
+    widens, the annual return's included (a de-leveraged run shrinking a losing worst year narrows nothing)."""
     return gap is not None and all(mine <= theirs for mine, theirs in zip(gap, reference, strict=True)) \
-        and any(mine < theirs for mine, theirs in zip(gap, reference, strict=True))
+        and any(mine < theirs for mine, theirs in zip(gap[:2], reference[:2], strict=True))
 
 
 def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | None, targets: Mapping | None,
@@ -81,7 +85,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     the line's development window; each later such run that narrows it (narrows) becomes the reference. Counted are
     the line's sealed research runs (any status: one without economic evidence never narrows) after the reference
     run and after `through`, the newest trial a `Change of approach.` priority judgment names."""
-    found: dict = {"reference_trial": None, "annual_shortfall": None, "drawdown_shortfall": None,
+    found: dict = {"reference_trial": None, "worst_year_shortfall": None, "drawdown_shortfall": None,
                    "runs_without_narrowing": None, "null_reason": None}
     if recommended is None or targets is None:
         found["null_reason"] = "no recommendation" if recommended is None else "no targets in force"
@@ -109,12 +113,12 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
             reference_trial, reference = trial_id, gap
     if reference is None:
         found.update(reference_trial=reference_trial,
-                     null_reason="the recommended run's worst year or MARK drawdown is missing")
+                     null_reason="the recommended run's annual return, worst year or MARK drawdown is missing")
         return found
     since = max(reference_trial, through or 0)
     (runs,), = conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE t.purpose = "
                          "'research' AND t.line_id = %s AND r.trial_id > %s", (record["line_id"], since))
-    found.update(reference_trial=reference_trial, annual_shortfall=reference[0], drawdown_shortfall=reference[1],
+    found.update(reference_trial=reference_trial, worst_year_shortfall=reference[0], drawdown_shortfall=reference[1],
                  runs_without_narrowing=int(runs))
     return found
 
