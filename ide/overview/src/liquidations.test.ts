@@ -63,3 +63,33 @@ test("the record keeps each liquidation once for 24 hours and adds them up by co
   record.add([one("Bybit", "long", 5, "a")]);  // a day later the key is free again
   assert.deepEqual(Object.fromEntries(record.byCoin().get("BTC")!), { Bybit: { long: 5, short: 0 } });
 });
+
+test("expiry keeps what the full rebuild kept, for out-of-order arrivals, and costs what it expires", () => {
+  const DAY = 24 * HOUR;
+  let now = 2 * DAY, seed = 7;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) % 2 ** 32) / 2 ** 32;
+  const record = new Liquidations(() => now);
+  let model: Liquidation[] = [];  // the earlier behaviour: filter the whole list on every message
+  const mk = (i: number, at: number): Liquidation => ({ venue: "Bybit", market: "X", coin: `C${i % 3}`, side: i % 2 ? "long" : "short", usd: 1 + (i % 5), at, key: `k${i % 400}|${at}` });
+  for (let i = 0; i < 3000; i++) {
+    now += Math.floor(rnd() * HOUR / 10);
+    const e = mk(i, now - Math.floor(rnd() * 2 * HOUR));  // arrivals up to 2 h behind the clock
+    record.add([e]);
+    model = model.filter((x) => x.at >= now - DAY);
+    if (e.at >= now - DAY && !model.some((x) => x.key === e.key)) model.push(e);
+    if (i % 250 === 0) {
+      const want = new Map<string, Map<string, { long: number; short: number }>>();
+      for (const x of model) {
+        const v = want.get(x.coin) ?? new Map(), s = v.get(x.venue) ?? { long: 0, short: 0 };
+        s[x.side] += x.usd; v.set(x.venue, s); want.set(x.coin, v);
+      }
+      assert.deepEqual(JSON.stringify([...record.byCoin()].map(([c, v]) => [c, [...v]])), JSON.stringify([...want].map(([c, v]) => [c, [...v]])));
+    }
+  }
+  // 30,000 events in the window, 1,000 messages each expiring one: 1.2 s when every message rebuilt the list
+  const big = new Liquidations(() => now), step = Math.floor(DAY / 30000);
+  big.add(Array.from({ length: 30000 }, (_, i) => mk(i, now - DAY + i * step + 1)));
+  const t0 = performance.now();
+  for (let j = 0; j < 1000; j++) { now += step; big.add([mk(100000 + j, now)]); }
+  assert.ok(performance.now() - t0 < 400);
+});
