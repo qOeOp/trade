@@ -242,6 +242,41 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3])) or [None]
                           if serve._wanted(item, iid)], [])
 
+    def test_a_long_journal_keeps_no_metrics_or_unmatched_closes_and_is_derived_once_per_new_line(self):
+        """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
+        the metrics it never reads, the closes whose other half never comes, or the polls between new lines."""
+        iid, hours = "BTCUSDT-PERP.BINANCE", 3
+        metrics = [line("metrics", START + i * MINUTE, instrument_id=iid, ts_event=START + i * MINUTE,
+                        sum_open_interest="1000") for i in range(10)]
+        down = [line("bar", 0, instrument_id=iid, ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8)
+                for i in range(hours * 60)]  # the side connection was down: no kline_event
+        missed = [line("kline_event", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                       event_ns=START + i * MINUTE + 10**6) for i in range(hours * 60)]  # its bars never came
+        with tempfile.TemporaryDirectory() as root:
+            path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
+            write(path, [*journal(), *metrics, *down, *missed])
+            write(plain, journal())
+            found, without = serve.Journal(), serve.Journal()
+            found.read(path)
+            without.read(plain)
+            self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
+            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in ("bars", "last_bar_ns")},
+                             {key: value for key, value in serve.readings(ROW, without).items() if key not in ("bars", "last_bar_ns")})
+            for waiting in (found.receipts, found.sent):
+                self.assertLessEqual(len(waiting), serve.UNMATCHED_NS // MINUTE + 1)
+                self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
+            with mock.patch.object(run_journal, "readings", wraps=run_journal.readings) as computed, \
+                    mock.patch.object(serve.compare, "held_since", wraps=serve.compare.held_since) as held:
+                for _ in range(3):
+                    found.read(path)
+                    serve.readings(ROW, found)
+                    found.derived("held_since", serve.compare.held_since)
+                self.assertEqual((computed.call_count, held.call_count), (0, 1), "the readings were derived above")
+                write(path, [snapshot(START + 3 * MINUTE, "99995", "0")])
+                found.read(path)
+                self.assertEqual(serve.readings(ROW, found)["equity"][-1][0], START + 3 * MINUTE)
+                self.assertEqual(computed.call_count, 1, "a new line derives the readings again")
+
     def test_waiting_input_boundary_is_derived_from_the_existing_journal(self):
         found = serve.Journal(lines=[line("started", START, input_start_ns=START + 1440 * MINUTE),
                                      line("waiting", START, until_ns=START + 1440 * MINUTE)])

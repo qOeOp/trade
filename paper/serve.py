@@ -101,12 +101,16 @@ def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
 
 
 NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
+UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
+# How far behind the newest close a bar or kline event still waits for the other: Binance sends a close's kline once,
+# as it closes, and the runner journals bars as they arrive, so a pair this far apart never completes.
+UNMATCHED_NS = 3600 * 10**9
 
 
 @dataclass
 class Journal:
-    """A run's journal read so far: its lines except bars (kept as a count) and kline events (matched to their bar:
-    the late bars, engine.kline_events)."""
+    """A run's journal read so far: its lines except bars (kept as a count), kline events (matched to their bar:
+    the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines (derived())."""
     offset: int = 0
     lines: list[dict] = field(default_factory=list)
     bars: int = 0
@@ -116,6 +120,10 @@ class Journal:
     # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
+    newest_close: int = 0
+    # name -> what derived() computed from `lines` when it held `derived_from` of them
+    known: dict[str, object] = field(default_factory=dict)
+    derived_from: int = 0
 
     def read(self, path: Path) -> None:
         self.offset, lines, unreadable = read_lines(path, self.offset)
@@ -129,31 +137,52 @@ class Journal:
             elif line["kind"] == "kline_event":
                 if isinstance(line.get("event_ns"), int):
                     self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
-            else:
+            elif line["kind"] != UNREAD:
                 self.lines.append(line)
+        self._forget(self.receipts)
+        self._forget(self.sent)
+
+    def derived(self, name: str, compute):
+        """compute(lines), computed again only once lines were added since."""
+        if self.derived_from != len(self.lines):
+            self.known, self.derived_from = {}, len(self.lines)
+        if name not in self.known:
+            self.known[name] = compute(self.lines)
+        return self.known[name]
 
     def _bar(self, key: tuple[str, int], receipt: int) -> None:
+        self.newest_close = max(self.newest_close, key[1])
         if key in self.sent:
             self.late_bars += receipt - self.sent.pop(key) > LATE_NS
         else:
             self.receipts[key] = receipt
 
     def _sent(self, key: tuple[str, int], sent: int) -> None:
+        self.newest_close = max(self.newest_close, key[1])
         if key in self.receipts:
             self.late_bars += self.receipts.pop(key) - sent > LATE_NS
         else:
             self.sent.setdefault(key, sent)  # the first event of a close stands
 
+    def _forget(self, waiting: dict[tuple[str, int], int]) -> None:
+        """Drop the entries UNMATCHED_NS behind the newest close, oldest inserted first."""
+        while waiting and (key := next(iter(waiting)))[1] < self.newest_close - UNMATCHED_NS:
+            del waiting[key]
+
 
 def readings(row: dict, journal: Journal) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them."""
-    path, funding = run_journal.equity_path(journal.lines)
-    found = run_journal.readings(row, journal.lines, journal.unreadable, None, None, None, path_and_funding=(path, funding))
+    return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
+        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars}
+
+
+def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
+    path, funding = run_journal.equity_path(lines)
+    found = run_journal.readings(row, lines, unreadable, None, None, None, path_and_funding=(path, funding))
     return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
                                         "fills", "orders_submitted", "positions_closed", "missing_bars",
-                                        "late_bars", "protection_gaps", "started_ns")} | {
-        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars,
-        "input_start_ns": next((line.get("until_ns") for line in journal.lines if line["kind"] == "waiting"), None),
+                                        "protection_gaps", "started_ns")} | {
+        "input_start_ns": next((line.get("until_ns") for line in lines if line["kind"] == "waiting"), None),
         "starting_balance_usdt": found["starting_balance_usdt"],
         "equity": [[minute, float(equity)] for minute, equity in path]}
 
@@ -593,11 +622,12 @@ class Daemon:
                 run["readings"]["exceptions"] = sum(item["count"] for item in failure_records(failures))
                 # Whether an interruption can resume it: the runner's own verdict on its `started` line
                 # (engine.paper_session.declares_recovery); None before that line.
-                run["recovery_declared"] = compare.recovery_declared(journal.lines)
+                run["recovery_declared"] = journal.derived("recovery_declared", compare.recovery_declared)
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.
-                since = compare.held_since(journal.lines)
-                run["held_since"], run["unprotected"] = since, unprotected(journal.lines, since)
+                since = journal.derived("held_since", compare.held_since)
+                run["held_since"] = since
+                run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
         found["starting"] = sorted(self.starting)
         self.listed = (time.monotonic(), found)
         return found
