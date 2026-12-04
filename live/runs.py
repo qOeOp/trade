@@ -611,6 +611,11 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
                 and not _interrupted(directory, latest, actual):
             raise state.fail("LIVE_RESTART_REQUIRES_RECONCILIATION",
                              "only an interrupted Live run starts again; after not_armed, prepare a new run-id")
+        # An ended run not yet removed is as ended as a removed one: its state must not become this launch's (#4235).
+        if mode != "run" and recorded is None and (
+                settled_state(root, run_id, latest)
+                or _outcome(root, run_id, directory, manifest, latest, release=False)[0]) in ENDED - REPEATABLE:
+            raise state.fail("LIVE_RUN_MISSING", "this run has ended; prepare a new run-id")
     if mode == "reconcile" and not os.path.lexists(directory / "out" / "armed.json"):
         # Checked here too: a released run must not take the slot back only to be refused by its runner.
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")
