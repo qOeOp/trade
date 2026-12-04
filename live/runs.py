@@ -585,9 +585,6 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
-    if recorded and recorded["state"] not in REPEATABLE and mode != "run":
-        # Before the slot: its original network and egress are gone, so nothing could run.
-        raise state.fail("LIVE_RUN_MISSING", "this run has ended and given up its containers; prepare a new run-id")
     if recorded and recorded["state"] in REPEATABLE and not since_removal(directory):
         # A removal cut short must not leave old resources for this launch to adopt unrecorded.
         host_runtime.remove_resources(root, run_id, host_runtime.owned_containers(root, run_id))
@@ -611,6 +608,10 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
                 and not _interrupted(directory, latest, actual):
             raise state.fail("LIVE_RESTART_REQUIRES_RECONCILIATION",
                              "only an interrupted Live run starts again; after not_armed, prepare a new run-id")
+        # Before the slot, removed or not (#4235): an ended run's state must not become this launch's.
+        if mode != "run" and (recorded["state"] if recorded else settled_state(root, run_id, latest)
+                              or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE:
+            raise state.fail("LIVE_RUN_MISSING", "this run has ended; prepare a new run-id")
     if mode == "reconcile" and not os.path.lexists(directory / "out" / "armed.json"):
         # Checked here too: a released run must not take the slot back only to be refused by its runner.
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")

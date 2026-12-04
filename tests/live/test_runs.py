@@ -1139,6 +1139,25 @@ class LiveRecycleTests(LiveFixture):
         self.assertIsNone(runs.active_run(self.root))
         self.assertEqual(set(host.networks), {"bridge"})
 
+    def assert_ended_before_removal(self, host, ended):
+        with patch.object(host_runtime, "docker", side_effect=host), \
+                patch.object(host_runtime, "runner_command", side_effect=AssertionError("launched")):
+            for mode in ("preflight", "reconcile"):
+                self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, mode, scope=self.scope,
+                                         error=LiveRefusal).code, "LIVE_RUN_MISSING")
+        self.assertEqual(self.status(host)["state"], ended)
+
+    def test_an_ended_run_is_refused_before_its_removal(self):
+        self.assert_ended_before_removal(self.host_for(), "clean_stopped")
+
+    def test_a_released_run_is_refused_before_its_removal(self):
+        host = self.host_for()
+        state.append(self.root / "account.jsonl", "released", self.run_id, reason="native_and_venue_flat")
+        self.assert_ended_before_removal(host, "clean_stopped")
+
+    def test_an_unarmed_run_is_refused_before_its_release(self):
+        self.assert_ended_before_removal(self.host_for(armed=False, clean=False), "not_armed")
+
     def test_a_run_that_only_preflighted_gets_new_resources_when_it_starts(self):
         host = self.host_for(mode="preflight", clean=False, armed=False)
         self.assertEqual(self.status(host)["state"], "preflight_complete")
