@@ -279,6 +279,11 @@ class OrphanTests(unittest.TestCase):
 
 
 class RestartTests(unittest.TestCase):
+    def setUp(self):
+        killed = mock.patch.object(runs, "oom_killed", return_value=False)  # Docker: no runner was killed at its limit
+        self.killed = killed.start()
+        self.addCleanup(killed.stop)
+
     def daemon(self, root):
         daemon = serve.Daemon.__new__(serve.Daemon)
         daemon.profile, daemon.stopping = SimpleNamespace(database="paper"), {5}
@@ -294,7 +299,7 @@ class RestartTests(unittest.TestCase):
         return daemon
 
     def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
-        """A pause is SIGTERM/SIGINT that left a clean checkpoint. A source without PAPER_RECOVERY cancels its orders
+        """A pause is SIGTERM/SIGINT that left a clean checkpoint, unless Docker killed the runner at its memory limit. A source without PAPER_RECOVERY cancels its orders
         on SIGTERM and cuts none, so `resume` refused it forever (finding 20261117-04); a runner refusal or a node
         that stopped on its own leaves a dirty checkpoint. Those, STOP and DURATION seal; the run being stopped is
         left alone, and only a running run gets its months."""
@@ -304,6 +309,8 @@ class RestartTests(unittest.TestCase):
             7: ("node_stopped", "", "seal"), 8: ("SIGTERM", "", "seal"),
             9: ("SIGTERM", "dirty", "seal"),  # no recovery protocol: the marker and no cut
             10: ("SIGTERM", "paused dirty", "seal"),  # an earlier cut, then a callback the stop did not checkpoint
+            14: (None, "paused OOM", "seal"),  # killed at its memory limit (#4215): no summary, a clean cut
+            15: ("SIGTERM", "paused OOM", "seal"),
         }
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -323,6 +330,7 @@ class RestartTests(unittest.TestCase):
                     (output / "recovery/dirty").touch()
                 if "STOP" in left:
                     (output / "STOP").touch()
+            self.killed.side_effect = lambda _, i: "OOM" in ends.get(i, ("", ""))[1]
             with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
                 daemon.seal_found()
             self.assertEqual([call.args for call in daemon.cli.call_args_list], [
