@@ -267,7 +267,7 @@ def line_select(args):
     profile, market = _research(args), profiles.market(args.market)
     with db.connect(profile, "writer") as conn:
         selected = lines.select_line(conn, args.market_day, args.start, slug=args.slug, market=_market_facts(market),
-                                     reviews=precheck.review_records, targets=_targets(args))
+                                     reviews=precheck.start_reviews, targets=_targets(args))
         line = lines.read_line(conn, selected["line_id"])
     return {"line": selected["line"], "line_id": selected["line_id"], "start": args.start,
             "window": {"start": line["dev_start"], "end": line["dev_end"]},
@@ -876,7 +876,7 @@ COMMANDS = [
         "review_id, candidate, source_sha256, image_digest, precheck_trial, verdict, ledger_commit, replayed",
         "PRECHECK_NOT_FOUND (the trial is no precheck of this source on this image); REVIEW_INVALID (unknown or "
         "missing items; each needs {status: passed|failed|unresolved, note}; passed only when every "
-        "item passed); RUNTIME_UNRESOLVED; UNKNOWN_CANDIDATE, BAD_REF; "
+        "item passed, and only on a precheck that completed cleanly); RUNTIME_UNRESOLVED; UNKNOWN_CANDIDATE, BAD_REF; "
         "PRECHECK_CAPTURE_MISSING"), LEDGER, CANDIDATE,
          option("--runtime", required=True, help=RUNTIME_HELP + "; the precheck's image"),
          option("--trial-id", required=True, type=int, help="the precheck trial reviewed"),

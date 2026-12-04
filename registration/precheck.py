@@ -150,6 +150,23 @@ def review_records(conn: db.LedgerConnection, source_sha256: str | None = None) 
     return _reviews(conn, " WHERE r.source_sha256 IN (" + ", ".join(["%s"] * len(shas)) + ")", shas)
 
 
+def start_reviews(conn: db.LedgerConnection, source_sha256: str) -> list[dict]:
+    """review_records of a line start (ledger.lines.select_line's `reviews`): a passed review counts only on a
+    precheck that completed cleanly (execution.completed_cleanly), as require_precheck reads it; record_review
+    refuses a new one on any other."""
+    return [record for record in review_records(conn, source_sha256)
+            if record["verdict"] != "passed" or _completed(conn, record["trial_id"])]
+
+
+def _completed(conn: db.LedgerConnection, trial_id: int) -> bool:
+    try:
+        return execution.completed_cleanly(execution.read_capture(conn, trial_id))
+    except Refusal as exc:
+        if exc.code == "EXECUTION_IDENTITY":
+            return False
+        raise
+
+
 def read_review(conn: db.LedgerConnection, review_id) -> dict:
     """One source review record; SOURCE_PRECHECK_REQUIRED when there is none."""
     found = _reviews(conn, " WHERE r.review_id = %s", (review_id,)) \
@@ -173,13 +190,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
     if record["source_sha256"] != source_sha256 or trial["image_digest"] != digest:
         raise refuse("SOURCE_PRECHECK_REQUIRED", f"source review {review_id} does not review a precheck of this "
                                                  f"source on {digest}", missing=(str(review_id),), expected=REVIEW_ID)
-    capture = _capture(conn, trial["trial_id"])
-    stages, outcome = capture.get("stages"), capture.get("outcome")
-    stages = stages if isinstance(stages, Mapping) else {}
-    outcome = outcome if isinstance(outcome, Mapping) else {}
-    if (capture["status"] != "captured" or not execution.stage_ok(stages.get("native"))
-            or not execution.stage_ok(stages.get("audit")) or outcome.get("kind") != "completed"
-            or capture["runtime_failures"]):
+    if not execution.completed_cleanly(_capture(conn, trial["trial_id"])):
         raise refuse("SOURCE_PRECHECK_FAILED", f"precheck trial {trial['trial_id']} did not complete cleanly",
                      missing=(f"trial {trial['trial_id']}",))
     differs = [key for key in PRECHECK_COLUMNS if trial[key] != identity.get(key)]
@@ -222,7 +233,9 @@ def _check_body(body) -> None:
 
 
 def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str) -> dict:
-    """Append an independent source review of one precheck trial as a source_review row; one commit."""
+    """Append an independent source review of one precheck trial as a source_review row; one commit. A passed
+    review needs a precheck that completed cleanly (execution.completed_cleanly): one that did not shows no running
+    source."""
     _check_body(body)
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 100:
         raise refuse("REVIEW_INVALID", "the reviewer is a nonempty name of at most 100 characters",
@@ -232,9 +245,13 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str) -> dic
                "reviewer": reviewer}
     with db.connect(ledger, "writer") as conn:
         trial = trial_identity(conn, trial_id)
-        if trial["purpose"] != "precheck" or execution.read_capture(conn, trial_id)["status"] != "captured":
+        captured = execution.read_capture(conn, trial_id)
+        if trial["purpose"] != "precheck" or captured["status"] != "captured":
             raise refuse("PRECHECK_CAPTURE_MISSING", f"trial {trial_id} has no original precheck capture",
                          missing=(f"trial {trial_id}",))
+        if body["verdict"] == "passed" and not execution.completed_cleanly(captured):
+            raise refuse("REVIEW_INVALID", f"precheck trial {trial_id} did not complete cleanly, so its review "
+                                           "cannot pass", missing=("verdict",))
 
         def insert(c, op):
             c.rows("INSERT INTO source_review (trial_id, source_sha256, verdict, api_status, api_note, causal_status, "

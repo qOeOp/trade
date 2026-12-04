@@ -257,8 +257,9 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     universe rule and latest complete day, and `covered(conn, trial_id)`: run_covered on the market there); the
     development period follows from that day, `today` (default the ledger server's UTC date) and the coverage of
     the start's latest passed precheck (its instruments and the data it required; LINE_HISTORY_SHORT when too
-    short). `reviews(conn, source_sha256)` is registration.review_records: the start revision needs a passed
-    source review of its source hash and none failed, read at the head this connection sees; a review that failed
+    short). `reviews(conn, source_sha256)` is registration.start_reviews: the start revision needs a passed
+    source review of its own source hash (on a precheck that completed cleanly) and none
+    failed, its own or a same_code source's, read at the head this connection sees; a review that failed
     only on activity (unresolved, or failed on a precheck that did not trade) is not counted once a later precheck
     on its image traded and passed (`review_activity.resolved`).
     """
@@ -290,10 +291,13 @@ def select_line(conn: db.LedgerConnection, market_at: str | None, start: str, *,
     reviewed = reviews(conn, candidate["source_sha256"])
     verdicts = {record["verdict"] for record in reviewed if not review_activity.resolved(
         conn, record, [other for other in reviewed if other["image_digest"] == record["image_digest"]])}
-    if "failed" in verdicts or "passed" not in verdicts:
-        raise refuse("START_REVIEW_REQUIRED", f"{start} has {'a failed' if 'failed' in verdicts else 'no passed'} "
-                                              "source review", missing=(start,))
-    passed = max((record for record in reviewed if record["verdict"] == "passed"), key=lambda record: record["review_id"])
+    starts = [record for record in reviewed
+              if record["verdict"] == "passed" and record["source_sha256"] == candidate["source_sha256"]]
+    if "failed" in verdicts or not starts:
+        raise refuse("START_REVIEW_REQUIRED", f"{start} has " + ("a failed source review (its own or a same-code "
+                                              "source's)" if "failed" in verdicts else "no passed source review of its "
+                                              "own"), missing=(start,))
+    passed = max(starts, key=lambda record: record["review_id"])
     covered = facts["covered"](conn, passed["trial_id"])
     window_start, window_end = development_period(today, latest_day, covered)
     assert covered is not None  # development_period refuses a start the market never covered

@@ -38,7 +38,8 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 - 四项状态各自为 `passed`、`failed` 或 `unresolved`，总判定通过当且仅当四项都是 `passed`；仅因活动项未决（`unresolved`）或零成交零持仓预检活动项失败而被判失败的审查，在同一源码随后的有成交预检取得通过审查且无失败审查时不再计入（`review_activity.resolved`）。这只影响失败审查是否计入，不改变暴露：首次登记只豁免所引用的那一次预检，预检已封存成交或持仓而活动项未决的源码，之后再预检也不能在那些合约上登记（引用后来的预检被拒 `SOURCE_ALREADY_EXPOSED`，引用原来的被拒 `SOURCE_PRECHECK_FAILED`），该修订到此为止。
 - 一份源码的失败审查同样拦住代码相同的其他源码（只差注释和排版、语法树相同）的开线和登记（`START_REVIEW_REQUIRED`、`SOURCE_PRECHECK_FAILED`）：改注释修复不了 api、因果或就绪；文档字符串里的头部行仍算内容。
-- 审查只能落在有原始预检捕获的预检试验上（`PRECHECK_CAPTURE_MISSING`）；结论只追加，复审另写一行。
+- 审查只能落在有原始预检捕获的预检试验上（`PRECHECK_CAPTURE_MISSING`）；通过的审查只能落在干净完成的预检上（原生与审计阶段退出 0、结局 completed、无运行时失败），否则 `REVIEW_INVALID`；结论只追加，复审另写一行。
+- 开线的起点要有它自己源码的一条通过审查：代码相同的另一份源码的通过审查不算（`START_REVIEW_REQUIRED`）。
 - 研究登记的每个网格点必须引用同一源码的一条通过审查。
 
 ## 登记与试验
