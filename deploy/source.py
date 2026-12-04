@@ -31,6 +31,7 @@ class GitSource:
     def __init__(self, state: Path):
         self.state = state
         self.repo = state / "source.git"
+        self.admitted: dict | None = None  # `approved`'s record, read once: a GitSource lives for one tick
 
     def git(self, *args: str, raw: bool = False) -> str:
         env = {
@@ -114,6 +115,13 @@ class GitSource:
             raise RuntimeError("admitted runtime build inputs do not match its service source")
 
     def approved(self) -> dict:
+        """The admitted record, fetched on the first call only: every reader of a tick (handoff, choose, the
+        compose services, the settled and drift checks) decides on the same record. `ensure` fetches again."""
+        if self.admitted is None:
+            self.admitted = self.fetch()
+        return self.admitted
+
+    def fetch(self) -> dict:
         self.refresh()
         value = json.loads(self.git("show", "refs/heads/deploy-ready:release.json"))
         if set(value) != {"revision", "image", "service", "runtime"} or not isinstance(value["revision"], str):
@@ -141,5 +149,6 @@ class GitSource:
         return target if self.ancestor(active, sha) else None
 
     def ensure(self, target: dict) -> None:
+        self.admitted = None  # a preparation takes minutes: read the channel again
         if self.approved() != target:
             raise RuntimeError("CI eligibility was withdrawn or superseded during preparation")

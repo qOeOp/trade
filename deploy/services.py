@@ -73,18 +73,25 @@ def images(github: GitSource, target: dict) -> dict[str, str]:
     return {SERVICE_IMAGE: target["service"], DOCKER_API_IMAGE: github.docker_api(target["revision"])}
 
 
-def drift(host: DockerHost, github: GitSource) -> dict[str, str]:
+def followers(host: DockerHost) -> dict[str, tuple[str, dict]]:
+    """Each running compose service of SERVICES: its container and `follower`'s facts of it."""
+    return {name: (container, found) for name, container, _ in SERVICES
+            if (found := host.follower(container)) is not None}
+
+
+def drift(host: DockerHost, github: GitSource, present: dict[str, tuple[str, dict]] | None = None) -> dict[str, str]:
     """What on the host does not follow the active version (doctors 20261116-04, 20261122-33): each running compose
     service whose container differs from what the version's own definition creates (`follows`), once the release no
-    longer moves it: it was created after the routed Web (a move undone, or by hand) and its retries are spent."""
+    longer moves it: it was created after the routed Web (a move undone, or by hand) and its retries are spent.
+    `present` is `followers` as this tick already read it, when nothing moved them since."""
     sha = revision(host.disk_route())
     target = github.approved()
     if target["revision"] != sha or target["service"] is None:
         return {}  # a newer version is on its way or failed; its own notices say so
     since, now = host.created(WEB + sha), time.time()
-    late = {name: (container, found) for name, container, _ in SERVICES
-            if (found := host.follower(container)) is not None and found["created"] > since
-            and retry(since, found["created"], now) == "over"}
+    late = {name: (container, found) for name, (container, found) in
+            (followers(host) if present is None else present).items()
+            if found["created"] > since and retry(since, found["created"], now) == "over"}
     if not late:
         return {}  # one created before the routed Web, or whose retries are not spent, is moved by Follow.run
     wanted = definitions(host, host.definition(target["service"], sha), images(github, target))
@@ -111,12 +118,14 @@ def brief(item: str) -> str:
     return item[:-28] if REVISION.fullmatch(item[-40:]) else item
 
 
-def settled(release, cleaned: list[str]) -> dict[str, str]:
+def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | None = None,
+            wanted: dict[str, dict] | None = None) -> dict[str, str]:
     """The routed version against its admitted record on a tick that released nothing (doctor 20261122-33): its Web,
     Agent, Paper controller and Live control by revision label and image digest, the routes, and every running
     compose service by its version's definition (`follows`). One fact per version, so its notice is sent once: "vX.Y.Z
     live" with what stays for a return by hand, what this tick cleaned and the failed markers, or what differs; and
-    one when the launcher or units installed outside the release's reach differ from the version's (`installed`)."""
+    one when the launcher or units installed outside the release's reach differ from the version's (`installed`).
+    `present` and `wanted` are `followers` and `definitions` as this tick's follow read them (Release.follow)."""
     host, github = release.host, release.github
     active = host.disk_route()
     sha = revision(active)
@@ -148,10 +157,11 @@ def settled(release, cleaned: list[str]) -> dict[str, str]:
     control = LIVE + sha  # LiveHost.name
     others = [name for name in host.managed(LIVE, running_only=True) if name != control]
     release_container("Live control", control, target["service"], not others)
-    present = {name: (container, found) for name, container, _ in SERVICES
-               if (found := host.follower(container)) is not None}
+    if present is None:
+        present = followers(host)
     if present:
-        wanted = definitions(host, host.definition(target["service"], sha), images(github, target))
+        if wanted is None:
+            wanted = definitions(host, host.definition(target["service"], sha), images(github, target))
         for name, (container, found) in present.items():
             differs[name] = None if name in wanted and follows(host, container, found, wanted[name]) \
                 else "differs from the version's definition"
@@ -223,6 +233,8 @@ class Follow:
 
     def __init__(self, release, report):
         self.release, self.host, self.github, self.report = release, release.host, release.github, report
+        self.present: dict[str, tuple[str, dict]] | None = None  # `followers`, while no move began
+        self.wanted: dict[str, dict] | None = None  # the version's `definitions`, once read
 
     def paper_quiet(self, web: str) -> set[int] | None:
         """No Paper operation is in progress, read through the routed Web: no run is starting, stopping, or ended
@@ -263,16 +275,16 @@ class Follow:
         target = self.github.approved()
         if target["revision"] != sha or target["service"] is None:
             return
-        present = {name: found for name, container, _ in SERVICES if (found := self.host.follower(container))}
+        self.present = present = followers(self.host)
         if not present:
             return
         env = images(self.github, target)
         files = self.host.definition(target["service"], sha)
-        wanted = definitions(self.host, files, env)
+        self.wanted = wanted = definitions(self.host, files, env)
         since, now = self.host.created(active), time.time()
         moving = []
         for name, container, healthy in SERVICES:
-            found = present.get(name)
+            found = present[name][1] if name in present else None
             if found is None or name not in wanted or follows(self.host, container, found, wanted[name]):
                 continue
             again = retry(since, found["created"], now) if found["created"] > since else "due"
@@ -290,6 +302,7 @@ class Follow:
         if self.paper_quiet(active) is None:
             print("The compose services wait until no Paper operation is in progress", flush=True)
             return
+        self.present = None  # what follows may recreate them: the settled and drift checks read them again
         for name, _, _, running in moving:
             image = wanted[name]["image"]
             if image != running and VARIABLES.get(name) == DOCKER_API_IMAGE:

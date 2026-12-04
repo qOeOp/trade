@@ -1049,11 +1049,40 @@ class SelectionTests(unittest.TestCase):
             self.assertIsNone(source.choose(A, Path(root) / "failed"))
             with self.assertRaisesRegex(RuntimeError, "withdrawn"):
                 source.ensure(TARGET)
+            source = self.source(root, TARGET)  # the next tick's source
             source.refresh.side_effect = RuntimeError("fetch failed")
             source.git.reset_mock()
             with self.assertRaisesRegex(RuntimeError, "fetch failed"):
                 source.approved()
             source.git.assert_not_called()
+
+    def test_a_tick_fetches_the_channel_once_and_ensure_fetches_again(self):
+        # #4270: handoff, choose, the compose services, the settled and drift checks each fetched it every 2 minutes.
+        with tempfile.TemporaryDirectory() as root:
+            source = self.source(root, TARGET)
+            for _ in range(5):
+                self.assertEqual(source.approved(), TARGET)
+            self.assertEqual(source.refresh.call_count, 1)
+            source.ensure(TARGET)
+            self.assertEqual(source.refresh.call_count, 2, "a preparation reads the channel again")
+
+    def test_one_tick_reads_through_one_source(self):
+        made = []
+
+        def source(state):
+            made.append(Mock(spec=GitSource))
+            return made[-1]
+
+        host, notices = Mock(state=Path("/nonexistent")), Mock()
+        host.disk_route.return_value = WEB + A
+        notices.watch.side_effect = lambda probe, condition, new_line: new_line()
+        notices.drifted.side_effect = lambda read: read()
+        with patch.object(release, "GitSource", source), patch.object(Release, "tick", return_value=False), \
+                patch.object(release, "new_line") as line, patch.object(release, "drift") as drift:
+            release.tick(host, notices)
+        [github] = made
+        self.assertIs(line.call_args.args[0], github)
+        self.assertIs(drift.call_args.args[1], github)
 
     def test_the_host_domain_and_data_root_come_from_the_installed_env_file(self):
         def compose(stdout, code=0):
@@ -1384,9 +1413,21 @@ class FollowTests(unittest.TestCase):
         self.assertIn(("held",), self.controller.calls, "lifecycle operations already admitted drained first")
         self.assertEqual(self.live.held[-1], "released")
         self.unfrozen()
+        self.assertIsNone(self.release.present, "moved: the settled and drift checks read them again")
         self.host.recreated.clear()
         self.release.follow(WEB + A)
         self.assertEqual(self.host.recreated, [], "nothing moves twice")
+
+    def test_a_follow_that_moves_nothing_hands_its_reads_to_the_settled_and_drift_checks(self):
+        # #4270: Follow.run, settled and drift each read all seven services and two of them the compose definition.
+        self.host.services[LEDGER] = running(TARGET["service"], BEFORE, "ledger")
+        self.host.services[MARKET_IMPORT] = running(TARGET["service"], BEFORE, "market-import")
+        self.release.follow(WEB + A)
+        self.assertEqual(self.host.recreated, [])
+        self.assertEqual(self.release.present, services.followers(self.host))
+        self.assertEqual(self.release.wanted, self.wanted)
+        with patch.object(self.host, "follower", side_effect=AssertionError("read again")):
+            self.assertEqual(services.drift(self.host, self.github, self.release.present), {})
 
     def test_docker_api_moves_to_the_pin_of_the_version_under_the_same_conditions(self):
         # Doctor 20261116-04, the user 2026-11-16: a version whose Paper controller passes runtime options its own
@@ -1983,6 +2024,12 @@ class SettledTests(unittest.TestCase):
 
     def settled(self, cleaned=()):
         return services.settled(self.release, list(cleaned))
+
+    def test_the_follow_reads_give_the_same_facts_without_reading_again(self):
+        present, read = services.followers(self.host), self.settled()
+        with patch.object(self.host, "follower", side_effect=AssertionError("read again")), \
+                patch.object(services, "definitions", side_effect=AssertionError("read again")):
+            self.assertEqual(services.settled(self.release, [], present, wanted()), read)
 
     def test_a_host_on_the_routed_version_is_reported_live_once_with_what_stays(self):
         self.release.failed.mkdir()
