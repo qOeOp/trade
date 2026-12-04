@@ -33,7 +33,7 @@ from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import history, live, live_brake, order_rules, protection
-from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_session, live_source as live_source_runtime
+from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
 from engine.config import MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import Credentials
@@ -714,7 +714,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual(len(self.read_events("entry_reread")), 1)
         # The first read's answer may already be in; a read begun after the venue showed the fill is what counts.
         self.session.account_observation = None
-        commands.start_observation(self.session, "entry")
+        live_observation.start_observation(self.session, "entry")
         self.session.account_observation.result.result(timeout=2)
         commands.dispatch_entry(self.session)
         self.advance()
@@ -1581,7 +1581,7 @@ class NativeEntryTests(unittest.TestCase):
         order, observation = self.submit_pending()
         self.source.cancel_order(order.client_order_id)
         self.session.begin_stop("requested")
-        commands.discard_observation(self.session)
+        live_connection.discard_observation(self.session)
         self.finish_read(observation)
         self.assertEqual((self.session.pending_entries, self.session.source_canceled), ([], []))
         self.assert_no_orders()

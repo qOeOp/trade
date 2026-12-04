@@ -382,7 +382,7 @@ def _gate(rows):
 
 
 def _held_verdict(row) -> dict:
-    """A held start's verdict (engine.live_connection.held_verdict): the positions short of stops at Binance, how many
+    """A held start's verdict (engine.live_held.held_verdict): the positions short of stops at Binance, how many
     entry orders still work there and whether their cancel failed; a held_covered row only says how many it holds."""
     def rows(name):
         return row.get(name) if isinstance(row.get(name), list) else []

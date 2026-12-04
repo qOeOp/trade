@@ -18,7 +18,7 @@ from nautilus_trader.infrastructure import RedisCacheConfig
 from nautilus_trader.model import AccountId, InstrumentId, OrderSide, OrderStatus, OrderType, Price, Quantity
 
 from engine import binance_ban, live
-from engine import live_commands as commands, live_lifecycle, live_node, live_session, live_source as live_source_runtime
+from engine import live_commands as commands, live_connection, live_lifecycle, live_node, live_observation, live_session, live_source as live_source_runtime
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
@@ -209,7 +209,7 @@ class LiveTests(unittest.TestCase):
                 session.node = mock.Mock()
                 observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
                 observer.cache.positions.return_value = observer.cache.positions_open.return_value = observer.cache.orders.return_value = []
-                commands.start_observation(session, "connected")
+                live_observation.start_observation(session, "connected")
                 session.account_observation.result.result(timeout=1)
                 live_lifecycle.Observer.observe(observer)
                 # The connected check's read; a run's brake then reads the account too (engine.live_brake).
@@ -350,14 +350,14 @@ class LiveTests(unittest.TestCase):
     def test_an_entrys_own_account_read_also_refreshes_the_native_account(self):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.sources = {"BTCUSDT": object()}
-        with mock.patch.object(commands, "Strategy") as native, mock.patch.object(commands, "observe_account"):
-            commands.start_observation(session, "connected")  # the start's own check: no entry to admit
+        with mock.patch.object(live_observation, "Strategy") as native, mock.patch.object(live_observation, "observe_account"):
+            live_observation.start_observation(session, "connected")  # the start's own check: no entry to admit
             native.query_account.assert_not_called()
             session.account_observation = None
-            commands.start_observation(session, "entry")
+            live_observation.start_observation(session, "entry")
             native.query_account.assert_called_once_with(session.sources["BTCUSDT"], AccountId(self.manifest["account_id"]))
             session.account_observation, native.query_account.side_effect = None, RuntimeError("closed")
-            commands.start_observation(session, "entry")  # a failed refresh never refuses the entry
+            live_observation.start_observation(session, "entry")  # a failed refresh never refuses the entry
         self.assertIsNotNone(session.account_observation)
         rows = [json.loads(line) for line in (self.output / "events.jsonl").read_text().splitlines()]
         self.assertEqual([row["failure_type"] for row in rows if row["event"] == "account_refresh_failed"],
@@ -823,7 +823,7 @@ class LiveTests(unittest.TestCase):
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
         observer.cache.positions.return_value = observer.cache.orders.return_value = []
         observer.cache.positions_open.return_value = [phantom]
-        commands.start_observation(session, "connected")
+        live_observation.start_observation(session, "connected")
         session.account_observation.result.result(timeout=1)
         with mock.patch.object(live_lifecycle.live_brake, "tick"), mock.patch.object(session, "check_protection"), \
                 mock.patch.object(session, "check_mark"), mock.patch.object(live_lifecycle.live_connection, "tick"), \
@@ -850,7 +850,7 @@ class LiveTests(unittest.TestCase):
 
             def run():
                 if venue_flat:
-                    live.live_connection.venue_flat_exit(session, self.flat_snapshot())
+                    live_connection.venue_flat_exit(session, self.flat_snapshot())
                 session.finish_stop()
                 session.native_flat = session.stopping and not session.interrupting
             node.run.side_effect = run
@@ -985,7 +985,7 @@ class LiveTests(unittest.TestCase):
             node = mock.Mock()
             node.cache.orders.return_value = node.cache.orders_open.return_value = []
             node.cache.positions_open.return_value = [object()]  # the cache still holds the position
-            node.run.side_effect = lambda: live.live_connection.venue_flat_exit(session, self.flat_snapshot())
+            node.run.side_effect = lambda: live_connection.venue_flat_exit(session, self.flat_snapshot())
             return node
 
         for failed, expected in ((False, 0), (True, 1)):
@@ -1176,9 +1176,9 @@ class LiveTests(unittest.TestCase):
                         session.account_reader.snapshot.side_effect = lambda _: overdue.wait(5)
                     else:
                         session.account_reader.snapshot.side_effect = [read]
-                    commands.start_observation(session, "connected")
+                    live_observation.start_observation(session, "connected")
                     if read is overdue:
-                        with mock.patch.object(commands, "time", SimpleNamespace(
+                        with mock.patch.object(live_observation, "time", SimpleNamespace(
                                 monotonic=lambda: live.time.monotonic() + 31, time_ns=live.time.time_ns)):
                             live_lifecycle.Observer.observe(observer)
                     else:
@@ -1303,7 +1303,7 @@ class LiveTests(unittest.TestCase):
         session.node = mock.Mock()
         session.account_reader = mock.Mock()
         session.account_reader.snapshot.side_effect = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "failed")
-        commands.start_observation(session, "connected")
+        live_observation.start_observation(session, "connected")
         session.account_observation.result.exception(timeout=2)
         live_lifecycle.Observer.observe(SimpleNamespace(session=session, last_query=0, cache=mock.Mock()))
         self.assertTrue(session.connection_failed)

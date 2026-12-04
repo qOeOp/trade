@@ -41,3 +41,8 @@ def contract(symbol: str) -> InstrumentId:
 def owned(query, manifest: dict, **filters) -> list:
     """`query` (a native cache method taking strategy_id) over every instance of the run."""
     return [item for strategy in strategy_ids(manifest).values() for item in query(strategy_id=strategy, **filters)]
+
+
+def pending_orders(cache, strategy_id=None) -> list:
+    """Python rc7 exposes orders(), including initialized local orders, not orders_active_local()."""
+    return [order for order in cache.orders(strategy_id=strategy_id) if not order.is_closed]

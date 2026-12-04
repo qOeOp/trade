@@ -1,0 +1,78 @@
+"""Account reads off the native thread: one outstanding observation per run, read by REST in a worker."""
+from __future__ import annotations
+from concurrent.futures import Future
+from dataclasses import dataclass
+import threading
+import time
+from nautilus_trader.model import AccountId
+from nautilus_trader.trading import Strategy
+from engine.live_errors import LiveRefusal as Refusal
+
+
+@dataclass(frozen=True)
+class AccountObservation:
+    purpose: str
+    deadline: float
+    result: Future
+
+
+CLOCKED = frozenset({"entry", "compare"})
+
+
+def observe_account(session, purpose: str) -> AccountObservation:
+    """Read-only I/O must not block native socket, protection or expiry dispatch."""
+    reader, symbols = session.account_reader, list(session.manifest["symbols"])
+    future: Future = Future()
+
+    def read():
+        if not future.set_running_or_notify_cancel():
+            return
+        try:
+            # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
+            clock = reader.clock() if purpose in CLOCKED else None
+            snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols)
+            if clock is not None:
+                snapshot["clock"] = clock
+        except BaseException as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(snapshot)
+
+    observation = AccountObservation(purpose, time.monotonic() + 30, future)
+    # The worker holds no Session, strategy, order or native object: only the reader and the symbols. A late HTTP
+    # response cannot re-arm the run, and shutdown never joins this read-only task.
+    threading.Thread(target=read, name="live-account-observation", daemon=True).start()
+    return observation
+
+
+def start_observation(session, purpose: str) -> None:
+    if session.account_observation is not None:
+        raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
+    session.account_observation = observe_account(session, purpose)
+    source = session.any_source()
+    if purpose == "entry" and source is not None:
+        # Nautilus's risk engine checks the entry's margin against the native free balance, which a canceled or expired
+        # order leaves reduced until the next REST refresh (Binance's stream sends no account update for it). The entry
+        # is dispatched on a later Observer tick, after its own read: refresh the native account with that read.
+        try:
+            Strategy.query_account(source, AccountId(session.manifest["account_id"]))
+        except Exception as exc:  # the periodic refresh (engine.live_lifecycle) still follows
+            session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
+
+
+def drop_observation(session) -> None:
+    """Drop the outstanding account observation; an HTTP request already running is not cancelled."""
+    observation, session.account_observation = session.account_observation, None
+    if observation is not None:
+        observation.result.cancel()
+
+
+def observed_account(session, purpose: str, observation: AccountObservation | None = None) -> dict | None:
+    observation = session.account_observation if observation is None else observation
+    if observation is None or observation.purpose != purpose:
+        raise Refusal("LIVE_CONNECTION_UNVERIFIED", "the account observation does not match this operation")
+    if time.monotonic() > observation.deadline:
+        raise Refusal("LIVE_OBSERVATION_STALE", "the account observation did not complete within 30 seconds")
+    if not observation.result.done():
+        return None
+    return observation.result.result()

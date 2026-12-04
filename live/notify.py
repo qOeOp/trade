@@ -314,7 +314,7 @@ def _gate_messages(run: dict, name: str) -> list[tuple[str, str]]:
 
 
 # A start that found a position or open orders it inherited (engine.live held), and what its account reads then show
-# of the stops at Binance (engine.live_connection.held_verdict; finding 20261114-24). The Live page says the same
+# of the stops at Binance (engine.live_held.held_verdict; finding 20261114-24). The Live page says the same
 # (ide/web/src/model/liveHeld.ts).
 HELD_TEXT = ("started again and found a position or open orders it inherited. The strategy no longer manages its exits "
              "and opens nothing, and the run cancels entry orders it inherited. Whether each position has its stop at "

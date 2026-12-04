@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 
-from engine import live, live_commands as commands, live_connection, live_source, live_venue
+from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_source, live_venue
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
@@ -253,7 +253,7 @@ class GateTests(unittest.TestCase):
         first, second = self.pending(now), self.pending(now)
         live_connection.hold(session, first)
         live_connection.hold(session, second)
-        with mock.patch.object(commands, "start_observation") as start:
+        with mock.patch.object(live_observation, "start_observation") as start:
             live_connection.open_entries(session)
         start.assert_called_once_with(session, "entry")  # one at a time, the head first
         live_connection.require_send_time(first)
@@ -290,7 +290,7 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.session.connection.bar_since_reconnect)
         held = self.session.connection.closed["unverified"]
         self.assertEqual(held, 1000.0)
-        with mock.patch.object(commands, "observe_account") as observe:
+        with mock.patch.object(live_observation, "observe_account") as observe:
             self.session.connection.last_compare = held
             live_connection.tick(self.session, observer, held + 5)
             observe.assert_not_called()
@@ -316,7 +316,7 @@ class GateTests(unittest.TestCase):
             self.assertEqual([(row["symbol"], row["status"]) for row in self.events() if row["event"] == "entries_closed"],
                              [(SYMBOL, "SETTLING")])
             state.last_compare = 0
-            with mock.patch.object(commands, "observe_account") as observe:
+            with mock.patch.object(live_observation, "observe_account") as observe:
                 live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 59)
                 observe.assert_not_called()
                 live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 60)
@@ -337,7 +337,7 @@ class GateTests(unittest.TestCase):
             self.assertTrue(self.session.connection.suspect)
             live_connection.judge(self.session, Cache(), dict(self.snapshot))
         self.assertEqual(set(self.session.connection.closed), {"unverified"})
-        with mock.patch.object(commands, "observe_account") as observe:
+        with mock.patch.object(live_observation, "observe_account") as observe:
             live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 9)
             observe.assert_not_called()
             live_connection.tick(self.session, SimpleNamespace(cache=Cache()), 10)
@@ -346,11 +346,11 @@ class GateTests(unittest.TestCase):
     def test_a_held_start_reads_the_account_every_30_seconds_and_ends_once_it_is_flat(self):
         self.session.mode = "held"
         flat = [LiveRefusal("LIVE_ACCOUNT_NOT_FLAT", "open"), None]
-        with mock.patch.object(commands, "observe_account", return_value=object()) as observe, \
-                mock.patch.object(commands, "observed_account", return_value=dict(self.snapshot)), \
-                mock.patch.object(live_connection, "require_flat", side_effect=flat):
+        with mock.patch.object(live_observation, "observe_account", return_value=object()) as observe, \
+                mock.patch.object(live_observation, "observed_account", return_value=dict(self.snapshot)), \
+                mock.patch.object(live_held, "require_flat", side_effect=flat):
             for now in (0, 1, 10, 30, 31):
-                live_connection.held_tick(self.session, Cache(), now)
+                live_held.held_tick(self.session, Cache(), now)
         self.assertEqual(observe.call_count, 2)  # at 0 and at 30; each read is judged on the next tick
         self.assertTrue(self.session.held_flat)
         self.assertTrue(self.session.stopping)
@@ -364,14 +364,14 @@ class GateTests(unittest.TestCase):
         self.session.mode = "held"
         stop, done = order(7), order(6, closed=True)
         cache = Cache(positions=[object()], orders=[stop, done])
-        with mock.patch.object(commands, "observe_account", return_value=object()), \
-                mock.patch.object(commands, "observed_account", return_value=self.held(positions=())), \
-                mock.patch.object(live_connection.Strategy, "query_order") as query:
+        with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                mock.patch.object(live_observation, "observed_account", return_value=self.held(positions=())), \
+                mock.patch.object(live_held.Strategy, "query_order") as query:
             for now in (0, 1, 30):
-                live_connection.held_tick(self.session, cache, now)
+                live_held.held_tick(self.session, cache, now)
             self.assertEqual([found.args[1] for found in query.call_args_list], [stop])
             self.assertFalse(self.session.held_flat)
-            live_connection.held_tick(self.session, cache, 31)
+            live_held.held_tick(self.session, cache, 31)
         self.assertEqual(query.call_count, 1)
         self.assertTrue(self.session.held_flat)
 
@@ -386,38 +386,38 @@ class GateTests(unittest.TestCase):
         """20261114-24: a position is covered by the stops at Binance that close its side, of at least its size."""
         stop = {"algoId": 7, "type": "STOP_MARKET", "side": "SELL", "positionSide": "LONG", "quantity": "0.002"}
         covered = {"holding": 1, "positions": [], "entries": []}
-        self.assertEqual(live_connection.held_cover(self.held(algos=[stop])), covered)
+        self.assertEqual(live_held.held_cover(self.held(algos=[stop])), covered)
         # Binance's own documents name a conditional order's type `orderType`; rc7's fixture of the same rows, `type`.
         renamed = {key if key != "type" else "orderType": value for key, value in stop.items()}
-        self.assertEqual(live_connection.held_cover(self.held(algos=[renamed])), covered)
+        self.assertEqual(live_held.held_cover(self.held(algos=[renamed])), covered)
         # A regular stop-limit counts by what is left of it, and one that closes the whole position by the position.
         limit = {"orderId": 8, "type": "STOP", "side": "SELL", "positionSide": "LONG", "origQty": "0.003",
                  "executedQty": "0.001"}
-        self.assertEqual(live_connection.held_cover(self.held(orders=[limit])), covered)
+        self.assertEqual(live_held.held_cover(self.held(orders=[limit])), covered)
         whole = dict(stop, quantity="0", closePosition=True)
-        self.assertEqual(live_connection.held_cover(self.held(algos=[whole])), covered)
+        self.assertEqual(live_held.held_cover(self.held(algos=[whole])), covered)
 
         def short(**changed):
-            return live_connection.held_cover(self.held(algos=[dict(stop, **changed)]))["positions"]
+            return live_held.held_cover(self.held(algos=[dict(stop, **changed)]))["positions"]
 
         bare = [{"symbol": SYMBOL, "side": "LONG", "position": "0.002", "stops": "0"}]
-        self.assertEqual(live_connection.held_cover(self.held())["positions"], bare)  # no order at all
+        self.assertEqual(live_held.held_cover(self.held())["positions"], bare)  # no order at all
         self.assertEqual(short(quantity="0.001"), [dict(bare[0], stops="0.001")])  # less than the position
         self.assertEqual(short(type="TAKE_PROFIT_MARKET"), bare)  # a take-profit protects nothing
         self.assertEqual(short(positionSide="SHORT", side="BUY"), bare)  # the other side's stop
         # Each side by itself: the SHORT's stop buys.
         both = self.held(positions=(("LONG", "0.002"), ("SHORT", "-0.004")), algos=[
             stop, {"algoId": 9, "type": "STOP_MARKET", "side": "BUY", "positionSide": "SHORT", "quantity": "0.003"}])
-        self.assertEqual(live_connection.held_cover(both), {"holding": 2, "entries": [], "positions": [
+        self.assertEqual(live_held.held_cover(both), {"holding": 2, "entries": [], "positions": [
             {"symbol": SYMBOL, "side": "SHORT", "position": "0.004", "stops": "0.003"}]})
         # An order that opens or adds is an entry no stop stands behind; only orders left is no position to cover.
         entry = {"orderId": 5, "type": "LIMIT", "side": "BUY", "positionSide": "LONG", "origQty": "0.001",
                  "executedQty": "0"}
-        self.assertEqual(live_connection.held_cover(self.held(orders=[entry], algos=[stop])),
+        self.assertEqual(live_held.held_cover(self.held(orders=[entry], algos=[stop])),
                          {"holding": 1, "positions": [], "entries": [{"symbol": SYMBOL, "side": "LONG"}]})
-        self.assertEqual(live_connection.held_cover(self.held(positions=(), algos=[stop])),
+        self.assertEqual(live_held.held_cover(self.held(positions=(), algos=[stop])),
                          {"holding": 0, "positions": [], "entries": []})
-        caught = refused(live_connection.held_cover, self.held(algos=[{"algoId": 7}]), error=LiveRefusal)
+        caught = refused(live_held.held_cover, self.held(algos=[{"algoId": 7}]), error=LiveRefusal)
         self.assertEqual(caught.code, "LIVE_ACCOUNT_RESPONSE")
 
     def test_a_held_start_journals_its_verdict_once_per_change(self):
@@ -430,23 +430,23 @@ class GateTests(unittest.TestCase):
                      row.get("unreadable")) for row in self.events() if row["event"].startswith("held_")]
 
         bare = [{"symbol": SYMBOL, "side": "LONG", "position": "0.002", "stops": "0"}]
-        live_connection.held_verdict(self.session, self.held(), "preflight-1.json")
-        live_connection.held_verdict(self.session, self.held())  # the same verdict again: nothing new
+        live_held.held_verdict(self.session, self.held(), "preflight-1.json")
+        live_held.held_verdict(self.session, self.held())  # the same verdict again: nothing new
         self.assertEqual(verdicts(), [("held_uncovered", bare, [], False, False)])
         self.assertEqual(self.events()[-1]["observation"], "preflight-1.json")
-        live_connection.held_verdict(self.session, self.held(algos=[stop]))
+        live_held.held_verdict(self.session, self.held(algos=[stop]))
         self.assertEqual(verdicts()[-1], ("held_covered", None, None, None, None))
         self.assertEqual(self.events()[-1]["holding"], 1)
         self.assertTrue((self.session.output / self.events()[-1]["observation"]).exists())  # the read is kept
         # An inherited entry is reported; a read begun after its cancel was asked for that still shows it says so.
         working = self.held(orders=[entry], algos=[stop])
-        live_connection.held_verdict(self.session, working)
+        live_held.held_verdict(self.session, working)
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], False, False))
         self.session.connection.withdrawn_ns = working["observed_ns"] - 1
-        live_connection.held_verdict(self.session, working)
+        live_held.held_verdict(self.session, working)
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [{"symbol": SYMBOL, "side": "LONG"}], True, False))
         # An answer whose rows cannot be judged shows no stop either.
-        live_connection.held_verdict(self.session, self.held(algos=[{"algoId": 7}]))
+        live_held.held_verdict(self.session, self.held(algos=[{"algoId": 7}]))
         self.assertEqual(verdicts()[-1], ("held_uncovered", [], [], False, True))
         self.assertEqual(len(verdicts()), 5)
 
@@ -461,10 +461,10 @@ class GateTests(unittest.TestCase):
         cache = Cache(orders=[entry, stop])
         self.assertIsNone(self.session.connection.withdrawn_ns)
         for now in (100.0, 101.0, 104.0):  # asked once; again only after the usual interval
-            live_connection.held_withdraw(self.session, cache, now)
+            live_held.held_withdraw(self.session, cache, now)
         keeper.cancel_order.assert_called_once_with("O-entry")
         self.assertIsNotNone(self.session.connection.withdrawn_ns)
-        live_connection.held_withdraw(self.session, cache, 106.0)
+        live_held.held_withdraw(self.session, cache, 106.0)
         self.assertEqual(keeper.cancel_order.call_count, 2)
         asked = [(row["reason"], row["client_order_id"]) for row in self.events()
                  if row["event"] == "entry_cancel_requested"]
@@ -472,8 +472,8 @@ class GateTests(unittest.TestCase):
         # A request that raises is journalled once and asked again; the hold goes on.
         other = SimpleNamespace(**{**vars(entry), "client_order_id": "O-other"})
         keeper.cancel_order.side_effect = RuntimeError("no route")
-        live_connection.held_withdraw(self.session, Cache(orders=[other]), 200.0)
-        live_connection.held_withdraw(self.session, Cache(orders=[other]), 206.0)
+        live_held.held_withdraw(self.session, Cache(orders=[other]), 200.0)
+        live_held.held_withdraw(self.session, Cache(orders=[other]), 206.0)
         failed = [(row["reason"], row["client_order_id"], row["failure_type"]) for row in self.events()
                   if row["event"] == "entry_cancel_failed"]
         self.assertEqual(failed, [("held", "O-other", "RuntimeError")])
@@ -482,10 +482,10 @@ class GateTests(unittest.TestCase):
     def test_a_held_read_that_is_not_flat_is_judged_and_a_failed_read_is_not(self):
         self.session.mode = "held"
         reads = [self.held(), LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"), self.held()]
-        with mock.patch.object(commands, "observe_account", return_value=object()), \
-                mock.patch.object(commands, "observed_account", side_effect=reads):
+        with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                mock.patch.object(live_observation, "observed_account", side_effect=reads):
             for now in (0, 1, 30, 31, 60, 61):
-                live_connection.held_tick(self.session, Cache(), now)
+                live_held.held_tick(self.session, Cache(), now)
         self.assertEqual([row["event"] for row in self.events() if row["event"].startswith("held_")],
                          ["held_uncovered"])
         self.assertFalse(self.session.held_flat)
@@ -505,9 +505,9 @@ class GateTests(unittest.TestCase):
                                  ("comparison", {"observation": ["LIVE_ACCOUNT_RESPONSE"]}))
                 self.assertIsNone(state.observation)
         self.session.mode, state.last_compare = "held", None
-        live_connection.held_tick(self.session, Cache(), 0)  # no clock: the signed requests' own reading of the time
+        live_held.held_tick(self.session, Cache(), 0)  # no clock: the signed requests' own reading of the time
         state.observation.result.exception(timeout=2)
-        live_connection.held_tick(self.session, Cache(), 1)
+        live_held.held_tick(self.session, Cache(), 1)
         self.assertIsNone(state.observation)
         self.assertFalse(self.session.stopping or self.session.failed)
 
@@ -630,7 +630,7 @@ class GateTests(unittest.TestCase):
         self.gap()
         cache = Cache()
         self.assertTrue(live_connection.rewarm_pending(self.session, cache))
-        with mock.patch.object(commands, "observe_account") as observe:
+        with mock.patch.object(live_observation, "observe_account") as observe:
             self.session.connection.last_compare = 0
             live_connection.tick(self.session, SimpleNamespace(cache=cache), 10)
             observe.assert_called_once()  # flat: the check runs at once, as for a reconnect
@@ -898,7 +898,7 @@ class GateTests(unittest.TestCase):
         self.session.connection.halted.clear()
         self.session.pending_entries[:] = [eth, btc]
         self.session.account_observation = observation = mock.Mock()
-        with mock.patch.object(commands, "start_observation") as start:
+        with mock.patch.object(live_observation, "start_observation") as start:
             live_connection.contract(self.session, snapshot)
         observation.result.cancel.assert_called_once()
         start.assert_called_once_with(self.session, "entry")
@@ -916,7 +916,7 @@ class GateTests(unittest.TestCase):
             pending = self.pending(time.time_ns())
             session.pending_entries.append(pending)
             read: Future = Future()
-            session.account_observation = commands.AccountObservation("entry", time.monotonic() + 30, read)
+            session.account_observation = live_observation.AccountObservation("entry", time.monotonic() + 30, read)
             return session, pending, read
 
         # The entry's own read and, with that read still under way, a comparison find ETHUSDT TRADING again.
@@ -930,10 +930,10 @@ class GateTests(unittest.TestCase):
             self.assertIsNone(session.account_observation)
             self.assertEqual(session.pending_entries, [pending])
             self.assertEqual(pending.deadline_ns, pending.order.ts_init + live_connection.HOLD_NS)
-            with mock.patch("engine.live_commands.time.monotonic", return_value=time.monotonic() + 31):
+            with mock.patch("engine.live_observation.time.monotonic", return_value=time.monotonic() + 31):
                 commands.dispatch_entry(session)  # past the first read's deadline: waits, refuses nothing
             self.assertFalse(session.stopping or session.failed)
-            with mock.patch.object(commands, "start_observation") as start:
+            with mock.patch.object(live_observation, "start_observation") as start:
                 live_connection.open_entries(session)
             start.assert_called_once_with(session, "entry")  # a new read of the account
             pending.submit.assert_not_called()

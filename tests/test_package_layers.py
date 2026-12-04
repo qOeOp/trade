@@ -29,13 +29,8 @@ SKIPPED = {"node_modules", ".venv", "__pycache__"}
 # Module imports that lie on an import cycle inside their package (measured 2026-11-21). Remove a line when its
 # cycle is gone; never add one: break the new cycle instead (move the shared code down into its own module).
 CYCLE_EDGES = frozenset({
-    "engine.live_brake -> engine.live_commands",
-    "engine.live_commands -> engine.live_connection",
     "engine.live_commands -> engine.live_session",
-    "engine.live_connection -> engine.live_commands",
-    "engine.live_session -> engine.live_brake",
     "engine.live_session -> engine.live_commands",
-    "engine.live_session -> engine.live_connection",
 })
 
 
