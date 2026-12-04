@@ -8,7 +8,8 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 
 export type Product = { root: string; ledger: string; market: string | null };
-export type Run = (argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+// `signal` aborts the call: a waiting one never starts, a running one stops its command.
+export type Run = (argv: string[], signal?: AbortSignal) => Promise<{ code: number; stdout: string; stderr: string }>;
 export type ToolOutput = { command: string; ok: boolean; output: unknown; truncated: number | null };
 
 export const LIMIT = 20_000;  // characters of output the model sees from one call
@@ -92,9 +93,9 @@ export function argv(product: Product, name: ToolName, input: never): string[] {
   return [...args.slice(0, 2), ...profiles, ...args.slice(2)];
 }
 
-export const runProduct = (product: Product): Run => (args) => new Promise((resolve) => {
+export const runProduct = (product: Product): Run => (args, signal) => new Promise((resolve) => {
   execFile("uv", ["run", "--frozen", "--project", product.root, "python", "-m", "cli.main", ...args],
-    { cwd: product.root, timeout: 180_000, maxBuffer: 256 * 1024 * 1024 },
+    { cwd: product.root, timeout: 180_000, maxBuffer: 256 * 1024 * 1024, signal },
     (error, stdout, stderr) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr }));
 });
 
@@ -154,16 +155,25 @@ export function outcome(command: string, done: { code: number; stdout: string; s
 
 /**
  * `run` with at most `slots` calls running at once; the rest wait in arrival order. A call's own
- * timeout starts when it starts, so waiting does not use it up, and every answer is unchanged.
+ * timeout starts when it starts, so waiting does not use it up, and every answer is unchanged. An
+ * aborted call leaves the queue (it rejects with the signal's reason) or, running, stops its command.
  */
 export function limited(run: Run, slots: number): Run {
   let running = 0;
   const waiting: (() => void)[] = [];
-  return async (args) => {
+  return async (args, signal) => {
+    signal?.throwIfAborted();
     if (running < slots) running += 1;
-    else await new Promise<void>((start) => waiting.push(start));  // a finishing call hands over its slot
+    else {
+      await new Promise<void>((start, stop) => {  // a finishing call hands over its slot
+        const leave = () => { waiting.splice(waiting.indexOf(go), 1); stop(signal!.reason); };
+        const go = () => { signal?.removeEventListener("abort", leave); start(); };
+        waiting.push(go);
+        signal?.addEventListener("abort", leave, { once: true });
+      });
+    }
     try {
-      return await run(args);
+      return await run(args, signal);
     } finally {
       const next = waiting.shift();
       if (next) next();
@@ -180,9 +190,9 @@ export function productTools(product: Product, run: Run = runProduct(product)): 
     tools[name] = tool({
       description: spec.description,
       inputSchema: spec.input as z.ZodType<Record<string, unknown>>,
-      execute: async (input) => {
+      execute: async (input, { abortSignal }) => {
         const args = argv(product, name, input as never);
-        return outcome(args.join(" "), await runLimited(args));
+        return outcome(args.join(" "), await runLimited(args, abortSignal));
       },
     });
   }

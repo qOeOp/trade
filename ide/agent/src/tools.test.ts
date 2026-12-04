@@ -86,3 +86,25 @@ test("at most CONCURRENT product commands run at once; the rest wait and keep th
   assert.deepEqual(results.map((r) => (r as { output: unknown }).output),
     Array.from({ length: 6 }, (_, i) => ({ trial: `--trial-id=${i + 1}` })));
 });
+
+test("an aborted call stops its command and frees its slot; a queued one never starts", { timeout: 2000 }, async () => {
+  const started: string[] = [];
+  const tools = productTools(product, (args, signal) => new Promise((resolve) => {
+    started.push(args.at(-1)!);
+    signal?.addEventListener("abort", () => resolve({ code: 1, stdout: "", stderr: "aborted" }), { once: true });
+  }));
+  const turns = Array.from({ length: CONCURRENT + 1 }, () => new AbortController());
+  const calls = turns.map((turn, i) =>
+    tools.replay_report.execute!({ trial_id: i + 1 }, { toolCallId: String(i), messages: [], abortSignal: turn.signal } as never));
+  while (started.length < CONCURRENT) await new Promise((tick) => setImmediate(tick));
+  for (const turn of turns) turn.abort();
+  const settled = await Promise.allSettled(calls);
+  assert.deepEqual(started, Array.from({ length: CONCURRENT }, (_, i) => `--trial-id=${i + 1}`), "the queued call never starts");
+  assert.equal(settled.at(-1)!.status, "rejected");
+  const later = new AbortController();
+  const next = tools.replay_report.execute!({ trial_id: 9 }, { toolCallId: "9", messages: [], abortSignal: later.signal } as never);
+  while (started.length === CONCURRENT) await new Promise((tick) => setImmediate(tick));
+  assert.equal(started.at(-1), "--trial-id=9", "a later call gets a slot");
+  later.abort();
+  await next;
+});
