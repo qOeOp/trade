@@ -377,6 +377,7 @@ class UniverseTests(unittest.TestCase):
                  "XAUUSDT": (item("XAUUSDT", "TRADIFI_PERPETUAL", "COMMODITY"), "contract_type:TRADIFI_PERPETUAL"),
                  "OPENAIUSDT": (item("OPENAIUSDT", underlying="PREMARKET"), "underlying:PREMARKET"),
                  "USDCUSDT": (item("USDCUSDT"), "stablecoin"), "FOOTBALLUSDT": (None, "index"),
+                 "DOTECOUSDT": (None, "index"),
                  "FDUSDUSDT": (None, "stablecoin"), "EOSUSDT": (None, None),
                  "BTCUSDT_250328": (None, "not_usdt_perpetual"), "ETHBTC": (None, "not_usdt_perpetual")}
         for symbol, (given, reason) in cases.items():

@@ -66,7 +66,7 @@ that costs.
 
 - **Universe** (`usdt-perp-listed30d-v2`): USDT perpetuals of coins; index contracts
   (`underlyingType` INDEX, or by name once exchangeInfo has dropped them: ALL, BLUEBIRD, BTCDOM,
-  DEFI, FOOTBALL), other contract types (TRADIFI perpetuals, delivery), non-coin underlyings and
+  DEFI, DOTECO, FOOTBALL), other contract types (TRADIFI perpetuals, delivery), non-coin underlyings and
   the stablecoin bases USDC, FDUSD, TUSD, USDP, DAI, BUSD are excluded with their reason. A contract
   is a member of month M when it traded (a LAST minute with volume) on the day before M and its
   unbroken run of trading days up to that day is at least 30 days. Not ranked, no top N; a contract
