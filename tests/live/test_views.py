@@ -166,14 +166,17 @@ class LiveViewTests(LiveViewFixture):
     def test_the_entry_gate_keeps_its_closing_beyond_the_last_rows(self):
         self.native("entries_closed", reason="disconnected")
         self.native("entries_opened", reasons=["disconnected"])
+        self.native("entries_closed", reason="unverified")
+        self.native("rewarming")
         self.native("entries_closed", reason="bars_missing")
         for _ in range(4):
             self.native("entry_held", reasons=["bars_missing"])
         with patch.object(views, "MAX_ROWS", 3):
             result = views.run_view(self.root, self.run_id)
-        self.assertEqual([row["event"] for row in result["gate"]],
-                         ["entries_opened", "entries_closed", "entry_held", "entry_held", "entry_held"])
-        self.assertEqual(result["gate"][1]["reasons"], ["bars_missing"])
+        self.assertEqual([(row["event"], row["reasons"]) for row in result["gate"]],
+                         [("entries_opened", ["disconnected"]), ("entries_closed", ["bars_missing"]),
+                          ("entry_held", ["bars_missing"]), ("entry_held", ["bars_missing"]),
+                          ("entry_held", ["bars_missing"])], "a closing before the latest start no longer counts")
 
     def test_the_brake_and_key_checks_show_known_values_only(self):
         self.native("equity_peak", equity="104.5", observed_ns=1)
