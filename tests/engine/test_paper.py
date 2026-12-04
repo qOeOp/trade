@@ -35,7 +35,7 @@ def mark(ts: int) -> MarkPriceUpdate:
     return MarkPriceUpdate(IID, Price.from_str("100.0"), ts, ts)
 
 
-def estimate(ts: int, next_funding_ns: int, rate: str = "0.0001") -> FundingRateUpdate:
+def estimate(ts: int, next_funding_ns: int | None, rate: str = "0.0001") -> FundingRateUpdate:
     return FundingRateUpdate(IID, Decimal(rate), ts, ts, None, next_funding_ns)
 
 
@@ -974,6 +974,8 @@ class CadenceTests(unittest.TestCase):
         settlement, following = DAY + 8 * 3600 * 10**9, DAY + 16 * 3600 * 10**9
         self.assertIsNone(cadence.funding(estimate(DAY + 1, settlement)))
         self.assertIsNone(cadence.funding(estimate(DAY + 2, settlement)))
+        # #4224: an estimate whose next funding time Binance sent as 0 (Nautilus: None) does not forget the settlement
+        self.assertIsNone(cadence.funding(estimate(DAY + 3, None)))
         settled = cadence.funding(estimate(settlement + 3, following, "0.0002"))
         self.assertIsNone(cadence.funding(estimate(settlement + 4, following)))
         assert settled is not None
