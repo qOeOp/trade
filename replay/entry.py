@@ -15,16 +15,19 @@ run's native reports (kept, and printed, when anything fails after a container s
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+import contextlib
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from engine.config import RUNTIME_CONTRACT
@@ -283,15 +286,32 @@ def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]
             ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/audit.json"])
 
 
+@contextlib.contextmanager
+def _terminate_as_interrupt() -> Iterator[None]:
+    """SIGTERM raises SystemExit(143) as SIGINT raises KeyboardInterrupt, so the stop and the seal run (#4219); the
+    caller's handler is restored after. Only the main thread can own a signal: elsewhere the caller's stays."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def terminate(signum, frame):
+        raise SystemExit(128 + signum)
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
             workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False) -> tuple:
     """Run the runner, then (with every report present) the auditor and the fingerprint, each in its
     own named container of one image; seal whatever happened, on a connection of its own: no ledger
     connection spans the containers, so a ledger restart while they run does not stop the seal.
 
-    An interrupt stops the running container and is sealed as interrupted. A research or validation
-    capture refused for size is stored as an invalid run with its recovery material before the refusal
-    is raised.
+    An interrupt (SIGINT, or SIGTERM from a host restart or `kill`) stops the running container and is sealed as
+    interrupted, so the trial stays retryable. A research or validation capture refused for size is stored as an
+    invalid run with its recovery material before the refusal is raised.
     """
     workdir = Path(workdir)
     layout = LAYOUT
@@ -320,31 +340,32 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         return code
 
     failed = False
-    try:
-        native_exit = run("native", layout["runner_module"], mounts, list(runner_args))
-        if _reports_complete(workdir):
-            audit_exit = run("audit", layout["audit_module"], *_audit_stage(workdir))
-            run("fingerprint", layout["fingerprint_module"], [
-                (workdir / REPORTS, NATIVE_MOUNT, True), (workdir / FINGERPRINT, container.REPORTS, False)],
-                ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/fingerprint.json"])
-    except BaseException as exc:
-        failed = True
-        interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
-        detail = f"{exc.code}: {exc.message}" if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
-        outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
-        raise
-    finally:
+    with _terminate_as_interrupt():
         try:
-            with db.connect(ledger, "writer") as conn:
-                execution.seal_capture(conn, trial_id, workdir, stages, outcome, table_hashes=table_hashes)
-        except Refusal as refusal:
-            if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+            native_exit = run("native", layout["runner_module"], mounts, list(runner_args))
+            if _reports_complete(workdir):
+                audit_exit = run("audit", layout["audit_module"], *_audit_stage(workdir))
+                run("fingerprint", layout["fingerprint_module"], [
+                    (workdir / REPORTS, NATIVE_MOUNT, True), (workdir / FINGERPRINT, container.REPORTS, False)],
+                    ["--run", NATIVE_MOUNT, "--output", f"{container.REPORTS}/fingerprint.json"])
+        except BaseException as exc:
+            failed = True
+            interrupted = isinstance(exc, (KeyboardInterrupt, SystemExit))
+            detail = f"{exc.code}: {exc.message}" if isinstance(exc, Refusal) else f"{type(exc).__name__}: {exc}"
+            outcome = {"kind": "interrupted" if interrupted else "host_failure", "detail": detail}
+            raise
+        finally:
+            try:
                 with db.connect(ledger, "writer") as conn:
-                    trials.ingest_capture_refusal(conn, trial_id, workdir, refusal.as_dict())
-            if not failed:
-                raise
-            print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
-                  file=sys.stderr)
+                    execution.seal_capture(conn, trial_id, workdir, stages, outcome, table_hashes=table_hashes)
+            except Refusal as refusal:
+                if refusal.code == "EXECUTION_CAPTURE_LIMIT" and purpose in trials.RUN_PURPOSES:
+                    with db.connect(ledger, "writer") as conn:
+                        trials.ingest_capture_refusal(conn, trial_id, workdir, refusal.as_dict())
+                if not failed:
+                    raise
+                print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
+                      file=sys.stderr)
     return native_exit, audit_exit
 
 
@@ -359,35 +380,36 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
-    is read from (registration.inputs.market_inputs)."""
+    is read from (registration.inputs.market_inputs). SIGTERM stops the running stage as SIGINT does."""
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
-    exported = None
-    try:
-        # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
-        # directory persists.
-        _, exported = _export(market, at, runner_argv, True, research, membership_end)
-        inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
-        _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
-                                   inspection, exported, runner_argv)
-        layout = LAYOUT
-        deadline = None if timeout is None else time.monotonic() + timeout
+    with _terminate_as_interrupt():
+        exported = None
+        try:
+            # Fresh, so the export goes with it (registration.inputs.cleanup): on the Paper host the temporary
+            # directory persists.
+            _, exported = _export(market, at, runner_argv, True, research, membership_end)
+            inspection = registration_seams.current.inspect_runtime(identity, list(runner_argv), exported)
+            _, argv, mounts = _prepare(output, source, entry_class, hashlib.sha256(source).hexdigest(), identity,
+                                       inspection, exported, runner_argv)
+            layout = LAYOUT
+            deadline = None if timeout is None else time.monotonic() + timeout
 
-        def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
-            left = None if deadline is None else max(1.0, deadline - time.monotonic())
-            named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
-            command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named)
-            try:
-                return _stage(command, named, output, stage, left, timeout)
-            except seams.MemoryLimit as exc:
-                raise _memory_refusal(stage, exc, "not_written") from exc
+            def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
+                left = None if deadline is None else max(1.0, deadline - time.monotonic())
+                named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
+                command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named)
+                try:
+                    return _stage(command, named, output, stage, left, timeout)
+                except seams.MemoryLimit as exc:
+                    raise _memory_refusal(stage, exc, "not_written") from exc
 
-        native_exit = run("native", layout["runner_module"], mounts, argv)
-        audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
-        found = audit_problems(output, native_exit, audit_exit)
-        return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
-    finally:
-        registration_inputs.cleanup(exported)
+            native_exit = run("native", layout["runner_module"], mounts, argv)
+            audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
+            found = audit_problems(output, native_exit, audit_exit)
+            return {"status": "passed" if not found else "invalid", "problems": found, "path": str(output)}
+        finally:
+            registration_inputs.cleanup(exported)
 
 
 # Explorations and prechecks
