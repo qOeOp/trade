@@ -249,8 +249,20 @@ class ImportTests(unittest.TestCase):
         assert_refused(self, "SERIES_UNSORTED", coverage._bar_facts, market, "2025-02-27", ["AUSDT", "BUSDT"], low, high + MINUTE)
 
     def test_daily_returns_of_btc_and_the_equal_weight_universe(self):
-        found = read.daily_returns(self.profile, self.market_days[MAR], universe.RULE,
-                                   datetime(2025, 3, 2, tzinfo=UTC), datetime(2025, 3, 4, tzinfo=UTC))
+        decoded = []
+        iter_batches = pq.ParquetFile.iter_batches
+
+        def spy(reader, *args, **kwargs):
+            for batch in iter_batches(reader, *args, **kwargs):
+                decoded.append(batch.schema.names)
+                yield batch
+
+        with patch.object(pq.ParquetFile, "iter_batches", spy):
+            found = read.daily_returns(self.profile, self.market_days[MAR], universe.RULE,
+                                       datetime(2025, 3, 2, tzinfo=UTC), datetime(2025, 3, 4, tzinfo=UTC))
+        # the closes decode only the columns they use, not a bar's open, high, low and volume (#4279)
+        self.assertTrue(decoded)
+        self.assertTrue(all(names == list(read.CLOSE_COLUMNS) for names in decoded), decoded)
         self.assertEqual(found["days"], ["2025-03-02", "2025-03-03"])
         self.assertEqual(found["btc"], found["basket"])  # both members walk the same prices
         assert_refused(self, "MARKET_RETURNS_WINDOW", read.daily_returns, self.profile, self.market_days[MAR],

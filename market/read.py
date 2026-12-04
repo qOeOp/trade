@@ -30,6 +30,7 @@ from shared.refusals import refuse
 DAY = timedelta(days=1)
 CLOSE_OFFSET_MS = DAY_MS - 60_000  # the open time of a day's last one-minute bar
 BTC = "BTCUSDT"
+CLOSE_COLUMNS = ("symbol", "price_type", "ts_open", "close")
 
 
 def _utc_day(moment: datetime) -> datetime:
@@ -56,16 +57,17 @@ def returns_from(closes: dict[str, dict[str, int]], members: dict[str, set[str]]
 
 def _day_closes(market: files.Market, market_day: str, symbols: list[str], start_ms: int,
                 end_ms: int) -> Iterator[pa.RecordBatch]:
-    """The MARK bars opening at 23:59 UTC that files.scan would give for the request. The integer time filter, which
-    keeps one row in 1440, runs before any string is compared, and the strings are read as dictionaries: comparing
-    them row by row is most of a scan's cost."""
-    schema = files.BAR.schema
-    texts = [name for name in schema.names if schema.field(name).type == files.STRING]
+    """The symbol, price type, open time and close of the MARK bars opening at 23:59 UTC that files.scan would give for
+    the request. Only those columns are read (row groups are not pruned: each holds a month of many contracts, so the
+    closes of a basket fall in nearly all of them). The integer time filter, which keeps one row in 1440, runs before any
+    string is compared, and the strings are read as dictionaries: comparing them row by row is most of a scan's cost."""
+    schema = pa.schema([files.BAR.schema.field(name) for name in CLOSE_COLUMNS])
+    texts = [field.name for field in schema if field.type == files.STRING]
     end_ms = min(end_ms, files.day_end("bar", market_day))
     wanted = pa.array(symbols, files.STRING)
     for entry in files.entries(market, "bar", symbols, start_ms, end_ms):
-        reader = pq.ParquetFile(pa.BufferReader(files.file_bytes(market, entry)), read_dictionary=texts)
-        for batch in reader.iter_batches():
+        reader = pq.ParquetFile(files.file_source(market, entry), read_dictionary=texts)
+        for batch in reader.iter_batches(columns=list(CLOSE_COLUMNS)):
             times = batch.column("ts_open").to_numpy()
             closing = (times % DAY_MS == CLOSE_OFFSET_MS) & (times >= start_ms) & (times < end_ms)
             found = batch.filter(pa.array(closing)).cast(schema)
