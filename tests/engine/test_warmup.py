@@ -656,6 +656,36 @@ class FetchTests(unittest.TestCase):
                 source._warming_primed()
         actor.prime.assert_called_once()
 
+    def test_a_completed_warm_up_releases_what_only_the_warm_up_reads(self):
+        """#4267: a Paper or Live warm-up's histories, and once every instance has warmed the pre-read, the primed
+        minutes and the funding table, are not held for the whole run; the warm minutes a recovery's back-fill checks
+        stay, and the source's journal still sees what it was handed."""
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        sources, seen = [], []
+        for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
+            source = history.Warming()
+            history.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            state = history.STATES[sid]
+            state.update(requested=True, thread=mock.Mock(), received={("history", "1-MINUTE"): ["bar"]},
+                         delivered={"1-MINUTE": ["bar"]},
+                         expected={("history", "1-MINUTE"): ["bar"], ("warm", "15-MINUTE"): ["minute"]})
+            source._warming_state = lambda state=state: state  # type: ignore[method-assign]
+            source._warming_clock = mock.Mock  # type: ignore[method-assign]
+            source._warming_begin = lambda state=state: seen.append(dict(state["delivered"]))  # type: ignore[method-assign]
+            sources.append(source)
+        history.PREREAD[("rest", str(IID), "1-MINUTE")] = {"first": 0, "last": 0, "rows": [[0]]}
+        history.PRIMED[("catalog", str(IID))] = at
+        history.TABLE.held[("rest", None)] = {"rows": {"BTCUSDT": {0: "0.0001"}}}
+        sources[0]._warming_complete()
+        first = history.STATES["R1-BTCUSDT"]
+        self.assertEqual(seen, [{"1-MINUTE": ["bar"]}])
+        self.assertEqual((first["received"], first["delivered"], first["thread"]), ({}, {}, None))
+        self.assertEqual(first["expected"], {("warm", "15-MINUTE"): ["minute"]})
+        self.assertTrue(history.PREREAD and history.PRIMED and history.TABLE.held)  # the other contract reads them
+        sources[1]._warming_complete()
+        self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
+
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""
         kind = BarType.from_str(f"{IID}-1-MINUTE-LAST-EXTERNAL")
