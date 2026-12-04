@@ -48,7 +48,7 @@ def journal() -> list[dict]:
     """Two minutes before 00:00 UTC, a long 0.01 opened, a settlement just after midnight at +0.0001 and
     MARK 100000."""
     return [
-        line("started", START, source_sha256=SOURCE),
+        line("started", START, source_sha256=SOURCE, symbols=["BTCUSDT"], input_start_ns=START),
         line("bar", START + MINUTE, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + MINUTE - 10**6),
         line("order", START + MINUTE, type="OrderSubmitted"),
         line("order", START + MINUTE, type="OrderFilled"),
@@ -60,7 +60,7 @@ def journal() -> list[dict]:
              instrument_id="BTCUSDT-PERP.BINANCE", stream_rate="0.0001",
              mark="100000", positions=[{"signed_qty": "0.01"}]),
         snapshot(START + 2 * MINUTE, "99990", "20"),
-        line("data_gap", START + 3 * MINUTE, missing_bars=2),
+        line("data_gap", START + 3 * MINUTE, missing_bars=2),  # bar of 23:59, missing until the stop
     ]
 
 
@@ -83,6 +83,21 @@ class ReadingTests(unittest.TestCase):
         self.assertAlmostEqual(found["daily_returns"][0][1], 0.0)  # the minute before midnight is flat
         self.assertAlmostEqual(found["total_return"], 0.000199)
         self.assertEqual((found["fills"], found["orders_submitted"], found["missing_bars"], found["bars"]), (1, 1, 2, 1))
+
+    def test_missing_bars_counts_each_contract_from_its_input_start_to_its_stop(self):
+        """Every close in (T, stop] Binance sent before the stop: a feed late to come up or down before the stop, and
+        a contract that never got a bar, are missing too, not only gaps between two received bars (#4216)."""
+        def sealed(minutes, symbols=("BTCUSDT",)):
+            lines = [line("started", START, source_sha256=SOURCE, symbols=list(symbols), input_start_ns=START)]
+            lines += [line("bar", START + m * MINUTE, instrument_id="BTCUSDT-PERP.BINANCE",
+                           ts_event=START + m * MINUTE - 10**6) for m in minutes]
+            found = run_journal.readings(ROW, lines, 0, summary(stopped_ns=START + 10 * MINUTE + 3 * 10**9,
+                                                                positions_at_stop=[]), 0, b"")
+            return found["missing_bars"]
+        self.assertEqual(sealed([5, 6, 7]), 7)  # minutes 1-4 and 8-10 never came
+        self.assertEqual(sealed([1, 2, 3, 5, 6, 7, 8, 9, 10, 10]), 1)  # one gap between received bars; a repeat is one
+        self.assertEqual(sealed(range(1, 11), symbols=("BTCUSDT", "ETHUSDT")), 10)  # ETHUSDT never got a bar
+        self.assertEqual(sealed(range(1, 11)), 0)
 
     def test_a_settlement_held_without_a_mark_is_unknown_not_free(self):
         lines = [item if item["kind"] != "funding_settlement" else {**item, "mark": None} for item in journal()]
