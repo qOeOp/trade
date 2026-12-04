@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -163,6 +165,23 @@ class WitnessLedgerTests(unittest.TestCase):
             failed = self.stamp(explicit, tsa_url=witness.TSA_URLS[0])
         self.assertEqual((failed["status"], failed["reason"]), ("failed", "WITNESS_UNAVAILABLE"))
         self.assertEqual(asked[2:], [witness.TSA_URLS[0]])
+
+    def test_a_stalled_default_authority_is_abandoned_for_the_next(self):
+        commit = self.register("stalled")
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def post(url, query):
+            if url == witness.TSA_URLS[0]:
+                release.wait(60)  # an authority that accepts the connection and never answers
+                raise OSError("released")
+            return self.authority.respond(url, query)
+
+        started = time.monotonic()
+        with patch.object(witness, "_post", side_effect=post), patch.object(witness, "TSA_DEADLINE", 0.5, create=True):
+            stamped = self.stamp(commit)
+        self.assertEqual(stamped["status"], "stamped")
+        self.assertLess(time.monotonic() - started, 30)
 
     def test_a_retry_keeps_the_candidate_universe_and_window(self):
         self.register("original")
