@@ -64,18 +64,19 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
         if session.mode == "run":
             if loaded is None:
                 raise Refusal("LIVE_SOURCE_MISSING", "a fresh run needs the reviewed source")
-            if session.observe_stop_intent():
-                raise Refusal("LIVE_ENTRY_STOPPED", "a stopped run cannot initialize trading source callbacks")
-            session.sources = live_source(loaded, session, source_module=source_module)
-            # Ends the source's unsent entries natively: denied (engine.live_connection) or cancelled (engine.unsent).
-            session.entry_gate = ExecutionAlgorithm(ExecutionAlgorithmConfig(exec_algorithm_id=ENTRY_GATE))
-            node.add_exec_algorithm(session.entry_gate)
-            node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
-            for symbol, source in session.sources.items():
-                node.add_strategy(source)
-                # Native registration can apply Python-visible config fields (including
-                # order_id_tag), so validate the identity the running node will use.
-                strategy_runtime.require_source_config(source, strategy_ids(manifest)[symbol])
+            # A run stopped before it was built constructs no source: the Observer verifies the connected read and
+            # ends it through the STOP path (engine.live_lifecycle), flat or not.
+            if not session.observe_stop_intent():
+                session.sources = live_source(loaded, session, source_module=source_module)
+                # Ends the source's unsent entries natively: denied (engine.live_connection) or cancelled (engine.unsent).
+                session.entry_gate = ExecutionAlgorithm(ExecutionAlgorithmConfig(exec_algorithm_id=ENTRY_GATE))
+                node.add_exec_algorithm(session.entry_gate)
+                node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+                for symbol, source in session.sources.items():
+                    node.add_strategy(source)
+                    # Native registration can apply Python-visible config fields (including
+                    # order_id_tag), so validate the identity the running node will use.
+                    strategy_runtime.require_source_config(source, strategy_ids(manifest)[symbol])
         else:
             # Register OMS before native cache load/reconciliation, including accepted entries
             # which have no first fill or position mapping yet. No old source is imported.

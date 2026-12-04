@@ -250,12 +250,24 @@ class LiveTests(unittest.TestCase):
                     self.assertFalse(session.account_verified)
                     with self.assertRaisesRegex(LiveRefusal, "LIVE_CONNECTION_UNVERIFIED"):
                         commands.require_connection(session)
-                    if disconnect:
-                        live_lifecycle.Observer.on_socket_state(observer, SimpleNamespace(client_id="BINANCE",
-                            endpoint="user-stream", state=SocketState.DISCONNECTED))
-                    else:
+                    if not disconnect:
+                        # A STOP while the connected read is pending waits for it, then ends the run through the STOP
+                        # path: flat, as one after the start was verified (#4136).
                         (self.output / "STOP").touch()
                         live_lifecycle.Observer.observe(observer)
+                        self.assertIs(session.account_observation.result, future)
+                        session.node.handle.return_value.stop.assert_not_called()
+                        release.set()
+                        future.result(timeout=1)
+                        observer.cache.orders.return_value = []  # nothing was sent
+                        with mock.patch.object(live_lifecycle.live_connection, "phantom", return_value=False):
+                            live_lifecycle.Observer.observe(observer)
+                        self.assertEqual((session.account_verified, session.native_flat, session.failed),
+                                         (True, True, False))
+                        session.node.handle.return_value.stop.assert_called_once()
+                        continue
+                    live_lifecycle.Observer.on_socket_state(observer, SimpleNamespace(client_id="BINANCE",
+                        endpoint="user-stream", state=SocketState.DISCONNECTED))
                     self.assertIsNone(session.account_observation)
                     session.node.handle.return_value.stop.assert_called_once()
                     release.set()
@@ -390,9 +402,11 @@ class LiveTests(unittest.TestCase):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         (self.output / "STOP").write_text("stop")
         with mock.patch.object(live_node, "live_source") as source:
-            with self.assertRaisesRegex(LiveRefusal, "LIVE_ENTRY_STOPPED"):
-                live.build_node(session, self.credentials, RedisCacheConfig(host="127.0.0.1", port=1), loaded)
+            node = live.build_node(session, self.credentials, RedisCacheConfig(host="127.0.0.1", port=1), loaded)
+            node.dispose()
             source.assert_not_called()
+        # Not refused: the Observer verifies the connected read and ends the run through the STOP path (#4136).
+        self.assertEqual((session.sources, session.stopping), ({}, True))
 
     def test_failed_persistence_blocks_entry_and_unowned_reduction_is_still_refused(self):
         loaded = live.source_for_run(self.manifest)

@@ -194,6 +194,11 @@ class Session:
             self.begin_stop("duration")
         return self.stopping
 
+    def stop_verifies(self) -> bool:
+        """Whether a run's stop seen before its connected start is verified waits for that read and ends through the
+        STOP path, as one seen after it (#4136): an operator's STOP or the lapsed duration ends a flat run clean."""
+        return self.mode == "run" and self.stopping and not (self.interrupting or self.failed)
+
     def finish_stop(self) -> None:
         """Once its account is verified, a start that finishes an earlier start's stop takes the STOP path for it."""
         if self.begun_stop is None or self.observe_stop_intent() and self.interrupting:
