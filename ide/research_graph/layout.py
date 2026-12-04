@@ -106,13 +106,13 @@ class Clock:
         for when, x in sorted(anchors):
             if not self.points or (when > self.points[-1][0] and x >= self.points[-1][1]):
                 self.points.append((when, x))
+        self.times = [when for when, _ in self.points]
 
     def __call__(self, at: str) -> float | None:
         if not self.points:
             return None
         when = seconds(at)
-        times = [p[0] for p in self.points]
-        i = bisect_left(times, when)
+        i = bisect_left(self.times, when)
         if i == 0:
             return self.points[0][1]
         if i == len(self.points):
@@ -147,12 +147,14 @@ def revisions(candidates: list[dict], drawn: dict[str, int]) -> list[dict]:
     for c in candidates:
         name, _, number = c["id"].rpartition("@")
         numbers.setdefault(name, []).append(int(number))
+    for held in numbers.values():
+        held.sort()
     out = []
     for c in candidates:
         name, _, number = c["id"].rpartition("@")
-        earlier = [n for n in numbers[name] if n < int(number)]
-        if c.get("parent") not in drawn and earlier:
-            out.append({"from": f"{name}@{max(earlier)}", "to": c["id"]})
+        below = bisect_left(numbers[name], int(number))  # the revisions of the ID before this one
+        if c.get("parent") not in drawn and below:
+            out.append({"from": f"{name}@{numbers[name][below - 1]}", "to": c["id"]})
     return out
 
 
