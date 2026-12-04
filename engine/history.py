@@ -377,8 +377,9 @@ def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog
               if (role == "warm" or period == "1-MINUTE") and first <= cut]
     if not ranges:
         return []
-    first = min(low for low, _ in ranges)
-    found = _bars(instrument_id, "1-MINUTE", first, cut, precisions, proxy_url, get, base, keep=True)
+    first = min(low for low, _ in ranges)  # a history's bound is a bar's ts_event; the read starts at its open
+    found = _bars(instrument_id, "1-MINUTE", warmup.bucket_start(first, "1-MINUTE"), cut, precisions, proxy_url, get,
+                  base, keep=True)
     if not found:
         return []
     ParquetDataCatalog(str(catalog)).write_bars(found, start=first, end=cut)

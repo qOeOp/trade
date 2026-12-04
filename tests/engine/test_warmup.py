@@ -546,11 +546,15 @@ class FetchTests(unittest.TestCase):
         together, the same bars, catalog and answers as one read at T; a period's cut is on its own boundaries."""
         day = 1_767_225_600_000 * NS
         self.addCleanup(history.clear)
-        # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes)
-        for declared, at, before, reads, asks in (
-                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS]),
+        # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes, the
+        # requests prime bounds)
+        for declared, at, before, reads, asks, primed in (
+                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 3),
                 # the cut 10:34 holds 5-minute bars to the one that opened 10:25; the minutes of T's bucket are new
-                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 35 * 60_000 * NS, day + 30 * 60_000 * NS])):
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 35 * 60_000 * NS, day + 30 * 60_000 * NS],
+                 0),
+                # #4222: a one-minute history alone bounds prime's read by its first bar's close, not its open
+                ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1)):
             found = []
             for pre, prime in ((False, False), (True, False), (True, True)):
                 history.clear()
@@ -564,7 +568,7 @@ class FetchTests(unittest.TestCase):
                         ranges = history.fetch(IID, at, declared, (2, 3), Path(root), None, get, prime=True)
                         cut = at - history.MINUTE_NS - 1_000_000
                         self.assertEqual([last for _, last in ranges], [cut] * len(ranges))
-                        self.assertEqual(len(ranges), 3 if len(declared) > 1 else 0)
+                        self.assertEqual(len(ranges), primed)
                     answers, _, _ = history.fetch(IID, at, declared, (2, 3), Path(root), None, get)
                     period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
                     bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
