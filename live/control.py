@@ -180,7 +180,8 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
     """What the page shows before a run: availability, keys, retained runs, notifications and the run settings'
     defaults. The candidate and its contracts are the page's choice (candidate, evidence_view)."""
     result = {"availability": "ready", "write_enabled": True, "write_reason": None,
-              "defaults": dict(configuration.DEFAULTS), "credentials": [], "runs": [], "notify": notify.view(config.root)}
+              "defaults": dict(configuration.DEFAULTS),
+              "credentials": {environment: [] for environment in configuration.ENVIRONMENTS}, "runs": [], "notify": notify.view(config.root)}
     def availability() -> None:
         try:
             authority.retained(config, binding).admit_locked(config.root)

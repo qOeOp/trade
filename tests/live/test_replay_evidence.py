@@ -286,6 +286,10 @@ class EvidenceReadAheadTests(unittest.TestCase):
         self.assertNotIn("sources", listing)
         self.assertEqual(listing["defaults"], {"environment": "live", "duration_seconds": None, "leverage": "3", "drawdown_brake": "0.15"})
 
+    def test_the_listing_before_live_has_a_root_lists_each_environment_without_keys(self):
+        config = __import__("dataclasses").replace(self.config, root=self.root.parent / "not-yet")
+        self.assertEqual(control.listing(config)["credentials"], {"live": [], "demo": []})
+
     def test_only_asked_keys_are_read_checking_then_the_answer_and_only_an_unknown_one_again(self):
         evidence = control.Evidence()
         with patch.object(control, "_profile"), patch.object(runs, "replay_evidence") as read:
