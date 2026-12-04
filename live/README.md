@@ -98,7 +98,7 @@ if the cancel is lost or loses the race, and its source protects it as usual). A
 still waiting for its account check, passes every other entry check and is held unsent (`entry_held`; not in the
 native cache, so nothing counts or fills it). When the gate reopens it takes its account check as any entry
 and is sent once, unchanged (`entry_released`), if that happens within 60 seconds of its decision (for GTD, early
-enough that it leaves with at least 605 seconds before it expires) and
+enough that it leaves with more than 600 seconds before it expires, as any entry) and
 before the source receives another bar of the type it decided on. Otherwise the run ends with
 `LIVE_CONNECTION_UNVERIFIED` before that bar reaches the source (`entry_refused`, detail `entry_hold_expired` or
 `entry_hold_bar`): the source cannot see a product refusal, and the pinned Python `Strategy` has no native

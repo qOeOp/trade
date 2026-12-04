@@ -43,7 +43,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, wire_id
-from engine.order_rules import GTD_LEAD_NS, GTD_MINIMUM_NS, native_cache
+from engine.order_rules import GTD_MINIMUM_NS, native_cache
 
 COMPARE_SPACING_SECONDS = 31  # one native position check (30 s) and open-order check (10 s) between the two reads
 COMPARE_RETRY_SECONDS = 10
@@ -210,11 +210,11 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
 
 
 def deadline(order) -> int:
-    """The latest send time of a held entry: HOLD_NS after its decision, and early enough for a GTD order's
-    send-time rule."""
+    """The latest send time of a held entry: HOLD_NS after its decision, and for a GTD order the last moment its
+    send-time rule (more than GTD_MINIMUM_NS left) can still hold, as for an entry never held (#4212)."""
     found = order.ts_init + HOLD_NS
     if order.time_in_force == TimeInForce.GTD:
-        found = min(found, order.expire_time_ns - GTD_LEAD_NS)
+        found = min(found, order.expire_time_ns - GTD_MINIMUM_NS)
     return found
 
 
