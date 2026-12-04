@@ -41,13 +41,15 @@ class PaperCommandTests(unittest.TestCase):
         self.assertEqual(self.option(command, "--env"), ["PYTHONDONTWRITEBYTECODE=1"])
         self.assertEqual(command[-4:], ["-m", "engine.paper", "--output", "/reports"])
         self.assertEqual(self.option(command, "--cpus"), [])
-        self.assertEqual(self.option(self.command(cpus="0.5"), "--cpus"), ["0.5"])
+        for cpus in ("0.5", "0.05", "0.10", "2"):
+            self.assertEqual(self.option(self.command(cpus=cpus), "--cpus"), [cpus])
 
     def test_each_refusal(self):
         cases = [({"network": "host"}, "ARGV_INVALID"), ({"network": "bridge"}, "ARGV_INVALID"),
                  ({"network": "none"}, "ARGV_INVALID"), ({"network": "a b"}, "ARGV_INVALID"),
                  ({"memory": "unlimited"}, "ARGV_INVALID"), ({"memory": "0g"}, "ARGV_INVALID"),
-                 ({"cpus": "0"}, "ARGV_INVALID"), ({"cpus": "half"}, "ARGV_INVALID"),
+                 ({"cpus": "0"}, "ARGV_INVALID"), ({"cpus": "0.0"}, "ARGV_INVALID"),
+                 ({"cpus": "0.00"}, "ARGV_INVALID"), ({"cpus": "half"}, "ARGV_INVALID"),
                  ({"module": "engine.run"}, "MODULE_NOT_IN_LAYOUT"),
                  ({"mounts": [(Path(self.reports[0]), "/inputs", True)]}, "REPORTS_MOUNT_MISSING")]
         for options, code in cases:

@@ -51,23 +51,28 @@ def _covers(target: str, protected: str) -> bool:
 REPLAY_MODULES = {LAYOUT[key] for key in ("runner_module", "audit_module", "fingerprint_module")}
 
 
+def _normal(target: object) -> str | None:
+    """The absolute path Docker mounts at `target`; None for a target that is not a string."""
+    # normpath keeps a leading "//" (POSIX leaves it implementation-defined); Docker reads it as "/".
+    return "/" + posixpath.normpath(target).lstrip("/") if isinstance(target, str) else None
+
+
 def _check_mounts(mounts: list[tuple[Path, str, bool]], require_reports: bool) -> list[tuple[Path, str, bool]]:
     targets, writable, normalized = [], [], []
     for host, target, readonly in mounts:
         if not Path(host).is_absolute() or not Path(host).exists():
             raise refuse("MOUNT_HOST_PATH_INVALID", f"mount source {host} is not an existing absolute path",
                          missing=(str(host),))
-        # normpath keeps a leading "//" (POSIX leaves it implementation-defined); Docker reads it as "/".
-        normal = "/" + posixpath.normpath(target).lstrip("/") if isinstance(target, str) else None
+        normal, source = _normal(target), Path(host).resolve()  # the --mount value names the resolved source
         if (normal is None or not target.startswith("/") or normal in targets or normal == "/"
-                or "," in normal or "," in str(host)
+                or "," in normal or "," in str(source)
                 or any(_covers(normal, protected) for protected in PROTECTED_TARGETS)):
             raise refuse("MOUNT_TARGET_INVALID", f"mount target {target!r} is not absolute, repeats, is the root, or "
                                                  "lies over or under /tmp or the image's code", missing=(str(target),))
         targets.append(normal)
         if not readonly:
             writable.append(normal)
-        normalized.append((Path(host), normal, readonly))
+        normalized.append((source, normal, readonly))
     if any(target != REPORTS for target in writable) or len(writable) > 1:
         raise refuse("MOUNT_WRITABLE_NOT_REPORTS", f"writable mounts {writable}: only /reports may be writable",
                      missing=tuple(writable))
@@ -90,7 +95,7 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
               "--user", f"{os.geteuid()}:{os.getegid()}", "--tmpfs", "/tmp:rw,nosuid,noexec,size=1073741824",
               "--env", "PYTHONDONTWRITEBYTECODE=1", "--entrypoint", "python"]
     for host, target, readonly in checked:
-        value = f"type=bind,source={host.resolve()},target={target}"
+        value = f"type=bind,source={host},target={target}"
         result += ["--mount", value + (",readonly" if readonly else "")]
     return [*result, identity["image_ref"], "-m", module, *argv]
 
@@ -133,8 +138,8 @@ def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str,
                "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
                "--stop-timeout", str(stop_seconds)]
     if cpus is not None:
-        if not re.fullmatch(r"(0\.[0-9]{1,2}|[1-9][0-9]?(\.[0-9]{1,2})?)", cpus):
-            raise refuse("ARGV_INVALID", f"cpu limit {cpus!r} is not a number of CPUs such as 0.5")
+        if not re.fullmatch(r"(0\.(0[1-9]|[1-9][0-9]?)|[1-9][0-9]?(\.[0-9]{1,2})?)", cpus):
+            raise refuse("ARGV_INVALID", f"cpu limit {cpus!r} is not a number of CPUs above 0, such as 0.5")
         options += ["--cpus", cpus]
     for key, value in sorted(labels.items()):
         options += ["--label", f"{key}={value}"]
@@ -159,7 +164,8 @@ def live_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: s
     values are forwarded. A runner is never force-stopped; containers stay until the run has ended.
     """
     identity = validate_identity(identity)
-    secrets = [(path, target, readonly) for path, target, readonly in mounts if target == "/run/secrets/binance.json"]
+    secrets = [(path, target, readonly) for path, target, readonly in mounts
+               if _normal(target) == "/run/secrets/binance.json"]
     if module == "engine.live" and (len(secrets) != 1 or not secrets[0][2] or not secrets[0][0].is_file()):
         raise refuse("ARGV_INVALID", "Live requires one read-only Binance credential file mount")
     if module == "engine.egress" and secrets:

@@ -42,9 +42,15 @@ class LiveCommandTests(unittest.TestCase):
         for options in ({"mounts": self.mounts[:1]},
                         {"mounts": [self.mounts[0], (self.secret, "/run/secrets/binance.json", False)]},
                         {"network": "host"}, {"network": "bridge"}, {"module": "engine.paper"},
-                        {"module": "engine.egress"}):
+                        {"module": "engine.egress"},
+                        {"module": "engine.egress", "mounts": [self.mounts[0], (self.secret, "/run/secrets//binance.json", True)]}):
             with self.subTest(options=options), self.assertRaises(Refusal):
                 self.command(**options)
+
+    def test_the_credential_is_found_at_any_spelling_of_its_path(self):
+        mounts = [self.mounts[0], (self.secret, "/run/secrets/./binance.json", True)]
+        self.assertTrue(any("target=/run/secrets/binance.json,readonly" in part for part in self.command(mounts=mounts)))
+        self.assertEqual(refused(self.command, "engine.egress", mounts).code, "ARGV_INVALID")
 
     def test_paper_cannot_select_live_module(self):
         self.assertEqual(refused(container.paper_command, IDENTITY, self.mounts[:1], "engine.live", [],
