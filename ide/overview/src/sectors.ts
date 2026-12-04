@@ -13,7 +13,7 @@ export const SUBSECTORS: Readonly<Record<string, Table>> = {
   Meme: [["Dog", ["dog-themed-coins"]], ["Frog", ["frog-themed-coins"]], ["Cat", ["cat-themed-coins"]], ["AI Meme", ["ai-meme-coins"]],
          ["Celebrity", ["celebrity-themed-coins"]], ["Solana Meme", ["solana-meme-coins"]]],
   AI: [["AI Agents", ["ai-agents", "ai-agent-launchpad", "ai-framework"]], ["AI Applications", ["ai-applications"]], ["DePIN", ["depin"]]],
-  Infrastructure: [["Oracle", ["oracle"]], ["Storage", ["data-storage"]], ["Interoperability", ["interoperability", "cross-chain-communication"]],
+  Infrastructure: [["Oracle", ["oracle"]], ["Storage", ["storage"]], ["Interoperability", ["interoperability", "cross-chain-communication"]],
                    ["Zero knowledge", ["zero-knowledge-zk"]], ["DePIN", ["depin"]], ["Modular", ["data-availability", "modular-blockchain"]]],
   "Gaming & NFT": [["Gaming", ["gaming", "gaming-platform", "gaming-blockchains", "on-chain-gaming"]], ["Metaverse", ["metaverse"]],
                    ["NFT", ["non-fungible-tokens-nft"]]],

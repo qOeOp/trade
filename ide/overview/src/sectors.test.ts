@@ -30,3 +30,8 @@ test("before the memberships arrive no sector splits, and the categories asked f
   assert.ok([...placed.values()].every((p) => p.sector === "DeFi" && p.subsector === null));
   assert.equal(new Set(CATEGORIES).size, CATEGORIES.length);
 });
+
+test("Storage names CoinGecko's `storage` category (`data-storage` does not exist and returns no coins)", () => {
+  assert.ok(CATEGORIES.includes("storage"));
+  assert.ok(!CATEGORIES.includes("data-storage"));
+});
