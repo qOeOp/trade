@@ -440,7 +440,7 @@ class ComparisonTableTests(unittest.TestCase):
         lines.set_targets(self.world.conn, None, 0.15, 0.0005)  # both runs meet both: the later one narrows nothing
         found = status.research_state(self.world.profile)["iteration"]
         self.assertEqual((found["recommended"], found["retunes"]), (first, []), "a grid of roots is no retune")
-        self.assertEqual(found["gap"], {"reference_trial": ids[0], "annual_shortfall": 0.0, "drawdown_shortfall": 0.0,
+        self.assertEqual(found["gap"], {"reference_trial": ids[0], "worst_year_shortfall": 0.0, "drawdown_shortfall": 0.0,
                                         "runs_without_narrowing": 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
                                "Change of approach. The fixture's bottleneck, chosen by the Agent.",
@@ -454,7 +454,7 @@ class ComparisonTableTests(unittest.TestCase):
                     for trial_id in ids]
         self.assertTrue(iteration.narrows(gaps[1], gaps[0]), "the second run returns more: its shortfall shrinks")
         found = status.research_state(self.world.profile)["iteration"]
-        self.assertEqual(found["gap"], {"reference_trial": ids[1], "annual_shortfall": gaps[1][0],
+        self.assertEqual(found["gap"], {"reference_trial": ids[1], "worst_year_shortfall": gaps[1][0],
                                         "drawdown_shortfall": gaps[1][1], "runs_without_narrowing": 0,
                                         "null_reason": None}, "the narrowing run becomes the reference")
         self.assertEqual((found["untouched_duties"], len(found["recommended_default_duties"])),

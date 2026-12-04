@@ -85,7 +85,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     the line's development window; each later such run that narrows it (narrows) becomes the reference. Counted are
     the line's sealed research runs (any status: one without economic evidence never narrows) after the reference
     run and after `through`, the newest trial a `Change of approach.` priority judgment names."""
-    found: dict = {"reference_trial": None, "annual_shortfall": None, "drawdown_shortfall": None,
+    found: dict = {"reference_trial": None, "worst_year_shortfall": None, "drawdown_shortfall": None,
                    "runs_without_narrowing": None, "null_reason": None}
     if recommended is None or targets is None:
         found["null_reason"] = "no recommendation" if recommended is None else "no targets in force"
@@ -118,7 +118,7 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
     since = max(reference_trial, through or 0)
     (runs,), = conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE t.purpose = "
                          "'research' AND t.line_id = %s AND r.trial_id > %s", (record["line_id"], since))
-    found.update(reference_trial=reference_trial, annual_shortfall=reference[0], drawdown_shortfall=reference[1],
+    found.update(reference_trial=reference_trial, worst_year_shortfall=reference[0], drawdown_shortfall=reference[1],
                  runs_without_narrowing=int(runs))
     return found
 
