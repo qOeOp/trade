@@ -409,7 +409,7 @@ class Tick(unittest.TestCase):
         host.probe.return_value = {"runs": [], "ledger": None}
         notices = Mock()
         error = RuntimeError("Agent changed before commit")
-        with patch.object(release, "Release") as made, patch.object(release, "GitSource"):
+        with patch.object(release, "Release") as made, patch.object(release, "GitSource") as source:
             made.return_value.tick.side_effect = error
             with self.assertRaises(RuntimeError):
                 release.tick(host, notices)
@@ -424,11 +424,10 @@ class Tick(unittest.TestCase):
         probe("/api/agent/health", routed=True)
         host.probe.assert_called_with("trade-release-web-" + "a" * 40, "/api/agent/health", True)
         self.assertEqual(condition, host.condition)
-        with patch.object(release, "new_line", return_value=True) as lined, \
-                patch.object(release, "GitSource") as source:
+        with patch.object(release, "new_line", return_value=True) as lined:
             self.assertTrue(new_line())
-        lined.assert_called_once_with(source.return_value, "a" * 40)  # the routed Web's revision
+        lined.assert_called_once_with(source.return_value, "a" * 40)  # the tick's source, the routed Web's revision
         self.assertEqual(notices.drifted.call_count, 2)
-        with patch.object(release, "drift", return_value={}) as drift, patch.object(release, "GitSource") as source:
+        with patch.object(release, "drift", return_value={}) as drift:
             notices.drifted.call_args.args[0]()
-        drift.assert_called_once_with(host, source.return_value)
+        drift.assert_called_once_with(host, source.return_value, made.return_value.followed.present)

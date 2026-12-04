@@ -161,6 +161,7 @@ class Release:
         self.waits: dict[str, str] = {}  # why the admitted version waits this tick, as notice facts (deploy/notices.py)
         self.cleaned: list[str] = []  # what this tick's prune removed
         self.settled: dict[str, str] | None = None  # the routed version against its record, once a tick checked it
+        self.followed = Follow(self, report_failure)  # its reads of the compose services serve the later checks
 
     def stop_controls(self, kept: str) -> None:
         """Inside the account lock, once the route is committed: stop every Live control but `kept`'s. A failure
@@ -416,7 +417,7 @@ class Release:
     def follow(self, active: str) -> None:
         """Recreate the long-lived compose services whose definition the committed version changed (deploy/services.py),
         on a settled tick, while no Paper operation is in progress and Live is idle."""
-        Follow(self, report_failure).run(active)
+        self.followed.run(active)
 
     def generation(self) -> Generation:
         if self._generation is None:
@@ -509,7 +510,7 @@ class Release:
         """Compare the host with the routed version's admitted record (deploy/services.py `settled`). Like prune it
         never fails the tick: one it cannot read leaves the notice as it was."""
         try:
-            self.settled = settled(self, self.cleaned)
+            self.settled = settled(self, self.cleaned, self.followed.present, self.followed.wanted)
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("settled", error)
 
@@ -593,8 +594,10 @@ def main() -> None:
 
 def tick(host: DockerHost, notices: Notices) -> bool:
     """One timer tick, then the failure notices of what it and the routed Web saw; True when it handed control over."""
+    github = GitSource(host.state)  # one fetch of the channel for the whole tick (GitSource.approved)
+    release = None
     try:
-        release = Release(host, GitSource(host.state))
+        release = Release(host, github)
         handed = release.tick()  # it prepares the host after any handoff
         notices.released(None)
         if not handed:  # a handoff's second tick, under the new control, says what that version waits for
@@ -610,8 +613,8 @@ def tick(host: DockerHost, notices: Notices) -> bool:
         raise
     finally:
         notices.watch(lambda path, routed=False: host.probe(host.disk_route(), path, routed), host.condition,
-                      lambda: new_line(GitSource(host.state), revision(host.disk_route())))
-        notices.drifted(lambda: drift(host, GitSource(host.state)))
+                      lambda: new_line(github, revision(host.disk_route())))
+        notices.drifted(lambda: drift(host, github, release.followed.present if release else None))
         notices.send()
 
 
