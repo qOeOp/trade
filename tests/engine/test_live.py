@@ -210,6 +210,7 @@ class LiveTests(unittest.TestCase):
                 session.node = mock.Mock()
                 observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
                 observer.cache.positions.return_value = observer.cache.positions_open.return_value = observer.cache.orders.return_value = []
+                observer.cache.orders_inflight.return_value = []
                 live_observation.start_observation(session, "connected")
                 session.account_observation.result.result(timeout=1)
                 live_lifecycle.Observer.observe(observer)
@@ -823,6 +824,7 @@ class LiveTests(unittest.TestCase):
         phantom = SimpleNamespace(strategy_id=self.instance, id="P-1", is_open=True)
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
         observer.cache.positions.return_value = observer.cache.orders.return_value = []
+        observer.cache.orders_inflight.return_value = []
         observer.cache.positions_open.return_value = [phantom]
         live_observation.start_observation(session, "connected")
         session.account_observation.result.result(timeout=1)
@@ -941,7 +943,7 @@ class LiveTests(unittest.TestCase):
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
         observer.request_bars = mock.Mock()
         observer.cache.bar.return_value = None
-        observer.cache.orders.return_value = []
+        observer.cache.orders.return_value = observer.cache.orders_inflight.return_value = []
         observer.cache.positions_open.return_value = [position]
         for _ in range(4):
             live_lifecycle.Observer.observe(observer)
@@ -1441,7 +1443,7 @@ class LiveTests(unittest.TestCase):
                                 instrument_id="AAA", status=OrderStatus.ACCEPTED, order_type=OrderType.LIMIT,
                                 strategy_id=self.instance)
         cache = mock.Mock()
-        cache.positions_open.return_value = []
+        cache.positions_open.return_value = cache.orders_inflight.return_value = []
         cache.orders.return_value = [entry]
         observer = SimpleNamespace(session=session, last_query=session.stop_at, cache=cache,
                                    query_account=mock.Mock())
@@ -1470,7 +1472,7 @@ class LiveTests(unittest.TestCase):
                                 instrument_id="AAA", status=OrderStatus.PENDING_CANCEL, order_type=OrderType.LIMIT,
                                 strategy_id=self.instance)
         cache = mock.Mock()
-        cache.positions_open.return_value = []
+        cache.positions_open.return_value = cache.orders_inflight.return_value = []
         cache.orders.return_value = [entry]
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)
         with mock.patch.object(live_session, "Strategy") as native:
@@ -1490,7 +1492,7 @@ class LiveTests(unittest.TestCase):
             client_order_id="natural-exit", order_type=OrderType.MARKET)]
         cache.orders_active_local.return_value = []
         cache.orders_inflight.return_value = [SimpleNamespace(is_reduce_only=True, client_order_id="natural-exit",
-                                                            order_type=OrderType.MARKET)]
+                                                            order_type=OrderType.MARKET, status=OrderStatus.SUBMITTED)]
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)
         live_lifecycle.Observer.observe(observer)
         source.close_position.assert_not_called()

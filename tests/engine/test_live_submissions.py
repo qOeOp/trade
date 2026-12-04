@@ -26,7 +26,7 @@ class SubmissionTests(unittest.TestCase):
         self.session.sources = {SYMBOL: self.source}
         self.order = SimpleNamespace(client_order_id="O-1", status=OrderStatus.SUBMITTED, is_closed=False,
                                      strategy_id=strategy_ids(self.session.manifest)[SYMBOL])
-        self.cache = SimpleNamespace(orders=lambda strategy_id=None: [self.order])
+        self.cache = SimpleNamespace(orders_inflight=lambda strategy_id=None: [self.order])
         query = mock.patch.object(live_session.Strategy, "query_order")
         self.query = query.start()
         self.addCleanup(query.stop)

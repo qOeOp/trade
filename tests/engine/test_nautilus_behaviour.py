@@ -14,9 +14,13 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
   relies on it below a leverage of 3).
+- A SUBMITTED order is in the cache's in-flight index: Live follows its submissions from that index alone
+  (engine.live_session.follow_submissions, every second), never building each order the run ever sent.
 """
 
 from decimal import Decimal
+from pathlib import Path
+import tempfile
 import unittest
 
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
@@ -28,6 +32,8 @@ from nautilus_trader.model import (
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import history, unsent
+from engine.live_records import strategy_ids
+from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
 
@@ -219,6 +225,50 @@ class BurstStopTests(unittest.TestCase):
                 fills, orders, _ = replay(entry, script=script)
                 self.assertEqual(fills, [("BUY", "10.000", "100.00"), ("BUY", "5.000", "100.50")])
                 self.assertEqual(orders[-1], ("STOP_MARKET", "ACCEPTED", held))
+
+
+class NoHistory:
+    """A native cache whose Cache.orders, which builds every order ever sent, may not be read."""
+
+    def __init__(self, cache):
+        self.cache = cache
+
+    def __getattr__(self, name):
+        if name == "orders":
+            raise AssertionError("Cache.orders read")
+        return getattr(self.cache, name)
+
+
+class Followed(Script):
+    """Follows the run's submissions (engine.live_session) on each OrderSubmitted, with closed orders in the cache."""
+
+    MANIFEST = {"run_id": "followed", "symbols": ["AAAUSDT"], "config": {"duration_seconds": None}}
+
+    def __init__(self, act):
+        Strategy.__init__(self, StrategyConfig(strategy_id=strategy_ids(self.MANIFEST)["AAAUSDT"]))
+        self.act, self.count, self.aggregated, self.denied, self.followed = act, 0, [], [], []
+        self.output = tempfile.TemporaryDirectory()
+        self.session = Session(self.MANIFEST, Path(self.output.name), "run")
+
+    def on_order_submitted(self, event):
+        self.session.follow_submissions(NoHistory(self.cache), 0.0)
+        self.followed.append((str(event.client_order_id), list(self.session.submitted)))
+
+
+class SubmissionTests(unittest.TestCase):
+    def test_a_submitted_order_is_in_the_in_flight_index(self):
+        def act(source, count):
+            if count == 1:
+                source.submit_order(source.order_factory.market(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000")))
+            elif count == 2:
+                source.close_position(source.open_position())
+            elif count == 3:
+                source.submit_order(source.order_factory.limit(
+                    INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("1.000"), Price.from_str("50.00")))
+        _, orders, source = replay(act, bars=4, script=Followed)
+        source.output.cleanup()
+        self.assertEqual([status for _, status, _ in orders], ["FILLED", "FILLED", "ACCEPTED"])
+        self.assertEqual([found for _, found in source.followed], [[cid] for cid, _ in source.followed])
 
 
 class AggregationTests(unittest.TestCase):
