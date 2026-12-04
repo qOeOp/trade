@@ -165,7 +165,7 @@ class Observer(Strategy):
         healthy = session.check_storage()
         session.observe_source_state()
         if not session.account_verified:
-            if not healthy or session.observe_stop_intent():
+            if not healthy or session.observe_stop_intent() and not session.stop_verifies():
                 commands.discard_observation(session)
                 session.node.handle().stop()
                 return
@@ -216,6 +216,9 @@ class Observer(Strategy):
                 return
         if getattr(session.account_observation, "purpose", None) != "stop":
             commands.discard_observation(session)
+        if session.mode == "run" and not session.sources:
+            # Stopped before its source was built (engine.live_node): the connected read found the account flat.
+            session.native_flat = not (session.persistence_failed or session.journal_failed)
         if (session.mode not in ("run", "finish") or not (session.sources or session.keepers) or session.venue_flat
                 or session.stop_venue_flat):
             # Nothing (more) to close: no source, Binance holds nothing (venue_flat_exit), or the closes are done.

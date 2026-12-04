@@ -295,7 +295,11 @@ then the control records `restart_limited` once and the user decides. A runner t
 failure is not interrupted, and its run is over: once armed, every such exit of a `run` records `unresolved` (with
 the refusal's `code`), whether the final account read after a completed native exit failed or was not flat, a start
 again found no native cache or changed account modes, or anything else raised; and the control never starts again a
-runner that exited with status 1 or 2, even where it could write no event. Two refusals of the first read give the
+runner that exited with status 1 or 2, even where it could write no event. A STOP or a lapsed duration seen after
+arming but before the connected start is verified (a Stop pressed right after Start, or a start again after a release
+or restart that outlasted the duration) is no refusal: the start builds no source if it had not yet, verifies the
+connected account read and ends through the STOP path, `clean_stop` when the account is flat and `unresolved` only
+when that read fails or the account is not flat (issue 4136). Two refusals of the first read give the
 start back instead, before anything is built or written: a start again whose first account read fails
 (`LIVE_ACCOUNT_UNAVAILABLE`, after the bounded retries of `engine.live_venue.READ_ATTEMPTS`), or whose read shows this clock outside the limits (`LIVE_CLOCK`; the limits are
 unchanged), exits 3 with no event, and the control starts the run again within the same hourly limit (finding

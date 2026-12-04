@@ -12,7 +12,7 @@ from nautilus_trader.model import AccountId, OrderStatus, TimeInForce
 from nautilus_trader.trading import Strategy
 from engine import live_connection, unsent
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_venue import require_admission, require_account_mode, require_clock
+from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
 from engine.config import symbol_of
 from engine.live_records import keep, strategy_ids
@@ -139,10 +139,14 @@ def observed_account(session: Session, purpose: str, observation: AccountObserva
 
 
 def verify_connected_account(session: Session, snapshot: dict) -> None:
-    if session.connection_failed or session.observe_stop_intent():
+    stopping = session.observe_stop_intent()
+    if session.connection_failed or stopping and not session.stop_verifies():
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "a stopped connection cannot accept an account observation")
     observation = keep(session.output, "connected-account", snapshot)
-    if session.mode == "run":
+    if stopping:  # a run stopped before it was verified admits nothing: it ends on the STOP path, flat
+        require_account_mode(snapshot, session.manifest)
+        require_flat(snapshot)
+    elif session.mode == "run":
         # A contract not TRADING closes entries on it alone (engine.live_connection.contract); the others are admitted.
         live_connection.contract(session, snapshot)
         require_admission(snapshot, session.manifest, session.brake.budget,
@@ -151,7 +155,7 @@ def verify_connected_account(session: Session, snapshot: dict) -> None:
     else:
         require_account_mode(snapshot, session.manifest)
     session.event({"run": "started", "reconcile": "reconciled", "held": "held", "finish": "held"}[session.mode], mode=session.mode,
-                  source_callbacks=session.mode == "run", observation=observation)
+                  source_callbacks=bool(session.sources), observation=observation)
     if session.mode == "held":
         live_connection.held_verdict(session, snapshot, observation)
     session.account_verified = True
