@@ -1,16 +1,14 @@
-"""Existing account observation and command admission; native dispatch remains native."""
+"""Existing command admission; native dispatch remains native."""
 from __future__ import annotations
-from concurrent.futures import Future
 from dataclasses import dataclass
 from decimal import Decimal
 import functools
-import threading
 import time
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
-from nautilus_trader.model import AccountId, OrderStatus, TimeInForce
+from nautilus_trader.model import OrderStatus, TimeInForce
 from nautilus_trader.trading import Strategy
-from engine import live_connection, unsent
+from engine import live_connection, live_held, live_observation, unsent
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import require_admission, require_account_mode, require_clock, require_flat
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
@@ -18,41 +16,6 @@ from engine.config import symbol_of
 from engine.live_records import keep, strategy_ids
 if TYPE_CHECKING:
     from engine.live_session import Session
-
-@dataclass(frozen=True)
-class AccountObservation:
-    purpose: str
-    deadline: float
-    result: Future
-
-
-CLOCKED = frozenset({"entry", "compare"})
-
-
-def observe_account(session: Session, purpose: str) -> AccountObservation:
-    """Read-only I/O must not block native socket, protection or expiry dispatch."""
-    reader, symbols = session.account_reader, list(session.manifest["symbols"])
-    future: Future = Future()
-
-    def read():
-        if not future.set_running_or_notify_cancel():
-            return
-        try:
-            # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
-            clock = reader.clock() if purpose in CLOCKED else None
-            snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols)
-            if clock is not None:
-                snapshot["clock"] = clock
-        except BaseException as exc:
-            future.set_exception(exc)
-        else:
-            future.set_result(snapshot)
-
-    observation = AccountObservation(purpose, time.monotonic() + 30, future)
-    # The worker holds no Session, strategy, order or native object: only the reader and the symbols. A late HTTP
-    # response cannot re-arm the run, and shutdown never joins this read-only task.
-    threading.Thread(target=read, name="live-account-observation", daemon=True).start()
-    return observation
 
 
 @dataclass
@@ -69,73 +32,11 @@ class PendingEntry:
         return time.time_ns() - self.order.ts_init if self.deadline_ns is not None else None
 
 
-def pending_orders(cache, strategy_id=None) -> list:
-    """Python rc7 exposes orders(), including initialized local orders, not orders_active_local()."""
-    return [order for order in cache.orders(strategy_id=strategy_id) if not order.is_closed]
-
-
 def require_connection(session: Session) -> None:
     """Reductions, cancels and closes travel over REST: only a run whose start was never verified refuses them
     (engine.live_connection gates entries alone)."""
     if not session.account_verified or session.connection_failed:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "order commands require a run whose connected start was verified")
-
-
-def start_observation(session: Session, purpose: str) -> None:
-    if session.account_observation is not None:
-        raise Refusal("LIVE_ENTRY_STOPPED", "only one account observation may be outstanding")
-    session.account_observation = observe_account(session, purpose)
-    source = session.any_source()
-    if purpose == "entry" and source is not None:
-        # Nautilus's risk engine checks the entry's margin against the native free balance, which a canceled or expired
-        # order leaves reduced until the next REST refresh (Binance's stream sends no account update for it). The entry
-        # is dispatched on a later Observer tick, after its own read: refresh the native account with that read.
-        try:
-            Strategy.query_account(source, AccountId(session.manifest["account_id"]))
-        except Exception as exc:  # the periodic refresh (engine.live_lifecycle) still follows
-            session.event("account_refresh_failed", strict=False, failure_type=type(exc).__name__)
-
-
-def drop_observation(session: Session) -> None:
-    """Drop the outstanding account observation; an HTTP request already running is not cancelled."""
-    observation, session.account_observation = session.account_observation, None
-    if observation is not None:
-        observation.result.cancel()
-
-
-def next_entry(session: Session) -> None:
-    """While entries are open, the first entry still waiting takes its own account check."""
-    if session.pending_entries and session.account_observation is None and live_connection.entries_open(session):
-        start_observation(session, "entry")
-
-
-def discard_observation(session: Session, code: str = "LIVE_ENTRY_STOPPED", detail: str | None = None) -> None:
-    """Drop the outstanding observation and every entry still waiting to be sent; each is journaled as refused."""
-    drop_observation(session)
-    for pending in [*session.pending_entries, *session.source_canceled]:
-        live_connection.refused(session, pending, code, detail)
-    session.pending_entries.clear()
-    session.source_canceled.clear()
-
-
-def refuse_entries(session: Session, code: str, detail: str | None = None) -> None:
-    """An entry refused before it is sent ends the run, the same way wherever it is refused (decision
-    docs/plans/live-entry-hold-20261113.zh.md, rule 5): every entry still waiting is journaled as refused, the run is
-    marked failed and takes the STOP path, where the Observer withdraws working entries and closes the run's positions."""
-    discard_observation(session, code, detail)
-    session.failed = True
-    session.begin_stop("entry_admission_failed")
-
-
-def observed_account(session: Session, purpose: str, observation: AccountObservation | None = None) -> dict | None:
-    observation = session.account_observation if observation is None else observation
-    if observation is None or observation.purpose != purpose:
-        raise Refusal("LIVE_CONNECTION_UNVERIFIED", "the account observation does not match this operation")
-    if time.monotonic() > observation.deadline:
-        raise Refusal("LIVE_OBSERVATION_STALE", "the account observation did not complete within 30 seconds")
-    if not observation.result.done():
-        return None
-    return observation.result.result()
 
 
 def verify_connected_account(session: Session, snapshot: dict) -> None:
@@ -157,7 +58,7 @@ def verify_connected_account(session: Session, snapshot: dict) -> None:
     session.event({"run": "started", "reconcile": "reconciled", "held": "held", "finish": "held"}[session.mode], mode=session.mode,
                   source_callbacks=bool(session.sources), observation=observation)
     if session.mode == "held":
-        live_connection.held_verdict(session, snapshot, observation)
+        live_held.held_verdict(session, snapshot, observation)
     session.account_verified = True
     session.account_observation = None
 
@@ -207,7 +108,7 @@ def queue_entry(session: Session, entry: PendingEntry) -> None:
     """Queue an admitted entry; each waits for its own account observation, one at a time, in order."""
     session.pending_entries.append(entry)
     if session.account_observation is None:
-        start_observation(session, "entry")
+        live_observation.start_observation(session, "entry")
 
 
 def _same(identity, order) -> bool:
@@ -220,7 +121,7 @@ def cancel_unsent(session: Session, match: Callable[[Any], bool]) -> set:
     client order IDs, and those of matching ones already waiting for that end."""
     found = [pending for pending in session.pending_entries if match(pending.order)]
     if found and found[0] is session.pending_entries[0]:  # the account check under way is for a cancelled entry
-        drop_observation(session)
+        live_observation.drop_observation(session)
     session.pending_entries[:] = [pending for pending in session.pending_entries if pending not in found]
     session.source_canceled += found
     return {pending.order.client_order_id for pending in session.source_canceled if match(pending.order)}
@@ -248,9 +149,9 @@ def end_canceled(session: Session, observer: Strategy) -> None:
         except Exception as exc:
             code = getattr(exc, "code", type(exc).__name__)
             live_connection.refused(session, pending, code, str(exc)[:1000])
-            refuse_entries(session, code, str(exc))
+            live_connection.refuse_entries(session, code, str(exc))
             return
-    next_entry(session)
+    live_connection.next_entry(session)
 
 
 def dispatch_entry(session: Session) -> None:
@@ -263,7 +164,7 @@ def dispatch_entry(session: Session) -> None:
     pending = session.pending_entries[0]
     symbol = symbol_of(pending.order.instrument_id)
     try:
-        snapshot = observed_account(session, "entry")
+        snapshot = live_observation.observed_account(session, "entry")
         if snapshot is None:
             return
         observation = keep(session.output, "entry-account", snapshot)
@@ -286,7 +187,7 @@ def dispatch_entry(session: Session) -> None:
                 session.event("entry_reread", strict=False, client_order_id=str(pending.order.client_order_id),
                               positions=differences.get("positions", []), observation=observation)
                 session.account_observation = None
-                start_observation(session, "entry")
+                live_observation.start_observation(session, "entry")
                 return
             if live_connection.phantom(session, native_cache(session.any_source()), snapshot):
                 live_connection.venue_flat_exit(session, snapshot)  # the STOP path journals the waiting entries
@@ -303,7 +204,7 @@ def dispatch_entry(session: Session) -> None:
             session.pending_entries.pop(0)
             session.account_observation = None
             live_connection.deny(session, pending.order, "entry_clock_skew", pending.held_ns(), reason="clock")
-            next_entry(session)
+            live_connection.next_entry(session)
             return
         session.event("entry_verified", observation=observation)
         # Native submit may synchronously dispatch callbacks. Remove this
@@ -314,11 +215,11 @@ def dispatch_entry(session: Session) -> None:
             session.event("entry_released", strict=False, client_order_id=str(pending.order.client_order_id),
                           held_ns=pending.held_ns(), observation=observation)
         pending.submit(pending.order, client_id=pending.client_id)
-        next_entry(session)
+        live_connection.next_entry(session)
     except Exception as exc:
         # Not raised: the Observer's own failure path stops the node without closing anything, and the run may hold
         # positions (entries join them). The Observer goes on to the STOP path in this same tick.
         code = getattr(exc, "code", type(exc).__name__)
         if pending not in session.pending_entries:  # taken out to be denied or sent
             live_connection.refused(session, pending, code, str(exc)[:1000])
-        refuse_entries(session, code, str(exc))
+        live_connection.refuse_entries(session, code, str(exc))

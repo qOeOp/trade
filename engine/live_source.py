@@ -127,7 +127,7 @@ class _LiveConfigured(history.Warming, metrics.Feed, unsent.Waiting):
         except Exception as exc:
             if pending not in self._live.pending_entries:
                 live_connection.refused(self._live, pending, getattr(exc, "code", type(exc).__name__), str(exc))
-            commands.refuse_entries(self._live, getattr(exc, "code", type(exc).__name__), str(exc))
+            live_connection.refuse_entries(self._live, getattr(exc, "code", type(exc).__name__), str(exc))
             raise
 
     def _live_owned_position(self, position_id):
@@ -158,7 +158,7 @@ class _LiveConfigured(history.Warming, metrics.Feed, unsent.Waiting):
 
     def _unsent_refuse(self) -> None:
         """A cancel the order rules refuse, of an entry that waits unsent, ends the run: none may be sent after it."""
-        commands.refuse_entries(self._live, CODE, "a strategy cancels only its own orders, without parameters")
+        live_connection.refuse_entries(self._live, CODE, "a strategy cancels only its own orders, without parameters")
 
     def close_position(self, position, client_id=None, tags=None, time_in_force=None,
                        reduce_only=None, quote_quantity=None, params=None):

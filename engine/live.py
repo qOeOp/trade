@@ -37,13 +37,12 @@ from engine.config import RUNTIME_CONTRACT, is_leverage, read_regular_file
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_cache import LiveCache
 from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, read_credentials, require_clock, require_account_mode, require_admission, require_evidence, require_flat
-from engine.live_records import contract, journal, keep, write_json
-from engine.live_commands import pending_orders
+from engine.live_records import contract, journal, keep, pending_orders, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import ENDED_EVENTS, Session
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
-from engine import binance_ban, live_brake, live_connection
+from engine import binance_ban, live_brake, live_held
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
 from engine.kline_events import KlineEvents, connect as kline_connect
@@ -252,7 +251,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
         session.event("resuming", held=session.mode != "run", observation=observation)
         if session.mode == "held":
             # The hold begins: whether each inherited position has its stop at Binance, from the same read.
-            live_connection.held_verdict(session, snapshot, observation)
+            live_held.held_verdict(session, snapshot, observation)
         if session.mode == "run":
             loaded = source_for_run(manifest)
     elif args.mode in ("preflight", "run"):

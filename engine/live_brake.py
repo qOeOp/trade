@@ -16,7 +16,7 @@ from decimal import ROUND_DOWN, Decimal
 import json
 from pathlib import Path
 
-from engine import live_commands as commands
+from engine import live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_records import journal, keep
 from engine.config import read_regular_file
@@ -31,7 +31,7 @@ UNREAD_SECONDS = 60  # with a position open and no equity read for this long, th
 class Brake:
     budget: Decimal | None = None
     peak: Decimal | None = None
-    observation: object = None  # the account read in flight (engine.live_commands.AccountObservation)
+    observation: object = None  # the account read in flight (engine.live_observation.AccountObservation)
     last_read: float | None = None  # monotonic time the latest read was asked for
     last_seen: float | None = None  # monotonic time of the latest equity
 
@@ -115,10 +115,10 @@ def tick(session, exposed: bool, now: float) -> None:
     if brake.observation is None:
         if brake.last_read is None or now - brake.last_read >= READ_SECONDS:
             brake.last_read = now
-            brake.observation = commands.observe_account(session, "brake")
+            brake.observation = live_observation.observe_account(session, "brake")
     else:
         try:
-            snapshot = commands.observed_account(session, "brake", brake.observation)
+            snapshot = live_observation.observed_account(session, "brake", brake.observation)
             if snapshot is not None:
                 brake.observation = None
                 observe(session, snapshot, now)

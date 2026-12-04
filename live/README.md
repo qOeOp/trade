@@ -333,7 +333,7 @@ the risk engine denies a market order on a contract without a price), protective
 verified interrupts it like any start; a connection that cannot be verified ends it `unresolved`, as any start's. The STOP file still refuses a start again. Telegram and the Live page say that
 such a start only finishes the stop.
 
-A held start checks what protects the positions it inherited, and says so (`engine/live_connection.py`, finding
+A held start checks what protects the positions it inherited, and says so (`engine/live_held.py`, finding
 20261114-24, the user 2026-11-15). When the hold begins, when the node has connected and at each 30-second read, the
 same account read is judged: on each side of each contract, the stops at Binance that close it (`STOP_MARKET`, `STOP`,
 `TRAILING_STOP_MARKET`, conditional or regular; a take-profit is none) must hold at least the position's quantity,

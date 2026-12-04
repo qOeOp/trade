@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from engine import live, live_brake, live_commands as commands
+from engine import live, live_brake, live_observation
 from engine.live_errors import LiveRefusal
 from tests.engine.test_live_gate import manifest
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture
@@ -81,8 +81,8 @@ class BrakeTests(unittest.TestCase):
 
     def test_reads_every_15_seconds_and_a_position_unread_for_a_minute_fails_the_run(self):
         live_brake.arm(self.session, self.read("100"))
-        with mock.patch.object(commands, "observe_account", return_value=object()) as observe, \
-                mock.patch.object(commands, "observed_account", side_effect=LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x")):
+        with mock.patch.object(live_observation, "observe_account", return_value=object()) as observe, \
+                mock.patch.object(live_observation, "observed_account", side_effect=LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "x")):
             for now in (0, 1, 15, 16, 30, 31, 45, 46):
                 live_brake.tick(self.session, True, now)
             self.assertEqual(observe.call_count, 4)  # each failed read is only that read lost
@@ -106,8 +106,8 @@ class BrakeTests(unittest.TestCase):
 
     def test_a_completed_read_is_judged_and_the_next_one_waits_its_turn(self):
         live_brake.arm(self.session, self.read("100"))
-        with mock.patch.object(commands, "observe_account", return_value=object()) as observe, \
-                mock.patch.object(commands, "observed_account", return_value=self.read("100", "-15")):
+        with mock.patch.object(live_observation, "observe_account", return_value=object()) as observe, \
+                mock.patch.object(live_observation, "observed_account", return_value=self.read("100", "-15")):
             live_brake.tick(self.session, True, 0)
             live_brake.tick(self.session, True, 1)
         self.assertEqual(observe.call_count, 1)
@@ -125,7 +125,7 @@ class ClockTests(unittest.TestCase):
             with self.subTest(purpose):
                 reader.clock.reset_mock(), reader.snapshot.reset_mock()
                 session = SimpleNamespace(account_reader=reader, manifest={"symbols": ["BTCUSDT"]})
-                result = commands.observe_account(session, purpose).result.result(timeout=2)
+                result = live_observation.observe_account(session, purpose).result.result(timeout=2)
                 self.assertEqual(reader.clock.called, clocked)
                 self.assertEqual("clock" in result, clocked)
                 self.assertEqual(reader.snapshot.called, purpose != "brake")  # the brake reads the wallet alone (#3982)

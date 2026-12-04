@@ -9,11 +9,10 @@ from nautilus_trader.common import SocketState
 from nautilus_trader.model import (AccountId, BarType, ClientId, OrderSide, OrderStatus, OrderType, PositionSide, Quantity,
                                    StrategyId)
 from nautilus_trader.trading import Strategy, StrategyConfig
-from engine import binance_ban, live_brake, live_commands as commands, live_connection
-from engine.live_commands import pending_orders
+from engine import binance_ban, live_brake, live_commands as commands, live_connection, live_held, live_observation
 from engine.config import MINUTE_NS, symbol_of
 from engine.live_errors import LiveRefusal as Refusal
-from engine.live_records import contract, owned
+from engine.live_records import contract, owned, pending_orders
 from engine.live_session import CANCEL_RETRY_SECONDS, MARK_SECONDS, Session, STOP_GRACE_SECONDS
 from engine.live_source import record_native
 from engine.live_venue import RETRY_AFTER_LIMIT_SECONDS, VENUES
@@ -21,7 +20,7 @@ from engine.order_rules import over_cap
 
 # The periodic native account refresh. rc7's Redis cache appends every account state (about 0.85 KB) to a list it never
 # trims and reads whole at each start: every 10 s that is about 2.6 GB a year, every 60 s about 0.45 GB. Each entry's
-# own account read refreshes it too (engine.live_commands.start_observation), so the native risk engine checks an entry's
+# own account read refreshes it too (engine.live_observation.start_observation), so the native risk engine checks an entry's
 # margin against a fresh free balance; the run's own checks read Binance over REST.
 ACCOUNT_QUERY_SECONDS = 60
 # The closes the STOP path submits on one tick: half the native submit rate (engine.live_node: 10 a second), since two
@@ -105,7 +104,7 @@ class Observer(Strategy):
         if not self.session.check_storage():
             self.session.node.handle().stop()
         elif not self.session.account_verified and not self.session.connection_failed and not self.session.stopping:
-            commands.start_observation(self.session, "connected")
+            live_observation.start_observation(self.session, "connected")
 
     def on_stop(self):
         if self.minute is not None:
@@ -114,7 +113,7 @@ class Observer(Strategy):
             self.session.record_minute(self.cache, self.clock.timestamp_ns() // MINUTE_NS * MINUTE_NS,
                                        {symbol: value for symbol, (at, value) in self.session.marks.items()
                                         if now - at < MARK_SECONDS})
-        commands.discard_observation(self.session)
+        live_connection.discard_observation(self.session)
         self.clock.cancel_timer("live-observe")
         self.unsubscribe_socket_state(client_id=ClientId("BINANCE"))
 
@@ -166,14 +165,14 @@ class Observer(Strategy):
         session.observe_source_state()
         if not session.account_verified:
             if not healthy or session.observe_stop_intent() and not session.stop_verifies():
-                commands.discard_observation(session)
+                live_connection.discard_observation(session)
                 session.node.handle().stop()
                 return
             try:
                 if session.account_observation is None:
-                    commands.start_observation(session, "connected")
+                    live_observation.start_observation(session, "connected")
                 try:
-                    snapshot = commands.observed_account(session, "connected")
+                    snapshot = live_observation.observed_account(session, "connected")
                 except Refusal as exc:
                     if exc.code not in UNREAD or not session.give_back("connected_account_unverified"):
                         raise
@@ -210,12 +209,12 @@ class Observer(Strategy):
                     # this start as an interruption does, and its next start waits for the ban's end (engine.live).
                     session.interrupt_requested.set()
             elif session.mode == "held":
-                live_connection.held_withdraw(session, self.cache, now)
-                live_connection.held_tick(session, self.cache, now)
+                live_held.held_withdraw(session, self.cache, now)
+                live_held.held_tick(session, self.cache, now)
             if not session.observe_stop_intent():
                 return
         if getattr(session.account_observation, "purpose", None) != "stop":
-            commands.discard_observation(session)
+            live_connection.discard_observation(session)
         if session.mode == "run" and not session.sources:
             # Stopped before its source was built (engine.live_node): the connected read found the account flat.
             session.native_flat = not (session.persistence_failed or session.journal_failed)
@@ -289,8 +288,8 @@ def venue_held(session, positions: list) -> dict | None:
         return session.stop_held
     try:
         if session.account_observation is None:
-            commands.start_observation(session, "stop")
-        snapshot = commands.observed_account(session, "stop")
+            live_observation.start_observation(session, "stop")
+        snapshot = live_observation.observed_account(session, "stop")
         if snapshot is None:
             return None
         legs = live_connection.venue_legs(snapshot)
@@ -300,11 +299,11 @@ def venue_held(session, positions: list) -> dict | None:
             held[str(position.id)] = min(position.quantity.as_decimal(), legs.get(leg, Decimal(0)))
             legs[leg] = legs.get(leg, Decimal(0)) - held[str(position.id)]
     except Exception as exc:
-        commands.discard_observation(session)
+        live_connection.discard_observation(session)
         session.event("stop_read_failed", strict=False, failure_type=type(exc).__name__)
         session.stop_read, session.stop_held = {}, {}
         return {}
-    commands.discard_observation(session)
+    live_connection.discard_observation(session)
     session.stop_read, session.stop_held = snapshot, held
     return held
 

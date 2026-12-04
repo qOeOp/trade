@@ -19,10 +19,10 @@ from engine import live_connection
 from engine.live_connection import Connection
 from engine.live_stop import UNFAILED
 from engine.live_evidence import Evidence
-from engine import live_commands as commands
-from engine.live_commands import AccountObservation, PendingEntry, pending_orders
+from engine.live_commands import PendingEntry
+from engine.live_observation import AccountObservation
 from engine.config import symbol_of
-from engine.live_records import owned, strategy_ids
+from engine.live_records import owned, pending_orders, strategy_ids
 from engine.order_rules import native_cache
 
 STOP_GRACE_SECONDS = 30
@@ -303,7 +303,7 @@ class Session:
         # The connected start could not be verified, so nothing was ever admitted: stop. A disconnect after the start
         # only closes entries (engine.live_connection). Keep existing venue orders and cache custody.
         self.account_verified, self.connection_failed, self.failed, self.native_flat = False, True, True, False
-        commands.discard_observation(self)
+        live_connection.discard_observation(self)
         # Stop native command producers before any journal I/O or the node's asynchronous
         # stop-check. The native manage_stop=False check makes this a local lifecycle stop;
         # residual fills still update the execution cache and native logs.
@@ -325,7 +325,7 @@ class Session:
         if self.armed_ns is None or not self.check_storage():
             return False
         if not self.observe_stop_intent():
-            commands.discard_observation(self)
+            live_connection.discard_observation(self)
             self.interrupting = True
             self.begin_stop("interrupted")
             self.cancel_entries(reason)  # a begun stop's, inherited by its finish

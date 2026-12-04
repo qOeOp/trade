@@ -38,7 +38,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import history, live_commands as commands, protection
+from engine import history, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
@@ -71,7 +71,7 @@ class Connection:
     connected: dict[str, float] = field(default_factory=dict)  # socket -> when it (re)connected
     closed: dict[str, float] = field(default_factory=dict)  # entry gate: reason -> since
     halted: dict[str, float] = field(default_factory=dict)  # contract not TRADING -> since: its entries are denied
-    observation: Any = None  # engine.live_commands.AccountObservation for a comparison
+    observation: Any = None  # engine.live_observation.AccountObservation for a comparison
     agreed: int | None = None  # the observed_ns of the current check's first agreeing comparison
     suspect: bool = False  # a periodic comparison disagreed; the next one comes soon
     reconnected: float | None = None  # when the last socket came back; a later bar shows the feed continues
@@ -131,7 +131,7 @@ def open_entries(session) -> None:
     state.agreed = None
     state.notified -= {"held"}
     session.event("entries_opened", strict=False, reasons=reasons)
-    commands.next_entry(session)  # the held entries, in order, as any queued entry
+    next_entry(session)  # the held entries, in order, as any queued entry
 
 
 def holdable(session, symbol: str | None = None) -> bool:
@@ -194,7 +194,7 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
     if not chosen:
         return
     if session.pending_entries[0] is chosen[0]:  # the account check under way is for a denied entry
-        commands.drop_observation(session)
+        live_observation.drop_observation(session)
     for pending in chosen:
         if pending not in session.pending_entries:
             continue  # gone while its source handled the denial before it: cancelled, or refused with the queue
@@ -204,9 +204,9 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
         except Exception as exc:
             # Not denied: this one and the rest are refused like any entry, and the run ends.
             refused(session, pending, getattr(exc, "code", type(exc).__name__), str(exc)[:1000])
-            commands.refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", reason)
+            refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", reason)
             return
-    commands.next_entry(session)  # the entries on other contracts, in order
+    next_entry(session)  # the entries on other contracts, in order
 
 
 def deadline(order) -> int:
@@ -238,7 +238,7 @@ def hold(session, pending) -> None:
 
 def hold_queued(session) -> None:
     """The gate closed while entries waited for their account check: drop the check, hold the entries."""
-    commands.drop_observation(session)
+    live_observation.drop_observation(session)
     for pending in session.pending_entries:
         hold(session, pending)
 
@@ -262,7 +262,7 @@ def refused(session, pending, code: str, detail: str | None) -> None:
 def deny_queued(session, reason: str, detail: str | None = None) -> None:
     """Entries still waiting to be sent are refused like a new one, so the run ends."""
     if session.pending_entries:
-        commands.refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", detail or reason)
+        refuse_entries(session, "LIVE_CONNECTION_UNVERIFIED", detail or reason)
 
 
 def held_bar(session, bar) -> bool:
@@ -497,7 +497,7 @@ def tick(session, observer, now: float) -> None:
         session.event("entries_held", strict=False, reasons=sorted(state.closed), seconds=int(now - min(held)))
     if state.observation is not None:
         try:
-            snapshot = commands.observed_account(session, "compare", state.observation)
+            snapshot = live_observation.observed_account(session, "compare", state.observation)
         except Refusal as exc:
             state.observation, state.agreed = None, None
             session.event("comparison", strict=False, agreed=False, found={"observation": [exc.code]})
@@ -516,7 +516,7 @@ def tick(session, observer, now: float) -> None:
         if checking or state.suspect else CONTRACT_SECONDS if state.halted else PERIODIC_SECONDS
     if now - state.last_compare >= interval:
         state.last_compare = now
-        state.observation = commands.observe_account(session, "compare")
+        state.observation = live_observation.observe_account(session, "compare")
     elif not state.closed:
         renew(session, observer, now)
 
@@ -640,139 +640,6 @@ def orphans(session, cache, observed_ns: int) -> None:
                       seconds=(observed_ns - state.orphans_since) // 10**9)
 
 
-HELD_READ_SECONDS = 30
-# Binance's names of the order types engine.protection counts as stops, as its native names.
-VENUE_STOPS = {"STOP_MARKET": "STOP_MARKET", "STOP": "STOP_LIMIT", "TRAILING_STOP_MARKET": "TRAILING_STOP_MARKET"}
-
-
-def held_cover(snapshot: dict) -> dict:
-    """What one account read shows a held run to lack. `positions`: each side of a contract that holds more than the
-    stops at Binance that close it (engine.protection's judgment on the venue's own rows, conditional and regular
-    orders alike; a Hedge order closes the side it names when it sells a LONG or buys a SHORT). `entries`: the
-    orders at Binance that would open or add to a position, which no process would protect once filled. Both empty:
-    every position has its stops and nothing can add to one. `holding`: how many sides of contracts hold a position
-    (none: only orders keep the account from flat)."""
-    try:
-        held = venue_legs(snapshot)
-        closing: dict[tuple[str, str], list[protection.Order]] = {}
-        entries = []
-        for row in (*snapshot["orders"], *snapshot["algo_orders"]):
-            side = row.get("positionSide", "BOTH")
-            if side in ("LONG", "SHORT"):
-                closes = row["side"] == ("SELL" if side == "LONG" else "BUY")
-            else:  # a one-way row names no side: a reduce-only order closes the side opposite its own
-                closes = row.get("reduceOnly") is True or row.get("closePosition") is True
-                side = "LONG" if (row["side"] == "SELL") == closes else "SHORT"
-            key = (row["symbol"], side)
-            if not closes:
-                entries.append({"symbol": row["symbol"], "side": side})
-                continue
-            kind = row["type"] if "type" in row else row["orderType"]  # openAlgoOrders rows say `type` too
-            if row.get("closePosition") is True:
-                leaves = held.get(key, Decimal(0))  # closes whatever the side holds
-            elif "quantity" in row:  # a conditional order
-                leaves = Decimal(row["quantity"])
-            else:
-                leaves = Decimal(row["origQty"]) - Decimal(row.get("executedQty", "0"))
-            closing.setdefault(key, []).append(
-                protection.Order(row["side"], VENUE_STOPS.get(kind, kind), True, "ACCEPTED", leaves))
-        positions = []
-        for (symbol, side), quantity in sorted(held.items()):
-            stops = protection.stop_quantity(quantity if side == "LONG" else -quantity, closing.get((symbol, side), ()))
-            if stops < quantity:
-                positions.append({"symbol": symbol, "side": side, "position": str(quantity), "stops": str(stops)})
-    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-        raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply complete position/order observations") from exc
-    return {"holding": len(held), "positions": positions,
-            "entries": sorted(entries, key=lambda row: (row["symbol"], row["side"]))}
-
-
-def held_verdict(session, snapshot: dict, observation: str | None = None) -> None:
-    """Journal what a held run's account read shows, once per change: `held_covered`, or `held_uncovered` with the
-    positions short of stops and the entry orders still working. `entries_kept`: the read began after this start
-    asked for its inherited entries' cancels (held_withdraw) and still shows entry orders, so they could not be
-    withdrawn. `unreadable`: the answer's rows could not be judged, which shows no stop either. (A read that failed
-    is not judged at all: held_tick reads again.)"""
-    state = session.connection
-    try:
-        found = held_cover(snapshot)
-        kept = bool(found["entries"]) and state.withdrawn_ns is not None and snapshot["observed_ns"] > state.withdrawn_ns
-        verdict = {**found, "entries_kept": kept, "unreadable": False}
-    except (Refusal, KeyError, TypeError):
-        verdict = {"holding": None, "positions": [], "entries": [], "entries_kept": False, "unreadable": True}
-    if verdict == state.held_cover:
-        return
-    state.held_cover = verdict
-    observation = observation or keep(session.output, "held-account", snapshot)
-    if verdict["positions"] or verdict["entries"] or verdict["unreadable"]:
-        session.event("held_uncovered", strict=False, observation=observation, **verdict)
-    else:
-        session.event("held_covered", strict=False, observation=observation, holding=verdict["holding"])
-
-
-def held_withdraw(session, cache, now: float) -> None:
-    """A held start withdraws the entry orders it inherited: no source will place a stop behind their fills. Each
-    gets a native cancel through the run's registered identity, repeated while the order stays open
-    (Session.cancel_open). An order at Binance the native cache does not hold cannot be cancelled from here; the
-    account reads say whether any entry order is still working (held_verdict)."""
-    state = session.connection
-    for order in owned(lambda strategy_id: commands.pending_orders(cache, strategy_id), session.manifest):
-        if order.is_reduce_only:
-            continue
-        cid = str(order.client_order_id)
-        first = cid not in session.canceled
-        try:
-            session.cancel_open(cache, [order], now)
-        except Exception as exc:
-            session.canceled[cid] = now  # asked again after the usual interval
-            if cid not in state.withdraw_failed:
-                state.withdraw_failed.add(cid)
-                session.event("entry_cancel_failed", reason="held", client_order_id=cid,
-                              failure_type=type(exc).__name__, strict=False)
-        else:
-            if first:
-                session.event("entry_cancel_requested", reason="held", client_order_id=cid, strict=False)
-    if state.withdrawn_ns is None:
-        state.withdrawn_ns = time.time_ns()
-
-
-def held_tick(session, cache, now: float) -> None:
-    """A resumed run holding around an open position reads the account until it is flat (its exchange stops, or the
-    user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
-    that is not flat is judged for stops and working entries (held_verdict). A flat read with a position still in the
-    cache (a stop's fill rc7's reconciliation dropped) first queries the run's open orders natively (#4025)."""
-    state = session.connection
-    if state.observation is None:
-        if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
-            state.last_compare = now
-            state.observation = commands.observe_account(session, "held")
-        return
-    try:
-        snapshot = commands.observed_account(session, "held", state.observation)
-    except Refusal:
-        state.observation = None
-        return
-    if snapshot is None:
-        return
-    state.observation = None
-    try:
-        require_flat(snapshot)
-    except Refusal as exc:
-        if exc.code == "LIVE_ACCOUNT_NOT_FLAT":
-            held_verdict(session, snapshot)
-        return
-    if state.phantom_ns is None and owned(cache.positions_open, session.manifest):
-        state.phantom_ns = snapshot["observed_ns"]
-        for order in owned(cache.orders, session.manifest):
-            if not order.is_closed:
-                Strategy.query_order(session.owner(order.strategy_id), order)
-        return
-    observation = keep(session.output, "held-account", snapshot)
-    session.held_flat = True
-    session.event("venue_flat_while_held", strict=False, observation=observation)
-    session.begin_stop("held_flat")
-
-
 def renew(session, observer, now: float) -> None:
     """Move Binance's 24 h disconnect into a flat moment: renew an old connection natively while nothing is open."""
     state = session.connection
@@ -786,3 +653,27 @@ def renew(session, observer, now: float) -> None:
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check
     session.event("connection_renewed", strict=False, socket=old[0])
     observer.reconnect_socket(ClientId(client), endpoint)
+
+
+def next_entry(session) -> None:
+    """While entries are open, the first entry still waiting takes its own account check."""
+    if session.pending_entries and session.account_observation is None and entries_open(session):
+        live_observation.start_observation(session, "entry")
+
+
+def discard_observation(session, code: str = "LIVE_ENTRY_STOPPED", detail: str | None = None) -> None:
+    """Drop the outstanding observation and every entry still waiting to be sent; each is journaled as refused."""
+    live_observation.drop_observation(session)
+    for pending in [*session.pending_entries, *session.source_canceled]:
+        refused(session, pending, code, detail)
+    session.pending_entries.clear()
+    session.source_canceled.clear()
+
+
+def refuse_entries(session, code: str, detail: str | None = None) -> None:
+    """An entry refused before it is sent ends the run, the same way wherever it is refused (decision
+    docs/plans/live-entry-hold-20261113.zh.md, rule 5): every entry still waiting is journaled as refused, the run is
+    marked failed and takes the STOP path, where the Observer withdraws working entries and closes the run's positions."""
+    discard_observation(session, code, detail)
+    session.failed = True
+    session.begin_stop("entry_admission_failed")
