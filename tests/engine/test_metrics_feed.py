@@ -108,7 +108,7 @@ class FeedTests(unittest.TestCase):
             host.subscribe_data(metrics.metrics_data_type(served))
         return host, sent
 
-    def test_a_pool_reads_within_half_of_binances_futures_data_limit_and_a_small_run_as_before(self):
+    def test_a_pool_reads_within_binances_futures_data_limit_and_a_small_run_as_before(self):
         """#4226: 4 requests a row and contract; Binance allows an IP 1 000 in 5 minutes."""
         host, sent = self.follow(300)
         first_due = NOON + 10 * MINUTE_NS
