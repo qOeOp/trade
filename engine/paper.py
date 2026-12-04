@@ -1151,7 +1151,7 @@ def _main(args) -> bool:
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=SESSION),
                        read_metrics=functools.partial(metrics.read, proxy_url=args.proxy_url),
-                       entry_terms=functools.partial(paper_terms.entry, market_terms, proxy_url=args.proxy_url))
+                       entry_terms=functools.partial(paper_terms.entries, market_terms, proxy_url=args.proxy_url))
         node, recorder = build_node(planned, loaded, args.proxy_url,
                           (args.maker_fee, args.taker_fee), catalog, args.leverage,
                           {instrument_id(symbol): market_terms[symbol] for symbol in args.symbols}, SESSION)

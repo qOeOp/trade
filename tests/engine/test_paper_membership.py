@@ -103,7 +103,7 @@ class RunningPaperTests(Clocked):
             self.addCleanup(registry.clear)
         membership = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
         inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
-                                   lambda _: (None, []))
+                                   lambda ids: [(None, [])] * len(ids))
         engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                      logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(engine.dispose)
@@ -135,7 +135,7 @@ class RunningPaperTests(Clocked):
                                                Price.from_str("100.50"))
             source.submit_order(order)
             for item in paper_terms.QUEUE:  # a member's entry waits for its terms read (engine.paper_terms)
-                item.thread.join(5)
+                item.done.wait(5)
             paper_terms.release(paper.journal, paper.request_stop, stopping=False)
             return engine.cache.order(order.client_order_id)
 

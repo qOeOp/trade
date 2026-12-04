@@ -53,17 +53,25 @@ def loaded(market: dict, instrument) -> list[str]:
                       if Decimal(str(rate)) != LOADER_MARGIN]
 
 
-def entry(market_terms: dict, instrument_id: str, proxy_url: str | None) -> tuple[str | None, list[str]]:
-    """Of Binance's contract now (engine.klines.contract): why it takes no entry (engine.config.venue_inactive) or None,
-    and the differences of its terms from the market's (`market_terms`, by symbol), [] when it takes none; terms
-    Binance does not give are one too."""
+def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[tuple[str | None, list[str]]]:
+    """For each of `instrument_ids`, of one read of Binance's contracts now (engine.klines.contracts): why the contract
+    takes no entry (engine.config.venue_inactive) or None, and the differences of its terms from the market's
+    (`market_terms`, by symbol), [] when it takes none; terms Binance does not give are one too."""
     try:
-        row = klines.contract(instrument_id, proxy_url)
+        rows = klines.contracts(proxy_url)
+    except Exception as exc:  # the network, or an answer without its contracts
+        return [(None, [f"Binance's terms were not read ({type(exc).__name__}: {exc})"])] * len(instrument_ids)
+    return [_entry(market_terms, rows, instrument_id) for instrument_id in instrument_ids]
+
+
+def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> tuple[str | None, list[str]]:
+    try:
+        row = klines.contract(rows, instrument_id)
         inactive = venue_inactive(row)
         if inactive:
             return inactive, []
         return None, terms_changed(market_terms[klines.symbol(instrument_id)], venue_terms(row))
-    except Exception as exc:  # the network, or an answer without the contract's fields or filters
+    except Exception as exc:  # an answer without the contract, its fields or filters
         return None, [f"Binance's terms were not read ({type(exc).__name__}: {exc})"]
 
 
@@ -74,24 +82,49 @@ class Entry:
     send: Callable[[], Any]  # the order rules' submit, bound to the order
     end: Callable[[], Any]  # the native cancel of the unsent order (engine.unsent), bound to the order
     canceled: bool = False  # the source cancelled it while it waited
-    inactive: str | None = None  # why the contract takes no entry, once the read is done (entry)
+    inactive: str | None = None  # why the contract takes no entry, once the read is done (entries)
     changed: list[str] | None = None  # the read's differences once it is done
-    thread: threading.Thread = field(init=False)
+    done: threading.Event = field(default_factory=threading.Event)  # its read ended (or failed: changed stays None)
 
 
 QUEUE: list[Entry] = []
+Read = Callable[[list[str]], list[tuple[str | None, list[str]]]]  # `entries` with the market's terms bound
+PENDING: list[tuple[Read, Entry]] = []  # queued entries whose read has not begun
+WAKE = threading.Condition()
+READER: threading.Thread | None = None
 
 
-def queue(read: Callable[[str], tuple[str | None, list[str]]], instrument_id: str, order, send: Callable[[], Any],
-          end: Callable[[], Any]) -> None:
-    """Queue an entry and start its read (`read`: `entry` with the market's terms bound; it never raises)."""
+def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: Callable[[], Any]) -> None:
+    """Queue an entry for its read (`read` never raises). One thread reads for every entry: the entries queued while a
+    read runs share the next one, begun after they were queued, so a bar's entries cost one or two exchangeInfo
+    answers (#4266)."""
+    global READER
     item = Entry(instrument_id, order, send, end)
-
-    def work():
-        item.inactive, item.changed = read(instrument_id)
-    item.thread = threading.Thread(target=work, name=f"terms-{order.client_order_id}", daemon=True)
     QUEUE.append(item)
-    item.thread.start()
+    with WAKE:
+        PENDING.append((read, item))
+        if READER is None or not READER.is_alive():
+            READER = threading.Thread(target=_read_pending, name="paper-terms", daemon=True)
+            READER.start()
+        WAKE.notify()
+
+
+def _read_pending() -> None:
+    while True:
+        with WAKE:
+            while not PENDING:
+                WAKE.wait()
+            batch = PENDING[:]
+            PENDING.clear()
+        try:
+            for read in dict.fromkeys(read for read, _ in batch):  # one read per binding, in the order they came
+                items = [item for bound, item in batch if bound is read]
+                for item, (inactive, changed) in zip(items, read([item.instrument_id for item in items]), strict=True):
+                    item.inactive, item.changed = inactive, changed
+                    item.done.set()
+        finally:  # a read that raised ends its entries unread (release); the next queue starts another thread
+            for _, item in batch:
+                item.done.set()
 
 
 def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
@@ -107,7 +140,7 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
     that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT); else it is sent. One its source
     cancelled is ended natively instead of any of these."""
-    while QUEUE and (final or not QUEUE[0].thread.is_alive()):
+    while QUEUE and (final or QUEUE[0].done.is_set()):
         item = QUEUE.pop(0)
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
         if item.changed:
