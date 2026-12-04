@@ -1125,6 +1125,7 @@ class SelectionTests(unittest.TestCase):
             mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
             self.assertEqual((mount in create, "--market-import=/run/trade/market-import/market-import/status.json"
                               in create), (not agent, not agent))
+            self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
 
     def test_real_start_boundary_refuses_another_agent(self):
         host = DockerHost(Config())
@@ -2116,7 +2117,3 @@ class ContainerLimitTests(unittest.TestCase):
                            ("ide-router", "remote/cd.compose.yaml"), ("paper-router", "remote/paper-cd.compose.yaml")):
             self.assertIn("mem_limit", services[name, file], name)
             self.assertIn("pids_limit", services[name, file], name)
-
-    def test_release_containers_cap_pids(self):
-        args = release_host.contained("1024m", "0.5")
-        self.assertEqual(args[args.index("--pids-limit") + 1], release_host.PIDS)

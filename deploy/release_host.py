@@ -85,14 +85,9 @@ def route_name(config: dict) -> str:
     return upstream(config, "ide", 8765, WEB)
 
 
-# Far above the about 25 PIDs a workstation's Web and Paper services hold, low enough that a runaway fork cannot
-# exhaust the host's.
-PIDS = "512"
-
-
 def limits(memory: str, cpus: str) -> list[str]:
-    """Its own memory, without swap, a CPU share and a PID ceiling (PIDS)."""
-    return ["--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", PIDS]
+    """Its own memory, without swap, a CPU share and a PID ceiling far above the ~25 a workstation's Web holds."""
+    return ["--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", "512"]
 
 
 # A long-lived container's log goes to the host journal under the container's name, so it outlives the container (a
