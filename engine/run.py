@@ -843,11 +843,10 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
     engine.add_actor(observer)
     stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes=quotes), account["chunk_size"])
     found = strategy_runtime.breaches()
-    if found is not None:
+    if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
-        code, subscriptions = found
-        hint = {"TRADES_NOT_SERVED": ". Replay with --trade-ticks (quote environment) and subscribe through "
-                                     "subscribe_data",
+        code, subscriptions = found or ("SOURCE_SHUTDOWN", [f"the source called shutdown_system: {SHUTDOWN[0]!s:.1000}"])
+        hint = {"TRADES_NOT_SERVED": ". Replay with --trade-ticks (quote environment) and subscribe through subscribe_data",
                 "METRICS_NOT_SERVED": ". Replay with --metrics and subscribe through subscribe_data"}.get(code, "")
         raise Refusal(code, "; ".join(subscriptions[:5]) + (
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)

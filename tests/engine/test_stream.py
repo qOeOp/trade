@@ -566,6 +566,20 @@ class StreamTests(unittest.TestCase):
             finally:
                 finished.engine.dispose()
 
+    def test_a_source_that_shuts_the_system_down_is_refused_with_its_reason(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            contract(root / "market", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1)
+            rows = read_market(root / "market", ["AAAUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            source = root / "quits.py"
+            source.write_text(HOLD.replace("self.done = True", "self.done = True\n            "
+                                                               "self.shutdown_system('target reached')"))
+            loaded = load_strategy(source, "Hold", hashlib.sha256(source.read_bytes()).hexdigest())
+            window = parse_window(utc_text(START * 10**6), utc_text((START + 60 * MIN) * 10**6), utc_text(END * 10**6))
+            caught = refused(run.replay, rows, window, loaded, {"AAAUSDT": ((0, 10**20),)}, root, error=Refusal)
+            self.assertEqual(caught.code, "SOURCE_SHUTDOWN")
+            self.assertIn("target reached", str(caught))
+
     def test_the_streamed_replay_equals_backtest_node(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

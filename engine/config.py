@@ -207,6 +207,8 @@ REFUSALS: dict[str, str] = {
                        "trading window.",
     "METRICS_NOT_SERVED": "A strategy subscribed to metrics the run does not stream (no --metrics, or a contract "
                           "outside the run); it would see none.",
+    "SOURCE_SHUTDOWN": "A source called shutdown_system: the replay stopped feeding there and is not a result; the "
+                       "message names the source's reason.",
     "DATA_COUNT_MISMATCH": "The engine consumed another number of events than the export receipts hold.",
     "LIFECYCLE_NATIVE_COUNT_INVALID": "A native lifecycle count is not a nonnegative integer, or an instance repeats.",
     "LIFECYCLE_BUNDLE_MISSING": "The summary counts lifecycle events but the inputs name no lifecycle bundle.",
