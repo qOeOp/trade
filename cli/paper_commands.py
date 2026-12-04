@@ -111,7 +111,8 @@ COMMANDS = [
         "PAPER_RUN_UNKNOWN; PAPER_RECOVERY_UNAVAILABLE (sealed/user-stopped run, missing or dirty checkpoint, "
         "changed identity, terms that no longer match the market day, journal tail, missing container, a "
         "running run of the source or three recovery "
-        "attempts per hour); PAPER_MEMORY_FULL (its reservation exceeds the free paper memory)"),
+        "attempts per hour); PAPER_MEMORY_FULL (its reservation exceeds the free paper memory); PAPER_LIFECYCLE_BUSY "
+        "(another lifecycle operation held the lock for 120 s; start, stop, seal and delete too)"),
          PAPER, MARKET, PAPER_ID),
     command(paper_stop, "paper", "stop", "stop a running paper run and seal it", (
         "the paper run (reader); its runner container",

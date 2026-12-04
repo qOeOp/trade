@@ -13,6 +13,7 @@ from unittest import mock
 from engine import paper_checkpoint as checkpoint
 from ledger import db, paper as records
 from paper import recovery, runs
+from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
 from tests.helpers import refused
 
@@ -160,6 +161,16 @@ class LifecycleLockTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.service.close()
+
+    def test_a_lock_held_past_the_wait_is_a_busy_refusal_not_a_recovery_one(self):
+        with db.connect(self.profile, "reader") as holder, mock.patch.object(recovery, "WAIT_SECONDS", 0):
+            self.assertEqual(holder.rows("SELECT GET_LOCK(%s, 0)", (recovery.lock_name(self.profile),)), [(1,)])
+            try:
+                with self.assertRaises(Refusal) as caught, recovery.operation(self.profile):
+                    pass
+            finally:
+                holder.rows("SELECT RELEASE_LOCK(%s)", (recovery.lock_name(self.profile),))
+        self.assertEqual(caught.exception.code, "PAPER_LIFECYCLE_BUSY")
 
     def test_lifecycle_lock_is_server_wide_and_nested_operations_do_not_deadlock(self):
         entered, release, second = threading.Event(), threading.Event(), threading.Event()

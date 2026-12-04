@@ -432,6 +432,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Paper runs (ledger/paper.py, paper/runs.py)
     "PAPER_RECOVERY_UNAVAILABLE": ("Keep the original run and checkpoint for diagnosis. A deliberate new Paper "
                                    "run is a new account, not a recovery.",),
+    "PAPER_LIFECYCLE_BUSY": ("Rerun the same command once the other operation ends: a run's stop and seal, or a "
+                             "release, holds the lifecycle lock for a few minutes at most.",),
     "PAPER_RUN_UNKNOWN": ("List the runs with `paper list`.",),
     "PAPER_RUN_ACTIVE": ("Stop it with `paper stop --paper-id N`, which also seals it.",),
     "PAPER_MEMORY_FULL": ("Stop a running one with `paper stop --paper-id N`, then start again; a run larger than "
