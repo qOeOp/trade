@@ -1122,7 +1122,7 @@ class SelectionTests(unittest.TestCase):
             host.docker.reset_mock()
             host.create(name, TARGET["image"], agent=agent)
             create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-            mount = "type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
+            mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
             self.assertEqual((mount in create, "--market-import=/run/trade/market-import/market-import/status.json"
                               in create), (not agent, not agent))
 

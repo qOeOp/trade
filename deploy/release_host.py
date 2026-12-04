@@ -592,12 +592,9 @@ class DockerHost:
         ]
         if agent:
             args += [
-                "--network-alias",
-                "agent",
-                "--mount",
-                f"type=volume,src={AGENTS},dst=/data/agent",
-                "--entrypoint",
-                "node",
+                "--network-alias=agent",
+                f"--mount=type=volume,src={AGENTS},dst=/data/agent",
+                "--entrypoint=node",
                 image,
                 "/opt/trade/ide/agent/src/main.ts",
                 "--product=/opt/trade",
@@ -611,10 +608,8 @@ class DockerHost:
             if live_socket is not None:
                 args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
             args += [
-                "--tmpfs",
-                "/data/agent:rw,nosuid,size=1048576",
-                "--mount",
-                f"type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
+                "--tmpfs=/data/agent:rw,nosuid,size=1048576",
+                f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
                 image,
                 "--paper=http://paper-router:8767",
                 "--market-import=/run/trade/market-import/market-import/status.json",
