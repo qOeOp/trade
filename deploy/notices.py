@@ -116,7 +116,7 @@ class Notices:
                 candidate, paper_id = run.get("candidate"), int(run["id"])
                 named = f" ({candidate})" if isinstance(candidate, str) and NOTICE_TEXT.fullmatch(candidate) else ""
                 code = run.get("recovery")
-                if code is not None:
+                if code not in (None, "PAPER_LIFECYCLE_BUSY"):  # waiting behind another operation: tried again
                     code = code if isinstance(code, str) and NOTICE_TEXT.fullmatch(code) else "other"
                     paper[f"paper:{paper_id}:{code}"] = (
                         f"Paper run {paper_id}{named} stopped and could not resume: {code}. It stays stopped "

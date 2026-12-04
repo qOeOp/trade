@@ -3,10 +3,10 @@
 // run itself and keeps the last refusal on the run (paper/serve.py recovery_failures).
 import type { PaperRun } from "../lib/paperApi";
 
-/** The resume refusals a later try can pass (paper/runs.py resume, paper/recovery.py): another operation or run
- *  in the way, or the hourly limit. Every other PAPER_RECOVERY_UNAVAILABLE stays so: no complete native
- *  checkpoint, a dirty or changed one, a changed input, a missing container. */
-const PASSING = ["another Paper lifecycle operation", "another run of this source is running", "recovery attempts per hour"];
+/** The resume refusals a later try can pass (paper/runs.py resume): another run in the way, or the hourly limit. Every
+ *  other PAPER_RECOVERY_UNAVAILABLE stays so: no complete native checkpoint, a dirty or changed one, a changed input, a
+ *  missing container. Another lifecycle operation in the way is its own code (PAPER_LIFECYCLE_BUSY). */
+const PASSING = ["another run of this source is running", "recovery attempts per hour"];
 
 /** Whether resuming this ended run can only be refused again: its last resume was refused for a reason that
  *  stays. Stop and seal is what is left. */

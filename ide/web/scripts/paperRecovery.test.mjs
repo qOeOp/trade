@@ -13,7 +13,7 @@ test("a resume refused for what stays (no checkpoint, a changed input) cannot pa
   assert.equal(unresumable(refused("the run's original strategy input has changed")), true);
   assert.equal(unresumable(refused("another run of this source is running")), false);
   assert.equal(unresumable(refused("this source reached 3 recovery attempts per hour")), false);
-  assert.equal(unresumable(refused("another Paper lifecycle operation is still in progress")), false);
+  assert.equal(unresumable(refused("another Paper lifecycle operation is still in progress", "PAPER_LIFECYCLE_BUSY")), false);
   assert.equal(unresumable(refused("docker-api unavailable", "PAPER_FAILED")), false, "another failure may pass on a retry");
   assert.equal(unresumable({ state: "ended" }), false, "no refusal yet");
 });

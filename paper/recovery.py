@@ -21,6 +21,7 @@ from shared.refusals import refuse
 
 
 LOCAL = threading.local()
+WAIT_SECONDS = 120  # how long a lifecycle operation waits for another to release the lock
 
 
 def lock_name(profile: db.LedgerProfile) -> str:
@@ -36,8 +37,8 @@ def operation(profile: db.LedgerProfile):
         return
     with db.connect(profile, "reader") as conn:
         name = lock_name(profile)
-        if conn.rows("SELECT GET_LOCK(%s, %s)", (name, 120)) != [(1,)]:
-            raise refuse("PAPER_RECOVERY_UNAVAILABLE", "another Paper lifecycle operation is still in progress")
+        if conn.rows("SELECT GET_LOCK(%s, %s)", (name, WAIT_SECONDS)) != [(1,)]:
+            raise refuse("PAPER_LIFECYCLE_BUSY", "another Paper lifecycle operation is still in progress")
         LOCAL.held = held | {key}
         try:
             yield conn
