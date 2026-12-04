@@ -481,6 +481,13 @@ class ImportTests(unittest.TestCase):
                        ["CCCUSDT"], start, end, lifecycle.validate_lifecycle(off_grid, self.market_days[MAR], files),
                        files, True, root)
         self.assertEqual(list(root.iterdir()), [])  # the failed fresh export left nothing behind
+        cache = tempdir(self.addCleanup, prefix="market-export-test-")
+        derived = export.export_catalogs(self.profile, self.market_days[MAR], ["CCCUSDT"], start, end, root=cache)
+        listed = export.export_catalogs(self.profile, self.market_days[MAR], ["CCCUSDT"], start, end, episodes,
+                                        root=cache)
+        self.assertEqual((listed["cached"], listed["receipts"]["CCCUSDT"]["pieces"][0]["instrument_id"]), (0, iid),
+                         "an export of other episodes is no cache hit of the derived one")
+        self.assertNotEqual(listed["root"], derived["root"])
 
     def test_a_contract_whose_trades_stopped_ends_there_without_a_bundle(self):
         from engine import run
