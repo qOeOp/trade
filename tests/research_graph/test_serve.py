@@ -70,6 +70,7 @@ class FakeProduct:
         self.listed = [{"name": "historical", "closed": True}, {"name": "current", "closed": False}]  # `line list --all`
         self.replaced = False  # the head's history no longer holds the commits read before
         self.followed: list[tuple[str, str]] = []
+        self.resolved: list[str] = []  # refs `commit` was asked for (each a `ledger sql`)
 
     def follows(self, older, newer):
         self.followed.append((older, newer))
@@ -102,6 +103,7 @@ class FakeProduct:
             if self.failure is not None:
                 raise serve.ProductError(self.failure)
             return self.head
+        self.resolved.append(ref)
         if ref not in self.refs:
             raise serve.ProductError({"code": "UNKNOWN_REF", "message": ref})
         return self.refs[ref]
@@ -520,6 +522,14 @@ class HubTests(unittest.TestCase):
         self.assertEqual(self.hub.resolve("a" * 32, "a" * 32), ("a" * 32, "a" * 32), "no `ledger sql` for the head")
         with self.assertRaises(serve.ProductError):
             self.hub.resolve(None, "b" * 32)
+        self.product.refs["e" * 32] = self.product.refs["line/x"] = "e" * 32
+        for _ in range(3):  # a pinned page's view, events and lines
+            self.assertEqual(self.hub.resolve("line/x", "e" * 32), ("e" * 32, "e" * 32))
+        self.assertEqual(self.product.resolved, ["b" * 32, "line/x", "e" * 32, "line/x", "line/x"], "a commit is read once, a name each time")
+        self.product.replaced, self.product.head = True, "f" * 32
+        self.hub.refresh(wait=True)
+        self.hub.resolve(None, "e" * 32)
+        self.assertEqual(self.product.resolved[-1], "e" * 32, "a replaced history may not hold it: read again")
 
 
 class ReleasedTests(unittest.TestCase):

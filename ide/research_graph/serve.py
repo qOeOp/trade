@@ -657,12 +657,12 @@ class Hub:
 
     def resolve(self, since: str | None, at: str | None) -> tuple[str | None, str | None]:
         """Full hashes for `since` and `at` (a ProductError for an unknown reference). The head read last is its own
-        hash, as a live page names it when the head moves."""
+        hash, as a live page names it when the head moves; another full hash is read once, kept."""
         with self.lock:
             head = self.head
-
         def full(ref: str | None) -> str | None:
-            return (ref if ref == head else self.product.commit(ref)) if ref else None
+            return (ref if ref == head else json.loads(self.kept("commit", ref)) if COMMIT.fullmatch(ref)
+                    else self.product.commit(ref)) if ref else None
         return full(since), full(at)
 
     def view(self, line: str | None, since: str | None, at: str | None, have: str | None = None) -> tuple[int, dict]:
