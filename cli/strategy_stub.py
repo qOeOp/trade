@@ -29,7 +29,7 @@ class {entry_class}(Strategy):
         same-minute fills depend on when it is read. They part after a funding settlement with a position open (Paper's
         account books none) or a fill more than half a minute from its close. None when the account
         holds none of the currency or a position has no such bar: every instance subscribes to its one-minute LAST
-        bars, and WARMUP {{1: 1}} covers a resume. Read it only to size: its cost grows with the run."""
+        bars, and WARMUP {{"1-MINUTE": 1}} covers a resume. Read it only to size: its cost grows with the run."""
         close_ns = (event_ns + MINUTE_NS // 2) // MINUTE_NS * MINUTE_NS
         before_ns = close_ns - MINUTE_NS // 2  # orders of one close fill within seconds of it: cut between closes
         venue, account = self.instrument_id.venue, self.cache.account_for_venue(self.instrument_id.venue)
