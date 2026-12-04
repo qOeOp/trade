@@ -251,7 +251,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
         registrations = [registration_id for (registration_id,) in conn.rows(
             "SELECT registration_id FROM validation_registration ORDER BY registration_id")]
         (bound,), = conn.rows("SELECT COUNT(*) FROM trial WHERE validation_registration_id IS NOT NULL")
-        unwitnessed = sum(_stamp(conn, registration_id) is None for registration_id in registrations)
+        unwitnessed = sum(not isinstance(stamp, tuple)
+                          for stamp in witness.registration_stamps(conn, registrations).values())
         line = line or (opened[0] if len(opened) == 1 else None)
         testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
@@ -432,14 +433,6 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
             "runs_with_returns": len(daily), "mean_correlation": correlation,
             "effective_trials": effective_trials(correlation, len(research)),
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
-
-
-def _stamp(conn: db.LedgerConnection, registration_id: int):
-    """The verified witness of a validation registration, None without one or with a token that does not verify."""
-    try:
-        return witness.registration_stamp(conn, registration_id)
-    except Refusal:
-        return None
 
 
 # The comparison table
@@ -677,24 +670,37 @@ def _judgments(conn: db.LedgerConnection, line_id: int) -> dict[str, list[dict]]
     return found
 
 
-def _subject_facts(conn: db.LedgerConnection, subject: Mapping, checker: Mapping, records: list) -> dict:
-    if subject.get("strategy_id") is not None:
-        row = conn.one("SELECT c.strategy_id, c.revision, c.source_sha256, c.parent_source_sha256, "
-                       f"CONCAT(p.strategy_id, '@', p.revision) AS parent, c.difference FROM {report_candidates.CANDIDATES} "
-                       "WHERE c.strategy_id = %s AND c.revision = %s", (subject["strategy_id"], subject["revision"]))
-        return {"candidate": row}
-    if subject.get("trial_id") is not None:
-        trial = conn.one("SELECT t.trial_id, t.purpose, t.source_sha256, r.status FROM trial t LEFT JOIN run r "
-                         "ON r.trial_id = t.trial_id WHERE t.trial_id = %s", (subject["trial_id"],))
-        if trial is None or trial["status"] is None:
-            return {"trial": trial, "availability": None, "headline": None}
-        value = report_candidates.assess_listed(conn, trial["trial_id"], checker, records)
-        headline = None
-        if trial["status"] == "passed" and value["economic_evidence_available"]:
-            derived = measures.derive_measures(measures.run_facts(conn, trial["trial_id"]), wanted=measures.HEADLINE)
-            headline = {name: derived[name] for name in measures.HEADLINE}
-        return {"trial": trial, "availability": value, "headline": headline}
-    return {"registration_id": subject.get("research_registration_id")}
+def _subject_facts(conn: db.LedgerConnection, subjects: Sequence[Mapping], checker: Mapping, records: list) -> list[dict]:
+    """The read-time facts of each subject, in order. Each candidate and trial is read once however many subjects name
+    it, and the runs together: one listing read for their availability, chunked listing reads for the headlines."""
+    keys = sorted({(item["strategy_id"], item["revision"]) for item in subjects if item.get("strategy_id") is not None})
+    candidates = {key: conn.one("SELECT c.strategy_id, c.revision, c.source_sha256, c.parent_source_sha256, "
+                                f"CONCAT(p.strategy_id, '@', p.revision) AS parent, c.difference FROM "
+                                f"{report_candidates.CANDIDATES} WHERE c.strategy_id = %s AND c.revision = %s", key)
+                  for key in keys}
+    named = sorted({item["trial_id"] for item in subjects
+                    if item.get("strategy_id") is None and item.get("trial_id") is not None})
+    trials = {row["trial_id"]: row for row in conn.rows_in(
+        "SELECT t.trial_id, t.purpose, t.source_sha256, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+        "WHERE t.trial_id IN ()", named, dicts=True)}
+    ran = [trial_id for trial_id in named if trial_id in trials and trials[trial_id]["status"] is not None]
+    assessed = report_candidates.assess_runs(conn, ran, checker, records)
+    headlines = {trial_id: {name: derived[name] for name in measures.HEADLINE} for trial_id, derived in (
+        (trial_id, measures.derive_measures(facts, wanted=measures.HEADLINE)) for trial_id, facts in measures.runs_facts(
+            conn, [trial_id for trial_id in ran if trials[trial_id]["status"] == "passed"
+                   and assessed[trial_id]["economic_evidence_available"]]))}
+
+    def facts(subject: Mapping) -> dict:
+        if subject.get("strategy_id") is not None:
+            return {"candidate": candidates[(subject["strategy_id"], subject["revision"])]}
+        if subject.get("trial_id") is not None:
+            trial = trials.get(subject["trial_id"])
+            if trial is None or trial["status"] is None:
+                return {"trial": trial, "availability": None, "headline": None}
+            return {"trial": trial, "availability": assessed[trial["trial_id"]],
+                    "headline": headlines.get(trial["trial_id"])}
+        return {"registration_id": subject.get("research_registration_id")}
+    return [facts(subject) for subject in subjects]
 
 
 def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | None) -> list[int] | None:
@@ -710,8 +716,9 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
     explores += conn.rows_in("SELECT trial_id, source_sha256 FROM trial WHERE purpose = 'explore' AND "
                              "SUBSTRING_INDEX(image_ref, '@', -1) = %s AND source_sha256 IN ()", sources,
                              before=(current_image,))
+    matches = reproduction.matcher(conn, [*stale, *(later for later, _ in explores)])
     return [trial_id for trial_id in trials if trial_id in stale
-            and not any(source == stale[trial_id] and later > trial_id and reproduction.matches(conn, later, trial_id)
+            and not any(source == stale[trial_id] and later > trial_id and matches(later, trial_id)
                         for later, source in explores)]
 
 
@@ -808,8 +815,11 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                 earlier[name], judged[kind] = len(judged[kind]) - len(kept), kept
         if full:
             checker, records = availability.check_identity(), precheck.review_records(pinned)
-            for item in itertools.chain(*judged.values()):
-                item["facts"] = [_subject_facts(pinned, subject, checker, records) for subject in item["subjects"]]
+            items = list(itertools.chain(*judged.values()))
+            found = iter(_subject_facts(pinned, [subject for item in items for subject in item["subjects"]],
+                                        checker, records))
+            for item in items:
+                item["facts"] = [next(found) for _ in item["subjects"]]
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]

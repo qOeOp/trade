@@ -19,9 +19,9 @@ from shared import clock, refusals
 from shared.errors import Refusal
 from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
-from registration import precheck, seams as registration_seams
+from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
-from report import iteration, measures, runs, seams, splits, status, testing
+from report import candidates as report_candidates, iteration, measures, runs, seams, splits, status, testing
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
                                pinned, reviewed, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
@@ -484,6 +484,50 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertFalse(any("at the research head" in item
                              for item in runs.run_report(self.world.profile, self.runs[first]["trial_id"], before)
                              ["limitations"]), "a run the head still qualifies carries no such note")
+
+    def test_zz_the_full_state_and_the_runs_behind_read_their_runs_together(self):
+        """#4284: a run named by several judgments is loaded once for its availability and once for its headline,
+        with the facts a read of each subject alone gives; the runs behind take the same reads however many explores
+        on the image share their sources."""
+        ids = sorted(run["trial_id"] for run in self.runs.values())
+        for _ in range(2):
+            self.world.judge("interpretation", subjects=[{"role": "about", "trial_id": trial_id} for trial_id in ids])
+        with db.read_as_of(self.world.profile) as conn:
+            checker, records = availability.check_identity(), precheck.review_records(conn)
+            alone = {}
+            for trial_id in ids:
+                value = report_candidates.assess_listed(conn, trial_id, checker, records)
+                derived = measures.derive_measures(measures.run_facts(conn, trial_id), wanted=measures.HEADLINE)
+                alone[trial_id] = (value, {name: derived[name] for name in measures.HEADLINE}
+                                   if value["economic_evidence_available"] else None)
+        with mock.patch.object(metrics, "load_run", side_effect=AssertionError("one run at a time")):
+            full = status.research_state(self.world.profile, full=True)
+        facts = [fact for item in full["interpretations"] for fact in item["facts"]]
+        self.assertGreaterEqual(len(facts), 3 * len(ids))
+        for fact in facts:
+            self.assertEqual((fact["availability"], fact["headline"]), alone[fact["trial"]["trial_id"]])
+        newer = "sha256:" + "9" * 64
+        runtime = {**RUNTIME, "image_ref": "ghcr.io/x/y@" + newer, "image_digest": newer}
+
+        def behind_reads() -> int:
+            reads = 0
+            with db.read_as_of(self.world.profile) as conn:
+                for name in ("rows", "dicts", "one", "rows_in"):
+                    method = getattr(conn, name)
+
+                    def counted(*args, _method=method, **options):
+                        nonlocal reads
+                        reads += 1
+                        return _method(*args, **options)
+                    setattr(conn, name, counted)
+                status._behind(conn, ids, newer)
+            return reads
+        self.world.open_precheck(source("first"), runtime=runtime, purpose="explore")
+        few = behind_reads()
+        for _ in range(3):
+            self.world.open_precheck(source("first"), runtime=runtime, purpose="explore")
+        self.assertEqual(behind_reads(), few, "one batched read of the pairs, not one per explore")
+
 
 @unittest.skipUnless(BINARY, SKIP)
 class SameKeyLineCandidatesTests(unittest.TestCase):

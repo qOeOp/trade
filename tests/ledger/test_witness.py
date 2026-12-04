@@ -114,6 +114,11 @@ class WitnessLedgerTests(unittest.TestCase):
                                                         "WHERE to_registration_id = %s", (registration_id,)), [(commit,)])
         self.assertEqual(witness.registration_stamp(self.conn, registration_id), (commit, stamped["stamped_at"]))
         self.assertIsNone(witness.registration_stamp(self.conn, 999_999))
+        unstamped = self.service.sql(self.profile, "SELECT to_registration_id FROM dolt_diff_validation_registration "
+                                                   "WHERE to_commit = %s", (self.register("unstamped"),))[0][0]
+        self.assertEqual(witness.registration_stamps(self.conn, [unstamped, registration_id, 999_999]),
+                         {registration_id: (commit, stamped["stamped_at"]), unstamped: None, 999_999: None},
+                         "#4284: every registration's stamp from the same reads")
 
     def test_only_registration_commits_are_stamped(self):
         head = self.published  # a commit that added a candidate, not a registration

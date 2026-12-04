@@ -10,6 +10,7 @@ The token's genTime is the only time it proves: the registration existed then.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 import hashlib
 import http.client
@@ -207,10 +208,31 @@ def stamped_at(conn: db.LedgerConnection, commit: str) -> datetime | None:
 def registration_stamp(conn: db.LedgerConnection, registration_id: int) -> tuple[str, datetime] | None:
     """(commit, verified genTime) of the witness of a validation registration, or None when it has none: a
     witness row counts only when its commit is the one that added this registration."""
-    found = conn.one("SELECT commit_hash, token FROM witness WHERE registration_id = %s", (registration_id,))
-    if found is None or (_registered(conn, found["commit_hash"]) or (None,))[0] != registration_id:
-        return None
-    return found["commit_hash"], token_time(bytes(found["token"]), found["commit_hash"])
+    found = registration_stamps(conn, (registration_id,))[registration_id]
+    if isinstance(found, Refusal):
+        raise found
+    return found
+
+
+def registration_stamps(conn: db.LedgerConnection,
+                        registration_ids: Iterable[int]) -> dict[int, tuple[str, datetime] | None | Refusal]:
+    """registration_stamp of each registration, by ID, from one read of the witness rows and one of the commits that
+    added them; a token that does not verify maps to its refusal."""
+    ids = sorted(set(registration_ids))
+    rows = conn.rows_in("SELECT registration_id, commit_hash, token FROM witness WHERE registration_id IN ()", ids)
+    added: dict[str, list[int]] = {}
+    for commit, registration_id in conn.rows_in(
+            "SELECT to_commit, to_registration_id FROM dolt_diff_validation_registration WHERE diff_type = 'added' "
+            "AND to_commit IN ()", [commit for _, commit, _ in rows]):
+        added.setdefault(commit, []).append(registration_id)
+    found: dict[int, tuple[str, datetime] | None | Refusal] = dict.fromkeys(ids)
+    for registration_id, commit, token in rows:
+        if added.get(commit) == [registration_id]:  # the one registration its commit added
+            try:
+                found[registration_id] = commit, token_time(bytes(token), commit)
+            except Refusal as exc:
+                found[registration_id] = exc
+    return found
 
 
 def sync_witness(conn: db.LedgerConnection, tsa_url: str | None = None) -> dict:
