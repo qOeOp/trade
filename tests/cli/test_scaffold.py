@@ -30,7 +30,7 @@ from engine.load import load_strategy
 from market.instrument import build_instrument
 from shared.errors import Refusal
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT, INSTRUMENT_ID, START, fees
-from tests.helpers import tempdir
+from tests.helpers import refused, tempdir
 
 
 TERMS = {"price_increment": "0.01", "size_increment": "0.001", "max_quantity": None, "min_quantity": "0.002",
@@ -56,6 +56,14 @@ class ScaffoldTests(unittest.TestCase):
             strategy_path=f"engine.run:{run._runner_class(self.loaded).__name__}",
             config_path="engine.run:StrategyInputs", config=inputs.__dict__))
         return strategy_runtime.STRATEGIES[inputs.instrument_id]
+
+    def test_a_name_python_reads_otherwise_is_no_class_name_and_writes_no_scaffold(self):
+        root = tempdir(self.addCleanup, prefix="scaffold-")
+        for name in ("class", "None", "lambda", "\uff43lass", "Not A Class"):  # a keyword, a fullwidth "c"
+            with self.subTest(name=name):
+                caught = refused(research_commands.candidate_new, str(root / "w"), "fresh", name, error=Refusal)
+                self.assertEqual(caught.code, "ENTRY_CLASS_INVALID")
+                self.assertFalse((root / "w").exists())
 
     def test_the_module_docstring_is_the_header_to_fill_in(self):
         header = ast.get_docstring(ast.parse(self.source.read_bytes()), clean=False)
@@ -138,12 +146,3 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(equity(state(0, "USDT", 5000), state(1, "USDT", 4000), state(2, "BNB", 1)), 4000)
         self.assertIsNone(equity(state(0, "BNB", 1)))
 
-
-class EntryClassTests(unittest.TestCase):
-    def test_a_keyword_is_not_a_class_name_and_writes_no_scaffold(self):
-        root = tempdir(self.addCleanup, prefix="scaffold-")
-        for name in ("class", "None", "def"):
-            with self.subTest(name=name), self.assertRaises(Refusal) as caught:
-                research_commands.candidate_new(str(root / name), "fresh", name)
-            self.assertEqual(caught.exception.code, "ENTRY_CLASS_INVALID")
-            self.assertFalse((root / name).exists())
