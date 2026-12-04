@@ -4,6 +4,7 @@ from argparse import Namespace
 from decimal import Decimal
 import fcntl
 import hashlib
+import itertools
 import gc
 import json
 from pathlib import Path
@@ -863,16 +864,17 @@ class LiveTests(unittest.TestCase):
         return status, found[0], source
 
     def test_a_start_killed_in_a_stop_that_ends_the_run_is_only_finished(self):
-        """#3521: no source, on a flat account too; the begun stop's reason, and its failure, are carried on. #4213: the
-        STOP file of a `requested` stop admits the start that finishes it."""
+        """#3521: no source, on a flat account too; the begun stop's reason, and its failure, are carried on. #4213: a STOP
+        file admits the start that finishes a begun stop of any reason."""
         args = self.armed_run()
         journal = (self.output / "events.jsonl").read_text()
         for reason, failed in (("drawdown", 0), ("duration", 0), ("protection_missing", 1), ("source_failure", 1),
                                ("requested", 0)):
-            for first in (self.flat_snapshot(), self.held_snapshot()):
-                with self.subTest(reason=reason, positions=first["positions"]):
+            for first, stop in itertools.product((self.flat_snapshot(), self.held_snapshot()), (False, True)):
+                with self.subTest(reason=reason, positions=first["positions"], stop=stop):
                     (self.output / "events.jsonl").write_text(journal)
-                    if reason == "requested":
+                    (self.output / "STOP").unlink(missing_ok=True)
+                    if stop or reason == "requested":
                         (self.output / "STOP").write_text("operator stop\n")
                     status, session, source = self.finishing(args, [first, self.flat_snapshot()], reason=reason)
                     source.assert_not_called()

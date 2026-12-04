@@ -420,9 +420,9 @@ class LiveCustodyTests(LiveFixture):
             state.write_new(self.directory / "out" / "STOP", b"operator stop\n")
             self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
                                      error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
-            # #4213: a runner killed in the stop STOP asked for starts again, only to finish it
+            # #4213: a runner killed in a begun stop, of any reason, starts again under STOP only to finish it
             state.append(self.directory / "out" / "events.jsonl", "preflight", self.run_id, mode="run")
-            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="requested")
+            state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)

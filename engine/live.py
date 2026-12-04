@@ -42,7 +42,7 @@ from engine.live_commands import pending_orders
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import ENDED_EVENTS, Session
 from engine.live_source import source_for_run
-from engine.live_stop import begun_stop, finishes_requested
+from engine.live_stop import begun_stop, finishes_begun_stop
 from engine import binance_ban, live_brake, live_connection
 from engine.live_lifecycle import source_outcome
 from engine.live_node import build_node
@@ -117,10 +117,10 @@ def latest_start(output: Path) -> list[dict]:
 
 
 def resumable(output: Path) -> bool:
-    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for, or only
-    the stop it asked for was begun, which the start then finishes (engine.live_stop.finishes_requested, issue 4213)."""
+    """Whether this armed run may start again: its latest start did not end it, and no stop was asked for, or a
+    stop that ends the run was begun, which the start then finishes (engine.live_stop.finishes_begun_stop, issue 4213)."""
     try:
-        if (output / "STOP").exists() and not finishes_requested(journal(output)):
+        if (output / "STOP").exists() and not finishes_begun_stop(journal(output)):
             return False
         rows = latest_start(output)
     except (OSError, ValueError, Refusal):

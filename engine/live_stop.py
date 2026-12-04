@@ -23,10 +23,10 @@ def begun_stop(rows: list[dict]) -> str | None:
     return None
 
 
-def finishes_requested(rows: list[dict]) -> bool:
-    """Whether the run's begun stop is the one its STOP file asked for: the STOP file then admits only the start again
-    that finishes that stop (the user, 2026-12-04, issue 4213)."""
-    return begun_stop(rows) == "requested"
+def finishes_begun_stop(rows: list[dict]) -> bool:
+    """Whether the run began a stop that ends it: a STOP file then admits only the start again that finishes that stop,
+    whatever its reason (the user, 2026-12-04 and 2026-12-05, issue 4213)."""
+    return begun_stop(rows) is not None
 
 
 def first_stop(rows: list[dict]) -> str | None:
