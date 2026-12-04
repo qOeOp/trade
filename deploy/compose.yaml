@@ -191,6 +191,10 @@ services:
     cap_drop: [ALL]
     cap_add: [DAC_READ_SEARCH]  # to resolve paths through TRADE_UID's private temporary directories
     security_opt: ["no-new-privileges:true"]
+    # Measured idle on a workstation: about 17 MiB and 10 PIDs; no swap, as every other limited service.
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 128
     command:
       - --image=ghcr.io/qoeop/trade-runtime
       - --user=${TRADE_UID}:${TRADE_GID}

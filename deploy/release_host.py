@@ -86,8 +86,8 @@ def route_name(config: dict) -> str:
 
 
 def limits(memory: str, cpus: str) -> list[str]:
-    """Its own memory, without swap, and a CPU share."""
-    return ["--memory", memory, "--memory-swap", memory, "--cpus", cpus]
+    """Its own memory, without swap, a CPU share and a PID ceiling far above the ~25 a workstation's Web holds."""
+    return ["--memory", memory, "--memory-swap", memory, "--cpus", cpus, "--pids-limit", "512"]
 
 
 # A long-lived container's log goes to the host journal under the container's name, so it outlives the container (a
