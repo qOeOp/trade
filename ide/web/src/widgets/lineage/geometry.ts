@@ -31,6 +31,10 @@ export function bounds(widget: LineageWidget, folds: readonly FoldBar[], inset =
   return { left: first * UNIT - inset, top: -ROW / 2 - head, right: Math.max((last + 0.5) * UNIT, ...names) + UNIT, bottom: (widget.rows.length - 0.5) * ROW };
 }
 
+/** How long a pan of a `width` × `height` canvas animates: not at all while it has no size (a hidden page), where
+ *  the zoom transition would interpolate over a zero extent into a NaN pan that the ruler then draws. */
+export const panMs = (width: number, height: number, ms: number) => (width > 0 && height > 0 ? ms : 0);
+
 /** The pan that puts the content's top-left corner at the canvas's. */
 export function home(widget: LineageWidget, folds: readonly FoldBar[], inset = UNIT / 2, head = 0) {
   const { left, top } = bounds(widget, folds, inset, head);
