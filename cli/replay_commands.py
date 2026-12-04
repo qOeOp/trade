@@ -240,7 +240,7 @@ COMMANDS = [
         "an explore trial with its start receipt and capture (committed before the fingerprint check); the new "
         "--output directory, kept on a mismatch",
         "directory, trial_id, fingerprints_match (true), reproduction_trial_id, image_ref, tables_differing",
-        "RUN_NOT_FINGERPRINTED (the original has no fingerprint), REPRODUCTION_IMAGE_DIFFERS (a precheck on another "
+        "TRIAL_NOT_FINGERPRINTED (the original run or precheck recorded no fingerprint), REPRODUCTION_IMAGE_DIFFERS (a precheck on another "
         "image), REPRODUCTION_CONFIG_DIFFERS: nothing written; REPRODUCTION_MISMATCH (fingerprints or sealed facts "
         "differ): the trial is written; RUNTIME_NOT_MAIN; UNKNOWN_RUN, "
         "UNKNOWN_CANDIDATE; NOT_TEMPORARY_PATH, "

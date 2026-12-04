@@ -145,6 +145,9 @@ class PrecheckCacheTests(unittest.TestCase):
         capture = execution.read_capture(world.conn, original["trial_id"])
         orders = world.output("original") / "reports" / "orders.csv"
         self.assertEqual(capture["files"]["reports/orders.csv"], orders.read_bytes())
+        caught = refused(reproduce.reproduce, original["trial_id"], world.output("unprinted"), ledger=world.profile,
+                         market=world.market)
+        self.assertEqual((caught.code, caught.write_status), ("TRIAL_NOT_FINGERPRINTED", "not_written"))
         review = self.review(original["trial_id"])
         world.register(self.body(review))
 

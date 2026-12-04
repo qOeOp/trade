@@ -121,7 +121,7 @@ class ReproduceTests(unittest.TestCase):
         before = count()
         self.world.fingerprint = FINGERPRINT
         caught = refused(self.reproduce, self.unprinted, "never-recorded")
-        self.assertEqual((caught.code, caught.write_status, count()), ("RUN_NOT_FINGERPRINTED", "not_written", before))
+        self.assertEqual((caught.code, caught.write_status, count()), ("TRIAL_NOT_FINGERPRINTED", "not_written", before))
         self.assertFalse(self.world.output("never-recorded").exists())
 
 
@@ -140,7 +140,7 @@ class InvalidRunRetryTests(unittest.TestCase):
                              registration=registration)["trial_id"]
         world.fingerprint = FINGERPRINT
         self.assertEqual(refused(reproduce.reproduce, trial_id, world.output("invalid"), ledger=world.profile,
-                                 market=world.market).code, "RUN_NOT_FINGERPRINTED")
+                                 market=world.market).code, "TRIAL_NOT_FINGERPRINTED")
         self.assertIn("registration_id", world.register({**body, "retry_of": registration}))
 
 @unittest.skipUnless(BINARY, SKIP)

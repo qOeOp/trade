@@ -72,8 +72,8 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
         revision = strategies.candidate_by_sha(conn, trial["source_sha256"])
         reached = reproduction.reproductions(conn, trial_id)
     if expected is None:  # no reproduction can match: refused before its trial would expose the source
-        raise refuse("RUN_NOT_FINGERPRINTED", f"run {trial_id} has no recorded semantic fingerprint, so no "
-                                              "reproduction can match it; nothing was replayed or written",
+        raise refuse("TRIAL_NOT_FINGERPRINTED", f"trial {trial_id} recorded no semantic fingerprint, so no "
+                                                "reproduction can match it; nothing was replayed or written",
                      missing=("fingerprints",))
     window = {"start": clock.moment_ns(trial["input_start"]), "trade_start": clock.moment_ns(trial["trade_start"]),
               "end": clock.moment_ns(trial["trade_end"])}
