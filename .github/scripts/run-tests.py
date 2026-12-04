@@ -12,9 +12,23 @@ import subprocess
 import sys
 import time
 
-# Modules that each take most of the step on their own start first, so none of them begins late and
-# finishes last; the "Slowest modules" table at the end of a run shows when this list needs changing.
-FIRST = ("tests.market.test_store", "tests.cli.test_commands")
+# Modules that each take most of the step on their own start first, slowest first, so none of them begins late
+# and finishes last; the "Slowest modules" table at the end of a run shows when this list needs changing.
+FIRST = (
+    "tests.live_loopback.test_host_faults",
+    "tests.live_loopback.test_unknown_submit",
+    "tests.live_loopback.test_ban",
+    "tests.live_loopback.test_external",
+    "tests.live_loopback.test_streams",
+    "tests.live_loopback.test_unsent_cancel",
+    "tests.live_loopback.test_contracts",
+    "tests.live_loopback.test_gtd",
+    "tests.live_loopback.test_environment",
+    "tests.live_loopback.test_round_trip",
+    "tests.market.test_store",
+    "tests.live_loopback.test_terms",
+    "tests.cli.test_commands",
+)
 
 
 def modules(root: Path) -> list[str]:
