@@ -128,6 +128,18 @@ class InstalledAuthorityTests(unittest.TestCase):
             self.assertEqual((status, refused["error"]["code"]), (503, "LIVE_RELEASE_UNAVAILABLE"))
         self.assertEqual(before, self.files())
 
+    def test_a_retired_control_changes_no_notification_settings(self):
+        state.private_directory(self.root / "notify")
+        state.write_new(self.root / "notify/telegram.json", state.encode({"bot_token": "fake", "chat_id": 1}))
+        durable_json(self.fixture.state / "router/active.json", route_config(OTHER))
+        before = self.files()
+        with patch("live.notify.telegram", side_effect=AssertionError("Telegram called")):
+            for action, body in (("notify_save", {"bot_token": "1:" + "A" * 35}), ("notify_test", {}),
+                                 ("notify_remove", {})):
+                status, refused = control.execute(self.fixture.config, action, None, body, binding=self.fixture.binding)
+                self.assertEqual((status, refused["error"]["code"]), (503, "LIVE_RELEASE_UNAVAILABLE"), action)
+        self.assertEqual(before, self.files())
+
     def test_actual_web_command_child_preserves_original_stop_without_current_authority(self):
         directory, manifest = prepared(self.root)
         inject_cli(self, self.fixture.state)
