@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, positions, ROW, UNIT } from "../src/widgets/lineage/geometry.ts";
+import { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, panMs, positions, ROW, UNIT } from "../src/widgets/lineage/geometry.ts";
 
 const line = (start = 216) => ({
   axis: { max: start + 8 },
@@ -118,4 +118,8 @@ test("a fold bar left of the first shown version is inside the content, so its t
   }
   const far = { ...fold, x: 260.35 };
   assert.ok(bounds(widget, [far]).right > far.x * UNIT + 160, "a bar right of every version keeps its label in reach");
+});
+
+test("a hidden canvas pans at once: its zoom transition over no extent would draw a NaN pan", () => {
+  assert.deepEqual([panMs(0, 0, 350), panMs(1600, 0, 350), panMs(1600, 800, 350)], [0, 0, 350]);
 });
