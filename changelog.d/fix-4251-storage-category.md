@@ -1,0 +1,1 @@
+- The IDE Market page's Storage sub-sector asks CoinGecko for its real `storage` category; the nonexistent `data-storage` left it empty (#4251).
