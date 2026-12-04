@@ -346,8 +346,9 @@ class InputTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--starting-balance") + 1], compare.ACCOUNT_CONTRACT["starting_balance_usdt"])
         self.assertEqual(argv[argv.index("--trade-start") + 1], "2026-10-25T17:26:00Z")
         # The replay builds a history only from its window's minutes: the two hours before 17:00 open at 15:00 (and
-        # the five minutes before 17:26 lie inside them); daily bars come from the market's own.
-        self.assertEqual(argv[argv.index("--start") + 1], "2026-10-25T15:00:00Z")
+        # the five minutes before 17:26 lie inside them); daily bars come from the market's own. It starts at T's day,
+        # which holds them and every aggregation's bucket at T (#4217).
+        self.assertEqual(argv[argv.index("--start") + 1], "2026-10-25T00:00:00Z")
         self.assertEqual((result["summary"]["same"], len(result["groups"])), (1, 1))
 
     def test_the_comparison_reads_the_archives_marks_for_the_papers_equity(self):

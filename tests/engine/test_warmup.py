@@ -334,13 +334,17 @@ class ReplayWarmupTests(unittest.TestCase):
         loaded = source(self.root, {"1-HOUR": 0})
         hour = START + 3_600_000
 
-        def replay(opens, at):
-            market = self.root / f"from-{opens}"
-            contract(market, "AAAUSDT", np.arange((opens - START) // MIN, DAYS * 1440), [], seed=1)
+        def replay(opens, at, missing=0):
+            """`missing`: the export's first minutes the market lacks (market/README.md allows missing minutes)."""
+            market = self.root / f"from-{opens}-{missing}"
+            first = (opens - START) // MIN + missing
+            contract(market, "AAAUSDT", np.arange(first, DAYS * 1440), [], seed=1)
             receipt = market / "AAAUSDT" / "export.json"
-            receipt.write_text(json.dumps(json.loads(receipt.read_text()) | {"start_ns": opens * NS}))
+            written = json.loads(receipt.read_text())
+            written["pieces"][0]["first_bar_ns"] = (START + (first + 1) * MIN) * NS - NS
+            receipt.write_text(json.dumps(written | {"start_ns": opens * NS}))
             rows = read_market(market, ["AAAUSDT"], "c" * 32, opens * NS, END * NS)
-            output = self.root / f"out-from-{opens}"
+            output = self.root / f"out-from-{opens}-{missing}"
             output.mkdir()
             window = parse_window(utc_text(opens * NS), utc_text(at * NS), utc_text(END * NS))
             finished, strategies, limitations = run.replay(rows, window, loaded, self.universe, output)
@@ -359,6 +363,10 @@ class ReplayWarmupTests(unittest.TestCase):
         started, count, limitations = replay(START + 30 * MIN, START + 30 * MIN)
         self.assertEqual((started, count), (hour * NS, DAYS * 24 - 2))
         self.assertTrue(any("warm-up first holds at 2026-01-01T01:00:00Z" in item for item in limitations), limitations)
+        # The export's first minute, not its window, bounds what a request is answered with.
+        started, count, limitations = replay(hour, hour + 7 * MIN, missing=1)
+        self.assertEqual((started, count), ((hour + 3_600_000) * NS, DAYS * 24 - 3))
+        self.assertTrue(any("warm-up first holds at 2026-01-01T02:00:00Z" in item for item in limitations), limitations)
         # A contract listed inside a bucket starts at the next one; a window too short for one is refused.
         listed = {**self.rows[0], "episode": {"start_ns": (START + 9 * 3_600_000) * NS, "events": []}}
         whole = parse_window(utc_text(START * NS), None, utc_text(END * NS))

@@ -689,10 +689,9 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
                    stamps: dict[str, dict], settled: dict[str, list] | None = None) -> tuple[list[tuple], list[str]]:
     """[(row, T)] of the contracts that get an instance, and the limitations.
 
-    A contract gets an instance when its lifecycle intersects the window. Its T is the first whole minute at or
-    after the later of the trade start and its listing at which every history its WARMUP declares is adjacent
-    (engine.warmup, from `stamps`), each declared aggregation's bucket at T starts in the export and its funding
-    settlements are known (from `settled`, the export's updates); a contract where none is before its end gets none.
+    A contract whose lifecycle meets the window gets one at the first whole minute T from the later of the trade start
+    and its listing at which its WARMUP's histories are adjacent (engine.warmup, `stamps`), each aggregation's bucket
+    at T starts in the export and its funding settlements are known (`settled`, the export's); else none.
     """
     planned, limitations, waiting = [], [], 0
     needed = any(count or period != "1-MINUTE" for period, count in strategy.warmup) or strategy.funding > 0
@@ -704,8 +703,9 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
         end = trading_end(episode, window.end_ns)
         ready = warmup.funding_start([update.ts_event for update in (settled or {}).get(str(row["instrument_id"]), [])],
                                      strategy.funding)
+        opens = max(window.start_ns, low, warmup.first_open(row.get("piece")))  # the export's first minute
         found = None if ready is None else warmup.first_start(stamps.get(str(row["instrument_id"]), {}), strategy.warmup,
-                                                              max(earliest, ready), end, max(window.start_ns, low))
+                                                              max(earliest, ready), end, opens)
         if found is None:
             waiting += needed
             limitations.append(f"{row['symbol']}: its declared warm-up {declared_text(strategy)} never holds in the "
