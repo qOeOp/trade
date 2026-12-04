@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 import urllib.error
 import urllib.request
 
@@ -32,6 +33,8 @@ ROOTS = Path(__file__).with_name("tsa-roots.pem")
 ROOTS_SHA256 = "133af3571b9f12e4bd82b95ebbda550f7fbc47705c72bc5265495a270c03997e"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
 CLOCK_TOLERANCE = timedelta(seconds=300)  # uncalibrated example value
+# The whole wait for one authority; a socket timeout bounds each operation and each address, not the request.
+TSA_DEADLINE = 30.0  # seconds, uncalibrated example value
 _TIME = re.compile(r"Time stamp: (\w{3})\s+(\d+) (\d\d:\d\d:\d\d)(?:\.(\d+))? (\d{4}) GMT")
 _NONCE = re.compile(r"Nonce: 0x([0-9A-Fa-f]+)")
 
@@ -97,6 +100,26 @@ def _post(url: str, query: bytes) -> bytes:
         return response.read()
 
 
+def _ask(url: str, query: bytes) -> bytes:
+    """`_post` bounded by TSA_DEADLINE as a whole; a stalled authority is abandoned as a TimeoutError."""
+    outcome: dict = {}
+
+    def run() -> None:
+        try:
+            outcome["response"] = _post(url, query)
+        except BaseException as exc:  # handed to the caller below
+            outcome["error"] = exc
+
+    thread = threading.Thread(target=run, name=f"tsa {url}", daemon=True)
+    thread.start()
+    thread.join(TSA_DEADLINE)
+    if thread.is_alive():
+        raise TimeoutError(f"{url} gave no timestamp response within {TSA_DEADLINE:g} s")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["response"]
+
+
 def _granted_token(response: bytes) -> bytes | None:
     """The TimeStampToken of a granted TimeStampResp, else None."""
     with tempfile.TemporaryDirectory() as directory:
@@ -143,7 +166,7 @@ def witness(conn: db.LedgerConnection, commit: str | None, tsa_url: str | None =
     token = None
     for url in urls:
         try:
-            token = _granted_token(_post(url, query))
+            token = _granted_token(_ask(url, query))
         except (OSError, urllib.error.URLError, http.client.HTTPException):
             token = None
         if token is not None:
