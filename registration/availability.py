@@ -16,6 +16,7 @@ failed silently.
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Mapping
 import functools
 import hashlib
@@ -177,6 +178,21 @@ def mask(output: dict, value: dict) -> dict:
     return output
 
 
+_CODES: dict[str, str] = {}  # source_sha256: the digest of its syntax tree (a hash names one source for good)
+
+
+def _codes(conn: db.LedgerConnection, shas: set[str]) -> dict[str, str]:
+    """The syntax-tree digest of each published source named, as precheck.same_code compares them; each source is read
+    and parsed once per process, so a listing assessing many runs does not repeat it per run."""
+    missing = sorted(sha for sha in shas if sha not in _CODES)
+    if missing:
+        for row in conn.dicts("SELECT source_sha256, source FROM candidate WHERE source_sha256 IN ("
+                              + ", ".join(["%s"] * len(missing)) + ")", tuple(missing)):
+            _CODES[row["source_sha256"]] = hashlib.sha256(
+                ast.dump(ast.parse(bytes(row["source"]))).encode()).hexdigest()
+    return {sha: _CODES[sha] for sha in shas if sha in _CODES}
+
+
 def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | None = None,
                    scope: Mapping | None = None) -> dict:
     """The independent source reviews of this run's source: failed ones on any image (api, causal and readiness judge
@@ -188,9 +204,13 @@ def source_reviews(conn: db.LedgerConnection, run: Mapping, *, records: list | N
     before it). An activity failure is resolved (review_activity.resolved) only by this filtered set's reviews on
     its own image."""
     own = run["source_sha256"]
-    records = precheck.review_records(conn, own) if records is None else records
-    twins = set(precheck.same_code(conn, own)) if any(
-        record["verdict"] == "failed" and record["source_sha256"] != own for record in records) else set()
+    if records is None:
+        records = precheck.review_records(conn, own)  # its own and those of the sources with its code
+        twins = {record["source_sha256"] for record in records} - {own}
+    else:
+        failed = {record["source_sha256"] for record in records if record["verdict"] == "failed"} - {own}
+        codes = _codes(conn, failed | {own}) if failed else {}
+        twins = {sha for sha in failed if own in codes and codes.get(sha) == codes[own]}
     reviews, ignored, eligible = [], [], []
     for record in records:
         if record["source_sha256"] != own and record["source_sha256"] not in twins:
