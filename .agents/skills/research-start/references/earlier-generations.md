@@ -26,5 +26,5 @@ below, and replay, recompute or `research history` nothing of it.
   K`, K those trials), so `research status` counts them.
 
 Before the line's first registration, write a priority judgment on it whose body begins `Earlier
-generations.`: branches and heads read, old lines skipped and why, and per hypothesis its
-mechanism, verdict and ids, decided ones marked. Later rounds read that judgment, not the branches.
+generations.`: branches and heads read, old lines skipped and why, and by mechanism family,
+per hypothesis its verdict and ids, decided ones marked. Later rounds read that judgment, not the branches.
