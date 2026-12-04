@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -143,6 +144,34 @@ class SealCollectTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "could not be removed"):
                 self.run_with(root, {"status": "complete"}, [{"paper_id": 7, "role": "runner", "running": False}])
             self.assertTrue(root.exists())
+
+    def delete_with(self, root, stored, present):
+        profile = SimpleNamespace(database="paper", service_root=root.parent)
+        calls = []
+        with mock.patch.object(runs.db, "connect"), \
+                mock.patch.object(runs.records, "seal_of", return_value=stored), \
+                mock.patch.object(runs.records, "delete_paper_run", return_value={"paper_id": 7}) as deleted, \
+                mock.patch.object(runs, "run_dir", return_value=root), \
+                mock.patch.object(runs, "containers", side_effect=lambda _: list(present)), \
+                mock.patch.object(runs, "_docker", side_effect=lambda *args, **_: calls.append(args)):
+            with contextlib.suppress(RuntimeError):  # containers that could not be removed
+                runs.delete.__wrapped__(profile, 7)
+            return calls, deleted.called
+
+    def test_deleting_a_sealed_run_removes_what_it_left_first(self):
+        """#4231: the daemon collects only runs it lists; a deleted run's containers and network were left for good."""
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name) / "7"
+            (root / "out").mkdir(parents=True)
+            calls, deleted = self.delete_with(root, {"status": "complete"}, [])
+            self.assertEqual(([call[:2] for call in calls], deleted, root.exists()),
+                             ([("rm", "--force"), ("rm", "--force"), ("network", "rm")], True, False))
+            (root / "out").mkdir(parents=True)
+            calls, deleted = self.delete_with(root, {"status": "complete"},
+                                              [{"paper_id": 7, "role": "runner", "running": False}])
+            self.assertEqual((deleted, root.exists()), (False, True), "a failed removal keeps the run to retry")
+            calls, deleted = self.delete_with(root, None, [])
+            self.assertEqual((calls, deleted), ([], True), "an unsealed run is refused by the delete, untouched")
 
 
 class StartFailureTests(unittest.TestCase):

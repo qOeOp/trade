@@ -564,10 +564,14 @@ def stop(profile: db.LedgerProfile, paper_id: int) -> dict:
 
 @serialized
 def delete(profile: db.LedgerProfile, paper_id: int) -> dict:
-    """paper delete: remove a sealed run from the Paper database (ledger.delete_paper_run), then its run directory."""
-    found = records.delete_paper_run(profile, paper_id)
-    shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
-    return found
+    """paper delete: remove what a sealed run left on the host (_collect), then the run from the Paper database
+    (ledger.delete_paper_run). A removal that fails keeps the run, so the daemon's seal retries it (#4231); a run not
+    sealed is left as it is and refused."""
+    with db.connect(profile, "reader") as conn:
+        sealed = records.seal_of(conn, paper_id) is not None
+    if sealed:
+        _collect(profile, paper_id)
+    return records.delete_paper_run(profile, paper_id)
 
 
 def listing(profile: db.LedgerProfile) -> dict:
