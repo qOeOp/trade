@@ -98,6 +98,15 @@ class ReconciliationTests(unittest.TestCase):
         self.runs.clear()
         self.assertEqual(self.answer()["state"], "unreconciled")
 
+    def test_lives_own_replay_code_that_cannot_be_read_is_failed_and_read_again(self):
+        self.codes.pop(LIVE_IMAGE)
+        found = self.answer()
+        self.assertEqual((found["state"], found["paper_id"]), ("failed", None), "Live's image, not Paper, is at fault")
+        self.assertIn("Live's runtime image", found["reasons"][0])
+        self.assertEqual(self.compared, [])
+        self.codes[LIVE_IMAGE] = CODE
+        self.assertEqual(self.answer()["state"], "reconciled")
+
     def test_a_comparison_not_done_is_checking_and_is_compared_again_later(self):
         self.runs.pop()
         self.results[7] = {**self.results[7], "retry": True, "reason": reconcile.UNCOVERED}
