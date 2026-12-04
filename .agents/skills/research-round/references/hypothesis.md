@@ -47,7 +47,10 @@ For each changed duty, predict the direction of a catalogue measure and the nati
 behavior expected to produce it, where the control's report shows the change can act: the days,
 plans or drawdown window that determine that reading. Shared measures are shared observations. Predictions must be
 refutable and distinguish the proposed explanation from alternatives; profit improvement alone
-does not identify a mechanism.
+does not identify a mechanism. A change aimed at a signal states in rationale.local the parent's
+round-trip cost per trade (`cost_basis` commissions plus its 2 bp `slippage_stress` cost, over
+`trade_structure.cycles`) against the per-trade edge it targets, before commissions; an edge
+not clearing that cost says why the run is still worth it.
 
 Before execution, specify the response to improved, not_significant, loss, zero_activity and
 invalid in prediction.outcomes. Conditions and outcomes are frozen with the registration; later
