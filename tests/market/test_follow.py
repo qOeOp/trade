@@ -318,6 +318,19 @@ class EvictTests(unittest.TestCase):
         self.assertEqual(self.left(), {key + suffix for key in keys[:3] for suffix in ("", ".CHECKSUM")})
 
 
+class SpendTests(unittest.TestCase):
+    def test_each_month_imported_drops_its_archives_before_the_next_one_downloads(self):
+        # A round catching up February and March: February's spent archives go before March's download.
+        calls = []
+        with patch.object(follow, "_held", return_value={"BTCUSDT": set()}), \
+                patch.object(follow, "_published", side_effect=lambda *a: calls.append(("download", a[2])) or True), \
+                patch.object(follow, "_import", side_effect=lambda kind, profile, month, cache, symbols, log:
+                             [{"symbol": "BTCUSDT", "rows": 1}]):
+            follow._monthly("trades", {}, FEB, ["BTCUSDT"], Path("/nonexistent"), follow.Memory(), date(2025, 4, 2),
+                            None, entries("BTCUSDT"), lambda: calls.append(("spend", None)))
+        self.assertEqual(calls, [("download", FEB), ("spend", None), ("download", MAR), ("spend", None)])
+
+
 class BarsTests(unittest.TestCase):
     def setUp(self):
         self.ready: set[date] = set()

@@ -279,7 +279,7 @@ imports above and nothing else. Without `--symbols` it keeps bars only. Each rou
 - **holes, in a month's first round:** each month between the first month and a contract's latest quotes or aggTrades
   that it does not hold, when its archives are new to the cache or Binance republished one, and only if
   reading them through outside the import lock finds no gap;
-- **the archive cache, after each round:** each archive whose data the market now holds and no later import reads is
+- **the archive cache, after each import and each round:** each archive whose data the market now holds and no later import reads is
   dropped with its `.CHECKSUM`: a held metrics day; an aggTrades day of a held month (its last day once the month
   after is held too, since that import reads it as the eve); bar, mark and funding archives of a month the bars hold
   through its end once the month after has begun. A hole's archives and its eve stay for its retry;
