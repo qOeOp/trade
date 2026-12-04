@@ -698,12 +698,17 @@ class RulesTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertNotEqual(iteration.rules_of(data), iteration.rules_of(base))
 
-    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_the_other_does_not_widen(self):
-        reference = (0.12, 0.0)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
-        self.assertTrue(iteration.narrows((0.09, 0.0), reference))
-        self.assertFalse(iteration.narrows((0.07, 0.03), reference), "the drawdown shortfall widened")
+    def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_no_other_widens(self):
+        reference = (0.12, 0.0, 0.03)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
+        self.assertTrue(iteration.narrows((0.09, 0.0, 0.03), reference))
+        self.assertFalse(iteration.narrows((0.07, 0.03, 0.0), reference), "the drawdown shortfall widened")
         self.assertFalse(iteration.narrows(reference, reference))
-        self.assertFalse(iteration.narrows(None, reference), "a run without both measures")
+        self.assertFalse(iteration.narrows((0.12, 0.0, 0.0), reference), "only the annual return's shortfall shrank")
+        self.assertFalse(iteration.narrows(None, reference), "a run without every measure")
+        # #4264: a de-leveraged run shrinks a losing worst year (-5.96% to -4.26%) while its annual return falls from
+        # 25.41% to 7.80% against 20%
+        self.assertFalse(iteration.narrows((0.2426, 0.0, 0.122), (0.2596, 0.0, 0.0)),
+                         "the annual return's shortfall widened")
 
     def test_the_stances_are_the_header_lines_as_written(self):
         data = b'"""Fixture.\n\n' + b"".join(duty_line(duty, "rule" if duty == "G3" else None)
