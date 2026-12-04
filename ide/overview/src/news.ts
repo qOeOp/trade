@@ -26,6 +26,7 @@ export const FEEDS = [
 
 type Rows = readonly Record<string, unknown>[];
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const isHttp = (link: string) => /^https?:\/\//.test(link);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
 /** An element's text: CDATA unwrapped, character references decoded. */
 const unescape = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
@@ -47,7 +48,7 @@ export function feed(xml: string, source: string): Headline[] {
     const link = untracked(element(body!, "link") || unescape(/href="([^"]*)"/.exec(atomLink ?? "")?.[1] ?? ""));
     const at = Date.parse(element(body!, "pubDate") || element(body!, "published") || element(body!, "updated") || element(body!, "dc:date"));
     const title = element(body!, "title");
-    return title && /^https?:\/\//.test(link) && Number.isFinite(at) ? [{ source, kind: "news" as const, title, link, at, coins: [] }] : [];
+    return title && isHttp(link) && Number.isFinite(at) ? [{ source, kind: "news" as const, title, link, at, coins: [] }] : [];
   });
 }
 
@@ -58,7 +59,7 @@ export function square(body: { data?: { vos?: Rows } }): Headline[] {
     const at = num(v.date), title = text(v.title), link = text(v.webLink);
     const pairs = Array.isArray(v.tradingPairs) ? (v.tradingPairs as Rows) : [];
     const coins = pairs.flatMap((p) => (typeof p.code === "string" ? [coinKey(p.code)] : []));
-    return title && link && at !== null && coins.length ? [{ source: "Binance Square", kind: "news" as const, title, link, at: at * 1000, coins }] : [];
+    return title && isHttp(link) && at !== null && coins.length ? [{ source: "Binance Square", kind: "news" as const, title, link, at: at * 1000, coins }] : [];
   });
 }
 
@@ -75,7 +76,7 @@ export function binanceAnnouncements(body: { data?: { catalogs?: { articles?: Ro
 export function bybitAnnouncements(body: { result?: { list?: Rows } }): Headline[] {
   return (body.result?.list ?? []).flatMap((a) => {
     const at = num(a.publishTime) ?? num(a.dateTimestamp), title = text(a.title), link = text(a.url);
-    return title && link && at !== null ? [{ source: "Bybit", kind: "announcement" as const, title, link, at, coins: [] }] : [];
+    return title && isHttp(link) && at !== null ? [{ source: "Bybit", kind: "announcement" as const, title, link, at, coins: [] }] : [];
   });
 }
 
@@ -83,7 +84,7 @@ export function bybitAnnouncements(body: { result?: { list?: Rows } }): Headline
 export function okxAnnouncements(body: { data?: { details?: Rows }[] }): Headline[] {
   return (body.data ?? []).flatMap((d) => d.details ?? []).flatMap((a) => {
     const at = num(a.pTime), title = text(a.title), link = text(a.url);
-    return title && link && at !== null ? [{ source: "OKX", kind: "announcement" as const, title, link, at, coins: [] }] : [];
+    return title && isHttp(link) && at !== null ? [{ source: "OKX", kind: "announcement" as const, title, link, at, coins: [] }] : [];
   });
 }
 
@@ -94,7 +95,7 @@ const bracketed = (title: string) => [...title.matchAll(/\(([A-Z0-9]{2,15})\)/g)
 export function bithumbNotices(body: unknown): Headline[] {
   return (Array.isArray(body) ? (body as Rows) : []).flatMap((n) => {
     const at = Date.parse(`${text(n.published_at).replace(" ", "T")}+09:00`), title = text(n.title), link = text(n.pc_url), coins = bracketed(title);
-    return title && /^https?:\/\//.test(link) && Number.isFinite(at) && coins.length
+    return title && isHttp(link) && Number.isFinite(at) && coins.length
       ? [{ source: "Bithumb", kind: "announcement" as const, title, link, at, coins }] : [];
   });
 }

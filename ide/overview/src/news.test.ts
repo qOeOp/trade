@@ -64,3 +64,13 @@ test("the record keeps each link once, for a week, the newest at most `limit`", 
   record.add([]);
   assert.deepEqual(record.list().map((x) => x.link), ["d"]);
 });
+
+test("Binance Square, Bybit and OKX headlines whose link is not http(s) are left out", () => {
+  const bad = ["javascript:alert(1)", "data:text/html,<h1>x</h1>", "/oauth2/sign_out"];
+  const kept = bad.flatMap((link) => [
+    ...square({ data: { vos: [{ date: 1700000000, title: "BTC", webLink: link, tradingPairs: [{ code: "BTCUSDT" }] }] } }),
+    ...bybitAnnouncements({ result: { list: [{ publishTime: 1700000000000, title: "Bybit", url: link }] } }),
+    ...okxAnnouncements({ data: [{ details: [{ pTime: "1700000000000", title: "OKX", url: link }] }] }),
+  ]);
+  assert.equal(kept.length, 0);
+});
