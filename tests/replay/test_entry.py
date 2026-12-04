@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -183,6 +184,26 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         name = entry.container_name(self.world.profile, trial_id, "native")
         self.assertEqual((self.world.stopped[-1], self.world.commands[-1]["name"]), (name, name),
                          "the interrupted container is stopped by its name")
+
+    def test_a_terminated_replay_is_stopped_and_sealed_as_interrupted(self):
+        """#4219: SIGTERM (a host restart, `kill`) stops the container and seals as SIGINT does, so retry_of resolves."""
+        escaped = []
+        previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))  # SIG_DFL would end this process
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+
+        def terminate(command, stdout, stderr, timeout):
+            signal.raise_signal(signal.SIGTERM)
+            return 0
+        with seams.use(run=terminate), self.assertRaises(SystemExit) as caught:
+            self.explore("terminated")
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        capture = execution.read_capture(self.world.conn, trial_id)
+        self.assertEqual((escaped, caught.exception.code, capture["outcome"]["kind"]), ([], 143, "interrupted"))
+        name = entry.container_name(self.world.profile, trial_id, "native")
+        self.assertEqual(self.world.stopped[-1], name, "the terminated container is stopped by its name")
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+        signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
 
     def test_a_stage_killed_at_its_memory_limit_is_sealed_and_refused_by_its_code(self):
         run = seams.current.run
