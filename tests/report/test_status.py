@@ -439,8 +439,7 @@ class ComparisonTableTests(unittest.TestCase):
                          "no targets in force")
         lines.set_targets(self.world.conn, None, 0.15, 0.0005)  # both runs meet both: the later one narrows nothing
         found = status.research_state(self.world.profile)["iteration"]
-        self.assertEqual((found["recommended"], found["core"], found["retunes_of_core"]), (first, first, 0),
-                         "a root is its own core; a grid of roots is no retune")
+        self.assertEqual((found["recommended"], found["retunes"]), (first, []), "a grid of roots is no retune")
         self.assertEqual(found["gap"], {"reference_trial": ids[0], "annual_shortfall": 0.0, "drawdown_shortfall": 0.0,
                                         "runs_without_narrowing": 1, "null_reason": None})
         judgments.add_judgment(self.world.profile, "priority", self.world.line["line"], db.head_commit(self.world.conn),
@@ -750,12 +749,18 @@ class IterationTests(unittest.TestCase):
             registered(ref, data, ["G3"])
             cls.refs.append(ref)
 
-    def test_the_state_counts_the_retunes_of_the_recommended_core_and_the_duties_left_alone(self):
-        _, core, first, second = self.refs
+    def test_the_state_counts_the_retunes_of_each_core_and_the_duties_left_alone(self):
+        root, core, first, second = self.refs
+        retunes = [{"core": core, "count": 2, "registrations": self.registrations[2:]}]
+        found = status.research_state(self.world.profile)["iteration"]
+        self.assertEqual((found["recommended"], found["retunes"]), (None, retunes),
+                         "a retune below a retune keeps the core; counted before any recommendation")
+        self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": root}])
+        self.assertEqual(status.research_state(self.world.profile)["iteration"]["retunes"], retunes,
+                         "a recommendation of another core leaves the count of this one")
         self.world.judge("recommendation", subjects=[{"role": "recommended", "candidate": first}])
         found = status.research_state(self.world.profile)["iteration"]
-        self.assertEqual((found["recommended"], found["core"], found["retunes_of_core"], found["retune_registrations"]),
-                         (first, core, 2, self.registrations[2:]), "a retune below a retune keeps the core")
+        self.assertEqual((found["recommended"], found["retunes"]), (first, retunes))
         self.assertEqual(found["untouched_duties"], sorted(strategies.DUTIES - {"G3"}))
         self.assertEqual(found["recommended_default_duties"], sorted(strategies.DUTIES - {"G3"}))
         self.assertEqual(found["recent_changed_duties"],

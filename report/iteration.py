@@ -122,10 +122,10 @@ def _gap_reading(conn: db.LedgerConnection, record: Mapping, recommended: str | 
 def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | None, targets: Mapping | None) -> dict:
     """What the line's search has repeated or left alone, at the commit `conn` reads (research-round's counts):
 
-    - `core`, `retunes_of_core`, `retune_registrations`: the recommended candidate's core (it, or its nearest ancestor
-      whose change is no retune: rules_of differs from its parent's; a root is a core) and the line's registrations
-      (retries left out) whose every grid candidate is a retune of its parent with that core. A sizing change
-      written as code reads as a rule change, so the count is a floor.
+    - `retunes`: per core with a retune on the line, as {core, count, registrations}: the line's registrations
+      (retries left out) whose every grid candidate is a retune of its parent (rules_of equal) with that core (the
+      nearest ancestor whose change is no retune; a root is a core). A sizing change written as code reads as a rule
+      change, so a count is a floor.
     - `gap` (_gap_reading): the recommended candidate's gap and `runs_without_narrowing`, after
       `approach_changed_through` (the newest trial a `Change of approach.` priority judgment names, superseded ones
       included).
@@ -135,8 +135,9 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
     - `adopted_duties`: over the line's derived registrations (retries left out), how many duties the first grid
       candidate's header turns `adopted` from its parent's (`added`) and turns from `adopted` (`removed`).
 
-    Candidate, registration and subject rows are read once; sources only of the recommended candidate's ancestors,
-    its core's descendants and each registration's first grid candidate and parent, each parsed once."""
+    Candidate, registration and subject rows are read once; sources only of the grid candidates and their ancestors up
+    to their cores, the recommended candidate and each registration's first grid candidate's parent, each parsed
+    once."""
     line_id = record["line_id"]
     names, parent_of = {}, {}
     for row in conn.dicts("SELECT strategy_id, revision, source_sha256, parent_source_sha256 FROM candidate"):
@@ -169,32 +170,23 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
     def retune(sha: str) -> bool:
         return parent_of[sha] is not None and rules(sha) == rules(parent_of[sha])
 
-    def ancestors(sha: str) -> list[str]:
-        chain = [sha]
-        while parent_of[chain[-1]] is not None:
-            chain.append(parent_of[chain[-1]])
-        return chain
+    frontier = {sha for item in registrations.values() for sha in item["grid"]}
+    while frontier:  # walk each grid candidate up its retunes, reading each level's sources at once
+        load([*frontier, *(parent_of[sha] for sha in frontier)])
+        frontier = {parent_of[sha] for sha in frontier if retune(sha)}
 
-    found: dict = {"recommended": recommended, "core": None, "retunes_of_core": None, "retune_registrations": None}
+    def core_of(sha: str) -> str:
+        while retune(sha):
+            sha = parent_of[sha]
+        return sha
+    by_core: dict[str, list[int]] = {}
+    for registration_id, item in registrations.items():
+        cores = {core_of(sha) for sha in item["grid"]}
+        if item["grid"] and all(retune(sha) for sha in item["grid"]) and len(cores) == 1:
+            by_core.setdefault(names[cores.pop()], []).append(registration_id)
+    found: dict = {"recommended": recommended,
+                   "retunes": [{"core": core, "count": len(ids), "registrations": ids} for core, ids in by_core.items()]}
     recommended_sha = sha_of.get(recommended) if recommended else None
-    if recommended_sha is not None:
-        load(ancestors(recommended_sha))
-        core = recommended_sha
-        while retune(core):
-            core = parent_of[core]
-        below = {sha: chain[:chain.index(core)] for item in registrations.values() for sha in item["grid"]
-                 if core in (chain := ancestors(sha))[1:]}  # a grid candidate under the core: its chain up to it
-        kept = [registration_id for registration_id, item in registrations.items()
-                if item["grid"] and all(sha in below for sha in item["grid"])]
-        load(sha for registration_id in kept for grid in registrations[registration_id]["grid"] for sha in below[grid])
-
-        def core_of(sha: str) -> str:
-            while sha != core and retune(sha):
-                sha = parent_of[sha]
-            return sha
-        retunes = [registration_id for registration_id in kept if all(
-            retune(sha) and core_of(parent_of[sha]) == core for sha in registrations[registration_id]["grid"])]
-        found.update(core=names[core], retunes_of_core=len(retunes), retune_registrations=retunes)
     (through,), = conn.rows("SELECT MAX(s.trial_id) FROM judgment j JOIN judgment_subject s ON s.judgment_id = "
                             "j.judgment_id WHERE j.line_id = %s AND j.kind = 'priority' AND LEFT(j.body, %s) = %s",
                             (line_id, len(judgments.DECISION_OPENINGS[0]), judgments.DECISION_OPENINGS[0]))

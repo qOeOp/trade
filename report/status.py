@@ -745,7 +745,7 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
     null), the open lines (`open_lines`: name, start, development window and market day of each), its current judgments, the fixed review cadence (`review_every`),
     the trials of the line's execution identity since the last recommendation (`unreviewed_trials`), the trial count of
     the line (every identity: the search on the same data), what its search has repeated or left alone (`iteration`: the
-    recommended candidate's retunes, runs without narrowing its gap and the duties no version changed; null without a
+    retunes of each core, runs without narrowing the recommended gap and the duties no version changed; null without a
     line) and the gates the next registration would meet
     (with MARKET_DAY_UNRESOLVED when the active market does not hold the line's market day). The
     line is the one named `line`, else the only open line; with no open line `line` is null with
