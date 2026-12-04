@@ -52,6 +52,14 @@ class ContractTests(unittest.TestCase):
         broken["candidates"][2]["trials"][0]["purpose"] = "research"
         self.assertEqual(contract.check_graph(broken), ["$.candidates[1].parent: unknown candidate ROOT"])
 
+    def test_every_purpose_a_trial_has_is_one_the_graph_admits(self):
+        from ledger.trials import PURPOSES
+        for purpose in PURPOSES:
+            graph = copy.deepcopy(GRAPH)
+            graph["candidates"][2]["trials"][0]["purpose"] = purpose
+            with self.subTest(purpose=purpose):
+                self.assertEqual(contract.check_graph(graph), [])
+
 
 class LayoutTests(unittest.TestCase):
     def test_versions_sit_at_their_first_research_run_in_lineage_rows(self):
