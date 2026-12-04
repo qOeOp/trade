@@ -50,8 +50,16 @@ const update = (f: (s: ShellState) => ShellState) => {
   });
 };
 
+/** Whether this load followed a link from outside the IDE: not a reload, a step back or forward, or the IDE's own
+ *  link (a line switch), each of which keeps the page the reader left. */
+const arrived = () => {
+  const entry = window.performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return entry?.type === "navigate" && !window.document.referrer.startsWith(`${window.location.origin}/`);
+};
 // A link naming a research line opens that line, or its refusal, not the page the reader last left (#4254).
-if (shell.get().page !== "research" && new URLSearchParams(window.location.search).has("line")) update((s) => ({ ...s, page: "research" }));
+if (shell.get().page !== "research" && new URLSearchParams(window.location.search).has("line") && arrived()) {
+  update((s) => ({ ...s, page: "research" }));
+}
 
 /** Opens `id` on `side`, or hides the side when `id` is what it shows. */
 export function toggleToolWindow(id: string, side: Side): void {

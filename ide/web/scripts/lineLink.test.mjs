@@ -4,17 +4,22 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loader } from "./load.mjs";
 
-// A `?line=` link opened while browser storage holds another page (History, Market, Runs) shows the research view,
-// so the named line, or its refusal (LINE_UNKNOWN), is on the page rather than the page last left (#4254).
+// A `?line=` link followed from outside the IDE while browser storage holds another page (History, Market, Runs)
+// shows the research view, so the named line, or its refusal (LINE_UNKNOWN), is on the page rather than the page
+// last left (#4254). A reload, a history step or the IDE's own line switch keeps the page the reader left.
 const refusal = "Unknown research line: missing-line";
-const editor = async (search, page) => {
+const origin = "http://127.0.0.1:8000";
+const editor = async (search, page, { type = "navigate", referrer = "" } = {}) => {
   const storage = new Map([["rg-shell@5", JSON.stringify({
     page, split: false,
     open: { left: null, right: "inspector", split: null, bottom: null },
     last: { left: "versions", right: "inspector", split: "agent", bottom: "progress" },
     size: { left: 400, right: 420, split: 360, bottom: 260 },
   })]]);
-  globalThis.window = { location: { search }, localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) } };
+  globalThis.window = {
+    location: { search, origin }, localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
+    performance: { getEntriesByType: (kind) => kind === "navigation" ? [{ type }] : [] }, document: { referrer },
+  };
   const page_ = (name) => () => React.createElement("div", null, name);
   const { namespace, loaded } = loader({ stubs: {
     react: { ...React, useSyncExternalStore: (_subscribe, get) => get() },
@@ -42,8 +47,19 @@ for (const page of ["history", "market", "runs"]) {
   });
 }
 
-test("#4254: without ?line= the stored page stays", async () => {
-  const { html, page } = await editor("", "history");
-  assert.equal(page, "history");
-  assert.ok(html.includes("HISTORY_PAGE") && !html.includes(refusal), html);
+test("#4254: a link from another site counts as followed from outside", async () => {
+  assert.equal((await editor("?line=missing-line", "market", { referrer: "https://t.me/" })).page, "research");
 });
+
+for (const [why, search, how] of [
+  ["without ?line=", "", {}],
+  ["on a reload", "?line=line-a", { type: "reload" }],
+  ["on a history step", "?line=line-a", { type: "back_forward" }],
+  ["on the IDE's own line switch", "?line=line-a", { referrer: `${origin}/?line=line-b` }],
+]) {
+  test(`#4254: the stored page stays ${why}`, async () => {
+    const { html, page } = await editor(search, "history", how);
+    assert.equal(page, "history");
+    assert.ok(html.includes("HISTORY_PAGE") && !html.includes(refusal), html);
+  });
+}
