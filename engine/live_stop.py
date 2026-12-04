@@ -23,12 +23,6 @@ def begun_stop(rows: list[dict]) -> str | None:
     return None
 
 
-def finishes_begun_stop(rows: list[dict]) -> bool:
-    """Whether the run began a stop that ends it: a STOP file then admits only the start again that finishes that stop,
-    whatever its reason (the user, 2026-12-04 and 2026-12-05, issue 4213)."""
-    return begun_stop(rows) is not None
-
-
 def first_stop(rows: list[dict]) -> str | None:
     """The reason of the first stop; a later reconcile writes its own, and an end the run started again after is none,
     nor is one to warm up again (engine.live_connection.rewarm)."""

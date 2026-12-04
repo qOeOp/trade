@@ -425,6 +425,13 @@ class LiveCustodyTests(LiveFixture):
             state.append(self.directory / "out" / "events.jsonl", "stopping", self.run_id, reason="drawdown")
             with self.assertRaises(Reached):
                 launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
+            # a damaged journal under STOP hides no state: it reads as no begun stop
+            journal = (self.directory / "out" / "events.jsonl").read_bytes()
+            (self.directory / "out" / "events.jsonl").write_bytes(journal + b'{"event": "unres')
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RESTART_REQUIRES_RECONCILIATION")
+            self.assertEqual(runs.observe(self.root, self.run_id)["state"], "unresolved")
+            (self.directory / "out" / "events.jsonl").write_bytes(journal)
             state.append(self.directory / "out" / "events.jsonl", "unresolved", self.run_id)
             caught = refused(launch, self.root, self.run_id, self.credentials, "run", scope=self.scope,
                              error=LiveRefusal)

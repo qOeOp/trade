@@ -20,7 +20,7 @@ from typing import Any
 
 from engine.config import Refusal as EngineRefusal
 from engine.live_errors import LiveRefusal
-from engine.live_stop import finishes_begun_stop, first_stop
+from engine.live_stop import begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from shared.errors import Refusal
@@ -117,15 +117,19 @@ def _flat(directory: Path, run_id: str) -> str | None:
 
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:
     """The latest start was a run that armed and ended in no ending event, no stop was asked for (or a stop that ends
-    the run was begun, which the start again finishes: engine.live_stop.finishes_begun_stop), and its runner (`actual`,
-    the inspected container, when there is one) did not end by its own failure or refusal."""
+    the run was begun, which the start again finishes: engine.live_stop.begun_stop, issue 4213), and its runner
+    (`actual`, the inspected container, when there is one) did not end by its own failure or refusal. A damaged journal
+    must not hide the state: under STOP it reads as no begun stop."""
     if launch is None or launch["mode"] != "run" or not os.path.lexists(directory / "out" / "armed.json"):
-        return False
-    if os.path.lexists(directory / "out" / "STOP") \
-            and not finishes_begun_stop(state.events(directory / "out" / "events.jsonl")):
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
+    if os.path.lexists(directory / "out" / "STOP"):
+        try:
+            if begun_stop(state.events(directory / "out" / "events.jsonl")) is None:
+                return False
+        except LiveRefusal:
+            return False
     return not any(row.get("event") in RUN_ENDED for row in _since(directory, launch))
 
 
