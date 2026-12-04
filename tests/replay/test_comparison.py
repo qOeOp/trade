@@ -294,6 +294,17 @@ class Attribution(unittest.TestCase):
         self.assertEqual(result["inputs"]["BTCUSDT"]["bars"]["published_late"],
                          [{"close": utc_text(close_of(2)), "delay_ms": "3000"}])
 
+    def test_a_revised_repeat_of_a_closed_bar_leaves_the_first_one_compared(self):
+        """#4223: Live and Paper hand the source only the first bar of a minute and journal a revised repeat
+        (docs/plans/repeated-bar-20261121.zh.md); the comparison keeps the bar the source decided on, so its
+        difference from the archive stays, and so does its receipt time."""
+        first = bar(0, "100.5") | {"ts_init": close_of(0) + 10**7}
+        repeat = bar(0, "100.0") | {"ts_init": close_of(0) + 5 * 10**9}
+        found = comparison.bars([first, repeat], {"BTCUSDT": archived(1)}, START, START + MINUTE,
+                                [sent(0)])["BTCUSDT"]
+        self.assertEqual((found["live"], found["differing"], found["late"]),
+                         (1, {close_of(0): {"close": ["100.5", "100.0"]}}, []))
+
     def test_an_early_bar_is_shown_beside_a_difference_and_is_no_cause(self):
         """Found on a two-contract Paper run (2026-11-13): the clock behind the venue's stamped bars before their
         close, and the Sandbox, matching at that stamp, expired a GTD order due at such a close a bar late. The
