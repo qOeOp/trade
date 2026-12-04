@@ -185,7 +185,7 @@ class GateTests(unittest.TestCase):
         observation.result.cancel.assert_called_once()
         self.assertIsNone(session.account_observation)
         self.assertEqual(session.pending_entries, [queued])
-        self.assertEqual(queued.deadline_ns, now + 55 * 10**9)  # GTD 660 s: sent with 605 s left at the latest
+        self.assertEqual(queued.deadline_ns, now + 60 * 10**9)  # GTD 660 s: sent with 600 s left at the latest
         self.assertFalse(session.stopping)
         commands.dispatch_entry(session)  # nothing is sent and nothing ends while the gate is closed
         queued.submit.assert_not_called()
@@ -260,10 +260,15 @@ class GateTests(unittest.TestCase):
         with mock.patch("engine.live_connection.time.time_ns", return_value=first.deadline_ns + 1):
             with self.assertRaisesRegex(LiveRefusal, "LIVE_CONNECTION_UNVERIFIED.*entry_hold_expired"):
                 live_connection.require_send_time(first)
-        # Every GTD entry, held or not, leaves with at least 605 s before it expires.
+        # Every GTD entry, held or not, leaves with more than Binance's 600 s before it expires: one at rule 5's minimum
+        # lead (605 s from its submit) is sent after a one-second account check (#4212).
         with self.assertRaisesRegex(LiveRefusal, "LIVE_ORDER_UNSUPPORTED"):
-            live_connection.require_send_time(self.pending(now - 56 * 10**9, gtd_seconds=660))
-        live_connection.require_send_time(self.pending(now - 54 * 10**9, gtd_seconds=660))
+            live_connection.require_send_time(self.pending(now - 60 * 10**9, gtd_seconds=660))
+        live_connection.require_send_time(self.pending(now - 59 * 10**9, gtd_seconds=660))
+        live_connection.require_send_time(self.pending(now - 10**9, gtd_seconds=605))
+        held = self.pending(now - 10**9, gtd_seconds=605)
+        held.deadline_ns = live_connection.deadline(held.order)
+        live_connection.require_send_time(held)
 
     def test_reconnect_starts_a_check_and_a_long_outage_is_noticed(self):
         self.socket(SocketState.DISCONNECTED, "market")

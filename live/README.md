@@ -98,7 +98,7 @@ if the cancel is lost or loses the race, and its source protects it as usual). A
 still waiting for its account check, passes every other entry check and is held unsent (`entry_held`; not in the
 native cache, so nothing counts or fills it). When the gate reopens it takes its account check as any entry
 and is sent once, unchanged (`entry_released`), if that happens within 60 seconds of its decision (for GTD, early
-enough that it leaves with at least 605 seconds before it expires; every GTD entry is sent with that much left) and
+enough that it leaves with more than 600 seconds before it expires, as any entry) and
 before the source receives another bar of the type it decided on. Otherwise the run ends with
 `LIVE_CONNECTION_UNVERIFIED` before that bar reaches the source (`entry_refused`, detail `entry_hold_expired` or
 `entry_hold_bar`): the source cannot see a product refusal, and the pinned Python `Strategy` has no native
@@ -208,9 +208,9 @@ A GTD order goes to Binance with its expiry, which Binance
 [keeps to the second](https://developers.binance.com/docs/derivatives/usds-margined-futures/trade/rest-api/New-Order)
 and refuses when less than 600 seconds ahead. The order rules hold all three paths to the same two terms: a whole
 second (Nautilus's client denies a fraction of one before sending) and at least 605 seconds after the strategy
-submits it. A Live entry waits for its account check and is sent only with at least 605 seconds left (the client
-denies an expiry not strictly more than 600 seconds past its own clock; `LIVE_ORDER_UNSUPPORTED`), so one bound for
-Live expires more than 605 seconds ahead by as long as it is to survive that wait. The order can end up to a second early, or late in extreme markets,
+submits it. A Live entry waits for its account check and is sent only with more than 600 seconds left (the client
+denies an expiry not strictly more than 600 seconds past its own clock; `LIVE_ORDER_UNSUPPORTED`): the other 5 seconds
+are that check's, so an entry the order rules admit is sent whenever its check takes under 5 seconds. The order can end up to a second early, or late in extreme markets,
 and in the 2026-11-06 trial such an end came back `CANCELED`, not `EXPIRED`. An expiry is no precise end time, and
 a stop placed GTD (a STOP_LIMIT; the order rules refuse a GTD STOP_MARKET) stops protecting when it ends.
 The Observer temporarily holds only that unsubmitted native order, then checks its expiry, current native

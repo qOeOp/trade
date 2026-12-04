@@ -61,7 +61,7 @@ CODE = "ORDER_RULE"
 ENTRY_EQUITY_MULTIPLE = 3  # user, 2026-11-09 (multiple) and 2026-11-10 (of equity, not a fixed USDT cap)
 ENTRY_TYPES = frozenset({OrderType.LIMIT, OrderType.STOP_MARKET})  # user, 2026-11-10 ("Also allow stop entries")
 GTD_MINIMUM_NS = 600_000_000_000  # Binance's: an expiry strictly later than this after the client's send time
-SEND_MARGIN_NS = 5_000_000_000  # Live sends a GTD entry only with GTD_MINIMUM_NS plus this left
+SEND_MARGIN_NS = 5_000_000_000  # what Live leaves for a GTD entry's account check before it sends
 GTD_LEAD_NS = GTD_MINIMUM_NS + SEND_MARGIN_NS
 # What the pinned Nautilus sends to Binance USD-M (rule 5); another is OrderDenied before it reaches the venue.
 LIVE_TYPES = frozenset({OrderType.MARKET, OrderType.LIMIT, OrderType.STOP_MARKET, OrderType.STOP_LIMIT,

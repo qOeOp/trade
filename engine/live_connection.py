@@ -43,7 +43,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, wire_id
-from engine.order_rules import GTD_LEAD_NS, native_cache
+from engine.order_rules import GTD_MINIMUM_NS, native_cache
 
 COMPARE_SPACING_SECONDS = 31  # one native position check (30 s) and open-order check (10 s) between the two reads
 COMPARE_RETRY_SECONDS = 10
@@ -210,11 +210,11 @@ def deny_staged(session, reason: str, symbol: str | None = None) -> None:
 
 
 def deadline(order) -> int:
-    """The latest send time of a held entry: HOLD_NS after its decision, and early enough for a GTD order's
-    send-time rule."""
+    """The latest send time of a held entry: HOLD_NS after its decision, and for a GTD order the last moment its
+    send-time rule (more than GTD_MINIMUM_NS left) can still hold, as for an entry never held (#4212)."""
     found = order.ts_init + HOLD_NS
     if order.time_in_force == TimeInForce.GTD:
-        found = min(found, order.expire_time_ns - GTD_LEAD_NS)
+        found = min(found, order.expire_time_ns - GTD_MINIMUM_NS)
     return found
 
 
@@ -244,10 +244,11 @@ def hold_queued(session) -> None:
 
 
 def require_send_time(pending) -> None:
-    """Every entry is sent with time left on a GTD order, and a held one by its deadline."""
+    """Every entry is sent with time left on a GTD order, and a held one by its deadline. A GTD entry asks at send only
+    Binance's own minimum: rule 5's SEND_MARGIN_NS is the margin its account check spends (#4212)."""
     order, now = pending.order, time.time_ns()
-    if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - now < GTD_LEAD_NS:
-        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with at least 605 seconds left")
+    if order.time_in_force == TimeInForce.GTD and order.expire_time_ns - now <= GTD_MINIMUM_NS:
+        raise Refusal("LIVE_ORDER_UNSUPPORTED", "a GTD entry is sent with more than 600 seconds left")
     if pending.deadline_ns is not None and now > pending.deadline_ns:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "entry_hold_expired: the gate did not reopen in time")
 
