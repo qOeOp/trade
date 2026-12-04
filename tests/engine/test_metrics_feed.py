@@ -9,7 +9,7 @@ import urllib.parse
 
 from nautilus_trader.model import InstrumentId
 
-from engine import metrics, rest_pace, strategy as strategy_runtime
+from engine import klines, metrics, rest_pace, strategy as strategy_runtime
 from engine.config import MINUTE_NS
 
 IID = "BTCUSDT-PERP.BINANCE"
@@ -115,7 +115,7 @@ class FeedTests(unittest.TestCase):
         for second in range(3 * 300):  # three periods of one-second ticks from the first read ahead
             host.at(first_due - metrics.READ_AHEAD_NS + second * 10**9)
         heaviest = max(sum(begin <= at < begin + 300 * 10**9 for at, _ in sent) for begin, _ in sent)
-        self.assertLessEqual(heaviest, 1000 // 2)  # half of the IP's, as engine.rest_pace keeps for the others
+        self.assertLessEqual(heaviest, 1000)  # Binance's per IP
         self.assertGreater(len(host.delivered), 0)
         # past it, the contracts read last lose their rows, each skipped once due and said so, never handed late
         self.assertEqual(len(host.delivered), len(sent) // len(metrics.ENDPOINTS))
@@ -125,16 +125,33 @@ class FeedTests(unittest.TestCase):
         self.assertGreaterEqual(min(state["ts_event"] for state in host._metrics_followed.values()),
                                 first_due + 2 * metrics.PERIOD_NS - metrics.VISIBLE_NS)
         rest_pace.clear()
-        small, sent = self.follow(100)  # within it: every row read ahead once and handed over at due
+        small, sent = self.follow(250)  # within it: every row read ahead once and handed over at due
         for period in range(3):
             due = first_due + period * metrics.PERIOD_NS
             small.at(due - metrics.READ_AHEAD_NS)
             small.at(due)
-        self.assertEqual(len(sent), 3 * 100 * len(metrics.ENDPOINTS))
+        self.assertEqual(len(sent), 3 * 250 * len(metrics.ENDPOINTS))
         self.assertEqual(sorted({data.data.ts_init for data in small.delivered}),
                          [first_due + period * metrics.PERIOD_NS for period in range(3)])
-        self.assertEqual(len(small.delivered), 300)
+        self.assertEqual(len(small.delivered), 750)
         self.assertEqual(small.warnings, [])
+
+    def test_a_row_skipped_after_its_reads_were_sent_does_not_blame_the_limit(self):
+        """The limit held the first read back a tick; REST then answered without the row."""
+        host = Host(NOON, lambda iid, ts, wanted: {})
+        host.subscribe_data(metrics.metrics_data_type(IID))  # the row stamped 12:00 is due 12:05
+        due = NOON + 5 * MINUTE_NS
+        with patch("engine.rest_pace.time", SimpleNamespace(monotonic=lambda: host.now / 1e9)):
+            host.now = due - metrics.READ_AHEAD_NS
+            self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES))
+            host.at(due - metrics.READ_AHEAD_NS)
+            self.assertEqual(host._metrics_followed[IID]["thread"], None)
+            rest_pace.clear()
+            for second in range(1, metrics.PERIOD_NS // 10**9 + 61):
+                host.at(due - metrics.READ_AHEAD_NS + second * 10**9)
+        warning, = host.warnings
+        self.assertNotIn("1 000", warning)
+        self.assertIn("skipped", warning)
 
     def test_a_row_read_ahead_is_handed_over_on_the_first_tick_at_or_after_its_due_time(self):
         """REST has the row long before it is due: read ahead, it reaches on_data at the tick that reaches due, not a

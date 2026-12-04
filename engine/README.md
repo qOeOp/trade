@@ -216,9 +216,9 @@ the run does not stream is `METRICS_NOT_SERVED`. Paper and Live serve the metric
 credential), keep it, and hand it to `on_data` with the replay's stamps and values on the Feed's first one-second tick
 at or after `ts_init`, never before; what is not yet published is read again every 30 s, at `ts_init` and after it
 until the next row is due, then a missing ratio is `None` and a row without open interest is skipped. A run reads within
-half of Binance's 1 000 `futures/data` requests in 5 minutes per IP (`engine.rest_pace.reserve`), the rows of 125
-contracts a period; a read past that waits for a later tick, so a row of a run that follows more contracts may be
-skipped. After an unsubscribe
+Binance's 1 000 `futures/data` requests in 5 minutes per IP (`engine.rest_pace.reserve`), the rows of 250 contracts a
+period; a read past that waits for a later tick, so a row of a run that follows more contracts may be skipped (and a
+Paper recovery's back-fill waits). After an unsubscribe
 no row reaches `on_data`, not even one read already. Each run records what its source was handed, whether or not
 it defines `on_data`: Live in its [evidence pack](../live/README.md#evidence-pack), Paper in `events.jsonl` as it hands the row over, before
 holding the callback (`metrics`: `instrument_id`, `ts_event` and the four values, a missing ratio null), with each

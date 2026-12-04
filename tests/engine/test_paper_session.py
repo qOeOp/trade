@@ -18,7 +18,7 @@ from engine import strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS
-from engine import metrics, paper_session, protection
+from engine import klines, metrics, paper_session, protection, rest_pace
 from engine.paper_session import Session
 from tests.helpers import refused
 
@@ -703,6 +703,23 @@ class MetricsRecoveryTests(unittest.TestCase):
         self.assertEqual(reads, [due - metrics.VISIBLE_NS for due in self.ROWS], "each row read once, by its stamp")
         self.assertEqual(source._metrics_followed[IID]["ts_event"], T, "the Feed goes on with the row due after T")
         self.assertIsNone(session.handing)
+
+    def test_the_back_fill_waits_for_binances_futures_data_limit_and_hands_every_row(self):
+        """#4226: the back-fill reads as the Feed does, within Binance's 1 000 requests in 5 minutes."""
+        now = [0.0]
+        waited: list[float] = []
+
+        def sleep(seconds):
+            waited.append(seconds)
+            now[0] += seconds
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        with mock.patch("engine.rest_pace.time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)):
+            self.assertTrue(rest_pace.reserve(klines.REST_BASE, rest_pace.FUTURES_DATA_PER_5_MINUTES - 4))
+            session, source, refused, seen, reads = self.recover()
+        self.assertIsNone(refused)
+        self.assertEqual(waited, [300.0], "one row fits; the next waits until the window frees")
+        self.assertEqual([item[1] for item in seen if item != "released" and item[0] == "row"], self.ROWS)
 
     def test_a_row_rest_cannot_give_refuses_before_anything_is_handed(self):
         def failing(iid, ts_event, wanted):

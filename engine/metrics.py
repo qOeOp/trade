@@ -30,8 +30,8 @@ from engine.strategy import Metrics, metrics_data_type
 
 PERIOD_NS = 5 * MINUTE_NS  # one row per five minutes
 VISIBLE_NS = 5 * MINUTE_NS  # ts_init less ts_event (market.export: create_time + 10 min less create_time + 5 min)
-# REST allows 1000 requests per 5 minutes per IP; a row costs 4 when published on time. A run reads within half of them
-# (engine.rest_pace.reserve), the rows of 125 contracts a period: past that, a row read too late is skipped.
+# REST allows 1000 requests per 5 minutes per IP; a row costs 4 when published on time. A run reads within them
+# (engine.rest_pace.reserve), the rows of 250 contracts a period: past that, a row read too late is skipped.
 RETRY_NS = 30 * 1_000_000_000
 # A row's first read, 240 s after its timestamp: REST has published it by then (above), and a row it has not yet is
 # read again RETRY_NS later and at ts_init. Reading at ts_init instead handed it over a read and a tick late (1 to 2 s,
@@ -122,8 +122,9 @@ class Feed:
         if not complete and now >= state["retry_ns"]:
             wanted = [name for name in ENDPOINTS if name not in state["found"]]
             if not rest_pace.reserve(klines.REST_BASE, len(wanted)):  # a later tick reads it, or the row is skipped
-                state["error"] = " (past this run's share of Binance's 1 000 futures/data requests in 5 minutes)"
+                state["error"] = " (past Binance's 1 000 futures/data requests in 5 minutes)"
                 return False
+            state["error"] = ""
 
             def work(state=state, ts_event=state["ts_event"]):
                 try:
