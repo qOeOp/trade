@@ -265,7 +265,7 @@ class Session:
     def hold(self, reason: str) -> None:
         """Hold this recovery of a source with the protocol, as one without it is held: a recovery that crossed a
         funding settlement (user decision 2026-11-17), and every later recovery of the run, whose held checkpoint has
-        the account and no source state (engine.paper.build_node). From here the run is a held one: `supported` is
+        the account and no source state (`__init__`). From here the run is a held one: `supported` is
         false for the cut, the pause and the end."""
         self.supported, self.fallen = False, reason
 
