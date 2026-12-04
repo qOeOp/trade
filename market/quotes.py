@@ -15,6 +15,7 @@ Prices are integers at the trade scale (files.TRADE_SCALE), as agg_trade stores 
 
 from __future__ import annotations
 
+from array import array
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -30,6 +31,7 @@ from shared.refusals import refuse
 
 
 RULE = "binance-aggtrades-bbo-v1"
+CHUNK = 1 << 16  # trades turned into Python ints at a time
 
 
 @dataclass
@@ -39,8 +41,8 @@ class State(aggtrades.State):
     ask: int | None = None
 
 
-def derive(table: pa.Table, tick: Decimal, state: State, label: str) -> tuple[list[tuple], dict]:
-    """The best bid/ask states of one day's aggTrades (agg_trade rows): [(agg_trade_id, ts, bid, ask)] at every
+def derive(table: pa.Table, tick: Decimal, state: State, label: str) -> tuple[pa.RecordBatch, dict]:
+    """The best bid/ask states of one day's aggTrades (agg_trade rows): (agg_trade_id, ts, bid, ask) rows at every
     change, with the day's readings, continuing `state` (updated in place). Refuses a sequence gap, a time
     reversal, a non-positive price increment, or one finer than the stored scale where a stale side is pushed."""
     if not isinstance(tick, Decimal) or tick <= 0:
@@ -68,33 +70,46 @@ def derive(table: pa.Table, tick: Decimal, state: State, label: str) -> tuple[li
         raise refuse("SOURCE_SHAPE", f"{label}: transact_time goes backwards", missing=(label,))
     if np.any(prices <= 0):
         raise refuse("SOURCE_SHAPE", f"{label}: a trade price is not positive", missing=(label,))
-    rows: list[tuple] = []
+    # The rule is sequential (a pushed side is carried until its own next trade), so it runs trade by trade, over
+    # CHUNK trades at a time with the changes kept as int64: a 5M-trade day as Python ints and tuples is over 1 GB.
+    changed, bids, asks = array("q"), array("q"), array("q")
     adjustments = 0
-    last = (state.bid, state.ask)
-    for identity, moment, maker, price in zip(ids.tolist(), times.tolist(), makers.tolist(), prices.tolist(),
-                                              strict=True):
-        if maker:
-            state.bid = price
-        else:
-            state.ask = price
-        if state.bid is None or state.ask is None:
-            continue
-        if state.bid >= state.ask:
-            if step is None:
-                raise refuse("SCALE_LOSS",
-                             f"{label}: price increment {tick} has more than {files.TRADE_SCALE} decimals",
-                             missing=(label,))
-            adjustments += 1
+    bid, ask = state.bid, state.ask
+    last_bid, last_ask = bid, ask
+    for begin in range(0, len(ids), CHUNK):
+        for at, (maker, price) in enumerate(zip(makers[begin:begin + CHUNK].tolist(),
+                                                prices[begin:begin + CHUNK].tolist(), strict=True), begin):
             if maker:
-                state.ask = state.bid + step
+                bid = price
             else:
-                state.bid = state.ask - step
-        if (state.bid, state.ask) != last:
-            rows.append((identity, moment, state.bid, state.ask))
-            last = (state.bid, state.ask)
+                ask = price
+            if bid is None or ask is None:
+                continue
+            if bid >= ask:
+                if step is None:
+                    state.bid, state.ask = bid, ask
+                    raise refuse("SCALE_LOSS",
+                                 f"{label}: price increment {tick} has more than {files.TRADE_SCALE} decimals",
+                                 missing=(label,))
+                adjustments += 1
+                if maker:
+                    ask = bid + step
+                else:
+                    bid = ask - step
+            if bid != last_bid or ask != last_ask:
+                changed.append(at)
+                bids.append(bid)
+                asks.append(ask)
+                last_bid, last_ask = bid, ask
+    state.bid, state.ask = bid, ask
+    kept = np.frombuffer(changed, np.int64)
+    rows = pa.RecordBatch.from_arrays(
+        [pa.array(ids[kept], files.INT), pa.array(times[kept], files.INT),
+         pa.array(np.frombuffer(bids, np.int64), files.INT), pa.array(np.frombuffer(asks, np.int64), files.INT)],
+        names=["agg_trade_id", "ts", "bid", "ask"])
     state.last_id, state.last_time, state.last_trade = int(ids[-1]), int(times[-1]), int(lasts[-1])
     gaps = np.diff(times)
-    readings = {"trades": int(len(ids)), "quote_changes": len(rows), "stale_side_adjustments": adjustments,
+    readings = {"trades": int(len(ids)), "quote_changes": rows.num_rows, "stale_side_adjustments": adjustments,
                 "minutes_with_trades": int(len(np.unique(times // 60_000))),
                 "trade_gap_max_ms": int(gaps.max()) if len(gaps) else 0,
                 "trade_gap_p99_ms": int(np.percentile(gaps, 99)) if len(gaps) else 0}
@@ -186,13 +201,11 @@ def quote_month(job: dict) -> dict:
         for low in range(start, end, DAY):
             day = clock.ms_day(low).isoformat()
             found, day_readings = derive(trades(low), tick, state, f"{symbol} {day}")
-            if found:
-                identities, times, bids, asks = zip(*found, strict=True)
+            if found.num_rows:
                 yield pa.RecordBatch.from_arrays(
-                    [pa.array([symbol] * len(found), pa.string()), pa.array(times, pa.int64()),
-                     pa.array(identities, pa.int64()), pa.array(bids, pa.int64()), pa.array(asks, pa.int64())],
+                    [pa.repeat(symbol, found.num_rows), found["ts"], found["agg_trade_id"], found["bid"], found["ask"]],
                     schema=files.QUOTE.schema)
-            written_rows += len(found)
+            written_rows += found.num_rows
             del found
             for key, value in day_readings.items():
                 readings[key] = max(readings[key], value) if key.startswith("trade_gap") else readings[key] + value
