@@ -3,12 +3,15 @@
 Set RESEARCH_OAUTH2_PROXY_BINARY to the binary extracted from the pinned image; this test uses no
 real identity, credential, exchange, ledger or public network. Normal unit runs skip the native probe.
 """
+import base64
+import hashlib
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import tempfile
@@ -26,6 +29,15 @@ PEOPLE = {
     "same-slug-elsewhere": ("other-org-member", ["other-org"], [("other-org", TEAM)]),
     "denied": ("somebody-else", [], []),
 }
+
+ALLOWED_SCRIPTS = set(re.findall(r"'(sha256-[A-Za-z0-9+/=]+)'", re.search(
+    r"script-src ([^;]+);", (Path(__file__).resolve().parents[2] / "deploy/remote/Caddyfile").read_text()).group(1)))
+
+
+def inline_scripts(page: bytes) -> list[str]:
+    """The CSP hash source of each inline script in a page."""
+    return ["sha256-" + base64.b64encode(hashlib.sha256(body).digest()).decode()
+            for body in re.findall(rb"<script[^>]*>(.*?)</script>", page, re.S)]
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -169,10 +181,12 @@ class RemoteAuthTests(unittest.TestCase):
     def test_anyone_outside_the_team_cannot_reach_upstream(self):
         before = len(self.web.hits)
         for token in ("denied", "outside-team", "same-slug-elsewhere"):
-            status, cookie, _ = self.login(token)
+            status, cookie, page = self.login(token)
             # Pinned GitHub restriction failures abort session enrichment (HTTP 500),
             # rather than issuing a session. Verify the denied upstream, not a guessed status.
             self.assertEqual(status, 500, token)
+            self.assertTrue(set(inline_scripts(page)) <= ALLOWED_SCRIPTS, "the Caddyfile's script-src allows the "
+                            "error page's inline script by its hash; a new OAuth2 Proxy needs the new hash there")
             self.assertEqual(self.get("/api/paper/runs", cookie)[0], 401, token)
         self.assertEqual(len(self.web.hits), before)
 

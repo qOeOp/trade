@@ -2,7 +2,7 @@
   "name": "ide-web",
   "private": true,
   "type": "module",
-  "description": "The web renderer of research-graph: one self-contained HTML page laid out like an IntelliJ IDE (Islands theme), served by ide.py serve.",
+  "description": "The web renderer of research-graph: a page laid out like an IntelliJ IDE (Islands theme), served by ide.py serve.",
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit && node scripts/check-rules.mjs && knip --no-progress && npm test",
@@ -53,7 +53,6 @@
     "knip": "6.44.2",
     "tailwindcss": "4.3.3",
     "typescript": "6.0.3",
-    "vite": "8.3.4",
-    "vite-plugin-singlefile": "2.3.3"
+    "vite": "8.3.4"
   }
 }

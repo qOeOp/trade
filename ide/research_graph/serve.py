@@ -56,9 +56,10 @@ the token is still put in the page by this service alone. Both this service and 
 `/api/about` also names the newest released version, the product's latest GitHub release read anonymously at
 most once an hour, so a deployment that does not follow versions is told it is behind.
 
-An answer goes gzipped to a browser that takes it: every JSON answer of at least 1 KB, and what the paper
-and overview services send, streams included. The page alone may be kept: it carries an ETag and is asked
-for again at each open, so an unchanged page costs a 304. Everything else stays `no-store`.
+An answer goes gzipped to a browser that takes it: every JSON answer and page file of at least 1 KB, and what the
+paper and overview services send, streams included. The page may be kept: it carries an ETag and is asked for again
+at each open, so an unchanged page costs a 304. The files under `/assets/` it names are kept for good, since a
+build names each by its content; a restart only sends the page again. Everything else stays `no-store`.
 """
 from __future__ import annotations
 
@@ -101,6 +102,9 @@ RESEARCH = "/api/research/"
 PAPER_BODY = 64 * 1024
 JSON = "application/json; charset=utf-8"
 GZIP_FROM = 1024  # below this an answer gains little from compressing
+ASSETS = "/assets/"
+ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+               ".png": "image/png", ".woff2": "font/woff2", ".otf": "font/otf"}
 PAPER_TOKEN = "X-Trade-Paper-Token"
 OVERVIEW = "/api/overview/"
 SETUP = "/api/setup/"
@@ -720,6 +724,17 @@ def _page() -> bytes:
     return render.built_page().encode()
 
 
+def _assets() -> dict[str, tuple[str, bytes, bytes | None]]:
+    """Each file under the built page's assets/ by its path: its type, its bytes and, for text of at least
+    GZIP_FROM bytes, those bytes gzipped."""
+    files = {}
+    for name, body in render.built_assets().items():
+        kind = ASSET_TYPES.get(Path(name).suffix, "application/octet-stream")
+        text = kind.startswith("text/") or kind == "image/svg+xml"
+        files[ASSETS + name] = (kind, body, gzip.compress(body, 6, mtime=0) if text and len(body) >= GZIP_FROM else None)
+    return files
+
+
 def _takes_gzip(accepted: str | None) -> bool:
     """Whether an Accept-Encoding header allows gzip (`gzip;q=0` refuses it)."""
     for item in (accepted or "").split(","):
@@ -758,6 +773,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
         return page
 
     page = b"" if dev_assets else dressed(_page())
+    assets = {} if dev_assets else _assets()
     zipped_page = gzip.compress(page, 6, mtime=0)
     page_tag = f'"{hashlib.sha256(page).hexdigest()[:32]}'
     # Each forwarded prefix: its service, the largest body it takes and the code of its absence.
@@ -795,6 +811,22 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             self.send_header("Content-Length", str(len(body)))
             if zipped:
                 self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def show_asset(self, path: str) -> None:
+            """A file the page names under assets/: its name changes with its content, so it is kept for good."""
+            kind, body, zipped = assets[path]
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if zipped is not None:
+                self.send_header("Vary", "Accept-Encoding")
+                if self.takes_gzip():
+                    body = zipped
+                    self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
@@ -981,6 +1013,9 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values and values[0]}
             if url.path == "/":
                 self.show_page()
+                return
+            if url.path in assets:
+                self.show_asset(url.path)
                 return
             if url.path == "/api/trial":
                 self.trial(query)

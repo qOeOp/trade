@@ -1,8 +1,8 @@
 """The built page of ide/web, which `ide.py serve` serves.
 
-The page is one self-contained HTML file that reads its view from the service. It is rebuilt with npm
-whenever the web sources differ from the ones it was built from, so the service never shows a stale
-page.
+The page is index.html and the hashed files under assets/ it names; it reads its view from the service. It is
+rebuilt with npm whenever the web sources differ from the ones it was built from, so the service never shows a
+stale page.
 """
 from __future__ import annotations
 
@@ -51,3 +51,9 @@ def built_page() -> str:
         subprocess.run([npm, "run", "build"], cwd=WEB, check=True, stdout=subprocess.DEVNULL)
         (PAGE.parent / BUILT_FROM).write_text(source + "\n")
     return PAGE.read_text()
+
+
+def built_assets() -> dict[str, bytes]:
+    """The files under the built page's assets/, by name; read after built_page(), which builds them with it."""
+    folder = PAGE.parent / "assets"
+    return {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()} if folder.is_dir() else {}

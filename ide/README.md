@@ -206,7 +206,7 @@ type, which the page draws by its own renderer.
 
 ## Renderer
 
-The page reads nothing but the view model. `research_graph/render.py` serves a self-contained HTML page built from [`web/`](web/) (React, React Flow, Tailwind, Radix
+The page reads nothing but the view model. `research_graph/render.py` builds the page (index.html and the hashed files under `assets/` it names, kept for good by the browser) from [`web/`](web/) (React, React Flow, Tailwind, Radix
 primitives, TanStack Table, visx, cmdk, CodeMirror; PP Supply Mono from `web/fonts/` for every Latin letter and digit, Inter's Latin subset for the few symbols it lacks,
 HarmonyOS Sans SC for Chinese, whose unicode-range slices load from jsDelivr only for the characters on screen
 (offline, Chinese falls back to the system face); its own npm

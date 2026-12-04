@@ -1,14 +1,11 @@
-import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { viteSingleFile } from "vite-plugin-singlefile";
 
 // HarmonyOS Sans SC sets the Chinese in ledger text. The npm package harmonyos-sans-sc-webfont-splitted
 // cuts each weight by unicode-range into 82 woff2 slices; fonts/harmonyos-sans-sc/ keeps its CSS for two
-// weights (the package is not installed: it declares its own build tool as a dependency). The page is
-// one file opened from disk, so the slices stay on jsDelivr at that version and a browser fetches only
-// those holding characters on screen; offline, Chinese falls through to the system face. The page sets
+// weights (the package is not installed: it declares its own build tool as a dependency). The slices stay
+// on jsDelivr at that version and a browser fetches only those holding characters on screen; offline, Chinese falls through to the system face. The page sets
 // only 400 and 600, so Regular and Medium cover it, split where Supply's are; size-adjust sizes its
 // Chinese beside Supply's letters.
 const HARMONY = "https://cdn.jsdelivr.net/npm/harmonyos-sans-sc-webfont-splitted@1.1.0/dist/";
@@ -34,23 +31,16 @@ function harmonyOsSans(): Plugin {
   };
 }
 
-// The tab's icons go into the page too: Vite leaves a favicon as a file of its own, which nothing would serve.
-function inlineIcons(): Plugin {
-  return {
-    name: "inline-icons",
-    transformIndexHtml: {
-      order: "pre",
-      handler: (html) => html.replace(/href="\/(src\/icons\/[^"]+\.svg)"/g, (_, path: string) =>
-        `href="data:image/svg+xml,${encodeURIComponent(readFileSync(new URL(path, import.meta.url), "utf8"))}"`),
-    },
-  };
-}
-
-// One self-contained index.html, the only file the Python service serves for the page. `npm run dev` serves the
-// sources on loopback for `ide.py serve --dev-assets`, which puts the page's token in and is the only origin a
-// browser opens; this server has no /api of its own.
+// index.html and the hashed files under assets/ it names, which the Python service serves (index.html read at each
+// open, assets/ kept for good). Fonts stay inside the stylesheet, as they were inside the page: a browser asks for a
+// face only when text first needs it, and a page left open across a release would ask the next version for a file
+// it no longer has. `npm run dev` serves the sources on loopback for `ide.py serve --dev-assets`, which puts the
+// page's token in and is the only origin a browser opens; this server has no /api of its own.
 export default defineConfig({
-  plugins: [inlineIcons(), harmonyOsSans(), react(), tailwindcss(), viteSingleFile()],
-  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 4096 },
+  plugins: [harmonyOsSans(), react(), tailwindcss()],
+  build: {
+    outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 4096,
+    assetsInlineLimit: (file) => /\.(otf|woff2?)$/.test(file) || undefined,
+  },
   server: { host: "127.0.0.1", port: 5173, strictPort: true },
 });

@@ -9,7 +9,7 @@ export type TranslationReply = { id: number } & (
   | { kind: "error"; message: string }
 );
 
-// Keep the runtime external to the single-file page; input text only crosses the local worker boundary.
+// Keep the runtime external to the page; input text only crosses the local worker boundary.
 const RUNTIME = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js";
 // Same turn structure as the published template, with the domain glossary in its translator instruction.
 const TRADING_TEMPLATE = `{{ bos_token }}<start_of_turn>user
