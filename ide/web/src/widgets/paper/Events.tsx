@@ -1,8 +1,8 @@
 import { clockTime, dateTime, displayDay, TIME_ZONE_LABEL } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { precisions, symbolOf, type JournalLine } from "../../lib/paperApi";
-import { CATEGORIES, CATEGORY_LABEL, categoryOf, describe, eventMs, utcDay } from "../../model/paper";
+import { precisions, type JournalLine } from "../../lib/paperApi";
+import { CATEGORIES, CATEGORY_LABEL, categoryOf, contractOf, describe, eventMs, utcDay } from "../../model/paper";
 import { bracket, bracketStatus, grouped, lineStatus, type Status } from "../../model/events";
 import { Icon } from "../../icons/Icon";
 import { Chips, PillButton } from "../../ui/Tabs";
@@ -16,7 +16,7 @@ const GRID = "grid h-(--form-h) cursor-default grid-cols-[1rem_3rem_6rem_5.5rem_
 
 /** The run's events of the contract in scope (run-wide events always show). */
 function useScoped(lines: readonly JournalLine[], only: string | null) {
-  return useMemo(() => lines.filter((l) => categoryOf(l) !== null && (!only || !l.instrument_id || symbolOf(l.instrument_id) === only)), [lines, only]);
+  return useMemo(() => lines.filter((l) => categoryOf(l) !== null && (!only || !contractOf(l) || contractOf(l) === only)), [lines, only]);
 }
 
 /** The events' filter: a chip per category with its count. */
@@ -49,7 +49,7 @@ function Row({ line, onClick, picked, gutter, category, text, status, title }: {
     <div ref={ref} role="row" onClick={onClick} title={title} data-selected={picked ? "" : undefined} className={GRID}>
       <span className="grid place-items-center text-icon">{gutter ?? (c === "strategy" && <i className="hidden size-1.5 rounded-full bg-event @max-md/page:block" />)}</span>
       <span title={dateTime(eventMs(line), zone)} className="font-mono text-small text-fg-faint">{clockTime(eventMs(line), zone)}</span>
-      <span className="truncate font-mono text-small @max-md/page:hidden">{symbolOf(line.instrument_id) || ""}</span>
+      <span className="truncate font-mono text-small @max-md/page:hidden">{contractOf(line)}</span>
       <span className="flex items-center gap-1.5 text-small text-fg-muted @max-md/page:hidden">{c === "strategy" && <i className="-ml-3 size-1.5 shrink-0 rounded-full bg-event" />}{category ?? (c ? CATEGORY_LABEL[c] : "")}</span>
       <span className="flex min-w-0 items-center gap-2"><span className={`truncate ${line.kind === "data_gap" ? "text-fail-fg" : ""}`}>{text}</span><Chip status={status} /></span>
     </div>

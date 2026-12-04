@@ -9,17 +9,23 @@ export const CATEGORIES: readonly Category[] = ["system", "data", "order", "posi
 export const CATEGORY_LABEL: Record<Category, string> = {
   system: "System", data: "Data", order: "Orders", position: "Positions", account: "Account", strategy: "Strategy", lifecycle: "Lifecycle",
 };
+// Every kind a Paper run journals is here or named as not an event (tests/paper/test_journal_kinds_on_page.py).
 const KIND: Record<string, Category> = {
-  started: "system", waiting: "system", socket: "system", stop_requested: "system", stopping: "system",
-  summary_written: "system", stopped_before_start: "system", data_gap: "data", order: "order",
-  position: "position", funding_settlement: "account", protection_gap: "strategy", refusal: "strategy",
-  instrument_status: "lifecycle", restart: "system",
+  started: "system", waiting: "system", resumed: "system", socket: "system", kline_socket: "system",
+  stop_requested: "system", stopping: "system", summary_written: "system", reports_failed: "system", restart: "system",
+  data_gap: "data", bar_repeated: "data", late_aggregate: "data", metrics_unsubscribed: "data",
+  order: "order", release_late: "order", position: "position", funding_settlement: "account",
+  protection_gap: "strategy", refusal: "strategy", entry_not_sent: "strategy",
+  instrument_status: "lifecycle", membership: "lifecycle", membership_stale: "lifecycle",
 };
 /** A funding settlement no position was held at: the journal keeps one per contract and funding hour. */
 export const flatSettlement = (line: JournalLine) =>
   line.kind === "funding_settlement" && Array.isArray(line.positions) && !line.positions.length;
-/** A line's category in the Events list; bars, minute snapshots and flat settlements are not events. */
+/** A line's category in the Events list; bars, metrics, warm-up digests, minute snapshots and flat settlements are
+ *  not events. */
 export const categoryOf = (line: JournalLine): Category | null => (flatSettlement(line) ? null : KIND[line.kind] ?? null);
+/** A line's contract: its instrument, else the symbol or bar type it names; "" for a run-wide line. */
+export const contractOf = (line: JournalLine) => symbolOf(line.instrument_id ?? line.symbol ?? line.bar_type);
 
 const MS = 1e6;
 /** When the event happened, in ms: the venue's stamp where it has one, else the runner's clock. */
@@ -48,6 +54,13 @@ const NONE: Precision = { price: -1, size: -1 };
 const BY: Record<string, string> = { STOP_FILE: "by you", DURATION: "at its set duration", SIGTERM: "by a Docker or host restart", KILLED: "by a Docker or host restart", SIGINT: "by an interrupt", HELD_FLAT: "once its held positions closed" };
 const by = (reason: unknown) => BY[String(reason)] ?? `by ${word(reason).toLowerCase()}`;
 
+/** A bar type as its period: BTCUSDT-PERP.BINANCE-5-MINUTE-LAST-EXTERNAL, or -5-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL
+ *  as Paper aggregates it, → 5-minute bar. */
+const bar = (type: unknown) => {
+  const t = String(type ?? ""), m = /-(\d+)-([A-Z]+)-/.exec(t);
+  return m ? `${m[1]}-${m[2]!.toLowerCase()} bar` : `Bar ${t}`;
+};
+
 /** One line in words, without its time, contract or category; prices and sizes in the contract's decimals. */
 export function describe(line: JournalLine, digits: ReadonlyMap<string, Precision> = new Map(), zone: TimeZone = "UTC"): string {
   const f = line, d = digits.get(symbolOf(line.instrument_id)) ?? NONE;
@@ -66,6 +79,15 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
       return `${what} ${word(f.side).toLowerCase()} ${fixed(Math.abs(amount(f.signed_qty) ?? 0), d.size)}${f.avg_px_open ? ` · avg ${fixed(f.avg_px_open, d.price)}` : ""}`;
     }
     case "data_gap": return `${f.missing_bars} one-minute bars missing`;
+    case "bar_repeated": return `${bar(f.bar_type)} sent again, not passed to the strategy`;
+    case "late_aggregate": return `${bar(f.bar_type)} came late`;
+    case "metrics_unsubscribed": return "Metrics no longer followed";
+    case "release_late": return `Fill of ${f.client_order_id} reached the cache after its bar's callbacks ran`;
+    case "entry_not_sent": return `Entry ${f.client_order_id} not sent: ${f.code === "PAPER_NOT_A_MEMBER" ? "not in the universe now" : String(f.reason ?? f.code)}`;
+    case "membership": return `${f.member ? "In" : "Out of"} the ${f.month} universe`;
+    case "membership_stale": return `The ${f.month} universe is not there yet`;
+    case "resumed": return "Resumed from its checkpoint";
+    case "reports_failed": return `Native reports not written: ${f.error}`;
     case "kline_socket": return f.state === "up" ? "Binance send-time stream connected" : `Binance send-time stream ${f.reason === "error" ? "failed" : String(f.reason ?? "down")}`;
     case "socket": return `${String(f.endpoint ?? "").replace(/^binance-futures-/, "Binance ").replace(/-/g, " ")} ${word(f.state).toLowerCase()}`;
     case "funding_settlement": return `Funding settled at ${f.stream_rate}, mark ${f.mark ?? "unknown"}`;
@@ -76,7 +98,6 @@ export function describe(line: JournalLine, digits: ReadonlyMap<string, Precisio
     case "stop_requested": return `Stop requested ${by(f.reason)}, ${plural(Number(f.open_orders ?? 0), "working order")}`;
     case "stopping": return `Stopping, ${f.open_orders} working orders left`;
     case "summary_written": return "Summary written";
-    case "stopped_before_start": return `Stopped before the start ${by(f.reason)}`;
     case "instrument_status": return String(f.status ?? "").slice(0, 120);
     case "restart": {
       const on = Array.isArray(f.symbols) ? ` · ${plural(f.symbols.length, "contract")}` : "";

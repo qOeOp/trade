@@ -353,11 +353,7 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
     elif audited is not None and audited["passed"] is None:
         reasons.append("AUDIT_NOT_RUN")
     kinds = Counter(line["kind"] for line in lines)
-    for line in lines:
-        if line["kind"] == "refusal":
-            reasons.append(f"REFUSED:{line.get('code')}")
-        elif line["kind"] == "stopped_before_start":
-            reasons.append("STOPPED_BEFORE_START")
+    reasons.extend(f"REFUSED:{line.get('code')}" for line in lines if line["kind"] == "refusal")
     started = next((line for line in lines if line["kind"] == "started"), None)
     if started is not None and started.get("source_sha256") != row["source_sha256"]:
         reasons.append("SOURCE_MISMATCH")
