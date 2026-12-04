@@ -25,8 +25,9 @@ class StageCommandTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for name in ("reports", "audit"):
+        for name in ("reports", "audit", "a,type=volume"):
             (self.root / name).mkdir()
+        (self.root / "linked").symlink_to(self.root / "a,type=volume")  # its --mount source would carry the comma
         self.layout = LAYOUT
 
     def command(self, mounts, module=None, argv=("--run", "/native/reports")):
@@ -48,6 +49,9 @@ class StageCommandTests(unittest.TestCase):
                  ({}, [(self.root / "reports", "/reports/.", True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "reports", "/reports", True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "reports", "inputs", True), reports], "MOUNT_TARGET_INVALID"),
+                 ({}, [(self.root / "linked", "/inputs", True), reports], "MOUNT_TARGET_INVALID"),
+                 ({}, [(self.root / "reports", "/inputs\n", True), reports], "MOUNT_TARGET_INVALID"),
+                 ({}, [(self.root / "reports", '/in"puts', True), reports], "MOUNT_TARGET_INVALID"),
                  ({}, [(self.root / "reports", "/native/reports", False), reports], "MOUNT_WRITABLE_NOT_REPORTS"),
                  ({}, [(self.root / "reports", "/native/reports", True)], "REPORTS_MOUNT_MISSING"),
                  ({"argv": ["--run", 1]}, [reports], "ARGV_INVALID")]
