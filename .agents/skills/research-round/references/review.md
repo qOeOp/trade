@@ -13,7 +13,8 @@ how much); each development year's return against the annual target and its seal
 (`mark_max_drawdown`, never recomputed) against the drawdown target, the worst year and the return
 without the best year (`dev_years`), and under two years the worst quarter and the return without
 the best quarter (`dev_quarters`); with several contracts, `net_without_top_instrument`; Sharpe;
-plan win rate; costs; capital use and exposure; the profit mechanism and its profit-source split;
+plan win rate; costs, and in each year of `closed_by_year` fill commissions less reported funding as a
+share of `price_pnl_usdt` (gross price P&L; none where that is not positive); capital use and exposure; the profit mechanism and its profit-source split;
 and the uncertainty against its control (or the comparison's diagnosis). A reading the product left
 empty, or that needs a missing exposure table, stays empty with the reason; never estimate it or
 show a number the reports do not have.
@@ -31,7 +32,11 @@ never their numbers, which your message to the user gives under the reports' nam
 the rest instead of restating it. Among candidates that differ only in constants
 and that their comparisons leave undistinguished, recommend one whose neighbours on each changed
 constant also hold up, not the highest reading, and give the neighbours' range of Sharpe and annual
-return beside it in your message, not the body. State trade-offs and retained references; invalid or diagnostic-only runs stay separate and are
+return beside it in your message, not the body. Among any candidates their comparisons leave
+undistinguished, prefer the lower cost share and the one fewer revisions from the line's root (its
+`candidate` parent chain in `research graph --line LINE`), stating the trade-off where they disagree:
+costlier variants and longer searches lost more out of sample. Your message gives each recommended
+candidate's depth. State trade-offs and retained references; invalid or diagnostic-only runs stay separate and are
 not recommended.
 
 A candidate whose `fee_stress.breakeven_fee_multiple` is below about 1.5, or whose
