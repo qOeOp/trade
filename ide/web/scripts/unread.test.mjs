@@ -51,7 +51,9 @@ for (const [name, fetch, why] of cases) test(`${name}: the notes say why`, async
 
 const plain = (value) => JSON.parse(JSON.stringify(value));  // out of the vm context
 test("a refusal keeps the steps the product names, and the History page shows them under it (#4179)", async () => {
-  const steps = ["Import a month with `market import`."];
+  // shared/refusals.py's steps for MARKET_DAY_UNRESOLVED on an empty market (the first two of three).
+  const steps = ["Pass head or a market day (YYYY-MM-DD) of the market; `market coverage` without --market-day prints the newest as market_day.",
+                 "A market that is still empty (MARKET_EMPTY in the message) has no market day: import two months with `market import` first (the first has no members)."];
   const refusal = { code: "MARKET_DAY_UNRESOLVED", message: "market reference None did not resolve (MARKET_EMPTY)", next_actions: steps };
   assert.deepEqual(plain(await read(answer(400, refusal))), { kind: "refused", code: refusal.code, message: refusal.message, next: steps });
   assert.deepEqual(plain((await read(answer(400, { code: "LINE_UNKNOWN", message: "x" }))).next), [], "a refusal naming none");
@@ -68,5 +70,5 @@ test("a refusal keeps the steps the product names, and the History page shows th
   } }).namespace("widgets/history/HistoryPage.tsx");
   const page = renderToStaticMarkup(createElement(HistoryPage)).split(/<[^>]*>/).join("");
   assert.ok(page.includes("Can't read the history tests") || page.includes("Can&#x27;t read the history tests"), page);
-  assert.ok(page.includes("Import a month with market import."), page);
+  assert.ok(page.includes("import two months with market import first"), page);
 });
