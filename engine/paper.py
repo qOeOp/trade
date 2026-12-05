@@ -740,16 +740,17 @@ class Recorder(DataActor):
     def on_funding_rate(self, update):
         release_before(update)
         iid = str(update.instrument_id)
-        settled = self.cadence.setdefault(iid, Cadence()).funding(update)
-        if settled is None:
+        passed = self.cadence.setdefault(iid, Cadence()).funding(update)
+        if not passed:
             return
         positions = [{"position_id": str(position.id), "signed_qty": str(position.signed_qty)}
                      for position in self.cache.positions_open(instrument_id=update.instrument_id)]
         mark = self.marks.get(iid)
-        record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
-                  "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
-                  "positions": positions}
-        journal("funding_settlement", **record)
+        for settled in passed:
+            record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
+                      "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
+                      "positions": positions}
+            journal("funding_settlement", **record)
 
     def _check_terms(self) -> None:
         """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
@@ -1172,6 +1173,7 @@ def _run(args) -> bool:
             journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
+        Cadence.published = functools.partial(history.published_settlements, proxy_url=args.proxy_url)
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=SESSION),
                        read_metrics=functools.partial(metrics.read, proxy_url=args.proxy_url),
