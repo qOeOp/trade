@@ -199,20 +199,24 @@ class Notices(unittest.TestCase):
 
     def test_a_running_paper_run_without_a_bar_for_half_an_hour_is_sent_once_while_it_lasts(self):
         """A runner that is up while its data stopped stayed silent outside the Paper page (#4288)."""
-        def run(paper_id, last, state="running"):
+        def run(paper_id, last, state="running", start=None):
             return {"id": paper_id, "candidate": "rsi2@3", "state": state, "recovery": None, "unprotected": [],
-                    "last": last}
+                    "last": last, "start": start}
         stalled = run(7, NOW - 45 * 60 * 10**9)
-        runs = [stalled, run(8, NOW - 29 * 60 * 10**9), run(9, None),  # fresh enough; before its first bar
-                run(10, NOW - 2 * HOUR, state="stopping")]
+        runs = [stalled, run(8, NOW - 29 * 60 * 10**9), run(9, None),  # fresh enough; no first bar or start known
+                run(10, NOW - 2 * HOUR, state="stopping"),
+                run(11, None, start=NOW - HOUR),  # its data never started
+                run(12, None, start=NOW + HOUR)]  # still warming up
         self.tick(runs=runs)
         self.tick(runs=runs)
         self.assertEqual(self.call.texts(), [
             "Paper run 7 (rsi2@3) is running but has had no bar for 45 minutes. Its runner is up and its data "
-            "stopped; see the Paper page and the runner log."])
+            "stopped; see the Paper page and the runner log.",
+            "Paper run 11 (rsi2@3) is running but its first bar has not come 60 minutes after its scheduled start. "
+            "Its runner is up and its data never started; see the Paper page and the runner log."])
         self.tick(runs=[run(7, NOW - 60 * 10**9)])  # bars arrive again: cleared
         self.tick(runs=[stalled])
-        self.assertEqual(len(self.call.texts()), 2, "again only after it cleared")
+        self.assertEqual(len(self.call.texts()), 3, "again only after it cleared")
 
     def test_a_held_runs_unprotected_position_is_sent_once_while_it_lasts(self):
         """User 2026-11-17: a held position with no working stop stays held and is named at once."""
