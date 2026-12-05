@@ -172,3 +172,31 @@ test("the Runs page heads a selected version's unread or missing chart with its 
   items = [];
   assert.match(draw({ version: null }), /No versions to show/, "no lineage to pick from on a view without versions");
 });
+
+test("the Trades window says why there is no paper run except beside the Runs page, which says it", async () => {
+  let runsPage = true;
+  const { TradesWindow } = await loader({ stubs: {
+    "state/atom": { useAtom: () => "trades" },
+    "state/backtest": { backtestNote: () => null, useBacktest: () => null },
+    "state/paper": { usePaperService: () => "absent" },
+    "state/paperStream": { tradesTab: {} },
+    "state/compare": { useComparison: () => null },
+    "state/runData": { useRunData: () => null },
+    "state/shown": { useShown: () => ({ stage: null, trial: null }) },
+    "state/shell": { useOnRunsPage: () => runsPage },
+    "state/stage": { paperTab: {} },
+    "widgets/paper/Cycles": { Cycles: empty },
+    "widgets/paper/Events": { Events: empty, EventsTools: empty },
+    "widgets/paper/Orders": { Orders: empty, useOrders: () => [] },
+    "widgets/paper/Exceptions": { Exceptions: empty, exceptionsText: () => "", raised: () => [], scoped: () => [] },
+    "widgets/paper/Compare": { Compare: empty, CompareTools: empty },
+    "widgets/paper/Trades": { Trades: empty, useTradeRows: () => [] },
+    "widgets/paper/Logs": { Logs: empty },
+    "widgets/live/LiveTrades": { LiveTrades: empty, LiveTradesTools: empty },
+  } }).namespace("widgets/paper/TradesWindow.tsx");
+  const draw = () => renderToStaticMarkup(createElement(TradesWindow));
+  assert.match(draw(), /No paper run/);
+  assert.doesNotMatch(draw(), /not served/, "said once, by the Runs page");
+  runsPage = false;
+  assert.match(draw(), /Paper runs are not served by this IDE/, "the History page has no Runs page to say it");
+});

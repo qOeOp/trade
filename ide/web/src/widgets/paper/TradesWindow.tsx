@@ -10,6 +10,7 @@ import { tradesTab, type Stream } from "../../state/paperStream";
 import { useComparison } from "../../state/compare";
 import { useRunData } from "../../state/runData";
 import { useShown } from "../../state/shown";
+import { useOnRunsPage } from "../../state/shell";
 import { paperTab } from "../../state/stage";
 import { Cycles } from "./Cycles";
 import { Events, EventsTools } from "./Events";
@@ -79,7 +80,7 @@ const Note = ({ children }: { children: string }) => <p className="grid h-full p
  *  sealed, of the contract the chart shows or of all on Equity. */
 export function TradesWindow() {
   const { stage, s, only, tab, failures, sealed, candidate } = useScope(), r = useComparison(), service = usePaperService();
-  const { trial } = useShown(), backtest = useBacktest();
+  const { trial } = useShown(), backtest = useBacktest(), runsPage = useOnRunsPage();
   const digits = useMemo(() => precisions(s?.lines ?? []), [s?.lines]);
   if (stage === "live") return <LiveTrades />;
   if (stage === "backtest") {
@@ -88,7 +89,8 @@ export function TradesWindow() {
     return <Note>{backtestNote(backtest, trial?.trial_id ?? 0) ?? ""}</Note>;
   }
   if (!s) {
-    if (service === "absent") return <Note>No paper run</Note>;  // the Runs page says why
+    // The Runs page beside it says why; the History page does not.
+    if (service === "absent") return <Note>{runsPage ? "No paper run" : "Paper runs are not served by this IDE"}</Note>;
     if (service === "offline") return <Note>Paper service offline. Reconnecting automatically.</Note>;
     if (stage === null && service !== "checking") return <Note>No research run and no paper run</Note>;
     return <TableSkeleton rows={4} />;

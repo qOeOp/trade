@@ -25,6 +25,8 @@ test("20261113-106: the recommended menu names the trial it starts after, not it
   assert.match(html, /from trial 140 ·/, "the trial number at x 4, as the ruler labels that column");
   assert.match(html, /from trial - ·/, "before the line's first trial there is none");
   assert.doesNotMatch(html, /from trial 4 /);
+  widgets.summary.trial_counts = { research_trials: 1 };
+  assert.match(renderToStaticMarkup(createElement(RecommendationWidget)), /picked from 1 run(?!s)/);
 });
 
 test("20261113-106: a sealed run without a plan win rate shows none, never the closed-trade win rate", async () => {
