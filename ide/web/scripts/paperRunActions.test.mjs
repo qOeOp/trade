@@ -15,7 +15,7 @@ async function load(refused = null) {
     "ui/ContextMenu": { Menu: () => null, MenuItem: () => null, MenuSeparator: () => null }, "state/timeZone": { useTimeZone: () => "UTC" },
     "icons/Icon": { Icon: () => null }, "ui/Tip": { Tip: ({ children }) => children },
     // A server render reads each atom as it stands.
-    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() }, "state/phone": { phoneNow: () => false, usePhone: () => false }, "state/stage": { chooseRun() {}, pickWanted() {} },
+    "state/atom": { atom: (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; }, useAtom: (a) => a.get() }, "state/phone": { phoneNow: () => false, usePhone: () => false, openRun() {} }, "state/stage": { chooseRun() {}, pickWanted() {} },
     "state/shell": { showRunsPage() {} }, "state/session": { sessionRequired: { set() {} } }, "lib/paperApi": { ...await real("lib/paperApi.ts"),
     async paperApi(path, init) {
       const busy = [paper.stopping, paper.resuming, paper.deleting].map((a) => [...a.get()]);

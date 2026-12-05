@@ -3,6 +3,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
+import { phoneNow } from "../../state/phone";
 import { deleteDialog, deletePaper, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
@@ -10,7 +11,8 @@ import { Skeleton } from "../../ui/Missing";
 import { HeldLine } from "../../ui/PhoneParts";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
- *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice. */
+ *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
+ *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. */
 function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
@@ -37,7 +39,7 @@ function StartDialog({ candidate }: { candidate: string }) {
     if (started) startDialog.set(null);
   };
   return (
-    <Dialog.Content className={PANEL} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
+    <Dialog.Content className={PANEL} onOpenAutoFocus={(e) => { if (phoneNow()) e.preventDefault(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
       <Dialog.Title className="text-ui font-semibold">Run paper</Dialog.Title>
       <Dialog.Description className="font-mono text-fg-muted">{candidate}</Dialog.Description>
       <label className="block space-y-1">

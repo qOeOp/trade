@@ -8,7 +8,7 @@ import { polled } from "../lib/polled";
 import { ACTIVE } from "../model/chain";
 import { full as fullMemory } from "../model/paperMemory";
 import { atom, useAtom } from "./atom";
-import { phoneNow } from "./phone";
+import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
 import { confirmStart, pendingStart, unconfirmedStarts, unsettled, type PendingStart, type Scope } from "../lib/pendingStarts";
@@ -125,7 +125,7 @@ export const activeRun = (listing: Listing | null, candidate: string) =>
 export const full = (listing: Listing | null) => fullMemory(listing?.memory);
 
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
- *  Runs page then shows it. */
+ *  Runs page then shows it, or on a phone the run's page. */
 export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
   if (starting.get().has(candidate)) return false;
   if (isStarting(candidate)) {  // from another page or device: the daemon would refuse it the same way
@@ -145,9 +145,12 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
     say(`Paper start accepted · ${candidate} · ${listed} · checking server status`);
     await refreshRuns();
-    const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
-    if (started) chooseRun(started);
-    showRunsPage();
+    if (phoneNow()) openRun({ kind: "paper", id: run.paper_id });
+    else {
+      const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
+      if (started) chooseRun(started);
+      showRunsPage();
+    }
     return true;
   } catch (error) {
     if (error instanceof ApiError && !unsettled(error.code)) confirmStart(pending.op_id);

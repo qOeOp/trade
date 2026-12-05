@@ -18,6 +18,7 @@ async function dialog(clicked, listed, doomed = null) {
   const { namespace } = loader({ stubs: {
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
+    "state/phone": { phoneNow: () => false },
     "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed },
       usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
       deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {}, useStarting: () => false },

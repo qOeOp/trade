@@ -21,6 +21,7 @@ test("a second Cmd+Enter during a start sends nothing and keeps the dialog busy"
     react: hooks,
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
+    "state/phone": { phoneNow: () => false },
     // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
     "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
       usePaperRuns: () => ({ runs: [], running: 0, memory: null, starting: [] }),
