@@ -24,7 +24,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import new_paper_session, paper_start, refused
+from tests.helpers import READ_WAIT_S, new_paper_session, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -805,7 +805,7 @@ class InterruptionReadTests(unittest.TestCase):
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
-        state["thread"].exception(5)
+        state["thread"].exception(READ_WAIT_S)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})
 
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).

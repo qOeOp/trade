@@ -28,7 +28,7 @@ from engine.config import Refusal
 from engine.live_venue import Credentials
 from engine.load import load_strategy, source_findings
 from tests.engine import test_fill_model as fixture
-from tests.helpers import paper_start
+from tests.helpers import READ_WAIT_S, paper_start
 from tests.engine.test_warmup import binance, funding_page
 from tests.engine.test_live_venue import MARKET_DAY
 
@@ -148,7 +148,7 @@ class ConstructionTests(unittest.TestCase):
             engine.clear_data()
 
         feed(at, at + history.SETTLE_NS)
-        history.STATES["SOURCE-001"]["thread"].exception(5)
+        history.STATES["SOURCE-001"]["thread"].exception(READ_WAIT_S)
         feed(*(at + history.SETTLE_NS + index * 200_000_000 for index in range(1, 10)))
         self.assertEqual(loaded.strategy_class.seen, [("history", [day - 86_400_000_000_000 - 1_000_000,
                                                                    day - 1_000_000]), ("start",)])
@@ -223,7 +223,7 @@ class ConstructionTests(unittest.TestCase):
 
             feed(at, at + 1_000_000_000, at + history.SETTLE_NS)
             if history.STATES["SOURCE-001"]["thread"]:
-                history.STATES["SOURCE-001"]["thread"].exception(5)
+                history.STATES["SOURCE-001"]["thread"].exception(READ_WAIT_S)
             seconds = at + history.SETTLE_NS + 200_000_000
             feed(*(seconds + index * 200_000_000 for index in range(30)))
             feed(*(at + interval + index * 1_000_000_000 for index in (-2, -1, 0, 1, 2)))
