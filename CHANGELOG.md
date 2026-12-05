@@ -45,6 +45,38 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.8 (2026-12-05)
+
+- The deflated Sharpe (`research status`, `research history`) scales the variance of a run's daily Sharpe ratio by
+  Lo (2002)'s serial-correlation factor 1 + 2 Σ ρ_k over the lags `sharpe_lo` reads; it assumed independent days, so
+  a single serially correlated trial (AR(1) 0.3–0.5) read 0.95 or more 2.4–3.4 times as often as nominal. A series
+  whose factor is not positive has no deflated Sharpe (#4548).
+- `line history` without `--market-day` runs at the line's own market day instead of the market's newest, and
+  `line close` plans the closing history test at that day too: a pool line's runs fix the lifecycle bundle of that
+  day, which no other day loads, so the default was refused `LIFECYCLE_INPUT` for every line whose market had moved
+  on. The `LIFECYCLE_INPUT` repair names that case (#4549).
+- A termination finding (`POSITION_OPEN_AT_TERMINATION`, `ORDER_OPEN_AT_TERMINATION`, `LATE_ORDER_EVENT`) names the
+  termination's source after its time: the notices of its lifecycle episode, or "derived from the data end" for a
+  contract whose stored trades stopped; before, both read alike, so an input defect could pass for a
+  real delisting (#4553).
+- research-start: the Goal objective the Agent writes now also says it decides what its authority covers and asks
+  only what blocks the line. The host keeps the Goal when it compacts context and drops skill text, so the rule is still
+  there in long sessions (#4555).
+- The comparison's studentized interval (`mean_log_studentized_interval` of `hypothesis compare` and the out-of-sample
+  report) is symmetric about the observed mean, its half-width the 1 − alpha quantile of the absolute studentized
+  resample means; the equal-tailed one excluded zero about 9% of the time instead of 5% on zero-edge differences that
+  are flat on most days, as most real candidate–control differences are (#4557).
+- A release rollback finishes when the previous Paper controller cannot stay up on its own image. That means it does
+  not answer within its warm window, and Docker's restart policy has restarted it since it was last started. The
+  Paper rollback ends on its route, container and protected checks. The Web rollback leaves out its two Paper reads
+  (`/api/paper/runs` and `/api/paper/health`) and warms the newest line, and the version is marked failed. Before,
+  such a rollback never cleared its journal, so every tick failed on the same probe and no newer version, including
+  the one that fixes the controller, was released (#4575).
+- `research state`'s `iteration.retunes` counts a registration whose candidates change only a number spelled as a
+  call's string argument (`Decimal("0.07")` to `Decimal("0.06")`, `Price.from_str("0.10")`) as a retune; before, it
+  read such a change as a rule change, so research-round's cap of two retunes per core never fired for strategies
+  that write their sizing constants as `Decimal("…")` (#4554). A number string outside a call stays a string.
+
 ## 0.6.7 (2026-12-05)
 
 - `doctor.py run` runs its command in a detached worktree of `--tree`, the working directory and first on the import
