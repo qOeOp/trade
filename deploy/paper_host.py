@@ -43,17 +43,17 @@ except Exception as e:
  out={"status":None,"error":type(e).__name__}
 print(json.dumps(out))
 """
-# Run in a Paper controller: the runs it has not sealed (id, candidate, state); with `stop`, it first asks the controller
-# to stop each one (paper serve's POST .../stop, whose `paper stop` cancels the run's working orders and seals it with
-# its journal and runner log). Like CONTROLLER_PROBE: a stop's or the listing's HTTP status, or the error class.
-CONTROLLER_STOP = """import json,sys,urllib.error,urllib.request
+# Run in a Paper controller: the runs it has not sealed (id, candidate, state), each asked to stop (paper serve's POST
+# .../stop, whose `paper stop` cancels the run's working orders and seals it with its journal and runner log). Like
+# CONTROLLER_PROBE: a stop's or the listing's HTTP status, or the error class.
+CONTROLLER_STOP = """import json,urllib.error,urllib.request
 base,head="http://127.0.0.1:8767/api/paper/runs",{"Host":"paper:8767","Content-Type":"application/json"}
 def call(url,data=None):
  with urllib.request.urlopen(urllib.request.Request(url,data=data,headers=head),timeout=60) as r:
   return json.load(r)
 try:
  runs=[{"id":int(x["paper_id"]),"candidate":x.get("candidate"),"state":x["state"]} for x in call(base)["runs"] if x["state"]!="sealed"]
- for x in runs if sys.argv[1:]==["stop"] else ():
+ for x in runs:
   try:
    call(base+"/"+str(x["id"])+"/stop",b"{}"); x["stop"]=202
   except urllib.error.HTTPError as e:
@@ -72,11 +72,11 @@ DATABASES = ("research", "paper")
 GENERATION = re.compile(r"[0-9]{1,4}\Z")
 
 
-def open_runs(docker, name: str, stop: bool = False) -> list[dict]:
-    """The runs Paper controller `name` has not sealed, each asked to stop first with `stop` (CONTROLLER_STOP): a new
+def open_runs(docker, name: str) -> list[dict]:
+    """The runs Paper controller `name` has not sealed, each asked to stop first (CONTROLLER_STOP): a new
     data generation's cutover ends the old generation's runs this way (the owner, 2026-12-01). `docker(*args)` returns
     what the command printed."""
-    value = json.loads(docker("exec", name, "python", "-c", CONTROLLER_STOP, *(["stop"] if stop else [])))
+    value = json.loads(docker("exec", name, "python", "-c", CONTROLLER_STOP))
     if value.get("status") != 200 or not isinstance(value.get("runs"), list):
         raise RuntimeError(f"the Paper controller {name} did not list its runs ({answered(value)})")
     return value["runs"]
@@ -308,7 +308,7 @@ class PaperHost(DockerHost):
 
     def stop_runs(self) -> list[dict]:
         """The routed controller's runs not sealed yet, each asked to stop (open_runs)."""
-        return open_runs(lambda *args: self.docker(*args, timeout=180), self.disk_route(), stop=True)
+        return open_runs(lambda *args: self.docker(*args, timeout=180), self.disk_route())
 
     def reply(self, name: str, path: str) -> dict:
         """CONTROLLER_PROBE's facts at `path` when the controller answered 200; else ReaderFailure."""

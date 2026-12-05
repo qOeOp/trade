@@ -11,9 +11,21 @@ Otherwise it rolls back to the previous controller, before the Web rolls back, a
 """
 
 import os
+from pathlib import Path
 from .paper_host import PAPER, PaperHost
 from .release_host import (ERROR_CLASS, RUNTIME_REF, WEB, DockerFailure, HostCondition, ReaderFailure, durable_json,
                            read_journal, revision, sync_directory)
+
+
+def mark_failed(failed: Path, sha: str) -> None:
+    """Mark revision `sha` failed, one marker per version shared by the Web and Paper releases: a failed or interrupted
+    uncommitted attempt, not a verdict about strategy evidence."""
+    failed.mkdir(exist_ok=True)
+    with (failed / sha).open("w") as out:
+        out.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
+        out.flush()
+        os.fsync(out.fileno())
+    sync_directory(failed)
 
 
 class PaperRelease:
@@ -29,14 +41,6 @@ class PaperRelease:
     def clear(self):
         self.transaction.unlink()
         sync_directory(self.host.state)
-
-    def fail(self, candidate):
-        self.failed.mkdir(exist_ok=True)
-        with (self.failed / revision(candidate, PAPER)).open("w") as stream:
-            stream.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        sync_directory(self.failed)
 
     def web_committed(self, candidate: str) -> bool:
         """The Web release of the candidate's revision committed: the crash fell between the two commits."""
@@ -83,7 +87,7 @@ class PaperRelease:
         if self.host.live_route() != previous or self.host.disk_route() != previous:
             raise RuntimeError("Paper rollback route changed during final checks")
         if not self.web_transaction.exists():
-            self.fail(candidate)  # otherwise the Web's verified rollback, which follows, marks the version
+            mark_failed(self.failed, revision(candidate, PAPER))  # otherwise the Web's verified rollback, which follows, marks the version
         self.clear()
         self.host.normalize()
         print(f"Restored Paper controller {previous}; every strategy keeps its original image", flush=True)

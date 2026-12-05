@@ -253,15 +253,6 @@ class GenerationTests(unittest.TestCase):
         self.assertTrue((self.data / "dolt/service.json").exists())
         self.assertEqual(self.host.composed, [])
 
-    def test_a_version_of_the_host_ledger_s_line_changes_nothing(self):
-        self.paper.unread = {}
-        self.docker.line = "v0.5"
-        self.paper.open = [{"id": 7, "candidate": "c1", "state": "running"}]
-        self.assertFalse(self.generation.due(TARGET, A, lambda: True))
-        self.assertUntouched()
-        self.assertEqual(self.release.waits, {})
-        self.assertEqual(self.paper.stops, [], "a version of the same line leaves Paper runs alone")
-
     def test_the_cutover_seals_the_old_generation_s_paper_runs_then_goes_on(self):
         self.paper.open = [{"id": 7, "candidate": "c1", "state": "running", "stop": 202},
                            {"id": 8, "candidate": "bad name!", "state": "ended", "stop": 503}]

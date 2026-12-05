@@ -107,11 +107,8 @@ class PaperTests(unittest.TestCase):
                 exec(args[4], {})
             return output.getvalue()
 
-        self.assertEqual(open_runs(docker, PAPER), [{"id": 7, "candidate": "c7", "state": "running"},
-                                                    {"id": 8, "candidate": "c8", "state": "ended"}])
-        self.assertEqual(len(requests), 1, "a listing alone stops nothing")
-        requests.clear()
-        self.assertEqual([(run["id"], run["stop"]) for run in open_runs(docker, PAPER, stop=True)], [(7, 202), (8, 409)])
+        self.assertEqual(open_runs(docker, PAPER), [{"id": 7, "candidate": "c7", "state": "running", "stop": 202},
+                                                    {"id": 8, "candidate": "c8", "state": "ended", "stop": 409}])
         self.assertEqual([(request.get_method(), request.full_url) for request in requests[1:]],
                          [("POST", "http://127.0.0.1:8767/api/paper/runs/7/stop"),
                           ("POST", "http://127.0.0.1:8767/api/paper/runs/8/stop")])
@@ -206,8 +203,7 @@ class Workstation(Fake):
         self.calls.append(args)
         if args[:2] == ("exec", PAPER) and CONTROLLER_STOP in args:
             runs = [{"id": paper_id, "candidate": f"c{paper_id}", "state": "running"} for paper_id in self.open]
-            if args[-1] == "stop":
-                self.stops += list(self.open)
+            self.stops += list(self.open)
             self.open = {paper_id: left - 1 for paper_id, left in self.open.items() if left > 1}
             return json.dumps({"status": 200, "runs": runs})
         if args[:2] == ("ps", "--filter"):
@@ -634,7 +630,7 @@ class MainTests(unittest.TestCase):
                     with patch("deploy.update.generation.probe", return_value=("data", "2", "v0.5")):
                         self.update(data, docker, DoltHub("data"), busy)
                     self.assertEqual(docker.open, {})
-                    stop = docker.calls.index(("exec", PAPER, "python", "-c", CONTROLLER_STOP, "stop"))
+                    stop = docker.calls.index(("exec", PAPER, "python", "-c", CONTROLLER_STOP))
                     archive = next(index for index, call in enumerate(docker.calls)
                                    if generation.ARCHIVER_SCRIPT in call)
                     self.assertLess(stop, archive, "the runs are sealed before the archive")

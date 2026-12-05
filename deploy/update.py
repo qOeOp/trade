@@ -413,7 +413,7 @@ class Cutover:
         controller to stop each run it has not sealed (paper_host.open_runs: its working orders cancelled, then sealed
         with its journal and runner log into the Paper database the archive keeps), and wait until none is open and no
         runner runs."""
-        runs = open_runs(self.docker, PAPER, stop=True)
+        runs = open_runs(self.docker, PAPER)
         ended = bool(runs)
         for run in runs:
             print(f"Ending Paper run {run['id']} ({run.get('candidate')}) of the old data generation"
@@ -427,7 +427,7 @@ class Cutover:
                                    "see the Paper page and the paper service's log, then update again; nothing was "
                                    "archived")
             self.sleep(MOVE_POLL)
-            runs = open_runs(self.docker, PAPER, stop=True)  # a stop being made answers as one; a refused one is asked again
+            runs = open_runs(self.docker, PAPER)  # a stop being made answers as one; a refused one is asked again
         if ended:
             print("The old generation's Paper runs are sealed", flush=True)
 
