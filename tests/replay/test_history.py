@@ -4,6 +4,7 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
+import inspect
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import research_commands
+from engine import audit
 from ledger import admin, execution, lines, strategies
 from registration import precheck
 from replay import entry, history, seams as replay_seams
@@ -899,15 +901,15 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def memory(width):
         return lambda: (width * STAGE_MEMORY_BYTES + history.MARGIN, 0)
 
-    def world(self, name, reserve=True):
+    def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001])):
         world = ReplayWorld(name)
         self.addCleanup(world.close)
         self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))
         if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
             self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
-        registration, refs = registered_grid(world, ["first", "second"])
-        for returns in ([0.002, -0.001], [0.003, -0.001]):
-            world.scenario = {"returns": returns}
+        registration, refs = registered_grid(world, ["first", "second", "third"][:len(returns)])
+        for daily in returns:
+            world.scenario = {"returns": daily}
             entry.run(world.profile, world.market, MARKET_DAY, refs.pop(0), None, RUNNER_ARGV,
                       registration=registration)
         world.scenario = {"returns": [0.002, -0.001]}
@@ -1012,6 +1014,55 @@ class ConcurrentHistoryTests(unittest.TestCase):
         with patch.object(history.reproduce, "stored_runner_argv", refusing), self.assertRaises(RuntimeError):
             history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))
         self.assertEqual(len(self.sealed(world)), 1, "the segment started before the refusing one sealed")
+
+    def test_a_segment_two_sources_failed_on_its_inputs_is_held_for_the_rest(self):
+        """#4552 (「都授权」 2026-12-05): once two sources' runs of a segment fail on one lifecycle finding of one contract
+        on the same export, a third participant is held there, reported with the reason and left without a run, so the
+        line still does not close; a rerun of theirs that passes lifts the hold. A finding a strategy makes alone
+        (an order and its fill disagreeing) holds nothing."""
+        self.assertLessEqual(history.INPUT_FINDINGS | history.TERMINATION_FINDINGS, set(audit.FINDINGS),
+                             "each is a catalogued audit finding")
+        self.assertIn(history.DERIVED, inspect.getsource(audit.lifecycle_findings), "the audit's own words")
+        self.assertEqual(history._signatures([{"code": "AUDIT_FINDINGS", "locator": "LIFECYCLE_COVERAGE_MISSING: the "
+                                                                                     "summary counts 2 events"}]),
+                         {("LIFECYCLE_COVERAGE_MISSING", None)}, "no contract where the finding names none")
+        open_position = ("POSITION_OPEN_AT_TERMINATION: BTCUSDT-PERP.BINANCE-E1 position P-1 (S-1, A-1) holds 1 "
+                         "before 2026-02-15 09:00:00 UTC ({})")
+        for finding, holds in ((open_position.format(history.DERIVED), True),
+                               (open_position.format("notice 0123abcd"), False),  # the strategies' own: not left
+                               ("ORDER_FILL_MISMATCH: O-1 fill F-1 differs", False)):
+            world = self.world(f"history-held-{len(finding)}", returns=([0.002, -0.001], [0.003, -0.001], [0.001, 0.0]))
+            line = world.line["line"]
+            world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "findings": [finding],
+                              "audit_exit": 1}
+            first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+            if not holds:
+                self.assertEqual((len(first["ran"]), first["held"]), (9, []))
+                closed = lines.close_line(world.profile, line, b"summary", (date(2025, 11, 1), date(2026, 4, 1),
+                                                                            MARKET_DAYS[2]))
+                self.assertEqual(closed["line"], line, "invalid runs of the strategies' own close the line as before")
+                continue
+            self.assertEqual(len(first["ran"]), 6, "two participants by three segments ran, all invalid")
+            self.assertTrue(all(item["status"] == "invalid" for item in first["ran"]))
+            self.assertEqual(len(first["held"]), 3, "the third is held on each segment")
+            failed = {item["history_trial_id"] for item in first["ran"]}
+            for item in first["held"]:
+                reason = item["held"]
+                self.assertEqual((reason["reason"], reason["finding"], reason["contract"]),
+                                 ("SHARED_INPUT_FAILURE", "POSITION_OPEN_AT_TERMINATION", "BTCUSDT-PERP.BINANCE-E1"))
+                self.assertEqual(len(reason["history_trial_ids"]), 2)
+                self.assertLessEqual(set(reason["history_trial_ids"]), failed)
+            self.assertEqual(len({item["source_sha256"] for item in first["held"]}), 1)
+            days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+            self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", days).code,
+                             "HISTORY_INCOMPLETE", "a held pair has no run")
+            world.scenario = {"returns": [0.002, -0.001]}
+            again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+            self.assertEqual((len(again["held"]), len(again["ran"])), (3, 6),
+                             "still held while the failed runs stand; their reruns pass")
+            last = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+            self.assertEqual((len(last["ran"]), last["held"], last["left"]), (3, [], 0), "the passing reruns lift it")
+            self.assertTrue(all(item["status"] == "passed" for item in last["ran"]))
 
     def test_segments_reserving_their_derived_bound_share_one_stage_limit(self):
         """#4551: on room for one 16 GiB stage, segments whose research runs bound them far lower run together; a
