@@ -1,9 +1,8 @@
 import type { HistoryLine } from "../../lib/historyApi";
 import { pickedWay, validationAsk } from "../../model/history";
 import { agentPane, chatControl, useAgentService } from "../../state/agent";
-import { useAtom } from "../../state/atom";
 import { openSource } from "../../state/editors";
-import { activeRun, startDialog, starting, usePaperRuns, usePaperService } from "../../state/paper";
+import { activeRun, startDialog, usePaperRuns, usePaperService, useStarting } from "../../state/paper";
 import { useSelection } from "../../state/selection";
 import { useShown } from "../../state/shown";
 import { shell, showRunsPage, showToolWindow } from "../../state/shell";
@@ -44,7 +43,7 @@ export function LineSummary({ text, colSpan }: { text: string; colSpan: number }
  *  ask for the user to send: registering a validation is the Agent's (Details and the breadcrumb already name it). */
 export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; picked: Picked }) {
   const paper = usePaperService() === "present", listing = usePaperRuns(), agent = useAgentService() === "present";
-  const way = pickedWay(lines, picked), pending = useAtom(starting).has(way?.version ?? "");
+  const way = pickedWay(lines, picked), pending = useStarting(way?.version ?? "");
   if (!way) return null;
   const { line, version } = way;
   const validate = () => {

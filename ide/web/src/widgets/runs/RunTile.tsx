@@ -8,7 +8,7 @@ import { unresumable } from "../../model/recovery";
 import { LAG_MS, waitingText, waitingUntil } from "../../model/observation";
 import { copyText } from "../../lib/clipboard";
 import { locate, openSource } from "../../state/editors";
-import { activeRun, deleteDialog, deleting, full, startDialog, starting, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useStopping } from "../../state/paper";
+import { activeRun, deleteDialog, deleting, full, startDialog, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useStarting, useStopping } from "../../state/paper";
 import { usePhone } from "../../state/phone";
 import { useAtom } from "../../state/atom";
 import type { DataRole } from "../../theme/roles";
@@ -57,7 +57,7 @@ export function Ended({ run, errors }: { run: PaperRun; errors?: ReactNode }) {
  *  (ActionGroup). */
 export function RunButton({ run }: { run: PaperRun }) {
   const listing = usePaperRuns(), runs = listing?.runs ?? [], go = continuable(run, runs), limit = full(listing);
-  const busy = useAtom(resuming).has(run.paper_id), pending = useAtom(starting).has(run.candidate ?? "");
+  const busy = useAtom(resuming).has(run.paper_id), pending = useStarting(run.candidate ?? "");
   const other = run.candidate === null ? undefined : activeRun(listing, run.candidate), refused = unresumable(run), halting = useStopping(run);
   if (!ACTIVE.has(run.state)) return (
     <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined}
@@ -83,7 +83,7 @@ export function RunButton({ run }: { run: PaperRun }) {
 /** The ▶ Run paper… for a version with no paper run: a click asks first, showing the contracts (its last
  *  research replay's to start with). */
 export function StartButton({ candidate }: { candidate: string }) {
-  const busy = useAtom(starting).has(candidate), limit = full(usePaperRuns());
+  const busy = useStarting(candidate), limit = full(usePaperRuns());
   return (
     <ActionButton icon={busy ? "loading" : "run"} spinning={busy} tone={busy || limit ? undefined : "meets"} disabled={busy} className={`${limit ? "text-fg-muted" : "text-fg"} disabled:cursor-progress`}
                   hint={limit ?? undefined}

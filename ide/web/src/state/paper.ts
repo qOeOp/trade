@@ -42,6 +42,11 @@ export const usePaperService = () => useAtom(paperService);
 /** The page has a paper daemon behind it: its server has a daemon, answering or not. */
 export const usePaperPanel = () => { const service = useAtom(paperService); return service === "present" || service === "offline"; };
 export const usePaperRuns = () => useAtom(paperRuns);
+/** Whether `candidate` is being started: from this page (`own`), or from another page or device as the daemon's
+ *  listing says, which refuses a second start meanwhile. */
+export const isStarting = (candidate: string, own: ReadonlyMap<string, number> = starting.get(), listing: Listing | null = paperRuns.get()) =>
+  own.has(candidate) || (listing?.starting.includes(candidate) ?? false);
+export const useStarting = (candidate: string) => isStarting(candidate, useAtom(starting), usePaperRuns());
 
 let shown = 0;
 function say(text: string, failed = false): void {
@@ -114,7 +119,7 @@ export const full = (listing: Listing | null) => fullMemory(listing?.memory);
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
  *  Runs page then shows it. */
 export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
-  if (starting.get().has(candidate)) return false;
+  if (isStarting(candidate)) return false;
   starting.set(new Map([...starting.get(), [candidate, Date.now()]]));
   const pending = pendingStart(candidate, scope);
   try {

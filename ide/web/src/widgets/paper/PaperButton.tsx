@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { Icon } from "../../icons/Icon";
 import { useAtom } from "../../state/atom";
-import { activeRun, full, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStopping } from "../../state/paper";
+import { activeRun, full, isStarting, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStopping } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { waited } from "./PaperStartStatus";
 import { Spinner } from "../../ui/Spinner";
@@ -14,7 +14,7 @@ import { Pressable } from "../../ui/Pressable";
 export function PaperButton({ id }: { id: string }) {
   const service = usePaperService();
   const listing = usePaperRuns();
-  const since = useAtom(starting).get(id), pendingStart = since !== undefined;
+  const own = useAtom(starting), since = own.get(id), pendingStart = isStarting(id, own, listing);
   const run = activeRun(listing, id), limit = full(listing);
   const pendingStop = useStopping(run);
   if (service !== "present") return null;
@@ -26,7 +26,7 @@ export function PaperButton({ id }: { id: string }) {
     else startDialog.set(id);
   };
   const label = pendingStart ? "Starting paper…" : pendingStop ? "Stopping paper…" : run ? "Stop and seal" : "Run paper…";
-  const tip = pendingStart ? <StartWait since={since} />
+  const tip = pendingStart ? <StartWait since={since ?? null} />
     : run || busy ? label : limit ?? label;
   return (
     <Tip side="bottom" content={tip}>
@@ -39,7 +39,7 @@ export function PaperButton({ id }: { id: string }) {
 }
 
 /** The tip of a ▶ whose start is in flight: how long it has waited and what the server is doing. */
-function StartWait({ since }: { since: number }) {
+function StartWait({ since }: { since: number | null }) {  // null: started from another page or device
   const now = useNow(1000);
-  return <span>Starting paper · {waited(now - since)} <span className="text-fg-faint">· preparing image and containers; the Runs page opens when it is accepted</span></span>;
+  return <span>Starting paper{since === null ? "" : ` · ${waited(now - since)}`} <span className="text-fg-faint">· preparing image and containers; the Runs page opens when it is accepted</span></span>;
 }
