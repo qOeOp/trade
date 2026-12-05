@@ -350,25 +350,6 @@ class OrphanTests(unittest.TestCase):
             time.tzset()
 
 
-    def test_an_orphan_without_a_summary_is_sealed_not_resumed(self):
-        """#4163: `resume` needs the run's runner container, which an orphan never had; resumed, it was refused on
-        every pass and never sealed."""
-        created = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name)
-            (root / "1" / "inputs").mkdir(parents=True)  # what runs.start wrote before it died
-            daemon = serve.Daemon.__new__(serve.Daemon)
-            daemon.profile, daemon.stopping, daemon.market = SimpleNamespace(database="paper"), set(), None
-            daemon.release_route = daemon.release_name = None
-            daemon.recovery_failures = {}
-            daemon.runs = mock.Mock(return_value={"runs": [{"paper_id": 1, "state": "unsealed", "created_at": created}]})
-            daemon.cli = mock.Mock()
-            with mock.patch.object(serve.Daemon, "active", return_value=True), \
-                    mock.patch.object(runs, "oom_killed", return_value=False), \
-                    mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
-                daemon.seal_found()
-        self.assertEqual([call.args for call in daemon.cli.call_args_list], [("seal", "--paper-id", "1")])
-
 
 class RestartTests(unittest.TestCase):
     def setUp(self):
@@ -406,12 +387,17 @@ class RestartTests(unittest.TestCase):
             16: (None, "refused", "seal"),  # refused before its node ran: the journal ends in it (#4163)
             17: (None, "refused paused", "resume"),  # a clean cut after a held recovery's refusal, then a kill
             18: (None, "refused bar", "resume"),  # a refusal the run went on after
+            19: (None, "orphan", "seal"),  # no runner container, which `resume` needs (#4163)
+            20: ("SIGTERM", "paused orphan", "seal"),  # a pause whose containers were removed
         }
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
             daemon.market, daemon.stopping = "/market", {11}
-            daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in (*ends, 11)] + [
+            old = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+            daemon.runs.return_value = {"runs": [
+                {"paper_id": i, "state": "unsealed", "created_at": old} if "orphan" in ends[i][1] else
+                {"paper_id": i, "state": "ended"} for i in ends] + [{"paper_id": 11, "state": "ended"}] + [
                 {"paper_id": 12, "state": "running"}, {"paper_id": 13, "state": "sealed"}]}
             for i, (reason, left, _) in ends.items():
                 output = root / str(i) / "out"

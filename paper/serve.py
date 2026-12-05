@@ -457,12 +457,12 @@ class Daemon:
             # refuse it forever (finding 20261117-04). Every other end (STOP, duration, a runner refusal, the node
             # stopping by itself, the end of a held run, a signal without a checkpoint, a kill at the memory limit) is sealed.
             # A runner refused before its node ran writes no summary: its journal ends in the refusal (engine.paper.
-            # journal_refusal), after no clean checkpoint. An orphan has no runner container, which `resume` needs
-            # (#4163).
-            refused = ends_refused(output / "events.jsonl") and not checkpoint.paused(output)
-            interrupted = summary is None and not orphan and not refused
-            paused = (interrupted or (summary is not None and summary.get("stop_reason") in ("SIGTERM", "SIGINT")
-                                      and checkpoint.paused(output))) and not runs.oom_killed(self.profile, run["paper_id"])
+            # _main), after no clean checkpoint. An orphan has no runner container, which `resume` needs (#4163).
+            if summary is None:
+                paused = checkpoint.paused(output) or not ends_refused(output / "events.jsonl")
+            else:
+                paused = summary.get("stop_reason") in ("SIGTERM", "SIGINT") and checkpoint.paused(output)
+            paused = paused and not orphan and not runs.oom_killed(self.profile, run["paper_id"])
             action = "resume" if paused and not (output / "STOP").exists() else "seal"
             try:
                 self.cli(action, "--paper-id", str(run["paper_id"]), *(self.market_args() if action == "resume" else []))
@@ -549,7 +549,7 @@ class Daemon:
 
 def ends_refused(journal: Path) -> bool:
     """Whether the journal's last line is a `refusal`: what a runner refused before its node ran leaves, with no
-    summary after it (engine.paper.journal_refusal). Only the tail is read; a last line longer than it reads as not."""
+    summary after it (engine.paper._main). Only the tail is read; a last line longer than it reads as not."""
     try:
         with journal.open("rb") as stream:
             stream.seek(max(0, stream.seek(0, os.SEEK_END) - TAIL_BYTES))
