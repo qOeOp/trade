@@ -280,6 +280,24 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3]))
                           if paper_journal._wanted(item, iid)], [])
 
+    def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
+        """#4214: a pool run that received every bar on time but took each two minutes later read healthy."""
+        def taken(after_ns: int) -> list[dict]:
+            lines = [line("started", START, source_sha256="s")]
+            for minute in range(1, 6):
+                for contract in range(3):
+                    iid, close = f"C{contract}USDT-PERP.BINANCE", START + minute * MINUTE - 10**6
+                    sent = close + 2 * 10**8
+                    lines += [line("kline_event", sent, instrument_id=iid, ts_event=close, event_ns=sent),
+                              line("bar", sent + 5 * 10**8 + after_ns, instrument_id=iid, ts_event=close,
+                                   ts_init=sent + 5 * 10**8)]
+            return lines
+        for after_ns, late in ((120 * 10**9, 15), (10**8, 0)):
+            found = serve.Journal()
+            found.add(taken(after_ns))
+            self.assertEqual((serve.readings(ROW, found)["late_bars"], serve.readings(ROW, found)["handled_late_bars"]),
+                             (0, late))
+
     def test_a_long_journal_keeps_no_metrics_or_unmatched_closes_and_is_derived_once_per_new_line(self):
         """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
         the metrics it never reads, the closes whose other half never comes, or the polls between new lines."""

@@ -158,7 +158,7 @@ export function paperHeld(run: PaperRun): Held[] {
   });
 }
 
-/** What a paper run's listing says needs a look: missing and late bars, exceptions and protection gaps. */
+/** What a paper run's listing says needs a look: missing, late and late-handled bars, exceptions and protection gaps. */
 export function paperIssues(run: PaperRun): { text: string; tone: "misses" | "fail" }[] {
   const l = run.readings, issues: { text: string; tone: "misses" | "fail" }[] = [];
   if (!l) return issues;
@@ -166,6 +166,7 @@ export function paperIssues(run: PaperRun): { text: string; tone: "misses" | "fa
   if (l.protection_gaps) issues.push({ text: plural(l.protection_gaps, "protection gap"), tone: "fail" });
   if (l.missing_bars) issues.push({ text: plural(l.missing_bars, "missing bar"), tone: "misses" });
   if (l.late_bars) issues.push({ text: plural(l.late_bars, "late bar"), tone: "misses" });
+  if (l.handled_late_bars) issues.push({ text: `${plural(l.handled_late_bars, "bar")} handled late`, tone: "misses" });
   if (l.exceptions) issues.push({ text: plural(l.exceptions, "exception"), tone: "fail" });
   if (heldOnInterruption(run)) issues.push({ text: HELD_ON_RESTART, tone: "misses" });
   return issues;
