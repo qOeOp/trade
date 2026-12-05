@@ -591,7 +591,7 @@ class DeflatedSharpeTests(unittest.TestCase):
     def test_the_published_example(self):
         """Bailey & López de Prado (2014), section 6: annual Sharpe 2.5 over five years of daily returns
         (T = 1250, 250 a year), skewness -3, kurtosis 10, N = 100 and an annual variance of 0.5 give 0.9004."""
-        found = measures.deflated_sharpe_of(2.5 / math.sqrt(250), -3, 10, 1250, 100, 0.5 / 250)
+        found = measures.deflated_sharpe_of(2.5 / math.sqrt(250), -3, 10, 1250, 100, 0.5 / 250, 1.0)
         self.assertAlmostEqual(found, 0.9004, places=3)
 
     def test_a_series_reads_its_own_moments(self):
@@ -600,7 +600,8 @@ class DeflatedSharpeTests(unittest.TestCase):
         r = np.asarray(returns)
         m, s = r.mean(), r.std()
         expected = measures.deflated_sharpe_of(m / r.std(ddof=1), ((r - m) ** 3).mean() / s ** 3,
-                                               ((r - m) ** 4).mean() / s ** 4, 400, 37.0, 0.004)
+                                               ((r - m) ** 4).mean() / s ** 4, 400, 37.0, 0.004,
+                                               1 + 2 * sum(measures.autocorrelations(returns, measures.lag_selection(400))))
         self.assertEqual(measures.deflated_sharpe(returns, 37.0, 0.004), expected)
 
     def test_more_trials_deflate_more_and_one_trial_tests_against_zero(self):
@@ -610,8 +611,10 @@ class DeflatedSharpeTests(unittest.TestCase):
         self.assertGreater(few, many)
         r = np.asarray(returns)
         sharpe = r.mean() / r.std(ddof=1)
-        z = sharpe * math.sqrt(len(r) - 1) / math.sqrt(1 - ((r - r.mean()) ** 3).mean() / r.std() ** 3 * sharpe
-                                                      + (((r - r.mean()) ** 4).mean() / r.std() ** 4 - 1) / 4 * sharpe ** 2)
+        serial = 1 + 2 * sum(measures.autocorrelations(returns, measures.lag_selection(len(r))))
+        z = sharpe * math.sqrt(len(r) - 1) / math.sqrt((1 - ((r - r.mean()) ** 3).mean() / r.std() ** 3 * sharpe
+                                                       + (((r - r.mean()) ** 4).mean() / r.std() ** 4 - 1) / 4
+                                                       * sharpe ** 2) * serial)
         self.assertAlmostEqual(one, NormalDist().cdf(z), msg="N = 1 leaves the probability that SR exceeds 0")
 
     def test_nothing_without_counts_days_or_variation(self):

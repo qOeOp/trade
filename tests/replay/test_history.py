@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime
 import math
+import random
 import statistics
 import subprocess
 import threading
@@ -288,8 +289,8 @@ class DiscountTests(unittest.TestCase):
                 "summary": {"holdout": {}} if summary else None}
 
     def test_each_holdout_is_deflated_at_the_participant_count(self):
-        returns = {1: [0.01, -0.005, 0.02, 0.0, 0.004] * 20, 2: [0.002, -0.01, 0.006, 0.001] * 25,
-                   3: [-0.004, 0.003, -0.002, 0.001, 0.0] * 20}
+        rng = random.Random(4548)
+        returns = {trial: [rng.gauss(mean, 0.01) for _ in range(100)] for trial, mean in ((1, 0.004), (2, 0.0), (3, -0.002))}
         rows = [self.row(1, 1), self.row(2, 2), self.row(3, 3), self.row(4, None, summary=False)]
         found = report_history._discount(rows, returns, 6)
         daily = [measures.sharpe_365(returns[trial]) / math.sqrt(365) for trial in (1, 2, 3)]

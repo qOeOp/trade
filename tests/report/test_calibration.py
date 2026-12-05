@@ -1,7 +1,8 @@
 """Seeded Monte Carlo calibration of the comparison's bootstrap test and the deflated Sharpe on synthetic daily
 series whose truth is known (#4300): under a zero mean each rejects at about its nominal level, and the bootstrap's
-power at a mean of k standard errors follows the normal approximation. Serially uncorrelated series only, the case
-both claim to cover; autocorrelated series over-reject (#4548)."""
+power at a mean of k standard errors follows the normal approximation. The deflated Sharpe stays nominal on serially
+correlated series too (#4548); the bootstrap's cases are serially uncorrelated, since with 7-day blocks it rejects
+somewhat more often than nominal under strong autocorrelation (#4548)."""
 
 from __future__ import annotations
 
@@ -39,6 +40,17 @@ def garch(rng: np.random.Generator) -> np.ndarray:
     return values[200:] * 0.01
 
 
+def autoregressive(phi: float):
+    """AR(1) series of coefficient `phi` with Gaussian innovations, scaled to the unit variance of `gaussian`."""
+    def series(rng: np.random.Generator) -> np.ndarray:
+        shocks, values, previous = rng.standard_normal(DAYS + 200), np.empty(DAYS + 200), 0.0
+        for day, shock in enumerate(shocks):
+            values[day] = previous = phi * previous + shock
+        return values[200:] * math.sqrt(1 - phi ** 2) * 0.01
+    series.__name__ = f"AR(1) {phi}"
+    return series
+
+
 class BootstrapCalibrationTests(unittest.TestCase):
     def rejections(self, series, shift_in_se: float) -> int:
         """How many of the seeded replications the outer bootstrap behind `paired` and `single` rejects at ALPHA
@@ -64,12 +76,12 @@ class BootstrapCalibrationTests(unittest.TestCase):
 
 
 class DeflatedSharpeCalibrationTests(unittest.TestCase):
-    def exceedances(self, trials: int) -> int:
-        """How many seeded families of `trials` zero-mean Gaussian series give their best Sharpe ratio a deflated
-        Sharpe of at least 1 - ALPHA, at the family's own variance of Sharpe ratios."""
+    def exceedances(self, trials: int, series=gaussian) -> int:
+        """How many seeded families of `trials` zero-mean `series` give their best Sharpe ratio a deflated Sharpe of
+        at least 1 - ALPHA, at the family's own variance of Sharpe ratios."""
         rng, hits = np.random.default_rng(4301), 0
         for _ in range(REPLICATIONS):
-            family = [gaussian(rng) for _ in range(trials)]
+            family = [series(rng) for _ in range(trials)]
             sharpes = [float(series.mean() / series.std(ddof=1)) for series in family]
             variance = float(np.var(sharpes, ddof=1)) if trials > 1 else 0.0
             value = measures.deflated_sharpe(family[int(np.argmax(sharpes))].tolist(), trials, variance)
@@ -79,6 +91,11 @@ class DeflatedSharpeCalibrationTests(unittest.TestCase):
     def test_one_trial_exceeds_one_minus_alpha_at_the_nominal_rate(self):
         low, high = wilson(self.exceedances(1), REPLICATIONS)
         self.assertTrue(low <= ALPHA <= high, f"[{low:.3f}, {high:.3f}]")
+
+    def test_one_serially_correlated_trial_exceeds_one_minus_alpha_at_the_nominal_rate(self):
+        for phi in (0.3, 0.5):
+            low, high = wilson(self.exceedances(1, autoregressive(phi)), REPLICATIONS)
+            self.assertTrue(low <= ALPHA <= high, f"AR(1) {phi}: [{low:.3f}, {high:.3f}]")
 
     def test_the_best_of_ten_null_trials_stays_below_the_nominal_rate(self):
         self.assertLess(wilson(self.exceedances(10), REPLICATIONS)[1], ALPHA)
