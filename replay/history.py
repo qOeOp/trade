@@ -10,8 +10,12 @@ history trial, sealed as a run like any other. Candidates go by their developmen
 first; a segment that already has a history run is skipped, so an interrupted test resumes. A segment whose latest
 history run is invalid (an environment or transient failure, or the strategy's own audit failure) is replayed
 again, once per call and after every segment without a run; the new trial supersedes the invalid one, which
-stays in the ledger. Replays are deterministic, so a failure of the strategy's own fails again. A segment whose inputs
-two sources' runs failed on (_Holds: the same export and the same audit finding the inputs made, _signatures) is
+stays in the ledger. Replays are deterministic, so a failure of the strategy's own fails again: a rerun whose export,
+image and configuration all equal those of an invalid run that ran to its end and judged the strategy is skipped and
+reported (`skipped`, _unchanged); it still runs once any of them differs or the invalid run did not settle or never
+judged (interrupted, a host failure, a stage that did not start).
+A segment whose inputs two sources' runs failed on (_Holds: the same export and the same audit finding the inputs
+made, _signatures) is
 held for the other participants: not replayed, and reported with that reason (`held`) until a rerun on another
 export or one that passes lifts it; a held pair has no run, so `line close` still refuses the line.
 
@@ -296,6 +300,32 @@ class _Holds:
                 "history_trial_ids": sorted(by.values())}
 
 
+# Failure reasons of a replay that judged the strategy: the audit's findings on its reports, a runtime failure it
+# recorded, a runner refusal. A replay that never got that far (a Docker client exiting 125-127, a stage killed for
+# memory, reports missing) shows none of them, whatever its outcome reads, and may end otherwise next time.
+JUDGED = frozenset({"AUDIT_FINDINGS", "RUNTIME_FAILURE_RECORDED", "RUNNER_REFUSED"})
+# Failure reasons of a replay that did not run to its end or whose inputs moved under it (interrupted, a host
+# failure, a capture refused for size, inputs changed): what the same inputs, image and configuration may not repeat.
+UNSETTLED = frozenset({"EXECUTION_NOT_COMPLETED", "EXECUTION_CAPTURE_LIMIT", "NATIVE_NOT_EXITED", "INPUTS_CHANGED"})
+
+
+def _unchanged(item: dict, stored: dict, replaced: dict | None, export: str, effective) -> dict | None:
+    """Why rerunning `item`'s invalid run `replaced` (its export_sha256, image_digest, comparable_config_sha256 and
+    failure_reasons) would only repeat it, None when the rerun may differ (#4552, 「都授权」 2026-12-05, narrowing
+    20261120-03): that replay ran to its end and judged the strategy (JUDGED) on the export_sha256, image digest and
+    comparable configuration the rerun of `stored` (the research run) would have. Replays are deterministic, so only a
+    change in one of them, or a run that did not settle (UNSETTLED) or never judged, can make it end otherwise."""
+    if replaced is None:
+        return None
+    reasons = db.json_column(replaced["failure_reasons"]) or []
+    found = {"export_sha256": export, "image_digest": str(stored["trial"]["image_ref"]).rsplit("@", 1)[-1],
+             "comparable_config_sha256": trials.comparable_config_sha256(effective)}
+    codes = {reason.get("code") for reason in reasons}
+    if codes & UNSETTLED or not codes & JUDGED or any(replaced[key] != value for key, value in found.items()):
+        return None
+    return {"reason": "RERUN_UNCHANGED", "history_trial_id": item["done"], **found}
+
+
 def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
              exports: _Exports, holds: _Holds, stages: _Stages, memory: int) -> dict:
     """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
@@ -304,6 +334,9 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     with db.connect(ledger, "reader") as conn:
         stored = metrics.load_run(conn, item["trial_id"])
         revision = strategies.candidate_by_sha(conn, item["source_sha256"])
+        replaced = None if item["done"] is None else conn.one(
+            f"SELECT t.export_sha256, {db.TRIAL_IMAGE_DIGEST}, t.comparable_config_sha256, r.failure_reasons "
+            "FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.trial_id = %s", (item["done"],))
     window = item["window"]
     recorded, runner_argv, flags = reproduce.stored_runner_argv(
         stored, window["input_start"], window["trade_start"], window["trade_end"])
@@ -324,6 +357,10 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if held is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "held": held}
+        unchanged = _unchanged(item, stored, replaced, export, effective)
+        if unchanged is not None:
+            return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
+                    "skipped": unchanged}
         sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None, None,
                             market=market, history=line_id,
                             comparable_config=trials.comparable_config_sha256(effective), memory=memory)
@@ -341,7 +378,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the
-    segments held on inputs two sources' runs failed on (`held`, with the reason: _Holds), the
+    segments held on inputs two sources' runs failed on (`held`, with the reason: _Holds), the invalid ones not
+    replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
     a run bound to a lifecycle bundle replays only on that bundle's day). A market day `at` before the line's own is refused
@@ -425,7 +463,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     else:
         rest = todo
     return {"line": record["name"], "market_day": market_day,
-            "ran": [item for item in ran if "held" not in item], "held": [item for item in ran if "held" in item],
+            "ran": [item for item in ran if "held" not in item and "skipped" not in item],
+            "held": [item for item in ran if "held" in item], "skipped": [item for item in ran if "skipped" in item],
             "left": sum(item["done"] is None for item in rest),
             "invalid_left": sum(item["done"] is not None for item in rest),
             "participants": len({item["source_sha256"] for item in plan}), "without_economic_evidence": without,
