@@ -12,10 +12,15 @@ export type HistoryCell = {
   trial_id: number; kind: "veto" | "control" | "holdout" | "forward" | "development"; label: string;
   trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean; cut: boolean;
   measures?: HistoryMeasures;
+  /** The segment's other history trials (a run `line history` replayed again after an invalid one), kept in the
+   *  ledger; absent on the development cell. */
+  superseded?: number[];
 };
 export type HistorySummary = {
   veto: { whole_years: number; profitable_years: number; median_annual_return: number | null; worst_annual_return: number | null;
-          worst_mark_max_drawdown: number | null; years_meeting_targets: number | null; meets_targets: boolean | null };
+          worst_mark_max_drawdown: number | null; years_meeting_targets: number | null; meets_targets: boolean | null;
+          /** Whole years of the line (their labels) this participant's data does not cover whole: read in no verdict. */
+          uncovered?: string[] };
   holdout: { annual_return: number | null; mark_max_drawdown: number | null; meets_targets: boolean | null; deflated_sharpe?: number | null;
              /** The holdout's deflated Sharpe with the line's earlier holdout searches added to the participants. */
              deflated_sharpe_with_prior_trials?: number | null };

@@ -63,11 +63,16 @@ export const listed = (items: readonly string[]): string => (items.length < 2 ? 
 /** The veto verdict's hover: its rule, or, when a veto year is missing (`missing`), which years and that nothing is
  *  decided, unless the whole years read already fall short, which a missing part year cannot change (#4072). */
 export function vetoTip(s: HistorySummary): string {
-  const years = missingYears(s.missing);
-  if (years.length && s.veto.meets_targets === false) return `Short of the targets on the whole veto years read, which no reading of ${listed(years)} can change`;
-  if (years.length) return `No verdict: no readings for ${listed(years)}, so the veto years are not judged`;
-  return s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
+  const years = missingYears(s.missing), uncovered = s.veto.uncovered ?? [];
+  const rule = years.length && s.veto.meets_targets === false ? `Short of the targets on the whole veto years read, which no reading of ${listed(years)} can change`
+    : years.length ? `No verdict: no readings for ${listed(years)}, so the veto years are not judged`
+    : s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
+  return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole` : rule;
 }
+
+/** A cell's other history trials of its segment (`superseded`) in words, or null when it has none. */
+export const supersededWords = (cell: HistoryCell): string | null =>
+  cell.superseded?.length ? `Replaces trial${cell.superseded.length === 1 ? "" : "s"} ${listed(cell.superseded.map(String))} of this segment, kept in the ledger` : null;
 
 /** The combined verdict's hover: what it read, or, with readings missing (`missing`), the part already short of the
  *  targets that decides it (#3895), else that it is undecided: the holdout's own pass then does not make the row meet
