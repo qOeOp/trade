@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tracemalloc
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -82,6 +83,12 @@ class GateTests(unittest.TestCase):
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
 
+    def test_a_stop_of_a_run_already_sealed_is_answered_200_and_a_stop_202(self):
+        for state, status in (("sealed", 200), ("stopping", 202)):
+            self.daemon.stop.return_value = {"paper_id": 4, "state": state}
+            self.assertEqual(request(self.port, "POST", "/api/paper/runs/4/stop", b"{}", **{"Content-Type": "application/json"}),
+                             (status, {"paper_id": 4, "state": state}))
+
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
         daemon = SimpleNamespace(research_profile=None, market=None)
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
@@ -107,7 +114,8 @@ class GateTests(unittest.TestCase):
     def test_a_refused_start_answers_by_kind_and_logs_its_code(self):
         json_body = {"Content-Type": "application/json"}
         for code, status in (("PAPER_MEMORY_FULL", 409), ("USAGE_ERROR", 400),
-                             ("RUNTIME_UNAVAILABLE", 503), ("PAPER_FAILED", 500)):
+                             ("RUNTIME_UNAVAILABLE", 503), ("LEDGER_UNAVAILABLE", 503), ("PAPER_FAILED", 500),
+                             ("PAPER_RECOVERY_UNAVAILABLE", 409)):
             with self.subTest(code):
                 self.daemon.start.side_effect = Refusal(code, "4 paper runs are running; stop one first",
                                                        write_status="not_written")
@@ -199,9 +207,11 @@ class ListenTests(unittest.TestCase):
 
 class JournalTests(unittest.TestCase):
     def test_readings_are_what_the_seal_computes_from_the_same_journal(self):
+        # Started at T for BTCUSDT: the bar closing at 23:59 never came, the one at 23:58 did.
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:]]
         with tempfile.TemporaryDirectory() as root:
             path = Path(root, "events.jsonl")
-            write(path, journal(), '{"kind": "snapshot", "wall')
+            write(path, lines, '{"kind": "snapshot", "wall')
             found = serve.Journal()
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
@@ -209,9 +219,10 @@ class JournalTests(unittest.TestCase):
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
-        sealed = run_journal.readings(ROW, journal(), 0, None, None, None)
-        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"]),
-                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"]))
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
+        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
+                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
+        self.assertEqual(live["missing_bars"], 1)
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
 
@@ -260,8 +271,9 @@ class JournalTests(unittest.TestCase):
             found.read(path)
             without.read(plain)
             self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
-            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in ("bars", "last_bar_ns")},
-                             {key: value for key, value in serve.readings(ROW, without).items() if key not in ("bars", "last_bar_ns")})
+            kept = ("bars", "last_bar_ns", "missing_bars")  # read from the bars, kept as counts
+            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
+                             {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             for waiting in (found.receipts, found.sent):
                 self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
                 self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
@@ -276,6 +288,35 @@ class JournalTests(unittest.TestCase):
                 found.read(path)
                 self.assertEqual(serve.readings(ROW, found)["equity"][-1][0], START + 3 * MINUTE)
                 self.assertEqual(computed.call_count, 1, "a new line derives the readings again")
+
+    def test_a_long_journal_read_from_its_start_holds_one_chunk_of_parsed_lines_not_the_whole_journal(self):
+        """#4445: a controller that (re)starts reads each running journal from offset 0; parsed whole, a pool run's
+        bars and kline events passed its memory limit at every start, so it was killed in a loop."""
+        contracts, minutes = 20, 8 * 60
+        bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
+            line("bar", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8,
+                 open="1.0", high="1.0", low="1.0", close="1.0", volume="10.0"),
+            line("kline_event", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 event_ns=START + i * MINUTE + 10**6))]
+        with tempfile.TemporaryDirectory() as root:
+            path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
+            write(path, [*journal(), *bars], '{"kind": "snapshot", "wall')
+            write(plain, [*journal(), *bars])
+            whole = serve.Journal()
+            whole.read(plain)
+            size = path.stat().st_size
+            with mock.patch.object(paper_journal, "CHUNK_BYTES", 64 * 2**10):
+                found = serve.Journal()
+                tracemalloc.start()
+                try:
+                    found.read(path)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+            self.assertLess(peak, size // 2, f"peak {peak} bytes reading a {size}-byte journal")
+            self.assertEqual((found.offset, found.bars, found.late_bars, found.unreadable, found.lines),
+                             (size - len('{"kind": "snapshot", "wall'), whole.bars, whole.late_bars, 0, whole.lines))
+            self.assertEqual(found.bars, contracts * minutes + 1)
 
     def test_waiting_input_boundary_is_derived_from_the_existing_journal(self):
         found = serve.Journal(lines=[line("started", START, input_start_ns=START + 1440 * MINUTE),
@@ -419,6 +460,15 @@ class RestartTests(unittest.TestCase):
             daemon.cli.assert_called_once_with("resume", "--paper-id", "1")  # no market configured: none passed
             daemon.start.assert_not_called()
             self.assertEqual(daemon.recovery_failures[1]["code"], "PAPER_RECOVERY_UNAVAILABLE")
+
+    def test_a_stop_of_a_run_sealed_meanwhile_says_sealed_and_starts_no_stop(self):
+        daemon = self.daemon(None)
+        daemon.lock, daemon.stopping = threading.Lock(), set()
+        daemon.cli.return_value = {"paper_id": 4, "state": "sealed", "write_status": "replayed"}
+        with mock.patch.object(serve.threading, "Thread") as thread:
+            self.assertEqual(daemon.stop(4), daemon.cli.return_value)
+        self.assertEqual(daemon.stopping, set())
+        thread.assert_not_called()
 
     def test_a_command_that_times_out_or_cannot_run_is_that_run_s_failure(self):
         with tempfile.TemporaryDirectory() as name:

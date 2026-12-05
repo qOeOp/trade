@@ -529,6 +529,8 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     config = _docker("inspect", "--format", "{{json .Config}}", named["runner"])
     if config.returncode or json.loads(config.stdout).get("Image") != row["image_ref"]:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the original pinned runner container is missing or changed")
+    if _state(named["egress"]) is None:
+        raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the run's egress proxy container is missing")
     present = containers(profile)
     if _source_running(present, row["source_sha256"]):
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "another run of this source is running")

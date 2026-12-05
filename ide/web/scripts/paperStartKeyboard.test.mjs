@@ -21,10 +21,11 @@ test("a second Cmd+Enter during a start sends nothing and keeps the dialog busy"
     react: hooks,
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
+    "state/phone": { phoneNow: () => false },
     // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
     "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
       usePaperRuns: () => ({ runs: [], running: 0, memory: null, starting: [] }),
-      deletePaper() {}, startDefaults: () => new Promise(() => {}), stopPaper() {},
+      deletePaper() {}, startDefaults: () => new Promise(() => {}), stopPaper() {}, useStarting: () => false,
       startPaper: (...args) => { starts.push(args); return starts.length > 1 ? Promise.resolve(false) : new Promise((resolve) => { settle = resolve; }); } },
     "icons/Icon": { Icon: () => null },
   } });
@@ -38,7 +39,7 @@ test("a second Cmd+Enter during a start sends nothing and keeps the dialog busy"
   const content = () => dialog().find((node) => typeof node.props?.onKeyDown === "function");
   const start = () => dialog().find((node) => node.type?.name === "FormButton" && node.props.primary);
   const enter = { key: "Enter", metaKey: true, ctrlKey: false };
-  dialog().find((node) => node.props?.type === "checkbox").props.onChange({ target: { checked: true } });
+  dialog().find((node) => node.type?.name === "Checkbox").props.onChange({ target: { checked: true } });
   content().props.onKeyDown(enter);
   assert.equal(start().props.children, "Starting…");
   content().props.onKeyDown(enter);

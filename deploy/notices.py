@@ -22,6 +22,10 @@ QUOTED_HEALTH = frozenset({"market-import"})
 # notice existed or were already noticed, and the seal keeps each one's reasons.
 ENDED_NS = 86400 * 10**9
 ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duration the user set at its start
+# A running Paper run whose last one-minute bar, or before its first bar its scheduled start, is this old: its runner
+# is up but its data stopped or never started (the Paper page says so after two minutes); half an hour leaves a host
+# restart or a release's switch room to catch up.
+STALLED_NS = 1800 * 10**9
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03).
 WEB_HEALTH = (("/api/overview/health", "The Market overview"), ("/api/agent/health", "The Agent"),
@@ -36,8 +40,9 @@ class Notices:
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
     answer, or whose overview, Agent or Paper controller is not healthy behind it; a ledger or market-import
     container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
-    stopped); a Paper run that stopped and could not resume, or that is held with a position no working stop protects (paper.serve unprotected) or that ended by
-    itself (a refusal, a runner exit, a stop the user did not ask for); a research ledger whose publish has failed
+    stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
+    held with a position no working stop protects (paper.serve unprotected), or that ended by itself (a refusal, a
+    runner exit, a stop the user did not ask for); a research ledger whose publish has failed
     for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
     data generation, whose line's ledger replaced main); a compose service that does not follow the
     active version (deploy/services.py `drift`); and, once per version, the routed version against its admitted
@@ -130,6 +135,16 @@ class Notices:
                     paper[f"paper:{paper_id}:ended:{stop}"] = (
                         f"Paper run {paper_id}{named} ended by itself: {stop}. It is sealed with its journal and "
                         f"runner log ({', '.join(shown[:8]) or 'no reasons'}); see the Paper page.")
+                last, start = run.get("last"), run.get("start")
+                since = last if type(last) is int else start if last is None and type(start) is int else None
+                if run.get("state") == "running" and since is not None and self.now() - since >= STALLED_NS:
+                    minutes = (self.now() - since) // (60 * 10**9)
+                    paper[f"paper:{paper_id}:stalled"] = (
+                        f"Paper run {paper_id}{named} is running but has had no bar for {minutes} minutes. Its "
+                        "runner is up and its data stopped; see the Paper page and the runner log." if last is not None
+                        else f"Paper run {paper_id}{named} is running but its first bar has not come {minutes} "
+                        "minutes after its scheduled start. Its runner is up and its data never started; see the "
+                        "Paper page and the runner log.")
                 for position in run.get("unprotected") or ():
                     # Held after an interruption with no working stop: kept held, named at once (user 2026-11-17).
                     position = position if isinstance(position, str) and NOTICE_TEXT.fullmatch(position) else "other"

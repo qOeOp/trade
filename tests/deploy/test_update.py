@@ -650,8 +650,10 @@ class MainTests(unittest.TestCase):
             docker = Workstation(data, fill(data))
             before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
             (data / ".env").write_text(before)
+            hub = DoltHub("absent")
             with self.assertRaisesRegex(RuntimeError, "does not exist"):
-                self.update(data, docker, DoltHub("absent"))
+                self.update(data, docker, hub)
+            self.assertTrue(hub.requests, "the refusal comes from the fake DoltHub, not the real one")
             self.assertEqual((data / ".env").read_text(), before)
             self.assertFalse((data / "deploy" / ADMITTED).exists())
             self.assertFalse([call for call in docker.calls if call[0] == "compose"])

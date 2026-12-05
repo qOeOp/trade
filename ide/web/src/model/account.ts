@@ -62,6 +62,7 @@ export const annualized = (ret: number | null | undefined, days: number) => (ret
 type Side = { n: number; won: number; pnl: number };
 
 export type TradeStats = {
+  /** `profitFactor`: Infinity when trades won and none lost, null with no win or loss. */
   winRate: number | null; profitFactor: number | null; perTrade: number | null; hold: number | null;
   inMarket: number | null;
   /** The closed trades on each side: how many, how many won and their profit and loss together. */
@@ -90,7 +91,7 @@ export function tradeStats(a: Account, lines: readonly JournalLine[]): TradeStat
   }
   return {
     winRate: closed.length ? pnl.filter((p) => p > 0).length / closed.length : null,
-    profitFactor: lost > 0 ? won / lost : null, perTrade: closed.length ? pnl.reduce((s, p) => s + p, 0) / closed.length : null,
+    profitFactor: lost > 0 ? won / lost : won > 0 ? Infinity : null, perTrade: closed.length ? pnl.reduce((s, p) => s + p, 0) / closed.length : null,
     hold: a.trades.length ? a.trades.reduce((s, t) => s + (t.closed - t.opened), 0) / a.trades.length : null,
     inMarket, sides: { long: side(true), short: side(false) },
     avgWin: wins.length ? won / wins.length : null, avgLoss: losses.length ? -lost / losses.length : null, streak,

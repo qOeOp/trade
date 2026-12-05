@@ -218,9 +218,10 @@ class Cutover:
     fetches the one already there), put market.json back and keep only this archive. The journal
     $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
-    def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=urllib.request.urlopen,
+    def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=None,
                  sleep=time.sleep, clock=time.monotonic):
-        self.docker, self.env, self.data, self.sha, self.service, self.opener = docker, env, data, sha, service, opener
+        self.docker, self.env, self.data, self.sha, self.service = docker, env, data, sha, service
+        self.opener = opener or urllib.request.urlopen  # looked up now, so a patched urlopen reaches it
         self.sleep, self.clock = sleep, clock
         self.journal = data / "deploy" / generation.JOURNAL
         self.wanted: dict = {}
@@ -529,7 +530,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     def ancestor(before: str, _after: str) -> bool:
         return ancestors.get(before, False)
 
-    # Everything a cutover checks comes before the first write: a refusal leaves the env file naming the old images.
+    # Everything cutover.begin checks comes before the first write: its refusal leaves the env file naming the old
+    # images. A refusal inside cutover.run comes after it, and the next update resumes the cutover from its journal.
     journal = pending or (cutover.begin(found, check=False) if how == "cutover" else None)
     target = root / sha
     target.mkdir(parents=True, exist_ok=True)

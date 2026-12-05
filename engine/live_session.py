@@ -228,8 +228,8 @@ class Session:
 
     def any_source(self):
         """An instance for native commands that belong to no one strategy (account queries); a start that finishes a stop
-        has only its registered identities."""
-        instances = self.keepers if self.mode == "finish" else self.sources
+        or holds has only its registered identities (#4101)."""
+        instances = self.keepers if self.mode in ("finish", "held") else self.sources
         return next(iter(instances.values()), None)
 
     def check_protection(self, cache, now: float) -> None:

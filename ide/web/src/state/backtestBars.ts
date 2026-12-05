@@ -1,7 +1,9 @@
 // A contract's daily bars over the shown backtest's window (model/backtest.ts) at the market day it read,
 // read once per contract, days and market day for the session: the backtest's candles on the contract chart,
 // and every contract's closes for the equity chart's buy and hold. Where they are not to be had, what the
-// chart says instead; a read that failed is asked again each time its chart is shown again.
+// chart says instead; a read that failed is asked again each time its chart is shown again. Each read is a product
+// process on the page's server, sharing its memory with every other read the page asks for, so at most AT_ONCE run at
+// a time: a pool's hundreds of contracts wait here, not ahead of the page's other reads on the server.
 import { useEffect, useMemo } from "react";
 import type { Candle } from "../lib/bars";
 import { fetchBars } from "../lib/barsApi";
@@ -19,12 +21,39 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 export const daysOf = (window: readonly [number, number]): [string, string] =>
   [day(Math.floor(window[0] / DAY_MS) * DAY_MS), day(Math.ceil(window[1] / DAY_MS) * DAY_MS)];
 
+const AT_ONCE = 2;
+let running = 0;
+/** The reads asked for and not yet sent, by key, in the order asked; and how many charts shown want each key. */
+const waiting = new Map<string, () => Promise<void>>(), wanted = new Map<string, number>();
+
+function send(): void {
+  for (const [key, go] of waiting) {
+    if (running >= AT_ONCE) return;
+    waiting.delete(key);
+    running += 1;
+    void go().finally(() => { running -= 1; send(); });
+  }
+}
+
 /** Reads `symbol`'s daily bars from UTC day `start` to `end` at `market` under `key`, unless they are read or being read. */
 function read(key: string, symbol: string, start: string, end: string, market: string): void {
+  wanted.set(key, (wanted.get(key) ?? 0) + 1);
   const last = loaded.get().get(key)?.kind;
   if (last === "reading" || last === "ready") return;
   put(key, { kind: "reading" });
-  void fetchBars(symbol, start, end, market).then((r) => put(key, r.kind === "bars" ? { kind: "ready", candles: r.candles } : r));
+  waiting.set(key, () => fetchBars(symbol, start, end, market).then((r) => put(key, r.kind === "bars" ? { kind: "ready", candles: r.candles } : r)));
+  send();
+}
+
+/** A chart no longer shows `keys`: the reads of those no chart wants and not yet sent are forgotten, and asked anew
+ *  when one is shown again. */
+function drop(keys: readonly string[]): void {
+  for (const key of keys) wanted.set(key, (wanted.get(key) ?? 1) - 1);
+  const left = keys.filter((key) => !wanted.get(key) && waiting.delete(key));
+  if (!left.length) return;
+  const next = new Map(loaded.get());
+  for (const key of left) next.delete(key);
+  loaded.set(next);
 }
 
 /** The buy and hold of `symbols` over `b`'s window at `market`: their daily closes ([day start s, close]) by symbol,
@@ -34,7 +63,10 @@ function read(key: string, symbol: string, start: string, end: string, market: s
 export function useBuyAndHold(symbols: readonly string[], b: Backtest | null, market: string | null): { closes: Record<string, [number, number][]> | null; note: string | null } {
   const all = useAtom(loaded), [start, end] = b ? daysOf(b.window) : ["", ""], asked = symbols.join();
   const keys = useMemo(() => (b && market ? symbols.map((s) => [s, `${s}:${start}:${end}@${market}`] as const) : []), [asked, start, end, market, b !== null]);
-  useEffect(() => { for (const [s, key] of keys) read(key, s, start, end, market!); }, [keys]);
+  useEffect(() => {
+    for (const [s, key] of keys) read(key, s, start, end, market!);
+    return () => drop(keys.map(([, key]) => key));
+  }, [keys]);
   // Anew only as one of them is read: a key's bars, once read, stay as they are.
   const found = keys.map(([s, key]) => [s, all.get(key)] as const), kinds = found.map(([, l]) => l?.kind).join();
   const closes = useMemo(() => {
@@ -54,7 +86,11 @@ export function useBuyAndHold(symbols: readonly string[], b: Backtest | null, ma
 export function useBacktestBars(symbol: string, b: Backtest | null, market: string | null): LoadedBars | null {
   const all = useAtom(loaded), [start, end] = b ? daysOf(b.window) : ["", ""];
   const key = symbol && b && market ? `${symbol}:${start}:${end}@${market}` : null;
-  useEffect(() => { if (key) read(key, symbol, start, end, market!); }, [key]);
+  useEffect(() => {
+    if (!key) return;
+    read(key, symbol, start, end, market!);
+    return () => drop([key]);
+  }, [key]);
   if (!b || !symbol) return null;
   return key ? all.get(key) ?? { kind: "reading" } : { kind: "absent", message: "the line names no market day" };
 }

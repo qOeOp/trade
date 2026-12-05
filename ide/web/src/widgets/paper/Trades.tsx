@@ -13,6 +13,7 @@ import { useOrders } from "./Orders";
 import { ordersText } from "../../model/events";
 import { pnlClass } from "../../theme/roles";
 import { CELL, DETAIL, HEAD, usePickedScroll } from "./table";
+import { activates } from "../../ui/activates";
 
 const HOW: Record<Closed["how"], string> = { stop: "Stop", target: "Target", other: "Other" };
 // Size and how a trade closed give way first when the page is narrow (table.ts); the contract column goes
@@ -33,7 +34,7 @@ function Row({ cells, open = false, span }: { cells: (Cell | null)[]; open?: boo
   const picked = useAtom(pickedTrade) === span?.id && !!span;
   const ref = usePickedScroll<HTMLTableRowElement>(picked);
   return (
-    <tr ref={ref} data-selected={picked ? "" : undefined} onClick={span && (() => pickTrade(span.id, span.from, span.to))}
+    <tr ref={ref} data-selected={picked ? "" : undefined} {...(span && activates(() => pickTrade(span.id, span.from, span.to)))}
         className={`${span ? "cursor-pointer" : ""} ${open && !picked ? "bg-island-alt" : "transition-colors hover:bg-row-hover"}`}>
       {cells.filter((c) => c !== null).map((c, i) => { const [body, extra] = Array.isArray(c) ? c : [c, ""]; return <td key={i} className={`${CELL} ${extra.includes("text-left") ? "" : "text-right"} ${extra}`}>{body}</td>; })}
     </tr>

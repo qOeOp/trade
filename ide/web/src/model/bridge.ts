@@ -39,7 +39,8 @@ export function closedGross(lines: readonly JournalLine[]): Gross[] {
 
 /** The account's bridge from its closed trades (`trades`), every contract by name; or null before its
  *  account has its sums or when nothing has moved. Whatever the closed trades leave of the account's gross
- *  (a position booked without a close in the journal) is Other. */
+ *  (a position booked without a close in the journal, a backtest's partial exits of a cycle still open at its
+ *  window's end) is Other. */
 export function bridge(a: Account, trades: readonly Gross[]): Bridge | null {
   if (a.gross === null || a.net === null || a.open === null || a.fees === null || a.funding === null) return null;
   const other = a.gross - trades.reduce((sum, t) => sum + t.gross, 0);

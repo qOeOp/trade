@@ -62,3 +62,43 @@ test("a buy and hold asks again only the contracts whose read failed", async () 
   assert.deepEqual(await p.show(use)(), { closes: { BTCUSDT: [[1704067200, 2]], ETHUSDT: [[1704067200, 2]] }, note: null });
   assert.deepEqual(p.asked, ["BTCUSDT", "ETHUSDT", "ETHUSDT"]);
 });
+
+test("a pool's buy and hold sends at most two reads at a time, and drops the ones not sent once no chart shows it (#4195)", async () => {
+  const held = [], asked = [];
+  let cleanup = null;
+  const { namespace } = loader({ packages: [], stubs: {
+    react: { useMemo: (f) => f(), useEffect: (f) => { cleanup = f(); }, useSyncExternalStore: (_, get) => get() },
+    "lib/barsApi": { fetchBars: (symbol) => { asked.push(symbol); return new Promise((done) => held.push(() => done(bars))); } },
+  } });
+  const hooks = await namespace("state/backtestBars.ts");
+  const symbols = Array.from({ length: 50 }, (_, i) => `C${i}USDT`);
+  hooks.useBuyAndHold(symbols, b, market);
+  assert.deepEqual(asked, ["C0USDT", "C1USDT"]);
+  held.shift()();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(asked, ["C0USDT", "C1USDT", "C2USDT"], "the next waiting read goes as one ends");
+  cleanup();
+  for (const release of held.splice(0)) release();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(asked.length, 3, "a read not sent before the chart closed is never sent");
+  hooks.useBuyAndHold(symbols.slice(0, 4), b, market);
+  assert.deepEqual(asked.slice(3), ["C3USDT"], "shown again, the dropped ones are asked anew; the read ones stay read");
+});
+
+test("a read waiting for both the contract chart and the buy and hold stays when only the buy and hold closes", async () => {
+  const held = [], asked = [], cleanups = [];
+  const { namespace } = loader({ packages: [], stubs: {
+    react: { useMemo: (f) => f(), useEffect: (f) => { cleanups.push(f()); }, useSyncExternalStore: (_, get) => get() },
+    "lib/barsApi": { fetchBars: (symbol) => { asked.push(symbol); return new Promise((done) => held.push(() => done(bars))); } },
+  } });
+  const hooks = await namespace("state/backtestBars.ts");
+  hooks.useBuyAndHold(["AUSDT", "BUSDT", "CUSDT"], b, market);
+  hooks.useBacktestBars("CUSDT", b, market);
+  cleanups[0]();
+  for (const release of held.splice(0)) release();
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(asked, ["AUSDT", "BUSDT", "CUSDT"]);
+  held.shift()();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(hooks.useBacktestBars("CUSDT", b, market).kind, "ready");
+});

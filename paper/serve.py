@@ -76,11 +76,11 @@ class Failure(Exception):
     @classmethod
     def refused(cls, found: dict) -> Failure:
         """A product refusal (Refusal.as_dict(), as a command prints it) as HTTP: the caller's mistake 400, a
-        service it needs not answering 503, the command's own unreadable failure 500, and every other refusal (the
-        ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and what it names."""
+        service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, any other
+        refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names."""
         code = found.get("code", "PAPER_FAILED")
-        status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") else 503 if code.endswith("_UNAVAILABLE") \
-            else 500 if code == "PAPER_FAILED" else 409
+        status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") \
+            else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
         failure = cls(status, code, found.get("message", ""))
         failure.body |= {key: found[key] for key in ("missing", "write_status") if key in found}
         return failure
@@ -293,10 +293,10 @@ class Daemon:
 
     def stop(self, paper_id: int) -> dict:
         with self.lock:
-            if paper_id in self.stopping:
+            if paper_id in self.stopping:  # a duplicate, acknowledged once the first final intent is durable
                 return {"paper_id": paper_id, "state": "stopping"}
-            # Do not acknowledge a duplicate until the first final intent is durable.
-            self.cli("stop", "--paper-id", str(paper_id), "--request-only")
+            if (asked := self.cli("stop", "--paper-id", str(paper_id), "--request-only")).get("state") == "sealed":
+                return asked
             self.stopping.add(paper_id)
 
         def run() -> None:
@@ -632,7 +632,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 if self.path == f"{PREFIX}/runs" and isinstance(body, dict):
                     self.json(200, daemon.start(body))
                 elif found and found[2] == "stop":
-                    self.json(202, daemon.stop(int(found[1])))
+                    self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":
                     self.json(200, daemon.resume_run(int(found[1])))
                 elif found and found[2] == "compare":

@@ -120,11 +120,12 @@ class RegisterTests(unittest.TestCase):
             "SELECT to_commit FROM dolt_diff_research_registration WHERE to_registration_id = %s",
             (sources[0], registered["registration_id"]))}
         self.assertEqual(commits, {registered["ledger_commit"]})
-        self.assertEqual(self.code(self.derived(
-            rationale={"external": "capacity binds", "local": "parent fills late", "conjecture": ""})),
-            "SOURCES_REQUIRED")
-        self.assertEqual(self.code(self.derived(sources=["source-missing"])), "SOURCES_REQUIRED")
-        self.assertEqual(self.code(self.derived(), source_files=[self.world.tmp / "absent"]), "SOURCES_REQUIRED")
+        with self.body_first():
+            self.assertEqual(self.code(self.derived(
+                rationale={"external": "capacity binds", "local": "parent fills late", "conjecture": ""})),
+                "SOURCES_REQUIRED")
+            self.assertEqual(self.code(self.derived(sources=["source-missing"])), "SOURCES_REQUIRED")
+            self.assertEqual(self.code(self.derived(), source_files=[self.world.tmp / "absent"]), "SOURCES_REQUIRED")
 
     def test_shapes_window_duties_and_predictions_are_checked_before_writing(self):
         body = self.derived()
@@ -137,8 +138,9 @@ class RegisterTests(unittest.TestCase):
         corners = {"base": "rsi@1", "a": "rsi@1", "b": "rsi@1"}
         self.assertEqual(self.code(self.derived(prediction={**self.derived()["prediction"], "interaction": corners})),
                          "REGISTRATION_INVALID", "a prediction declares no two-by-two")
-        self.assertEqual(self.code(self.derived(), runner_argv=runner_argv(trade_start="2026-01-02")),
-                         "WINDOW_MISMATCH", "the window is the line's development window")
+        with self.body_first():
+            self.assertEqual(self.code(self.derived(), runner_argv=runner_argv(trade_start="2026-01-02")),
+                             "WINDOW_MISMATCH", "the window is the line's development window")
         for duties in (["Z9"], []):
             with self.subTest(duties=duties):
                 self.assertEqual(self.code(self.derived(changed_duties=duties)), "DUTY_UNKNOWN")
@@ -265,7 +267,8 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(len(scans), 1)
 
     def test_every_grid_source_needs_a_passing_review_and_no_prior_exposure(self):
-        self.assertEqual(self.code(self.derived(prechecks={})), "SOURCE_PRECHECK_REQUIRED")
+        with self.body_first():
+            self.assertEqual(self.code(self.derived(prechecks={})), "SOURCE_PRECHECK_REQUIRED")
         failing = self.world.publish("fails its precheck")
         crashed = self.world.open_precheck(failing["source"])
         capture(self.world.conn, crashed, failing["source"], native_exit=1)
@@ -833,17 +836,22 @@ class RetryTests(unittest.TestCase):
     def test_an_attempt_without_a_capture_is_not_retried_and_one_captured_without_a_run_is(self):
         first, _ = self.attempt(None, "invalid")
         second, unfinished = self.attempt(first, None)
-        exc = refused(self.world.register, {**self.body, "retry_of": second})
+        with RegisterTests.body_first():
+            exc = refused(self.world.register, {**self.body, "retry_of": second})
         self.assertEqual((exc.code, exc.message), (
             "RETRY_NOT_ALLOWED",
             f"trial {unfinished} of registration {second} has neither an execution capture nor a run"))
         # CF-04 ("授权", 2026-11-11): a completed replay whose seal failed may be retried; its capture stays
         capture(self.world.conn, unfinished, source("root"), purpose="research", outcome="completed")
         self.assertFalse(self.world.register({**self.body, "retry_of": second})["replayed"])
+        self.world.seal_run(unfinished, "passed")
+        self.assertTrue(self.world.register({**self.body, "retry_of": second})["replayed"],
+                        "the written registration given again is a replay, though its retry would now be refused")
 
     def test_a_passed_run_admits_a_retry_only_without_economic_evidence(self):
         first, trial_id = self.attempt(None, "passed")
-        self.assertEqual(self.code(first), "RETRY_NOT_ALLOWED")
+        with RegisterTests.body_first():
+            self.assertEqual(self.code(first), "RETRY_NOT_ALLOWED")
         self.world.qualification.unavailable.add(trial_id)
         self.world.register({**self.body, "retry_of": first})
         self.world.qualification.unavailable.clear()

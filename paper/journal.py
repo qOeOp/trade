@@ -3,25 +3,45 @@ the readings a seal computes need, and those readings derived again only once it
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from engine.kline_events import LATE_NS
 from ledger import run_journal
 
+# How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
+# chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
+# controller's memory limit at every start).
+CHUNK_BYTES = 4 * 2**20
+
+
+def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
+    """The complete journal lines appended after `offset`, about CHUNK_BYTES of them at a time: each chunk's new
+    offset, its lines and its unreadable count. A line still being written is read next time."""
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return
+    with stream:
+        stream.seek(offset)
+        carried = b""
+        while data := stream.read(CHUNK_BYTES):
+            data = carried + data
+            end = data.rfind(b"\n") + 1
+            carried = data[end:]
+            if end:
+                offset += end
+                lines, unreadable = run_journal.journal_lines(data[:end])
+                yield offset, lines, unreadable
+
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
-    """The complete journal lines appended after `offset`: the new offset, the lines, the unreadable count.
-    A line still being written is read next time."""
-    try:
-        with path.open("rb") as stream:
-            stream.seek(offset)
-            data = stream.read()
-    except FileNotFoundError:
-        return offset, [], 0
-    end = data.rfind(b"\n") + 1
-    lines, unreadable = run_journal.journal_lines(data[:end])
-    return offset + end, lines, unreadable
+    """The complete journal lines appended after `offset`, all at once: the new offset, the lines, the unreadable
+    count. A line still being written is read next time."""
+    chunks = list(read_chunks(path, offset))
+    return (chunks[-1][0] if chunks else offset, [line for _, lines, _ in chunks for line in lines],
+            sum(unreadable for _, _, unreadable in chunks))
 
 
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
@@ -40,6 +60,8 @@ class Journal:
     last_bar_ns: int | None = None
     unreadable: int = 0
     late_bars: int = 0
+    closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
+    last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
     # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
@@ -49,12 +71,20 @@ class Journal:
     derived_from: int = 0
 
     def read(self, path: Path) -> None:
-        self.offset, lines, unreadable = read_lines(path, self.offset)
-        self.unreadable += unreadable
+        for offset, lines, unreadable in read_chunks(path, self.offset):
+            self.offset = offset
+            self.unreadable += unreadable
+            self._read(lines)
+
+    def _read(self, lines: list[dict]) -> None:
         for line in lines:
+            self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
             if line["kind"] == "bar":
                 self.bars += 1
                 self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
+                count, latest = self.closes.get(str(line.get("instrument_id")), (0, 0))
+                if (line.get("ts_event") or 0) > latest:  # a contract's bars arrive in order: a repeat is no new close
+                    self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
                 if isinstance(line.get("ts_init"), int):
                     self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
             elif line["kind"] == "kline_event":
@@ -96,14 +126,23 @@ class Journal:
 def readings(row: dict, journal: Journal) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them."""
     return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
-        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars}
+        "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars,
+        "missing_bars": missing_bars(journal)}
+
+
+def missing_bars(journal: Journal) -> int:
+    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: a bar
+    is journalled after its close, so at most a contract's latest close is not yet due."""
+    contracts, due, last = run_journal.due_bars(journal.lines, journal.last_wall_ns)
+    taken = {iid: min(due, count - (latest > last)) for iid, (count, latest) in journal.closes.items()}
+    return sum(due - taken.get(iid, 0) for iid in contracts)
 
 
 def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
     path, funding = run_journal.equity_path(lines)
     found = run_journal.readings(row, lines, unreadable, None, None, None, path_and_funding=(path, funding))
     return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
-                                        "fills", "orders_submitted", "positions_closed", "missing_bars",
+                                        "fills", "orders_submitted", "positions_closed",
                                         "protection_gaps", "started_ns")} | {
         "input_start_ns": next((line.get("until_ns") for line in lines if line["kind"] == "waiting"), None),
         "starting_balance_usdt": found["starting_balance_usdt"],
