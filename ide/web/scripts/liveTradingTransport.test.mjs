@@ -129,6 +129,15 @@ test("Live bootstrap, refresh and visible polling only read; disabled deployment
   assert.equal(typeof actions.refresh, "function");
 });
 
+test("an IDE without Live is read once, not every 15 s: LIVE_NOT_CONFIGURED does not change (#4119)", async () => {
+  const h = await harness(new Map(), true);
+  h.handle(() => refused("LIVE_NOT_CONFIGURED", 503));
+  await h.state.detectLiveTrading();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.timers.length, 0, "no next read is scheduled");
+  assert.equal(h.state.liveTrading.get().view.reason, "LIVE_NOT_CONFIGURED");
+});
+
 test("a home-read failure retains explicit stop and local maintenance for a known run", async () => {
   const h = await harness(new Map(), true);
   const retainedRun = {
