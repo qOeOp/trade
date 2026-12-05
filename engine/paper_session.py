@@ -552,6 +552,17 @@ class Session:
             print(f"Paper checkpoint deferred: {found}", flush=True)
             self.error = found
 
+    def final_cut(self, cache) -> str | None:
+        """The pause's last cut, after the node stopped; why it published no checkpoint, if it did not. The daemon
+        resumes only a pause with a clean checkpoint and seals the rest, so the runner journals this as the refusal
+        the seal reads (#4161)."""
+        if not self.ready:
+            return "the pause came before the run started its sources; no checkpoint was published"
+        self.try_cut(cache)
+        if not (self.backend.root / "dirty").exists():
+            return None
+        return self.error or "the final checkpoint was not published"
+
     def restore_source(self, strategy, iid: str) -> None:
         saved = (self.saved or {}).get("sources", {}).get(iid)
         if not saved:

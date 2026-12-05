@@ -721,6 +721,24 @@ class PauseTests(unittest.TestCase):
         session.before_stop.assert_called_once()
 
 
+    def test_a_signals_pause_that_leaves_no_checkpoint_journals_why(self):
+        """#4161: the daemon seals a pause without a clean checkpoint; its seal reads the refusal (REFUSED:<code>).
+        A refused recovery's stop journalled its own refusal, and a cancelling stop is no pause."""
+        why = "the pause had a source timer; no timer state was checkpointed"
+        for stop, unpaused, journalled in (("SIGTERM", why, True), ("SIGINT", why, True), ("SIGTERM", None, False),
+                                           ("PAPER_RECOVERY_UNAVAILABLE", why, False), ("STOP_FILE", why, False)):
+            with self.subTest(stop=stop, unpaused=unpaused):
+                session = SimpleNamespace(saved={"sources": {}}, ready=False, supported=True, holding=False,
+                                          final_cut=mock.Mock(return_value=unpaused))
+                paper.STOP_REASON[:] = [stop]
+                with mock.patch.object(paper, "SESSION", session), mock.patch.object(paper, "journal") as journal:
+                    paper.final_cut("cache")
+                self.assertEqual(journal.call_args_list, [mock.call(
+                    "refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=why)] if journalled else [])
+                if stop == "STOP_FILE":
+                    session.final_cut.assert_not_called()
+
+
 class HolderTests(unittest.TestCase):
     """A held start builds no source: a holder per contract under the source's strategy ID reads the interruption,
     joins the start barrier and withdraws the entries it inherits, leaving every reduce-only order working."""

@@ -135,6 +135,26 @@ class SessionTests(unittest.TestCase):
         session.try_cut(None)
         self.assertIsNone(session.error, "a cut that succeeds again clears the deferral")
 
+    def test_the_final_cut_says_why_a_pause_published_no_checkpoint(self):
+        """#4161: the daemon resumes only a pause with a clean checkpoint; the runner journals what final_cut returns,
+        so a pause the daemon seals says why: a source timer at the pause, or a run that had not started its sources."""
+        session = self.session()
+        (session.backend.root / "dirty").write_bytes(b"")
+        session.pause_error = "the pause had a source timer; no timer state was checkpointed"
+        with mock.patch("builtins.print"):
+            self.assertEqual(session.final_cut(None), "PAPER_RECOVERY_UNAVAILABLE: " + session.pause_error)
+        session.ready = False
+        self.assertEqual(session.final_cut(None),
+                         "the pause came before the run started its sources; no checkpoint was published")
+        session.ready, session.pause_error = True, None
+
+        def publish(cache, state):  # what NativeCache.snapshot leaves: a complete cut, no dirty marker
+            (session.backend.root / "dirty").unlink()
+            return {}
+        session.backend.snapshot.side_effect = publish
+        with mock.patch.dict(strategy_runtime.STRATEGIES, clear=True):
+            self.assertIsNone(session.final_cut(None))
+
     def test_a_deferred_cut_leaves_no_cycle_holding_the_owners_cache(self):
         """rc7's PyCache may only be freed on the thread that made it. A deferred cut that kept its exception left a
         cycle holding `cache`, and a collection on the native cache's I/O thread printed one "PyCache is unsendable"
