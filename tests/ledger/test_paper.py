@@ -255,6 +255,29 @@ class ReadingTests(unittest.TestCase):
                 read = run_journal.readings(ROW, journal(), 0, summary(), 0, b"", audited=result)
                 self.assertEqual((read["status"], read["reasons"], read["audit"]), ("complete", [reason], result))
 
+    def test_a_run_stopped_before_its_start_time_is_sealed_not_audited(self):
+        """A stop while the runner still waits for T leaves no window to audit: the seal says AUDIT_NOT_RUN, not the
+        findings of a window after a T the run never reached (#4533). A run that reached T keeps its audit."""
+        waiting = [line("started", START - 5 * MINUTE, source_sha256=SOURCE, input_start_ns=START),
+                   line("waiting", START - 5 * MINUTE, until_ns=START)]
+        findings = {"passed": False, "findings": [{"code": "DATA_ENDS_WITHOUT_TERMINATION"}], "scope": "x"}
+        row = {**ROW, "symbols": ["BTCUSDT"], "market_day": "2026-10-24"}
+        cases = {"stopped before T": (START - 2 * MINUTE, None),
+                 "stopped after T": (START + 2 * MINUTE, False)}
+        for name, (stopped, passed) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as root, \
+                    mock.patch("engine.audit.audit", return_value=findings) as native:
+                (Path(root, "out", "reports")).mkdir(parents=True)
+                Path(root, "out", "reports", "orders.csv").write_text("")
+                inputs = Path(root, "inputs")
+                inputs.mkdir()
+                (inputs / "universe.json").write_text(json.dumps({"membership": {"BTCUSDT": [[START - DAY, START + DAY]]}}))
+                lines = [*waiting, line("stop_requested", stopped, reason="STOP_FILE")]
+                result = run_journal.audit(row, Path(root, "out"), lines, summary(stopped_ns=stopped))
+                self.assertEqual((result["passed"], native.called), (passed, passed is not None))
+                read = run_journal.readings(ROW, lines, 0, summary(stopped_ns=stopped), 0, b"", audited=result)
+                self.assertEqual(read["reasons"], ["AUDIT_NOT_RUN" if passed is None else "AUDIT_FINDINGS"])
+
     def test_native_capture_keeps_the_exact_cut_and_interrupted_tail_without_a_second_copy(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
