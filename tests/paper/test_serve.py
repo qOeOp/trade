@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import gzip
 import http.client
@@ -215,7 +216,7 @@ class JournalTests(unittest.TestCase):
             found = serve.Journal()
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
-        self.assertFalse(any(item["kind"] == "bar" for item in found.lines))
+        self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
@@ -225,6 +226,32 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(live["missing_bars"], 1)
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
+
+    def test_funding_is_settled_on_the_positions_held_then_not_those_held_at_the_end(self):
+        """#4192: with every bar dropped, each settlement took the journal's last positions: P-1, held across it and
+        closed after, paid nothing, and P-2, opened after it, was charged."""
+        iid = "BTCUSDT-PERP.BINANCE"
+        bar = lambda close: line("bar", close, instrument_id=iid, ts_event=close - 10**6)  # noqa: E731
+        lines = [*journal(), bar(START + 3 * MINUTE), bar(START + 4 * MINUTE),
+                 line("position", START + 4 * MINUTE, type="PositionClosed", instrument_id=iid, position_id="P-1",
+                      signed_qty="0"),
+                 bar(START + 5 * MINUTE),
+                 line("position", START + 5 * MINUTE, type="PositionOpened", instrument_id=iid, position_id="P-2",
+                      side="SHORT", quantity="0.02"),
+                 snapshot(START + 5 * MINUTE, "99990", "0")]
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
+        self.assertEqual(Decimal(sealed["funding_usdt"]), Decimal("-0.1"))  # a long 0.01 at 100000 x 0.0001
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "events.jsonl")
+            write(path, lines)
+            running = serve.Journal()
+            running.read(path)
+        captured = serve.Journal()
+        captured.add(lines)  # how a sealed run's stream reads its capture
+        keys = ("funding_usdt", "final_equity_usdt", "total_return", "max_drawdown")
+        for found in (running, captured):
+            self.assertEqual({key: serve.readings(ROW, found)[key] for key in keys}, {key: sealed[key] for key in keys})
+        self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
         """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_event,

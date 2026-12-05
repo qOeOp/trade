@@ -52,8 +52,10 @@ UNMATCHED_NS = 3600 * 10**9
 
 @dataclass
 class Journal:
-    """A run's journal read so far: its lines except bars (kept as a count), kline events (matched to their bar:
-    the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines (derived())."""
+    """A run's journal read so far: its lines except bars (kept as a count, and a contract's last bar before each of
+    its position events: what places a funding settlement among them, run_journal.held_at), kline events (matched to
+    their bar: the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines
+    (derived())."""
     offset: int = 0
     lines: list[dict] = field(default_factory=list)
     bars: int = 0
@@ -66,6 +68,8 @@ class Journal:
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
     newest_close: int = 0
+    # contract -> its last bar since its last position event, kept in `lines` only once another one follows
+    last_bars: dict[str, dict] = field(default_factory=dict)
     # name -> what derived() computed from `lines` when it held `derived_from` of them
     known: dict[str, object] = field(default_factory=dict)
     derived_from: int = 0
@@ -89,6 +93,11 @@ class Journal:
                     self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
                 if isinstance(line.get("ts_init"), int):
                     self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
+                self.last_bars[str(line.get("instrument_id"))] = line
+            elif line["kind"] == "position":
+                if (bar := self.last_bars.pop(str(line.get("instrument_id")), None)) is not None:
+                    self.lines.append(bar)
+                self.lines.append(line)
             elif line["kind"] == "kline_event":
                 if isinstance(line.get("event_ns"), int):
                     self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
@@ -133,8 +142,8 @@ def readings(row: dict, journal: Journal) -> dict:
 
 
 def missing_bars(journal: Journal) -> int:
-    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: a bar
-    is journalled after its close, so at most a contract's latest close is not yet due."""
+    """run_journal.missing_bars from the bars kept as counts (the lines hold few of them), to the journal's last line:
+    a bar is journalled after its close, so at most a contract's latest close is not yet due."""
     contracts, due, last = run_journal.due_bars(journal.lines, journal.last_wall_ns)
     taken = {iid: min(due, count - (latest > last)) for iid, (count, latest) in journal.closes.items()}
     return sum(due - taken.get(iid, 0) for iid in contracts)
