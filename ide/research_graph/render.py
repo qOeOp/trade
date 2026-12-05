@@ -6,6 +6,7 @@ stale page.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import shutil
 import subprocess
@@ -15,6 +16,9 @@ WEB = Path(__file__).resolve().parents[1] / "web"
 PAGE = WEB / "dist" / "index.html"
 BUILT_FROM = "source.sha256"  # beside the page: the digest of the sources it was built from
 INSTALLED_FROM = ".research-graph-lock.sha256"  # in node_modules: the digest of the lockfile installed
+GZIP_FROM = 1024  # below this a file gains little from compressing
+TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+         ".png": "image/png", ".woff2": "font/woff2", ".otf": "font/otf"}
 
 
 def digest(paths: list[Path]) -> str:
@@ -53,7 +57,12 @@ def built_page() -> str:
     return PAGE.read_text()
 
 
-def built_assets() -> dict[str, bytes]:
-    """The files under the built page's assets/, by name; read after built_page(), which builds them with it."""
+
+def built_assets() -> dict[str, tuple[str, bytes, bytes | None]]:
+    """Each file under the built page's assets/, read after built_page() builds them, by the path it is served at:
+    its type, its bytes and, from GZIP_FROM bytes on, those bytes gzipped once."""
     folder = PAGE.parent / "assets"
-    return {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()} if folder.is_dir() else {}
+    files = sorted(path for path in folder.iterdir() if path.is_file()) if folder.is_dir() else []
+    return {f"/assets/{path.name}": (TYPES.get(path.suffix, "application/octet-stream"), body := path.read_bytes(),
+                                     gzip.compress(body, 6, mtime=0) if len(body) >= GZIP_FROM else None)
+            for path in files}

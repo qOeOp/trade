@@ -5,6 +5,7 @@ real identity, credential, exchange, ledger or public network. Normal unit runs 
 """
 import base64
 import hashlib
+from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import http.client
@@ -34,10 +35,30 @@ ALLOWED_SCRIPTS = set(re.findall(r"'(sha256-[A-Za-z0-9+/=]+)'", re.search(
     r"script-src ([^;]+);", (Path(__file__).resolve().parents[2] / "deploy/remote/Caddyfile").read_text()).group(1)))
 
 
+class Scripts(HTMLParser):
+    """The text of each inline script in a page, as a browser's parser reads it."""
+
+    def __init__(self, page: bytes):
+        super().__init__()
+        self.inside, self.bodies = False, []
+        self.feed(page.decode())
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script" and not dict(attrs).get("src"):
+            self.inside = True
+            self.bodies.append("")
+
+    def handle_endtag(self, tag):
+        self.inside = self.inside and tag != "script"
+
+    def handle_data(self, data):
+        if self.inside:
+            self.bodies[-1] += data
+
+
 def inline_scripts(page: bytes) -> list[str]:
     """The CSP hash source of each inline script in a page."""
-    return ["sha256-" + base64.b64encode(hashlib.sha256(body).digest()).decode()
-            for body in re.findall(rb"<script[^>]*>(.*?)</script>", page, re.S)]
+    return ["sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode() for body in Scripts(page).bodies]
 
 
 class Fixture(BaseHTTPRequestHandler):

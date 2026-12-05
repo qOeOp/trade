@@ -41,9 +41,14 @@ def setUpModule():
     page = mock.patch.object(serve, "_page", return_value=PAGE)
     page.start()
     unittest.addModuleCleanup(page.stop)
-    assets = mock.patch.object(serve.render, "built_assets", return_value={"index-1a2b.js": SCRIPT, "icon-3c.svg": b"<svg/>"})
-    assets.start()
-    unittest.addModuleCleanup(assets.stop)
+    dist = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(dist.cleanup)
+    (Path(dist.name) / "assets").mkdir()
+    (Path(dist.name) / "assets/index-1a2b.js").write_bytes(SCRIPT)
+    (Path(dist.name) / "assets/icon-3c.svg").write_bytes(b"<svg/>")
+    built = mock.patch.object(serve.render, "PAGE", Path(dist.name) / "index.html")
+    built.start()
+    unittest.addModuleCleanup(built.stop)
 
 
 class FakeProduct:
