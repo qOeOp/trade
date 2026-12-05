@@ -922,6 +922,37 @@ class LoadRefusalTests(unittest.TestCase):
             self.assertEqual(journal.read_bytes(), b'{"kind": "started", "wall_ns": 1}\n')
 
 
+    def test_every_refusal_before_the_node_runs_is_journalled(self):
+        """#4163: a refusal after the journal opened (plan, build_node) or, for a new run, before it (the universe,
+        the recovery binding, the native cache) left no `refusal` line: the seal read no REFUSED:<code> and the
+        daemon took the summary-less run for an interruption to resume."""
+        refusal = Refusal("PAPER_NOT_IN_UNIVERSE", "BTCUSDT is not in the universe at T")
+        for step in ("read_universe", "plan"):
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                (root / "terms.json").write_text("{}")
+                (root / "recovery.json").write_text('{"identity": "i"}')
+                args = SimpleNamespace(symbols=["BTCUSDT"], output=root / "out", strategy_file=root / "strategy.py",
+                                       strategy_class="S", strategy_sha256="x", universe=root / "u.json",
+                                       terms=root / "terms.json", proxy_url=None)
+                backend = mock.Mock(output=args.output, **{"state.return_value": None})
+                with mock.patch.object(paper, "JOURNAL", None), mock.patch.object(paper, "SESSION", None), \
+                        mock.patch.object(paper, "NativeCache", return_value=backend), \
+                        mock.patch.object(paper, "load_strategy",
+                                          return_value=SimpleNamespace(strategy_class=paper.Strategy, warmup=())), \
+                        mock.patch.object(paper, "read_universe", side_effect=refusal if step == "read_universe" else None), \
+                        mock.patch.object(paper.history, "preread_source"), \
+                        mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                        mock.patch.object(paper, "plan", side_effect=refusal):
+                    self.assertIs(refused(paper._main, args, error=Refusal), refusal)
+                lines, _ = run_journal.journal_lines((args.output / "events.jsonl").read_bytes())
+                self.assertEqual(lines[-1]["kind"], "refusal")
+                self.assertEqual(lines[-1]["code"], "PAPER_NOT_IN_UNIVERSE")
+                found = run_journal.readings({"paper_id": 1, "source_sha256": "a" * 64, "config": {}}, lines, 0, None,
+                                             2, None)
+                self.assertIn("REFUSED:PAPER_NOT_IN_UNIVERSE", found["reasons"])
+
+
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
         paper_start(self)

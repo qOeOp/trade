@@ -55,6 +55,7 @@ BODY_LIMIT = 64 * 1024
 LIST_SECONDS = 2.0  # how long a runs listing is reused
 SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
+TAIL_BYTES = 65536  # how much of a journal's end ends_refused reads
 STREAM_SECONDS = 1.0
 HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
@@ -455,8 +456,13 @@ class Daemon:
             # position (it is then held, engine.paper); a flat one cancels its orders and cuts none, so `resume` would
             # refuse it forever (finding 20261117-04). Every other end (STOP, duration, a runner refusal, the node
             # stopping by itself, the end of a held run, a signal without a checkpoint, a kill at the memory limit) is sealed.
-            paused = (summary is None or (summary.get("stop_reason") in ("SIGTERM", "SIGINT")
-                                          and checkpoint.paused(output))) and not runs.oom_killed(self.profile, run["paper_id"])
+            # A runner refused before its node ran writes no summary: its journal ends in the refusal (engine.paper.
+            # journal_refusal), after no clean checkpoint. An orphan has no runner container, which `resume` needs
+            # (#4163).
+            refused = ends_refused(output / "events.jsonl") and not checkpoint.paused(output)
+            interrupted = summary is None and not orphan and not refused
+            paused = (interrupted or (summary is not None and summary.get("stop_reason") in ("SIGTERM", "SIGINT")
+                                      and checkpoint.paused(output))) and not runs.oom_killed(self.profile, run["paper_id"])
             action = "resume" if paused and not (output / "STOP").exists() else "seal"
             try:
                 self.cli(action, "--paper-id", str(run["paper_id"]), *(self.market_args() if action == "resume" else []))
@@ -539,6 +545,18 @@ class Daemon:
     def sealed_lines(self, paper_id: int, files: dict[str, bytes] | None = None) -> list[dict]:
         """The sealed run's whole journal, every contract's bars included."""
         return run_journal.sealed_journal(self.files(paper_id, "events/") if files is None else files)
+
+
+def ends_refused(journal: Path) -> bool:
+    """Whether the journal's last line is a `refusal`: what a runner refused before its node ran leaves, with no
+    summary after it (engine.paper.journal_refusal). Only the tail is read; a last line longer than it reads as not."""
+    try:
+        with journal.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - TAIL_BYTES))
+            tail = stream.read().rstrip(b"\n").rsplit(b"\n", 1)[-1]
+        return json.loads(tail).get("kind") == "refusal"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def orphaned(run: dict, now: float) -> bool:

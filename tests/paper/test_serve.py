@@ -7,7 +7,7 @@ or once sealed) never reach the page."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import gzip
 import http.client
@@ -350,6 +350,26 @@ class OrphanTests(unittest.TestCase):
             time.tzset()
 
 
+    def test_an_orphan_without_a_summary_is_sealed_not_resumed(self):
+        """#4163: `resume` needs the run's runner container, which an orphan never had; resumed, it was refused on
+        every pass and never sealed."""
+        created = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "1" / "inputs").mkdir(parents=True)  # what runs.start wrote before it died
+            daemon = serve.Daemon.__new__(serve.Daemon)
+            daemon.profile, daemon.stopping, daemon.market = SimpleNamespace(database="paper"), set(), None
+            daemon.release_route = daemon.release_name = None
+            daemon.recovery_failures = {}
+            daemon.runs = mock.Mock(return_value={"runs": [{"paper_id": 1, "state": "unsealed", "created_at": created}]})
+            daemon.cli = mock.Mock()
+            with mock.patch.object(serve.Daemon, "active", return_value=True), \
+                    mock.patch.object(runs, "oom_killed", return_value=False), \
+                    mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
+                daemon.seal_found()
+        self.assertEqual([call.args for call in daemon.cli.call_args_list], [("seal", "--paper-id", "1")])
+
+
 class RestartTests(unittest.TestCase):
     def setUp(self):
         killed = mock.patch.object(runs, "oom_killed", return_value=False)  # Docker: no runner was killed at its limit
@@ -383,6 +403,9 @@ class RestartTests(unittest.TestCase):
             10: ("SIGTERM", "paused dirty", "seal"),  # an earlier cut, then a callback the stop did not checkpoint
             14: (None, "paused OOM", "seal"),  # killed at its memory limit (#4215): no summary, a clean cut
             15: ("SIGTERM", "paused OOM", "seal"),
+            16: (None, "refused", "seal"),  # refused before its node ran: the journal ends in it (#4163)
+            17: (None, "refused paused", "resume"),  # a clean cut after a held recovery's refusal, then a kill
+            18: (None, "refused bar", "resume"),  # a refusal the run went on after
         }
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -402,6 +425,10 @@ class RestartTests(unittest.TestCase):
                     (output / "recovery/dirty").touch()
                 if "STOP" in left:
                     (output / "STOP").touch()
+                if "refused" in left:
+                    lines = [{"kind": "started"}, {"kind": "refusal", "code": "PAPER_NOT_IN_UNIVERSE"}]
+                    lines += [{"kind": "bar"}] if "bar" in left else []
+                    (output / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
             self.killed.side_effect = lambda _, i: "OOM" in ends.get(i, ("", ""))[1]
             with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
                 daemon.seal_found()

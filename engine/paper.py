@@ -1097,31 +1097,44 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(JOURNAL_FAILED_EXIT)
 
 
+def journal_refusal(output: Path, exc: Refusal) -> None:
+    """Journal a refusal the runner raises (one before the node runs leaves no summary): the daemon seals a run whose
+    journal ends in one, and the seal reads its code (REFUSED:<code>, #4163). Bytes that are not the declared source are no verdict on it, and a resumed
+    run refused before its journal opened keeps it at its checkpoint, so a later resume can still take it up."""
+    global JOURNAL
+    if exc.code.startswith("CONTENT_HASH_"):
+        return
+    if JOURNAL is not None:
+        journal("refusal", code=exc.code, reason=str(exc))
+    elif not (output / "events.jsonl").exists():
+        JOURNAL = Journal(output)
+        journal("refusal", code=exc.code, reason=str(exc))
+        JOURNAL.close()
+
+
 def _main(args) -> bool:
     """Run the node to its end; whether the journal failed on the way (the runner then exits JOURNAL_FAILED_EXIT)."""
     global JOURNAL, SESSION, KLINES
     strategy_runtime.begin_run(args.output, {"Metrics": {instrument_id(symbol) for symbol in args.symbols}})
     try:
         loaded = load_strategy(args.strategy_file, args.strategy_class, args.strategy_sha256)
+        membership = read_universe(args.universe, list(args.symbols))
+        binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start
+        if not binding.is_file():
+            raise checkpoint.fail("the run has no native recovery binding (recovery.json beside the strategy file)")
+        backend = NativeCache(args.output, json.loads(binding.read_bytes())["identity"], ACCOUNT_CONTRACT["trader_id"])
     except Refusal as exc:
-        # Bytes that are not the declared source are no verdict on it; a resumed run's journal stays at its checkpoint.
-        if not exc.code.startswith("CONTENT_HASH_") and not (args.output / "events.jsonl").exists():
-            JOURNAL = Journal(args.output)
-            journal("refusal", code=exc.code, reason=str(exc))
-            JOURNAL.close()
+        journal_refusal(args.output, exc)
         raise
-    membership = read_universe(args.universe, list(args.symbols))
-    binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start
-    if not binding.is_file():
-        raise checkpoint.fail("the run has no native recovery binding (recovery.json beside the strategy file)")
-    backend = NativeCache(args.output, json.loads(binding.read_bytes())["identity"], ACCOUNT_CONTRACT["trader_id"])
     try:
         saved = backend.state()
-    except BaseException:
+        started_ns = saved["started_ns"] if saved else time.time_ns()
+        history.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
+    except BaseException as exc:
         backend.close()
+        if isinstance(exc, Refusal):
+            journal_refusal(args.output, exc)
         raise
-    started_ns = saved["started_ns"] if saved else time.time_ns()
-    history.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = history.start_at(time.time_ns())
@@ -1194,6 +1207,9 @@ def _main(args) -> bool:
             if pausing():
                 SESSION.try_cut(node.cache)
             node.dispose()
+    except Refusal as exc:
+        journal_refusal(args.output, exc)
+        raise
     finally:
         JOURNAL.close()
         backend.close()
