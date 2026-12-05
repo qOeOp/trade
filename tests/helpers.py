@@ -14,6 +14,10 @@ from unittest import mock
 
 from shared.errors import Refusal
 
+# How long a test waits, in wall-clock seconds, for a Paper or Live warm-up's read at T on POOL: its prime and its read
+# write the Catalog one after the other, which took 4.3 s on a loaded workstation, past the 5 s once waited (#4153).
+READ_WAIT_S = 60
+
 
 def refused(call: Callable[..., Any], *args: Any,
             error: type[BaseException] | tuple[type[BaseException], ...] = Refusal, **kwargs: Any) -> Any:

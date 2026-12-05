@@ -447,10 +447,13 @@ def _forget_reads(setups: int) -> None:
     """Drop the reads unless a warm-up was set up after the release that queued this: a pool thread can run it late,
     after a new warm-up primed (#4153: a test's queued forget cleared the next test's prime between it and its read at
     T, and that warm-up never completed)."""
-    with TABLE.lock, SETUPS_LOCK:  # the table's lock first: a setup never waits for a read that holds it
+    with SETUPS_LOCK:
+        if setups != SETUPS[0]:
+            return
+        PREREAD.clear()
+        PRIMED.clear()
+    with TABLE.lock, SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
         if setups == SETUPS[0]:
-            PREREAD.clear()
-            PRIMED.clear()
             TABLE.held.clear()
             TABLE.known.clear()
 
