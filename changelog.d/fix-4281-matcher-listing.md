@@ -1,0 +1,1 @@
+The reproduction matcher (research graph, research state, line counts) reads trial captures as listings: it no longer loads captured files it does not use, such as native logs. A corrupt stored file that a reproduction match does not use is no longer refused there; it is still refused wherever a command reads that capture's content.

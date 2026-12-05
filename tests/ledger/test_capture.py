@@ -158,7 +158,7 @@ class CaptureTests(LedgerCase):
                     "input_coverage_bytes", "table_hashes"):
             self.assertEqual(listed[key], full[key], key)
 
-    def test_a_reproduction_check_refuses_a_corrupt_file_its_hash_does_not_read(self):
+    def test_a_reproduction_check_reads_only_the_listed_bytes_and_a_content_read_still_refuses(self):
         exited = {stage: {"state": "exited", "exit_code": 0} for stage in execution.STAGES}
         sealed = []
         for purpose, output in (("precheck", b"anchor ran\n"), ("explore", b"explore ran\n")):
@@ -175,6 +175,17 @@ class CaptureTests(LedgerCase):
                 cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
                                (b"rewritten anchor\n", sha(b"anchor ran\n")))
                 cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: stored bytes')")
+        finally:
+            admin.close()
+        self.assertTrue(reproduction.matcher(self.conn)(explore, anchor), "a file matches does not use is not read")
+        self.assertEqual(self.refused(lambda: execution.read_capture(self.conn, anchor)), "LEDGER_CORRUPT")
+        admin = self.service.admin(self.profile)
+        try:
+            with admin.cursor() as cursor:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+                cursor.execute("UPDATE evidence_content SET content = %s WHERE sha256 = %s",
+                               (b'{"passed": false}', sha(b'{"passed": true}')))
+                cursor.execute("CALL DOLT_COMMIT('-a', '-m', 'tamper: audit bytes')")
         finally:
             admin.close()
         self.assertEqual(self.refused(lambda: reproduction.matcher(self.conn)(explore, anchor)), "LEDGER_CORRUPT")
