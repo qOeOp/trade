@@ -216,6 +216,35 @@ def _source_running(present: list[dict], source_sha256: str) -> bool:
                if item["role"] == "runner" and item["running"])
 
 
+def resumable(profile: db.LedgerProfile, paper_id: int) -> bool:
+    """Whether the ended, unsealed run `paper_id` is paused, for the daemon to resume rather than seal. Only a pause or
+    an interruption before the summary leaves a run to continue. A pause is SIGTERM/SIGINT that left a clean checkpoint:
+    a source without the recovery protocol leaves one only while it holds a position (it is then held, engine.paper);
+    a flat one cancels its orders and cuts none, so `resume` would refuse it forever (finding 20261117-04). Every other
+    end (STOP, duration, a runner refusal, the node stopping by itself, the end of a held run, a signal without a
+    checkpoint, a kill at the memory limit) is sealed."""
+    output = run_dir(profile, paper_id) / "out"
+    try:
+        summary = json.loads((output / "summary.json").read_bytes())
+    except (FileNotFoundError, ValueError):
+        summary = None
+    return ((summary is None or (summary.get("stop_reason") in ("SIGTERM", "SIGINT") and checkpoint.paused(output)))
+            and not (output / "STOP").exists() and not oom_killed(profile, paper_id))
+
+
+def _source_active(profile: db.LedgerProfile, present: list[dict], source_sha256: str) -> bool:
+    """A run of this source holds its account: its runner is running, or the run is unsealed and paused (resumable)
+    with its runner kept for the resume. One run per source at a time, so a paused run can still resume."""
+    if _source_running(present, source_sha256):
+        return True
+    stopped = {item["paper_id"] for item in present
+               if item["role"] == "runner" and item["source_sha256"] == source_sha256 and not item["running"]}
+    if not stopped:
+        return False
+    with db.connect(profile, "reader") as conn:
+        return any(records.seal_of(conn, paper_id) is None and resumable(profile, paper_id) for paper_id in stopped)
+
+
 def write_months(market: dict, directory: Path, symbols: list[str], after: str) -> list[str]:
     """inputs/membership/<YYYY-MM>.json for each month after `after` (YYYY-MM) that the market's latest market day holds
     (market.universe.write_months). The running runner reads a month's file once the month has begun
@@ -403,8 +432,9 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          missing=tuple(unnamed))
         identity = image.resolve(runtime or image.EXECUTION)
         present = containers(profile)
-        if _source_running(present, runnable["source_sha256"]):
-            raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running paper run", missing=(candidate,))
+        if _source_active(profile, present, runnable["source_sha256"]):
+            raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running or paused paper run",
+                         missing=(candidate,))
         now = time.time_ns()
         market_day, membership, chosen = selection(market, at, symbols, now)
         if absent := outside(membership["membership"], chosen, now):

@@ -270,6 +270,21 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
 
+    def test_a_start_refused_for_a_paused_run_of_the_source_copies_no_source(self):
+        """A paused run (its runner exited, unsealed, awaiting the daemon's resume) holds its source like a running one
+        (#4132); the same run once stopped by the user (STOP: the daemon seals it) does not."""
+        paused = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": self.sha, "running": False}]
+        with mock.patch.object(runs, "oom_killed", return_value=False):
+            caught = refused(self.start, present=paused)
+            self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
+            self.assertEqual(self.copies(), 0)
+            out = runs.run_dir(self.profile, 1) / "out"
+            out.mkdir(parents=True)
+            (out / "STOP").touch()
+            with self.assertRaises(RuntimeError):
+                self.start(present=paused, declared=RuntimeError("declared"))
+        self.assertEqual(self.copies(), 1)
+
     def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")
         self.assertEqual((caught.code, caught.write_status, caught.missing),
