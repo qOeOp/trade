@@ -235,12 +235,6 @@ def mutation(callback):
     return call
 
 
-def duration_over(duration_seconds: int | None, started_ns: int) -> bool:
-    """Whether the run's set duration (--duration-seconds) has passed since the run started, which a resumed process
-    keeps (`paper resume` starts the runner again with the same arguments)."""
-    return duration_seconds is not None and time.time_ns() >= started_ns + duration_seconds * 1_000_000_000
-
-
 def pausing() -> bool:
     """Whether the stop leaves the working orders as they are: the pause (SIGTERM, SIGINT) of a recovery-capable
     source, or of any other source that held a position when the stop was requested (`Session.holding`: it is then
@@ -654,6 +648,23 @@ def request_stop(reason: str) -> None:
     if not STOP.is_set():
         STOP_REASON.append(reason)
         STOP.set()
+
+
+def watch(args, started_ns: int) -> None:
+    """The runner's watcher, every second until the stop: the STOP file, the set duration (counted from the run's
+    start, which a resumed runner keeps) and the strategy's runtime failures."""
+    deadline = None if args.duration_seconds is None else started_ns + args.duration_seconds * 10**9
+    written = 0
+    while not STOP.is_set():
+        if (args.output / "STOP").exists():
+            request_stop("STOP_FILE")
+        elif deadline is not None and time.time_ns() >= deadline:
+            request_stop("DURATION")
+        total = sum(receipt["count"] for receipt in strategy_runtime.FAILURES)
+        if total != written:
+            disk(strategy_runtime.write_failures)
+            written = total
+        STOP.wait(1)
 
 
 @dataclass
@@ -1163,20 +1174,7 @@ def _main(args) -> bool:
                           {instrument_id(symbol): market_terms[symbol] for symbol in args.symbols}, SESSION)
         recorder.handle = node.handle()
 
-        def watch():
-            written = 0
-            while not STOP.is_set():
-                if (args.output / "STOP").exists():
-                    request_stop("STOP_FILE")
-                elif duration_over(args.duration_seconds, started_ns):
-                    request_stop("DURATION")
-                total = sum(receipt["count"] for receipt in strategy_runtime.FAILURES)
-                if total != written:
-                    disk(strategy_runtime.write_failures)
-                    written = total
-                STOP.wait(1)
-
-        threading.Thread(target=watch, daemon=True).start()
+        threading.Thread(target=watch, args=(args, started_ns), daemon=True).start()
         KLINES = KlineEvents(args.symbols, args.proxy_url)
         KLINES.start()
         try:
