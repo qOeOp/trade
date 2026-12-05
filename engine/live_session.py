@@ -247,9 +247,11 @@ class Session:
             self.begin_stop("protection_missing")
 
     def follow_submissions(self, cache, now: float) -> None:
-        """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS)."""
-        found = {str(order.client_order_id): order for order in owned(lambda strategy_id: pending_orders(
-            cache, strategy_id), self.manifest) if order.status == OrderStatus.SUBMITTED}
+        """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
+        in-flight index, which holds every SUBMITTED order: Cache.orders would build each order the run ever sent,
+        every second for as long as the run lasts."""
+        found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
+                 if order.status == OrderStatus.SUBMITTED}
         self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
