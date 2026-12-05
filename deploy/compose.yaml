@@ -28,10 +28,10 @@ services:
   ide:
     image: ${TRADE_IDE_IMAGE:?run deploy/images.py, README.md here}
     init: true
-    # It runs as root and reads the reader service.json, 0600 under TRADE_UID: DAC_OVERRIDE is the one capability
-    # it keeps, as on the release host (release_host.py).
+    # It runs as root and reads the reader service.json, 0600 under TRADE_UID; it writes only its own volume, so
+    # the one capability it keeps bypasses read permission only.
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
+    cap_add: [DAC_READ_SEARCH]
     security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:${TRADE_IDE_PORT:-8765}:8765"
