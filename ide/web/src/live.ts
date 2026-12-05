@@ -3,7 +3,7 @@
 import type { SummaryWidget, View } from "./model/types";
 import { forgetKept, keep, readKept } from "./lib/storage";
 import { update, type Choice } from "./state/update";
-import { headHref, lineHref } from "./lib/lines";
+import { lineHref, withoutHref } from "./lib/lines";
 import { pageFetch, SIGN_IN, signedOut } from "./lib/transport";
 import { readResearchLines, researchLines } from "./state/researchLines";
 
@@ -76,8 +76,11 @@ export function follow(show: (view: View | null) => void, status: (text: string,
     else {
       const said = `The graph could not be drawn. ${error?.code ?? "ERROR"}: ${error?.message ?? ""}`;
       // A stale or mistyped link: the page itself recovers (the line choices below, or the head), so the CLI's advice is not shown.
-      if (error?.code === "UNKNOWN_REF") status(said, false, [{ label: "Open the ledger's head", href: headHref(window.location.href) }]);
-      else status(said, false, undefined, error?.code === "LINE_UNKNOWN" ? undefined : error?.next_actions);
+      // (a malformed reference is refused INVALID_REF before it is looked up)
+      if (error?.code === "UNKNOWN_REF" || error?.code === "INVALID_REF") status(said, false, [{ label: "Open the ledger's head", href: withoutHref(window.location.href, "at", "since") }]);
+      // Until the ledger's lines are read (and on a ledger with none), the page as opened without a line.
+      else if (error?.code === "LINE_UNKNOWN") status(said, false, [{ label: "Open without a line", href: withoutHref(window.location.href, "line") }]);
+      else status(said, false, undefined, error?.next_actions);
     }
     // With no chosen graph (including an all-closed ledger, or a line it does not have), history must still be reachable.
     if (refusal !== null || error?.code === "LINE_UNKNOWN") {

@@ -7,11 +7,11 @@ export function lineHref(href: string, line: string): string {
   return `${url.pathname}${url.search}`;
 }
 
-/** This page following the ledger's head: no commit pinned (`at`) or graph start (`since`). */
-export function headHref(href: string): string {
+/** This page without the address's `names` (and its selected version): `at` and `since` to follow the ledger's head,
+ *  `line` to draw the line the ledger opens on. */
+export function withoutHref(href: string, ...names: string[]): string {
   const url = new URL(href);
-  url.searchParams.delete("at");
-  url.searchParams.delete("since");
+  for (const name of names) url.searchParams.delete(name);
   url.hash = "";
   return `${url.pathname}${url.search}`;
 }

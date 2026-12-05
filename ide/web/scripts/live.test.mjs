@@ -127,12 +127,19 @@ test("a link to a line or commit the ledger does not have offers the page's way 
   assert.ok(p.nexts.every((next) => next === undefined), "no CLI advice is drawn");
   assert.match(p.notices.at(-1), /no research line “nope”\. Choose a research line to draw:/);
   assert.deepEqual([...p.offered.at(-1)].map((c) => c.href), ["/?line=line-b"]);
-  const q = await page(null, [], { search: "?line=line-a&at=zzzz" });
-  await q.answer(0, 400, { code: "UNKNOWN_REF", message: "no commit zzzz", next_actions: ["List commits with `ledger sql`"] });
-  await q.flush();
-  assert.equal(q.nexts.at(-1), undefined);
-  assert.match(q.notices.at(-1), /UNKNOWN_REF: no commit zzzz/);
-  assert.deepEqual([...q.offered.at(-1)].map((c) => c.href), ["/?line=line-a"]);
+  const none = await page(null, [], { search: "?line=nope&at=abc" });
+  await none.answer(0, 400, { code: "LINE_UNKNOWN", message: "no research line 'nope'", next_actions: ["`line select`"] });
+  await none.flush();
+  assert.equal(none.nexts.at(-1), undefined);
+  assert.deepEqual([...none.offered.at(-1)].map((c) => c.href), ["/?at=abc"], "a ledger with no line: the page without one");
+  for (const code of ["UNKNOWN_REF", "INVALID_REF"]) {
+    const q = await page(null, [], { search: "?line=line-a&at=zzzz" });
+    await q.answer(0, 400, { code, message: "no commit zzzz", next_actions: ["List commits with `ledger sql`"] });
+    await q.flush();
+    assert.equal(q.nexts.at(-1), undefined);
+    assert.match(q.notices.at(-1), new RegExp(`${code}: no commit zzzz`));
+    assert.deepEqual([...q.offered.at(-1)].map((c) => c.href), ["/?line=line-a"]);
+  }
 });
 
 test("the lines to choose from stay while the ledger moves", async () => {
