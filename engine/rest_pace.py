@@ -12,12 +12,9 @@ Binance banned.
 from __future__ import annotations
 
 import collections
-import concurrent.futures
-import queue
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
 
 WEIGHT_PER_MINUTE = 1200
 FUNDING_PER_5_MINUTES = 250
@@ -120,33 +117,3 @@ def clear() -> None:
     with _lock:
         _spent.clear()
 
-
-class Pool:
-    """(engine.history.POOL) A few daemon threads running submitted reads, each answered by a concurrent.futures.Future: unlike a
-    ThreadPoolExecutor's, they never hold the process's exit for the reads still queued or running."""
-
-    def __init__(self, workers: int) -> None:
-        self.workers = workers
-        self.jobs: queue.SimpleQueue[tuple[concurrent.futures.Future, Callable, tuple]] = queue.SimpleQueue()
-        self.threads: list[threading.Thread] = []
-        self.lock = threading.Lock()
-
-    def submit(self, fn: Callable, *args) -> concurrent.futures.Future:
-        found: concurrent.futures.Future = concurrent.futures.Future()
-        self.jobs.put((found, fn, args))
-        with self.lock:
-            if len(self.threads) < self.workers:
-                thread = threading.Thread(target=self.work, name=f"binance-rest-{len(self.threads)}", daemon=True)
-                self.threads.append(thread)
-                thread.start()
-        return found
-
-    def work(self) -> None:
-        while True:
-            found, fn, args = self.jobs.get()
-            if not found.set_running_or_notify_cancel():
-                continue
-            try:
-                found.set_result(fn(*args))
-            except BaseException as exc:  # handed to whoever waits on the future
-                found.set_exception(exc)

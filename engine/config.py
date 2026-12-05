@@ -62,7 +62,6 @@ RUNTIME_SOURCE_PATHS = (
     "engine/run.py",
     "engine/load.py",
     "engine/report.py",
-    "engine/rest_pace.py",
     "engine/compare.py",
     "engine/strategy.py",
     "engine/fill.py",
@@ -71,8 +70,6 @@ RUNTIME_SOURCE_PATHS = (
     "engine/warmup.py",
     "engine/warmup_log.py",
     "engine/history.py",
-    "engine/klines.py",
-    "engine/binance_ban.py",
     "engine/native_csv.py",
 )
 AUDIT_PATH = "engine/audit.py"

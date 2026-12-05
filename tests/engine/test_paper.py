@@ -19,7 +19,7 @@ from unittest import mock
 from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 
-from engine import history, klines, membership as membership_months, paper, paper_session, realtime
+from engine import history, klines, membership as membership_months, paper, paper_session, realtime, warmup_read
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
@@ -820,7 +820,7 @@ class InterruptionReadTests(unittest.TestCase):
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).
         for working, reads in ((set(), False), ({str(IID)}, True)):
             session = SimpleNamespace(saved={"sources": {}}, working=working, read_downtime=mock.Mock())
-            with mock.patch.object(paper.history, "fetch", return_value=([], [], [])) as read:
+            with mock.patch.object(paper.warmup_read, "fetch", return_value=([], [], [])) as read:
                 paper.fetch_at(IID, at, (), (1, 3), catalog=Path("c"), proxy_url="http://proxy", session=session,
                                funding=0, follow=False)
             read.assert_called_once_with(IID, at, (), (1, 3), Path("c"), "http://proxy", funding=0, follow=False)
@@ -959,7 +959,7 @@ class LoadRefusalTests(unittest.TestCase):
                         mock.patch.object(paper, "load_strategy",
                                           return_value=SimpleNamespace(strategy_class=paper.Strategy, warmup=())), \
                         mock.patch.object(paper, "read_universe", side_effect=refusal if step == "read_universe" else None), \
-                        mock.patch.object(paper.history, "preread_source"), \
+                        mock.patch.object(paper.warmup_read, "preread_source"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={}), \
                         mock.patch.object(paper, "plan", side_effect=refusal):
                     self.assertIs(refused(paper._main, args, error=Refusal), refusal)
@@ -1062,7 +1062,7 @@ class CadenceTests(unittest.TestCase):
                             for n, rate in listed]
                 cadence = Cadence()
                 with mock.patch.object(Cadence, "published",
-                                       functools.partial(history.published_settlements, proxy_url=None, get=get)):
+                                       functools.partial(warmup_read.published_settlements, proxy_url=None, get=get)):
                     self.assertEqual([], cadence.funding(estimate(settlement - 5 * MINUTE_NS, settlement)))
                     passed = cadence.funding(estimate(settlement + 70 * MINUTE_NS, settlement + (1 + hours) * hour,
                                                       "0.0005"))

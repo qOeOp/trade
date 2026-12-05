@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import history, metrics, strategy as strategy_runtime, unsent
+from engine import history, metrics, strategy as strategy_runtime, unsent, warmup_read
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file
@@ -58,7 +58,7 @@ class _LiveConfigured(history.Warming, metrics.Feed, unsent.Waiting):
         self._live_membership = kwargs["universe_membership"]
         strategy_runtime.declare(self, loaded.warmup)
         self._warming_setup(kwargs["strategy_id"], args[0], kwargs["trade_start_ns"], loaded.warmup, loaded.funding,
-                            functools.partial(history.fetch, catalog=session.catalog(),
+                            functools.partial(warmup_read.fetch, catalog=session.catalog(),
                                               proxy_url=session.manifest["config"].get("proxy_url"),
                                               base=VENUES[session.manifest["config"]["environment"]]["rest"]),
                             follows=self._runner_reads_funding)
@@ -336,7 +336,7 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks["_runner_reads_funding"] = funding is not None
     if funding:
         callbacks["_warming_settled"] = _gated("on_funding_rate", funding)
-    Cadence.published = functools.partial(history.published_settlements,
+    Cadence.published = functools.partial(warmup_read.published_settlements,
                                            proxy_url=session.manifest["config"].get("proxy_url"),
                                            base=VENUES[session.manifest["config"]["environment"]]["rest"])
     for name in ("on_mark_price", "on_funding_rate"):  # as a replay gives them (engine.cadence)
@@ -367,8 +367,8 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks = strategy_runtime.deferred_start(callbacks)
     combined = type("LiveSource_" + loaded.content_hash,
                     (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
-    history.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
-                           session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
+    warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
+                               session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
     # One T for every instance: each is warmed then (engine.history), and its input starts with the minute after it.
     start = history.start_at(time.time_ns())
     universe = Path(session.manifest["universe_file"])

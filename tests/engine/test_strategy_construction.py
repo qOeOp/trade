@@ -22,7 +22,7 @@ from nautilus_trader.persistence import DataCatalogConfig
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import strategy as strategy_runtime
-from engine import history, live, order_rules, paper, run, warmup
+from engine import history, live, order_rules, paper, run, warmup, warmup_read
 from engine import live_records, live_source as live_source_runtime
 from engine.config import Refusal
 from engine.live_venue import Credentials
@@ -131,7 +131,7 @@ class ConstructionTests(unittest.TestCase):
         at = day + 7 * 60_000_000_000  # seven minutes into a day: its aggregation is warmed too
         inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                    paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                   functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                   functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
                                    lambda ids: [(None, [])] * len(ids))
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                      catalogs=[DataCatalogConfig(path=str(catalog))]))
@@ -203,7 +203,7 @@ class ConstructionTests(unittest.TestCase):
             catalog = Path(tempfile.mkdtemp(dir=self.root))
             inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                        paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                       functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                       functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
                                        lambda ids: [(None, [])] * len(ids))
             engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                          catalogs=[DataCatalogConfig(path=str(catalog))]))

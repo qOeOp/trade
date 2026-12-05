@@ -21,7 +21,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
 
-from engine import history, klines, run, warmup
+from engine import history, klines, run, warmup, warmup_read
 from market import export
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
@@ -189,9 +189,9 @@ class FundingTests(unittest.TestCase):
         self.assertEqual(len(asked), 4)
         self.assertEqual(len(klines.settlements(IID, times[3] * NS, 10, None, get)), 4)
         with tempfile.TemporaryDirectory() as root:
-            self.assertEqual(history.fetch(IID, at, (), (2, 3), Path(root), None, get, funding=9),
+            self.assertEqual(warmup_read.fetch(IID, at, (), (2, 3), Path(root), None, get, funding=9),
                              ([], found[-9:], []))
-            self.assertEqual(refused(history.fetch, IID, times[3] * NS, (), (2, 3), Path(root), None, get,
+            self.assertEqual(refused(warmup_read.fetch, IID, times[3] * NS, (), (2, 3), Path(root), None, get,
                                      funding=9, error=Refusal).code, "WARMUP_INSUFFICIENT")
 
 
@@ -212,13 +212,13 @@ class FundingTests(unittest.TestCase):
         self.addCleanup(history.clear)
         at = (base + 24 * hour + 30 * 60_000) * NS
         for symbol in ("AAAUSDT", "BBBUSDT"):
-            known, _ = history.settlements(f"{symbol}-PERP.BINANCE", at, 3, None, get)
+            known, _ = warmup_read.settlements(f"{symbol}-PERP.BINANCE", at, 3, None, get)
             self.assertEqual([update.ts_event // NS for update in known], held[symbol][-3:] if symbol == "AAAUSDT"
                              else [base + 22 * hour, base + 23 * hour, base + 24 * hour])
         self.assertEqual(len(asked), 1)  # both contracts from one read, no symbol named
         self.assertNotIn("symbol", asked[0])
         later = at + 5 * hour * NS
-        known, _ = history.settlements("BBBUSDT-PERP.BINANCE", later, 3, None, get)
+        known, _ = warmup_read.settlements("BBBUSDT-PERP.BINANCE", later, 3, None, get)
         self.assertEqual([update.ts_event // NS for update in known], [base + 27 * hour, base + 28 * hour, base + 29 * hour])
         self.assertEqual(asked[1]["startTime"], str(base + 23 * hour))  # the tail, from an hour before the newest held
 
@@ -237,37 +237,37 @@ class FundingTests(unittest.TestCase):
         at = (base + 4 * 8 * hour) * NS  # the fifth settlement's hour
         def stamps(found):
             return tuple([update.ts_event // NS for update in part] for part in found)
-        with self.assertRaises(history.FundingPending):
-            history.settlements(IID, at, 3, None, binance_funding(published))
+        with self.assertRaises(warmup_read.FundingPending):
+            warmup_read.settlements(IID, at, 3, None, binance_funding(published))
         # The settlement of T's hour, stamped T: the last of the history, and never streamed after on_start.
         on_the_hour = binance_funding([*published, base + 32 * hour])
-        self.assertEqual(stamps(history.settlements(IID, at, 3, None, on_the_hour)),
+        self.assertEqual(stamps(warmup_read.settlements(IID, at, 3, None, on_the_hour)),
                          ([*published[-2:], base + 32 * hour], []))
         # Stamped 13 ms after its hour, it is published but not yet known at T: it only follows the history.
         jittered = binance_funding([*published, base + 32 * hour + 13])
-        self.assertEqual(stamps(history.settlements(IID, at, 3, None, jittered)),
+        self.assertEqual(stamps(warmup_read.settlements(IID, at, 3, None, jittered)),
                          (published[-3:], [base + 32 * hour + 13]))
         # A source that reads funding without a declared history waits for it all the same, and gets only it.
-        with self.assertRaises(history.FundingPending):
-            history.settlements(IID, at, 0, None, binance_funding(published))
-        self.assertEqual(stamps(history.settlements(IID, at, 0, None, jittered)), ([], [base + 32 * hour + 13]))
-        self.assertEqual(stamps(history.settlements(IID, at, 0, None, on_the_hour)), ([], []))
+        with self.assertRaises(warmup_read.FundingPending):
+            warmup_read.settlements(IID, at, 0, None, binance_funding(published))
+        self.assertEqual(stamps(warmup_read.settlements(IID, at, 0, None, jittered)), ([], [base + 32 * hour + 13]))
+        self.assertEqual(stamps(warmup_read.settlements(IID, at, 0, None, on_the_hour)), ([], []))
         # No settlement is due a minute before the hour.
-        self.assertEqual(stamps(history.settlements(IID, at - 60_000 * NS, 3, None, binance_funding(published))),
+        self.assertEqual(stamps(warmup_read.settlements(IID, at - 60_000 * NS, 3, None, binance_funding(published))),
                          (published[-3:], []))
         # Binance shortens the interval to 1 hour after a settlement (HOTUSDT 2026-11-03 00:00, 8 hours before): a
         # start at the next hour waits for that hour's settlement, which the last two's spacing does not make due.
         shortened = binance_funding(published, 1)
-        with self.assertRaises(history.FundingPending):
-            history.settlements(IID, at - 7 * 3_600_000 * NS, 3, None, shortened)
-        self.assertEqual(stamps(history.settlements(IID, at - 7 * 3_600_000 * NS, 0, None,
+        with self.assertRaises(warmup_read.FundingPending):
+            warmup_read.settlements(IID, at - 7 * 3_600_000 * NS, 3, None, shortened)
+        self.assertEqual(stamps(warmup_read.settlements(IID, at - 7 * 3_600_000 * NS, 0, None,
                                                     binance_funding([*published, base + 25 * hour + 2], 1))),
                          ([], [base + 25 * hour + 2]))
         # It lengthens the interval to 4 hours after a settlement (HOTUSDT 2026-11-12 20:00, 1 hour before): no
         # settlement is due at the next hours, and a start there gets the history Binance holds.
         hourly = [base + 20 * hour + index * hour for index in range(5)]
         lengthened = binance_funding(hourly, 4)
-        self.assertEqual(stamps(history.settlements(IID, (base + 25 * hour) * NS, 2, None, lengthened)),
+        self.assertEqual(stamps(warmup_read.settlements(IID, (base + 25 * hour) * NS, 2, None, lengthened)),
                          (hourly[-2:], []))
 
 
@@ -565,7 +565,7 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS  # seven minutes into a quarter and a day
         with tempfile.TemporaryDirectory() as root:
             get, _ = binance()
-            answers, settled, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
+            answers, settled, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
             planned = history.requests(at, self.DECLARED)
             self.assertEqual([(role, period) for role, period, _, _ in planned],
                              [("warm", "15-MINUTE"), ("warm", "1-DAY"), ("history", "1-MINUTE"),
@@ -593,7 +593,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(history.requests(at, self.DECLARED)[0], ("warm", "15-MINUTE", day + 31 * 60_000 * NS - NS,
                                                                   at - NS))
         with tempfile.TemporaryDirectory() as root:
-            answers, _, _ = history.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, binance()[0], since=since)
+            answers, _, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, binance()[0], since=since)
         self.assertEqual([bar.ts_event for bar in answers[0]], list(range(cut_bucket + 60_000 * NS - NS, at, 60_000 * NS)))
         self.assertEqual([bar.ts_event for bar in answers[3]], [cut_bucket - 15 * 60_000 * NS - NS, cut_bucket - NS])
 
@@ -616,16 +616,16 @@ class FetchTests(unittest.TestCase):
                 history.clear()
                 get, asked = binance()
                 if pre:
-                    summary = history.preread([IID], declared, 0, at - before * history.SECOND_NS, None, get)
+                    summary = warmup_read.preread([IID], declared, 0, at - before * history.SECOND_NS, None, get)
                     self.assertEqual((summary["reads"], summary["failed"]), (reads, 0))
                     asked.clear()
                 with tempfile.TemporaryDirectory() as root:
                     if prime:  # the minutes up to T - 1 min, written and held before T; T writes only the rest
-                        ranges = history.fetch(IID, at, declared, (2, 3), Path(root), None, get, prime=True)
+                        ranges = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get, prime=True)
                         cut = at - history.MINUTE_NS - 1_000_000
                         self.assertEqual([last for _, last in ranges], [cut] * len(ranges))
                         self.assertEqual(len(ranges), primed)
-                    answers, _, _ = history.fetch(IID, at, declared, (2, 3), Path(root), None, get)
+                    answers, _, _ = warmup_read.fetch(IID, at, declared, (2, 3), Path(root), None, get)
                     period = declared[0][0] if len(declared) == 1 else "1-MINUTE"
                     bars = ParquetDataCatalog(root).query_bars([f"{IID}-{period}-LAST-EXTERNAL"])
                 found.append(([[bar.to_dict() for bar in part] for part in answers], [bar.to_dict() for bar in bars]))
@@ -730,22 +730,22 @@ class FetchTests(unittest.TestCase):
             source._warming_clock = mock.Mock  # type: ignore[method-assign]
             source._warming_begin = lambda state=state: seen.append(dict(state["delivered"]))  # type: ignore[method-assign]
             sources.append(source)
-        history.PREREAD[("rest", str(IID), "1-MINUTE")] = {"first": 0, "last": 0, "rows": [[0]]}
-        history.PRIMED[("catalog", str(IID))] = at
-        history.TABLE.held[("rest", None)] = {"rows": {"BTCUSDT": {0: "0.0001"}}}
+        warmup_read.PREREAD[("rest", str(IID), "1-MINUTE")] = {"first": 0, "last": 0, "rows": [[0]]}
+        warmup_read.PRIMED[("catalog", str(IID))] = at
+        warmup_read.TABLE.held[("rest", None)] = {"rows": {"BTCUSDT": {0: "0.0001"}}}
         sources[0]._warming_complete()
         first = history.STATES["R1-BTCUSDT"]
         self.assertEqual(seen, [{"1-MINUTE": ["bar"]}])
         self.assertEqual((first["received"], first["delivered"], first["thread"]), ({}, {}, None))
         self.assertEqual(first["expected"], {("warm", "15-MINUTE"): ["minute"]})
-        self.assertTrue(history.PREREAD and history.PRIMED and history.TABLE.held)  # the other contract reads them
-        with history.TABLE.lock:  # a failed instance's funding read still running: the node's thread does not wait
+        self.assertTrue(warmup_read.PREREAD and warmup_read.PRIMED and warmup_read.TABLE.held)  # the other contract reads them
+        with warmup_read.TABLE.lock:  # a failed instance's funding read still running: the node's thread does not wait
             sources[1]._warming_complete()
             self.assertEqual(len(seen), 2)
         deadline = time.monotonic() + 5
-        while (history.PREREAD or history.PRIMED or history.TABLE.held) and time.monotonic() < deadline:
+        while (warmup_read.PREREAD or warmup_read.PRIMED or warmup_read.TABLE.held) and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
+        self.assertEqual((warmup_read.PREREAD, warmup_read.PRIMED, warmup_read.TABLE.held), ({}, {}, {}))
 
     def test_a_late_forget_leaves_a_later_warm_up_s_reads(self):
         """#4153: the forget a completed warm-up queues on POOL can run after a later warm-up of the process primed;
@@ -768,16 +768,16 @@ class FetchTests(unittest.TestCase):
         (forget, *args), _ = submit.call_args
         history.STATES.clear()
         setup()  # the next warm-up primes before the pool runs the forget
-        history.PRIMED[("catalog", str(IID))] = at
+        warmup_read.PRIMED[("catalog", str(IID))] = at
         forget(*args)
-        self.assertEqual(history.PRIMED, {("catalog", str(IID)): at})
+        self.assertEqual(warmup_read.PRIMED, {("catalog", str(IID)): at})
         history.STATES["R1-BTCUSDT"]["done"] = True
-        with history.TABLE.lock:  # a failed read still holding the funding table does not hold the rest
+        with warmup_read.TABLE.lock:  # a failed read still holding the funding table does not hold the rest
             history.release(history.STATES["R1-BTCUSDT"])
             deadline = time.monotonic() + 5
-            while history.PRIMED and time.monotonic() < deadline:
+            while warmup_read.PRIMED and time.monotonic() < deadline:
                 time.sleep(0.01)
-            self.assertEqual(history.PRIMED, {}, "its own forget still drops them")
+            self.assertEqual(warmup_read.PRIMED, {}, "its own forget still drops them")
 
     def test_a_paper_or_live_warm_up_logs_where_its_contracts_spent_their_time(self):
         """#4186: the runner log shows, per phase, how many contracts reached it and when, and a WARMUP_TIMEOUT names
@@ -831,5 +831,5 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         get, _ = binance(gaps={at // NS - 2 * 60_000})  # the second of the three minutes
         with tempfile.TemporaryDirectory() as root:
-            caught = refused(history.fetch, IID, at, self.DECLARED, (2, 3), Path(root), None, get, error=Refusal)
+            caught = refused(warmup_read.fetch, IID, at, self.DECLARED, (2, 3), Path(root), None, get, error=Refusal)
         self.assertEqual(caught.code, "WARMUP_INSUFFICIENT")

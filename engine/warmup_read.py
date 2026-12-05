@@ -1,0 +1,286 @@
+"""What Paper and Live read from Binance for their warm-ups (engine.history, steps 0 and 1): the pre-read before T is
+chosen, the prime of the native cache, and at T the klines and funding settlements into the run's temporary Catalog.
+
+A replay reads none of it (its Catalog and settlements come from its export), so it stays outside the replay image's
+import closure (engine.config.RUNTIME_SOURCE_PATHS): a fix here leaves research's runtime identity alone
+(docs/plans/replay-image-20261111.zh.md). engine.history.release and engine.history.clear drop what it holds through
+engine.history.FORGET.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import threading
+import time
+from pathlib import Path
+
+from nautilus_trader.persistence import ParquetDataCatalog
+
+from engine import history, klines, warmup
+from engine.config import MINUTE_NS, Refusal
+from engine.history import HOUR_NS, POOL, RETRY_NS, SECOND_NS, SETTLE_NS, requests, start_at, utc
+
+FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
+PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
+# The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
+# closed before it began.
+PREREAD: dict[tuple[str, str, str], dict] = {}
+# (Catalog, instrument ID) -> the last one-minute ts_event prime wrote there: fetch writes only the minutes after it.
+PRIMED: dict[tuple[str, str], int] = {}
+
+
+class FundingPending(OSError):
+    """A settlement due at or before T is not in Binance's funding-rate history yet: fetched again until the
+    deadline, as a network failure is."""
+
+
+class FundingTable:
+    """Every contract's funding settlements and intervals as one read gives them, per REST origin (and reader): a pool's
+    warm-up reads Binance's funding-rate history a few pages at a time for all its contracts instead of once each
+    (engine.klines.all_settlements; fundingRate and fundingInfo share 500 requests in 5 minutes an IP). A window that
+    reaches past the one held, or a call while a settlement of its end may still be published, reads the tail again
+    from an hour before the newest held, at most every RETRY_NS: the contracts' reads of one T share it."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.held: dict[tuple, dict] = {}
+        self.known: dict[tuple, dict] = {}
+
+    def clear(self) -> None:
+        with self.lock:
+            self.held.clear()
+            self.known.clear()
+
+    def settled(self, symbol: str, start_ms: int, end_ms: int, proxy_url: str | None, get=klines.get_json,
+                base: str | None = None) -> list[tuple[int, str]]:
+        """(fundingTime ms, rate) of `symbol`'s settlements in [start_ms, end_ms], ascending."""
+        key = (base or klines.REST_BASE, get)
+        with self.lock:
+            entry, now = self.held.get(key), time.time_ns()
+            if entry is None or start_ms < entry["start"]:
+                entry = self.held[key] = {"start": start_ms, "end": end_ms, "read_ns": now,
+                                          "rows": klines.all_settlements(start_ms, end_ms, proxy_url, get, base)}
+            elif end_ms > entry["end"] or (entry["read_ns"] < end_ms * klines.NS_PER_MS + PUBLISH_NS
+                                           and now - entry["read_ns"] >= RETRY_NS):
+                newest = max((stamp for rows in entry["rows"].values() for stamp in rows), default=entry["start"])
+                end = max(end_ms, entry["end"])
+                tail = klines.all_settlements(max(entry["start"], newest - HOUR_NS // klines.NS_PER_MS), end,
+                                              proxy_url, get, base)
+                for name, rows in tail.items():
+                    entry["rows"].setdefault(name, {}).update(rows)
+                entry.update(end=end, read_ns=now)
+            return sorted((stamp, rate) for stamp, rate in entry["rows"].get(symbol, {}).items()
+                          if start_ms <= stamp <= end_ms)
+
+    def intervals(self, proxy_url: str | None, get=klines.get_json, base: str | None = None) -> dict[str, int]:
+        """Every listed contract's funding interval (engine.klines.funding_intervals), read again only in a later
+        hour: Binance changes it only after a settlement, which is on a whole hour."""
+        key = (base or klines.REST_BASE, get)
+        with self.lock:
+            hour = time.time_ns() // HOUR_NS
+            if self.known.get(key, {}).get("hour") != hour:
+                self.known[key] = {"hour": hour, "intervals": klines.funding_intervals(proxy_url, get, base)}
+            return self.known[key]["intervals"]
+
+
+TABLE = FundingTable()
+
+
+def _slot(ns: int) -> int:
+    """The settlement hour of a funding time (market.store.funding_slot): Binance stamps a settlement up to some
+    milliseconds after its hour."""
+    return (ns + HOUR_NS // 2) // HOUR_NS * HOUR_NS
+
+
+def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=klines.get_json,
+                base: str | None = None) -> tuple[list, list]:
+    """The last `count` settlements at or before `at` (engine.klines.settlements), and those stamped after `at` up to a
+    minute after it (the settlement of `at`'s hour when Binance stamped it some milliseconds after the hour).
+    FundingPending while the latest settlement due at or before `at` by the contract's funding interval now
+    (engine.klines.funding_intervals) is after the latest known one but not yet published, so a start at a settlement's
+    hour gets it as a replay does; WARMUP_INSUFFICIENT when Binance holds fewer. The interval, not the latest
+    settlements' spacing: Binance changes it after a settlement (2026-11 probe: 8 to 1 hours, 1 to 4), and either
+    interval makes that settlement due."""
+    wanted = max(count, 1) + 1
+    end_ms = (at + MINUTE_NS) // klines.NS_PER_MS
+    held = TABLE.settled(klines.symbol(instrument_id), (at - wanted * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS,
+                         end_ms, proxy_url, get, base)
+    # Fewer in the window than asked: Binance may hold older ones (a contract suspended a while), read as before.
+    seen = ([warmup.funding_update(instrument_id, stamp * klines.NS_PER_MS, rate) for stamp, rate in held[-wanted:]]
+            if len(held) >= wanted else klines.settlements(instrument_id, at + MINUTE_NS, wanted, proxy_url, get, base))
+    known = [update for update in seen if update.ts_event <= at]
+    if known:
+        interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
+        due = at // interval * interval
+        if due > _slot(known[-1].ts_event) and not any(_slot(update.ts_event) == due for update in seen):
+            raise FundingPending(f"{instrument_id}: the settlement of {utc(due)} is not in Binance's funding-rate "
+                                 "history yet")
+    if len(known) < count:
+        raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(known)} of the {count} funding "
+                                             f"settlements at or before {utc(at)}")
+    return known[len(known) - count:], [update for update in seen if update.ts_event > at]
+
+
+def published_settlements(instrument_id, settled_ns: int, next_ns: int, at_ns: int, proxy_url: str | None,
+                          get=klines.get_json, base: str | None = None) -> list[tuple[int, str | None]]:
+    """engine.cadence.Cadence.published: after a live feed gap, the settlements from `settled_ns` (the one named before
+    it) through `at_ns` (the first estimate after it, which names `next_ns`), as (settlement hour, rate): those Binance's
+    funding-rate history lists, `settled_ns` always, and the one before `next_ns` by the contract's funding interval now
+    while the history does not list it yet. A settlement the history does not list has None, the stream's rate."""
+    held = dict((_slot(stamp * klines.NS_PER_MS), rate) for stamp, rate in TABLE.settled(
+        klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS, at_ns // klines.NS_PER_MS,
+        proxy_url, get, base))
+    latest = next_ns - TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
+    stamps = {settled_ns, *(stamp for stamp in held if settled_ns <= stamp <= at_ns)}
+    if settled_ns < latest <= at_ns:
+        stamps.add(latest)
+    return [(stamp, held.get(stamp)) for stamp in sorted(stamps)]
+
+
+def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
+          get=klines.get_json, funding: int = 0, follow: bool = False,
+          since: dict[str, int] | None = None, base: str | None = None, prime: bool = False):
+    """Read the bars of every request at `at` from Binance's klines into `catalog`, each bar type once over the
+    span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
+    and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
+    Binance lacks a declared history or the minutes of a bucket. `since`: see requests. `base`: the REST origin
+    (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again."""
+    since = since or {}
+    planned = requests(at, declared, since)
+    if prime:
+        return _prime(instrument_id, at, planned, precisions, catalog, proxy_url, get, base)
+    settled, following = settlements(instrument_id, at, funding, proxy_url, get, base) if funding or follow else ([], [])
+    written = {}
+    for period, (first, last) in spans(planned).items():
+        found = _bars(instrument_id, period, warmup.bucket_start(first, period), last, precisions, proxy_url, get, base)
+        if not found:
+            raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance has no {period} kline in "
+                                                 f"[{utc(first)}, {utc(last)}]")
+        primed = PRIMED.get((str(catalog), str(instrument_id))) if period == "1-MINUTE" else None
+        fresh = found if primed is None else [bar for bar in found if bar.ts_event > primed]
+        if fresh:
+            ParquetDataCatalog(str(catalog)).write_bars(fresh, start=first if primed is None else primed + 1, end=last)
+        written[period] = found
+    answers = []
+    for role, period, first, last in planned:
+        found = [bar for bar in written["1-MINUTE" if role == "warm" else period] if first <= bar.ts_event <= last]
+        count = dict(declared)[period]
+        if role == "history" and not warmup.adjacent([bar.ts_event for bar in found], since.get(period, at), period,
+                                                     count):
+            raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(found)} of the {count} adjacent "
+                                                 f"{period} bars that end at {utc(last)}")
+        answers.append(found)
+    return answers, settled, following
+
+
+def spans(planned) -> dict[str, tuple[int, int]]:
+    """Each bar type read for `planned` (requests) and the span of ts_event its requests cover: a warm-up's minutes
+    are read as the one-minute type."""
+    found: dict[str, tuple[int, int]] = {}
+    for role, period, first, last in planned:
+        source = "1-MINUTE" if role == "warm" else period
+        low, high = found.get(source, (first, last))
+        found[source] = (min(low, first), max(high, last))
+    return found
+
+
+def _bars(instrument_id, period: str, first_open: int, last: int, precisions: tuple[int, int], proxy_url: str | None,
+          get=klines.get_json, base: str | None = None, keep: bool = False) -> list:
+    """engine.klines.bars of [first_open, last]: the rows the pre-read holds from first_open on, then the rest read
+    now, made bars together. `keep`: the pre-read holds them all afterwards."""
+    key = (base or klines.REST_BASE, str(instrument_id), period)
+    held = PREREAD.get(key)
+    last_open = klines.last_open(period, last)
+    step = warmup.period_ns(period)
+    made: list = []
+    if held is None or held["first"] > first_open:
+        if not keep:
+            return klines.bars(instrument_id, period, first_open, last, precisions, proxy_url, get, base)
+        found = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
+    else:
+        found = [row for row in held["rows"] if first_open <= int(row[0]) * klines.NS_PER_MS <= last_open]
+        if held.get("precisions") == precisions:  # prime's bars: T makes only the rows read since (#4143)
+            made = [bar for bar in held["bars"]
+                    if first_open <= bar.ts_event + warmup.MILLISECOND_NS - step and bar.ts_event <= last]
+        start = max(first_open, held["last"] + step)
+        if start <= last_open:
+            found += klines.rows(instrument_id, period, start, last_open, proxy_url, get, base)
+    made += klines.to_bars(instrument_id, period, found[len(made):], last, precisions)
+    if keep:
+        PREREAD[key] = {"first": first_open, "last": last_open, "rows": found, "bars": made, "precisions": precisions}
+    return made
+
+
+def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
+           get=klines.get_json, base: str | None = None) -> list[tuple[int, int]]:
+    """The one-minute requests of `planned` up to the minute that closed at `at` - 1 min (see prime): their bars
+    written into `catalog` and held for fetch; returns each request's [first, last] so bounded, in `planned`'s order.
+    None written when Binance has no such minute."""
+    cut = at - MINUTE_NS - warmup.MILLISECOND_NS
+    ranges = [(first, min(last, cut)) for role, period, first, last in planned
+              if (role == "warm" or period == "1-MINUTE") and first <= cut]
+    if not ranges:
+        return []
+    first = min(low for low, _ in ranges)  # a history's bound is a bar's ts_event; the read starts at its open
+    found = _bars(instrument_id, "1-MINUTE", warmup.bucket_start(first, "1-MINUTE"), cut, precisions, proxy_url, get,
+                  base, keep=True)
+    if not found:
+        return []
+    ParquetDataCatalog(str(catalog)).write_bars(found, start=first, end=cut)
+    PRIMED[(str(catalog), str(instrument_id))] = cut
+    return ranges
+
+
+def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str | None,
+            get=klines.get_json, base: str | None = None) -> dict:
+    """The warm-up's first part (docs/plans/paced-two-phase-warmup-20261203.zh.md), before its T is chosen: for a T
+    as start_at would give it now, every contract's kline rows that had closed SETTLE_NS before now (Binance no longer
+    revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
+    engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
+    is newer. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
+    at, cut, began = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS, time.monotonic()
+    origin = base or klines.REST_BASE
+
+    def read(instrument_id, period, first_open, last_open):
+        rows = klines.rows(instrument_id, period, first_open, last_open, proxy_url, get, base)
+        PREREAD[(origin, str(instrument_id), period)] = {"first": first_open, "last": last_open, "rows": rows}
+
+    jobs = []
+    for instrument_id in instrument_ids:
+        for period, (first, last) in spans(requests(at, declared)).items():
+            first_open = warmup.bucket_start(first, period)
+            # the last open whose bar closed by the cut, on the period's own boundaries
+            last_open = min(klines.last_open(period, last), warmup.bucket_start(cut, period) - warmup.period_ns(period))
+            if first_open <= last_open:
+                jobs.append(POOL.submit(read, instrument_id, period, first_open, last_open))
+    if instrument_ids and funding:
+        start_ms = (at - (max(funding, 1) + 1) * FUNDING_SPAN_NS - HOUR_NS) // klines.NS_PER_MS
+        jobs.append(POOL.submit(TABLE.settled, "", start_ms, cut // klines.NS_PER_MS, proxy_url, get, base))
+        jobs.append(POOL.submit(TABLE.intervals, proxy_url, get, base))
+    concurrent.futures.wait(jobs)
+    failed = [job.exception() for job in jobs if job.exception() is not None]
+    return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
+            "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
+
+
+def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | None = None) -> None:
+    """preread for a Paper or Live runner's source (engine.load.LoadedStrategy) now, its summary on stdout."""
+    print("warm-up pre-read:", preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url,
+                                       base=base), flush=True)
+
+
+def forget(setups: int | None) -> None:
+    """Drop the reads (engine.history.FORGET): at once for None (engine.history.clear), else unless a warm-up was set up
+    after the release that queued this: a pool thread can run it late, after a new warm-up primed (#4153: a test's
+    queued forget cleared the next test's prime between it and its read at T, and that warm-up never completed)."""
+    with history.SETUPS_LOCK:
+        if setups is not None and setups != history.SETUPS[0]:
+            return
+        PREREAD.clear()
+        PRIMED.clear()
+    with TABLE.lock, history.SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
+        if setups is None or setups == history.SETUPS[0]:
+            TABLE.held.clear()
+            TABLE.known.clear()
+
+
+history.FORGET.append(forget)
