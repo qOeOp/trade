@@ -269,7 +269,7 @@ def _gated(name: str, method):
                 return None  # a repeated bar: the source decided on it already
             if live_connection.held_bar(self._live, args[0]):
                 return None  # the run ends before the source decides again (engine.live_connection.held_bar)
-            if live_connection.flat_after_gap(self._live, native_cache(self), self._live_symbol):
+            if live_connection.flat_after_gap(self._live, lambda: native_cache(self), self._live_symbol):
                 return None  # a flat source decides on nothing after a gap: the next start warms it up again
             if method is None:
                 return None
