@@ -16,6 +16,9 @@ test("RSS and Atom: title out of CDATA, the link without tracking, the publicati
   assert.deepEqual([atom!.link, atom!.at], ["https://blockworks.com/news/venezuelas-sanctions-stablecoins", Date.parse("2026-01-07T14:00:00.000Z")]);
   assert.deepEqual(feed("<rss><channel><item><title>No link</title></item></channel></rss>", "X"), []);
   assert.equal(feed("<rss><item><title>A &amp; B &#8217;s</title><link>https://x.test/a</link><pubDate>Mon, 02 Nov 2026 06:46:41 +0000</pubDate></item></rss>", "X")[0]!.title, "A & B ’s");
+  // a reference past U+10FFFF reads as U+FFFD and leaves the other items alone
+  const item = (title: string) => `<item><title>${title}</title><link>https://x.test/${title.length}</link><pubDate>Mon, 02 Nov 2026 06:46:41 +0000</pubDate></item>`;
+  assert.deepEqual(feed(`<rss>${item("Bad &#99999999; &#x110000;")}${item("Good")}</rss>`, "X").map((h) => h.title), ["Bad \uFFFD \uFFFD", "Good"]);
 });
 
 test("Binance Square: the posts naming a trading pair, seconds to milliseconds, the pairs' coins", () => {
