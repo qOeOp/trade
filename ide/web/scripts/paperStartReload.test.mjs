@@ -92,3 +92,17 @@ test("an unanswered start found while the daemon is offline is asked of it once 
   assert.ok(calls.includes("GET /starts"));
   assert.equal(paper.notice.get()?.failed, true);
 });
+
+test("a daemon whose health answers while its listing does not stays offline until a listing answers", async () => {
+  let listed = false;
+  const runs = async () => { if (!listed) throw new ApiError("PAPER_UNAVAILABLE", "the listing timed out"); return idle(); };
+  const { paper, tick } = await reload(storage(), false, async () => ({}), runs);
+  await paper.detectPaperService();
+  const seen = [];
+  for (let i = 0; i < 6; i++) { await tick(); seen.push(paper.paperService.get()); }
+  assert.ok(seen.includes("offline"));
+  assert.deepEqual(seen.slice(seen.indexOf("offline")).filter((s) => s !== "offline"), [], "no swap back to the stale runs");
+  listed = true;
+  await tick();
+  assert.equal(paper.paperService.get(), "present");
+});

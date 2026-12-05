@@ -65,7 +65,8 @@ const drop = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set].filter((x) =
 const MISSES = 2;
 let missed = 0;
 
-async function refreshRuns(): Promise<void> {
+/** Reads the listing; false when the daemon did not answer it (PAPER_UNAVAILABLE). */
+async function refreshRuns(): Promise<boolean> {
   try {
     const listing = await paperApi<Listing>("/runs");
     // A response can be lost while the server succeeds. Polling acknowledges that
@@ -78,14 +79,16 @@ async function refreshRuns(): Promise<void> {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
     if (error instanceof ApiError && error.code === "PAPER_UNAVAILABLE") {
       if (++missed >= MISSES) paperService.set("offline");
-      return;
+      return false;
     }
     say(`Paper runs could not be read: ${errorText(error)}`, true);
   }
+  return true;
 }
 
 async function poll(): Promise<void> {
-  if (paperService.get() === "present") return refreshRuns();
+  if (paperService.get() === "present") return void await refreshRuns();
+  const back = paperService.get() === "offline";
   try {
     await paperApi("/health");
   } catch (error) {
@@ -93,9 +96,12 @@ async function poll(): Promise<void> {
     paperService.set(error instanceof ApiError && error.code === "NOT_FOUND" ? "absent" : "offline");
     return;
   }
+  // Offline ends with a listing that answers: a health answer alone would show the stale runs until the next
+  // listing misses again.
+  if (back && !await refreshRuns()) return;
   missed = 0;
   paperService.set("present");
-  await refreshRuns();
+  if (!back) await refreshRuns();
   // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
   // except those this page is sending now.
   await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
