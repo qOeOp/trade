@@ -21,7 +21,7 @@ from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
-from report import candidates as report_candidates, iteration, measures, runs, seams, splits, status, testing
+from report import candidates as report_candidates, correlation, iteration, measures, runs, seams, splits, status, testing
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
                                pinned, reviewed, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
@@ -240,17 +240,17 @@ class MultipleTestingTests(unittest.TestCase):
         y = {1: 1.0, 2: 3.0, 3: 2.0, 4: 4.0, 5: 40.0}
         z = {1: 2.0, 2: 1.0, 3: 4.0, 4: 3.0}
         w = {1: 5.0, 9: 1.0}
-        found = status.mean_correlation([x, y, z, w])
+        found = correlation.mean_correlation([x, y, z, w])
         self.assertAlmostEqual(found, 7 / 15)
-        self.assertAlmostEqual(status.effective_trials(found, 10), 5.8)
-        self.assertIsNone(status.mean_correlation([x, w]), "no pair with two common days")
-        self.assertIsNone(status.mean_correlation([x, {1: 0.0, 2: 0.0, 3: 0.0}]), "a constant side has no correlation")
+        self.assertAlmostEqual(correlation.effective_trials(found, 10), 5.8)
+        self.assertIsNone(correlation.mean_correlation([x, w]), "no pair with two common days")
+        self.assertIsNone(correlation.mean_correlation([x, {1: 0.0, 2: 0.0, 3: 0.0}]), "a constant side has no correlation")
 
     def test_effective_trials_stay_between_one_and_the_trial_count(self):
-        self.assertEqual(status.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")
-        self.assertEqual(status.effective_trials(0.0, 30), 30.0)
-        self.assertEqual(status.effective_trials(-0.2, 30), 30.0, "a negative mean counts as independent")
-        self.assertIsNone(status.effective_trials(None, 30))
+        self.assertEqual(correlation.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")
+        self.assertEqual(correlation.effective_trials(0.0, 30), 30.0)
+        self.assertEqual(correlation.effective_trials(-0.2, 30), 30.0, "a negative mean counts as independent")
+        self.assertIsNone(correlation.effective_trials(None, 30))
 
 
 def measured(annual, drawdown, sharpe, win, breakeven=2.0) -> dict:
@@ -340,7 +340,7 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual((found["sweep_variants"], found["trials_with_sweeps"]), (0, found["all_purpose_trials"]))
         self.assertAlmostEqual(found["mean_correlation"], statistics.correlation(*(
             [days[day] for day in sorted(days)] for days in series)))
-        self.assertAlmostEqual(found["effective_trials"], status.effective_trials(found["mean_correlation"], 2))
+        self.assertAlmostEqual(found["effective_trials"], correlation.effective_trials(found["mean_correlation"], 2))
         sharpes = [item["measures"]["sharpe_365"]["value"] / math.sqrt(365) for item in table["runs"]]
         self.assertAlmostEqual(found["daily_sharpe_variance"], statistics.variance(sharpes),
                                msg="the report's Sharpe ratios, per day")
