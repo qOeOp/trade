@@ -740,6 +740,10 @@ class ArchiveTests(unittest.TestCase):
             (data / "dolt-backups").rmdir()
             (data / "dolt-backups").symlink_to(data / "elsewhere")
 
+        def link_market(data: Path) -> None:  # its universe rule cannot be read through the link either
+            (data / "market").rename(data / "elsewhere")
+            (data / "market").symlink_to(data / "gone")
+
         def archived_then_recreated(data: Path) -> None:  # a resumed pass would replace the archived file
             generation.archive(data, name)
             (data / "ledgers/later.json").write_text("{}")
@@ -747,6 +751,7 @@ class ArchiveTests(unittest.TestCase):
 
         for case, prepare, lstat in (("another file system", lambda data: None, foreign),
                                      ("symbolic link", unlink_backups, real),
+                                     ("symbolic link", link_market, real),
                                      ("already archived", archived_then_recreated, real)):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 data = Path(directory)

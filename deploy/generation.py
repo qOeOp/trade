@@ -262,7 +262,7 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
             os.fsync(written.fileno())
         os.replace(partial, target / VOLUME_TGZ)
         sync_directory(target)
-    for source, _ in MOVED:  # only $TRADE_DATA is mounted: a link to elsewhere dangles and would be skipped
+    for source in (*(source for source, _ in MOVED), MARKET):  # only $TRADE_DATA is mounted: a link dangles
         if (data / source).is_symlink():
             raise SystemExit(f"{data / source} is a symbolic link the archive cannot follow; nothing more was moved")
     market, moved = data / MARKET, target / MARKET
