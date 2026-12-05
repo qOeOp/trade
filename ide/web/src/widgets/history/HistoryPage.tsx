@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { MISSING, pct, plural, ratio } from "../../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
+import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, unreadLabel, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
 import { showToolWindow } from "../../state/shell";
@@ -65,7 +65,7 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
   if (!cell) return <td className={`${base} text-fg-ghost`}><Tip content={column.kind === "forward" ? "No forward part: the holdout reaches the market's end"
     : column.kind === "year" ? "No run this year: the contracts were not listed, or the year is in another segment" : "No run"}><span>{MISSING}</span></Tip></td>;
   const m = cell.measures, traded = !!m && m.cycles !== 0;
-  const text = !m ? (cell.status === "invalid" ? "Invalid" : "Running") : !traded ? "No trades" : shown(metric, m);
+  const text = !m ? unreadLabel(cell) : !traded ? "No trades" : shown(metric, m);
   const version = row.candidate, quiet = !counted(cell) || !traded;
   return (
     <td className="p-0.5">
