@@ -199,9 +199,11 @@ class ListenTests(unittest.TestCase):
 
 class JournalTests(unittest.TestCase):
     def test_readings_are_what_the_seal_computes_from_the_same_journal(self):
+        # Started at T for BTCUSDT: the bar closing at 23:59 never came, the one at 23:58 did.
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:]]
         with tempfile.TemporaryDirectory() as root:
             path = Path(root, "events.jsonl")
-            write(path, journal(), '{"kind": "snapshot", "wall')
+            write(path, lines, '{"kind": "snapshot", "wall')
             found = serve.Journal()
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
@@ -209,10 +211,10 @@ class JournalTests(unittest.TestCase):
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
-        sealed = run_journal.readings(ROW, journal(), 0, None, None, None)
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
         self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
                          (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
-        self.assertEqual(live["missing_bars"], 1, "the bar closing at 23:59 never came; the one at 23:58 did")
+        self.assertEqual(live["missing_bars"], 1)
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
 

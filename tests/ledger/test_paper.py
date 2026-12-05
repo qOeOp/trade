@@ -48,7 +48,7 @@ def journal() -> list[dict]:
     """Two minutes before 00:00 UTC, a long 0.01 opened, a settlement just after midnight at +0.0001 and
     MARK 100000."""
     return [
-        line("started", START, source_sha256=SOURCE, symbols=["BTCUSDT"], input_start_ns=START),
+        line("started", START, source_sha256=SOURCE),
         line("bar", START + MINUTE, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + MINUTE - 10**6),
         line("order", START + MINUTE, type="OrderSubmitted"),
         line("order", START + MINUTE, type="OrderFilled"),
@@ -82,7 +82,7 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual([day for day, _ in found["daily_returns"]], ["2026-10-25", "2026-10-26"])
         self.assertAlmostEqual(found["daily_returns"][0][1], 0.0)  # the minute before midnight is flat
         self.assertAlmostEqual(found["total_return"], 0.000199)
-        self.assertEqual((found["fills"], found["orders_submitted"], found["missing_bars"], found["bars"]), (1, 1, 2, 1))
+        self.assertEqual((found["fills"], found["orders_submitted"], found["bars"]), (1, 1, 1))
 
     def test_missing_bars_counts_each_contract_from_its_input_start_to_its_stop(self):
         """Every close in (T, stop] Binance sent before the stop: a feed late to come up or down before the stop, and
