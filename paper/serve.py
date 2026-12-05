@@ -34,7 +34,6 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from engine import paper_checkpoint as checkpoint
 from engine.config import ACCOUNT_CONTRACT, instrument_id
 from ledger import db, paper as records, run_journal, server, strategies
 from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
@@ -405,18 +404,7 @@ class Daemon:
             orphan = orphaned(run, now)
             if (run["state"] != "ended" and not orphan) or run["paper_id"] in self.stopping:
                 continue
-            try:
-                summary = json.loads((output / "summary.json").read_bytes())
-            except (FileNotFoundError, ValueError):
-                summary = None
-            # Only a pause or an interruption before the summary leaves a run to continue. A pause is SIGTERM/SIGINT
-            # that left a clean checkpoint: a source without the recovery protocol leaves one only while it holds a
-            # position (it is then held, engine.paper); a flat one cancels its orders and cuts none, so `resume` would
-            # refuse it forever (finding 20261117-04). Every other end (STOP, duration, a runner refusal, the node
-            # stopping by itself, the end of a held run, a signal without a checkpoint, a kill at the memory limit) is sealed.
-            paused = (summary is None or (summary.get("stop_reason") in ("SIGTERM", "SIGINT")
-                                          and checkpoint.paused(output))) and not runs.oom_killed(self.profile, run["paper_id"])
-            action = "resume" if paused and not (output / "STOP").exists() else "seal"
+            action = "resume" if runs.resumable(self.profile, run["paper_id"]) else "seal"
             try:
                 self.cli(action, "--paper-id", str(run["paper_id"]), *(self.market_args() if action == "resume" else []))
                 self.recovery_failures.pop(run["paper_id"], None)

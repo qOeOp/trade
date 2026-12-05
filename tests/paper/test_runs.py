@@ -28,8 +28,8 @@ class Fixture(Strategy):
     def on_load(self, state):
         pass
 """
-RUNNING = [{"name": "a-runner", "running": True}, {"name": "a-egress", "running": True},
-           {"name": "b-runner", "running": False}]
+RUNNING = [{"name": "a-runner", "paper_id": 1, "running": True}, {"name": "a-egress", "paper_id": 1, "running": True},
+           {"name": "b-runner", "paper_id": 2, "running": False}]
 
 
 class DockerClientTests(unittest.TestCase):
@@ -71,6 +71,14 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(1024, 2500)["free"], 2500 - release_host.RELEASE_MEMORY_MIB)
         self.assertEqual(self.state(4096, 8000)["free"], 0)
         self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
+
+    def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
+        """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
+        source cannot take what the resume needs."""
+        with mock.patch.object(runs, "limits", return_value=0) as limits, \
+                mock.patch.object(runs, "_host_available", return_value=None):
+            runs.memory_state(RUNNING, {2})
+        limits.assert_called_once_with(["a-runner", "a-egress", "b-runner"])
 
     def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
         self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
@@ -278,6 +286,21 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         caught = refused(self.start, present=running)
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
+
+    def test_a_start_refused_for_a_paused_run_of_the_source_copies_no_source(self):
+        """A paused run (its runner exited, unsealed, awaiting the daemon's resume) holds its source like a running one
+        (#4132); the same run once stopped by the user (STOP: the daemon seals it) does not."""
+        paused = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": self.sha, "running": False}]
+        with mock.patch.object(runs, "oom_killed", return_value=False):
+            caught = refused(self.start, present=paused)
+            self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
+            self.assertEqual(self.copies(), 0)
+            out = runs.run_dir(self.profile, 1) / "out"
+            out.mkdir(parents=True)
+            (out / "STOP").touch()
+            with self.assertRaises(RuntimeError):
+                self.start(present=paused, declared=RuntimeError("declared"))
+        self.assertEqual(self.copies(), 1)
 
     def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")
