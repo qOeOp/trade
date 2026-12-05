@@ -30,6 +30,10 @@ export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
  *  holdout's end (`cut`); for a holdout this is report/history.py's _countable. */
 export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
 
+/** A cell's words without measures: its run is invalid, or there is none yet (a trial `line history` registered whose
+ *  run is under way or was interrupted: the ledger cannot tell them apart, so neither is called running). */
+export const unreadLabel = (cell: HistoryCell): string => (cell.status === "invalid" ? "Invalid" : "No run");
+
 /** Whether a counted cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
 export function meetsBoth(cell: HistoryCell | null, targets: HistoryLine["targets"]): boolean {
   const m = cell?.measures;
