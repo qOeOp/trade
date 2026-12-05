@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { loader } from "./load.mjs";
 
 class ApiError extends Error { constructor(code, message) { super(message); this.code = code; } }
+class NoAnswer extends ApiError {}
 const atom = (value) => ({ get: () => value, set: (next) => { value = next; }, subscribe: () => () => {} });
 const store = () => { const map = new Map(); return { get length() { return map.size; }, key: (i) => [...map.keys()][i],
   getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) }; };
@@ -20,7 +21,7 @@ async function start(phone) {
   };
   const context = createContext({ window: { sessionStorage: store(), setTimeout: () => 0 }, crypto: { randomUUID: () => "op" } });
   const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage"], packages: [], stubs: {
-    "lib/transport": { ApiError, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
+    "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next }, "lib/polled": { polled: () => ({ read() {}, stop() {} }) },
     "model/chain": { ACTIVE: new Set(["running"]) }, "model/paperMemory": { full: () => null },
     "state/phone": { phoneNow: () => phone, openRun: (r) => shown.push(["openRun", r.kind, r.id]) },
