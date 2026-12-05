@@ -33,6 +33,13 @@ from tests.replay.world import Market, ReplayWorld, registered_grid
 from tests.helpers import refused, tempdir
 
 
+def rerun_differs():
+    """Patch letting an invalid segment's rerun run (#4552 skips one that cannot change): the stand-in runtime has one
+    image and the fixtures one export, so a failure the scenario makes and lifts stands in for one a new image or
+    export would change."""
+    return patch.object(history, "_unchanged", lambda *args: None)
+
+
 YEARS_MONTHS = [f"{year}-{month:02d}" for year in range(2023, 2027) for month in range(1, 13)][11:43]  # 2023-12 to 2026-07
 
 
@@ -528,7 +535,8 @@ class HistoryRunTests(unittest.TestCase):
 
         self.assertEqual([*run(1), *run(1, audit_passed=False, audit_exit=1)], ["passed", "invalid"])
         check()  # with an invalid control
-        self.assertEqual(run(None), ["passed", "passed"])
+        with rerun_differs():
+            self.assertEqual(run(None), ["passed", "passed"])
         check()  # the rerun control and the holdout passed
 
     def test_a_grid_point_registered_before_the_closing_runs_no_more(self):
@@ -660,11 +668,12 @@ class HistoryRunTests(unittest.TestCase):
             (first,), = world.conn.rows("SELECT t.trial_id FROM trial t JOIN run r ON r.trial_id = t.trial_id "
                                         "WHERE t.purpose = 'history' AND r.status = 'invalid'")
             world.scenario = {"returns": [0.001], "audit_passed": False, "audit_exit": 1}
-            again = history.run_history(world.profile, world.market, MARKET_DAY, line)
-            self.assertEqual([(item["segment"], item["status"], item["replaces"]) for item in again["ran"]],
-                             [("2024-01", "invalid", first)])
-            self.assertEqual((again["left"], again["invalid_left"]), (0, 0))
-            self.assertEqual(replay(None), [("2024-01", "passed")], "the next call replays it again")
+            with rerun_differs():
+                again = history.run_history(world.profile, world.market, MARKET_DAY, line)
+                self.assertEqual([(item["segment"], item["status"], item["replaces"]) for item in again["ran"]],
+                                 [("2024-01", "invalid", first)])
+                self.assertEqual((again["left"], again["invalid_left"]), (0, 0))
+                self.assertEqual(replay(None), [("2024-01", "passed")], "the next call replays it again")
         reproduces, found = summary()
         self.assertEqual((found["meets_targets"], found["judged_on"], found["missing"]),
                          (True, "veto and holdout", []), "the rerun supersedes the invalid year")
@@ -1057,12 +1066,74 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", days).code,
                              "HISTORY_INCOMPLETE", "a held pair has no run")
             world.scenario = {"returns": [0.002, -0.001]}
-            again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+            with rerun_differs():
+                again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
             self.assertEqual((len(again["held"]), len(again["ran"])), (3, 6),
                              "still held while the failed runs stand; their reruns pass")
             last = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
             self.assertEqual((len(last["ran"]), last["held"], last["left"]), (3, [], 0), "the passing reruns lift it")
             self.assertTrue(all(item["status"] == "passed" for item in last["ran"]))
+
+    def test_a_rerun_that_cannot_change_is_skipped_and_reported(self):
+        """#4552 (「都授权」 2026-12-05, narrowing 20261120-03): an invalid segment whose export, image and configuration
+        all equal its invalid run's, which ran to its end, is not replayed again but reported as skipped; the line
+        closes on its invalid runs as before."""
+        world = self.world("history-skipped")
+        line = world.line["line"]
+        world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
+                          "findings": ["ORDER_FILL_MISMATCH: O-1 fill F-1 differs"]}
+        first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
+        self.assertEqual(len(first["ran"]), 6)
+        self.assertTrue(all(item["status"] == "invalid" for item in first["ran"]))
+        world.scenario = {"returns": [0.002, -0.001]}  # a rerun would pass: it is not run
+        again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
+        self.assertEqual((again["ran"], len(again["skipped"]), again["invalid_left"]), ([], 6, 0))
+        invalid = {item["history_trial_id"] for item in first["ran"]}
+        for item in again["skipped"]:
+            reason = item["skipped"]
+            self.assertEqual(reason["reason"], "RERUN_UNCHANGED")
+            self.assertIn(reason["history_trial_id"], invalid)
+            stored = world.conn.one("SELECT export_sha256, comparable_config_sha256 FROM trial WHERE trial_id = %s",
+                                    (reason["history_trial_id"],))
+            self.assertEqual((reason["export_sha256"], reason["comparable_config_sha256"]),
+                             (stored["export_sha256"], stored["comparable_config_sha256"]))
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        closed = lines.close_line(world.profile, line, b"summary", days)  # a skipped pair keeps its invalid run
+        self.assertEqual(closed["line"], line)
+
+    def test_a_run_that_never_judged_the_strategy_reruns_and_recovers(self):
+        """#4552 doctor check: a Docker client exiting 125 seals a completed outcome with no reports; the rerun on the
+        same export, image and configuration still runs, and passes."""
+        world = self.world("history-host-failure")
+        line = world.line["line"]
+        world.scenario = {"returns": [0.002, -0.001], "skip_reports": True, "native_exit": 125}
+        first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
+        self.assertTrue(first["ran"] and all(item["status"] == "invalid" for item in first["ran"]))
+        world.scenario = {"returns": [0.002, -0.001]}
+        again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(3))
+        self.assertEqual((again["skipped"], [item["status"] for item in again["ran"]]), ([], ["passed"] * 6))
+
+    def test_a_rerun_runs_when_anything_differs_or_the_run_did_not_settle(self):
+        run = {"trial": {"image_ref": "ghcr.io/x/y@sha256:" + "a" * 64}, "capture": {}}
+        replaced = {"export_sha256": "e" * 64, "image_digest": "sha256:" + "a" * 64,
+                    "comparable_config_sha256": history.trials.comparable_config_sha256(config()),
+                    "failure_reasons": [{"code": "AUDIT_FINDINGS", "message": "", "locator": "x"}]}
+        item = {"done": 7}
+        self.assertEqual(history._unchanged(item, run, replaced, "e" * 64, config())["reason"], "RERUN_UNCHANGED")
+        self.assertIsNone(history._unchanged(item, run, None, "e" * 64, config()), "no invalid run")
+        self.assertIsNone(history._unchanged(item, run, replaced, "f" * 64, config()), "another export")
+        other = {**run, "trial": {"image_ref": "ghcr.io/x/y@sha256:" + "b" * 64}}
+        self.assertIsNone(history._unchanged(item, other, replaced, "e" * 64, config()), "another image")
+        self.assertIsNone(history._unchanged(item, run, replaced, "e" * 64, {**config(), "execution_bar_minutes": 60}),
+                          "another configuration")
+        for code in history.UNSETTLED:
+            unsettled = {**replaced, "failure_reasons": [*replaced["failure_reasons"],
+                                                         {"code": code, "message": "", "locator": None}]}
+            self.assertIsNone(history._unchanged(item, run, unsettled, "e" * 64, config()), code)
+        never = {**replaced, "failure_reasons": [{"code": code, "message": "", "locator": None} for code in (
+            "NATIVE_EXIT_NONZERO", "AUDIT_NOT_RUN", "AUDIT_RESULT_MISSING", "SUMMARY_MISSING", "FINGERPRINT_MISSING")]}
+        self.assertIsNone(history._unchanged(item, run, never, "e" * 64, config()),
+                          "a stage that exited without judging the strategy (Docker 125, a memory kill) reruns")
 
     def test_segments_reserving_their_derived_bound_share_one_stage_limit(self):
         """#4551: on room for one 16 GiB stage, segments whose research runs bound them far lower run together; a

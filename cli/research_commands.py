@@ -591,35 +591,35 @@ COMMANDS = [
                 "candidate eligibility. A change supersedes the targets in force, and the same targets again write "
                 "nothing. A line without its own targets reads the ledger default."),
     command(line_history, "line", "history", "run the line's closing history test", (
-        "the open line, its passed research runs with their economic evidence and its history trials (writer, "
-        "head); the market at --market-day "
-        "(default: the line's own market day, the only day a pool run's lifecycle bundle loads on): its first day and latest complete day; each run's runtime image, probed",
-        "one history trial and its run per segment left (each year of four quarters counted back from the "
-        "development period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the two-year holdout after it as one segment, the forward "
-        "segment after the holdout), candidates by development-period Sharpe; segments replay several at once, as "
-        "many as Docker's memory (less what its containers hold) has room for at each segment's own stage limit (twice a "
-        "measured bound from its contracts and its run's fills, at most 16 GiB); a segment with a passed history run is "
-        "skipped, so a rerun resumes; after the segments without a run, one more history trial per segment whose "
-        "latest history run is invalid (it supersedes that run, which stays; a failure of the strategy's own fails again)",
-        "line, market_day, ran [{source_sha256, segment, run, history_trial_id, status, replaces (the invalid "
-        "history trial a rerun supersedes, else null)}], left (segments without a run), invalid_left (segments "
-        "with an invalid run not replayed this time: --limit), participants (the "
-        "candidates), without_economic_evidence [{source_sha256, candidate, run, reasons}] (the participants left "
-        "out), segments_without_trading",
+        "the open line, its passed research runs with their economic evidence and its history trials (writer, head); "
+        "the market at --market-day (default: the line's own market day, the only day a pool run's lifecycle bundle "
+        "loads on): its first day and latest complete day; each run's runtime image, probed",
+        "one history trial and its run per segment left (each year of four quarters counted back from the development "
+        "period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the "
+        "two-year holdout after it as one segment, the forward segment after the holdout), candidates by "
+        "development-period Sharpe; segments replay several at once, as many as Docker's memory (less what its "
+        "containers hold) has room for at each segment's own stage limit (twice a measured bound from its contracts "
+        "and its run's fills, at most 16 GiB); a segment with a passed history run is skipped, so a rerun resumes; "
+        "then one more per segment whose latest run is invalid (replaces) unless it would repeat (skipped) or held",
+        "line, market_day, ran [{source_sha256, segment, run, history_trial_id, status, replaces (the invalid history "
+        "trial a rerun supersedes, else null)}], held, skipped [{source_sha256, segment, run, held or skipped: "
+        "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
+        "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
+        "run, reasons}] (the participants left out), segments_without_trading",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); REPRODUCTION_CONFIG_DIFFERS (the image gives a run "
-        "another effective configuration); the replay refusals of a sealed run (the first in segment order; the "
-        "segments already running still seal, and no other starts)"), LEDGER, MARKET,
+        "own market day); REPRODUCTION_CONFIG_DIFFERS (the image gives a run another effective configuration); the "
+        "replay refusals of a sealed run (the first in segment order; the segments already running still seal, and no "
+        "other starts)"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"), MARKET_DAY,
          option("--limit", type=_count, help="run at most this many segments"),
          epilog="Every candidate, a source with a passed research run on the line whose latest such run carries "
                 "economic evidence (the judgment `research status` reads), replays that run over each year before the "
-                "development period, counted back from its start (veto), the period again (a control that must reproduce the run), the "
-                "two-year holdout after it in one run and the forward segment after the holdout: same source, image "
-                "and configuration, another window. The sources that can take part are fixed by the line's first "
-                "history trial; one without economic evidence is left out and named. Rerun to resume; each call also "
-                "replays once more every segment whose latest run is invalid; `line close` needs every segment to "
-                "have a run."),
+                "development period, counted back from its start (veto), the period again (a control that must "
+                "reproduce the run), the two-year holdout after it in one run and the forward segment after the "
+                "holdout: same source, image and configuration, another window. The sources that can take part are "
+                "fixed by the line's first history trial; one without economic evidence is left out and named. Rerun "
+                "to resume; a segment whose latest run is invalid replays once more per call unless that would repeat "
+                "it; `line close` needs every segment to have a run."),
     command(_line_close, "line", "close", "end a line with its summary", (
         "--summary (a regular UTF-8 file, at most 32 KB); the line, its passed research runs with their economic "
         "evidence, its history trials and its closing at the head "
