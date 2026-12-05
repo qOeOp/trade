@@ -582,9 +582,9 @@ class PauseTests(unittest.TestCase):
                 session = SimpleNamespace(backend=mock.Mock(), ready=not why, refused=why, held=False,
                                           supported=True, holding=False, saved={"sources": {}}, callback=nullcontext, try_cut=mock.Mock())
                 send = mock.Mock()
-                entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock(),
-                                                changed=[])
-                entry.done.set()
+                entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock())
+                entry.reading.changed = []
+                entry.reading.done.set()
                 with mock.patch.object(paper, "SESSION", session), mock.patch.object(paper, "journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
                         mock.patch.object(paper.checkpoint, "dirty"):
@@ -1118,7 +1118,7 @@ class EntryTermsTests(unittest.TestCase):
         """The recorder's tick (Recorder.on_stop_timer) once every read started has ended, or at the stop."""
         if not final:
             for item in list(paper.paper_terms.QUEUE):
-                item.done.wait(5)
+                item.reading.done.wait(5)
         paper.paper_terms.release(paper.journal, paper.request_stop, stopping=paper.STOP.is_set() or final, final=final)
 
     def submit(self, answer, *, reduce_only: bool = False, name: str = "O-1"):
@@ -1241,8 +1241,10 @@ class EntryTermsTests(unittest.TestCase):
         with mock.patch.object(klines, "get_json", lambda *_, **__: answered.wait(10) and self.exchange("0.10")):
             paper._PaperConfigured.submit_order(self.source(), SimpleNamespace(is_reduce_only=False,  # type: ignore[arg-type]
                                                                                client_order_id="O-1"))
+            [item] = paper.paper_terms.QUEUE
             self.tick(final=True)
             answered.set()
+            item.reading.done.wait(5)  # the read ends within the patch: no test reaches Binance
         self.sent.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")

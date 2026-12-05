@@ -76,20 +76,31 @@ def _entry(market_terms: dict, rows: list[dict], instrument_id: str) -> tuple[st
 
 
 @dataclass
+class Reading:
+    """An entry's terms read: what the reader thread holds of it, never the order or its source (Nautilus objects
+    are dropped on the node's thread only)."""
+    instrument_id: str
+    inactive: str | None = None  # why the contract takes no entry, once the read is done (entries)
+    changed: list[str] | None = None  # the read's differences once it is done; None when it failed
+    done: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
 class Entry:
     instrument_id: str
     order: Any
     send: Callable[[], Any]  # the order rules' submit, bound to the order
     end: Callable[[], Any]  # the native cancel of the unsent order (engine.unsent), bound to the order
     canceled: bool = False  # the source cancelled it while it waited
-    inactive: str | None = None  # why the contract takes no entry, once the read is done (entries)
-    changed: list[str] | None = None  # the read's differences once it is done
-    done: threading.Event = field(default_factory=threading.Event)  # its read ended (or failed: changed stays None)
+    reading: Reading = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.reading = Reading(self.instrument_id)
 
 
 QUEUE: list[Entry] = []
 Read = Callable[[list[str]], list[tuple[str | None, list[str]]]]  # `entries` with the market's terms bound
-PENDING: list[tuple[Read, Entry]] = []  # queued entries whose read has not begun
+PENDING: list[tuple[Read, Reading]] = []  # reads not begun, in the order their entries came
 WAKE = threading.Condition()
 READER: threading.Thread | None = None
 
@@ -102,7 +113,7 @@ def queue(read: Read, instrument_id: str, order, send: Callable[[], Any], end: C
     item = Entry(instrument_id, order, send, end)
     QUEUE.append(item)
     with WAKE:
-        PENDING.append((read, item))
+        PENDING.append((read, item.reading))
         if READER is None or not READER.is_alive():
             READER = threading.Thread(target=_read_pending, name="paper-terms", daemon=True)
             READER.start()
@@ -118,13 +129,14 @@ def _read_pending() -> None:
             PENDING.clear()
         try:
             for read in dict.fromkeys(read for read, _ in batch):  # one read per binding, in the order they came
-                items = [item for bound, item in batch if bound is read]
-                for item, (inactive, changed) in zip(items, read([item.instrument_id for item in items]), strict=True):
-                    item.inactive, item.changed = inactive, changed
-                    item.done.set()
+                readings = [reading for bound, reading in batch if bound is read]
+                answers = read([reading.instrument_id for reading in readings])
+                for reading, (inactive, changed) in zip(readings, answers, strict=True):
+                    reading.inactive, reading.changed = inactive, changed
+                    reading.done.set()
         finally:  # a read that raised ends its entries unread (release); the next queue starts another thread
-            for _, item in batch:
-                item.done.set()
+            for _, reading in batch:
+                reading.done.set()
 
 
 def cancel(instrument_id: str, match: Callable[[Any], bool]) -> set:
@@ -140,21 +152,22 @@ def release(record: Callable[..., None], stop: Callable[[str], None], *, stoppin
     the entry is refused and the run stops (TERMS_CHANGED); while the run is stopping it is not sent; on a contract
     that takes no entry it is not sent and the run goes on (PAPER_INSTRUMENT); else it is sent. One its source
     cancelled is ended natively instead of any of these."""
-    while QUEUE and (final or QUEUE[0].done.is_set()):
+    while QUEUE and (final or QUEUE[0].reading.done.is_set()):
         item = QUEUE.pop(0)
         fields = {"instrument_id": item.instrument_id, "client_order_id": str(item.order.client_order_id)}
-        if item.changed:
-            record("refusal", code="TERMS_CHANGED", changed=item.changed, **fields)
+        inactive, changed = item.reading.inactive, item.reading.changed
+        if changed:
+            record("refusal", code="TERMS_CHANGED", changed=changed, **fields)
             stop("TERMS_CHANGED")
             stopping = True
         if item.canceled:
             item.end()
-        elif item.changed:
+        elif changed:
             pass  # refused
-        elif stopping or item.changed is None:
+        elif stopping or changed is None:
             record("entry_not_sent", reason="the run is stopping", **fields)
-        elif item.inactive:
-            record("entry_not_sent", code="PAPER_INSTRUMENT", reason=item.inactive, **fields)
+        elif inactive:
+            record("entry_not_sent", code="PAPER_INSTRUMENT", reason=inactive, **fields)
         else:
             item.send()
 

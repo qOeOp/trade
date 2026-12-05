@@ -135,7 +135,7 @@ class RunningPaperTests(Clocked):
                                                Price.from_str("100.50"))
             source.submit_order(order)
             for item in paper_terms.QUEUE:  # a member's entry waits for its terms read (engine.paper_terms)
-                item.done.wait(5)
+                item.reading.done.wait(5)
             paper_terms.release(paper.journal, paper.request_stop, stopping=False)
             return engine.cache.order(order.client_order_id)
 

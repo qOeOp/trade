@@ -85,7 +85,7 @@ class MarketExitTests(Clocked):
     @staticmethod
     def release() -> None:
         for item in paper_terms.QUEUE:
-            item.done.wait(5)
+            item.reading.done.wait(5)
         paper_terms.release(paper.journal, paper.request_stop, stopping=False)
 
     def entry(self, kind: str, price: str = "100.50"):  # fills on the fixture's next bar
