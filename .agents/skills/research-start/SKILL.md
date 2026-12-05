@@ -142,8 +142,8 @@ kept only as evidence or split into changes of this line's source; the user choo
 - Before continuing into `research-round`, establish the host Goal for the selected line. Reuse
   an active Goal for this line. Otherwise compose the objective yourself from the line's slug,
   the user's two targets and research-round's stopping rule: reports, reviews, priorities and
-  reaching the targets do not end the work; only its stop conditions do; you decide what your
-  authority covers and ask only what blocks the line. Name no start `ID@N`, published
+  reaching the targets do not end the work; only its stop conditions do; decide within your
+  authority, asking only what blocks the line. Name no start `ID@N`, published
   after the choice, and no runtime image: images move under a line (changes.md). Create it automatically when the host
   permits it. If creation needs explicit user authorization, present that concrete objective in
   the same question as the line choice; choosing to continue approves it. Create after approval,
@@ -152,9 +152,8 @@ kept only as evidence or split into changes of this line's source; the user choo
   before research. Never set a token budget unless
   requested. Confirm the active Goal in one line; do not mark it complete while the line can continue.
 - An active Goal continues a turn that ends with a question without waiting for the user. Under it,
-  ask only what blocks the line (an authority item, a scope choice that readiness.md calls for, a
-  line not left to you); decide anything else within your authority, a due change of approach and
-  an import included, and say so in one line. A pending question blocks only the work that depends
+  only an authority item, a scope choice readiness.md calls for or a line not left to you blocks
+  the line; a due change of approach or import is yours, said in one line. A pending question blocks only the work that depends
   on it. A host outage (Docker, the ledger service, the market-import container): read its state
   (`ledger service status`, `docker ps -a --filter name=trade-ide`) and tell the user once; an
   exited service was stopped on purpose, and the user runs `docker compose ... start SERVICE` from
