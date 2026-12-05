@@ -23,6 +23,7 @@ release needs before it starts a candidate (deploy/release_host.py), so starting
 from __future__ import annotations
 
 import ast
+from collections.abc import Collection
 import hashlib
 import json
 import os
@@ -133,12 +134,12 @@ def limits(names_: list[str]) -> int:
     return sum(int(value) for value in found.split()) // (1024 * 1024)
 
 
-def memory_state(present: list[dict]) -> dict:
-    """This ledger's paper memory in MiB, from its containers `present`: the budget, what its running containers
-    reserve (their limits), the host's available memory and what it keeps (`headroom`), what a new run may reserve
+def memory_state(present: list[dict], paused: Collection[int] = ()) -> dict:
+    """This ledger's paper memory in MiB, from its containers `present`: the budget, what its running containers and
+    those of its `paused` runs (paused_runs: their resume takes them back) reserve (their limits), the host's available memory and what it keeps (`headroom`), what a new run may reserve
     (`free`) and the least a run needs (`smallest`)."""
     total = budget()
-    reserved = limits([item["name"] for item in present if item["running"]])
+    reserved = limits([item["name"] for item in present if item["running"] or item["paper_id"] in paused])
     host = _host_available()
     free = total - reserved if host is None else min(total - reserved, host - RELEASE_MEMORY_MIB)
     return {"budget": total, "reserved": reserved, "host_available": host, "headroom": RELEASE_MEMORY_MIB,
@@ -146,16 +147,16 @@ def memory_state(present: list[dict]) -> dict:
             "smallest": mib(runner_memory(1)) + mib(EGRESS_MEMORY)}
 
 
-def admit(need: int, present: list[dict]) -> None:
-    """Refuses a run that would reserve `need` MiB beyond the budget or the host's headroom."""
-    state = memory_state(present)
+def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
+    """Refuses a run that would reserve `need` MiB beyond the budget or the host's headroom (memory_state)."""
+    state = memory_state(present, paused)
     if need <= state["free"]:
         return
     host = state["host_available"]
     if host is not None and host - RELEASE_MEMORY_MIB < state["budget"] - state["reserved"]:
         why = f"the host has {host} MiB available and keeps {RELEASE_MEMORY_MIB} MiB free"
     else:
-        why = f"running runs reserve {state['reserved']} of the {state['budget']} MiB paper budget"
+        why = f"running and paused runs reserve {state['reserved']} of the {state['budget']} MiB paper budget"
     room = float("inf") if host is None else host - RELEASE_MEMORY_MIB + state["reserved"]  # with every run stopped
     if need <= min(room, state["budget"]):
         then = "stop a run first"
@@ -232,17 +233,15 @@ def resumable(profile: db.LedgerProfile, paper_id: int) -> bool:
             and not (output / "STOP").exists() and not oom_killed(profile, paper_id))
 
 
-def _source_active(profile: db.LedgerProfile, present: list[dict], source_sha256: str) -> bool:
-    """A run of this source holds its account: its runner is running, or the run is unsealed and paused (resumable)
-    with its runner kept for the resume. One run per source at a time, so a paused run can still resume."""
-    if _source_running(present, source_sha256):
-        return True
-    stopped = {item["paper_id"] for item in present
-               if item["role"] == "runner" and item["source_sha256"] == source_sha256 and not item["running"]}
+def paused_runs(profile: db.LedgerProfile, present: list[dict]) -> set[int]:
+    """The unsealed runs among the containers `present` whose runner stopped and that the daemon will resume
+    (resumable): each keeps its source's one run (start) and the memory of its containers (memory_state)."""
+    stopped = {item["paper_id"] for item in present if item["role"] == "runner" and not item["running"]}
     if not stopped:
-        return False
+        return set()
     with db.connect(profile, "reader") as conn:
-        return any(records.seal_of(conn, paper_id) is None and resumable(profile, paper_id) for paper_id in stopped)
+        return {paper_id for paper_id in stopped
+                if records.seal_of(conn, paper_id) is None and resumable(profile, paper_id)}
 
 
 def write_months(market: dict, directory: Path, symbols: list[str], after: str) -> list[str]:
@@ -432,7 +431,9 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          missing=tuple(unnamed))
         identity = image.resolve(runtime or image.EXECUTION)
         present = containers(profile)
-        if _source_active(profile, present, runnable["source_sha256"]):
+        paused = paused_runs(profile, present)
+        if _source_running(present, runnable["source_sha256"]) or any(
+                item["paper_id"] in paused and item["source_sha256"] == runnable["source_sha256"] for item in present):
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running or paused paper run",
                          missing=(candidate,))
         now = time.time_ns()
@@ -443,7 +444,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          f"{', '.join(absent)}", missing=tuple(absent))
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
-        admit(mib(memory) + mib(EGRESS_MEMORY), present)
+        admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": membership["universe_rule"], "memory": memory, "duration_seconds": duration_seconds,
@@ -565,7 +566,8 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     if _source_running(present, row["source_sha256"]):
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "another run of this source is running")
     # The run takes back the memory its stopped containers were limited to (admit).
-    admit(limits([name for name in (named["runner"], named["egress"]) if not _running(name)]), present)
+    admit(limits([name for name in (named["runner"], named["egress"]) if not _running(name)]), present,
+          paused_runs(profile, present) - {paper_id})
     since = time.time_ns() - CRASH_WINDOW * 1_000_000_000
     attempts = sum(1 for old in all_rows if old["source_sha256"] == row["source_sha256"]
                    for attempt in launches(run_dir(profile, old["paper_id"]) / "out" / "launches.jsonl")
@@ -651,4 +653,4 @@ def listing(profile: db.LedgerProfile) -> dict:
                      "total_return": seal_row.get("total_return"), "max_drawdown": seal_row.get("max_drawdown"),
                      "seal": row["seal"]})
     return {"runs": runs, "running": sum(1 for run in runs if run["state"] == "running"),
-            "memory": memory_state(present)}
+            "memory": memory_state(present, paused_runs(profile, present))}
