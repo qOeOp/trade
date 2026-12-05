@@ -19,7 +19,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import precheck, register, seams as registration_seams
 from replay import entry, seams
-from report import comparison, graph, status
+from report import comparison, graph, measures, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, market as line_market, pinned
 from tests.registration.test_register import OTHER_RUNTIME
 from tests.registration.world import RUNNER_ARGV, capture
@@ -174,11 +174,11 @@ class ResearchGraphTests(unittest.TestCase):
             held.append(sum(len(run["returns"]) + len(run["cycles"]) for run in found.values()))
             return found
         whole = self.graph()
-        with patch.object(metrics, "SERIES_ROWS", max(self.series().values())), \
+        with patch.object(measures, "SERIES_ROWS", max(self.series().values())), \
                 patch.object(metrics, "load_runs", side_effect=counted) as read, \
                 patch.object(execution, "_bundles", wraps=execution._bundles) as bundles:
             found = self.graph()
-            bound = metrics.SERIES_ROWS
+            bound = measures.SERIES_ROWS
         self.assertEqual(sorted(t for call in read.call_args_list for t in call.args[1]),
                          sorted(r["trial_id"] for r in self.runs.values()), "each run read once")
         self.assertEqual({tuple(call.kwargs.items()) for call in read.call_args_list}, {(("listing", True),)})

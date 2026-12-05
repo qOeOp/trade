@@ -453,7 +453,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             drawn.append((key, row))
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
         readings = {}  # availability and the measures, one batch's series held at a time
-        for batch in metrics.series_batches(conn, read):
+        for batch in measures.series_batches(conn, read):
             for trial_id, run in metrics.load_runs(conn, batch, listing=True).items():
                 readings[trial_id] = _run_reading(conn, trial_id, checker, records, run)
         for key, row in drawn:

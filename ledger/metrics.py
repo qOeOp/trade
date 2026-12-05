@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 import bisect
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 import csv
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -235,32 +235,6 @@ def load_run(conn: db.LedgerConnection, trial_id: int):
     if isinstance(found, Refusal):
         raise found
     return found
-
-
-# The series rows (daily returns and position cycles, about 1.7 kB each as read) one batch of series_batches holds: a
-# pool line's runs read together outgrew the Web's memory limit (#4560). A run larger than this is read alone.
-SERIES_ROWS = 100_000
-
-
-def series_batches(conn: db.LedgerConnection, trial_ids: Iterable[int]) -> Iterator[list[int]]:
-    """The trials in ID order, in batches whose stored series together hold at most SERIES_ROWS rows (one run at
-    least): a caller that reads each batch with load_runs and keeps only what it derives holds one batch's series."""
-    ids = sorted(set(trial_ids))
-    sizes: Counter[int] = Counter()
-    for table in ("run_return", "run_cycle"):
-        for trial_id, count in conn.rows_in(f"SELECT trial_id, COUNT(*) FROM {table} WHERE trial_id IN () "
-                                            "GROUP BY trial_id", ids):
-            sizes[trial_id] += count
-    batch: list[int] = []
-    held = 0
-    for trial_id in ids:
-        if batch and held + sizes[trial_id] > SERIES_ROWS:
-            yield batch
-            batch, held = [], 0
-        batch.append(trial_id)
-        held += sizes[trial_id]
-    if batch:
-        yield batch
 
 
 def load_runs(conn: db.LedgerConnection, trial_ids: Iterable[int], *, series: bool = True,

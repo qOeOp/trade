@@ -690,7 +690,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         first, second, third = (self.trials[ref] for ref in [*self.refs, self.third])
         self.assertEqual((listed["runs_listed"], [item["trial_id"] for item in listed["runs"]]),
                          (3, sorted(rows)), "every run, by trial ID without --by")
-        with mock.patch.object(metrics, "SERIES_ROWS", 1), \
+        with mock.patch.object(measures, "SERIES_ROWS", 1), \
                 mock.patch.object(metrics, "load_runs", wraps=metrics.load_runs) as read:
             chunked = status.research_runs(self.world.profile)
         self.assertEqual(chunked, listed, "reading one run's series at a time lists the same runs")
