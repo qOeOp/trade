@@ -265,8 +265,7 @@ def node_ran(folder: Path) -> set[str]:
 @contextmanager
 def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
     """(the environment under which Python and Node processes note what ran; once it is left, the files of this
-    repository's checkouts a function of which ran), `path` kept on the import path. A doctor a test runner started
-    measures its own runs: the runner's mark is not passed on."""
+    repository's checkouts a function of which ran), `path` kept on the import path."""
     with tempfile.TemporaryDirectory(prefix="doctor-reach-") as name:
         (Path(name) / "sitecustomize.py").write_text(REACH)
         (Path(name) / "reach.cjs").write_text(NODE_REACH)
