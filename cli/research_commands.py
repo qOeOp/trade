@@ -478,7 +478,7 @@ COMMANDS = [
         "it; no ledger write",
         "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)",
         "NOT_TEMPORARY_PATH; PATH_EXISTS (the source, AGENTS.md or strategy-header.md exists); "
-        "UNKNOWN_CANDIDATE, BAD_REF; LEDGER_CORRUPT (the file does not reread to the source hash)"), LEDGER,
+        "UNKNOWN_CANDIDATE, BAD_REF; UNKNOWN_REF (--at); LEDGER_CORRUPT (the file does not reread to the source hash)"), LEDGER,
          CANDIDATE,
          option("--output", required=True,
                 help="new source file under the temporary root, in a fresh candidate working directory; "
@@ -514,7 +514,7 @@ COMMANDS = [
         "any bundle at --at (reader), product namespaces included; every hash is recomputed",
         "the bundle's files into a new directory under the temporary root; no ledger write",
         "bundle, at_commit, path, files [{name, sha256, bytes}]",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
+        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; UNKNOWN_REF (--at); LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
          option("--bundle", required=True, help="bundle name"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "--body (a regular UTF-8 file); the line, subjects and superseded judgment (writer, head)",
@@ -678,7 +678,7 @@ COMMANDS = [
         "a control gives evidence and attribution null with a reason; large (one entry per trade pair)",
         "REGISTRATION_UNKNOWN (no such research registration); RUN_NOT_IN_GRID; UNKNOWN_RUN; RUN_NOT_PASSED, "
         "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (either side); CLOCK_MISMATCH; "
-        "COMPARISON_UNAVAILABLE (too few usable days)"), LEDGER,
+        "COMPARISON_UNAVAILABLE (too few usable days); UNKNOWN_REF (--at)"), LEDGER,
          option("--registration", required=True, type=int, help="research registration ID"),
          option("--trial-id", required=True, type=int, help="a grid run of that registration"), AT),
     command(research_status, "research", "status", "research fact counts and the line's comparison table", (
@@ -805,7 +805,7 @@ COMMANDS = [
         "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
-        "LINE_UNKNOWN; MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
+        "LINE_UNKNOWN; UNKNOWN_REF (--at); MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
          option("--line", help="one research line (default: every line with history trials)"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "what changed between --since and --at, with the line's versions, trials, registrations and reviews (reader)",
