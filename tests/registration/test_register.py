@@ -226,12 +226,12 @@ class RegisterTests(unittest.TestCase):
                                                                       "conjecture": "c"}),
             "unknown grid candidate": self.derived(grid=["rsi@99"]),
             "repeated grid source": self.derived(grid=[self.child["candidate"]] * 2),
-            "unknown retry_of": self.derived(retry_of=999_999),
             "retry_of not a registration_id": self.derived(retry_of="registration-1"),
         }
         for label, body in cases.items():
             with self.subTest(label=label):
                 self.assertEqual(self.code(body), "REGISTRATION_INVALID")
+        self.assertEqual(self.code(self.derived(retry_of=999_999)), "REGISTRATION_UNKNOWN")
         other = self.world.publish("another change", difference="cap volume at 6%")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], other["candidate"]])),
                          "LINEAGE_MISMATCH", "one registration tests one change")
@@ -573,10 +573,12 @@ class BindTests(unittest.TestCase):
 
     def test_an_unknown_registration_cannot_bind(self):
         registration, data = self.registration()
-        for ghost in (999_999, "1"):
+        for ghost, code in ((999_999, "REGISTRATION_UNKNOWN"), ("1", "REGISTRATION_INVALID")):
             with self.subTest(ghost=ghost):
                 exc = self.refused_trial(registration, data, binder=register.Binder(ghost, sha(data)))
-                self.assertEqual(exc.code, "REGISTRATION_INVALID")
+                self.assertEqual(exc.code, code)
+        repair = " ".join(refused(register.load_registration, self.world.conn, 999_999).next_actions)
+        self.assertIn("`research_registration`", repair, "an unknown ID is found by listing, not by registering")
 
 
 @unittest.skipUnless(BINARY, SKIP)
