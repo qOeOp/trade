@@ -561,6 +561,9 @@ class GenerationTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.due()
         newer = {"revision": "c" * 40, "service": SERVICE}
+        self.release.github.approved.return_value = {"revision": "d" * 40, "service": SERVICE}  # a third version
+        with self.assertRaisesRegex(RuntimeError, "pending for another version"):
+            self.generation.resume(newer["revision"])
         self.release.github.approved.return_value = newer
         self.docker.line = "v0.7"
         with self.assertRaisesRegex(RuntimeError, "pending for another line"):

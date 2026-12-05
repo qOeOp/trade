@@ -25,7 +25,7 @@ from deploy.services import FOLLOW_RETRY_SECONDS
 from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
 from deploy.paper_host import route_config as paper_route
-from deploy.paper_release import PaperRelease
+from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, DockerFailure, KEPT_RELEASES, LEDGER, MARKET_IMPORT, WEB, Config,
                                  PROBE, DockerHost, HostCondition, ReaderFailure, Registry,
                                  moment, revision, route_config, route_name)
@@ -372,6 +372,8 @@ class JointReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.agent(), AGENT + D)
         self.assertTrue((self.release.failed / B).exists())
         self.assertFalse((self.host.state / "paper-failed").exists(), "one marker per version")
+        mark_failed(self.release.failed, C)  # a later version fails beside it
+        self.assertTrue((self.release.failed / B).exists() and (self.release.failed / C).exists())
 
     def test_a_web_failure_after_the_paper_switch_rolls_the_paper_controller_back(self):
         for failure in ("warm", "observe", "protected"):
