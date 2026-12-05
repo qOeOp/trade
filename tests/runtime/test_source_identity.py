@@ -19,10 +19,10 @@ from tests.helpers import refused
 
 CONTRACT = config.RUNTIME_CONTRACT
 CURRENT = LAYOUT["source_paths"]
-# An incomplete map: five of the current files; no image of this contract reports it.
+# An incomplete map: five of the current files, without the package's engine/__init__.py.
 INCOMPLETE = ("engine/config.py", "engine/run.py", "engine/load.py", "engine/report.py", "engine/compare.py")
-# The map v8 images built before 2026-11-13 report; no run in the ledger was replayed on one.
-EARLIER = (*CURRENT, "engine/live_errors.py")
+# An earlier map of the same contract: the one v8 images built before #4598 report (#4620).
+EARLIER = (*CURRENT, "engine/rest_pace.py", "engine/klines.py", "engine/binance_ban.py")
 
 
 def declaration(paths):
@@ -71,7 +71,7 @@ class SourceIdentityTests(unittest.TestCase):
     def refused(self, build, inspection):
         self.assertEqual(refused(self.check, build, inspection).code, "RUNTIME_NOT_MAIN")
 
-    def test_only_the_complete_current_layout_is_a_main_build(self):
+    def test_a_main_build_hashes_exactly_the_complete_layout_its_revision_declares(self):
         before = json.dumps(self.builds, sort_keys=True)
         self.assertEqual(self.check(1), self.builds[1][0]["build_revision"])
         self.assertEqual(json.dumps(self.builds, sort_keys=True), before)
@@ -84,13 +84,13 @@ class SourceIdentityTests(unittest.TestCase):
         self.refused(1, downgraded)  # even when all five reported hashes match the new revision
         self.refused(0, self.builds[1][1])  # do not rewrite history with new fields
 
-    def test_a_v8_image_built_before_the_live_split_is_refused(self):
-        self.refused(2, self.builds[2][1])  # not a main build, even of its own revision
+    def test_an_image_of_an_earlier_layout_is_checked_against_its_own_revision(self):
+        self.assertEqual(self.check(2), self.builds[2][0]["build_revision"])
         self.refused(1, self.builds[2][1])
         self.refused(2, self.builds[1][1])
         helper = image_tests.ProbeTests()
-        caught = refused(helper.inspect, probe=helper.probe(source_files_sha256={key: "d" * 64 for key in EARLIER}))
-        self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+        result, _ = helper.inspect(probe=helper.probe(source_files_sha256=image_tests.source_hashes(EARLIER)))
+        self.assertEqual(sorted(result["source_files_sha256"]), sorted(EARLIER))
 
     def test_direct_main_check_rejects_missing_swapped_extra_or_invalid_fields(self):
         for field in ("engine/strategy.py", "engine/fill.py"):
@@ -112,17 +112,20 @@ class SourceIdentityTests(unittest.TestCase):
                 caught = refused(image.require_main_build, identity, malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
 
-    def test_probe_accepts_only_the_complete_current_map(self):
+    def test_probe_accepts_only_the_complete_map_the_image_declares(self):
         helper = image_tests.ProbeTests()
-        probe = helper.probe(source_files_sha256={key: "d" * 64 for key in CURRENT})
+        probe = helper.probe(source_files_sha256=image_tests.source_hashes(CURRENT))
         result, _ = helper.inspect(probe=probe)
         self.assertEqual(sorted(result["source_files_sha256"]), sorted(CURRENT))
+        config = declaration(CURRENT)
         bad = [INCOMPLETE, tuple(path for path in CURRENT if path != "engine/fill.py"), (*CURRENT, "engine/extra.py")]
         for paths in bad:
             with self.subTest(paths=paths):
-                probe = helper.probe(source_files_sha256={key: "d" * 64 for key in paths})
-                caught = refused(helper.inspect, probe=probe)
+                probe = helper.probe(source_files_sha256=image_tests.source_hashes(paths, config))
+                caught = refused(helper.inspect, probe=probe, config=config)
             self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+        caught = refused(helper.inspect, probe=helper.probe(source_files_sha256=image_tests.source_hashes(INCOMPLETE)))
+        self.assertEqual(caught.code, "RUNTIME_MISMATCH")  # an incomplete declaration of its own
 
     def test_trusted_declaration_is_parsed_without_executing_code(self):
         with tempfile.TemporaryDirectory() as temporary:

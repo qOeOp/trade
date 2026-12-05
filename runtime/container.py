@@ -90,9 +90,16 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     if module not in modules:
         raise refuse("MODULE_NOT_IN_LAYOUT", f"{module!r} is not a module the {identity['runtime_contract']} layout "
                                              "declares", missing=(str(module),))
-    checked = _check_mounts(list(mounts), require_reports)
+    isolated = _isolated(identity, mounts, require_reports, run_options)
     if any(not isinstance(value, str) for value in argv):
         raise refuse("ARGV_INVALID", "every container argument must be a string")
+    return [*isolated, identity["image_ref"], "-m", module, *argv]
+
+
+def _isolated(identity: dict, mounts: list[tuple[Path, str, bool]], require_reports: bool,
+              run_options: list[str]) -> list[str]:
+    """The docker run arguments before the image reference: the isolation every container of this module has."""
+    checked = _check_mounts(list(mounts), require_reports)
     result = ["docker", "run", *run_options, "--pull", "never",
               "--platform", identity["platform"], "--read-only", "--cap-drop", "ALL",
               "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
@@ -101,7 +108,7 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     for host, target, readonly in checked:
         value = f"type=bind,source={host},target={target}"
         result += ["--mount", value + (",readonly" if readonly else "")]
-    return [*result, identity["image_ref"], "-m", module, *argv]
+    return result
 
 
 def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,
@@ -111,6 +118,23 @@ def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, a
     identity = validate_identity(identity)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
                 ["--name", name, "--rm", "--network", "none"])
+
+
+# Prints the bytes of one file of the image's runtime package, by its path from the package's parent (the root the
+# probe hashes source paths from, engine.config.ROOT); it imports only engine/__init__.py, a hashed source path.
+SOURCE_READER = ("import pathlib, sys, engine; "
+                 "sys.stdout.buffer.write((pathlib.Path(engine.__file__).parents[1] / sys.argv[1]).read_bytes())")
+
+
+def source_command(identity: dict, path: str, *, name: str) -> list[str]:
+    """The docker run argument list that prints the bytes of the image's source file `path` (such as
+    engine/config.py), with the identity probe's isolation and no mount; works on any image of the contract, the
+    ones built before it was added included."""
+    identity = validate_identity(identity)
+    if not isinstance(path, str):
+        raise refuse("ARGV_INVALID", "every container argument must be a string")
+    return [*_isolated(identity, [], False, ["--name", name, "--rm", "--network", "none"]), identity["image_ref"],
+            "-c", SOURCE_READER, path]
 
 
 def memory_size(limit: int | None) -> str:

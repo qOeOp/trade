@@ -42,8 +42,14 @@ PROBE_FIELDS = ("runtime_contract", "engine_version", "python_version", "depende
                 "audit_source_sha256")
 
 
-def _supported_source_paths(paths) -> bool:
-    return sorted(paths) == sorted(LAYOUT["source_paths"])
+# An image is checked against the source layout it declares itself, the literal RUNTIME_SOURCE_PATHS of its own
+# engine/config.py (a hashed path, so the declaration is covered by the recorded hashes), not against the checkout's:
+# a change of the closure within a contract leaves the images built before it, and their runs, valid (#4620). Every
+# declaration names the package, the declaration itself, and the modules the contract runs from it.
+CONFIG_PATH = "engine/config.py"
+REQUIRED_SOURCE_PATHS = frozenset({"engine/__init__.py", CONFIG_PATH, *(
+    LAYOUT[module].replace(".", "/") + ".py" for module in ("runner_module", "fingerprint_module"))})
+SOURCE_PATH = re.compile(r"engine/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py\Z")
 
 
 # Seconds a docker client call may take before the runtime counts as unavailable; uncalibrated example values.
@@ -162,15 +168,8 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
         raise refuse("RUNTIME_MISMATCH", f"the local image is {platform}, the identity {identity['platform']}",
                      expected=identity["platform"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
-    command = container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
-                                name=name)
-    try:
-        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        # killing the docker client alone leaves the container running
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
-        raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, identity["image_ref"]) from exc
+    observed = _contained(container.command(identity, list(mounts), LAYOUT["runner_module"],
+                                            ["--describe", *runner_args], name=name), name, identity, text=True)
     if observed.returncode:
         raise _probe_invalid(f"failed: {observed.stderr.strip()[-2000:]}")
     try:
@@ -193,11 +192,36 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
     if value["runtime_contract"] != identity["runtime_contract"]:
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
-    if not _supported_source_paths(hashes):
-        raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not a complete supported contract layout")
+    if CONFIG_PATH not in hashes or sorted(hashes) != sorted(_own_source_paths(identity, hashes[CONFIG_PATH])):
+        raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not the layout the image declares")
     if config_sha256(value["effective_config"]) != value["effective_config_sha256"]:
         raise refuse("RUNTIME_MISMATCH", "the probe's effective configuration does not hash to its recorded hash")
     return {**value, "image_config_digest": actual.get("Id"), "platform": platform}
+
+
+def _contained(command: list[str], name: str, identity: dict, text: bool) -> subprocess.CompletedProcess:
+    """One probe container run; past PROBE_TIMEOUT seconds it is killed and the runtime is unavailable."""
+    try:
+        return subprocess.run(command, capture_output=True, text=text, check=False, timeout=PROBE_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        # killing the docker client alone leaves the container running
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
+        raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, identity["image_ref"]) from exc
+
+
+def _own_source_paths(identity: dict, digest: str) -> tuple:
+    """The source paths the image declares: its engine/config.py's literal RUNTIME_SOURCE_PATHS, read from the image
+    and parsed without executing it, whose bytes must hash to the probe's recorded `digest` of that file. Images
+    built before this check name no layout in their description, so the declaration is read from the file."""
+    name = f"runtime-layout-{os.getpid()}-{time.time_ns()}"
+    observed = _contained(container.source_command(identity, CONFIG_PATH, name=name), name, identity, text=False)
+    if observed.returncode:
+        raise _probe_invalid(f"could not read {CONFIG_PATH}: "
+                             f"{observed.stderr.decode(errors='replace').strip()[-2000:]}")
+    if hashlib.sha256(observed.stdout).hexdigest() != digest:
+        raise refuse("RUNTIME_MISMATCH", f"the image's {CONFIG_PATH} does not hash to the probe's recorded digest")
+    return _declared_source_paths(observed.stdout, "RUNTIME_MISMATCH")
 
 
 def _git(*argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -236,7 +260,8 @@ def _holds(where: Path, fetch: str, *check: str) -> bool:
 
 
 def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tuple:
-    """Read one literal declaration from trusted Git bytes, without executing them."""
+    """Read one literal declaration of distinct engine source paths, the required ones included, from an
+    engine/config.py's bytes (trusted Git's or an image's), without executing them."""
     name = "RUNTIME_SOURCE_PATHS"
     try:
         tree = ast.parse(source)
@@ -252,15 +277,17 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
                 or any(not isinstance(node, ast.Constant) or not isinstance(node.value, str) for node in value.elts)):
             raise ValueError("expected a literal tuple of paths")
         paths = ast.literal_eval(value)
-        if len(set(paths)) != len(paths) or not _supported_source_paths(paths):
-            raise ValueError("unknown or duplicate source paths")
+        if (len(set(paths)) != len(paths) or not set(paths) >= REQUIRED_SOURCE_PATHS
+                or any(not SOURCE_PATH.fullmatch(path) for path in paths)):
+            raise ValueError("invalid, incomplete or duplicate source paths")
         for node in ast.walk(tree):
             if (isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.value, ast.Name)
                     and node.value.id == name and (isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Load))):
                 raise ValueError("source paths may not be mutated")
         return paths
     except (SyntaxError, ValueError, TypeError, UnicodeError) as exc:
-        raise refuse(code, "the revision has no unique supported literal RUNTIME_SOURCE_PATHS declaration") from exc
+        raise refuse(code, f"{CONFIG_PATH} has no unique literal RUNTIME_SOURCE_PATHS declaration of distinct engine "
+                          f"source paths naming {', '.join(sorted(REQUIRED_SOURCE_PATHS))}") from exc
 
 
 def require_ci_build(identity: dict, inspection: dict, research: bool = False) -> str:
@@ -279,10 +306,10 @@ def require_main_build(identity: dict, inspection: dict, research: bool = False)
 
 def _expected(inspection: dict, required, code: str) -> dict:
     """The source, audit and lock digests the inspection reports, which must cover exactly the `required` source
-    paths."""
+    paths (None: the ones it reports, which inspect_runtime checked against the image's own declaration)."""
     try:
         hashes = inspection["source_files_sha256"]
-        if not isinstance(hashes, dict) or set(hashes) != set(required):
+        if not isinstance(hashes, dict) or not hashes or set(hashes) != set(hashes if required is None else required):
             raise ValueError("source layout differs from the trusted revision")
         expected = dict(hashes)
         expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
@@ -304,8 +331,8 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, r
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
-    if research and release.commit(CHECKOUT) is not None:  # a bundle's research reads no history (its layout)
-        _expected(inspection, LAYOUT["source_paths"], code)
+    if research and release.commit(CHECKOUT) is not None:  # a bundle's research reads no history
+        _expected(inspection, None, code)
         return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))

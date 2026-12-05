@@ -36,19 +36,34 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(validate_identity({**IDENTITY, "build_revision": "1" * 40})["build_revision"], "1" * 40)
 
 
+def declaration(paths) -> bytes:
+    """An engine/config.py declaring `paths` as its RUNTIME_SOURCE_PATHS."""
+    return ("RUNTIME_SOURCE_PATHS = " + repr(tuple(paths)) + "\n").encode()
+
+
+def source_hashes(paths, config: bytes | None = None) -> dict:
+    """A probe's source hashes of `paths`, engine/config.py's being the hash of `config` (default: declaring `paths`)."""
+    config = declaration(paths) if config is None else config
+    return {path: hashlib.sha256(config).hexdigest() if path == image.CONFIG_PATH else "d" * 64 for path in paths}
+
+
 class ProbeTests(unittest.TestCase):
     def probe(self, **changes):
         value = {"runtime_contract": CONTRACT, "engine_version": "fixture", "python_version": "fixture",
                  "dependency_lock_sha256": "b" * 64, "audit_source_sha256": "c" * 64,
-                 "effective_config": {"fixture": True}, "source_files_sha256": {field: "d" * 64 for field in SOURCE_PATHS},
+                 "effective_config": {"fixture": True}, "source_files_sha256": source_hashes(SOURCE_PATHS),
                  "effective_config_sha256": hashlib.sha256(b'{"fixture":true}').hexdigest()}
         return {**value, **changes}
 
-    def inspect(self, actual=None, probe=None, mounts=()):
+    def inspect(self, actual=None, probe=None, mounts=(), config=None):
+        """The probe of an image whose engine/config.py holds `config` (default: declaring the paths it hashes)."""
         actual = actual or {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
                             "Id": "sha256:" + "e" * 64}
+        probe = probe or self.probe()
+        config = declaration(probe.get("source_files_sha256") or ()) if config is None else config
         outputs = [subprocess.CompletedProcess([], 0, json.dumps([actual]), ""),
-                   subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), "")]
+                   subprocess.CompletedProcess([], 0, json.dumps(probe), ""),
+                   subprocess.CompletedProcess([], 0, config, b"")]
         with patch("runtime.image.subprocess.run", side_effect=outputs) as calls:
             result = image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"], list(mounts))
         return result, calls
@@ -62,6 +77,46 @@ class ProbeTests(unittest.TestCase):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("--network") + 1], "none")
         self.assertNotIn("--mount", command)
+        reader = calls.call_args_list[2].args[0]  # the image's own layout declaration, read without a mount
+        self.assertEqual(reader[-4:], [IDENTITY["image_ref"], "-c", container.SOURCE_READER, "engine/config.py"])
+        def isolation(argv):
+            return [value for value in argv[:argv.index(IDENTITY["image_ref"])] if not value.startswith("runtime-")]
+        self.assertEqual(isolation(reader), isolation(command))
+        self.assertNotIn("--mount", reader)
+
+    def test_an_image_is_checked_against_the_layout_it_declares_itself(self):
+        # The layout of the images built before #4598 dropped three paths from the closure (#4620).
+        before = (*SOURCE_PATHS, "engine/rest_pace.py", "engine/klines.py", "engine/binance_ban.py")
+        result, _ = self.inspect(probe=self.probe(source_files_sha256=source_hashes(before)))
+        self.assertEqual(sorted(result["source_files_sha256"]), sorted(before))
+        for hashed, declared in ((before, SOURCE_PATHS), (SOURCE_PATHS, before),
+                                 (SOURCE_PATHS[:-1], SOURCE_PATHS), ((*SOURCE_PATHS, "engine/extra.py"), SOURCE_PATHS)):
+            with self.subTest(hashed=hashed, declared=declared):
+                config = declaration(declared)
+                caught = refused(self.inspect, probe=self.probe(source_files_sha256=source_hashes(hashed, config)),
+                                 config=config)
+            self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+
+    def test_a_declaration_the_probe_did_not_hash_or_cannot_read_is_refused(self):
+        hashed = source_hashes(SOURCE_PATHS)
+        cases = (({key: value for key, value in hashed.items() if key != image.CONFIG_PATH}, None, "RUNTIME_MISMATCH"),
+                 (hashed, declaration(SOURCE_PATHS) + b"# changed\n", "RUNTIME_MISMATCH"),
+                 (source_hashes(SOURCE_PATHS, b"x = 1\n"), b"x = 1\n", "RUNTIME_MISMATCH"))
+        for hashes, config, code in cases:
+            with self.subTest(config=config):
+                caught = refused(self.inspect, probe=self.probe(source_files_sha256=hashes), config=config)
+            self.assertEqual(caught.code, code)
+        outputs = [subprocess.CompletedProcess([], 0, json.dumps([{"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux",
+                                                                   "Architecture": "arm64"}]), ""),
+                   subprocess.CompletedProcess([], 0, json.dumps(self.probe()), ""),
+                   subprocess.CompletedProcess([], 1, b"", b"No such file")]
+        with patch("runtime.image.subprocess.run", side_effect=outputs):
+            assert_refused(self, "RUNTIME_PROBE_INVALID", image.inspect_runtime, IDENTITY, ["--symbols", "BTCUSDT"])
+
+    def test_the_source_reader_prints_a_file_of_the_runtime_package(self):
+        read = subprocess.run([sys.executable, "-c", container.SOURCE_READER, "engine/config.py"],
+                              capture_output=True, check=True).stdout
+        self.assertEqual(read, (Path(engine_config.__file__)).read_bytes())
 
     def test_a_different_image_or_probe_is_refused(self):
         for actual in ({"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "amd64"},
