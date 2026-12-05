@@ -1044,8 +1044,7 @@ class TermsTests(unittest.TestCase):
     def check(self, **changes):
         from nautilus_trader.model import Currency, Money, Quantity
         loaded = {"price_increment": Price.from_str("0.10"), "size_increment": Quantity.from_str("0.001"),
-                  "min_notional": Money(50, Currency.from_str("USDT")), "margin_init": Decimal("0.1"),
-                  "margin_maint": Decimal("0.1"), **changes}
+                  "min_notional": Money(50, Currency.from_str("USDT")), **changes}
         recorder = paper.Recorder(paper.RecorderConfig([str(IID)], {str(IID): self.MARKET}))
         self.addCleanup(paper.STOP.clear)
         self.addCleanup(paper.STOP_REASON.clear)
@@ -1055,14 +1054,13 @@ class TermsTests(unittest.TestCase):
             recorder._check_terms()
         return journal
 
-    def test_the_markets_terms_and_the_loader_rates_pass(self):
+    def test_the_markets_terms_pass(self):
         journal = self.check()
         self.assertEqual(paper.STOP_REASON, [])
         journal.assert_not_called()
 
-    def test_another_tick_or_margin_rate_stops_the_run_with_both_values(self):
-        for changes, text in (({"price_increment": Price.from_str("0.01")}, "price_increment: market 0.10, exchange 0.01"),
-                              ({"margin_init": Decimal("0.05")}, "margin_init: 0.05, leverage set from 0.1")):
+    def test_another_tick_stops_the_run_with_both_values(self):
+        for changes, text in (({"price_increment": Price.from_str("0.01")}, "price_increment: market 0.10, exchange 0.01"),):
             with self.subTest(text=text):
                 journal = self.check(**changes)
                 self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
@@ -1352,8 +1350,7 @@ class SandboxConfigTests(unittest.TestCase):
     def test_a_checkpoint_without_source_state_restores_only_a_source_without_the_protocol_as_held(self):
         """`sources` empty is a held checkpoint exactly when the source is not Session.supported; a held start adds a
         holder per contract, never the source."""
-        account = SimpleNamespace(id="SANDBOX-001", balance_total=lambda _: paper.Money(Decimal(1000),
-                                                                                       paper.Currency.from_str("USDT")))
+        account = {"balances": [{"total": "1000.00000000 USDT"}]}  # the checkpoint account's last state
         planned = [paper.PaperInputs(str(IID), DAY, "R1-BTCUSDT", None, DAY, None, None, None)]  # type: ignore[arg-type]
         self.addCleanup(paper.strategy_runtime.STRATEGIES.clear)
         # A source with the protocol whose checkpoint has the account and no state was held by an earlier recovery:
@@ -1364,7 +1361,7 @@ class SandboxConfigTests(unittest.TestCase):
                 session = paper.Session.__new__(paper.Session)
                 session.saved, session.working, session.declared = {"sources": sources}, set(), supported
                 session.supported, session.fallen = supported, None
-                session.backend = SimpleNamespace(config=None, accounts=lambda: {"a": account},
+                session.backend = SimpleNamespace(config=None, accounts=lambda: {"BINANCE-SANDBOX-001": account},
                                                   open_contracts=lambda: set())
                 builder = mock.MagicMock()
                 with mock.patch.object(realtime.LiveNode, "builder", return_value=builder), \

@@ -1,5 +1,4 @@
-"""Native readback is checked after the FIFO marker, including adapter error and representation cases."""
-import copy
+"""Native readback is checked after the FIFO marker: every owner event stored, in order, and nothing else."""
 import json
 from pathlib import Path
 import tempfile
@@ -11,59 +10,59 @@ from engine import paper_checkpoint as checkpoint, paper_redis
 from engine.paper_redis import NativeCache
 
 
-def account(events, flag=True, total="100 USDT", margin="4 USDT"):
-    return SimpleNamespace(to_dict=lambda: copy.deepcopy({"calculate_account_state": flag, "events": events}),
-                           last_event=SimpleNamespace(to_dict=lambda: copy.deepcopy(events[-1])),
-                           balance_total=lambda _: total, balance_free=lambda _: "96 USDT",
-                           balance_locked=lambda _: "4 USDT", margins=lambda: {"BTC": margin},
-                           account_margins=dict)
+def stored(**lists):
+    """A fake reply of Nautilus' keys: {"accounts:A-1": [event IDs], ...}, under the backend's trader prefix."""
+    keys = {f"trader-T-1:{key}": [json.dumps({"Kind": {"event_id": event}}).encode() for event in events]
+            for key, events in lists.items()}
+
+    def command(port, *parts, timeout=1, items=32):
+        if parts[0] == "SCAN":
+            pattern = parts[3][:-1]
+            return [b"0", [key.encode() for key in keys if key.startswith(pattern)]]
+        if parts[0] == "LRANGE":
+            return keys.get(parts[1], [])
+        if parts[0] == "GET":
+            return b"marker"
+        if parts[0] == "SAVE":
+            return b"OK"
+        raise AssertionError(parts)
+    return command
 
 
 class NativeReadbackTests(unittest.TestCase):
-    def test_only_adjacent_identical_native_account_events_are_compressed(self):
-        a, b = {"event_id": "a", "balance": "100"}, {"event_id": "b", "balance": "101"}
-        before = NativeCache._native([account([a, b])])
-        self.assertEqual(before, NativeCache._native([account([a, a, b], flag=False)]))
-        self.assertNotEqual(before, NativeCache._native([account([a, b, a])]))
-        self.assertEqual(json.loads(before[0])["last_event"], b)
+    def backend(self):
+        backend = NativeCache.__new__(NativeCache)
+        backend.port, backend.prefix = 12345, "trader-T-1:"
+        backend.output = backend.identity = backend.rdb = backend.root = Path("unused")
+        return backend
 
-    def test_margins_with_no_event_behind_them_are_not_compared(self):
-        # rc7's initialize_positions sets an open position's maintenance margin in memory only, so after a resume
-        # the owner's margins and locked balance differ from the account Redis rebuilds (finding 20261115-03).
-        a, b = {"event_id": "a", "balance": "100"}, {"event_id": "b", "balance": "101", "margins": []}
-        self.assertEqual(NativeCache._native([account([a, b])]),
-                         NativeCache._native([account([a, b], total="99 USDT", margin="5 USDT")]))
-        self.assertNotEqual(NativeCache._native([account([a, b])]),
-                            NativeCache._native([account([a, dict(b, margins=["5 USDT"])])]))
+    def freeze(self, expected, **lists):
+        with mock.patch("engine.redis_child.command", side_effect=stored(**lists)) as command, \
+                mock.patch.object(checkpoint, "publish", return_value={"cache_sha256": "x"}) as publish, \
+                mock.patch.object(Path, "glob", return_value=[]):
+            self.backend()._freeze(b"marker", {"accounts": {}, "orders": {}, "positions": {}, **expected})
+        return command, publish
 
-    def test_an_unfilled_orders_liquidity_side_is_not_compared_and_a_filled_ones_is(self):
-        # rc7's Sandbox sets MAKER on a resting limit order without an event; Redis rebuilds it from its events.
-        def order(filled, side, status="EXPIRED"):
-            return SimpleNamespace(to_dict=lambda: {"client_order_id": "O-1", "filled_qty": filled,
-                                                    "liquidity_side": side, "status": status})
-        self.assertEqual(NativeCache._native([order("0.000", "MAKER")]),
-                         NativeCache._native([order("0.000", "NO_LIQUIDITY_SIDE")]))
-        self.assertNotEqual(NativeCache._native([order("0.002", "MAKER", "FILLED")]),
-                            NativeCache._native([order("0.002", "TAKER", "FILLED")]))
-        self.assertNotEqual(NativeCache._native([order("0.000", "MAKER")]),
-                            NativeCache._native([order("0.000", "MAKER", "CANCELED")]))
+    def test_every_owner_event_stored_in_its_order_and_nothing_else_publishes_the_cut(self):
+        _, publish = self.freeze({"accounts": {"A-1": ["a", "b"]}, "orders": {"O-1": ["i", "f"]}},
+                                 **{"accounts:A-1": ["a", "b"], "orders:O-1": ["i", "f"]})
+        publish.assert_called_once()
 
-    def test_same_event_uuid_with_changed_payload_refuses(self):
-        a, changed = {"event_id": "a", "balance": "100"}, {"event_id": "a", "balance": "99"}
-        with self.assertRaises(checkpoint.Refusal):
-            NativeCache._native([account([a, changed])])
+    def test_a_lost_reordered_or_unknown_write_keeps_the_checkpoint_dirty(self):
+        owner = {"accounts": {"A-1": ["a", "b"]}, "orders": {"O-1": ["i", "f"]}}
+        for case in ({"accounts:A-1": ["a"], "orders:O-1": ["i", "f"]},
+                     {"accounts:A-1": ["b", "a"], "orders:O-1": ["i", "f"]},
+                     {"accounts:A-1": ["a", "b"], "orders:O-1": ["i", "f"], "positions:P-1": ["f"]},
+                     {"accounts:A-1": ["a", "b"]}):
+            with self.subTest(case=case), self.assertRaisesRegex(checkpoint.Refusal, "readback differs"):
+                self.freeze(owner, **case)
 
     def test_successful_marker_does_not_hide_a_failed_earlier_native_write(self):
-        backend = NativeCache.__new__(NativeCache)
-        marker = b'unique marker'
-        backend.reader = SimpleNamespace(read=lambda _: [marker], load_all=lambda: {
-            "accounts": {}, "orders": {}, "positions": {}})
-        backend.port = 12345
-        with mock.patch("engine.redis_child.command") as save, \
+        with mock.patch("engine.redis_child.command", side_effect=stored()) as command, \
                 mock.patch.object(checkpoint, "publish") as publish:
             with self.assertRaisesRegex(checkpoint.Refusal, "readback differs"):
-                backend._freeze(marker, {"accounts": ['{"a":"native owner state"}'], "orders": [], "positions": []})
-        save.assert_not_called()
+                self.backend()._freeze(b"marker", {"accounts": {"A-1": ["a"]}, "orders": {}, "positions": {}})
+        self.assertNotIn("SAVE", [call.args[1] for call in command.call_args_list])
         publish.assert_not_called()
 
 
@@ -113,16 +112,14 @@ class NativeHealthTests(unittest.TestCase):
                 for _ in range(misses):
                     backend.health()
 
-    def test_both_sides_fail_fast_on_a_dead_cache(self):
+    def test_the_native_side_fails_fast_on_a_dead_cache(self):
         """rc7's defaults retry for minutes and `node.dispose()` then never returns (measured 2026-11-15: 92 s)."""
         process = SimpleNamespace(poll=lambda: None)
-        opened = []
         with tempfile.TemporaryDirectory() as name, \
                 mock.patch("engine.redis_child.start", return_value=(process, 4242)), \
-                mock.patch("engine.redis_child.ready", return_value=True), \
-                mock.patch.object(paper_redis, "RedisCacheDatabase", side_effect=lambda *args: opened.append(args)):
+                mock.patch("engine.redis_child.ready", return_value=True):
             backend = NativeCache(Path(name), "identity", "TRADER-001")
             backend.working.cleanup()
         fast = {"connection_timeout": 1, "response_timeout": 1, "number_of_retries": 0, "max_delay": 1}
         self.assertEqual({key: getattr(backend.config, key) for key in fast}, fast)
-        self.assertEqual(json.loads(opened[0][3]), {"host": "127.0.0.1", "port": 4242, **fast})
+        self.assertEqual(backend.prefix, "trader-TRADER-001:")

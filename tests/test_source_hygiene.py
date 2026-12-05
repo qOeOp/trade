@@ -29,7 +29,7 @@ OVERSIZED = {
     "paper/serve.py": 802,
 }
 # Runtime dependencies no product module imports by name: nautilus_trader.analysis imports plotly when loaded, and
-# Nautilus 2.0.0rc7 declares no dependencies of its own.
+# Nautilus 2.0.0rc10 declares no dependencies of its own.
 INDIRECT = frozenset({"plotly"})
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

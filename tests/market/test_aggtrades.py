@@ -346,7 +346,7 @@ class StoredTradeExportTests(unittest.TestCase):
         found = export.export_catalogs(profile, None, ['BTCUSDT'], low, high, fresh=True, root=Path(self.temp.name),
                                        workers=1, include_trades=True)
         self.assertEqual(found['receipts']['BTCUSDT']['pieces'][0]['counts']['trade'], 2)
-        ticks = ParquetDataCatalog(str(Path(found['root']) / 'BTCUSDT')).query_trade_ticks()
+        ticks = ParquetDataCatalog(str(Path(found['root']) / 'BTCUSDT')).query_trades()
         expected = [row for row in self.expected if START <= row[1] < START + store.DAY]
         self.assertEqual([(t.ts_init, int(t.trade_id.value), str(t.price), str(t.size), t.aggressor_side)
                           for t in ticks],

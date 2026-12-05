@@ -61,10 +61,10 @@ class CacheFaultTests(unittest.TestCase):
                                                           for part in (f"filler:{key}", filler)), timeout=30)
         command = redis_child.command
 
-        def killed_during_save(port, *parts, timeout=1):
+        def killed_during_save(port, *parts, timeout=1, items=32):
             if parts[:1] == ("SAVE",):
                 threading.Timer(0.02, self.cache.process.send_signal, (signal.SIGKILL,)).start()
-            return command(port, *parts, timeout=timeout)
+            return command(port, *parts, timeout=timeout, items=items)
 
         journal(self.output, "bar")
         with mock.patch.object(redis_child, "command", killed_during_save), \

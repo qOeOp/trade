@@ -86,7 +86,7 @@ class Probe(Strategy):
         instrument = self.cache.instrument(self.iid)
         self.submit_order(self.order_factory.stop_market(
             self.iid, OrderSide.SELL, event.quantity,
-            instrument.make_price(event.avg_px_open * 0.99), reduce_only=True), position_id=event.position_id)
+            instrument.make_price(event.avg_px_open * Decimal("0.99")), reduce_only=True), position_id=event.position_id)
 
     def on_position_closed(self, event):
         self.cancel_all_orders(self.iid)
@@ -316,15 +316,15 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
     quote_mode = account["execution"] == "quotes"
     for row in rows:
         iid, path = row["instrument_id"], str(row["catalog_path"])
-        data += [BacktestDataConfig(data_type=NautilusDataType.MarkPriceUpdate, catalog_path=path, instrument_id=iid)]
+        data += [BacktestDataConfig(data_type=NautilusDataType.MarkPriceUpdate, catalog=DataCatalogConfig(path=path), instrument_id=iid)]
         if quote_mode and row["counts"].get("quote"):
-            data.append(BacktestDataConfig(data_type=NautilusDataType.QuoteTick, catalog_path=path, instrument_id=iid))
-        data += [BacktestDataConfig(data_type=NautilusDataType.FundingRateUpdate, catalog_path=path, instrument_id=iid),
-                 BacktestDataConfig(data_type=NautilusDataType.Bar, catalog_path=path, instrument_id=iid,
+            data.append(BacktestDataConfig(data_type=NautilusDataType.QuoteTick, catalog=DataCatalogConfig(path=path), instrument_id=iid))
+        data += [BacktestDataConfig(data_type=NautilusDataType.FundingRateUpdate, catalog=DataCatalogConfig(path=path), instrument_id=iid),
+                 BacktestDataConfig(data_type=NautilusDataType.Bar, catalog=DataCatalogConfig(path=path), instrument_id=iid,
                                     bar_types=[f"{iid}-1-MINUTE-LAST-EXTERNAL"])]
         for key, kind in (("instrument_status", "InstrumentStatus"), ("instrument_close", "InstrumentClose")):
             if row["counts"].get(key):
-                data.append(BacktestDataConfig(data_type=getattr(NautilusDataType, kind), catalog_path=path,
+                data.append(BacktestDataConfig(data_type=getattr(NautilusDataType, kind), catalog=DataCatalogConfig(path=path),
                                                instrument_id=iid))
     config = BacktestRunConfig(
         venues=[BacktestVenueConfig(

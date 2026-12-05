@@ -911,7 +911,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertEqual((row["client_order_id"], row["code"]), (str(again.client_order_id), "LIVE_CONNECTION_UNVERIFIED"))
 
     def test_an_entry_canceled_from_its_clock_denial_is_journalled_once(self):
-        self.on_denied(lambda source, event: source.cancel_order(source.cache.order(event.client_order_id)))
+        self.on_denied(lambda source, event: source.cancel_order(event.client_order_id))
         self.skewed(self.ahead())
         first, observation = self.submit_pending(self.limit(price="95.00"))
         self.finish_read(observation)

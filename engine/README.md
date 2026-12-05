@@ -65,7 +65,7 @@ The runner takes the strategy reference, the inputs, the window and the account,
   close and the rest one tick worse). Each bar visits the extreme nearer its open first
   (`bar_adaptive_high_low_ordering`), which decides a stop and a target that fall in one bar;
   consumed-liquidity and queue tracking stay off. The
-  published `nautilus_trader==2.0.0rc7` owns data replay, orders, fills, funding settlement, risk,
+  published `nautilus_trader==2.0.0rc10` owns data replay, orders, fills, funding settlement, risk,
   portfolio accounting and reports. No exchange trading credential is needed.
 
 The export holds the stored one-minute LAST bars, one MARK price update per one-minute MARK bar,
@@ -154,9 +154,9 @@ same way. Both admit an entry only on an active USDT-margined perpetual (`engine
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is
 `LIVE_INSTRUMENT` and ends the run; Binance does not change those under a symbol without its status). A replay never meets a change: it trades the whole window on one terms snapshot per contract
-(`market.instrument`). Paper's Sandbox cannot take the replay's margin rates (rc7's Python cache cannot
-replace an instrument), so it keeps the loader's 0.1 and sets its leverage to `--leverage` x 0.1, which locks the
-same margin; a loaded contract with other rates is `TERMS_CHANGED` too. Live never sets leverage: the venue's
+(`market.instrument`). Paper's Sandbox keeps the loader's margin rates (rc10: 1 initial, 0.1 maintenance)
+and locks Binance's notional / `--leverage` for an order and a position through its own margin model
+(`engine.paper_terms.BinanceMargin`), as a replay's default model does with its rates of 1. Live never sets leverage: the venue's
 symbol leverage must equal the run's (`LIVE_MARGIN_MODE`).
 
 The runner argument `--execution` chooses the execution environment, and the choice is part of the

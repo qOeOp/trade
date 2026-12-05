@@ -5,7 +5,7 @@ description = "Native Nautilus strategy research and reproducible backtests"
 requires-python = ">=3.14,<3.15"
 dependencies = [
   "jsonschema>=4,<5",
-  "nautilus_trader==2.0.0rc7",
+  "nautilus_trader==2.0.0rc10",
   "numpy==2.5.3",
   "pandas==3.0.6",
   "plotly==7.1.0",

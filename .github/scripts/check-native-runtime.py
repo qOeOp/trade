@@ -7,6 +7,7 @@ import argparse
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+import gc
 import importlib
 import json
 import os
@@ -45,59 +46,80 @@ for name in ('cli', 'live', 'deploy', 'deploy.live_configuration'):
                 os.environ[name] = value
 
 
-def check_live_native_cache() -> None:
-    """Round-trip native general bytes through the packaged Redis AOF, without a venue."""
-    from nautilus_trader.core import UUID4
-    from nautilus_trader.infrastructure import RedisCacheDatabase
-    from nautilus_trader.model import TraderId
+def _native_node(name: str, trader: str, cache, *, load: bool, on_start):
+    """A LiveNode on `cache` with no data or execution clients (no possible venue connection) whose one strategy
+    runs `on_start(strategy, node)` and stops the node."""
+    from nautilus_trader.common import CacheConfig, Environment, LoggerConfig, LogLevel
+    from nautilus_trader.live import LiveExecutionEngineConfig, LiveNode
+    from nautilus_trader.model import StrategyId, TraderId
+    from nautilus_trader.trading import Strategy, StrategyConfig
 
+    builder = LiveNode.builder(name, TraderId(trader), Environment.LIVE)
+    builder.with_logging(LoggerConfig(stdout_level=LogLevel.ERROR, print_config=False))
+    builder.with_cache_config(CacheConfig(use_instance_id=False, flush_on_start=False))
+    builder.with_cache_database_factory(cache.config).with_load_state(load).with_save_state(False)
+    builder.with_exec_engine_config(LiveExecutionEngineConfig(reconciliation=False))
+    builder.with_delay_post_stop_secs(0).with_timeout_connection_secs(2).with_timeout_portfolio_secs(2)
+    builder.with_timeout_disconnection_secs(2)
+    node = builder.build()
+
+    class Probe(Strategy):
+        def __init__(self):
+            super().__init__(StrategyConfig(strategy_id=StrategyId(f"{name.upper()}-001")))
+
+        def on_start(self):
+            on_start(self, node)
+            node.handle().stop()
+
+    node.add_strategy(Probe())
+    return node
+
+
+def check_live_native_cache() -> None:
+    """Round-trip native general bytes through the packaged Redis AOF, without a venue: the native writer's bytes
+    reach Redis, and a node started again on the retained AOF loads them."""
     from engine import redis_child
     from engine.live_cache import LiveCache
 
-    trader = TraderId("LIVE-NATIVE-CI")
-    key = "general:live-native-ci"
-    expected = [b"native-live-aof-v1\x00\xff"]
-    cache_config = json.dumps({"encoding": "json", "use_instance_id": False}).encode()
+    trader, key = "LIVE-NATIVE-CI", "live-native-ci"
+    expected = b"native-live-aof-v1\x00\xff"
 
     with tempfile.TemporaryDirectory(prefix="live-native-cache-check-") as directory:
         output = Path(directory)
         for resume in (False, True):
             cache = LiveCache(output, resume=resume)
             cache.health()
-            database = None
+            seen = []
             try:
-                database = RedisCacheDatabase(
-                    trader, UUID4(), cache_config,
-                    json.dumps(redis_child.connection(cache.port)).encode(),
-                )
+                stored = f"trader-{trader}:general:{key}"
                 if not resume:
-                    assert database.read(key) == [], "a new private cache is not empty"
-                    database.insert(key, expected)
-                    # Native writes use an asynchronous FIFO. Readback proves the actual
-                    # native writer reached Redis before its clean shutdown.
-                    deadline = time.monotonic() + 5
-                    while database.read(key) != expected and time.monotonic() < deadline:
-                        time.sleep(0.02)
-                assert database.read(key) == expected, ("native Live cache bytes differ", resume)
-            finally:
+                    assert redis_child.command(cache.port, "GET", stored) is None, "a new private cache is not empty"
+
+                def on_start(strategy, node, resume=resume, seen=seen):
+                    if resume:
+                        seen.append(strategy.cache.get(key))
+                    else:
+                        strategy.cache.add(key, expected)
+
+                node = _native_node("native", trader, cache, load=resume, on_start=on_start)
                 try:
-                    if database is not None:
-                        database.close()
+                    node.run()
                 finally:
-                    cache.close()
+                    node.dispose()
+                    del node  # a process holds one LiveNode at a time: the next pass builds its own
+                    gc.collect()
+                # Native writes use an asynchronous FIFO, flushed before a clean disposal.
+                assert redis_child.command(cache.port, "GET", stored) == expected, ("native Live cache bytes differ",
+                                                                                    resume)
+                assert seen == ([expected] if resume else []), ("the native node did not load its bytes", seen)
+            finally:
+                cache.close()
             assert cache.process.returncode == 0, "native Live Redis did not stop cleanly"
             assert any((output / "native-cache" / "appendonlydir").glob("*.aof")), "native AOF is absent"
 
 
 def _live_cache_failure_child() -> None:
     """Fault only this disposable cache; the outer process bounds native teardown."""
-    from nautilus_trader.common import CacheConfig, Environment, LoggerConfig, LogLevel
-    from nautilus_trader.core import UUID4
-    from nautilus_trader.infrastructure import RedisCacheDatabase
-    from nautilus_trader.live import LiveExecutionEngineConfig, LiveNode
-    from nautilus_trader.model import StrategyId, TraderId
-    from nautilus_trader.trading import Strategy, StrategyConfig
-
     from engine.live_cache import LiveCache
     from engine import redis_child
     from engine.live_errors import LiveRefusal
@@ -112,48 +134,38 @@ def _live_cache_failure_child() -> None:
 
     with tempfile.TemporaryDirectory(prefix="live-cache-denied-") as directory:
         cache = LiveCache(Path(directory), resume=False)
-        database = RedisCacheDatabase(TraderId("LIVE-FAULT-CI"), UUID4(),
-            json.dumps({"encoding": "json", "use_instance_id": False}).encode(),
-            json.dumps(redis_child.connection(cache.port)).encode())
         try:
             assert redis_child.command(cache.port, "CONFIG", "SET", "maxmemory", "1") == b"OK"
             # INFO and PING still work, but the actual durable write is rejected.
             assert redis_child.command(cache.port, "PING") == b"PONG"
             must_refuse(cache.health)
-            database.insert("general:rejected-native-write", [b"not durable"])
+            node = _native_node("denied", "LIVE-FAULT-CI", cache, load=False,
+                                on_start=lambda strategy, node: strategy.cache.add("rejected-native-write",
+                                                                                   b"not durable"))
             started = time.monotonic()
-            database.close()
+            try:
+                node.run()
+            finally:
+                node.dispose()
+                del node  # a process holds one LiveNode at a time: the dead-cache case builds its own
+                gc.collect()
             assert time.monotonic() - started < 10, "native database close exceeded its fault budget"
         finally:
-            database.close()
             must_refuse(cache.close)
 
     with tempfile.TemporaryDirectory(prefix="live-cache-dead-") as directory:
         cache = LiveCache(Path(directory), resume=False)
-        builder = LiveNode.builder("native-cache-failure", TraderId("LIVE-DEAD-CI"), Environment.LIVE)
-        builder.with_logging(LoggerConfig(stdout_level=LogLevel.ERROR, print_config=False))
-        builder.with_cache_config(CacheConfig(use_instance_id=False, flush_on_start=False))
-        builder.with_cache_database_factory(cache.config)
-        builder.with_exec_engine_config(LiveExecutionEngineConfig(reconciliation=False))
-        builder.with_delay_post_stop_secs(0).with_timeout_connection(2).with_timeout_portfolio(2)
-        builder.with_timeout_disconnection_secs(2)
-        node = builder.build()  # No data or execution clients: no possible venue connection.
         observed = []
 
-        class Fault(Strategy):
-            def __init__(self):
-                super().__init__(StrategyConfig(strategy_id=StrategyId("FAULT-001")))
+        def on_start(strategy, node):
+            strategy.cache.add("before-cache-failure", b"one")
+            cache.process.kill()
+            cache.process.wait(timeout=2)
+            must_refuse(cache.health)
+            strategy.cache.add("after-cache-failure", b"two")
+            observed.append("failed-backend")
 
-            def on_start(self):
-                self.cache.add("before-cache-failure", b"one")
-                cache.process.kill()
-                cache.process.wait(timeout=2)
-                must_refuse(cache.health)
-                self.cache.add("after-cache-failure", b"two")
-                observed.append("failed-backend")
-                node.handle().stop()
-
-        node.add_strategy(Fault())
+        node = _native_node("fault", "LIVE-DEAD-CI", cache, load=False, on_start=on_start)
         started = time.monotonic()
         try:
             node.run()

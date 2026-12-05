@@ -313,7 +313,7 @@ def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str, 
         ticks = [QuoteTick(instrument_id, Price.from_raw(int(bid) * factor, price_precision),
                            Price.from_raw(int(ask) * factor, price_precision), quantity, quantity,
                            int(ts) * 1_000_000, int(ts) * 1_000_000) for ts, bid, ask in part.tolist()]
-        catalog.write_quote_ticks(ticks)
+        catalog.write_quotes(ticks)
         written += len(ticks)
 
     for batch in rows:
@@ -376,7 +376,7 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
                            AggressorSide.SELL if maker else AggressorSide.BUY, TradeId(str(int(trade_id))),
                            int(ts) * 1_000_000, int(ts) * 1_000_000)
                  for ts, trade_id, price, quantity, maker in part.tolist()]
-        catalog.write_trade_ticks(ticks)
+        catalog.write_trades(ticks)
         written += len(ticks)
 
     for batch in rows:

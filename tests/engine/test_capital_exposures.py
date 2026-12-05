@@ -80,7 +80,9 @@ class CapitalExposureTests(unittest.TestCase):
             rows = list(csv.DictReader(io.StringIO(gzip.decompress(path.read_bytes()).decode())))
         self.assertEqual(observer.findings, [])
         self.assertEqual(Decimal(rows[0]["realized_pnl"].split()[0]), Decimal("-0.11000000"), "entry commission")
-        self.assertEqual(Decimal(rows[-1]["realized_pnl"].split()[0]), Decimal("-46.94666667"),
+        # rc10 keeps a position's realized PnL unrounded (-46.9466666666666667); USDT's precision is 8.
+        last = Decimal(rows[-1]["realized_pnl"].split()[0])
+        self.assertEqual(last.quantize(Decimal("1e-8")), Decimal("-46.94666667"),
                          "two partial exits, including native commissions")
         self.assertEqual(rows[-1]["realized_pnl"], str(engine.cache.positions_open()[0].realized_pnl))
 

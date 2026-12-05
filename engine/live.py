@@ -181,7 +181,7 @@ def execute(args) -> int:
     credentials = read_credentials(args.credentials_file)
     if credentials.binding != manifest["credential_binding"]:
         raise Refusal("LIVE_ACCOUNT_BINDING", "the credential does not match the private execution binding")
-    if importlib.metadata.version("nautilus_trader") != "2.0.0rc7":
+    if importlib.metadata.version("nautilus_trader") != "2.0.0rc10":
         raise Refusal("LIVE_RUNTIME_VERSION", "Live requires the reviewed Nautilus version")
     args.output.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = (args.output / "runner.lock").open("a")

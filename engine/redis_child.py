@@ -43,7 +43,7 @@ def config(port: int) -> RedisCacheConfig:
     return RedisCacheConfig(**connection(port))
 
 
-def _reply(stream: BinaryIO) -> bytes | int | list:
+def _reply(stream: BinaryIO, items: int = 32) -> bytes | int | list | None:
     line = stream.readline(65537)
     if len(line) > 65536 or not line.endswith(b"\r\n"):
         raise OSError("incomplete native cache response")
@@ -55,9 +55,11 @@ def _reply(stream: BinaryIO) -> bytes | int | list:
         raise OSError("native cache rejected the command")
     if kind == b":":
         return int(value)
+    if kind in (b"$", b"*") and value == b"-1":
+        return None  # a key that does not exist
     if kind == b"$":
         size = int(value)
-        if not 0 <= size <= 65536:
+        if not 0 <= size <= 1 << 20:
             raise OSError("invalid native cache payload length")
         payload = stream.read(size + 2)
         if len(payload) != size + 2 or not payload.endswith(b"\r\n"):
@@ -65,14 +67,15 @@ def _reply(stream: BinaryIO) -> bytes | int | list:
         return payload[:-2]
     if kind == b"*":
         count = int(value)
-        if not 0 <= count <= 32:
+        if not 0 <= count <= items:
             raise OSError("invalid native cache response count")
-        return [_reply(stream) for _ in range(count)]
+        return [_reply(stream, items) for _ in range(count)]
     raise OSError("unsupported native cache response")
 
 
-def command(port: int, *parts: str, timeout: float = 1) -> bytes | int | list:
-    """One unauthenticated command to the local child; an error reply raises OSError."""
+def command(port: int, *parts: str, timeout: float = 1, items: int = 32) -> bytes | int | list | None:
+    """One unauthenticated command to the local child; an error reply raises OSError. A reply holds at most `items`
+    elements per array (a reader of Nautilus' lists and sets passes more) and None for a missing key."""
     payload = b"*" + str(len(parts)).encode() + b"\r\n"
     for part in parts:
         value = part.encode()
@@ -80,7 +83,7 @@ def command(port: int, *parts: str, timeout: float = 1) -> bytes | int | list:
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as connection:
         connection.sendall(payload)
         with connection.makefile("rb") as stream:
-            return _reply(stream)
+            return _reply(stream, items)
 
 
 def start(directory: Path, options: list[str], stdout: IO) -> tuple[subprocess.Popen, int]:

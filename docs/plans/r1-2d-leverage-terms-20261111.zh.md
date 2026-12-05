@@ -63,3 +63,9 @@
   - 回放直接用 Nautilus 的 `LeveragedMarginModel`（`MarginAccount` 默认）：冻结 = 名义 / 杠杆 × `margin_init`。比率写 1、原生杠杆写 `--leverage` 就是 Binance 的公式，没有自建计算。
   - Paper：`SandboxExecutionClientConfig` 只有 `default_leverage`，没有 `margin_model` 或按合约的比率；Python `Cache` 只有 `add_instrument_close`、`add_synthetic`，没有 `add_instrument`；`BinanceInstrumentProviderConfig` 没有比率覆盖。rc7 的 Rust Binance USD-M 解析器把 `margin_init`、`margin_maint` 都写成 0.1，上游 [#5531](https://github.com/nautechsystems/nautilus_trader/issues/5531) 报的正是这一点（未修复）；按账户覆盖比率的 [#5580](https://github.com/nautechsystems/nautilus_trader/pull/5580) 和 Sandbox 按单杠杆的 [#4697](https://github.com/nautechsystems/nautilus_trader/issues/4697) 也都未进 rc7。所以 Paper 只能用 Sandbox 自带的 `default_leverage` 折算（× 0.1），并在加载的比率不是 0.1 时停止；上游修好、升级 Nautilus 后去掉 `LOADER_MARGIN`。
   - Live：`BinanceExecClientConfig.futures_leverages` 能在启动时改交易所的合约杠杆，但第 3 节的决定是 Live 从不改交易所设置，`engine/live_node.py` 照旧传 `None`，只检查交易所杠杆等于声明值。条款比对用的是准入已经取到的 exchangeInfo 快照，没有另取；Nautilus 不知道研究用的市场目录，没有"与外部条款比对"的功能，这一步是本产品的信任边界。
+
+## 2026-12-05 升级 rc10
+
+- rc10 修好了 #5531：Binance 加载器给 USD-M 永续 `margin_init` 1、`margin_maint` 0.1。`LOADER_MARGIN`（杠杆 × 0.1）因此失效，已拆除。
+- rc10 的 `SandboxExecutionClientConfig` 接受 Python 保证金模型。Paper 改用 `engine.paper_terms.BinanceMargin`：挂单和持仓都冻结“名义 / 杠杆”，不看合约比率。原生探针：杠杆 3、BTCUSDT 0.01 张，本地账户持仓冻结 148.16 = 名义 / 3；不用该模型时只冻结名义 × 0.1 / 3。加载比率不再参与冻结，`TERMS_CHANGED` 不再比对比率。
+- Live：rc10 的 Binance 适配器不设置本地账户杠杆（`futures_leverages` 只发到交易所），本地按名义 × 1 / 1 冻结，杠杆大于 1 的开仓被原生风控拒绝（`INITIAL_MARGIN_EXCEEDS_FREE_BALANCE`）。处理方式待定。

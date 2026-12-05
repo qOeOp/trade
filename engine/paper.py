@@ -735,7 +735,7 @@ class Recorder(DataActor):
         journal("funding_settlement", **record)
 
     def _check_terms(self) -> None:
-        """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
+        """TERMS_CHANGED: each loaded contract has the market's terms."""
         for iid in self.instrument_ids:
             changed = paper_terms.loaded(self.terms[str(iid)], self.cache.instrument(iid))
             if changed:
@@ -947,10 +947,13 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
         sources = bool((session.saved or {}).get("sources"))
         if len(accounts) != 1 or sources and not session.declared or session.supported and not sources:
             raise checkpoint.fail("native accounts and checkpoint strategy state disagree")
-        original = next(iter(accounts.values()))
-        if "SANDBOX" not in str(original.id):
+        account_id, original = next(iter(accounts.items()))
+        if "SANDBOX" not in account_id:
             raise checkpoint.fail("the checkpoint account is not a Sandbox account")
-        balance = original.balance_total(usdt)
+        totals = [Money.from_str(item["total"]) for item in original["balances"]]
+        if [total.currency for total in totals] != [usdt]:
+            raise checkpoint.fail("the checkpoint account does not hold its one base currency")
+        balance = totals[0]
     elif (session.saved or {}).get("sources"):
         raise checkpoint.fail("the checkpoint strategy state has no native account")
     builder.with_reconciliation(True)
@@ -958,7 +961,8 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     builder.add_simulated_exec_client(VENUE, SandboxExecutionClientFactory(), SandboxExecutionClientConfig(
         venue=Venue(VENUE), starting_balances=[balance],
         base_currency=usdt, oms_type=getattr(OmsType, account["oms_type"]),
-        account_type=getattr(AccountType, account["account_type"]), default_leverage=Decimal(leverage) * paper_terms.LOADER_MARGIN,
+        account_type=getattr(AccountType, account["account_type"]), default_leverage=Decimal(leverage),
+        margin_model=paper_terms.BinanceMargin(),
         book_type=getattr(BookType, account["book_type"]), bar_execution=account["bar_execution"],
         bar_adaptive_high_low_ordering=account["bar_adaptive_high_low_ordering"],
         reject_stop_orders=account["reject_stop_orders"], support_gtd_orders=account["support_gtd_orders"],

@@ -709,13 +709,15 @@ class UncoveredIntervalTests(unittest.TestCase):
                                                 2 * BAR_NS)
                 self.assertEqual((interval["side"], interval["position_quantity"]), (side, quantity))
 
-    def test_a_rejected_cancel_restores_coverage(self):
+    def test_a_refused_cancel_restores_coverage(self):
         base = [*placed("entry", 0, "BUY", "LIMIT", "1", False), filled("entry", 0, "BUY", "1"),
                 *placed("stop", 0, "SELL", "STOP_MARKET", "1", True)]
         pending = base + [event("OrderPendingCancel", "stop", 10)]
         self.assertEqual(len(uncovered_intervals(pending, 10 + BAR_NS + 1)), 1)
-        restored = pending + [event("OrderCancelRejected", "stop", 20)]
-        self.assertEqual(uncovered_intervals(restored, 10 + BAR_NS + 1), [])
+        for refusal in ("OrderCancelRejected", "OrderCancelDenied"):  # the venue's reject, the risk engine's deny
+            with self.subTest(refusal=refusal):
+                restored = pending + [event(refusal, "stop", 20)]
+                self.assertEqual(uncovered_intervals(restored, 10 + BAR_NS + 1), [])
 
 
 BURST = Path(__file__).with_name("paper_fill_burst.json")  # synthetic: one position, timed like a Paper Sandbox burst

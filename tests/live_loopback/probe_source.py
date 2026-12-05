@@ -54,7 +54,7 @@ class Probe(Strategy):
 
     def on_position_opened(self, event):
         position = self.cache.position(event.position_id)
-        trigger = (position.avg_px_open * 0.99) // 0.1 * 0.1
+        trigger = (position.avg_px_open * Decimal("0.99")).quantize(Decimal("0.1"), rounding="ROUND_FLOOR")
         stop = self.order_factory.stop_market(self.iid, OrderSide.SELL, position.quantity,
                                               Price.from_str(f"{trigger:.1f}"), reduce_only=True)
         self.submit_order(stop, position_id=position.id)

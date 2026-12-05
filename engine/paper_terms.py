@@ -17,10 +17,9 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Any
 
-from nautilus_trader.model import ExecAlgorithmId, StrategyId
+from nautilus_trader.model import ExecAlgorithmId, Money, StrategyId
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
 from engine import klines, unsent
@@ -32,25 +31,25 @@ ENTRY_GATE = ExecAlgorithmId("PAPER-GATE")  # ends an entry its source cancelled
 CANCELLER_ID = StrategyId("PAPER-unsent")  # its order ID tag is no contract's (lower case)
 CANCELLER: Strategy | None = None  # the run's strategy that gives those commands and no other
 
-# rc7's Binance loader gives every USD-M perpetual these margin rates (probe 2026-11-11; upstream
-# nautechsystems/nautilus_trader#5531, open); neither the Sandbox's config nor rc7's Python cache can replace
-# them. Nautilus locks notional x rate / leverage, Binance notional / leverage:
-# the Sandbox's leverage is --leverage x this rate, and a loaded contract with other rates stops the run
-# (TERMS_CHANGED; docs/plans/r1-2d-leverage-terms-20261111.zh.md).
-LOADER_MARGIN = Decimal("0.1")
+class BinanceMargin:
+    """The Sandbox's margin model: Binance locks notional / leverage for an order and for a position, as a replay's
+    default model does with its rates of 1 (engine.config.ACCOUNT_CONTRACT). The loader's rates (rc10: 1 initial,
+    0.1 maintenance) do not enter it (docs/plans/r1-2d-leverage-terms-20261111.zh.md)."""
+
+    def calculate_initial_margin(self, instrument, quantity, price, leverage, use_quote_for_inverse=None):
+        notional = instrument.notional_value(quantity, price)
+        return Money(notional.as_decimal() / leverage, notional.currency)
+
+    calculate_maintenance_margin = calculate_initial_margin
 
 
 def loaded(market: dict, instrument) -> list[str]:
-    """The differences of the loaded instrument (None: the loader gave none) from the market's terms and the rates its
-    leverage is set from."""
+    """The differences of the loaded instrument (None: the loader gave none) from the market's terms."""
     if instrument is None:
         return ["the loader gave no instrument"]
-    changed = terms_changed(market, {
+    return terms_changed(market, {
         "price_increment": instrument.price_increment, "size_increment": instrument.size_increment,
         "min_notional": instrument.min_notional.as_decimal() if instrument.min_notional else None})
-    return changed + [f"{name}: {rate}, leverage set from {LOADER_MARGIN}" for name, rate in
-                      (("margin_init", instrument.margin_init), ("margin_maint", instrument.margin_maint))
-                      if Decimal(str(rate)) != LOADER_MARGIN]
 
 
 def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[tuple[str | None, list[str]]]:

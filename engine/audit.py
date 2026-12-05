@@ -43,8 +43,10 @@ ENDING_EVENTS = {"OrderCanceled": "CANCELED", "OrderExpired": "EXPIRED",
 STATUS_EVENTS = {"OrderSubmitted": "SUBMITTED", "OrderAccepted": "ACCEPTED", "OrderTriggered": "TRIGGERED",
                  "OrderEmulated": "EMULATED", "OrderReleased": "RELEASED"}
 PENDING_EVENTS = {"OrderPendingUpdate": "PENDING_UPDATE", "OrderPendingCancel": "PENDING_CANCEL"}
+# A refused update or cancel (the venue's reject, or rc10's local deny) restores the status before its pending.
+REFUSED_EVENTS = ("OrderModifyRejected", "OrderCancelRejected", "OrderModifyDenied", "OrderCancelDenied")
 PASSIVE_EVENTS = {"OrderSubmitted", "OrderEmulated", "OrderReleased", "OrderTriggered", "OrderPendingUpdate",
-                  "OrderPendingCancel", "OrderModifyRejected", "OrderCancelRejected"}
+                  "OrderPendingCancel", *REFUSED_EVENTS}
 
 
 FINDINGS: dict[str, str] = {
@@ -419,7 +421,7 @@ def uncovered_intervals(events: list[dict], end_ns: int) -> list[dict]:
                 order["status"] = STATUS_EVENTS[kind]
             elif kind in PENDING_EVENTS:
                 order["previous"], order["status"] = order["status"], PENDING_EVENTS[kind]
-            elif kind in ("OrderModifyRejected", "OrderCancelRejected") and order["previous"] is not None:
+            elif kind in REFUSED_EVENTS and order["previous"] is not None:
                 order["status"], order["previous"] = order["previous"], None
             elif kind == "OrderUpdated":
                 if event.get("quantity") is not None:
@@ -681,7 +683,7 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
                         state["quantity"] = _quantity(event["quantity"])
                 elif kind in ("OrderPendingUpdate", "OrderPendingCancel"):
                     state["pending"] = True
-                elif kind in ("OrderModifyRejected", "OrderCancelRejected"):
+                elif kind in REFUSED_EVENTS:
                     state["pending"] = False
                 elif kind == "OrderFilled":
                     quantity = _quantity(event["last_qty"])

@@ -564,7 +564,7 @@ class LiveTests(unittest.TestCase):
         return [{"sent_ns": now, "server_ms": now // 1_000_000, "received_ns": now}]
 
     def test_another_credential_or_nautilus_version_is_refused_before_any_venue_read_or_write(self):
-        cases = {"LIVE_ACCOUNT_BINDING": ({**self.manifest, "credential_binding": "b" * 64}, "2.0.0rc7"),
+        cases = {"LIVE_ACCOUNT_BINDING": ({**self.manifest, "credential_binding": "b" * 64}, "2.0.0rc10"),
                  "LIVE_RUNTIME_VERSION": (self.manifest, "2.0.0rc8")}
         for code, (manifest, version) in cases.items():
             with self.subTest(code):

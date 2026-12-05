@@ -117,7 +117,7 @@ ACCOUNT_CONTRACT: AccountContract = {
     "base_currency": "USDT",
     "starting_balance_usdt": "100000",
     # The account's leverage (--leverage; user 2026-11-11: default 3, the 3x equity entry cap's lowest). With the
-    # bars rates of 1, rc7's default margin model locks notional / leverage for an order and for a position, as
+    # bars rates of 1, Nautilus's default margin model locks notional / leverage for an order and for a position, as
     # Binance does (docs/plans/r1-2d-leverage-terms-20261111.zh.md).
     "default_leverage": "3",
     "support_gtd_orders": True,

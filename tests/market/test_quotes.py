@@ -172,7 +172,7 @@ class RuleTests(unittest.TestCase):
             catalog = ParquetDataCatalog(temp)
             with patch.object(export, "CHUNK", 2):
                 written = export.write_quotes(catalog, iid, [rows[:2], rows[2:]], 2, "1000", 3)
-            back = catalog.query_quote_ticks([str(iid)])
+            back = catalog.query_quotes([str(iid)])
         self.assertEqual((written, [(q.ts_event // 10**6, str(q.bid_price), str(q.ask_price)) for q in back]),
                          (7, [(ts, f"{bid // unit}.00", f"{ask // unit}.00") for ts, bid, ask in rows]))
 
@@ -264,7 +264,7 @@ class ImportQuotesTests(unittest.TestCase):
             made = export.export_catalogs(self.profile, None, ["BTCUSDT"], start_ns, end_ns, fresh=True, root=Path(temp))
             piece = made["receipts"]["BTCUSDT"]["pieces"][0]
             catalog = ParquetDataCatalog(str(Path(made["root"]) / "BTCUSDT"))
-            quotes = catalog.query_quote_ticks([piece["instrument_id"]])
+            quotes = catalog.query_quotes([piece["instrument_id"]])
             self.assertEqual((piece["counts"]["quote"], len(quotes), piece["quote_size"]), (2 * 2880, 2 * 2880, "1000"))
             first = quotes[0]
             self.assertEqual((first.ts_event, str(first.bid_size), str(first.ask_size)), (start_ns + 100 * 10**6, "1000.000", "1000.000"))
