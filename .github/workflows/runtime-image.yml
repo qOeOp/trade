@@ -2,8 +2,9 @@ name: runtime-image
 
 # Two native images, built here and never on a workstation, both in ghcr.io/qoeop/trade-runtime:
 # - the replay image (engine/runtime/replay.Dockerfile): only the replay closure. Research identifies runs by its
-#   digest, so a main build runs only when a replay input changed since the build `main` names
-#   (.github/scripts/replay-changed.py); tags `main` (moved only forward), `pr-N`, `sha-REV`.
+#   digest, so a main build runs only when a replay input changed since the last main build, `main-built`
+#   (.github/scripts/replay-changed.py); tags `main` (moved only forward, and only to a different image:
+#   publish-platform-image.sh), `main-built` (moved only forward), `pr-N`, `sha-REV`.
 # - the execution image (engine/runtime/Dockerfile) for Paper and Live: the replay image's steps, then Redis and the
 #   rest of engine/; tags `exec-main` (moved only forward), `exec-pr-N`,
 #   `exec-sha-REV`. Its tested digest is the release's runtime.
@@ -63,7 +64,7 @@ jobs:
         env:
           CI_EVENT_NAME: ${{ github.event_name }}
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_REPLAY_IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime:main
+          CI_REPLAY_IMAGE: ghcr.io/${{ github.repository_owner }}/trade-runtime:main-built
         run: |
           CI_REPLAY_IMAGE="${CI_REPLAY_IMAGE,,}" python3 .github/scripts/replay-changed.py
       - uses: ./.github/actions/ci-paths
