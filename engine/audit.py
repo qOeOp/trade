@@ -87,9 +87,9 @@ FINDINGS: dict[str, str] = {
     "LIFECYCLE_DUPLICATE_EVENT": "A termination of one type, instance and time appears twice.",
     "LIFECYCLE_EVIDENCE_INCONSISTENT": "Positions do not cover a terminated contract's fills exactly once, or its "
                                        "event fills differ from the fills report.",
-    "POSITION_OPEN_AT_TERMINATION": "A native position was not flat before an unpriced termination.",
-    "ORDER_OPEN_AT_TERMINATION": "An order was not filled or ended before an unpriced termination; an update or cancel "
-                                 "request alone does not end it.",
+    "POSITION_OPEN_AT_TERMINATION": "A native position was not flat before an unpriced termination (noticed or derived).",
+    "ORDER_OPEN_AT_TERMINATION": "An order was not filled or ended before an unpriced termination (noticed or "
+                                 "derived); an update or cancel request alone does not end it.",
     "DATA_ENDS_WITHOUT_TERMINATION": "A contract's bars end more than the MARK carry limit before the window's end "
                                      "and before its lifecycle termination (or it has none).",
     "LATE_ORDER_EVENT": "An order of a terminated contract was created at or after its termination, or (without "
@@ -627,9 +627,8 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
                                      f"{'the termination' if until < window.end_ns else 'the window end'} is {_ns_utc(until)}"))
 
     priced = {(item["instrument_id"], item["ts_event"]) for item in lifecycle if item["type"] == "InstrumentClose"}
-    ended_at: dict[str, int] = {}
-    for item in lifecycle:
-        ended_at[item["instrument_id"]] = min(item["ts_event"], ended_at.get(item["instrument_id"], item["ts_event"]))
+    first = {item["instrument_id"]: item for item in sorted(lifecycle, key=lambda item: item["ts_event"], reverse=True)}
+    ended_at = {instrument: item["ts_event"] for instrument, item in first.items()}
     if not ended_at:
         return found
     findings = []
@@ -653,7 +652,8 @@ def lifecycle_findings(lifecycle, fills: list[dict], positions: list[dict], even
         by_order[event["client_order_id"]].append(event)
     for instrument, termination in sorted(ended_at.items()):
         settled = (instrument, termination) in priced
-        when = _ns_utc(termination)
+        cited = first[instrument]["sources"]  # a derived termination may be an input defect, not the strategy's
+        when = f"{_ns_utc(termination)} ({'notice ' + ', '.join(cited) if cited else 'derived from the data end'})"
         held: defaultdict[tuple, Decimal] = defaultdict(Decimal)
         for identity, order_events in sorted(by_order.items()):
             if order_events[0]["instrument_id"] != instrument:

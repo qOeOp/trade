@@ -721,9 +721,9 @@ def _native_counts(summary: dict) -> dict[str, dict[str, int]]:
 
 
 def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
-    """engine.lifecycle_events: the window's terminations (InstrumentClose, InstrumentStatus CLOSE) by clock.
-
-    Without a lifecycle bundle every native count must be zero except a derived piece's (engine.derived_instruments).
+    """engine.lifecycle_events: the window's terminations (InstrumentClose, InstrumentStatus CLOSE) by clock, each
+    with its episode's `sources` (none for a derived one). Without a lifecycle bundle every native count must be zero
+    except a derived piece's (engine.derived_instruments).
     With a bundle or a derived piece, the receipt's window and market day equal the summary's, each counted instance
     has exactly one exported episode whose counts equal the native counts, and every event in the window is a native
     event.
@@ -775,7 +775,7 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
             raise Refusal("LIFECYCLE_COUNT_MISMATCH", f"{instrument} counts lifecycle events but has no episode")
     found, seen = [], set()
     for instrument, item in represented.items():
-        inside = {key: 0 for key in LIFECYCLE_COUNTS}
+        inside, sources = {key: 0 for key in LIFECYCLE_COUNTS}, list(map(str, item["episode"].get("sources") or ()))
         for event in item["episode"].get("events") or ():
             built = _native_lifecycle(event)
             if str(built.instrument_id) != instrument:
@@ -792,7 +792,7 @@ def lifecycle_events(coverage: dict, summary: dict) -> tuple[dict, ...]:
                 raise Refusal("LIFECYCLE_DUPLICATE_EVENT", f"{kind} of {instrument} at {built.ts_event} repeats")
             seen.add(key)
             found.append({"type": kind, "instrument_id": instrument, "ts_event": int(built.ts_event),
-                          "action": "CLOSE" if kind == "InstrumentStatus" else None,
+                          "action": "CLOSE" if kind == "InstrumentStatus" else None, "sources": sources,
                           "close_price": str(built.close_price) if kind == "InstrumentClose" else None})
         if any(inside[key] != item["counts"].get(key, 0) for key in LIFECYCLE_COUNTS):
             raise Refusal("LIFECYCLE_COUNT_MISMATCH", f"{instrument}: the episode's events in the window differ from "
