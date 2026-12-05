@@ -744,6 +744,37 @@ class FetchTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
 
+    def test_a_late_forget_leaves_a_later_warm_up_s_reads(self):
+        """#4153: the forget a completed warm-up queues on POOL can run after a later warm-up of the process primed;
+        it then drops nothing, or that warm-up's read at T finds its primed minutes gone and never completes."""
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+
+        def setup():
+            source = history.Warming()
+            history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            state = history.STATES["R1-BTCUSDT"]
+            state.update(requested=True, thread=mock.Mock())
+            source._warming_state = lambda: state  # type: ignore[method-assign]
+            source._warming_clock = mock.Mock  # type: ignore[method-assign]
+            source._warming_begin = lambda: None  # type: ignore[method-assign]
+            return source
+
+        with mock.patch.object(history.POOL, "submit") as submit:
+            setup()._warming_complete()
+        (forget, *args), _ = submit.call_args
+        history.STATES.clear()
+        setup()  # the next warm-up primes before the pool runs the forget
+        history.PRIMED[("catalog", str(IID))] = at
+        forget(*args)
+        self.assertEqual(history.PRIMED, {("catalog", str(IID)): at})
+        history.STATES["R1-BTCUSDT"]["done"] = True
+        history.release(history.STATES["R1-BTCUSDT"])
+        deadline = time.monotonic() + 5
+        while history.PRIMED and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(history.PRIMED, {}, "its own forget still drops them")
+
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""
         kind = BarType.from_str(f"{IID}-1-MINUTE-LAST-EXTERNAL")
