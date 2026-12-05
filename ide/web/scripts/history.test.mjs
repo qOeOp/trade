@@ -13,7 +13,7 @@ const decided = (veto = {}, holdout = {}, extra = {}) => ({
           years_meeting_targets: 1, meets_targets: false, ...veto },
   holdout: { annual_return: 0.1, mark_max_drawdown: 0.1, meets_targets: false, deflated_sharpe: 0.4, ...holdout },
   meets_targets: false, judged_on: "veto and holdout", missing: [], ...extra });
-const row = (run, cells, veto = {}, holdout = {}, extra = {}) => ({ source_sha256: "s", candidate: `c@${run}`, run,
+const row = (run, cells, veto = {}, holdout = {}, extra = {}) => ({ source_sha256: `s${run}`, candidate: `c@${run}`, run,
   development: cell("development", "development"), cells, control_reproduces: true, summary: decided(veto, holdout, extra) });
 const line = (rows) => ({ line: "l", closed: true, dev_start: "", dev_end: "", targets: { max_drawdown: 0.2, annual_return: 0.3 }, participants: rows.length, research_trials: 9, rows });
 
@@ -138,6 +138,16 @@ test("the picked replay's way on: nothing with nothing picked; Validate only whe
   assert.equal(h.pickedWay(lines, { version: "c@2", trial: 12 }).validate, false);
   assert.equal(h.pickedWay(lines, { version: "c@3", trial: 1 }).validate, false, "an undecided verdict is not a meeting one");
   assert.equal(h.pickedWay(lines, { version: "c@4", trial: 1 }).validate, false, "a control that differs has no verdict");
+});
+
+test("Validate is offered only when no line's closing test falsifies the same source (#4173)", () => {
+  const passes = row(1, [cell("holdout", "holdout", 0.4, 0.1, { trial_id: 11 })], {}, {}, { meets_targets: true });
+  const elsewhere = (verdict) => ({ ...line([{ ...row(5, []), source_sha256: "s1", candidate: "c@1", summary: decided({}, {}, { meets_targets: verdict }) }]), line: "strict" });
+  const way = (other) => h.pickedWay([{ ...line([passes]), line: "momentum" }, other], { version: "c@1", trial: 11 });
+  assert.deepEqual(way(elsewhere(false)), { line: "momentum", version: "c@1", validate: false }, "another line judged it short of its targets");
+  assert.equal(way(elsewhere(true)).validate, true, "both lines meet their targets");
+  assert.equal(way(elsewhere(null)).validate, true, "another line leaving it undecided does not falsify it");
+  assert.equal(way(line([])).validate, true, "a line that did not test it");
 });
 
 test("Validate's message names the line and the version and asks the Agent to register out-of-sample validation", () => {
