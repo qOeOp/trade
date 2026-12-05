@@ -37,7 +37,7 @@ function StartDialog({ candidate }: { candidate: string }) {
     if (started) startDialog.set(null);
   };
   return (
-    <Dialog.Content className={PANEL} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready) void start(); }}>
+    <Dialog.Content className={PANEL} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
       <Dialog.Title className="text-ui font-semibold">Run paper</Dialog.Title>
       <Dialog.Description className="font-mono text-fg-muted">{candidate}</Dialog.Description>
       <label className="block space-y-1">
