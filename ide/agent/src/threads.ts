@@ -23,10 +23,18 @@ export class ThreadStore {
     return ID.test(id) ? join(this.dir, `${id}.json`) : null;
   }
 
+  /** Every readable thread; a file that cannot be read or parsed is named on stderr and left out. */
   list(): ThreadMeta[] {
     return readdirSync(this.dir).filter((n) => n.endsWith(".json"))
-      .map((n) => readJson<Thread | null>(join(this.dir, n), null))
-      .filter((t): t is Thread => t !== null)
+      .flatMap((n) => {
+        try {
+          const thread = readJson<Thread | null>(join(this.dir, n), null);
+          return thread ? [thread] : [];
+        } catch (error) {
+          console.error(`thread ${n} left out of the list: ${(error as Error).message}`);
+          return [];
+        }
+      })
       .map(({ messages: _, ...meta }) => meta)
       .sort((a, b) => b.updated.localeCompare(a.updated));
   }
