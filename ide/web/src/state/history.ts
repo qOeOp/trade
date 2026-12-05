@@ -5,14 +5,15 @@ import { fetchHistory, type History } from "../lib/historyApi";
 import { useView } from "../model/view";
 import { atom, useAtom } from "./atom";
 
-type Read = { history: History | null; reading: boolean; error: string | null };
-const read = atom<Read>({ history: null, reading: false, error: null });
+/** `next`: what the product says to do about `error`. */
+type Read = { history: History | null; reading: boolean; error: string | null; next: string[] };
+const read = atom<Read>({ history: null, reading: false, error: null, next: [] });
 
 async function load(): Promise<void> {
   read.set({ ...read.get(), reading: true });
   const found = await fetchHistory(null);
-  read.set(found.kind === "ready" ? { history: found.history, reading: false, error: null }
-    : { ...read.get(), reading: false, error: found.message });
+  read.set(found.kind === "ready" ? { history: found.history, reading: false, error: null, next: [] }
+    : { ...read.get(), reading: false, error: found.message, next: found.next });
 }
 
 /** The history tests, read while the page that calls this shows. */
