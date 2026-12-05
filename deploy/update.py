@@ -218,9 +218,10 @@ class Cutover:
     fetches the one already there), put market.json back and keep only this archive. The journal
     $TRADE_DATA/deploy/generation.json lets the next update finish an interrupted cutover from its step."""
 
-    def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=urllib.request.urlopen,
+    def __init__(self, docker: Docker, env: Path, data: Path, sha: str, service: str, opener=None,
                  sleep=time.sleep, clock=time.monotonic):
-        self.docker, self.env, self.data, self.sha, self.service, self.opener = docker, env, data, sha, service, opener
+        self.docker, self.env, self.data, self.sha, self.service = docker, env, data, sha, service
+        self.opener = opener or urllib.request.urlopen  # looked up now, so a patched urlopen reaches it
         self.sleep, self.clock = sleep, clock
         self.journal = data / "deploy" / generation.JOURNAL
         self.wanted: dict = {}
