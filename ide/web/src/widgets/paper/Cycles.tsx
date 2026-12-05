@@ -8,6 +8,7 @@ import { useAtom } from "../../state/atom";
 import { pickedTrade, pickTrade } from "../../state/paperStream";
 import { pnlClass } from "../../theme/roles";
 import { CELL, DETAIL, HEAD, NARROW, usePickedScroll } from "./table";
+import { activates } from "../../ui/activates";
 
 // As the paper run's trades: P&L before the times, so it stays in view when the page is narrow; the opening
 // time gives way there (Held and Closed give it back).
@@ -17,7 +18,7 @@ const COLUMNS: [string, string][] = [["Side", "text-left"], ["Held", "text-right
 function Row({ c, contract, picked }: { c: Cycle; contract: boolean; picked: boolean }) {
   const ref = usePickedScroll<HTMLTableRowElement>(picked), zone = useTimeZone();
   return (
-    <tr ref={ref} data-selected={picked ? "" : undefined} onClick={() => pickTrade(c.id, c.opened || c.closed, c.closed)} className="cursor-pointer transition-colors hover:bg-row-hover">
+    <tr ref={ref} data-selected={picked ? "" : undefined} {...activates(() => pickTrade(c.id, c.opened || c.closed, c.closed))} className="cursor-pointer transition-colors hover:bg-row-hover">
       {contract && <td className={`${CELL} text-left`}>{c.symbol}</td>}
       <td className={`${CELL} text-left ${c.long ? "text-pnl-up" : "text-pnl-down"}`}>{c.long ? "Long" : "Short"}</td>
       <td className={`${CELL} text-right`}>{duration(c.closed - c.opened)}</td>

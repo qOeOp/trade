@@ -81,6 +81,9 @@ for (const f of code) {
   for (const m of text.matchAll(CONTROL))
     if ([...m[2].matchAll(/"([^"]*)"|`([^`]*)`/g)].some((q) => STRETCHED.test(q[1] ?? q[2]))) fail(f, `<${m[1]}> given a height by its caller`, lineOf(text, m.index));
   // A resizer is a keyboard Tab stop: without a name it is a blank "separator" that says nothing of the split it resizes.
+  // A clickable row takes focus and opens on Enter or Space as on a click (ui/activates gives both).
+  for (const m of text.matchAll(/<(tr|div)\b((?:=>|[^>])*?)\sonClick=/g))
+    if (!/\btabIndex=/.test(m[2]) && !/\brole="img"/.test(m[2])) fail(f, `a clickable <${m[1]}> without keyboard access (spread ui/activates)`, lineOf(text, m.index));
   for (const m of text.matchAll(/<Separator\b((?:=>|[^>])*?)\/?>/g))
     if (!/\baria-label(ledby)?=/.test(m[1])) fail(f, "<Separator> without an aria-label naming the split it resizes", lineOf(text, m.index));
   // Inline styles keep to the same steps: a literal padding, margin or gap (a number, or a string in px) is one of them.

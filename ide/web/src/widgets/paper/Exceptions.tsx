@@ -4,6 +4,7 @@ import { Icon } from "../../icons/Icon";
 import { TextButton } from "../../ui/TextButton";
 import { openSource } from "../../state/editors";
 import { CELL, HEAD } from "./table";
+import { activates } from "../../ui/activates";
 
 // The chevron's gutter, as Events draws it: text starts 36px in, the traceback under it.
 const GUTTER = "w-6 pl-3 pr-0";
@@ -45,7 +46,7 @@ export function Exceptions({ failures, sealed, only, candidate, live = false }: 
         <tbody>
           {rows.map(({ f, i }) => (
             <Fragment key={i}>
-              <tr onClick={() => toggle(i)} aria-expanded={open.has(i)} className={`cursor-default ${open.has(i) ? "bg-island-alt" : "transition-colors hover:bg-row-hover"}`}>
+              <tr {...activates(() => toggle(i))} aria-expanded={open.has(i)} className={`cursor-default ${open.has(i) ? "bg-island-alt" : "transition-colors hover:bg-row-hover"}`}>
                 <td className={`${CELL} ${GUTTER} text-icon`}><span className={`grid transition-transform ${open.has(i) ? "rotate-90" : ""}`}><Icon name="chevron-right" size={12} /></span></td>
                 {!only && <td className={`${CELL} truncate text-left`}>{f.instrument_id.includes("-") ? symbolOf(f.instrument_id) : <span className="text-fg-faint">{f.instrument_id}</span>}</td>}
                 <td className={`${CELL} truncate text-left font-mono text-fg-muted`}>{f.stage}</td>
