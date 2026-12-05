@@ -39,6 +39,17 @@ const namespacedLines = (p: Piece) => {
   return found;
 };
 
+type Kept = WeakMap<JournalLine[], { from: readonly unknown[]; value: JournalLine[] }>;
+const keptLines: Kept = new WeakMap(), keptBars: Kept = new WeakMap();
+/** What `build` gave for `key` last time when each of `from` is as it was then, else `build()`. */
+function kept(found: Kept, key: JournalLine[], from: readonly unknown[], build: () => JournalLine[]): JournalLine[] {
+  const last = found.get(key);
+  if (last && last.from.length === from.length && last.from.every((x, i) => x === from[i])) return last.value;
+  const value = build();
+  found.set(key, { from, value });
+  return value;
+}
+
 const startOf = (p: Piece) => amount(p.readings?.starting_balance_usdt) ?? START;
 const endOf = (p: Piece) => amount(p.seal?.final_equity_usdt ?? p.readings?.final_equity_usdt) ?? p.readings?.equity.at(-1)?.[1] ?? null;
 const startedNs = (p: Piece) => p.readings?.started_ns ?? p.seal?.started_ns ?? p.lines[0]?.wall_ns ?? null;
@@ -70,7 +81,12 @@ export function joined<T extends Piece>(earlier: readonly Piece[], current: T): 
   const scale: number[] = [];
   let carried = first;
   for (const p of all) { scale.push(carried / startOf(p)); carried = (endOf(p) ?? startOf(p)) * scale.at(-1)!; }
-  const lines = earlier.flatMap((p, k) => [...(k ? unstarted(namespacedLines(p)) : namespacedLines(p)), restart(p, all[k + 1]!)]).concat(unstarted(current.lines));
+  // A live stream gives `current` new readings every bar but keeps its lines and bars when a frame adds none
+  // (paperStream.ts): the joined ones are kept as well, so what reads them by identity (trades) is not redone.
+  const restarts = earlier.map((p, k) => restart(p, all[k + 1]!));
+  const lines = kept(keptLines, current.lines, [...earlier.map((p) => p.lines), JSON.stringify(restarts)],
+    () => earlier.flatMap((p, k) => [...(k ? unstarted(namespacedLines(p)) : namespacedLines(p)), restarts[k]!]).concat(unstarted(current.lines)));
+  const bars = kept(keptBars, current.bars, earlier.map((p) => p.bars), () => [...earlier.flatMap((p) => p.bars), ...current.bars]);
   const closes: Record<string, [number, number][]> = {};
   for (const p of all) for (const [symbol, found] of Object.entries(p.closes)) closes[symbol] = [...(closes[symbol] ?? []), ...found];
   const final = all.some((p) => endOf(p) !== null) ? carried : null, finalText = final === null ? null : final.toFixed(10);
@@ -89,7 +105,7 @@ export function joined<T extends Piece>(earlier: readonly Piece[], current: T): 
     started_ns: started,
   };
   return {
-    ...current, lines, bars: [...earlier.flatMap((p) => p.bars), ...current.bars], closes, readings, seal,
+    ...current, lines, bars, closes, readings, seal,
     failures: [...earlier.flatMap((p) => p.failures), ...current.failures],
   };
 }

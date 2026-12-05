@@ -399,6 +399,22 @@ test("#4277: a pool's held sides read each fill's contract once, not once per co
   assert.ok(counted <= 2 * found.length, `${counted} reads of 400 fills' contract`);
 });
 
+test("a continued run's joined lines and bars stay as they were over a frame that adds none to them", () => {
+  const a = piece(1, [line("started", T0)], [[T0, 100_000]], 100_000, { seal: { stopped_ns: T0 + MIN, stop_reason: "KILLED", final_equity_usdt: "100000" } });
+  const b = { ...piece(2, [line("started", T0 + 50 * MIN, { symbols: ["BTCUSDT"] })], [[T0 + 50 * MIN, 100_000]], 100_000), bars: [line("bar", T0 + 50 * MIN)] };
+  const shown = (own) => joined([{ ...a, status: "stopped" }], own);   // state/runData.ts joins anew on every stream update
+  const s = shown(b), bar = shown({ ...b, readings: { ...b.readings, last_bar_ns: T0 + 51 * MIN } });
+  assert.equal(bar.lines, s.lines, "a frame that adds no line keeps the joined lines");
+  assert.equal(bar.bars, s.bars);
+  const more = shown({ ...b, lines: [...b.lines, line("socket", T0 + 51 * MIN)], bars: [...b.bars, line("bar", T0 + 51 * MIN)] });
+  assert.notEqual(more.lines, s.lines);
+  assert.equal(more.lines.length, s.lines.length + 1);
+  assert.equal(more.bars.length, 2);
+  const verdict = joined([{ ...a, status: "failed", seal: { ...a.seal, stop_reason: "STOP_FILE" } }], b);
+  assert.notEqual(verdict.lines, s.lines, "a new verdict on an earlier run is a new restart line");
+  assert.notDeepEqual(verdict.lines.find((l) => l.kind === "restart"), s.lines.find((l) => l.kind === "restart"));
+});
+
 test("trades read a joined journal run by run: the same ids in two runs never meet", () => {
   const closed = (wall, ids, side) => [
     fill(wall, side, 0.01, { client_order_id: ids.open, position_id: "P-000" }),
