@@ -1,11 +1,11 @@
--- Paper database schema, generation 1 (ledger.db.PAPER_SCHEMA_VERSION). Applied once by `ledger.init`
+-- Paper database schema, generation 2 (ledger.db.PAPER_SCHEMA_VERSION). Applied once by `ledger.init`
 -- for a profile that holds "paper". Paper runs are execution records, not research: this database is
 -- never the research ledger, never published, and its runs add no trial count or exposure
 -- (ledger/paper.py).
 --
 -- Rules: the writer account has SELECT, INSERT and DELETE (`paper delete` removes a sealed run) and
 -- UPDATE on ledger_head alone; every write also bumps ledger_head, the concurrency collision point;
--- times are server UTC from BEFORE INSERT triggers; content hashes are generated columns.
+-- a run's start is server UTC from a BEFORE INSERT trigger; a source's hash is a generated column.
 
 CREATE TABLE ledger_schema (
   singleton TINYINT PRIMARY KEY,
@@ -30,8 +30,7 @@ CREATE TABLE paper_source (
   source_sha256 CHAR(64) AS (SHA2(source, 256)) STORED NOT NULL PRIMARY KEY,
   source LONGBLOB NOT NULL,
   entry_class VARCHAR(100) NOT NULL,
-  op_id VARCHAR(160) NOT NULL UNIQUE,
-  created_at DATETIME(6) NOT NULL
+  op_id VARCHAR(160) NOT NULL UNIQUE
 );
 
 -- A paper run's declaration, written before its container starts: the source, the runtime image, the
@@ -54,7 +53,6 @@ CREATE TABLE paper_run (
 CREATE TABLE paper_seal (
   paper_id BIGINT PRIMARY KEY,
   op_id VARCHAR(160) NOT NULL UNIQUE,
-  created_at DATETIME(6) NOT NULL,
   FOREIGN KEY (paper_id) REFERENCES paper_run (paper_id)
 );
 
@@ -64,11 +62,8 @@ CREATE TABLE paper_file (
   paper_id BIGINT NOT NULL,
   path VARCHAR(255) NOT NULL,
   content LONGBLOB NOT NULL,
-  sha256 CHAR(64) AS (SHA2(content, 256)) STORED NOT NULL,
   PRIMARY KEY (paper_id, path),
   FOREIGN KEY (paper_id) REFERENCES paper_seal (paper_id)
 );
 
-CREATE TRIGGER paper_source_created BEFORE INSERT ON paper_source FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER paper_run_created BEFORE INSERT ON paper_run FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
-CREATE TRIGGER paper_seal_created BEFORE INSERT ON paper_seal FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
