@@ -39,8 +39,15 @@ jobs:
   tests:
     needs: changes
     if: needs.changes.outputs.changed == 'true'
+    # Two disjoint parts of the modules run as parallel jobs: one job took 17-20 minutes (December 2026), most of
+    # it the Live loopback tests. The gate below needs both, so the quality check still covers every module.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: tests (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # the job takes about 14 minutes (November 2026); its slowest modules are the Live loopback tests
+    timeout-minutes: 25 # each part takes about 11 minutes (December 2026)
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -94,10 +101,11 @@ jobs:
           # resource was allocated, run that module locally with PYTHONTRACEMALLOC=1.
           # A -W option turns off unittest's own "default" filter, so restore it to keep DeprecationWarning visible.
           PYTHONWARNINGS: default,always::ResourceWarning
+          SHARD: ${{ matrix.shard }}
         # Each module runs in its own process, several at once: run serially the step took 13-15 minutes.
         run: |
           set -o pipefail
-          uv run --frozen python .github/scripts/run-tests.py 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          uv run --frozen python .github/scripts/run-tests.py --shard "$SHARD/2" 2>&1 | tee "$RUNNER_TEMP/tests.log"
           if grep -n -A3 ResourceWarning "$RUNNER_TEMP/tests.log"; then
             echo "::error::the tests left a ResourceWarning (see above)"
             exit 1

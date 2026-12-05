@@ -3,10 +3,12 @@
 The tests mostly wait on the throwaway Dolt services and subprocesses they start, so one process
 leaves the runner idle. Modules are the ones `unittest discover -s tests -t . -p 'test_*.py'`
 finds; each module's output is printed whole when it ends, and any failed module fails the run.
+`--shard K/N` runs only the K-th of N disjoint parts (CI runs the parts as parallel jobs); without it, all modules.
 """
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -51,12 +53,29 @@ def run(module: str) -> tuple[str, int, float, str]:
     return module, done.returncode, time.monotonic() - start, done.stdout + done.stderr
 
 
+def shard(argv: list[str]) -> tuple[int, int]:
+    """(K, N) from `--shard K/N`, or (1, 1) for every module."""
+    if not argv:
+        return 1, 1
+    if len(argv) != 2 or argv[0] != "--shard" or not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", argv[1]):
+        raise SystemExit("usage: run-tests.py [--shard K/N]")
+    k, n = map(int, argv[1].split("/"))
+    if k > n:
+        raise SystemExit(f"shard {k} of {n} does not exist")
+    return k, n
+
+
 def main() -> None:
+    k, n = shard(sys.argv[1:])
     names = sorted(modules(Path("tests")), key=lambda name: FIRST.index(name) if name in FIRST else len(FIRST))
     if not names:
         raise SystemExit("no test modules found under tests/")
+    # Dealt in turn from the slowest-first order, so FIRST's long modules alternate between the parts.
+    names = names[k - 1::n]
+    if not names:
+        raise SystemExit(f"part {k} of {n} holds no test module")
     workers = os.process_cpu_count() or 1
-    print(f"{len(names)} test modules, {workers} at a time", flush=True)
+    print(f"{len(names)} test modules (part {k} of {n}), {workers} at a time", flush=True)
     results = []
     with ThreadPoolExecutor(workers) as pool:
         for future in as_completed([pool.submit(run, name) for name in names]):
