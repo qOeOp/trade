@@ -127,12 +127,12 @@ def candidate_new(output: str, strategy_id: str, entry_class: str) -> dict:
     directory = _new_temporary(output)
     header = _header_block(TEMPLATES.joinpath(HEADER_TEMPLATE).read_text(encoding="utf-8"))
     stub = STRATEGY_STUB.format(header=header, entry_class=entry_class)
-    try:  # a keyword, or a spelling Python reads as another name, names no class of the stub
+    try:  # a keyword, a spelling Python reads as another name, or a name the stub's code reads (it would rebind it)
+        if entry_class in STUB_NAMES:
+            raise Refusal("ENTRY_CLASS_INVALID", entry_class)
         strategies.check_source(stub.encode(), entry_class)
     except Refusal:
-        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not one Python class name") from None
-    if entry_class in STUB_NAMES:
-        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is a name the scaffold's own code reads")
+        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not a free Python class name") from None
     directory.mkdir(mode=0o700, parents=True)
     (directory / "strategy.py").write_text(stub, encoding="utf-8")
     notes = _workdir_notes(directory, f"{strategy_id}@<revision>")
@@ -489,8 +489,7 @@ COMMANDS = [
         "a new directory under the temporary root with strategy.py (an entry class stub), AGENTS.md and "
         "strategy-header.md; no ledger",
         "output, files",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; ENTRY_CLASS_INVALID (not a Python class name, or one the "
-        "scaffold reads)"),
+        "NOT_TEMPORARY_PATH; PATH_EXISTS; ENTRY_CLASS_INVALID (not a free Python class name)"),
          OUTPUT, option("--strategy-id", required=True, help="strategy ID for the file header"),
          option("--entry-class", default="Strategy1", help="entry class name (default: Strategy1)")),
     command(candidate_list, "candidate", "list", "every candidate with its registration attempts", (
