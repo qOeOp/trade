@@ -41,6 +41,12 @@ FAILURE = {"format": "runtime-failure", "stage": "on_bar", "exception_type": "At
            "traceback": "Traceback (most recent call last):\n", "count": 4}
 
 
+def read_lines(path: Path, offset: int) -> tuple[int, list[dict]]:
+    """The journal after `offset` read whole: the offset reached and the lines."""
+    chunks = list(paper_journal.read_chunks(path, offset))
+    return chunks[-1][0] if chunks else offset, [item for _, lines, _ in chunks for item in lines]
+
+
 def server(daemon) -> tuple[serve.Server, int]:
     found = serve.Server(("127.0.0.1", 0), serve.handler(daemon, frozenset({HOST})))
     threading.Thread(target=found.serve_forever, args=(0.01,), daemon=True).start()
@@ -642,7 +648,7 @@ class RestartTests(unittest.TestCase):
                     run = serve.Daemon._runs(daemon)["runs"][0]
                     seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
                 self.assertEqual(seen, expected)
-                self.assertEqual(compare.held_since(paper_journal.read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
+                self.assertEqual(compare.held_since(read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
                                  expected[-1][0], "paper compare reads the same hold from the whole journal")
 
 
@@ -752,7 +758,7 @@ class ResumeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
             path = Path(root, "events.jsonl")
             write(path, long_journal(40))
-            whole, followed = paper_journal.read_lines(path, 0)[1], serve.Journal()
+            whole, followed = read_lines(path, 0)[1], serve.Journal()
             followed.read(path)
             self.assertGreater(len(followed.marks), 10)
             listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
@@ -761,7 +767,7 @@ class ResumeTests(unittest.TestCase):
                 for offset, count, before, newest in followed.marks:
                     if before < resume.lines and newest <= resume.bars + serve.PRECISION:
                         with self.subTest(held=held, offset=offset):
-                            self.assertEqual(whole[count:], paper_journal.read_lines(path, offset)[1])
+                            self.assertEqual(whole[count:], read_lines(path, offset)[1])
                             self.assertEqual(list(serve.resumed(whole[count:], resume, before)),
                                              list(serve.resumed(whole, resume)))
 
@@ -779,14 +785,14 @@ class ResumeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
             path = Path(root, "events.jsonl")
             write(path, lines, '{"kind": "bar", "wall_ns": 9')
-            whole = paper_journal.read_lines(path, 0)[1]
+            whole = read_lines(path, 0)[1]
             for instrument in ("BTCUSDT-PERP.BINANCE", eth, "SOLUSDT-PERP.BINANCE", None):
                 chunks = list(paper_journal.sent_chunks(path, 0, instrument))
                 with self.subTest(instrument=instrument):
                     self.assertEqual(serve.batch([item for _, chunk, _ in chunks for item in chunk], instrument),
                                      serve.batch(whole, instrument))
                     self.assertEqual(sum(count for _, _, count in chunks), len(whole))
-                    self.assertEqual(chunks[-1][0], paper_journal.read_lines(path, 0)[0])
+                    self.assertEqual(chunks[-1][0], read_lines(path, 0)[0])
 
 
 @unittest.skipUnless(BINARY, SKIP)

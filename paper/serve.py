@@ -704,10 +704,9 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 state_seen, failures_seen, beat, shown = 0.0, 0.0, time.monotonic(), None
                 path = None  # the equity path the stream sent: each readings event carries only what follows it
                 while True:
-                    lines = []
-                    for offset, chunk, count in sent_chunks(directory / "events.jsonl", offset, instrument):
-                        seen += count
-                        lines += chunk
+                    lines: list[dict] = []
+                    for reached, chunk, count in sent_chunks(directory / "events.jsonl", offset, instrument):
+                        offset, seen, lines = reached, seen + count, lines + chunk
                     kept, found = batch(lines, instrument)
                     if kept:
                         self.send_event("lines", kept)

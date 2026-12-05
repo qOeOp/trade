@@ -40,17 +40,9 @@ def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
 
 def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
     """blocks() parsed: each chunk's new offset, its lines and its unreadable count."""
-    for offset, data in blocks(path, offset):
+    for reached, data in blocks(path, offset):
         lines, unreadable = run_journal.journal_lines(data)
-        yield offset, lines, unreadable
-
-
-def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
-    """The complete journal lines appended after `offset`, all at once: the new offset, the lines, the unreadable
-    count. A line still being written is read next time."""
-    chunks = list(read_chunks(path, offset))
-    return (chunks[-1][0] if chunks else offset, [line for _, lines, _ in chunks for line in lines],
-            sum(unreadable for _, _, unreadable in chunks))
+        yield reached, lines, unreadable
 
 
 NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
@@ -127,7 +119,7 @@ def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tup
     other contracts' bars, and for no contract each bar as the contract, time and close batch() takes of it. Each
     chunk's new offset, its lines (in journal order) and how many journal lines it read, those dropped included."""
     wanted = None if instrument is None else b'"instrument_id": ' + json.dumps(instrument).encode()
-    for offset, data in blocks(path, offset):
+    for reached, data in blocks(path, offset):
         lines: list[dict] = []
         count = 0
         for raw in data.splitlines():
@@ -146,7 +138,7 @@ def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tup
             parsed, _ = run_journal.journal_lines(raw)
             count += len(parsed)
             lines += parsed
-        yield offset, lines, count
+        yield reached, lines, count
 
 
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
