@@ -32,13 +32,9 @@ class HelpTests(unittest.TestCase):
                 if not isinstance(action, argparse._HelpAction):
                     with self.subTest(command=f"{noun} {verb}", option=action.option_strings or action.dest):
                         self.assertTrue(action.help)
-
-    def test_every_command_reading_at_a_ledger_commit_lists_its_refusal(self):
-        # db.read_as_of refuses a commit or branch it cannot find UNKNOWN_REF (#4179).
-        for noun, verb, command in _commands(main.build_parser()):
-            if any("--at" in action.option_strings for action in command._actions):
-                with self.subTest(command=f"{noun} {verb}"):
-                    self.assertIn("UNKNOWN_REF", command.format_help())
+                        if "--at" in action.option_strings:
+                            # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
+                            self.assertIn("INVALID_REF, UNKNOWN_REF (--at", " ".join(command.format_help().split()))
 
     def test_version_names_the_pyproject_version(self):
         out = io.StringIO()

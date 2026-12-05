@@ -470,7 +470,7 @@ COMMANDS = [
         "nothing",
         "candidate, strategy_id, revision, source_sha256, entry_class, description, parent, "
         "difference, created_at, ledger_commit",
-        "BAD_REF (not ID@N); UNKNOWN_CANDIDATE; UNKNOWN_REF (--at); LEDGER_CORRUPT (source does not match its "
+        "BAD_REF (not ID@N); UNKNOWN_CANDIDATE; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (source does not match its "
         "hash)"), LEDGER, CANDIDATE, AT),
     command(candidate_export, "candidate", "export", "a candidate's source as a temporary working copy", (
         "the candidate's source at --at (reader); the packaged working directory templates",
@@ -478,7 +478,7 @@ COMMANDS = [
         "it; no ledger write",
         "candidate, source_sha256, path, bytes, ledger_commit, notes (files written)",
         "NOT_TEMPORARY_PATH; PATH_EXISTS (the source, AGENTS.md or strategy-header.md exists); "
-        "UNKNOWN_CANDIDATE, BAD_REF; UNKNOWN_REF (--at); LEDGER_CORRUPT (the file does not reread to the source hash)"), LEDGER,
+        "UNKNOWN_CANDIDATE, BAD_REF; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (the file does not reread to the source hash)"), LEDGER,
          CANDIDATE,
          option("--output", required=True,
                 help="new source file under the temporary root, in a fresh candidate working directory; "
@@ -499,7 +499,7 @@ COMMANDS = [
         "ledger_commit, checker, candidates [{strategy_id, revision, source_sha256, entry_class, "
         "description, parent_source_sha256, parent, difference, created_at, attempts "
         "[{registration_id, trial_id, run_status, availability}], valid_evidence}]; large",
-        "UNKNOWN_REF (--at); a run whose records do not verify is listed as unavailable, not refused"), LEDGER, AT),
+        "INVALID_REF, UNKNOWN_REF (--at); a run whose records do not verify is listed as unavailable, not refused"), LEDGER, AT),
     command(evidence_add, "evidence", "add", "append an evidence bundle", (
         "--file paths (a directory is walked; links refused) and --note (stored as note.md)",
         "one evidence bundle and its files (writer); the same name and content again is a replay",
@@ -514,7 +514,7 @@ COMMANDS = [
         "any bundle at --at (reader), product namespaces included; every hash is recomputed",
         "the bundle's files into a new directory under the temporary root; no ledger write",
         "bundle, at_commit, path, files [{name, sha256, bytes}]",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; UNKNOWN_REF (--at); LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
+        "NOT_TEMPORARY_PATH; PATH_EXISTS; UNKNOWN_BUNDLE; INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT (a file does not match its hash)"), LEDGER,
          option("--bundle", required=True, help="bundle name"), OUTPUT, AT),
     command(judgment_add, "judgment", "add", "append one judgment", (
         "--body (a regular UTF-8 file); the line, subjects and superseded judgment (writer, head)",
@@ -544,7 +544,7 @@ COMMANDS = [
         "graph draws, oldest first; a recommendation is the latest current judgment's version, since the first of the "
         "latest judgments naming it, and its latest sealed research run on the line read as the graph reads it "
         "(measures only while it is eligible)",
-        "UNKNOWN_REF (--at)"), LEDGER,
+        "INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--all", action="store_true", help="list the closed lines too"),
          option("--full", action="store_true", help="add each closed line's closing summary (up to 32 KiB a line; "
                 "one line's is also `line.summary` of research state --line)"),
@@ -678,7 +678,7 @@ COMMANDS = [
         "a control gives evidence and attribution null with a reason; large (one entry per trade pair)",
         "REGISTRATION_UNKNOWN (no such research registration); RUN_NOT_IN_GRID; UNKNOWN_RUN; RUN_NOT_PASSED, "
         "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (either side); CLOCK_MISMATCH; "
-        "COMPARISON_UNAVAILABLE (too few usable days); UNKNOWN_REF (--at)"), LEDGER,
+        "COMPARISON_UNAVAILABLE (too few usable days); INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--registration", required=True, type=int, help="research registration ID"),
          option("--trial-id", required=True, type=int, help="a grid run of that registration"), AT),
     command(research_status, "research", "status", "research fact counts and the line's comparison table", (
@@ -715,7 +715,7 @@ COMMANDS = [
         "breakeven_fee_multiple, alpha_basket and beta_basket are shown only), candidates (those of the line's identity, which a "
         "recommendation names), without_economic_evidence; null without a line)",
         "LINE_UNKNOWN (--line); "
-        "UNKNOWN_REF (--at)"), LEDGER,
+        "INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--line", help="research line name of the comparison table (default: the only open line)"), AT),
     command(research_state, "research", "state", "the line record and its current judgments", (
         "the line record, targets, judgments, trials and source reviews at --at (reader); whether the active "
@@ -735,7 +735,7 @@ COMMANDS = [
         "raised), judgment_history, earlier, facts (candidate list and research status, with --full), next_actions (the steps the gates call for: `line select`, --line, or each gate's repair; empty without a gate); line.ledger_commit is the commit "
         "read, not the "
         "line's own; large with --full",
-        "LINE_UNKNOWN (--line is no research line); UNKNOWN_REF (--at); LEDGER_UNAVAILABLE, LEDGER_PERMISSION, "
+        "LINE_UNKNOWN (--line is no research line); INVALID_REF, UNKNOWN_REF (--at); LEDGER_UNAVAILABLE, LEDGER_PERMISSION, "
         "SCHEMA_MISMATCH"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
          option("--history", action="store_true",
@@ -765,7 +765,7 @@ COMMANDS = [
         "so their order is no comparison; the first value is the best of runs_listed runs, which no ledger-wide "
         "multiple-testing reading adjusts (a line's is `research status` multiple_testing); ordered by drawdown, runs "
         "that barely trade come first (read cycles). Targets are listed as stated, never compared with a run",
-        "LINE_UNKNOWN (--line); UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
+        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
          option("--line", help="only that line's comparison table (default: the open lines' runs)"),
          option("--by", choices=RUN_MEASURES, help="order by this measure (default: by trial ID)"),
          option("--limit", type=_count, help="keep the first N runs (default: all)"), AT),
@@ -805,13 +805,13 @@ COMMANDS = [
         "missing; then a part short of the targets still decides (false, judged_on that part), else meets_targets and judged_on are null. "
         "A falsification test, not "
         "out-of-sample validation; picking by it is a choice among `participants` candidates",
-        "LINE_UNKNOWN; UNKNOWN_REF (--at); MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
+        "LINE_UNKNOWN; INVALID_REF, UNKNOWN_REF (--at); MARKET_DAY_UNRESOLVED (the market)"), LEDGER, MARKET,
          option("--line", help="one research line (default: every line with history trials)"), AT),
     command(research_unchanged, "research", "unchanged", "whether a line's graph is the same at two ledger commits", (
         "what changed between --since and --at, with the line's versions, trials, registrations and reviews (reader)",
         "nothing",
         "unchanged, reason (what reaches the line, or null), since, ledger_commit",
-        "LINE_UNKNOWN (--line); UNKNOWN_REF (--at, --since)"),
+        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--at, --since)"),
          LEDGER, option("--line", required=True, help="research line name"),
          option("--since", required=True, help="the ledger commit of the graph held"), AT,
          epilog="From what changed between the commits, without drawing: any change it does not recognize answers "
@@ -822,7 +822,7 @@ COMMANDS = [
         "trial_counts (research_trials, all_purpose_trials, sweep_variants, trials_with_sweeps, "
         "as `research graph` gives them; null before the line's "
         "first research trial), ledger_commit",
-        "LINE_UNKNOWN (--line); UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
+        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
          option("--line", required=True, help="research line name"), AT,
          epilog="They cover the whole ledger's trials on the line's contracts, so they move with trials the rest of "
                 "the graph never reads. Lets the IDE keep a graph it holds and still show them. Writes nothing."),
@@ -834,7 +834,7 @@ COMMANDS = [
         "ledger_commit; multiple_testing (as `research status`; null before the line's first research trial); "
         "deflated_sharpe (by trial ID, each of the line's passed research runs with economic evidence: "
         "{effective_trials, trials_with_sweeps}, null before the line's first research trial)",
-        "LINE_UNKNOWN (--line); UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
+        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--at); LEDGER_CORRUPT"), LEDGER,
          option("--line", required=True, help="research line name"), AT,
          epilog="Without the comparison table and the market read behind it: lets the IDE show them beside a run. "
                 "Writes nothing."),
@@ -846,7 +846,7 @@ COMMANDS = [
         "the gates `research state` reads before the next registration), candidates [{id, parent, "
         "source, trials, comparison, reviews, status, ...}], events, gaps; large (every candidate's source)",
         "RESEARCH_LINE_REQUIRED (no open line); LINE_AMBIGUOUS (several open lines and no --line); "
-        "LINE_UNKNOWN (--line); UNKNOWN_REF (--at, --since); "
+        "LINE_UNKNOWN (--line); INVALID_REF, UNKNOWN_REF (--at, --since); "
         "MARKET_UNREACHABLE (other comparison refusals only leave a comparison null)"),
          LEDGER, option("--line", help="research line name (default: the only open line)"),
          option("--since", help="ledger commit where the scope under study starts"),
@@ -867,7 +867,7 @@ COMMANDS = [
         "one registered run, its control and their source reviews at --at (reader); market daily returns",
         "nothing",
         "comparison: the object `research graph` gives that version, or null when it has none",
-        "UNKNOWN_REF (--at); MARKET_UNREACHABLE (other comparison refusals give comparison null)"),
+        "INVALID_REF, UNKNOWN_REF (--at); MARKET_UNREACHABLE (other comparison refusals give comparison null)"),
          LEDGER, option("--registration", type=int, required=True, help="the research registration ID"),
          option("--trial-id", type=int, required=True, help="the registered run"), AT,
          epilog="Names the version by its registration and its last research run. Writes nothing."),
@@ -925,7 +925,7 @@ COMMANDS = [
         "p_one_sided, p_holm, ...}]}, "
         "same_candidate_registrations, limitations (UNWITNESSED, UNBOUND, UNFINISHED, NO_SINGLE_TEST, "
         "FAMILY_PROVISIONAL)",
-        "REGISTRATION_UNKNOWN; LEDGER_CORRUPT (the binding names a missing trial); UNKNOWN_REF (--at)"), LEDGER,
+        "REGISTRATION_UNKNOWN; LEDGER_CORRUPT (the binding names a missing trial); INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--validation", required=True, type=int, help="validation registration ID"), AT,
          epilog="The same measures and masking as development reports, with intervals, p and the Holm correction "
                 "over the window's registrations; no verdict."),

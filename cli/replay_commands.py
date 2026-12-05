@@ -216,7 +216,7 @@ COMMANDS = [
         "runtime_failures, audit, reports, reports_verified; directory is marked unverified; review gives "
         "trial_id, candidate, review_directory, files, ledger_commit",
         "UNKNOWN_RUN (an explore trial or no run); RUN_NOT_PASSED, ECONOMIC_EVIDENCE_UNAVAILABLE (tables); "
-        "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_PARSE_FAILED; UNKNOWN_REF (--at)"), LEDGER,
+        "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_PARSE_FAILED; INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--trial-id", type=int, help="trial holding a sealed result or original precheck"),
          option("--directory", help="original cache with --trial-id (a precheck's, or the one replay run --output "
                                     "kept); otherwise an unverified directory"),
