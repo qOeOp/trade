@@ -199,9 +199,11 @@ def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
         state.append(root / "account.jsonl", "released", run_id, reason="never_armed")
 
 
-def _released_unarmed(root: Path, run_id: str) -> bool:
+def _released_unarmed(root: Path, run_id: str, launch: dict) -> bool:
+    """A never_armed release of the latest launch; one before it (a Start that failed before launching) says nothing
+    about that launch (#4134)."""
     return any(row["event"] == "released" and row["run_id"] == run_id and row.get("reason") == "never_armed"
-               for row in state.events(root / "account.jsonl"))
+               and row["observed_ns"] >= launch["observed_ns"] for row in state.events(root / "account.jsonl"))
 
 
 def since_removal(directory: Path) -> list[dict]:
@@ -653,7 +655,7 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     flat = _flat(directory, run_id) if launch and actual and actual["State"].get("ExitCode") == 0 else None
     running = bool(actual and actual["State"].get("Running"))
     result = ("running" if running else flat if flat
-              else "not_armed" if launch and _released_unarmed(root, run_id)
+              else "not_armed" if launch and _released_unarmed(root, run_id, launch)
               else "interrupted" if actual and _interrupted(directory, launch, actual)
               else "unresolved" if launch else "prepared")
     if launch and launch["mode"] == "preflight" and actual and not running:
