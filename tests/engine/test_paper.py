@@ -561,7 +561,7 @@ class PauseTests(unittest.TestCase):
         source = SimpleNamespace(_paper_membership=SimpleNamespace(member_at=lambda _: True))
         session = SimpleNamespace(submitted=mock.Mock(return_value="O-1 is a MARKET order"))
         found = SimpleNamespace(is_reduce_only=False)
-        with mock.patch.object(paper, "SESSION", session):
+        with mock.patch.object(paper, "SESSION", session), mock.patch.object(paper, "violation", return_value=None):
             self.assertIsNone(paper._PaperConfigured.submit_order(source, found))  # type: ignore[arg-type]
         session.submitted.assert_called_once_with(found)
         # Nor does a cancel or a position close the session refuses.
