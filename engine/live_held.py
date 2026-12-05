@@ -30,12 +30,9 @@ def held_cover(snapshot: dict) -> dict:
         closing: dict[tuple[str, str], list[protection.Order]] = {}
         entries = []
         for row in (*snapshot["orders"], *snapshot["algo_orders"]):
-            side = row.get("positionSide", "BOTH")
-            if side in ("LONG", "SHORT"):
-                closes = row["side"] == ("SELL" if side == "LONG" else "BUY")
-            else:  # a one-way row names no side: a reduce-only order closes the side opposite its own
-                closes = row.get("reduceOnly") is True or row.get("closePosition") is True
-                side = "LONG" if (row["side"] == "SELL") == closes else "SHORT"
+            # Live admits only hedge-mode accounts (engine.live_venue): a row of another side cannot be judged.
+            side = {"LONG": "LONG", "SHORT": "SHORT"}[row["positionSide"]]
+            closes = row["side"] == ("SELL" if side == "LONG" else "BUY")
             key = (row["symbol"], side)
             if not closes:
                 entries.append({"symbol": row["symbol"], "side": side})
