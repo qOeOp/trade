@@ -5,6 +5,7 @@ import { paperHeld } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
 import { deleteDialog, deletePaper, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
+import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
 import { Skeleton } from "../../ui/Missing";
@@ -52,7 +53,7 @@ function StartDialog({ candidate }: { candidate: string }) {
         </span>
       </label>
       <label className="flex items-center gap-2">
-        <input type="checkbox" checked={pool} onChange={(e) => setPool(e.target.checked)} className="accent-(--focus)" />
+        <Checkbox checked={pool} onChange={(e) => setPool(e.target.checked)} />
         Every member of the current month's universe
       </label>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-fg-muted">
