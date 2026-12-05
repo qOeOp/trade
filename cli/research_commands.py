@@ -294,9 +294,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     backup as behind until a sync succeeds."""
     from report import history as report_history
     with db.connect(profile, "reader") as conn:
-        own = str(lines.read_line(conn, line)["market_day"])
-    # Planned at the line's own market day, where `line history` runs by default (#4549): at a later day the forward
-    # segment can reach past what that default replayed.
+        own = str(lines.read_line(conn, line)["market_day"])  # where `line history` runs by default (#4549)
     closed = lines.close_line(profile, line, summary, report_history.market_days(market, own), report_history.qualified)
     if profile.backup_root is None:
         return {**closed, "backup": None}
