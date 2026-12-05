@@ -60,8 +60,10 @@ class Probe(Strategy):
         self.submit_order(stop, position_id=position.id)
 
     def on_position_closed(self, event):
-        for order in self.cache.orders_open(instrument_id=self.iid, strategy_id=self.strategy_id):
-            self.cancel_order(order.client_order_id)
+        # Only the closed position's own orders: another position's close, as a STOP sends one per position, stays.
+        for order in self.cache.orders_for_position(event.position_id):
+            if order.is_open:
+                self.cancel_order(order.client_order_id)
 
     def on_order_event(self, event):
         print(f"probe order {type(event).__name__} {event.client_order_id}", flush=True)
