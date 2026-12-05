@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 from deploy.paper_host import PAPER, PaperHost, route_config, route_name
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, WEB, Config
+from deploy.release_host import LEDGER, WEB, Config, DockerFailure, HostCondition, ReaderFailure
 
 A, B, C = (letter * 40 for letter in "abc")
 TARGET = {
@@ -33,6 +33,9 @@ class Host:
         self.web = Mock()
         self.web.disk_route.return_value = WEB + A  # the Web release has not committed B
         self.unread = {}  # PaperHost.generations: the databases the candidate's code does not read
+        self.restarts = {}  # Docker's restart-policy restarts of a controller since it was last started
+        self.down = {}  # controller: the failure its probe raises, never an answer
+        self.changed = False  # a protected container changed
 
     def exists(self, name):
         return name in self.running
@@ -41,7 +44,7 @@ class Host:
         return self.inspect(name)
 
     def inspect(self, name):
-        return {"running": self.running[name], "image": TARGET["service"]}
+        return {"running": self.running[name], "image": TARGET["service"], "restarts": self.restarts.get(name, 0)}
 
     def stop_runs(self):
         return []  # the routed controller holds no open run (deploy/generation.py Generation.sealing)
@@ -94,8 +97,12 @@ class Host:
         self.running[name] = False
 
     def warm_controller(self, name, protected):
+        if self.changed:
+            raise HostCondition("protected container changed during release")
         if self.failure == "warm" and name == PAPER + B:
             raise RuntimeError("candidate never became ready")
+        if name in self.down:
+            raise self.down[name]
 
     def switch(self, name, freeze=None):
         self.live = route_config(name, freeze)
@@ -112,6 +119,8 @@ class Host:
 
     def controller_health(self, name):
         assert self.running[name]
+        if name in self.down:
+            raise self.down[name]
 
     @contextmanager
     def barrier(self, service):
@@ -233,6 +242,36 @@ class PaperReleaseTests(unittest.TestCase):
         self.assertFalse(self.host.running[PAPER + A])
         self.assertFalse(self.release.transaction.exists())
         self.assertFalse(self.release.failed.exists())
+
+    def test_a_rollback_to_a_controller_that_cannot_stay_up_completes_and_one_that_stays_up_keeps_the_journal(self):
+        """qOeOp/trade#4575: the previous controller is OOM-killed in a loop by its own image, so it never answers.
+        Holding the journal cannot repair it and blocks the newer version that does; one that does not answer
+        but is not restarting on its own keeps the journal, as does a changed protected container."""
+        for silent in (DockerFailure("exec", 137, ""), ReaderFailure("Paper controller", "/api/paper/runs", "URLError")):
+            with self.subTest(silent=silent):
+                self.setUp()
+                self.host.down = {PAPER + A: silent}
+                self.host.restarts[PAPER + A] = 473
+                self.host.failure = "observe"
+                with self.assertRaisesRegex(RuntimeError, "bad observation"):
+                    self.apply()
+                self.assertEqual((self.host.disk, self.host.live), (route_config(PAPER + A),) * 2)
+                self.assertTrue(self.host.running[PAPER + A])
+                self.assertFalse(self.host.running[PAPER + B])
+                self.assertTrue((self.release.failed / B).exists())
+                self.assertFalse(self.release.transaction.exists())
+        wrong = ReaderFailure("Paper controller", "/api/paper/health", "another active state")
+        for change in ("not restarting", "answers wrongly", "protected"):
+            with self.subTest(change=change):
+                self.setUp()
+                self.host.down = {PAPER + A: wrong if change == "answers wrongly" else DockerFailure("exec", 137, "")}
+                self.host.restarts[PAPER + A] = 0 if change == "not restarting" else 473
+                self.host.failure = "observe"
+                self.host.changed = change == "protected"
+                with self.assertRaisesRegex(RuntimeError, "docker exec failed|active state|protected container"):
+                    self.apply()
+                self.assertTrue(self.release.transaction.exists())
+                self.assertFalse(self.release.failed.exists())
 
     def test_rolling_forward_never_overwrites_an_independent_route(self):
         plan = self.release.prepare(TARGET)

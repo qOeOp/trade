@@ -665,26 +665,26 @@ class DockerHost:
             raise ReaderFailure("routed Web" if routed else "Web", path, answered(value))
         return value
 
-    def lines(self, name: str) -> list[str]:
-        """The research lines a candidate draws before it serves: those of active Paper runs, else the newest.
-        Empty while the research ledger it read has no line yet (a new ledger): there is no graph to warm."""
+    def lines(self, name: str, paper: bool = True) -> list[str]:
+        """The research lines a candidate draws before it serves: those of active Paper runs (unless `paper` is False,
+        PaperRelease.serving), else the newest. Empty on a ledger with no line yet: there is no graph to warm."""
         lines = self.answer(name, "/api/lines")["lines"]
         if not lines:
             return []
         active = [
             run["candidate"]
-            for run in self.answer(name, "/api/paper/runs")["runs"]
+            for run in (self.answer(name, "/api/paper/runs")["runs"] if paper else [])
             if run["state"] in {"running", "stopping", "ended", "unsealed"}
         ]
         found = {line["name"] for line in lines if any(candidate in line["candidates"] for candidate in active)}
         return sorted(found or {max(lines, key=lambda line: line["created_at"])["name"]})
 
-    def health(self, name: str, lines: list[str], routed: bool = False, live: bool = True) -> None:
+    def health(self, name: str, lines: list[str], routed: bool = False, live: bool = True, paper: bool = True) -> None:
         """`live` False leaves out /api/live: a caller holding the Live account lock (Live barrier) would wait on
-        itself there, since the listing reads under that lock (live/state.py reading)."""
+        itself there, since the listing reads under that lock (live/state.py reading). `paper`: `lines`."""
         self.agent()
         for path in [
-            "/api/paper/health",
+            *(["/api/paper/health"] if paper else []),
             "/api/overview/health",
             "/api/agent/health",
             "/api/agent/agents",
@@ -698,7 +698,7 @@ class DockerHost:
             if not self.probe(name, f"/api/view?line={quote(line)}", routed).get("ready"):
                 raise RuntimeError("candidate research graph is still warming")
 
-    def warm(self, name: str, protected: dict) -> list[str]:
+    def warm(self, name: str, protected: dict, paper: bool = True) -> list[str]:
         lines: list[str] = []
 
         def guard() -> None:
@@ -707,8 +707,8 @@ class DockerHost:
                 raise RuntimeError("candidate stopped before readiness")
 
         def check() -> list[str]:
-            lines[:] = lines or self.lines(name)
-            self.health(name, lines)
+            lines[:] = lines or self.lines(name, paper)
+            self.health(name, lines, paper=paper)
             return lines
 
         return until_ready(check, WARM_SECONDS, PROBE_SECONDS, guard,
