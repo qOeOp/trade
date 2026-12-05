@@ -27,6 +27,8 @@ export type Facts = {
 const digits = (n: number) => (Math.abs(n) * 100).toFixed(2);
 const pct = (n: number, places = 2) => `${(Math.abs(n) * 100).toFixed(places)}%`;
 const sign = (n: number, plus = true) => (n > 0 && plus ? "+" : n < 0 ? "−" : "");
+/** A profit factor; with wins and no losing trade it has no finite value, which "-" (not available) would hide. */
+const factor = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "No losses");
 const shown = (n: N, text: (n: number) => ReactNode, busy = false) => (n == null ? (busy ? <Skeleton /> : <Missing />) : text(n));
 const amount = (n: N, busy = false) => shown(n, (v) => <span className={pnlClass(v, 2)}>{signed(v)}</span>, busy);
 const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <span className={ok ? "text-meets-fg" : "text-misses-fg"}>{ok ? yes : no}</span>;
@@ -81,7 +83,7 @@ function Ledger({ f }: { f: Facts }) {
     ] },
     ...f.sharpe === undefined && f.winRate === undefined && !t ? [] : [{ title: "Ratios", rows: [
       { name: "Sharpe", ...num(f.sharpe ?? null, (n) => `${sign(n, false)}${Math.abs(n).toFixed(2)}`, undefined, f.reading) },
-      ...t ? [{ name: "Profit factor", ...num(t.pf, (n) => n.toFixed(2), undefined, t.stale) }] : [],
+      ...t ? [{ name: "Profit factor", ...num(t.pf, factor, undefined, t.stale) }] : [],
       { name: f.plans ? "Plan win rate" : "Win rate", ...num(f.winRate ?? null, digits, "%", f.reading) },
     ] }],
     ...t ? [
@@ -135,7 +137,7 @@ function Strip({ f }: { f: Facts }) {
   const groups: { title: string; aside?: string; cells: Cell[] }[] = [
     { title: "Returns", aside: f.minimum === null ? undefined : `minimum ${pct(f.minimum, 0)} a year`, cells: [
       { name: "Annual return", value: annual }, { name: "Sharpe", value: shown(f.sharpe ?? null, (n) => `${sign(n, false)}${Math.abs(n).toFixed(2)}`, f.reading) },
-      ...t ? [{ name: "Profit factor", value: shown(t.pf, (n) => n.toFixed(2), t.stale) }] : [], { name: f.plans ? "Plan win rate" : "Win rate", value: shown(f.winRate ?? null, pct, f.reading) }] },
+      ...t ? [{ name: "Profit factor", value: shown(t.pf, factor, t.stale) }] : [], { name: f.plans ? "Plan win rate" : "Win rate", value: shown(f.winRate ?? null, pct, f.reading) }] },
     ...t ? [
       { title: "Trades", aside: "USDT", cells: [{ name: "Average win", value: amount(t.avgWin, t.stale) }, { name: "Average loss", value: amount(t.avgLoss, t.stale) },
         { name: "Per trade", value: amount(t.perTrade, t.stale) }, { name: "Losing streak", value: shown(t.streak, (n) => `${n}`, t.stale) }] },

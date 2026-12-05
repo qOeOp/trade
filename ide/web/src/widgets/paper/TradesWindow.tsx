@@ -88,7 +88,7 @@ export function TradesWindow() {
     return <Note>{backtestNote(backtest, trial?.trial_id ?? 0) ?? ""}</Note>;
   }
   if (!s) {
-    if (service === "absent") return <Note>Paper runs are not served by this IDE</Note>;
+    if (service === "absent") return <Note>No paper run</Note>;  // the Runs page says why
     if (service === "offline") return <Note>Paper service offline. Reconnecting automatically.</Note>;
     if (stage === null && service !== "checking") return <Note>No research run and no paper run</Note>;
     return <TableSkeleton rows={4} />;
