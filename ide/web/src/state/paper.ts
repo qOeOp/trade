@@ -96,15 +96,17 @@ async function poll(): Promise<void> {
   missed = 0;
   paperService.set("present");
   await refreshRuns();
+  // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
+  // except those this page is sending now.
+  await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
 }
 
 /** With a daemon behind the page's server, follows it: its runs while it answers, its health while not. */
 export async function detectPaperService(): Promise<void> {
   await polled(poll, () => paperService.get() === "absent" ? null : phoneNow() ? PHONE_POLL_MS : POLL_MS).read();
-  if (paperService.get() === "present") await Promise.all(unconfirmedStarts().map(checkStart));
 }
 
-async function checkStart(p: PendingStart): Promise<void> { // an earlier page's unanswered start, never resent
+async function checkStart(p: PendingStart): Promise<void> { // an unanswered start, never resent
   const prior = await paperApi<{ run: unknown }>(`/starts?op_id=${encodeURIComponent(p.op_id)}`).catch(() => null);
   if (prior?.run) confirmStart(p.op_id);
   else if (prior) say(`Paper start not confirmed · ${p.candidate} · start it again if no run appears`, true);
