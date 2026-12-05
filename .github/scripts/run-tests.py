@@ -72,6 +72,8 @@ def main() -> None:
         raise SystemExit("no test modules found under tests/")
     # Dealt in turn from the slowest-first order, so FIRST's long modules alternate between the parts.
     names = names[k - 1::n]
+    if not names:
+        raise SystemExit(f"part {k} of {n} holds no test module")
     workers = os.process_cpu_count() or 1
     print(f"{len(names)} test modules (part {k} of {n}), {workers} at a time", flush=True)
     results = []
