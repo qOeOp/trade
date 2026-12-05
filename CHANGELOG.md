@@ -45,6 +45,42 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.7 (2026-12-05)
+
+- `doctor.py run` runs its command in a detached worktree of `--tree`, the working directory and first on the import
+  path, as `probe` does, and its row and the report name that tree; before, it ran in the caller's checkout, which
+  could be another revision than the audited tree it was credited to. A relative `--artifact` is the tree's (#4208).
+- `doctor.py`'s audited tree gets a copy of a Next package's install (an APFS clone on macOS) instead of a link to
+  another checkout's, which Turbopack refuses, so `docs-site` builds in it; Node reach drops a script URL's query and
+  skips `.next/` build output (#4475).
+- The IDE History page shows what `research history` already returned and the page dropped: the Veto verdict's hover
+  names the whole years of the line a participant's data does not cover whole (`uncovered`, read in no verdict), and a
+  cell's hover names its segment's other history trials (`superseded`: an invalid run replayed again, or a rerun that
+  never ran) (#4179).
+- A strategy source that reaches a native `subscribe_*`, `unsubscribe_*` or `request_*` through `super()` or a
+  strategy class (`Strategy.request_bars(self, ...)`) is refused at load as `SUBSCRIPTION_OUTSIDE_CONTRACT`, as an
+  order command reached that way is `ORDER_RULE`. Such a call skipped the run's subscription contract, the warm-up
+  and Paper's subscription journal with no breach recorded; a source calls them on the instance (#4500).
+- Paper and Live give the source one funding update per settlement after a live feed gap spanning several (#4532).
+  The feed's first estimate after the gap carries only the latest settlement's rate; each settlement the gap passed
+  now reaches `on_funding_rate` (and Paper's journal) with the rate Binance published, as a replay streams them, read
+  only when that first estimate comes an hour or more after the settlement named before the gap. One Binance has not
+  listed yet keeps the stream's rate.
+- A Paper run stopped before its start time T is now sealed with `AUDIT_NOT_RUN`. It used to be sealed with
+  `AUDIT_FINDINGS` (`DATA_ENDS_WITHOUT_TERMINATION`) from an audit window after a T it never reached. A run that
+  reached T is audited as before (#4533).
+- A replay whose process is killed outright (SIGKILL, which Antigravity's Stop sends to the whole process group, or
+  any signal `line history`'s worker threads cannot catch) no longer leaves its stage containers running and its
+  trial with neither a capture nor a run. Each replay starts a small watch in a session of its own; when the replay's
+  process ends without sealing, the watch stops the trial's containers by name and seals the capture as interrupted,
+  so a research registration can be retried with `retry_of` and a closing history test reruns the segment without
+  an orphaned container (#4559). A trial killed before its first process record is written stays as before.
+- `research graph`, and every report that derives the measures of a line's runs (`research multiple-testing` and
+  `research runs` among them), read those runs in batches of at most 100,000 series rows (daily returns and position
+  cycles) instead of all at once or 100 runs at a time, so the graph of a large pool line builds within the Web's
+  memory limit; what they show is unchanged. A synthetic 60-run line of 10,000 cycles each held 1027 MiB of rows in
+  the graph's read, now 170 MiB, which no longer grows with the number of runs (#4560).
+
 ## 0.6.6 (2026-12-05)
 
 - A Paper or Live run no longer holds its warm-up's reads for its whole life: once an instance has warmed up, its
