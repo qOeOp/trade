@@ -268,6 +268,21 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     return known[len(known) - count:], [update for update in seen if update.ts_event > at]
 
 
+def published_settlements(instrument_id, settled_ns: int, next_ns: int, proxy_url: str | None,
+                          get=klines.get_json, base: str | None = None) -> list[tuple[int, str | None]]:
+    """engine.cadence.Cadence.published: after a live feed gap, the settlements from `settled_ns` (the one named before
+    it) through the latest before `next_ns` (the one named after it) by the contract's funding interval now (Binance
+    changes it only after a settlement): (settlement hour, rate) as Binance published them, the latest with None, its
+    rate the stream's. Only the latest when that is `settled_ns`."""
+    interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
+    latest = next_ns - interval
+    if latest <= settled_ns:
+        return [(settled_ns, None)]
+    held = TABLE.settled(klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS,
+                         (latest - HOUR_NS // 2) // klines.NS_PER_MS, proxy_url, get, base)
+    return [*((_slot(stamp * klines.NS_PER_MS), rate) for stamp, rate in held), (latest, None)]
+
+
 def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,
           get=klines.get_json, funding: int = 0, follow: bool = False,
           since: dict[str, int] | None = None, base: str | None = None, prime: bool = False):

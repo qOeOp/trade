@@ -336,6 +336,9 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks["_runner_reads_funding"] = funding is not None
     if funding:
         callbacks["_warming_settled"] = _gated("on_funding_rate", funding)
+    Cadence.published = functools.partial(history.published_settlements,
+                                           proxy_url=session.manifest["config"].get("proxy_url"),
+                                           base=VENUES[session.manifest["config"]["environment"]]["rest"])
     for name in ("on_mark_price", "on_funding_rate"):  # as a replay gives them (engine.cadence)
         if callbacks.get(name):
             callbacks[name] = Cadence.wrap(name, "_live_cadence", _deliver(callbacks[name]))

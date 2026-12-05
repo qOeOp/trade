@@ -19,7 +19,7 @@ from unittest import mock
 from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 
-from engine import klines, membership as membership_months, paper, paper_session, realtime
+from engine import history, klines, membership as membership_months, paper, paper_session, realtime
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
@@ -1021,13 +1021,12 @@ class CadenceTests(unittest.TestCase):
     def test_one_funding_update_per_settlement_stamped_at_the_settlement(self):
         cadence = Cadence()
         settlement, following = DAY + 8 * 3600 * 10**9, DAY + 16 * 3600 * 10**9
-        self.assertIsNone(cadence.funding(estimate(DAY + 1, settlement)))
-        self.assertIsNone(cadence.funding(estimate(DAY + 2, settlement)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 1, settlement)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 2, settlement)))
         # #4224: an estimate whose next funding time Binance sent as 0 (Nautilus: None) does not forget the settlement
-        self.assertIsNone(cadence.funding(estimate(DAY + 3, None)))
-        settled = cadence.funding(estimate(settlement + 3, following, "0.0002"))
-        self.assertIsNone(cadence.funding(estimate(settlement + 4, following)))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 3, None)))
+        [settled] = cadence.funding(estimate(settlement + 3, following, "0.0002"))
+        self.assertEqual([], cadence.funding(estimate(settlement + 4, following)))
         self.assertEqual((settled.ts_event, settled.ts_init, settled.next_funding_ns, settled.rate),
                          (settlement, settlement + 3, settlement, Decimal("0.0002")))
 
@@ -1037,15 +1036,35 @@ class CadenceTests(unittest.TestCase):
         00:00 is no settlement at 21:00, and the replay streams none; the next is 00:00's."""
         hour = 3600 * 10**9
         cadence = Cadence()
-        self.assertIsNone(cadence.funding(estimate(DAY + 19 * hour + 5, DAY + 20 * hour)))
-        settled = cadence.funding(estimate(DAY + 20 * hour + 3, DAY + 21 * hour))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 19 * hour + 5, DAY + 20 * hour)))
+        [settled] = cadence.funding(estimate(DAY + 20 * hour + 3, DAY + 21 * hour))
         self.assertEqual(settled.ts_event, DAY + 20 * hour)
-        self.assertIsNone(cadence.funding(estimate(DAY + 20 * hour + MINUTE_NS, DAY + 24 * hour)))
-        self.assertIsNone(cadence.funding(estimate(DAY + 23 * hour, DAY + 24 * hour)))
-        settled = cadence.funding(estimate(DAY + 24 * hour + 4, DAY + 28 * hour))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 20 * hour + MINUTE_NS, DAY + 24 * hour)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 23 * hour, DAY + 24 * hour)))
+        [settled] = cadence.funding(estimate(DAY + 24 * hour + 4, DAY + 28 * hour))
         self.assertEqual(settled.ts_event, DAY + 24 * hour)
+
+
+    def test_a_feed_gap_past_two_settlements_gives_each_with_its_published_rate(self):
+        """#4532: a 1-hour contract's feed silent 70 minutes past 00:00 named 00:00 before the gap and 02:00 after it;
+        the replay streams 00:00's and 01:00's settlements, 00:00's at the rate Binance published."""
+        hour, settlement = 3600 * 10**9, 1767225600 * 10**9  # 2026-01-01 00:00 UTC
+
+        def get(url, _proxy):
+            if "fundingInfo" in url:
+                return [{"symbol": "BTCUSDT", "fundingIntervalHours": 1}]
+            return [{"symbol": "BTCUSDT", "fundingTime": (settlement + hour * n) // 10**6 + 4, "fundingRate": rate}
+                    for n, rate in ((0, "0.00030000"), (1, "0.00020000"))]
+        cadence = Cadence()
+        with mock.patch.object(Cadence, "published",
+                               functools.partial(history.published_settlements, proxy_url=None, get=get)):
+            self.assertEqual([], cadence.funding(estimate(settlement - 5 * MINUTE_NS, settlement)))
+            passed = cadence.funding(estimate(settlement + 70 * MINUTE_NS, settlement + 2 * hour, "0.0002"))
+            self.assertEqual([], cadence.funding(estimate(settlement + 71 * MINUTE_NS, settlement + 2 * hour)))
+        history.clear()
+        self.assertEqual([(update.ts_event, update.next_funding_ns, update.rate) for update in passed],
+                         [(settlement, settlement, Decimal("0.0003")),
+                          (settlement + hour, settlement + hour, Decimal("0.0002"))])
 
 
 class PlanTests(unittest.TestCase):
