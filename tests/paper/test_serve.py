@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import gzip
 import http.client
@@ -215,7 +216,7 @@ class JournalTests(unittest.TestCase):
             found = serve.Journal()
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
-        self.assertFalse(any(item["kind"] == "bar" for item in found.lines))
+        self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
@@ -225,6 +226,32 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(live["missing_bars"], 1)
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
+
+    def test_funding_is_settled_on_the_positions_held_then_not_those_held_at_the_end(self):
+        """#4192: with every bar dropped, each settlement took the journal's last positions: P-1, held across it and
+        closed after, paid nothing, and P-2, opened after it, was charged."""
+        iid = "BTCUSDT-PERP.BINANCE"
+        bar = lambda close: line("bar", close, instrument_id=iid, ts_event=close - 10**6)  # noqa: E731
+        lines = [*journal(), bar(START + 3 * MINUTE), bar(START + 4 * MINUTE),
+                 line("position", START + 4 * MINUTE, type="PositionClosed", instrument_id=iid, position_id="P-1",
+                      signed_qty="0"),
+                 bar(START + 5 * MINUTE),
+                 line("position", START + 5 * MINUTE, type="PositionOpened", instrument_id=iid, position_id="P-2",
+                      side="SHORT", quantity="0.02"),
+                 snapshot(START + 5 * MINUTE, "99990", "0")]
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
+        self.assertEqual(Decimal(sealed["funding_usdt"]), Decimal("-0.1"))  # a long 0.01 at 100000 x 0.0001
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "events.jsonl")
+            write(path, lines)
+            running = serve.Journal()
+            running.read(path)
+        captured = serve.Journal()
+        captured.add(lines)  # how a sealed run's stream reads its capture
+        keys = ("funding_usdt", "final_equity_usdt", "total_return", "max_drawdown")
+        for found in (running, captured):
+            self.assertEqual({key: serve.readings(ROW, found)[key] for key in keys}, {key: sealed[key] for key in keys})
+        self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
         """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_event,
@@ -248,10 +275,10 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([item["kind"] for item in found.lines], ["started"])
         self.assertEqual((serve.readings(ROW, found)["late_bars"], run_journal.readings(ROW, lines, 0, None, None, None)["late_bars"]),
                          (2, 2))
-        self.assertEqual([item["kind"] for item in lines if serve._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
+        self.assertEqual([item["kind"] for item in lines if paper_journal._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
         # A page holding the one listed line and the bars resumes with nothing new.
-        self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3])) or [None]
-                          if serve._wanted(item, iid)], [])
+        self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3]))
+                          if paper_journal._wanted(item, iid)], [])
 
     def test_a_long_journal_keeps_no_metrics_or_unmatched_closes_and_is_derived_once_per_new_line(self):
         """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
@@ -594,6 +621,13 @@ def paused(output: Path) -> None:
     (output / "recovery/current.json").write_text("{}")
 
 
+def long_journal(minutes: int) -> list[dict]:
+    """`journal()` and then a snapshot and a BTCUSDT bar a minute."""
+    return [*journal(), *(item for at in range(3, minutes) for item in (
+        snapshot(START + at * MINUTE, "99990", "25"),
+        line("bar", START + at * MINUTE + 1, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + at * MINUTE - 10**6)))]
+
+
 def events(response) -> tuple[str, object]:
     kind = data = None
     while True:
@@ -667,19 +701,38 @@ class ResumeTests(unittest.TestCase):
         whole = journal()
         held = [item for item in whole if item["kind"] != "bar"][:3]
         resume = serve.Resume(3, held[-1]["wall_ns"], START + MINUTE - 10**6)
-        rest = serve.resumed(whole, resume)
+        rest = list(serve.resumed(whole, resume))
         after = whole.index(held[-1])
         self.assertEqual(rest, [item for at, item in enumerate(whole)
                                 if (item["ts_event"] > resume.bars if item["kind"] == "bar" else at > after)])
         self.assertLess(len(rest), len(whole))
         self.assertEqual([item["kind"] for item in serve.resumed(whole, serve.Resume(0, 0, 0))], [item["kind"] for item in whole])
 
-    def test_a_page_whose_journal_differs_gets_none(self):
+    def test_a_page_whose_journal_differs_is_not_resumed(self):
         whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
-        self.assertIsNone(serve.resumed(whole, serve.Resume(99, last, 0)))
-        self.assertIsNone(serve.resumed(whole, serve.Resume(3, last + 5_000, 0)))
+        for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
+            with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
+                list(serve.resumed(whole, resume))
         # The page's times are doubles: 256 ns off is still its journal.
-        self.assertIsNotNone(serve.resumed(whole, serve.Resume(3, last - 256, 0)))
+        self.assertTrue(list(serve.resumed(whole, serve.Resume(3, last - 256, 0))))
+
+    def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
+        """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
+            path = Path(root, "events.jsonl")
+            write(path, long_journal(40))
+            whole, followed = paper_journal.read_lines(path, 0)[1], serve.Journal()
+            followed.read(path)
+            self.assertGreater(len(followed.marks), 10)
+            listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+            for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0)):
+                resume = serve.Resume(held, listed[held - 1]["wall_ns"], bars)
+                for offset, count, before, newest in followed.marks:
+                    if before < resume.lines and newest <= resume.bars + serve.PRECISION:
+                        with self.subTest(held=held, offset=offset):
+                            self.assertEqual(whole[count:], paper_journal.read_lines(path, offset)[1])
+                            self.assertEqual(list(serve.resumed(whole[count:], resume, before)),
+                                             list(serve.resumed(whole, resume)))
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -816,6 +869,33 @@ class StreamTests(unittest.TestCase):
         response = conn.getresponse()
         self.assertEqual(events(response), ("resumed", {"lines": len(held), "bars": bars}))
         self.assertEqual(events(response), ("lines", later))
+
+    def test_a_reconnect_reads_the_journal_from_the_last_point_the_page_holds(self):
+        """#4194: a reconnect read the whole journal again, every line parsed, to send what came since."""
+        whole = long_journal(40)
+        write(self.out / "events.jsonl", whole)
+        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+        bars = START + 38 * MINUTE
+        read, chunks = [], paper_journal.read_chunks
+
+        def recorded(path, offset):
+            read.append(offset)
+            return chunks(path, offset)
+        with mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
+            self.daemon.runs()  # the daemon follows the running journal
+            marks = self.daemon.journals[self.row["paper_id"]].marks
+            with mock.patch.object(paper_journal, "read_chunks", recorded), \
+                    mock.patch.object(serve, "read_chunks", recorded, create=True):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+                conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream?symbol=BTCUSDT&lines={len(listed) - 1}"
+                                    f"&last={listed[-2]['wall_ns']}&bars={bars}", headers={"Host": HOST})
+                self.addCleanup(conn.close)
+                response = conn.getresponse()
+                self.assertEqual(events(response), ("resumed", {"lines": len(listed) - 1, "bars": bars}))
+                self.assertEqual(events(response), ("lines", [item for item in whole[whole.index(listed[-2]) + 1:]
+                                                              if item["kind"] != "bar" or item["ts_event"] > bars]))
+        self.assertTrue(read)
+        self.assertGreaterEqual(min(read), marks[-3][0], "no read went back further than the marks before the page's point")
 
     def stream(self) -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)

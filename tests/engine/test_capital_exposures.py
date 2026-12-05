@@ -25,6 +25,7 @@ class CapitalExposureTests(unittest.TestCase):
                     writer.write(row)
                 writer.close()
             self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(first.read_bytes()[8], 0, "gzip XFL 0: not zlib's slowest level 9 (XFL 2), a row a position a minute (#4129)")
             rows = list(csv.reader(io.StringIO(gzip.decompress(first.read_bytes()).decode())))
         self.assertEqual(rows, [list(EXPOSURE_COLUMNS), [str(value) for value in ROWS[0]]])
 

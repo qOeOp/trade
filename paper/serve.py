@@ -20,7 +20,6 @@ carries JSON, which a page elsewhere cannot send without a preflight this server
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -35,7 +34,6 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from engine import paper_checkpoint as checkpoint
 from engine.config import ACCOUNT_CONTRACT, instrument_id
 from ledger import db, paper as records, run_journal, server, strategies
 from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
@@ -45,7 +43,8 @@ from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, runs
-from paper.journal import Journal, read_lines, readings
+from paper.journal import (PRECISION, Journal, NotThePage, Resume, batch, read_chunks, read_lines, readings,
+                           resumed)
 from replay import comparison
 from runtime import container
 
@@ -86,7 +85,6 @@ class Failure(Exception):
         return failure
 
 
-NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
 OUTLINE = 120  # points of a listed run's equity: a phone's run page draws them, the stream has every minute
 
 
@@ -162,19 +160,6 @@ def _changed(live: dict) -> tuple:
     return len(live["equity"]), live["last_bar_ns"], live["fills"], live["orders_submitted"], live["exceptions"], live.get("input_start_ns")
 
 
-PRECISION = 1 << 10  # ns: what a page's timestamp may be off by (a double holds one to 256 ns), with room
-
-
-@dataclass(frozen=True)
-class Resume:
-    """What the page already holds of a run's journal: its first `lines` lines but bars, the last of them
-    written at `last` (wall ns), and the bars (with no contract, every contract's closes) up to `bars`
-    (ns); both times only to a double's precision, as the page reads JSON numbers."""
-    lines: int
-    last: int
-    bars: int
-
-
 def resume_of(query: dict[str, str]) -> Resume | None:
     """The stream's `lines`, `last` and `bars` parameters, all or none."""
     if not {"lines", "last", "bars"} & query.keys():
@@ -185,33 +170,6 @@ def resume_of(query: dict[str, str]) -> Resume | None:
         raise Failure(400, "USAGE_ERROR", "a resumed stream names lines, last and bars, each an integer") from None
     if found.lines < 0:
         raise Failure(400, "USAGE_ERROR", "lines counts the journal lines the page holds")
-    return found
-
-
-def resumed(lines: list[dict], resume: Resume) -> list[dict] | None:
-    """`lines` (the journal from its start) less what `resume` says the page holds: the lines but bars after
-    its first `resume.lines`, and the bars after `resume.bars`, in journal order; None when the page's
-    journal is not this one (it holds more lines, or its last was written at another time)."""
-    start = 0
-    if resume.lines:
-        seen = [at for at, line in enumerate(lines) if line["kind"] not in NOT_LISTED]
-        if len(seen) < resume.lines or abs(int(lines[seen[resume.lines - 1]].get("wall_ns") or 0) - resume.last) > PRECISION:
-            return None
-        start = seen[resume.lines - 1] + 1
-    return [line for at, line in enumerate(lines)
-            if (int(line.get("ts_event") or 0) > resume.bars + PRECISION if line["kind"] == "bar" else at >= start)]
-
-
-def _wanted(line: dict, instrument: str | None) -> bool:
-    return line["kind"] == "bar" and line.get("instrument_id") == instrument or line["kind"] not in NOT_LISTED
-
-
-def closes(lines: list[dict]) -> dict[str, list[list]]:
-    """Every contract's bar closes among `lines`, by symbol: [bar time (ns), close] pairs in journal order."""
-    found: dict[str, list[list]] = {}
-    for line in lines:
-        if line["kind"] == "bar" and line.get("instrument_id") and line.get("close") is not None:
-            found.setdefault(str(line["instrument_id"]).split("-")[0], []).append([line.get("ts_event") or 0, float(line["close"])])
     return found
 
 
@@ -446,18 +404,7 @@ class Daemon:
             orphan = orphaned(run, now)
             if (run["state"] != "ended" and not orphan) or run["paper_id"] in self.stopping:
                 continue
-            try:
-                summary = json.loads((output / "summary.json").read_bytes())
-            except (FileNotFoundError, ValueError):
-                summary = None
-            # Only a pause or an interruption before the summary leaves a run to continue. A pause is SIGTERM/SIGINT
-            # that left a clean checkpoint: a source without the recovery protocol leaves one only while it holds a
-            # position (it is then held, engine.paper); a flat one cancels its orders and cuts none, so `resume` would
-            # refuse it forever (finding 20261117-04). Every other end (STOP, duration, a runner refusal, the node
-            # stopping by itself, the end of a held run, a signal without a checkpoint, a kill at the memory limit) is sealed.
-            paused = (summary is None or (summary.get("stop_reason") in ("SIGTERM", "SIGINT")
-                                          and checkpoint.paused(output))) and not runs.oom_killed(self.profile, run["paper_id"])
-            action = "resume" if paused and not (output / "STOP").exists() else "seal"
+            action = "resume" if runs.resumable(self.profile, run["paper_id"]) else "seal"
             try:
                 self.cli(action, "--paper-id", str(run["paper_id"]), *(self.market_args() if action == "resume" else []))
                 self.recovery_failures.pop(run["paper_id"], None)
@@ -495,6 +442,13 @@ class Daemon:
         journal = self.journals.setdefault(paper_id, Journal())
         journal.read(runs.run_dir(self.profile, paper_id) / "out" / "events.jsonl")
         return journal
+
+    def resume_point(self, paper_id: int, resume: Resume) -> tuple[int, int, int]:
+        """Where a resumed stream of a running run starts reading its journal: the last of the followed journal's marks
+        before the page's last line with no bar after the page's bars before it, as (offset, lines, listed lines)."""
+        with self.reading:
+            return next(((offset, count, listed) for offset, count, listed, newest in reversed(self.journal(paper_id).marks)
+                         if listed < resume.lines and newest <= resume.bars + PRECISION), (0, 0, 0))
 
     def runs(self) -> dict:
         with self.reading:  # one reader at a time moves the journals' offsets
@@ -657,10 +611,34 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
         def resume(self, lines: list[dict], resume: Resume | None) -> list[dict]:
             """The first batch for a page holding what `resume` says: less that, announced, when the journal
             is the page's, else all of `lines`."""
-            if resume is None or (rest := resumed(lines, resume)) is None:
+            try:
+                rest = lines if resume is None else list(resumed(lines, resume))
+            except NotThePage:
                 return lines
-            self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
+            if resume is not None:
+                self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
             return rest
+
+        def first(self, path: Path, paper_id: int, instrument: str | None, resume: Resume | None) -> tuple:
+            """A running run's first batch as resume() makes it, the journal read a chunk at a time from where the page's
+            resume lets it start (Daemon.resume_point), never whole (#4194): the offset and line count reached, the
+            lines and closes to send."""
+            start = daemon.resume_point(paper_id, resume) if resume else (0, 0, 0)
+            reached = list(start[:2])
+
+            def following(at: int):
+                for reached[0], chunk, _ in read_chunks(path, at):
+                    reached[1] += len(chunk)
+                    yield from chunk
+            if resume is not None:
+                try:
+                    kept, found = batch(resumed(following(start[0]), resume, start[2]), instrument)
+                    self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
+                    return reached[0], reached[1], kept, found
+                except NotThePage:
+                    reached[:] = [0, 0]
+            kept, found = batch(following(0), instrument)
+            return reached[0], reached[1], kept, found
 
         def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], whole: list[dict],
                    rest: list[dict], seal: dict) -> None:
@@ -668,9 +646,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             then the end."""
             journal = Journal()
             journal.add(whole)
-            self.send_event("lines", [line for line in rest if _wanted(line, instrument)])
+            kept, found = batch(rest, instrument)
+            self.send_event("lines", kept)
             if instrument is None:
-                self.send_event("closes", closes(rest))
+                self.send_event("closes", found)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
             self.send_event("readings", equity_tail(None, readings(row, journal) | {
@@ -680,7 +659,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
         def stream(self, paper_id: int, instrument: str | None, resume: Resume | None = None) -> None:
             """Server-sent events: `lines` (the journal so far, then what is appended: every line but the bars
             of other contracts), `closes` (for a stream of no contract, the Account view's: every contract's
-            bar closes (closes()), all of them and then what is appended), `state` (state.json as it is
+            bar closes (batch()), all of them and then what is appended), `state` (state.json as it is
             replaced), `failures` (the strategy's runtime failure records as the runner rewrites them, or the
             sealed capture's), `readings` (readings(), as they change, with the equity path's new points only:
             equity_tail()) and `end` (the seal) once the run
@@ -701,16 +680,15 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.sealed(row, instrument, files, whole, self.resume(whole, resume), sealed)
                     return
                 directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
-                offset, state_seen, failures_seen, beat, first, shown = 0, 0.0, 0.0, time.monotonic(), True, None
+                # `seen`: the journal lines read so far, the sealed capture's journal goes on from there
+                offset, seen, kept, found = self.first(directory / "events.jsonl", paper_id, instrument, resume)
+                state_seen, failures_seen, beat, first, shown = 0.0, 0.0, time.monotonic(), True, None
                 path = None  # the equity path the stream sent: each readings event carries only what follows it
-                seen = 0  # the journal lines read so far: the sealed capture's journal goes on from there
                 while True:
-                    offset, lines, _ = read_lines(directory / "events.jsonl", offset)
-                    seen += len(lines)
-                    if first:
-                        lines = self.resume(lines, resume)
-                    kept = [line for line in lines if _wanted(line, instrument)]
-                    found = closes(lines) if instrument is None else {}
+                    if not first:
+                        offset, lines, _ = read_lines(directory / "events.jsonl", offset)
+                        seen += len(lines)
+                        kept, found = batch(lines, instrument)
                     if kept or first:
                         self.send_event("lines", kept)
                     if instrument is None and (found or first):

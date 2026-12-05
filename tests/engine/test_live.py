@@ -23,6 +23,7 @@ from engine import live_commands as commands, live_connection, live_lifecycle, l
 from engine.config import RUNTIME_CONTRACT, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
+from engine.live_stop import first_stop
 from engine.live_venue import Credentials, require_account_mode
 from tests.engine.test_live_venue import MARKET_DAY
 from tests.helpers import refused
@@ -905,6 +906,35 @@ class LiveTests(unittest.TestCase):
                 _, session, source = self.finishing(args, [self.flat_snapshot()] * 2, reason=reason)
                 source.assert_called_once()
                 self.assertEqual(session.mode, "run")
+
+    def test_a_stop_failure_or_lapsed_duration_while_interrupting_takes_the_stop_path(self):
+        """SIGTERM begins an interruption, which leaves positions open; a STOP, a source failure or the lapsed duration
+        seen while its entries' cancels are pending ends the run instead: the Observer closes, and a start killed meanwhile
+        finishes that stop (#4100). Once the interruption stopped the node, nothing would close: it stays an interruption."""
+        endings = {"requested": lambda session: (self.output / "STOP").write_text("operator stop\n"),
+                   "source_failure": lambda session: live.strategy_runtime.FAILURES.append({}),
+                   "duration": lambda session: setattr(session, "duration_reached", lambda: True)}
+        for reason, ending in endings.items():
+            with self.subTest(reason):
+                (self.output / "STOP").unlink(missing_ok=True)
+                (self.output / "events.jsonl").unlink(missing_ok=True)
+                live.strategy_runtime.clear_failures()
+                session = live.Session(self.manifest, self.output, "run")
+                session.event("preflight", mode="run")
+                session.interrupt_requested.set()
+                session.observe_stop_intent()
+                self.assertTrue(session.interrupting)
+                ending(session)
+                self.assertTrue(session.observe_stop_intent())
+                self.assertTrue(session.interrupting)  # the node may be stopped already: nothing would close then
+                session.awaiting_cancels = True  # the Observer waits for the entries' cancels (test_live_entry)
+                self.assertTrue(session.observe_stop_intent())
+                self.assertFalse(session.interrupting or session.awaiting_cancels)
+                self.assertEqual(session.failed, reason == "source_failure")
+                self.assertEqual([row["reason"] for row in self.events() if row["event"] == "stopping"],
+                                 ["interrupted", reason])
+                self.assertEqual((live.begun_stop(self.events()), first_stop(self.events())), (reason, reason))
+        live.strategy_runtime.clear_failures()
 
     def test_a_held_starts_stop_is_none_to_finish_and_a_begun_one_stays_begun(self):
         rows = [{"event": "preflight", "mode": "run"}, {"event": "resuming", "held": True},

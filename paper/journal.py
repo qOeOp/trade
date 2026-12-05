@@ -3,7 +3,7 @@ the readings a seal computes need, and those readings derived again only once it
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +45,64 @@ def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
             sum(unreadable for _, _, unreadable in chunks))
 
 
+NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
+PRECISION = 1 << 10  # ns: what a page's timestamp may be off by (a double holds one to 256 ns), with room
+
+
+@dataclass(frozen=True)
+class Resume:
+    """What the page already holds of a run's journal: its first `lines` lines but bars, the last of them
+    written at `last` (wall ns), and the bars (with no contract, every contract's closes) up to `bars`
+    (ns); both times only to a double's precision, as the page reads JSON numbers."""
+    lines: int
+    last: int
+    bars: int
+
+
+class NotThePage(Exception):
+    """A resumed stream's page holds another journal than this one (it holds more lines, or its last was written at
+    another time)."""
+
+
+def resumed(lines: Iterable[dict], resume: Resume, listed: int = 0) -> Iterator[dict]:
+    """`lines` less what `resume` says the page holds: the lines but bars after its first `resume.lines`, and the bars
+    after `resume.bars`, in journal order. `lines` is the journal from a point before which `listed` lines but bars and
+    no bar after `resume.bars` were written (its start, or a mark of Journal). NotThePage, at any point of it, when
+    the page's journal is not this one."""
+    after = not resume.lines
+    for line in lines:
+        if line["kind"] == "bar":
+            if int(line.get("ts_event") or 0) > resume.bars + PRECISION:
+                yield line
+        elif after:
+            yield line
+        elif line["kind"] not in NOT_LISTED:
+            listed += 1
+            if listed == resume.lines:
+                if abs(int(line.get("wall_ns") or 0) - resume.last) > PRECISION:
+                    raise NotThePage
+                after = True
+    if not after:
+        raise NotThePage
+
+
+def _wanted(line: dict, instrument: str | None) -> bool:
+    return line["kind"] == "bar" and line.get("instrument_id") == instrument or line["kind"] not in NOT_LISTED
+
+
+def batch(lines: Iterable[dict], instrument: str | None) -> tuple[list[dict], dict[str, list[list]]]:
+    """In one pass over `lines`: those a stream of `instrument` sends (every line but other contracts' bars) and, for a
+    stream of no contract, every contract's bar closes by symbol, [bar time (ns), close] pairs in journal order."""
+    kept: list[dict] = []
+    closes: dict[str, list[list]] = {}
+    for line in lines:
+        if _wanted(line, instrument):
+            kept.append(line)
+        if instrument is None and line["kind"] == "bar" and line.get("instrument_id") and line.get("close") is not None:
+            closes.setdefault(str(line["instrument_id"]).split("-")[0], []).append([line.get("ts_event") or 0, float(line["close"])])
+    return kept, closes
+
+
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
 # How far behind the newest close a bar or kline event still waits for the other: Binance sends a close's kline once,
 # as it closes, and the runner journals bars as they arrive, so a pair this far apart never completes.
@@ -53,8 +111,10 @@ UNMATCHED_NS = 3600 * 10**9
 
 @dataclass
 class Journal:
-    """A run's journal read so far: its lines except bars (kept as a count), kline events (matched to their bar:
-    the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines (derived())."""
+    """A run's journal read so far: its lines except bars (kept as a count, and a contract's last bar before each of
+    its position events: what places a funding settlement among them, run_journal.held_at), kline events (matched to
+    their bar: the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines
+    (derived())."""
     offset: int = 0
     lines: list[dict] = field(default_factory=list)
     bars: int = 0
@@ -67,17 +127,28 @@ class Journal:
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
     newest_close: int = 0
+    # contract -> its last bar since its last position event, kept in `lines` only once another one follows
+    last_bars: dict[str, dict] = field(default_factory=dict)
     # the held resumes (paper.compare.Fell), read from every line, bars included
     fell: Fell = field(default_factory=Fell)
     # name -> what derived() computed from `lines` when it held `derived_from` of them
     known: dict[str, object] = field(default_factory=dict)
     derived_from: int = 0
+    count: int = 0  # the lines read
+    listed: int = 0  # of them, the lines but NOT_LISTED
+    # About every CHUNK_BYTES: (offset, count, listed, the newest bar's ts_event) there: where a resumed stream starts
+    # reading rather than at the journal's start (paper.serve, Daemon.resume_point; #4194)
+    marks: list[tuple[int, int, int, int]] = field(default_factory=list)
 
     def read(self, path: Path) -> None:
         for offset, lines, unreadable in read_chunks(path, self.offset):
             self.offset = offset
             self.unreadable += unreadable
+            self.count += len(lines)
+            self.listed += sum(line["kind"] not in NOT_LISTED for line in lines)
             self.add(lines)
+            if offset - (self.marks[-1][0] if self.marks else 0) >= CHUNK_BYTES:
+                self.marks.append((offset, self.count, self.listed, self.last_bar_ns or 0))
 
     def add(self, lines: list[dict]) -> None:
         """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
@@ -96,6 +167,11 @@ class Journal:
                     self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
                 if isinstance(line.get("ts_init"), int):
                     self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
+                self.last_bars[str(line.get("instrument_id"))] = line
+            elif line["kind"] == "position":
+                if (bar := self.last_bars.pop(str(line.get("instrument_id")), None)) is not None:
+                    self.lines.append(bar)
+                self.lines.append(line)
             elif line["kind"] == "kline_event":
                 if isinstance(line.get("event_ns"), int):
                     self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
@@ -140,8 +216,8 @@ def readings(row: dict, journal: Journal) -> dict:
 
 
 def missing_bars(journal: Journal) -> int:
-    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: a bar
-    is journalled after its close, so at most a contract's latest close is not yet due."""
+    """run_journal.missing_bars from the bars kept as counts (the lines hold few of them), to the journal's last line:
+    a bar is journalled after its close, so at most a contract's latest close is not yet due."""
     contracts, due, last = run_journal.due_bars(journal.lines, journal.last_wall_ns)
     taken = {iid: min(due, count - (latest > last)) for iid, (count, latest) in journal.closes.items()}
     return sum(due - taken.get(iid, 0) for iid in contracts)
