@@ -796,6 +796,30 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(report_history.require_unfalsified(world.conn, source, world.market),
                          {"line": line, "judged_on": "veto and holdout"})
 
+    def test_without_a_market_day_the_test_runs_and_closes_at_the_line_s_own(self):
+        """#4549: a pool line's runs fix lifecycle-<line's market day>, which load_lifecycle loads at no other day, so
+        `line history` at the market's newest day was refused LIFECYCLE_INPUT for every line whose market moved on.
+        Without --market-day the test runs at the line's own market day, and `line close` plans it there too: a line
+        whose own day ends at the holdout's end has no forward segment to replay, which the newest day would require."""
+        world = self.world
+        newest = "2026-08-01"
+
+        class Moved(YearsMarket):
+            def days(self, market_day):  # the line's own day ends at the holdout's end
+                return date(2023, 12, 1), date(2026, 2, 28) if market_day == MARKET_DAY else date(2026, 7, 31)
+
+        world.market = Moved({day: months_rows(YEARS_MONTHS) for day in (MARKET_DAY, newest)})
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        line = world.line["line"]
+        with patch.object(replay_world, "inspect_stand_in", windowed), \
+                patch.object(lines, "holdout_end", lambda dev_end: date(2026, 3, 1)):
+            ran = history.run_history(world.profile, world.market, None, line)
+            self.assertEqual(ran["market_day"], MARKET_DAY)
+            self.assertNotIn("forward", [item["segment"] for item in ran["ran"]])
+            closed = research_commands.line_close(world.profile, line, b"summary", world.market)
+        self.assertFalse(closed["replayed"])
+
     def test_a_source_without_economic_evidence_is_no_candidate(self):
         """20261114-13: the test's candidates are the participants whose research run carries economic evidence, as
         `research status` judges it. Before, a source whose review had failed was replayed, shown with its

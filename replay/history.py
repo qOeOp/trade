@@ -142,15 +142,18 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
     `engine_memory`) has room (`width`); returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
-    participants left out for want of economic evidence. A market day `at` before the line's own is refused
+    participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
+    a run bound to a lifecycle bundle replays only on that bundle's day). A market day `at` before the line's own is refused
     (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises lets those running finish and starts
     no other; the first such error in that order is raised."""
     source = registration_seams.current.market(market)
-    market_day = source.resolve_day(at)
+    with db.connect(ledger, "reader") as conn:
+        record = lines.open_line(conn, line)
+    # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which no other day loads.
+    market_day = source.resolve_day(at or str(record["market_day"]))
     first_day, latest = source.days(market_day)
     after_last = latest + timedelta(days=1)
     with db.connect(ledger, "reader") as conn:
-        record = lines.open_line(conn, line)
         if date.fromisoformat(market_day) < date.fromisoformat(str(record["market_day"])):
             raise refuse("HISTORY_MARKET_DAY_EARLY", f"market day {market_day} is before {record['name']}'s own, "
                                                      f"{record['market_day']}: its market can end inside the holdout",

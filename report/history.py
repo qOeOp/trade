@@ -65,11 +65,12 @@ CAPTURES_CHUNK = 20  # runs whose captured bytes a reading holds at once
 MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "cycles", "plan_win_rate")
 
 
-def market_days(market) -> tuple[date, date, Mapping]:
-    """(the market's first day, the day after its latest complete day, registration.seams.coverage) at its newest
-    day: what ledger.lines.history_plan plans a closing history test on (`line close` requires its segments)."""
+def market_days(market, at: str | None = None) -> tuple[date, date, Mapping]:
+    """(the market's first day, the day after its latest complete day, registration.seams.coverage) at market day
+    `at` (default: its newest): what ledger.lines.history_plan plans a closing history test on (`line close` requires
+    its segments at the line's own market day, where `line history` runs by default)."""
     source = registration_seams.current.market(market)
-    market_day = source.resolve_day(None)
+    market_day = source.resolve_day(at)
     first_day, latest = source.days(market_day)
     return first_day, latest + timedelta(days=1), registration_seams.coverage(source, market_day)
 
