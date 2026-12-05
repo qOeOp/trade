@@ -1,3 +1,4 @@
-- The IDE keeps its History page read (`/api/history`) by the ledger commit and the market's newest day, so a market
-  import that cuts a holdout or changes the planned segments shows on the page without a ledger commit or a restart;
-  the market's newest day is read for up to 30 seconds with the new light read `market day` (#4172).
+- The IDE keeps its History page read (`/api/history`) by the ledger commit and the market's state, so a market
+  import that cuts a holdout, backfills a month or changes the planned segments shows on the page without a ledger
+  commit or a restart. The state comes from the new light read `market state` (the newest market day and a digest
+  of the data files' paths, sizes and modification times), read for up to 30 seconds (#4172).

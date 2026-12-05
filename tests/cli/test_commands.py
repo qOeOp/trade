@@ -282,7 +282,8 @@ class CommandTests(unittest.TestCase):
         bars = ("market", "bars", "--symbol", "BTCUSDT", "--start", "2026-01-01T00:00:00Z", "--end",
                 "2026-01-03T00:00:00Z")
         page = self.ok(*bars, "--market-day", commit)
-        self.assertEqual(self.ok("market", "day"), {"market_day": commit}, "the newest day, as a market day of head")
+        state = self.ok("market", "state")
+        self.assertEqual((state["market_day"], len(state["files"])), (commit, 64), "the newest day, as a market day of head")
         jan = FIRST + 8 * DAY
         self.assertEqual((page["market_day"], page["bars"]["count"], page["next_start"], page["funding"]["count"]),
                          (commit, 1440, "2026-01-02T00:00:00Z", 3))
@@ -470,7 +471,7 @@ class CommandTests(unittest.TestCase):
                      str(root))
         self.refused("MARKET_EMPTY", "market", "bars", "--market", created["profile"], "--symbol", "BTCUSDT",
                      "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z")
-        self.refused("MARKET_EMPTY", "market", "day", "--market", created["profile"])
+        self.refused("MARKET_EMPTY", "market", "state", "--market", created["profile"])
 
     def test_scaffolds_usage_and_refusals_outside_a_ledger(self):
         made = self.ok("candidate", "new", "--output", str(self.tmp / "scaffold"), "--strategy-id", "fresh",
