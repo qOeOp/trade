@@ -90,9 +90,16 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     if module not in modules:
         raise refuse("MODULE_NOT_IN_LAYOUT", f"{module!r} is not a module the {identity['runtime_contract']} layout "
                                              "declares", missing=(str(module),))
-    checked = _check_mounts(list(mounts), require_reports)
+    head = _docker_run(identity, mounts, require_reports, run_options)
     if any(not isinstance(value, str) for value in argv):
         raise refuse("ARGV_INVALID", "every container argument must be a string")
+    return [*head, "-m", module, *argv]
+
+
+def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_reports: bool,
+                run_options: list[str]) -> list[str]:
+    """The isolated `docker run` up to the image reference, its python entrypoint's arguments left to the caller."""
+    checked = _check_mounts(list(mounts), require_reports)
     result = ["docker", "run", *run_options, "--pull", "never",
               "--platform", identity["platform"], "--read-only", "--cap-drop", "ALL",
               "--security-opt", "no-new-privileges", "--pids-limit", str(PIDS_LIMIT),
@@ -101,7 +108,7 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     for host, target, readonly in checked:
         value = f"type=bind,source={host},target={target}"
         result += ["--mount", value + (",readonly" if readonly else "")]
-    return [*result, identity["image_ref"], "-m", module, *argv]
+    return [*result, identity["image_ref"]]
 
 
 def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,
@@ -111,6 +118,19 @@ def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, a
     identity = validate_identity(identity)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
                 ["--name", name, "--rm", "--network", "none"])
+
+
+# Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
+# them have no --describe field for it (runtime.inspect_runtime checks an image against this declaration).
+DECLARED_SOURCE_PATHS = "import json, engine.config; print(json.dumps(engine.config.RUNTIME_SOURCE_PATHS))"
+
+
+def declaration_command(identity: dict, *, name: str) -> list[str]:
+    """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
+    mount, removed on exit."""
+    identity = validate_identity(identity)
+    return [*_docker_run(identity, [], False, ["--name", name, "--rm", "--network", "none"]),
+            "-c", DECLARED_SOURCE_PATHS]
 
 
 def memory_size(limit: int | None) -> str:

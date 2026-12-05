@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import tempfile
@@ -42,8 +43,16 @@ PROBE_FIELDS = ("runtime_contract", "engine_version", "python_version", "depende
                 "audit_source_sha256")
 
 
-def _supported_source_paths(paths) -> bool:
-    return sorted(paths) == sorted(LAYOUT["source_paths"])
+CONFIG_PATH = "engine/config.py"  # declares RUNTIME_SOURCE_PATHS, so it is among the sources it lists
+
+
+def _source_layout(paths) -> bool:
+    """A layout an image or revision may declare: distinct normalized relative paths, among them the configuration
+    that declares them. An image is checked against its own declaration (owner decision on #4620, remedy B), never
+    the checkout's, so a closure change within a contract leaves the images built before it replayable."""
+    return (isinstance(paths, (list, tuple)) and len(set(paths)) == len(paths) and CONFIG_PATH in paths
+            and all(isinstance(path, str) and path and posixpath.normpath(path) == path
+                    and not path.startswith("/") and path != ".." and not path.startswith("../") for path in paths))
 
 
 # Seconds a docker client call may take before the runtime counts as unavailable; uncalibrated example values.
@@ -162,21 +171,8 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
         raise refuse("RUNTIME_MISMATCH", f"the local image is {platform}, the identity {identity['platform']}",
                      expected=identity["platform"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
-    command = container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
-                                name=name)
-    try:
-        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        # killing the docker client alone leaves the container running
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
-        raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, identity["image_ref"]) from exc
-    if observed.returncode:
-        raise _probe_invalid(f"failed: {observed.stderr.strip()[-2000:]}")
-    try:
-        value = json.loads(observed.stdout)
-    except (ValueError, TypeError) as exc:
-        raise _probe_invalid("did not return JSON") from exc
+    value = _in_image(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
+                                        name=name), name, identity["image_ref"])
     if not isinstance(value, dict) or not set(PROBE_FIELDS) <= set(value):
         raise _probe_invalid("omitted execution identities")
     hashes = value["source_files_sha256"]
@@ -193,11 +189,33 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
     if value["runtime_contract"] != identity["runtime_contract"]:
         raise refuse("RUNTIME_MISMATCH", "the image's runtime contract disagrees with its identity",
                      expected=identity["runtime_contract"])
-    if not _supported_source_paths(hashes):
-        raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not a complete supported contract layout")
+    name = f"runtime-layout-{os.getpid()}-{time.time_ns()}"
+    declared = _in_image(container.declaration_command(identity, name=name), name, identity["image_ref"])
+    if not _source_layout(declared):
+        raise _probe_invalid("read no valid RUNTIME_SOURCE_PATHS declaration from the image")
+    if set(hashes) != set(declared):
+        raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not the layout the image declares")
     if config_sha256(value["effective_config"]) != value["effective_config_sha256"]:
         raise refuse("RUNTIME_MISMATCH", "the probe's effective configuration does not hash to its recorded hash")
     return {**value, "image_config_digest": actual.get("Id"), "platform": platform}
+
+
+def _in_image(command: list[str], name: str, reference: str):
+    """The JSON one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts
+    as unavailable."""
+    try:
+        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        # killing the docker client alone leaves the container running
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
+        raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
+    if observed.returncode:
+        raise _probe_invalid(f"failed: {observed.stderr.strip()[-2000:]}")
+    try:
+        return json.loads(observed.stdout)
+    except (ValueError, TypeError) as exc:
+        raise _probe_invalid("did not return JSON") from exc
 
 
 def _git(*argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -252,15 +270,15 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
                 or any(not isinstance(node, ast.Constant) or not isinstance(node.value, str) for node in value.elts)):
             raise ValueError("expected a literal tuple of paths")
         paths = ast.literal_eval(value)
-        if len(set(paths)) != len(paths) or not _supported_source_paths(paths):
-            raise ValueError("unknown or duplicate source paths")
+        if not _source_layout(paths):
+            raise ValueError("duplicate or invalid source paths, or no configuration among them")
         for node in ast.walk(tree):
             if (isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.value, ast.Name)
                     and node.value.id == name and (isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Load))):
                 raise ValueError("source paths may not be mutated")
         return paths
     except (SyntaxError, ValueError, TypeError, UnicodeError) as exc:
-        raise refuse(code, "the revision has no unique supported literal RUNTIME_SOURCE_PATHS declaration") from exc
+        raise refuse(code, "the revision has no unique valid literal RUNTIME_SOURCE_PATHS declaration") from exc
 
 
 def require_ci_build(identity: dict, inspection: dict, research: bool = False) -> str:
@@ -279,10 +297,10 @@ def require_main_build(identity: dict, inspection: dict, research: bool = False)
 
 def _expected(inspection: dict, required, code: str) -> dict:
     """The source, audit and lock digests the inspection reports, which must cover exactly the `required` source
-    paths."""
+    paths (None: the layout the image declares, which inspect_runtime checked)."""
     try:
         hashes = inspection["source_files_sha256"]
-        if not isinstance(hashes, dict) or set(hashes) != set(required):
+        if not isinstance(hashes, dict) or not hashes or (required is not None and set(hashes) != set(required)):
             raise ValueError("source layout differs from the trusted revision")
         expected = dict(hashes)
         expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
@@ -305,7 +323,7 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, r
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
     if research and release.commit(CHECKOUT) is not None:  # a bundle's research reads no history (its layout)
-        _expected(inspection, LAYOUT["source_paths"], code)
+        _expected(inspection, None, code)
         return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
@@ -314,10 +332,9 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, r
                                "with the main image")
         if not on_main and not _holds(where, revision, "cat-file", "-e", f"{revision}^{{commit}}"):
             raise refuse(code, f"runtime image revision {revision} is in no history of origin")
-        config_path = "engine/config.py"
-        config = _git("show", f"{revision}:{config_path}", cwd=where)
+        config = _git("show", f"{revision}:{CONFIG_PATH}", cwd=where)
         if config.returncode:
-            raise refuse(code, f"runtime revision {revision} has no {config_path}")
+            raise refuse(code, f"runtime revision {revision} has no {CONFIG_PATH}")
         expected = _expected(inspection, _declared_source_paths(config.stdout, code), code)
         for path, digest in expected.items():
             blob = _git("show", f"{revision}:{path}", cwd=where)

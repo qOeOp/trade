@@ -10,7 +10,6 @@ import unittest
 from unittest.mock import patch
 
 from engine import config
-from shared.errors import Refusal
 from runtime import image
 from runtime.identity import LAYOUT
 from tests.runtime import test_image as image_tests
@@ -21,7 +20,7 @@ CONTRACT = config.RUNTIME_CONTRACT
 CURRENT = LAYOUT["source_paths"]
 # An incomplete map: five of the current files; no image of this contract reports it.
 INCOMPLETE = ("engine/config.py", "engine/run.py", "engine/load.py", "engine/report.py", "engine/compare.py")
-# The map v8 images built before 2026-11-13 report; no run in the ledger was replayed on one.
+# A map v8 images built before a closure change report and their revision declares.
 EARLIER = (*CURRENT, "engine/live_errors.py")
 
 
@@ -71,12 +70,12 @@ class SourceIdentityTests(unittest.TestCase):
     def refused(self, build, inspection):
         self.assertEqual(refused(self.check, build, inspection).code, "RUNTIME_NOT_MAIN")
 
-    def test_only_the_complete_current_layout_is_a_main_build(self):
+    def test_a_main_build_covers_exactly_its_own_revisions_layout(self):
         before = json.dumps(self.builds, sort_keys=True)
         self.assertEqual(self.check(1), self.builds[1][0]["build_revision"])
         self.assertEqual(json.dumps(self.builds, sort_keys=True), before)
-        with self.assertRaises(Refusal):  # a revision declaring the shorter map
-            self.check(0)
+        for build in (0, 2):  # revisions declaring another map, each with an image of it
+            self.assertEqual(self.check(build), self.builds[build][0]["build_revision"])
         self.refused(1, self.builds[0][1])  # no new-revision downgrade to the shorter map
         downgraded = deepcopy(self.builds[1][1])
         downgraded["source_files_sha256"] = {key: value for key, value in downgraded["source_files_sha256"].items()
@@ -84,13 +83,12 @@ class SourceIdentityTests(unittest.TestCase):
         self.refused(1, downgraded)  # even when all five reported hashes match the new revision
         self.refused(0, self.builds[1][1])  # do not rewrite history with new fields
 
-    def test_a_v8_image_built_before_the_live_split_is_refused(self):
-        self.refused(2, self.builds[2][1])  # not a main build, even of its own revision
+    def test_an_earlier_map_is_no_main_build_of_another_revision(self):
         self.refused(1, self.builds[2][1])
         self.refused(2, self.builds[1][1])
         helper = image_tests.ProbeTests()
         caught = refused(helper.inspect, probe=helper.probe(source_files_sha256={key: "d" * 64 for key in EARLIER}))
-        self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+        self.assertEqual(caught.code, "RUNTIME_MISMATCH")  # the image declares the current map
 
     def test_direct_main_check_rejects_missing_swapped_extra_or_invalid_fields(self):
         for field in ("engine/strategy.py", "engine/fill.py"):
@@ -112,7 +110,7 @@ class SourceIdentityTests(unittest.TestCase):
                 caught = refused(image.require_main_build, identity, malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
 
-    def test_probe_accepts_only_the_complete_current_map(self):
+    def test_probe_accepts_only_the_complete_declared_map(self):
         helper = image_tests.ProbeTests()
         probe = helper.probe(source_files_sha256={key: "d" * 64 for key in CURRENT})
         result, _ = helper.inspect(probe=probe)
@@ -139,6 +137,7 @@ class SourceIdentityTests(unittest.TestCase):
                     declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS['x'] = 'x'\n",
                     declaration(CURRENT) + b"RUNTIME_SOURCE_PATHS |= ()\n",
                     declaration((*CURRENT[:-1], "../outside.py")),
+                    declaration(tuple(path for path in CURRENT if path != "engine/config.py")),
                     b"if True:\n    " + declaration(CURRENT),
                     b"RUNTIME_SOURCE_PATHS = (*OTHER,)\n",
                     declaration((*CURRENT, "engine/fill.py"))]
