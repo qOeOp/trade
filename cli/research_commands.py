@@ -16,7 +16,7 @@ from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, R
                         _count, _json_file, _new_temporary, _regular_file, _utc_time, command, one_of, option,
                         refusal_json)
 from cli.ledger_commands import ledger_export
-from cli.strategy_stub import STRATEGY_STUB
+from cli.strategy_stub import STRATEGY_STUB, STUB_NAMES
 from ledger import db, evidence, judgments, lines, strategies
 from shared import paths, profiles
 from shared.errors import Refusal
@@ -131,6 +131,8 @@ def candidate_new(output: str, strategy_id: str, entry_class: str) -> dict:
         strategies.check_source(stub.encode(), entry_class)
     except Refusal:
         raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is not one Python class name") from None
+    if entry_class in STUB_NAMES:
+        raise refuse("ENTRY_CLASS_INVALID", f"{entry_class!r} is a name the scaffold's own code reads")
     directory.mkdir(mode=0o700, parents=True)
     (directory / "strategy.py").write_text(stub, encoding="utf-8")
     notes = _workdir_notes(directory, f"{strategy_id}@<revision>")
@@ -487,7 +489,8 @@ COMMANDS = [
         "a new directory under the temporary root with strategy.py (an entry class stub), AGENTS.md and "
         "strategy-header.md; no ledger",
         "output, files",
-        "NOT_TEMPORARY_PATH; PATH_EXISTS; ENTRY_CLASS_INVALID (not a Python class name)"),
+        "NOT_TEMPORARY_PATH; PATH_EXISTS; ENTRY_CLASS_INVALID (not a Python class name, or one the "
+        "scaffold reads)"),
          OUTPUT, option("--strategy-id", required=True, help="strategy ID for the file header"),
          option("--entry-class", default="Strategy1", help="entry class name (default: Strategy1)")),
     command(candidate_list, "candidate", "list", "every candidate with its registration attempts", (

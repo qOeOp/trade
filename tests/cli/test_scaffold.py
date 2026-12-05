@@ -65,6 +65,14 @@ class ScaffoldTests(unittest.TestCase):
                 self.assertEqual(caught.code, "ENTRY_CLASS_INVALID")
                 self.assertFalse((root / "w").exists())
 
+    def test_a_name_the_scaffold_reads_is_no_entry_class_and_writes_no_scaffold(self):
+        root = tempdir(self.addCleanup, prefix="scaffold-")
+        for name in ("Position", "Decimal", "BarType", "Strategy", "MINUTE_NS", "str"):  # a class would rebind it
+            with self.subTest(name=name):
+                caught = refused(research_commands.candidate_new, str(root / "w"), "fresh", name, error=Refusal)
+                self.assertEqual(caught.code, "ENTRY_CLASS_INVALID")
+                self.assertFalse((root / "w").exists())
+
     def test_the_module_docstring_is_the_header_to_fill_in(self):
         header = ast.get_docstring(ast.parse(self.source.read_bytes()), clean=False)
         self.assertTrue(header.lstrip().startswith("<Strategy name>: "), header[:80])
