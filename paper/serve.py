@@ -525,7 +525,7 @@ class Daemon:
                 run["recovery_declared"] = journal.derived("recovery_declared", compare.recovery_declared)
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.
-                since = journal.derived("held_since", compare.held_since)
+                since = journal.derived("held_since", lambda lines, held=journal.fell.held: compare.held_since(lines, held))
                 run["held_since"] = since
                 run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
         found["starting"] = sorted(self.starting)

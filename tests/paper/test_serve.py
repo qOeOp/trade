@@ -27,7 +27,7 @@ from unittest import mock
 
 from ledger import db, paper as records, run_journal, strategies
 from shared.errors import Refusal
-from paper import journal as paper_journal, runs, serve
+from paper import compare, journal as paper_journal, runs, serve
 from replay import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, line, snapshot, START, MINUTE
@@ -558,6 +558,34 @@ class RestartTests(unittest.TestCase):
             self.assertEqual([item["position_id"] for item in run["unprotected"]], named)
         self.assertEqual(serve.unprotected(lines, 20)[0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
                                                            "since_ns": 25})
+        # A source declaring recovery is held once its recovery crossed a funding settlement: `resumed`, at once the
+        # PAPER_RECOVERY_UNAVAILABLE refusal, then a bar (#4131). The daemon's journal keeps no bars, yet reads the
+        # hold from the bar after the refusal on, as `paper compare` does; a bar before the refusal is a recovery
+        # refused and stopped, not held.
+        bar = lambda at: {"kind": "bar", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": at, "wall_ns": at}  # noqa: E731
+        started, resumed = {"kind": "started", "recovery_declared": True, "wall_ns": 1}, {"kind": "resumed", "wall_ns": 20}
+        refusal = {"kind": "refusal", "code": "PAPER_RECOVERY_UNAVAILABLE", "reason": "held", "wall_ns": 21}
+        for steps, expected in (([[started, bar(2), resumed, refusal], [bar(22)], [gap("P-1", 30)]],
+                                 [(None, []), (20, []), (20, ["P-1"])]),
+                                ([[started, resumed, bar(22), refusal], [gap("P-1", 30)]], [(None, []), (None, [])])):
+            daemon = self.daemon(Path("/nonexistent"))
+            daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
+            daemon.recovery_failures = {}
+            seen = []
+            with self.subTest(steps=steps), tempfile.TemporaryDirectory() as name, \
+                    mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
+                    mock.patch.object(runs, "run_dir", return_value=Path(name)), \
+                    mock.patch.object(serve, "readings", side_effect=lambda row, journal: {}):
+                (Path(name) / "out").mkdir()
+                for step in steps:
+                    with (Path(name) / "out" / "events.jsonl").open("a") as file:
+                        file.writelines(json.dumps(line) + "\n" for line in step)
+                    daemon.listed = None
+                    run = serve.Daemon._runs(daemon)["runs"][0]
+                    seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
+                self.assertEqual(seen, expected)
+                self.assertEqual(compare.held_since(serve.read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
+                                 expected[-1][0], "paper compare reads the same hold from the whole journal")
 
 
 def paused(output: Path) -> None:
