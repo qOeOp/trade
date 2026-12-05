@@ -294,7 +294,7 @@ class JournalTests(unittest.TestCase):
             whole = serve.Journal()
             whole.read(plain)
             size = path.stat().st_size
-            with mock.patch.object(paper_journal, "CHUNK_BYTES", 64 * 2**10, create=True):
+            with mock.patch.object(paper_journal, "CHUNK_BYTES", 64 * 2**10):
                 found = serve.Journal()
                 tracemalloc.start()
                 try:
