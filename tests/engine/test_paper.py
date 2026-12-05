@@ -582,9 +582,9 @@ class PauseTests(unittest.TestCase):
                 session = SimpleNamespace(backend=mock.Mock(), ready=not why, refused=why, held=False,
                                           supported=True, holding=False, saved={"sources": {}}, callback=nullcontext, try_cut=mock.Mock())
                 send = mock.Mock()
-                entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock(),
-                                                changed=[])
-                entry.thread = SimpleNamespace(is_alive=lambda: False)  # type: ignore[assignment]
+                entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock())
+                entry.reading.changed = []
+                entry.reading.done.set()
                 with mock.patch.object(paper, "SESSION", session), mock.patch.object(paper, "journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
                         mock.patch.object(paper.checkpoint, "dirty"):
@@ -1110,7 +1110,7 @@ class EntryTermsTests(unittest.TestCase):
         source = object.__new__(paper._PaperConfigured)
         source._paper_membership = SimpleNamespace(member_at=lambda _: True)
         source._paper_instrument_id = str(IID)
-        source._paper_entry_terms = functools.partial(paper.paper_terms.entry, {"BTCUSDT": self.MARKET}, proxy_url=None)
+        source._paper_entry_terms = functools.partial(paper.paper_terms.entries, {"BTCUSDT": self.MARKET}, proxy_url=None)
         return source
 
     @staticmethod
@@ -1118,7 +1118,7 @@ class EntryTermsTests(unittest.TestCase):
         """The recorder's tick (Recorder.on_stop_timer) once every read started has ended, or at the stop."""
         if not final:
             for item in list(paper.paper_terms.QUEUE):
-                item.thread.join(5)
+                item.reading.done.wait(5)
         paper.paper_terms.release(paper.journal, paper.request_stop, stopping=paper.STOP.is_set() or final, final=final)
 
     def submit(self, answer, *, reduce_only: bool = False, name: str = "O-1"):
@@ -1216,13 +1216,35 @@ class EntryTermsTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.sent.call_args_list], [stop, first, second])
         self.assertEqual(paper.paper_terms.QUEUE, [])
 
+    def test_a_bars_entries_share_one_reader_and_its_reads(self):
+        """#4266: entries a bar submits together wait on one reader thread, and the entries queued while a read runs
+        share the next one: two exchangeInfo answers for fifty entries, not fifty threads and fifty answers."""
+        answered, readers = threading.Event(), set()
+
+        def slow(url, proxy_url, timeout=10):
+            readers.add(threading.get_ident())
+            answered.wait(10)
+            return self.exchange("0.10")
+        orders = [SimpleNamespace(is_reduce_only=False, client_order_id=f"O-{n}") for n in range(50)]
+        with mock.patch.object(klines, "get_json", mock.Mock(side_effect=slow)) as get:
+            source = self.source()
+            for order in orders:
+                paper._PaperConfigured.submit_order(source, order)  # type: ignore[arg-type]
+            answered.set()
+            self.tick()
+        self.assertLessEqual(get.call_count, 2)
+        self.assertEqual(len(readers), 1)
+        self.assertEqual([call.args[0] for call in self.sent.call_args_list], orders)
+
     def test_an_entry_still_waiting_at_the_stop_is_not_sent(self):
         answered = threading.Event()
         with mock.patch.object(klines, "get_json", lambda *_, **__: answered.wait(10) and self.exchange("0.10")):
             paper._PaperConfigured.submit_order(self.source(), SimpleNamespace(is_reduce_only=False,  # type: ignore[arg-type]
                                                                                client_order_id="O-1"))
+            [item] = paper.paper_terms.QUEUE
             self.tick(final=True)
             answered.set()
+            item.reading.done.wait(5)  # the read ends within the patch: no test reaches Binance
         self.sent.assert_not_called()
         self.journal.assert_called_once_with("entry_not_sent", reason="the run is stopping", instrument_id=str(IID),
                                              client_order_id="O-1")

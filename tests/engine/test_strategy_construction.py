@@ -99,7 +99,7 @@ class ConstructionTests(unittest.TestCase):
         paper_start(self)
         loaded = self.load()
         inputs = paper.PaperInputs("BTCUSDT-PERP.BINANCE", 123, "SOURCE-001", paper.Membership("BTCUSDT", [(0, 1000)], 1000, None), 123,
-                                   None, None, lambda _: (None, []))
+                                   None, None, lambda ids: [(None, [])] * len(ids))
         source = run.configure_strategy(loaded, inputs, paper.paper_class)
         self.engine().add_strategy(source)
         self.assert_native_config(source)
@@ -132,7 +132,7 @@ class ConstructionTests(unittest.TestCase):
         inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                    paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
                                    functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
-                                   lambda _: (None, []))
+                                   lambda ids: [(None, [])] * len(ids))
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                      catalogs=[DataCatalogConfig(path=str(catalog))]))
         self.addCleanup(engine.dispose)
@@ -204,7 +204,7 @@ class ConstructionTests(unittest.TestCase):
             inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
                                        paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
                                        functools.partial(history.fetch, catalog=catalog, proxy_url=None, get=get), None,
-                                       lambda _: (None, []))
+                                       lambda ids: [(None, [])] * len(ids))
             engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                          catalogs=[DataCatalogConfig(path=str(catalog))]))
             run.add_venue(engine, fixture.fees())

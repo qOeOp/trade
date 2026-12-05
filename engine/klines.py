@@ -155,9 +155,9 @@ def symbol(instrument_id) -> str:
     return str(instrument_id).split("-PERP.")[0]
 
 
-def contract(instrument_id, proxy_url: str | None) -> dict:
-    """Binance's public fapi/v1/exchangeInfo row of the contract now, which Paper reads for each entry, as Live does
-    (engine.paper_terms.entry)."""
+def contracts(proxy_url: str | None) -> list[dict]:
+    """Binance's public fapi/v1/exchangeInfo contract rows now, which Paper reads for its waiting entries, as Live
+    reads its contract for each entry (engine.paper_terms.entries)."""
     for attempt in range(1, TERMS_READ_ATTEMPTS + 1):
         try:
             answer = get_json(f"{REST_BASE}/fapi/v1/exchangeInfo", proxy_url)
@@ -167,7 +167,12 @@ def contract(instrument_id, proxy_url: str | None) -> dict:
             if attempt == TERMS_READ_ATTEMPTS or isinstance(status, int) and 400 <= status < 500 and status != 429:
                 raise
             time.sleep(attempt)
-    rows = [row for row in answer["symbols"] if row["symbol"] == symbol(instrument_id)]
-    if len(rows) != 1:
+    return answer["symbols"]
+
+
+def contract(rows: list[dict], instrument_id) -> dict:
+    """The row of `instrument_id` among Binance's contract rows (contracts)."""
+    found = [row for row in rows if row["symbol"] == symbol(instrument_id)]
+    if len(found) != 1:
         raise ValueError(f"Binance has no unique USD-M instrument {symbol(instrument_id)}")
-    return rows[0]
+    return found[0]
