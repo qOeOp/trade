@@ -591,7 +591,7 @@ COMMANDS = [
     command(line_history, "line", "history", "run the line's closing history test", (
         "the open line, its passed research runs with their economic evidence and its history trials (writer, "
         "head); the market at --market-day "
-        "(default: the newest day): its first day and latest complete day; each run's runtime image, probed",
+        "(default: the line's own market day, the only day a pool run's lifecycle bundle loads on): its first day and latest complete day; each run's runtime image, probed",
         "one history trial and its run per segment left (each year of four quarters counted back from the "
         "development period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the two-year holdout after it as one segment, the forward "
         "segment after the holdout), candidates by development-period Sharpe; segments replay several at once, as "

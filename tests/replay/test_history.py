@@ -796,6 +796,18 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(report_history.require_unfalsified(world.conn, source, world.market),
                          {"line": line, "judged_on": "veto and holdout"})
 
+    def test_without_a_market_day_the_test_runs_at_the_line_s_own(self):
+        """#4549: a pool line's runs fix lifecycle-<line's market day>, which load_lifecycle loads at no other day, so
+        `line history` at the market's newest day was refused LIFECYCLE_INPUT for every line whose market moved on.
+        Without --market-day the test runs at the line's own market day, not the newest."""
+        world = self.world
+        world.market = YearsMarket({day: months_rows(YEARS_MONTHS) for day in (MARKET_DAY, "2026-08-01")})
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        with patch.object(replay_world, "inspect_stand_in", windowed):
+            ran = history.run_history(world.profile, world.market, None, world.line["line"], limit=1)
+        self.assertEqual(ran["market_day"], MARKET_DAY)
+
     def test_a_source_without_economic_evidence_is_no_candidate(self):
         """20261114-13: the test's candidates are the participants whose research run carries economic evidence, as
         `research status` judges it. Before, a source whose review had failed was replayed, shown with its

@@ -109,7 +109,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "LINE_SLUG_INVALID": ("Name the line's direction in that form.",),
     "LINE_AMBIGUOUS": ("Name the line with --line (one of `research state` open_lines).",),
     "HISTORY_MARKET_DAY_EARLY": ("Run `line history` at the line's own market day or later; without --market-day "
-                                 "it runs at the market's newest day.",),
+                                 "it runs at the line's own.",),
     "HISTORY_INCOMPLETE": ("Run `line history` for the line (it resumes where it stopped), then close again.",),
     "LINE_CLOSED": ("Read its summary (`research state --line`, or line_close with `ledger sql`); leave it as it is.",),
     "LINE_SUMMARY_INVALID": ("Shorten the summary to the line's directions, results, failures and lessons, then "
@@ -257,7 +257,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "UNIVERSE_EMPTY": ("Pin a market day whose universe covers the window, or choose another window.",),
     "EXPORT_TIMEFRAME": ("Export the market inputs again with the product entry point.",),
     "EXPORT_CONTENT_INVALID": ("Export the market inputs again into a new directory.",),
-    "LIFECYCLE_INPUT": ("Write the lifecycle bundle for this market day again with the market command.",),
+    "LIFECYCLE_INPUT": ("Write the lifecycle bundle for this market day again with the market command; a stored run "
+                        "bound to another day's bundle replays only at that market day (`line history` without "
+                        "--market-day).",),
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
