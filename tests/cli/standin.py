@@ -26,7 +26,7 @@ from tests.ledger.dolt import IDENTITY, january
 from tests.replay import world
 
 
-def _command(identity, mounts, module, argv, name):
+def _command(identity, mounts, module, argv, name, memory=None):
     scenario = json.loads(os.environ.get("CLI_STANDIN_SCENARIO") or "{}")
     return world.stand_in(mounts, module, argv, name, scenario, world.DEFAULT_FINGERPRINT)[1]
 

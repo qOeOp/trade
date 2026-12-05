@@ -597,10 +597,10 @@ COMMANDS = [
         "one history trial and its run per segment left (each year of four quarters counted back from the "
         "development period's start as a veto segment, labelled YYYY-MM by its first month, the period again as the control, the two-year holdout after it as one segment, the forward "
         "segment after the holdout), candidates by development-period Sharpe; segments replay several at once, as "
-        "many as Docker's memory (its total less what its containers hold) has room for at a stage's 16 GiB limit; "
-        "a segment with a passed history run is skipped, so a rerun resumes; after the segments without a run, "
-        "one more history trial per segment whose latest history run is invalid (it supersedes that run, which "
-        "stays; a failure of the strategy's own fails again)",
+        "many as Docker's memory (less what its containers hold) has room for at each segment's own stage limit (twice a "
+        "measured bound from its contracts and its run's fills, at most 16 GiB); a segment with a passed history run is "
+        "skipped, so a rerun resumes; after the segments without a run, one more history trial per segment whose "
+        "latest history run is invalid (it supersedes that run, which stays; a failure of the strategy's own fails again)",
         "line, market_day, ran [{source_sha256, segment, run, history_trial_id, status, replaces (the invalid "
         "history trial a rerun supersedes, else null)}], left (segments without a run), invalid_left (segments "
         "with an invalid run not replayed this time: --limit), participants (the "

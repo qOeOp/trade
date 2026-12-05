@@ -12,29 +12,35 @@ history run is invalid (an environment or transient failure, or the strategy's o
 again, once per call and after every segment without a run; the new trial supersedes the invalid one, which
 stays in the ledger. Replays are deterministic, so a failure of the strategy's own fails again.
 
-Segments replay several at once, as many as Docker's memory has room for at a replay's peak: each stage container
-may reach its memory limit (runtime.container.STAGE_MEMORY_BYTES) and a replay's stages run one after another, so
-the width is what the Docker engine's memory, less what its running containers hold and `MARGIN`, divides into
-such limits, at least one. Each segment exports its own inputs into a fresh directory and seals through
-replay.entry.seal, whose ledger writes rerun on a concurrent commit; the segments start in the order above, and
-what ran is returned in that order whatever finished first.
+Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
+`reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
+(docs/plans/history-width-20261205.zh.md), never more than runtime.container.STAGE_MEMORY_BYTES; a replay's stages
+run one after another, so a segment starts while the limits of those running and its own fit in the Docker
+engine's memory, less what its running containers held when the test began and `MARGIN`, and the first always
+starts. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
+whole stage limit. Each segment exports its own inputs into a fresh directory and seals through replay.entry.seal, whose
+ledger writes rerun on a concurrent commit; the segments start in the order above, and what ran is returned in
+that order whatever finished first.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+import contextlib
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import date, timedelta
+import math
 import re
 import subprocess
 import threading
 
-from ledger import db, lines, metrics, strategies, trials
+from ledger import db, execution, lines, metrics, strategies, trials
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, seams
 from report import history as report_history, measures
 from runtime import container
 from shared import clock
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -69,11 +75,62 @@ def engine_memory() -> tuple[int, int]:
         return 0, 0
 
 
-def width(memory: Callable[[], tuple[int, int]], segments: int) -> int:
-    """How many of `segments` replay at once: as many stage memory limits as fit in what `memory` (the engine's
-    memory and what its containers hold) leaves after `MARGIN`, at least one."""
-    limit, held = memory()
-    return max(1, min(segments, (limit - held - MARGIN) // container.STAGE_MEMORY_BYTES))
+# A bars replay's peak stage memory, measured 2026-12-05 (docs/plans/history-width-20261205.zh.md): the native stage
+# peaks highest, at about CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its
+# window and FILL_BYTES per fill (fitted on pool replays), and never below BASE_BYTES (a process's own, half again a
+# one-contract year's 0.33 GiB); a segment's stages are limited to HEADROOM times that.
+BASE_BYTES = 512 * 2**20
+CONTRACT_BYTES = 9_475 * 2**10
+CONTRACT_MONTH_BYTES = 592 * 2**10
+FILL_BYTES = 174 * 2**10
+HEADROOM = 2
+
+
+def reservation(contracts: int, contract_months: int, fills: int) -> int:
+    """The memory limit of a bars replay's stages with `contracts` contracts, `contract_months` months of them in its
+    window and `fills` fills: HEADROOM times the measured bound, at most runtime.container.STAGE_MEMORY_BYTES."""
+    bound = max(BASE_BYTES, CONTRACT_BYTES * contracts + CONTRACT_MONTH_BYTES * contract_months + FILL_BYTES * fills)
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * bound)
+
+
+def _months(start: date, end: date) -> set[str]:
+    """The YYYY-MM months [start, end) touches."""
+    months, at = set(), date(start.year, start.month, 1)
+    while at < end:
+        months.add(at.isoformat()[:7])
+        at = date(at.year + at.month // 12, at.month % 12 + 1, 1)
+    return months
+
+
+def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]]) -> list[int]:
+    """Each item's reservation: the contracts its replay loads and their months in its window (the run's named
+    contracts in each month, or the pool's members of each month its window touches) and the fills its research run
+    sealed, scaled up to a longer window, never down
+    (a segment may trade more often than the run did on average). A quote or trade replay, which no measurement
+    covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
+    have been killed at its limit) get the whole stage memory limit."""
+    runs = metrics.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
+    needs = []
+    for item in items:
+        stored, window, given = runs.get(item["trial_id"]), item["window"], None
+        with contextlib.suppress(Refusal):
+            given = execution.recorded_inputs(execution.recorded_coverage(conn, item["trial_id"]))
+        if not isinstance(stored, dict):
+            stored = {"run": {"fingerprints": None}}
+        fills = ((stored["run"]["fingerprints"] or {}).get("fills") or {}).get("rows")
+        if (item["done"] is not None or given is None or given["include_quotes"] or given["include_trades"]
+                or not isinstance(fills, int) or isinstance(fills, bool)):
+            needs.append(container.STAGE_MEMORY_BYTES)
+            continue
+        trial = stored["trial"]
+        longer = (window["trade_end"] - window["input_start"]) / (trial["trade_end"] - trial["input_start"])
+        symbols = given["selection"].get("symbols")
+        months = _months(window["input_start"].date(), window["trade_end"].date())
+        held = ([(month, symbol) for month in months for symbol in symbols] if symbols is not None
+                else [(month, symbol) for month, symbol in members if month in months])
+        needs.append(reservation(len({symbol for _, symbol in held}), len(held),
+                                 math.ceil(fills * max(1.0, longer))))
+    return needs
 
 
 class _Stages:
@@ -108,8 +165,10 @@ class _Stages:
                 seams.current.stop(name)
 
 
-def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, stages: _Stages) -> dict:
-    """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial."""
+def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, stages: _Stages,
+             memory: int) -> dict:
+    """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
+    stages are limited to `memory` bytes."""
     with db.connect(ledger, "reader") as conn:
         stored = metrics.load_run(conn, item["trial_id"])
         revision = strategies.candidate_by_sha(conn, item["source_sha256"])
@@ -129,7 +188,7 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
             raise KeyboardInterrupt
         sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None, None,
                             market=market, history=line_id,
-                            comparable_config=trials.comparable_config_sha256(effective))
+                            comparable_config=trials.comparable_config_sha256(effective), memory=memory)
     finally:
         registration_inputs.cleanup(exported)
     return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
@@ -140,7 +199,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                 memory: Callable[[], tuple[int, int]] | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
-    `engine_memory`) has room (`width`); returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the
+    `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
     a run bound to a lifecycle bundle replays only on that bundle's day). A market day `at` before the line's own is refused
@@ -159,38 +218,53 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                                                      f"{record['market_day']}: its market can end inside the holdout",
                          expected=f"{record['market_day']} or later")
         candidates, without = report_history.candidates(conn, record["line_id"])
-        plan = lines.history_plan(conn, record["line_id"], first_day, after_last,
-                                  registration_seams.coverage(source, market_day), candidates)
+        covered = registration_seams.coverage(source, market_day)
+        plan = lines.history_plan(conn, record["line_id"], first_day, after_last, covered, candidates)
         order = {trial_id: _sharpe(conn, trial_id) for trial_id in {item["trial_id"] for item in plan}}
-    todo = [item for item in plan if item["window"] is not None
-            and (item["done"] is None or item["status"] == "invalid")]
-    todo.sort(key=lambda item: (item["done"] is not None, order[item["trial_id"]] is None,
-                                -(order[item["trial_id"]] or 0), item["trial_id"]))
-    chosen = todo[:limit]
+        todo = [item for item in plan if item["window"] is not None
+                and (item["done"] is None or item["status"] == "invalid")]
+        todo.sort(key=lambda item: (item["done"] is not None, order[item["trial_id"]] is None,
+                                    -(order[item["trial_id"]] or 0), item["trial_id"]))
+        chosen = todo[:limit]
+        needs = _needs(conn, chosen, covered["members"]) if chosen else []
     ran = []
     if chosen:
-        at_once, stages = width(memory or engine_memory, len(chosen)), _Stages(seams.current.run)
-        futures: list[Future] = []
-        running: set[Future] = set()
-        with seams.use(run=stages.run), ThreadPoolExecutor(at_once, thread_name_prefix="history") as pool:
+        total, held = (memory or engine_memory)()
+        room, stages = total - held - MARGIN, _Stages(seams.current.run)
+        slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
+        queue = list(range(len(chosen)))  # segments to start, in order
+        running: dict[Future, int] = {}  # running attempts' segments
+
+        def failed() -> bool:
+            return any(slot is not None and slot.done() and slot.exception() is not None for slot in slots)
+        with seams.use(run=stages.run), ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool:
             try:
-                while len(futures) < len(chosen) or running:
-                    while (len(futures) < len(chosen) and len(running) < at_once
-                           and not any(future.exception() for future in futures if future.done())):
-                        futures.append(pool.submit(_segment, ledger, market, market_day, record["line_id"],
-                                                   chosen[len(futures)], stages))
-                        running.add(futures[-1])
+                while queue or running:
+                    while (queue and not failed() and (
+                            not running or sum(needs[index] for index in running.values()) + needs[queue[0]] <= room)):
+                        index = queue.pop(0)
+                        attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
+                                              stages, needs[index])
+                        slots[index], running[attempt] = attempt, index
                     if not running:
                         break
-                    running = wait(running, return_when=FIRST_COMPLETED).not_done
+                    for future in wait(running, return_when=FIRST_COMPLETED).done:
+                        index, error = running.pop(future), future.exception()
+                        # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
+                        # killed attempt has no run, so a later call would not see it as invalid).
+                        if (isinstance(error, Refusal) and error.code == "STAGE_MEMORY_LIMIT"
+                                and needs[index] < container.STAGE_MEMORY_BYTES):
+                            needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
+                            queue.insert(0, index)
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise
-        for future in futures:
+        started = [slot for slot in slots if slot is not None]
+        for future in started:
             failure = future.exception()
             if failure is not None:
                 raise failure
-        ran = [future.result() for future in futures]
+        ran = [future.result() for future in started]
     rest = todo[len(ran):]
     return {"line": record["name"], "market_day": market_day, "ran": ran,
             "left": sum(item["done"] is None for item in rest),

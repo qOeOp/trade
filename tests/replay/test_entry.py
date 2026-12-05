@@ -283,7 +283,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         with patch.object(entry, "_export", return_value=({}, None)), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
-                seams.use(container_command=lambda *args: ["stand-in"], run=terminate, stop=stopped.append), \
+                seams.use(container_command=lambda *args, **kwargs: ["stand-in"], run=terminate, stop=stopped.append), \
                 self.assertRaises(SystemExit):
             entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare")
         self.assertEqual((escaped, stopped), ([], ["compare-native"]))

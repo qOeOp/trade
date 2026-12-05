@@ -245,8 +245,8 @@ def _reports_complete(workdir: Path) -> bool:
                for name in execution.NATIVE_REPORTS)
 
 
-def _memory_refusal(stage: str, exc: seams.MemoryLimit, write_status) -> Refusal:
-    return refuse("STAGE_MEMORY_LIMIT", f"the {stage} stage exceeded its memory limit of {container.STAGE_MEMORY} "
+def _memory_refusal(stage: str, exc: seams.MemoryLimit, write_status, memory: int | None = None) -> Refusal:
+    return refuse("STAGE_MEMORY_LIMIT", f"the {stage} stage exceeded its memory limit of {container.memory_size(memory)} "
                                         f"and was killed (exit code {exc.exit_code})", write_status=write_status)
 
 
@@ -312,7 +312,8 @@ def _unwatched() -> None:
 
 
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
-            workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False) -> tuple:
+            workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False,
+            memory: int | None = None) -> tuple:
     """Run the runner, then (with every report present) the auditor and the fingerprint, each in its
     own named container of one image; seal whatever happened, on a connection of its own: no ledger
     connection spans the containers, so a ledger restart while they run does not stop the seal.
@@ -321,7 +322,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     interrupted, so the trial stays retryable; a SIGKILL, which no handler sees (a host's Stop of the process
     group), is stopped and sealed the same way by replay.watchdog once this process has ended. A research or
     validation capture refused for size is stored as an invalid run with its recovery material before the refusal
-    is raised.
+    is raised. Each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY).
     """
     workdir = Path(workdir)
     layout = LAYOUT
@@ -335,7 +336,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 
     def run(name: str, module: str, stage_mounts: list, argv: list[str]) -> int:
         named = container_name(ledger, trial_id, name)
-        command = seams.current.container_command(dict(identity), stage_mounts, module, list(argv), named)
+        command = seams.current.container_command(dict(identity), stage_mounts, module, list(argv), named,
+                                                  memory=memory)
         process["commands"][name] = command
         stages[name] = {"state": "started", "exit_code": None}
         record()
@@ -344,7 +346,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         except seams.MemoryLimit as exc:
             stages[name] = {"state": "exited", "exit_code": exc.exit_code}
             record()
-            raise _memory_refusal(name, exc, "written") from exc
+            raise _memory_refusal(name, exc, "written", memory) from exc
         stages[name] = {"state": "exited", "exit_code": code}
         record()
         return code
@@ -553,12 +555,13 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
 
 def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, inputs: Mapping, runner_argv: list[str],
          registration: int | None, validation: int | None, *, market=None, output: Path | None = None,
-         history: int | None = None, comparable_config: str | None = None) -> dict:
+         history: int | None = None, comparable_config: str | None = None, memory: int | None = None) -> dict:
     """Bind, execute and store one sealed replay: of a research registration, a validation registration or
     the closing history test of the line `history`; the working directory is deleted once stored unless it
     is `output` (new, under the temporary root), kept as a cache that report.tables checks against the
     sealed capture. A history segment gives the comparable configuration hash of the run it replays
-    (trials.comparable_config_sha256), which the probed configuration must have.
+    (trials.comparable_config_sha256), which the probed configuration must have, and may give its stages a
+    `memory` limit in bytes below runtime.container.STAGE_MEMORY (replay.history.reservation).
 
     The ledger derives the run's status from the sealed capture (ledger.ingest_run); this entry adds
     only what the host saw outside it (inputs changed during the replay).
@@ -601,7 +604,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                              runner_argv, runner["window"], binder)
         try:
-            execute(ledger, trial_id, identity, mounts, workdir, argv, purpose)
+            execute(ledger, trial_id, identity, mounts, workdir, argv, purpose, memory=memory)
         except Refusal as exc:
             with db.connect(ledger, "writer") as conn:
                 stored = conn.one("SELECT trial_id, status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
