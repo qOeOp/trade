@@ -43,7 +43,9 @@ export type HistoryLine = {
 };
 export type History = { ledger_commit: string; short_days: number; lines: HistoryLine[] };
 
-export async function fetchHistory(at: string | null): Promise<{ kind: "ready"; history: History } | { kind: "failed"; message: string }> {
+/** The history tests, or why they cannot be read with what the product says to do about it (`next`). */
+export async function fetchHistory(at: string | null): Promise<{ kind: "ready"; history: History } | { kind: "failed"; message: string; next: string[] }> {
   const read = await getJson<History>(`/api/history${at ? `?at=${encodeURIComponent(at)}` : ""}`);
-  return read.kind === "ready" ? { kind: "ready", history: read.body } : { kind: "failed", message: read.message };
+  return read.kind === "ready" ? { kind: "ready", history: read.body }
+    : { kind: "failed", message: read.message, next: read.kind === "refused" ? read.next : [] };
 }
