@@ -525,7 +525,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     try:
         checkpoint.read(directory / "out", expected)
     except RuntimeRefusal as exc:
-        raise refuse(exc.code, str(exc)) from exc
+        raise refuse(exc.code, str(exc).split(": ", 1)[1]) from exc  # its text starts with the code
     config = _docker("inspect", "--format", "{{json .Config}}", named["runner"])
     if config.returncode or json.loads(config.stdout).get("Image") != row["image_ref"]:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the original pinned runner container is missing or changed")
