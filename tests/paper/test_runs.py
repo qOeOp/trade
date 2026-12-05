@@ -28,8 +28,8 @@ class Fixture(Strategy):
     def on_load(self, state):
         pass
 """
-RUNNING = [{"name": "a-runner", "running": True}, {"name": "a-egress", "running": True},
-           {"name": "b-runner", "running": False}]
+RUNNING = [{"name": "a-runner", "paper_id": 1, "running": True}, {"name": "a-egress", "paper_id": 1, "running": True},
+           {"name": "b-runner", "paper_id": 2, "running": False}]
 
 
 class DockerClientTests(unittest.TestCase):
@@ -71,6 +71,14 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(1024, 2500)["free"], 2500 - release_host.RELEASE_MEMORY_MIB)
         self.assertEqual(self.state(4096, 8000)["free"], 0)
         self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
+
+    def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
+        """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
+        source cannot take what the resume needs."""
+        with mock.patch.object(runs, "limits", return_value=0) as limits, \
+                mock.patch.object(runs, "_host_available", return_value=None):
+            runs.memory_state(RUNNING, {2})
+        limits.assert_called_once_with(["a-runner", "a-egress", "b-runner"])
 
     def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
         self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
@@ -183,7 +191,7 @@ class SealCollectTests(unittest.TestCase):
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
-    def start(self, root, failing):
+    def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         row = {"paper_id": 7, "write_status": "written", "source_sha256": "s" * 64, "ledger_commit": "l"}
         found = {"source_sha256": "s" * 64, "source": RECOVERING, "entry_class": "Fixture"}
@@ -198,7 +206,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
-                mock.patch.object(runs, "seal", return_value={"paper_id": 7}) as seal:
+                mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
                              pool=True)
         return caught, seal
@@ -210,6 +218,15 @@ class StartFailureTests(unittest.TestCase):
         self.assertEqual(seal.call_args.args[1], 7)
         self.assertIn("No space left on device", seal.call_args.kwargs["start_error"])
 
+    def test_docker_lost_while_sealing_still_answers_written(self):
+        """The declaration is written before the seal: a seal whose container sweep loses Docker (#4133) must not turn
+        the answer into RUNTIME_UNAVAILABLE / not_written."""
+        lost = runs.refuse("RUNTIME_UNAVAILABLE", "Cannot connect to the Docker daemon")
+        with tempfile.TemporaryDirectory() as name:
+            refusal, _ = self.start(Path(name) / "7", OSError("docker run failed"), sealing=lost)
+        self.assertEqual((refusal.code, refusal.write_status, refusal.missing), ("PAPER_START_FAILED", "written", ("7",)))
+        self.assertIn("Cannot connect to the Docker daemon", str(refusal))
+
     def test_a_directory_left_from_before_seals_start_failed(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name) / "7"
@@ -217,6 +234,16 @@ class StartFailureTests(unittest.TestCase):
             refusal, seal = self.start(root, AssertionError("no binding after a failed mkdir"))
         self.assertEqual(refusal.code, "PAPER_START_FAILED")
         self.assertIn("FileExistsError", seal.call_args.kwargs["start_error"])
+
+    def test_a_duration_below_one_second_is_a_usage_error_before_the_ledger_or_docker(self):
+        """#4178: it was checked after the runtime image and Docker's containers, so Docker down answered first."""
+        profile = SimpleNamespace(database="paper", service_root=Path("/nonexistent"))
+        with mock.patch.object(runs.db, "connect", side_effect=AssertionError("ledger reached")), \
+                mock.patch.object(runs.image, "resolve", side_effect=AssertionError("image reached")), \
+                mock.patch.object(runs, "containers", side_effect=AssertionError("docker reached")):
+            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
+                             research=profile)
+        self.assertEqual(caught.code, "USAGE_ERROR")
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -259,6 +286,21 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         caught = refused(self.start, present=running)
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
+
+    def test_a_start_refused_for_a_paused_run_of_the_source_copies_no_source(self):
+        """A paused run (its runner exited, unsealed, awaiting the daemon's resume) holds its source like a running one
+        (#4132); the same run once stopped by the user (STOP: the daemon seals it) does not."""
+        paused = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": self.sha, "running": False}]
+        with mock.patch.object(runs, "oom_killed", return_value=False):
+            caught = refused(self.start, present=paused)
+            self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
+            self.assertEqual(self.copies(), 0)
+            out = runs.run_dir(self.profile, 1) / "out"
+            out.mkdir(parents=True)
+            (out / "STOP").touch()
+            with self.assertRaises(RuntimeError):
+                self.start(present=paused, declared=RuntimeError("declared"))
+        self.assertEqual(self.copies(), 1)
 
     def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")

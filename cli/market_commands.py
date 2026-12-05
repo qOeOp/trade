@@ -1,10 +1,11 @@
 """market: the market directory's imports and reads (init, import, import-quotes, import-trades,
-import-metrics, follow, lifecycle, coverage, bars)."""
+import-metrics, follow, lifecycle, coverage, bars, state)."""
 
 from __future__ import annotations
 
 import argparse
 from datetime import date
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -141,6 +142,16 @@ def market_coverage(args):
     found = coverage.diagnose_coverage(market, at, list(symbols), start, end, lifecycle)
     found["scope"] = {"symbols": list(symbols), "start": start, "end": end, "expanded": expanded}
     return found
+
+
+def market_state(args):
+    """The newest market day the market directory names and a digest of its data files (path, size, modification
+    time), which every import that writes a file changes."""
+    from market import files as market_files
+    market = market_files.open_market(profiles.market(args.market), "reader")
+    held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
+            for table in sorted(market_files.TABLES) for entry in market_files.entries(market, table)]
+    return {"market_day": market_files.resolve_day(market, None), "files": hashlib.sha256(json.dumps(held).encode()).hexdigest()}
 
 
 def market_bars(args):
@@ -373,4 +384,8 @@ delivered at its funding_time_ms. Without --output at most --limit bar periods f
 returned and next_start names where the rest begins (null when the interval is complete); with
 --output the whole interval goes to the file, rows included, and the printed result keeps only the
 counts. Lifecycle episodes are not applied (one contract as stored)."""),
+    command(market_state, "market", "state", "the newest market day and a digest of the data files", (
+        "the data files' paths, sizes and modification times, the bars' and followed metrics' last complete days "
+        "(reader)", "nothing", "market_day, files (sha256 of every data file's path, size and modification time)",
+        "MARKET_EMPTY"), MARKET),
 ]

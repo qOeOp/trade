@@ -248,7 +248,8 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
     """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says its members were
     recorded under another universe rule than this version's (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
-    it). Every step can run again after an interruption. Whether the market directory went into the archive."""
+    it). Every step can run again after an interruption; a source that is a link, on another file system or already
+    archived is refused before anything moves. Whether the market directory went into the archive."""
     target = data / ARCHIVE / name
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     for _, folder in MOVED:
@@ -261,27 +262,24 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
             os.fsync(written.fileno())
         os.replace(partial, target / VOLUME_TGZ)
         sync_directory(target)
-    device = target.stat().st_dev
-    for source, folder in MOVED:
-        origin = data / source
-        if not origin.is_dir():
-            continue
-        for child in sorted(origin.iterdir()):
-            if source == "dolt" and child.name == "paper":
-                continue
-            if child.lstat().st_dev != device:
-                raise SystemExit(f"{child} is on another file system than {target}; nothing more was moved")
-            os.rename(child, target / folder / child.name)
+    for source in (*(source for source, _ in MOVED), MARKET):  # only $TRADE_DATA is mounted: a link dangles
+        if (data / source).is_symlink():
+            raise SystemExit(f"{data / source} is a symbolic link the archive cannot follow; nothing more was moved")
     market, moved = data / MARKET, target / MARKET
     if not moved.is_dir() and market.is_dir() and stale is not None and stale(market):
         moved.mkdir(mode=0o700)  # decided once: a resumed archive moves the rest
-    if moved.is_dir():
-        for child in sorted(market.iterdir()):
-            if child.name == MARKET_KEPT:
-                continue
-            if child.lstat().st_dev != device:
-                raise SystemExit(f"{child} is on another file system than {target}; nothing more was moved")
-            os.rename(child, moved / child.name)
+    moves = [(child, target / folder / child.name) for source, folder in MOVED if (data / source).is_dir()
+             for child in sorted((data / source).iterdir()) if not (source == "dolt" and child.name == "paper")]
+    if moved.is_dir() and market.is_dir():
+        moves += [(child, moved / child.name) for child in sorted(market.iterdir()) if child.name != MARKET_KEPT]
+    device = target.stat().st_dev
+    for child, place in moves:  # all checked before the first rename, which would replace an archived file
+        if child.lstat().st_dev != device:
+            raise SystemExit(f"{child} is on another file system than {target}; nothing more was moved")
+        if os.path.lexists(place):
+            raise SystemExit(f"{place} is already archived and {child} would replace it; nothing more was moved")
+    for child, place in moves:
+        os.rename(child, place)
     return moved.is_dir()
 
 
@@ -317,7 +315,7 @@ class Generation:
             return None
         value = read_journal(self.journal, frozenset({"line", "revision", "service", "archive", "phase", "market"}))
         if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"])
-                or not ARCHIVE_NAME.fullmatch(value["archive"])):
+                or not ARCHIVE_NAME.fullmatch(value["archive"]) or value["market"] not in ("running", "stopped")):
             raise RuntimeError(JOURNAL_FORMAT)
         return value
 

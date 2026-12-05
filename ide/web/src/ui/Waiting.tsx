@@ -21,9 +21,9 @@ export function Waiting({ text, busy, choices, next }: { text: string; busy: boo
   );
 }
 
-/** A page with nothing to draw: its title in the middle, and why or what to do under it. */
-export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => (
+/** A page with nothing to draw: its title in the middle, why or what to do under it, and then `next`. */
+export const Empty = ({ title, children, next }: { title: string; children?: ReactNode; next?: ReactNode }) => (
   <div className="grid h-full place-items-center p-6 text-center text-dense">
-    <div className="max-w-md"><p className="font-semibold text-fg">{title}</p>{children && <p className="mt-2 text-balance text-fg-muted">{children}</p>}</div>
+    <div className="max-w-md"><p className="font-semibold text-fg">{title}</p>{children && <p className="mt-2 text-balance text-fg-muted">{children}</p>}{next}</div>
   </div>
 );

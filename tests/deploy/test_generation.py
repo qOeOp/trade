@@ -187,6 +187,7 @@ class Live:
     def __init__(self):
         self.busy = False
         self.inspected: list[str] = []
+        self.changed = lambda: False  # whether the account lock changed since the barrier admitted the hold
 
     def prepare(self, owner, target):
         pass
@@ -196,7 +197,11 @@ class Live:
         self.inspected.append(name)
         if self.busy:
             raise LiveBusy("a Live run holds the account")
-        yield lambda: None
+
+        def held():
+            if self.changed():
+                raise RuntimeError("Live account lock identity changed during release")
+        yield held
 
 
 class GenerationTests(unittest.TestCase):
@@ -411,6 +416,14 @@ class GenerationTests(unittest.TestCase):
                                  "the rest of a tick (preparing, Live's inspection) needs the other half")
         self.assertEqual(self.journal()["phase"], "done")
 
+    def test_a_live_lock_changed_during_the_stops_refuses_the_archive(self):
+        self.live.changed = lambda: any(call[0] == "stop" and call[-1] == LEDGER for call in self.docker.calls)
+        with self.assertRaisesRegex(RuntimeError, "account lock identity changed"):
+            self.due()
+        self.assertFalse([call for call in self.docker.calls if generation.ARCHIVER_SCRIPT in call])
+        self.assertIn(VOLUME, self.docker.volumes)
+        self.assertEqual(self.journal()["phase"], "archiving")
+
     def test_the_volume_stays_until_its_paper_database_is_archived(self):
         with patch.object(generation.tarfile, "open", side_effect=OSError("no space left")), self.assertRaises(OSError):
             self.due()
@@ -544,7 +557,7 @@ class GenerationTests(unittest.TestCase):
         whole = {"line": "v0.6", "revision": B, "service": SERVICE,
                  "archive": "20261123T000000Z-" + B[:12], "phase": "archiving", "market": "stopped"}
         for value in ({"revision": B, "phase": "archiving"}, {**whole, "kind": "cutover"}, {**whole, "archive": None},
-                      {**whole, "line": "main"},
+                      {**whole, "line": "main"}, {**whole, "market": "paused"},
                       {key: value for key, value in whole.items() if key != "archive"}):
             with self.subTest(value=value):
                 (self.host.state / JOURNAL).write_text(json.dumps(value))
@@ -720,6 +733,47 @@ class ArchiveTests(unittest.TestCase):
             with tarfile.open(data / ARCHIVE / name / generation.VOLUME_TGZ) as kept:
                 self.assertIn("./research/.dolt/noms", kept.getnames())
             self.assertFalse((data / ARCHIVE / name / (generation.VOLUME_TGZ + ".partial")).exists())
+
+    def test_a_source_it_cannot_move_whole_is_refused_before_anything_moves(self):
+        name = "20261123T000000Z-" + B[:12]
+        real = Path.lstat
+
+        def files(data: Path) -> dict[str, str]:  # empty archive folders aside
+            return {str(path.relative_to(data)): path.read_text() for path in data.rglob("*") if path.is_file()}
+
+        def foreign(path, *arguments, **keywords):  # dolt-backups on another disk
+            value = real(path, *arguments, **keywords)
+            if path.parent.name == "dolt-backups" and "archive" not in path.parts:
+                return os.stat_result((*value[:2], value.st_dev + 1, *value[3:10]))
+            return value
+
+        def unlink_backups(data: Path) -> None:  # a link to another disk dangles in the archiver's container
+            for path in sorted((data / "dolt-backups").rglob("*"), reverse=True):
+                path.rmdir() if path.is_dir() else path.unlink()
+            (data / "dolt-backups").rmdir()
+            (data / "dolt-backups").symlink_to(data / "elsewhere")
+
+        def link_market(data: Path) -> None:  # its universe rule cannot be read through the link either
+            (data / "market").rename(data / "elsewhere")
+            (data / "market").symlink_to(data / "gone")
+
+        def archived_then_recreated(data: Path) -> None:  # a resumed pass would replace the archived file
+            generation.archive(data, name)
+            (data / "ledgers/later.json").write_text("{}")
+            (data / "ledgers/research.json").write_text("written after the first pass")
+
+        for case, prepare, lstat in (("another file system", lambda data: None, foreign),
+                                     ("symbolic link", unlink_backups, real),
+                                     ("symbolic link", link_market, real),
+                                     ("already archived", archived_then_recreated, real)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                fill(data)
+                prepare(data)
+                before = files(data)
+                with patch.object(Path, "lstat", lstat), self.assertRaisesRegex(SystemExit, case):
+                    generation.archive(data, name)
+                self.assertEqual(files(data), before)
 
     def test_a_market_of_another_universe_rule_is_archived_but_its_lock(self):
         with tempfile.TemporaryDirectory() as directory:

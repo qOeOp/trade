@@ -7,6 +7,8 @@ import { paperTab } from "../../state/stage";
 import { useShown, useTargets } from "../../state/shown";
 import { ChartSkeleton } from "../../ui/Missing";
 import { ChartCard } from "./ChartCard";
+import { useWidget } from "../../model/view";
+import type { DetailWidget } from "../../model/types";
 import { LiveRunCanvas } from "../live/LiveRunCanvas";
 import { RunStages } from "../runs/RunStages";
 
@@ -27,8 +29,8 @@ function Offline() {
   return (
     <div className="grid h-full place-items-center p-6">
       <div className="max-w-md text-center text-dense">
-        <p className="font-semibold text-fg">Paper daemon offline</p>
-        <p className="mt-2 text-balance text-fg-muted">Runs keep going in their containers. One that ends is sealed when the daemon is back, and this page reconnects on its own.</p>
+        <p className="font-semibold text-fg">Paper not answering</p>
+        <p className="mt-2 text-balance text-fg-muted">The Paper daemon, its database or Docker does not answer, so the runs' states are not known now. A run that ends meanwhile is sealed once they answer, and this page reconnects on its own.</p>
       </div>
     </div>
   );
@@ -44,17 +46,18 @@ export function RunsPage() {
   const service = usePaperService();
   const { version, trial, run, stage } = useShown(), backtest = useBacktest();
   const data = useRunData(), tab = useAtom(paperTab);
-  const targets = useTargets();
+  const targets = useTargets(), versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
 
   const card = { version, targets, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
   if (stage === "live") return <LiveRunCanvas />;
   if (service === "offline") return <Offline />;
   if (!run || !data || data.run.paper_id !== run.paper_id) {
-    if (version === null) return <Empty>Pick a version in the lineage, or a run in the toolbar</Empty>;
+    // Said here only: the Trades window, on the same page, shows no paper run without saying why.
+    const paper = service === "absent" ? "Paper runs are not served by this IDE" : null;
+    if (version === null) return <Empty>{[versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show", paper].filter(Boolean).join(" · ")}</Empty>;
     const stages = <RunStages backtest={trial !== null} paper={run !== null} />;
     if (run) return <Empty busy stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.
-    const paper = service === "absent" ? "Paper runs are not served by this IDE" : null;
     if (!trial) return <Empty busy={service === "checking"} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
     if (backtest?.kind !== "ready" || backtest.b.starting === null) return <Empty busy={backtest?.kind === "reading"} stages={stages}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
     return (

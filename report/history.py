@@ -183,16 +183,17 @@ def _passes(measures: dict, targets: dict) -> bool:
 
 
 def _read(measures: dict | None, short: bool = False) -> bool:
-    """Whether a segment has the readings the targets are judged on; a `short` veto year, its passed run (_veto)."""
-    return measures is not None and (short or None not in (measures["annual_return"], measures["mark_max_drawdown"]))
+    """Whether a segment has the readings the targets are judged on; a `short` veto year, its drawdown alone (_veto)."""
+    return measures is not None and None not in (
+        (measures["mark_max_drawdown"],) if short else (measures["annual_return"], measures["mark_max_drawdown"]))
 
 
 def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tuple[dict, list[str]]:
     """The whole veto years' counts, readings and verdict, and the years the verdict lacks (`veto YEAR`): the `planned`
     years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
     run or without one of the two readings, and part years without a passed run (an audit failure such as
-    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year,
-    nor a `short` whole year without a drawdown; a short one with it is read on that alone (#3823). `whole_years`
+    UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year;
+    a `short` whole year is read on its drawdown alone (#3823), so one without it is missing (#4096). `whole_years`
     counts every whole veto year replayed, read or not; a year takes its first run with readings, so a trial left
     without a run does not hide its rerun."""
     years: dict[str, dict] = {}
@@ -202,8 +203,7 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
             years[cell["label"]] = cell
         elif cell["kind"] == "veto" and not cell["whole_year"]:
             part[cell["label"]] = part.get(cell["label"], False) or cell["status"] == "passed"
-    read = [cell for cell in years.values()
-            if cell.get("measures") is not None and not (cell["short"] and cell["measures"]["mark_max_drawdown"] is None)]
+    read = [cell for cell in years.values() if cell.get("measures") is not None]
     annual = [cell["measures"]["annual_return"] for cell in read
               if not cell["short"] and cell["measures"]["annual_return"] is not None]
     drawdown = [cell["measures"]["mark_max_drawdown"] for cell in read if cell["measures"]["mark_max_drawdown"] is not None]

@@ -135,6 +135,35 @@ class SessionTests(unittest.TestCase):
         session.try_cut(None)
         self.assertIsNone(session.error, "a cut that succeeds again clears the deferral")
 
+    def test_a_signals_pause_that_publishes_no_checkpoint_journals_why(self):
+        """#4161: the daemon seals a pause without a clean checkpoint; its seal reads the refusal (REFUSED:<code>):
+        a source timer at the pause, a refused recovery's latched reason, or a run that had not started its sources.
+        A published cut journals nothing, and any other stop journalled its own refusal."""
+        timer = "the pause had a source timer; no timer state was checkpointed"
+        touched = "the BTC minutes of the interruption touched order O-1"
+        unstarted = "the pause came before the run started its sources; no checkpoint was published"
+        for ready, latched, signal, reason in ((True, None, True, "PAPER_RECOVERY_UNAVAILABLE: " + timer),
+                                               (False, touched, True, touched), (False, None, True, unstarted),
+                                               (True, None, False, None)):
+            with self.subTest(ready=ready, latched=latched, signal=signal):
+                session = self.session()
+                (session.backend.root / "dirty").write_bytes(b"")
+                session.ready, session.refused, session.pause_error = ready, latched, timer
+                with mock.patch("builtins.print"):
+                    session.final_cut(None, signal)
+                self.assertEqual(session.journal.write.call_args_list, [
+                    mock.call("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=reason)] if reason else [])
+        session = self.session()
+        (session.backend.root / "dirty").write_bytes(b"")
+
+        def publish(cache, state):  # what NativeCache.snapshot leaves: a complete cut, no dirty marker
+            (session.backend.root / "dirty").unlink()
+            return {}
+        session.backend.snapshot.side_effect = publish
+        with mock.patch.dict(strategy_runtime.STRATEGIES, clear=True):
+            session.final_cut(None, True)
+        session.journal.write.assert_not_called()
+
     def test_a_deferred_cut_leaves_no_cycle_holding_the_owners_cache(self):
         """rc7's PyCache may only be freed on the thread that made it. A deferred cut that kept its exception left a
         cycle holding `cache`, and a collection on the native cache's I/O thread printed one "PyCache is unsendable"
@@ -323,14 +352,18 @@ class SessionTests(unittest.TestCase):
             session.loaded = SimpleNamespace(strategy_class=Hooks, warmup=(("15-MINUTE", 3),))
             self.assertEqual(session.crossed(T), (T, {}), "a held recovery back-fills nothing")
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
-        # One due after the process started, once the node runs the source, still refuses.
+        # One due after the process started, once the node runs the source, still refuses: latched for the runner's
+        # stop timer to journal with its reason (#4160), no source started.
         with mock.patch("engine.paper_session.time.time_ns", return_value=T - 2 * MINUTE_NS):
             session = self.session(saved=saved)
         session.ready, session.expected_starts = False, 1
         session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
             to_dict=lambda: {"calculate_account_state": True}))
-        with mock.patch("engine.paper_session.time.time_ns", return_value=T), self.assertRaises(checkpoint.Refusal):
-            session.start(lambda: None)
+        seen: list = []
+        with mock.patch("engine.paper_session.time.time_ns", return_value=T):
+            session.start(lambda: seen.append("BTC"))
+        self.assertEqual((seen, session.ready, session.refused),
+                         ([], False, "recovery crossed an unobserved funding settlement; the original point is retained"))
 
 
 QUARTER = 15 * MINUTE_NS
@@ -1004,6 +1037,21 @@ class InterruptionTests(unittest.TestCase):
         self.assertEqual(asked[0][1], "http://proxy")
         self.assertEqual([bar.ts_event for bar in session.downtime[IID]],
                          [LAST + index * MINUTE_NS for index in range(1, 5)])
+
+    def test_an_unrestored_account_is_latched_for_the_runner_not_raised(self):
+        """#4160: the start's refusals run inside whichever start callback completes the barrier; raised there, the
+        runner's stop timer journals the deadline's generic reason instead of theirs. Latched, as `touched` and a
+        settlement due since the process started are, no source starts and the runner journals the real reason."""
+        reason = "native account initialization did not restore Sandbox calculation mode"
+        for account in (SimpleNamespace(to_dict=lambda: {"calculate_account_state": False}), None):
+            with self.subTest(account=account):
+                session = self.session(saved={"sources": {}, "cut_ns": 0})
+                session.ready, session.expected_starts = False, 2
+                session.cache = SimpleNamespace(account_for_venue=lambda _, found=account: found, orders=list)
+                seen: list = []
+                session.start(lambda: seen.append("recorder"))
+                session.start(lambda: seen.append("BTC"))
+                self.assertEqual((seen, session.ready, session.refused), ([], False, reason))
 
     def test_a_touched_order_starts_no_source_and_leaves_the_refusal_for_the_runner(self):
         account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})

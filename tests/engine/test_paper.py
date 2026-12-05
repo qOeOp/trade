@@ -4,11 +4,12 @@ the live view draws from."""
 
 import functools
 import hashlib
+import io
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +24,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import new_paper_session, paper_start, refused
+from tests.helpers import READ_WAIT_S, new_paper_session, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -670,6 +671,15 @@ class PauseTests(unittest.TestCase):
             with self.subTest(reason=reason), mock.patch.object(paper, "SESSION", self.unprotocolled(holding=True)):
                 paper.STOP_REASON[:] = [reason]
                 self.assertFalse(paper.pausing(), "the user's stop and the duration cancel")
+        # The duration counts from the run's start, which a resumed process keeps: a resume started an hour after
+        # the start of a half-hour run stops at once, not half an hour later.
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(paper, "STOP", threading.Event()), \
+                mock.patch.object(paper, "STOP_REASON", []):
+            watched = threading.Thread(target=paper.watch, daemon=True,
+                                       args=(SimpleNamespace(duration_seconds=1800, output=Path(name)), time.time_ns() - 3600 * 10**9))
+            watched.start()
+            watched.join(5)
+            self.assertEqual(paper.STOP_REASON, ["DURATION"])
 
     def test_a_held_pause_whose_last_position_closes_while_it_waits_cancels_what_is_left(self):
         """Its cut needs an open position, so it would end with the entry and the target still working: once flat it
@@ -804,7 +814,7 @@ class InterruptionReadTests(unittest.TestCase):
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
         with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
-        state["thread"].exception(5)
+        state["thread"].exception(READ_WAIT_S)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})
 
         # Only a contract holding a restored working order reads them (engine.paper.build_node sets `working`).
@@ -825,10 +835,15 @@ class CredentialTests(unittest.TestCase):
 
     def test_the_runner_refuses_to_start_with_a_credential_in_its_environment(self):
         with mock.patch.dict("os.environ", {"BINANCE_API_SECRET": "never-read"}), \
-                mock.patch.object(paper, "parse", side_effect=AssertionError("parsed")):
+                mock.patch.object(paper, "parse"), mock.patch.object(paper, "_main", side_effect=AssertionError("ran")):
             raised = refused(paper.main, [], error=Refusal)
         self.assertEqual(raised.code, "PAPER_CREDENTIALS_PRESENT")
         self.assertNotIn("never-read", str(raised))
+        # Reading the runner's help starts no run: it answers in a shell holding a research key named like one.
+        with mock.patch.dict("os.environ", {"FRED_API_KEY": "x"}), redirect_stdout(io.StringIO()) as out:
+            answered = refused(paper.main, ["--help"], error=(SystemExit, Refusal))
+        self.assertEqual(getattr(answered, "code", None), 0, answered)
+        self.assertIn("--strategy-file", out.getvalue())
 
 
 class Reassigned(paper.Strategy):

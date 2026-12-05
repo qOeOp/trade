@@ -363,6 +363,49 @@ starts with `- Breaking`.
 - `market.daily_returns` (research graph, report compare and review, the IDE) reads only the symbol, price type, open
   time and close columns of the bar files, about a third of their bytes: a year of daily returns read 2.2 GB instead
   of 6.8 GB and took about half the time, with the same result (#4279).
+- IDE: when the Paper daemon answers but cannot read its runs (its database or Docker not answering:
+  `LEDGER_UNAVAILABLE`, `RUNTIME_UNAVAILABLE`), the page calls Paper offline after a second refusal, on desktop and
+  phone, and keeps the last listing as its last facts instead of showing it as current with a notice every poll; the
+  Runs page and toolbar say "Paper not answering" rather than that the daemon is offline (#4165).
+- IDE: a lost Paper start the daemon has no record of, for a version it is not starting, is said once ("no run was
+  recorded") and then forgotten, instead of "Paper start not confirmed" on every reload of the tab; a version still
+  starting keeps its start, unannounced, until the daemon answers for it (#4168).
+- The release workflow now releases a version whose commit main-ready withheld while its builds ran and then moved past:
+  once every push run of that commit has ended, it decides about the commit itself from the same checks and tested
+  artifacts main-ready uses, instead of waiting until it gives up (#4184).
+- IDE: a pool backtest's buy and hold on the Equity chart reads its contracts' daily bars at most two at a time, and
+  drops the reads not yet sent once the chart closes; it no longer starts one product process per contract at once,
+  which left the page's other reads waiting for minutes (#4195).
+- IDE: the Paper Trades, Cycles, Orders, Events, Exceptions and Compare rows take keyboard focus and pick (or fold and
+  unfold) on Enter or Space as on a click; `npm run check` refuses a clickable row without keyboard access (#4198).
+- IDE: when the page's own server does not answer, an IDE served without a Market (overview) or chat service no longer
+  shows a Market button saying "Market data offline" or an offline Agent service; only a server that answers that the
+  service is down, or a service seen before, is called offline, and the page keeps asking meanwhile (#4441).
+- The workstation's `ledger`, `paper` and `ide` compose services (and the release host's `ledger`) now drop every Linux
+  capability and set `no-new-privileges`, as `market-import`, `docker-api` and the release plane already did. `ide`,
+  which runs as root, keeps only `DAC_READ_SEARCH`, to read the reader `service.json` (0600 under `TRADE_UID`).
+  Takes effect when `deploy/update.sh` recreates the services (#4202).
+- A Paper runner's per-second checkpoint hashes only the journal bytes appended since the previous cut instead of the
+  whole `events.jsonl` (300 MiB: 144 ms to 0.08 ms per cut on the node thread), and its native cache logs at the
+  warning level, so a SAVE every second no longer adds a line to the runner log (#4191).
+- The IDE page opened with a link to a research line the ledger does not have (`?line=`) or to an unknown or
+  malformed commit (`?at=`) no longer tells its reader to run CLI commands (one of them `line select`, a ledger
+  write): it offers the ledger's lines to draw (the page without a line while none are read, or on a ledger with
+  none), or a link to the ledger's head (#4120).
+- IDE text: the desktop Runs page says "Paper runs are not served by this IDE" once (the Trades window beside it shows
+  "No paper run"; on the History page it still says why); the recommendation readout and the toolbar's Recommended
+  menu say "1 run", not "1 runs"; a run whose trades won and none lost reads "Profit factor No losses" instead of the
+  not-available mark; with no versions in the view, the Runs page and Details say "No versions to show" instead of
+  pointing to a lineage, table or scatter that is not there (#4121).
+- A Paper contract chart with several price levels outside the visible range on the same side (several positions'
+  stops after zooming in or scrolling back) stacks their chips and axis tags inside the pane, from its edge; all but
+  one used to be pushed past the pane's foot (or top) and hidden (#4123).
+- The Profit and loss bridge of a backtest counts only closed cycles as a contract's winning or losing trades: what
+  the partial exits of a cycle still open at the window's end realized falls to Other, as it does for a paper run's
+  still-open position (#4124).
+- A Paper run's `missing_bars` reading now counts, per contract, every one-minute bar due between the run's input
+  start and its stop that the run did not receive: a feed that comes up late or drops before the stop, and a contract
+  that never gets a bar, used to read 0, since only gaps between two received bars were summed (#4216).
 
 ## 0.6.5 (2026-12-03)
 

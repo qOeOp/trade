@@ -25,11 +25,12 @@ def begun_stop(rows: list[dict]) -> str | None:
 
 def first_stop(rows: list[dict]) -> str | None:
     """The reason of the first stop; a later reconcile writes its own, and an end the run started again after is none,
-    nor is one to warm up again (engine.live_connection.rewarm)."""
+    nor is one to warm up again (engine.live_connection.rewarm), nor an interruption a stop that ends the run superseded
+    (engine.live_session.Session.observe_stop_intent)."""
     reason = None
     for row in rows:
         if row.get("event") == "resuming" and reason in PASSING | {"held_flat"}:
             reason = None
-        elif row.get("event") == "stopping" and reason is None and row.get("reason") != "rewarming":
+        elif row.get("event") == "stopping" and reason in (None, "interrupted") and row.get("reason") != "rewarming":
             reason = row.get("reason")
     return reason

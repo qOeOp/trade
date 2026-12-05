@@ -39,8 +39,8 @@ export const rowShows = (row: PaperRun, front: PaperRun | null, all: readonly Pa
 export const startedMs = (run: PaperRun): number | null => { const ns = chainStart([run]); return ns === null ? null : ns / 1e6; };
 const stoppedMs = (run: PaperRun): number | null => (run.state === "sealed" && run.seal?.stopped_ns ? run.seal.stopped_ns / 1e6 : null);
 
-/** One step of a history: a run that started (`end` once sealed; a run that stopped before its first bar is a
- *  failed start), the stretch from one's stop to the next
+/** One step of a history: a run that started (`end` once sealed; a run that stopped before its first bar, other
+ *  than by the user's own stop, is a failed start), the stretch from one's stop to the next
  *  one's start (`idle` when the later one began a new account rather than continuing, `failed` the starts
  *  that failed in it; none while the one before has not stopped), or a failed start with no stretch around
  *  it. Times in ms, stretches to the minute as a clock shows them. */
@@ -55,7 +55,8 @@ type History = {
   steps: Step[];
 };
 
-/** Whether a run's start failed: it never started, or it stopped before its first bar (ending.ts). */
+/** Whether a run's start failed: it never started, or it stopped before its first bar other than by the user's own
+ *  stop (ending.ts). */
 const failedStart = (run: PaperRun) => !began(run) || (run.state === "sealed" && ending(run).kind === "unstarted");
 
 /** The history of a strategy's runs (`runs`, oldest first; `all`, the whole listing, says which continue). */

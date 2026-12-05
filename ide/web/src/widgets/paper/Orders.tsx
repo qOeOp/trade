@@ -9,6 +9,7 @@ import { highlighted, showTime, type Stream } from "../../state/paperStream";
 import { paperTab } from "../../state/stage";
 import { Chip } from "./Events";
 import { CELL, HEAD, usePickedScroll } from "./table";
+import { activates } from "../../ui/activates";
 
 const SHOWN = 2000;  // the latest orders listed; older ones stay in Events
 const NONE: Precision = { price: -1, size: -1 };
@@ -25,7 +26,7 @@ function Row({ o, d, contract, picked, stopped }: { o: Order; d: Precision; cont
   const pick = () => { paperTab.set(o.symbol); highlighted.set(o.line); showTime(o.placed); };
   const state = !o.done && stopped ? "Open at stop" : o.state;
   return (
-    <tr ref={ref} data-selected={picked ? "" : undefined} onClick={pick} className="cursor-pointer transition-colors hover:bg-row-hover">
+    <tr ref={ref} data-selected={picked ? "" : undefined} {...activates(pick)} className="cursor-pointer transition-colors hover:bg-row-hover">
       <td className={`${CELL} text-right text-fg-muted`}>{dateTime(o.placed, zone)}</td>
       {contract && <td className={`${CELL} text-left`}>{o.symbol}</td>}
       <td className={`${CELL} text-left ${o.buy === null ? "text-fg-faint" : o.buy ? "text-pnl-up" : "text-pnl-down"}`}>{o.buy === null ? MISSING : o.buy ? "Buy" : "Sell"}</td>

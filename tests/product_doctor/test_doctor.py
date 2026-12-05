@@ -306,6 +306,18 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
 
+    def test_a_missed_scenario_is_reached_by_a_later_run_on_any_object_and_a_shown_claim_counts_its_audit(self):
+        rev = self.git("rev-parse", "HEAD")
+        tops = doctor.objects(rev)
+        table = {name: {**row} for name, row in tops.items()}
+        empty = {"objects": [], "missing": [], "unexamined": [], "examined": [], "reached": [], "shown": []}
+        _, lenses = doctor.history(table, tops, rev, [
+            ("2026-12-01", {**empty, "objects": ["shop", "tests"], "missing": ["gates/partial", "gates/limit"]}),
+            ("2026-12-02", {**empty, "objects": ["shop"], "examined": [["gates", "shop:partial"]]}),
+            ("2026-12-03", {**empty, "objects": ["shop"], "shown": [["parity", "f"], ["parity", "g"]]})])  # probes only
+        self.assertEqual((table["shop"].get("unreached"), table["tests"].get("unreached")), (["gates/limit"], ["gates/limit"]))
+        self.assertEqual(lenses["parity"], {"audits": 1, "shown": 2, "last_shown": "2026-12-03"})
+
     def test_the_doctor_says_whether_its_skill_is_the_one_the_tree_holds(self):
         def said() -> dict:
             out = io.StringIO()

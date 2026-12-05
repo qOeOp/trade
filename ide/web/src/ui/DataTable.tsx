@@ -1,10 +1,11 @@
-import { useState, type KeyboardEvent, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import {
   createColumnHelper, createSortedRowModel, flexRender, rowSortingFeature, sortFn_alphanumeric, sortFn_basic, tableFeatures,
   useTable, type ColumnDef, type RowData, type SortingState,
 } from "@tanstack/react-table";
 import { Icon } from "../icons/Icon";
 import { hoverProps } from "../state/linking";
+import { activates } from "./activates";
 
 const features = tableFeatures({
   rowSortingFeature, sortedRowModel: createSortedRowModel(),
@@ -88,16 +89,5 @@ export function DataTable<T extends RowData>({ data, columns: cols, rowId, versi
 }
 
 const ariaSort = { asc: "ascending", desc: "descending", none: "none" } as const;
-
-/** A clickable row's props: it takes focus and opens on Enter or Space as on a click, unless the key was pressed on a
- *  control inside the row. */
-const activates = (open: () => void) => ({
-  tabIndex: 0, onClick: open,
-  onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
-    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-    e.preventDefault();
-    open();
-  },
-});
 
 const WrapKey = ({ children }: { children: ReactElement }) => children;
