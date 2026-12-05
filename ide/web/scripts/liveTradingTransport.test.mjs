@@ -129,6 +129,34 @@ test("Live bootstrap, refresh and visible polling only read; disabled deployment
   assert.equal(typeof actions.refresh, "function");
 });
 
+test("an IDE without Live is read once, not every 15 s: LIVE_NOT_CONFIGURED does not change (#4119)", async () => {
+  const h = await harness(new Map(), true);
+  h.handle(() => refused("LIVE_NOT_CONFIGURED", 503));
+  await h.state.detectLiveTrading();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.timers.length, 0, "no next read is scheduled");
+  assert.equal(h.state.liveTrading.get().view.reason, "LIVE_NOT_CONFIGURED");
+});
+
+test("on an IDE without Live the launch page reads the selected candidate once, not every 30 s (#4119)", async () => {
+  const timers = [], calls = [];
+  const context = createContext({ Headers, Response, console,
+    document: { querySelector: () => ({ content: "n" }), hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
+    window: { setTimeout: (callback) => timers.push(callback), clearTimeout: () => {} },
+    fetch: async (url) => { calls.push(url); return refused("LIVE_NOT_CONFIGURED", 503); } });
+  let effect = null;
+  const graph = loader({ context, stubs: { react: { useEffect: (f) => { effect = f; }, useState: (v) => [v, () => {}] },
+    "state/researchLines": { useResearchLines: () => ({}) }, "state/atom": { useAtom: () => null }, "state/liveTrading": { useLiveTrading: () => ({}) },
+    "state/liveWorkspace": { useLiveDraft: () => null }, "state/paper": { usePaperRuns: () => null }, "state/shown": { useShown: () => ({}) },
+    "state/stage": { choices: null, choiceOf: () => ({}) }, "model/view": { useView: () => ({}), useWidget: () => null }, "lib/lines": { lineOf: () => null } } });
+  const { useLiveSource } = await graph.namespace("state/liveRun.ts");
+  assert.equal(useLiveSource("rsi@4").read, "reading");
+  effect();
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(timers.length, 0, "no next read is scheduled");
+});
+
 test("a home-read failure retains explicit stop and local maintenance for a known run", async () => {
   const h = await harness(new Map(), true);
   const retainedRun = {
