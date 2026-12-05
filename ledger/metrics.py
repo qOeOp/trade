@@ -30,7 +30,7 @@ from typing import Any
 from engine.compare import TABLES
 from engine.native_csv import dict_reader
 from ledger import db, execution, problems
-from shared import clock, paths
+from shared import clock, paths, release
 from shared.errors import Refusal
 from shared.refusals import refuse
 
@@ -709,12 +709,12 @@ def daily_notional(path: list[dict]) -> dict[int, Decimal]:
 # The sealed single-run report
 
 def product_commit(checkout: Path | None = None) -> str:
-    """The HEAD commit of the product checkout holding this metrics code (default: this repository),
-    recorded as it is: uncommitted or untracked files in the work tree do not change it. The product
-    runs from its Git checkout; outside one it is STALE_CHECKOUT."""
+    """The HEAD commit of the product checkout holding this metrics code (default: this repository), as it is (files
+    in the work tree do not change it), or the one a release bundle states (shared.release); else STALE_CHECKOUT."""
     root = Path(checkout) if checkout is not None else paths.REPOSITORY
+    stated = release.commit(root)
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True,
+        return stated or subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True,
                               timeout=30).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise refuse("STALE_CHECKOUT", f"{root} is not a Git checkout, and a run records the commit it ran from: "

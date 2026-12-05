@@ -177,7 +177,8 @@ COMMANDS = [
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
          option("--candidate", required=True, help=CANDIDATE_HELP),
-         option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
+         option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag; "
+                                                 "in a release bundle, its stated image)"),
          option("--registration", type=int, help="research registration ID (or --validation)"),
          option("--validation", type=int, help="validation registration ID (or --registration)"),
          option("--output", help="new directory under the temporary root that keeps the run's native reports as a "
