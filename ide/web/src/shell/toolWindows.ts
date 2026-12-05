@@ -31,7 +31,12 @@ export type ToolWindow = {
   watch?: Atom<unknown>;
 };
 
-const hide = (side: Side): HeaderAction => ({ id: "hide", icon: "hide", label: "Hide", keys: "⇧Esc", run: () => hideSide(side) });
+// Hide removes the focused header button with its window, so focus moves to the window's stripe button first.
+const hide = (side: Side): HeaderAction => ({ id: "hide", icon: "hide", label: "Hide", keys: "⇧Esc", run: () => {
+  const id = shell.get().open[side];
+  if (id) document.querySelector<HTMLElement>(`[data-tool-window="${CSS.escape(id)}"]`)?.focus();
+  hideSide(side);
+} });
 // The tree registers its control after the header has rendered, so each action reads it when it runs.
 const treeActions = (tree: Atom<TreeControl | null>): HeaderAction[] => [
   { id: "locate", icon: "locate", label: "Locate the selected version in the tree", run: () => tree.get()?.revealSelected() },

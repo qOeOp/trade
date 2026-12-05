@@ -12,6 +12,7 @@ import { Kbd } from "../ui/Kbd";
 import { SCRIM } from "../ui/dialog";
 import { VersionLine } from "../widgets/VersionLine";
 import type { Action } from "./commands";
+import { returnFocus } from "./returnFocus";
 
 const ITEM = "flex cursor-pointer items-center gap-3 rounded-control px-2 py-1";
 const versionValue = (n: LineageWidget["nodes"][number]) => `${n.id} ${n.trials.join(" ")} ${n.change ?? ""}`;
@@ -23,6 +24,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   const open = useAtom(paletteOpen), selected = useSelection();
   const [page, setPage] = useState<"paper" | null>(null), [query, setQuery] = useState("");
   useEffect(() => { if (!open) { setPage(null); setQuery(""); } }, [open]);
+  useEffect(() => returnFocus(paletteOpen), []);
   const nodes = useMemo(() => [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)), [lineage]);
   const close = (run: () => void) => () => { paletteOpen.set(false); run(); };
   const paper = usePaperService() === "present";

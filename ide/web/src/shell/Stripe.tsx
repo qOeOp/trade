@@ -25,7 +25,7 @@ export function Stripe({ side, windows, actions }: { side: "left" | "right"; win
   const overview = useOverviewService();
   const command = (id: string) => actions.find((a) => a.id === id);
   const button = (w: ToolWindow) => (
-    <StripeButton key={w.id} icon={w.icon} label={w.renderer.title} keys={w.shortcut?.keys}
+    <StripeButton key={w.id} opens={w.id} icon={w.icon} label={w.renderer.title} keys={w.shortcut?.keys}
                   active={open[w.side] === w.id} onClick={() => toggleToolWindow(w.id, w.side)} />
   );
   const page = (id: "market" | "runs" | "history", icon: IconName, label: string, mark?: DataRole) => {
