@@ -17,7 +17,8 @@ class OwnMarginTests(unittest.TestCase):
             run.enter()
             self.assertLess(Decimal(run.venue._balance()["availableBalance"]), Decimal("170"))
             run.venue.bar(SYMBOL, TERMS["price"], volume=2)
-            run.wait(lambda: run.venue.position(SYMBOL, "LONG") == Decimal("0.004"), what="the second entry filled")
+            run.wait(lambda: run.venue.position(SYMBOL, "LONG") == Decimal("0.004") and len(run.venue.open_algos()) == 2,
+                     what="the second entry filled with its own stop")
             run.stop()
             self.assertEqual(run.wait_exit(), 0, run.log()[-3000:])
             self.assertEqual((run.named("entry_refused"), run.events()[-1]["event"]), ([], "clean_stop"))
