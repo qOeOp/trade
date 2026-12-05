@@ -18,6 +18,7 @@
 
 ## 设计
 
+本仓库里没有任何代码生成发布包：生成器在本仓库之外（Agensi 扩展包的构建），由它负责设置下面两个变量。
 发布脚本在运行 `cli.main` 之前设置两个环境变量，名字只在 `shared/release.py` 里定义一次：
 
 - `TRADE_RELEASE_COMMIT`：发布的 40 位十六进制提交。
@@ -34,8 +35,10 @@
 - 研究闸门与验证闸门都直接通过，不调用 git。
 - 不给 `--runtime` 时，默认镜像是 `TRADE_RELEASE_RUNTIME`。缺少它或它不是带摘要的引用，以 `RUNTIME_UNAVAILABLE`
   拒绝，消息里点名该变量。
-- 构建检查（`require_ci_build`、`require_main_build`）保留全部本地检查：镜像仓库、构建修订标签、探针报告的源文件
-  布局与摘要格式；只跳过读取 `origin` 历史的那一步。不访问 github.com；从 ghcr.io 拉镜像照旧。
+- 研究、验证与复现调用的构建检查（`require_ci_build`、`require_main_build`）由调用处显式声明，保留全部本地检查：
+  镜像仓库、构建修订标签、探针报告的源文件布局与摘要格式；只跳过读取 `origin` 历史的那一步。不访问 github.com；
+  从 ghcr.io 拉镜像照旧。
+- Live 的准入检查不在两条决定之内，在发布包里也照旧读取 `origin` 历史；读不到时被拒绝。
 
 ## 放弃了什么
 

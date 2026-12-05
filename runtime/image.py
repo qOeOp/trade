@@ -263,16 +263,18 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
         raise refuse(code, "the revision has no unique supported literal RUNTIME_SOURCE_PATHS declaration") from exc
 
 
-def require_ci_build(identity: dict, inspection: dict) -> str:
+def require_ci_build(identity: dict, inspection: dict, research: bool = False) -> str:
     """Research (explore, precheck): a CI image of this repository from any branch, that is an image of the
     product registry whose runner, auditor, fingerprint and lock bytes are those of its build revision in
-    origin's history; returns the build revision."""
-    return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False)
+    origin's history; returns the build revision. `research` (research, validation and reproduction only) skips
+    the history part in a release bundle (shared.release)."""
+    return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False, research=research)
 
 
-def require_main_build(identity: dict, inspection: dict) -> str:
-    """Out-of-sample validation only: require_ci_build's check, of a commit on main; returns the build revision."""
-    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True)
+def require_main_build(identity: dict, inspection: dict, research: bool = False) -> str:
+    """Out-of-sample validation, reproduction and Live: require_ci_build's check, of a commit on main; returns the
+    build revision. Live never passes `research`: its check reads origin's history in a release bundle too."""
+    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True, research=research)
 
 
 def _expected(inspection: dict, required, code: str) -> dict:
@@ -293,7 +295,7 @@ def _expected(inspection: dict, required, code: str) -> dict:
     return expected
 
 
-def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -> str:
+def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, research: bool) -> str:
     identity = validate_identity(identity)
     if repository(identity["image_ref"]) != REPOSITORY:
         raise refuse(code, f"{identity['image_ref']} is not in {REPOSITORY}, where this repository's CI pushes "
@@ -302,7 +304,7 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
-    if release.commit(CHECKOUT) is not None:  # a release bundle reads no history: its layout is its own
+    if research and release.commit(CHECKOUT) is not None:  # a bundle's research reads no history (its layout)
         _expected(inspection, LAYOUT["source_paths"], code)
         return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:

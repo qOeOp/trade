@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from engine import config as engine_config
 from ledger import metrics
-from registration import runner
+from registration import runner, seams
 from runtime import image
 from runtime.identity import LAYOUT
 from shared import release
@@ -78,6 +78,28 @@ class ReleaseBundleTests(unittest.TestCase):
             assert_refused(self, "STALE_CHECKOUT", runner.require_fresh, self.checkout)  # no origin
         assert_refused(self, "STALE_CHECKOUT", metrics.product_commit, self.bundle)  # a plain directory, unstated
 
+    def test_live_s_main_build_check_reads_history_in_a_bundle_too(self):
+        """Live (live/runs.py) calls require_main_build as it is: a bundle skips no history for it."""
+        identity = {"image_ref": STATED, "image_digest": DIGEST, "platform": "linux/arm64",
+                    "runtime_contract": engine_config.RUNTIME_CONTRACT, "build_revision": "e" * 40}
+        calls = []
+
+        def git(*argv, cwd=None):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1, b"", b"")  # not on main, not fetchable
+        with bundle(), patch("runtime.image.CHECKOUT", self.bundle), patch("runtime.image._git", side_effect=git):
+            assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, identity, inspection())
+        self.assertIn(("merge-base", "--is-ancestor", "e" * 40, "origin/main"), calls)
+
+    def test_a_worktree_whose_git_is_a_file_is_never_a_bundle(self):
+        worktree = self.root / "worktree"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", str(worktree)], cwd=self.checkout, env=GIT_ENV,
+                       check=True, capture_output=True)
+        self.assertTrue((worktree / ".git").is_file())
+        with bundle():
+            self.assertIsNone(release.commit(worktree))
+            self.assertEqual(metrics.product_commit(worktree), self.head)
+
     def test_a_bundle_replays_on_its_stated_image_and_checks_builds_without_history(self):
         pulled = []
 
@@ -89,15 +111,15 @@ class ReleaseBundleTests(unittest.TestCase):
         with bundle(), patch("runtime.image.CHECKOUT", self.bundle), patch("runtime.image._docker", side_effect=docker):
             assert_refused(self, "RUNTIME_UNAVAILABLE", image.resolve)
             self.assertEqual(pulled, [STATED])
-            with patch("subprocess.run", side_effect=no_git):
-                self.assertEqual(image.require_main_build(identity, inspection()), "e" * 40)
-                self.assertEqual(image.require_ci_build(identity, inspection()), "e" * 40)
+            with patch("subprocess.run", side_effect=no_git):  # research, validation and reproduction's seams
+                self.assertEqual(seams._require_main_build(identity, inspection()), "e" * 40)
+                self.assertEqual(seams._require_ci_build(identity, inspection()), "e" * 40)
                 broken = {**inspection(), "source_files_sha256": {}}
-                assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, identity, broken)
-                assert_refused(self, "RUNTIME_NOT_CI_BUILT", image.require_ci_build,
+                assert_refused(self, "RUNTIME_NOT_MAIN", seams._require_main_build, identity, broken)
+                assert_refused(self, "RUNTIME_NOT_CI_BUILT", seams._require_ci_build,
                                {**identity, "image_ref": f"registry.invalid/other@{DIGEST}"}, inspection())
                 unlabelled = {key: value for key, value in identity.items() if key != "build_revision"}
-                assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, unlabelled, inspection())
+                assert_refused(self, "RUNTIME_NOT_MAIN", seams._require_main_build, unlabelled, inspection())
         for stated in ({release.RUNTIME: ""}, {release.RUNTIME: f"{image.REPOSITORY}:main"}):
             with self.subTest(stated=stated), bundle(**stated), patch("runtime.image.CHECKOUT", self.bundle):
                 caught = assert_refused(self, "RUNTIME_UNAVAILABLE", image.resolve)
