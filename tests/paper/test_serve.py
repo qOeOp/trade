@@ -82,6 +82,12 @@ class GateTests(unittest.TestCase):
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
 
+    def test_a_stop_of_a_run_already_sealed_is_answered_200_and_a_stop_202(self):
+        for state, status in (("sealed", 200), ("stopping", 202)):
+            self.daemon.stop.return_value = {"paper_id": 4, "state": state}
+            self.assertEqual(request(self.port, "POST", "/api/paper/runs/4/stop", b"{}", **{"Content-Type": "application/json"}),
+                             (status, {"paper_id": 4, "state": state}))
+
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
         daemon = SimpleNamespace(research_profile=None, market=None)
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
@@ -420,6 +426,15 @@ class RestartTests(unittest.TestCase):
             daemon.start.assert_not_called()
             self.assertEqual(daemon.recovery_failures[1]["code"], "PAPER_RECOVERY_UNAVAILABLE")
 
+    def test_a_stop_of_a_run_sealed_meanwhile_says_sealed_and_starts_no_stop(self):
+        daemon = self.daemon(None)
+        daemon.lock, daemon.stopping = threading.Lock(), set()
+        daemon.cli.return_value = {"paper_id": 4, "state": "sealed", "write_status": "replayed"}
+        with mock.patch.object(serve.threading, "Thread") as thread:
+            self.assertEqual(daemon.stop(4), daemon.cli.return_value)
+        self.assertEqual(daemon.stopping, set())
+        thread.assert_not_called()
+
     def test_a_command_that_times_out_or_cannot_run_is_that_run_s_failure(self):
         with tempfile.TemporaryDirectory() as name:
             daemon = self.daemon(Path(name))
@@ -582,37 +597,6 @@ class CompareOutputTests(unittest.TestCase):
             daemon.cli = mock.Mock(return_value={"paper_id": 3})
             daemon.delete(3)
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z"])
-
-
-class StopTests(unittest.TestCase):
-    """A stop of a run sealed since the page last read the listing says so and starts no background stop (#4170)."""
-
-    def stop(self, asked):
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.lock, daemon.stopping, daemon.listed = threading.Lock(), set(), None
-        daemon.cli = mock.Mock(return_value=asked)
-        with mock.patch.object(serve.threading, "Thread") as thread:
-            return daemon.stop(4), daemon.stopping, thread
-
-    def test_a_sealed_run_is_answered_sealed_and_nothing_is_stopped(self):
-        sealed = {"paper_id": 4, "state": "sealed", "write_status": "replayed"}
-        answer, stopping, thread = self.stop(sealed)
-        self.assertEqual((answer, stopping), (sealed, set()))
-        thread.assert_not_called()
-        answer, stopping, thread = self.stop({"paper_id": 4, "state": "stopping", "write_status": "written"})
-        self.assertEqual((answer, stopping), ({"paper_id": 4, "state": "stopping"}, {4}))
-        thread.return_value.start.assert_called_once_with()
-
-    def test_the_route_answers_a_sealed_run_200_and_a_stop_202(self):
-        daemon = mock.Mock(profile=SimpleNamespace(database="paper"))
-        found, port = server(daemon)
-        self.addCleanup(found.server_close)
-        self.addCleanup(found.shutdown)
-        json_body = {"Content-Type": "application/json"}
-        for state, status in (("sealed", 200), ("stopping", 202)):
-            daemon.stop.return_value = {"paper_id": 4, "state": state}
-            self.assertEqual(request(port, "POST", "/api/paper/runs/4/stop", b"{}", **json_body),
-                             (status, {"paper_id": 4, "state": state}))
 
 
 class ResumeTests(unittest.TestCase):

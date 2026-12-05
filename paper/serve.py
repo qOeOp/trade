@@ -292,14 +292,10 @@ class Daemon:
                         "symbols": row["symbols"], "state": "accepted", "write_status": "replayed"} if row else None}
 
     def stop(self, paper_id: int) -> dict:
-        """Persist the stop intent, then stop and seal in the background; a run already sealed is answered as the
-        command answers it (state sealed), with nothing left to stop."""
         with self.lock:
-            if paper_id in self.stopping:
+            if paper_id in self.stopping:  # a duplicate, acknowledged once the first final intent is durable
                 return {"paper_id": paper_id, "state": "stopping"}
-            # Do not acknowledge a duplicate until the first final intent is durable.
-            asked = self.cli("stop", "--paper-id", str(paper_id), "--request-only")
-            if asked.get("state") == "sealed":
+            if (asked := self.cli("stop", "--paper-id", str(paper_id), "--request-only")).get("state") == "sealed":
                 return asked
             self.stopping.add(paper_id)
 
@@ -636,8 +632,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 if self.path == f"{PREFIX}/runs" and isinstance(body, dict):
                     self.json(200, daemon.start(body))
                 elif found and found[2] == "stop":
-                    stopped = daemon.stop(int(found[1]))
-                    self.json(200 if stopped.get("state") == "sealed" else 202, stopped)
+                    self.json(200 if (stopped := daemon.stop(int(found[1])))["state"] == "sealed" else 202, stopped)
                 elif found and found[2] == "resume":
                     self.json(200, daemon.resume_run(int(found[1])))
                 elif found and found[2] == "compare":
