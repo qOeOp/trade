@@ -59,14 +59,16 @@ function usePolledByKey<T>(key: string | null, ask: () => Promise<T>, next: (val
 }
 
 /** The launch page's candidate, the version selected in the research graph, as the Live control reads it at the
- *  research head (live/control.py candidate): read once per version, again after a while when Live did not answer. */
+ *  research head (live/control.py candidate): read once per version, again after a while when Live did not answer,
+ *  but not on an IDE served without Live (`LIVE_NOT_CONFIGURED`, which does not change until a reload). */
 export function useLiveSource(version: string | null): LiveSource | null {
   const candidate = version && REF.test(version) ? version : null;
-  const found = usePolledByKey(candidate, () => liveApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" =>
-    error instanceof LiveApiError && error.code === "LIVE_SOURCE_MISSING" ? "absent" : "unknown"), (read) => read === "unknown" ? UNKNOWN_MS : null);
+  const found = usePolledByKey(candidate, () => liveApi<LiveCandidateDto>(candidatePath(candidate!)).catch((error): "absent" | "unknown" | "no-live" =>
+    !(error instanceof LiveApiError) ? "unknown" : error.code === "LIVE_SOURCE_MISSING" ? "absent" : error.code === "LIVE_NOT_CONFIGURED" ? "no-live" : "unknown"),
+  (read) => read === "unknown" ? UNKNOWN_MS : null);
   if (!version) return null;
   // A version Live cannot name is no candidate it can run; one not read yet is still being read.
-  return liveSourcePresentation(version, !candidate ? "absent" : found ?? "reading", null);
+  return liveSourcePresentation(version, !candidate ? "absent" : found === "no-live" ? "unknown" : found ?? "reading", null);
 }
 
 /** The candidate's closing history test at the research head (live/control.py history_view), asked of the Live
