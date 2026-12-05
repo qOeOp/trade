@@ -27,13 +27,13 @@ function Ago({ ns }: { ns: number }) {
 }
 
 /** The shown run's state, in the toolbar after its readings: how long it has run (from its chain's first
- *  run, `chain`, oldest first) and when its last bar came, gaps in amber; or how and when it ended. The
+ *  run, `chain`, oldest first) and when its last bar came, missing bars in amber and protection gaps in red; or how and when it ended. The
  *  errors the strategy raised show in the warning tone, leading in the place of how long it has run or
  *  following how it ended, and open the Trades window's Exceptions. */
 export function RunHealth({ run, chain, now, failures }: { run: PaperRun; chain: readonly PaperRun[]; now: number; failures: readonly RuntimeFailure[] | null }) {
   const zone = useTimeZone();
   const state = health(run, now, zone), lastBar = run.readings?.last_bar_ns ?? null, started = chainStart(chain) ?? run.readings?.started_ns ?? null;
-  const gaps = (run.readings?.missing_bars ?? 0) + (run.readings?.protection_gaps ?? 0);
+  const missing = run.readings?.missing_bars ?? 0, unprotected = run.readings?.protection_gaps ?? 0;
   const sealed = run.state === "sealed", n = failures?.length ? raised(failures) : sealed ? 0 : run.readings?.exceptions ?? 0;
   const raisedLink = n > 0 && <TextButton className="-mx-1 text-misses-fg! underline underline-offset-3" onClick={() => tradesTab.set("exceptions")}>{exceptionsText(n, sealed)}</TextButton>;
   if (sealed) return <Ended run={run} errors={raisedLink || undefined} />;
@@ -43,7 +43,8 @@ export function RunHealth({ run, chain, now, failures }: { run: PaperRun; chain:
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
       {raisedLink && <span>{raisedLink} ·</span>}
-      {gaps > 0 && <span className="text-misses-fg">{plural(gaps, run.readings?.missing_bars ? "missing bar" : "protection gap")} ·</span>}
+      {missing > 0 && <span className="text-misses-fg">{plural(missing, "missing bar")} ·</span>}
+      {unprotected > 0 && <span className="text-fail-fg">{plural(unprotected, "protection gap")} ·</span>}
       {started !== null && !raisedLink && <span>{duration(now - started / 1e6)} ·</span>}
       {lastBar === null ? "waiting for a bar" : <><i className="size-1.5 shrink-0 rounded-full bg-meets" />last bar <Ago ns={lastBar} /> ago</>}
     </span>
