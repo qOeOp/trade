@@ -68,10 +68,6 @@ START_ID = re.compile(r"paper-web:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 STREAM = re.compile(rf"{PREFIX}/runs/(\d+)/(stream|stop|resume|logs|compare|delete)\Z")
 
 
-# The refusals of a service a command needs not answering (the ledger, Docker); a client may retry them.
-SERVICE_DOWN = ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE", "PAPER_UNAVAILABLE")
-
-
 class Failure(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
@@ -80,12 +76,12 @@ class Failure(Exception):
     @classmethod
     def refused(cls, found: dict) -> Failure:
         """A product refusal (Refusal.as_dict(), as a command prints it) as HTTP: the caller's mistake 400, a
-        service it needs not answering (SERVICE_DOWN) 503, the command's own unreadable failure 500, and every other
-        refusal (the ledger's or the runs' state, PAPER_RECOVERY_UNAVAILABLE among them) 409. The body keeps what the
-        refusal says it wrote and what it names."""
+        service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, and every
+        other refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and what
+        it names."""
         code = found.get("code", "PAPER_FAILED")
-        status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") else 503 if code in SERVICE_DOWN \
-            else 500 if code == "PAPER_FAILED" else 409
+        status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") \
+            else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
         failure = cls(status, code, found.get("message", ""))
         failure.body |= {key: found[key] for key in ("missing", "write_status") if key in found}
         return failure
