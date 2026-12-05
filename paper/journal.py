@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
+import re
 
 from engine.kline_events import LATE_NS
 from ledger import run_journal
@@ -17,9 +19,9 @@ from paper.compare import Fell
 CHUNK_BYTES = 4 * 2**20
 
 
-def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
-    """The complete journal lines appended after `offset`, about CHUNK_BYTES of them at a time: each chunk's new
-    offset, its lines and its unreadable count. A line still being written is read next time."""
+def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
+    """The complete journal lines appended after `offset`, about CHUNK_BYTES of them at a time, unparsed: each block's
+    new offset and its bytes. A line still being written is read next time."""
     try:
         stream = path.open("rb")
     except FileNotFoundError:
@@ -33,8 +35,14 @@ def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]
             carried = data[end:]
             if end:
                 offset += end
-                lines, unreadable = run_journal.journal_lines(data[:end])
-                yield offset, lines, unreadable
+                yield offset, data[:end]
+
+
+def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
+    """blocks() parsed: each chunk's new offset, its lines and its unreadable count."""
+    for offset, data in blocks(path, offset):
+        lines, unreadable = run_journal.journal_lines(data)
+        yield offset, lines, unreadable
 
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
@@ -101,6 +109,44 @@ def batch(lines: Iterable[dict], instrument: str | None) -> tuple[list[dict], di
         if instrument is None and line["kind"] == "bar" and line.get("instrument_id") and line.get("close") is not None:
             closes.setdefault(str(line["instrument_id"]).split("-")[0], []).append([line.get("ts_event") or 0, float(line["close"])])
     return kept, closes
+
+
+# A stream's journal lines are tested on their bytes before any is parsed (sent_chunks): of a ~200-contract pool's
+# journal almost every line is a bar or kline event, most of which a stream never sends. engine.paper writes a line as
+# json.dumps (default separators): in a line with one "{" (no nested object), `"kind": "bar"` is its own kind, and a
+# quote inside a string is escaped, so no string holds that text.
+KLINE_KIND, BAR_KIND = b'"kind": "kline_event"', b'"kind": "bar"'
+WALL_NS = re.compile(rb'"wall_ns": \d+[,}]')
+BAR_CLOSE = re.compile(rb'"close": "([^"\\]+)"')
+BAR_TIME = re.compile(rb'"ts_event": (\d+)[,}]')
+BAR_CONTRACT = re.compile(rb'"instrument_id": "([^"\\]+)"')
+
+
+def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tuple[int, list[dict], int]]:
+    """read_chunks less what batch() of `instrument` drops anyway, dropped before it is parsed (#4609): kline events and
+    other contracts' bars, and for no contract each bar as the contract, time and close batch() takes of it. Each
+    chunk's new offset, its lines (in journal order) and how many journal lines it read, those dropped included."""
+    wanted = None if instrument is None else b'"instrument_id": ' + json.dumps(instrument).encode()
+    for offset, data in blocks(path, offset):
+        lines: list[dict] = []
+        count = 0
+        for raw in data.splitlines():
+            kline = KLINE_KIND in raw
+            if (kline or BAR_KIND in raw) and raw.count(b"{") == 1 and raw.startswith(b"{") \
+                    and raw.rstrip().endswith(b"}") and WALL_NS.search(raw):
+                if kline or wanted is not None and wanted not in raw:
+                    count += 1
+                    continue
+                if wanted is None and (close := BAR_CLOSE.search(raw)) and (at := BAR_TIME.search(raw)) \
+                        and (contract := BAR_CONTRACT.search(raw)):
+                    count += 1
+                    lines.append({"kind": "bar", "instrument_id": contract[1].decode(), "ts_event": int(at[1]),
+                                  "close": close[1].decode()})
+                    continue
+            parsed, _ = run_journal.journal_lines(raw)
+            count += len(parsed)
+            lines += parsed
+        yield offset, lines, count
 
 
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
