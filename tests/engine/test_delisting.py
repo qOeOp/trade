@@ -57,7 +57,7 @@ class AnnounceTests(unittest.TestCase):
         self.assertIs(source, following)
         self.assertEqual((str(status.instrument_id), status.action.name, status.is_trading, status.ts_event,
                           status.ts_init, status.reason),
-                         (IID, "PRE_CLOSE", True, 5, 5, "Binance deliveryDate 2024-05-16T08:00:00+00:00"))
+                         (IID, "PRE_CLOSE", None, 5, 5, "Binance deliveryDate 2024-05-16T08:00:00+00:00"))
 
     def test_a_source_that_raises_does_not_stop_the_others(self):
         first, second = Source(IID), Source(IID)

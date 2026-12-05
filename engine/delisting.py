@@ -6,8 +6,8 @@ adapter of 2.0.0rc7 maps only PRE_DELIVERING and PRE_SETTLE to PRE_CLOSE (SETTLI
 nothing before the settlement. From 2.0.0rc10 (nautechsystems/nautilus_trader#5691, common/status.rs
 `futures_symbol_status`) the adapter maps a TRADING perpetual whose deliveryDate is in [1, 2100-12-25 08:00 UTC) to
 PRE_CLOSE and replays the cached status to a later subscriber. This module does the same from the exchangeInfo rows
-the runner reads: each source that subscribed to a contract's status gets one native InstrumentStatus PRE_CLOSE
-(is_trading true) for it, once per process. The adapter still sends the CLOSE at SETTLING. The upgrade to an adapter
+the runner reads: each source that subscribed to a contract's status gets one native InstrumentStatus PRE_CLOSE for
+it, once per process, with no is_trading, as the replay's (market.notices). The adapter still sends the CLOSE at SETTLING. The upgrade to an adapter
 with #5691 deletes this module, or the source hears PRE_CLOSE twice.
 
 What differs from a replay, by construction: the replay stamps PRE_CLOSE at the first official notice's publication;
@@ -74,7 +74,7 @@ def announce(row_of: Callable[[str], Any], now_ns: int, deliver: Callable[[Any, 
             handed.add(instrument_id)
             status = InstrumentStatus(
                 InstrumentId.from_str(instrument_id), MarketStatusAction.PRE_CLOSE, now_ns, now_ns,
-                reason=f"Binance deliveryDate {datetime.fromtimestamp(when / 1000, UTC).isoformat()}", is_trading=True)
+                reason=f"Binance deliveryDate {datetime.fromtimestamp(when / 1000, UTC).isoformat()}")
             with suppress(Exception):
                 deliver(source, status)
 

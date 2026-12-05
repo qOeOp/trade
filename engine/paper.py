@@ -680,7 +680,6 @@ def watch(args, started_ns: int) -> None:
 class RecorderConfig:
     instrument_ids: list
     terms: dict  # instrument ID -> the market's terms at the run's market day (paper start's inputs/terms.json)
-    proxy_url: str | None = None  # of Binance's public reads (engine.delisting.Poll)
 
 
 class Recorder(DataActor):
@@ -698,7 +697,7 @@ class Recorder(DataActor):
         self.stopping_since: float | None = None
         self.handle = None
         self.checked_account = False
-        self.delisting = delisting.Poll(functools.partial(klines.contracts, config.proxy_url))
+        self.delisting: delisting.Poll | None = None  # Binance's contract rows, bound to the run's proxy (build_node)
 
     def on_start(self):
         self.clock.set_timer("paper-stop", timedelta(seconds=1), callback=self.on_stop_timer)
@@ -838,7 +837,7 @@ class Recorder(DataActor):
                 journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
                 request_stop("PAPER_CACHE_UNAVAILABLE")
                 return  # the next tick runs the stop sequence
-        if SESSION.ready and not STOP.is_set():
+        if self.delisting and SESSION.ready and not STOP.is_set():
             self.delisting.tick(lambda source, status: source._status_handed(status))
         if not SESSION.ready and not STOP.is_set() and (
                 SESSION.refused or time.monotonic() >= SESSION.restore_deadline):
@@ -1006,7 +1005,8 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
         node.add_strategy(Holder(inputs, proxy_url) if session.held
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
     node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
-    recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms, proxy_url))
+    recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
+    recorder.delisting = delisting.Poll(functools.partial(klines.contracts, proxy_url))
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")

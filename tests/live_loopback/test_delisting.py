@@ -29,7 +29,7 @@ class DelistingTests(unittest.TestCase):
             for count in (2, 3):  # two more entries, each read again: one PRE_CLOSE, and the entries are sent
                 run.venue.bar(SYMBOL, TERMS["price"], volume=2)
                 run.wait(lambda count=count: len(run.venue.open_algos()) == count, what=f"stop {count} at the venue")
-            self.assertEqual(statuses(), [f"{SYMBOL}-PERP.BINANCE PRE_CLOSE True"])
+            self.assertEqual(statuses(), [f"{SYMBOL}-PERP.BINANCE PRE_CLOSE None"])
             run.stop()
             self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
             self.assertEqual(run.events()[-1]["event"], "clean_stop")
