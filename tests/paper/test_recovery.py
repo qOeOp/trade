@@ -65,7 +65,9 @@ class ResumePolicyTests(unittest.TestCase):
         return runs.resume.__wrapped__(self.profile, {"name": "market"}, 8)
 
     def refused(self):
-        self.assertEqual(refused(self.resume).code, "PAPER_RECOVERY_UNAVAILABLE")
+        caught = refused(self.resume)
+        self.assertEqual(caught.code, "PAPER_RECOVERY_UNAVAILABLE")
+        self.assertFalse(caught.message.startswith(caught.code), caught.message)  # the code is said once (#4169)
         self.docker.assert_not_called()
 
     def test_valid_resume_starts_original_container_and_keeps_same_id(self):
