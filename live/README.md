@@ -222,11 +222,12 @@ account read included) ends the run one way: each entry not yet sent is journale
 marked failed and takes the STOP path with `stop_reason` `entry_admission_failed`, which withdraws working entries
 and closes the run's positions. A run may enter any number of times; each entry passes its own admission.
 Besides the native portfolio equity of the order rules, Live also measures the 3-times limit
-(`engine.order_rules.ENTRY_EQUITY_MULTIPLE`, user 2026-11-09 and 2026-11-10) against the lower of USDT wallet and
-available balance in the account observation the entry's own admission read, which may hold the run's own positions
+(`engine.order_rules.ENTRY_EQUITY_MULTIPLE`, user 2026-11-09 and 2026-11-10) against replay's equity, the USDT wallet
+plus its unrealized result, in the account observation the entry's own admission read, which may hold the run's own positions
 and orders on its contracts (no other symbol's), and checks the status, terms and minimum size of the entry's own
 contract. That admission still
-requires USDT wallet and available cash of at least the budget, so the budget is a cash floor, not a size limit:
+requires a USDT wallet of at least the budget; Binance's available balance subtracts the run's own initial margin, so
+it is not read against the floor once the run may hold positions. The budget is a cash floor, not a size limit:
 a source sizing from equity at up to 3 times stays admitted however its equity grows. The venue leverage is observed, never set; an entry above the
 cash needs it set high enough on the venue. It is not a realized execution amount or loss guarantee, including for a SELL filled higher
 than its limit. The native global notional cap is omitted because it also rejects necessary reductions;
