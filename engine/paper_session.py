@@ -332,18 +332,18 @@ class Session:
 
     def maybe_begin(self) -> None:
         if not self.ready and not self.refused and len(self.starts) == self.expected_starts:
-            if self.missed_settlement():  # one due since the process started: the node already runs the source
-                raise checkpoint.fail("recovery crossed an unobserved funding settlement; the original point is "
-                                      "retained")
+            # A refusal here starts no source and is latched, not raised out of the start callback: the runner's stop
+            # timer journals it with its reason and stops the run without cancelling the restored orders
+            # (engine.paper.pausing).
             account = self.cache.account_for_venue(Venue(ACCOUNT_CONTRACT["venue"]))
-            if account is None or account.to_dict().get("calculate_account_state") is not True:
-                raise checkpoint.fail("native account initialization did not restore Sandbox calculation mode")
-            if self.saved:
-                # No source starts; the runner's stop timer journals the refusal and stops the run without cancelling
-                # the restored orders (engine.paper.pausing).
+            if self.missed_settlement():  # one due since the process started: the node already runs the source
+                self.refused = "recovery crossed an unobserved funding settlement; the original point is retained"
+            elif account is None or account.to_dict().get("calculate_account_state") is not True:
+                self.refused = "native account initialization did not restore Sandbox calculation mode"
+            elif self.saved:
                 self.refused = touched(self.cache.orders(), self.downtime, self.last_bar, self.warm_at)
-                if self.refused:
-                    return
+            if self.refused:
+                return
             for callback in self.starts:
                 callback()
             # Until the back-filled bars are handed over and their orders checked, the recovery is not ready: a refusal

@@ -5,6 +5,7 @@ import gc
 from pathlib import Path
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -1004,6 +1005,29 @@ class InterruptionTests(unittest.TestCase):
         self.assertEqual(asked[0][1], "http://proxy")
         self.assertEqual([bar.ts_event for bar in session.downtime[IID]],
                          [LAST + index * MINUTE_NS for index in range(1, 5)])
+
+    def test_a_due_settlement_or_an_unrestored_account_is_latched_for_the_runner_not_raised(self):
+        """#4160: both refusals run inside whichever start callback completes the barrier; raised there, the runner's
+        stop timer journals the deadline's generic reason instead of theirs. Latched, as `touched` is, no source
+        starts and the runner journals the real reason."""
+        calculating = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
+        plain = SimpleNamespace(to_dict=lambda: {"calculate_account_state": False})
+        for due, account, reason in (
+                (True, calculating, "recovery crossed an unobserved funding settlement; the original point is retained"),
+                (False, plain, "native account initialization did not restore Sandbox calculation mode"),
+                (False, None, "native account initialization did not restore Sandbox calculation mode")):
+            with self.subTest(reason=reason, account=account):
+                funding = {IID: time.time_ns() + 10**15}
+                session = self.session(saved={"sources": {IID: {"cadence": {}}}, "cut_ns": 0,
+                                              "recorder": {"funding": funding}})
+                if due:  # since the process started (one due before it holds the recovery instead, Session.__init__)
+                    funding[IID] = time.time_ns() - 1
+                session.ready, session.expected_starts = False, 2
+                session.cache = SimpleNamespace(account_for_venue=lambda _, found=account: found, orders=list)
+                seen: list = []
+                session.start(lambda: seen.append("recorder"))
+                session.start(lambda: seen.append("BTC"))
+                self.assertEqual((seen, session.ready, session.refused), ([], False, reason))
 
     def test_a_touched_order_starts_no_source_and_leaves_the_refusal_for_the_runner(self):
         account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
