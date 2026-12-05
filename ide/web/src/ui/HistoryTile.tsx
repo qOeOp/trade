@@ -7,7 +7,7 @@ import { v } from "../theme/roles";
 const HATCH = "repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in oklab, currentColor 22%, transparent) 4px 5px)";
 
 /** One History heatmap tile: `step` the annual return's colour (null: the grey middle), `quiet` muted text for a
- *  segment with nothing to read, `short` greyed (too short to count), `meets` a small filled star in the corner, in the bright yellow the scatter marks its selected run with (no border: the colour is the annual return and a ring on top of it read as noise), `partial` hatched. With `onPick` it is a button (`label` its name) that shows its run, ringed in the focus blue
+ *  segment with nothing to read or counted in no verdict, `short` greyed (too short to count), `meets` a small filled star in the corner, in the bright yellow the scatter marks its selected run with (no border: the colour is the annual return and a ring on top of it read as noise), `partial` hatched. With `onPick` it is a button (`label` its name) that shows its run, ringed in the focus blue
  *  while `picked`. */
 export function HistoryTile({ step, quiet, short, meets, partial, children, onPick, picked = false, label }: {
   step: Step | null; quiet: boolean; short: boolean; meets: boolean; partial: boolean; children: ReactNode;

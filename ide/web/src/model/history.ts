@@ -26,8 +26,8 @@ export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
   return row.cells.find((c) => c.kind === column.kind) ?? null;
 }
 
-/** Whether a summary may read a cell, as report/history.py's _countable: not under `short_days`, and not a holdout the
- *  market's end cut before the planned holdout's end (`cut`). */
+/** Whether a cell is counted: not under `short_days`, and not a holdout the market's end cut before the planned
+ *  holdout's end (`cut`); for a holdout this is report/history.py's _countable. */
 export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
 
 /** Whether a counted cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
