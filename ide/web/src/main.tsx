@@ -6,7 +6,7 @@ import { Waiting } from "./ui/Waiting";
 import { readSetup, type Setup } from "./lib/setupApi";
 import { SIGN_IN, signedOut } from "./lib/transport";
 import { shared } from "./lib/shared";
-import { follow } from "./live";
+import { followGraph } from "./live";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
 import { detectAgentService } from "./state/agent";
 import { firstRun } from "./state/firstRun";
@@ -57,8 +57,7 @@ const status = (text: string, busy = false, choices?: Choice[], next?: string[])
   if (shown === null) root.render(<StrictMode><Crashed reset={null}><App view={null} /></Crashed></StrictMode>);
 };
 
-let following = false;
-const startFollowing = () => { if (!following) { following = true; follow(show, status); } };
+const startFollowing = () => followGraph(show, status);
 
 /** Whether a deployment's first start needs this page; if so it is shown, and the page follows the ledger once
  *  that start is done. A service that has not opened its port yet looks like one that has its ledger, so while no

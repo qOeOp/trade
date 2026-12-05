@@ -6,6 +6,7 @@ import { update, type Choice } from "./state/update";
 import { lineHref, withoutHref } from "./lib/lines";
 import { pageFetch, SIGN_IN, signedOut } from "./lib/transport";
 import { readResearchLines, researchLines } from "./state/researchLines";
+import { onPhoneChange, phoneNow } from "./state/phone";
 
 type Failure = { code?: string; message?: string; missing?: string[]; next_actions?: string[] };
 type State = { state: "fetching" | "checking" | "queued" | "computing" | "ready" | "unchanged" | "error"; trial_counts?: SummaryWidget["trial_counts"]; ledger_commit?: string | null; available_commit?: string; error?: Failure };
@@ -222,4 +223,25 @@ export function follow(show: (view: View | null) => void, status: (text: string,
     void load();
   }
   void start();
+}
+
+let following = false, onPhone = false;
+/** `follow`, once, where the graph is drawn: the desktop's. A phone draws none, so it holds no graph stream (which
+ *  keeps the service drawing for it): it reads the line index once (the phone shell's readings keep it at the
+ *  head) and follows only once it draws the desktop. */
+export function followGraph(show: Parameters<typeof follow>[0], status: Parameters<typeof follow>[1]): void {
+  if (following || onPhone) return;
+  if (phoneNow()) {
+    onPhone = true;
+    void readResearchLines(new URLSearchParams(window.location.search).get("at"));
+    const stop = onPhoneChange(() => {
+      if (phoneNow()) return;
+      stop();
+      onPhone = false;
+      followGraph(show, status);
+    });
+    return;
+  }
+  following = true;
+  follow(show, status);
 }

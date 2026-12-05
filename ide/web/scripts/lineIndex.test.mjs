@@ -21,6 +21,7 @@ async function page(query = "?line=line-a") {
     "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/storage": { keep: () => Promise.resolve(), readKept: () => Promise.resolve(null), forgetKept: () => Promise.resolve() },
     "state/update": { update: { set() {} } },
+    "state/phone": { phoneNow: () => false, onPhoneChange: () => () => {} },
   } });
   const index = await graph.namespace("state/researchLines.ts");
   const live = await graph.namespace("live.ts");
