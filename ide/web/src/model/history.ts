@@ -70,9 +70,10 @@ export function vetoTip(s: HistorySummary): string {
   return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole` : rule;
 }
 
-/** A cell's other history trials of its segment (`superseded`) in words, or null when it has none. */
+/** A cell's other history trials of its segment (`superseded`) in words, or null when it has none. They may come
+ *  before the shown run (an invalid one replayed again) or after it (a rerun that never ran), so the words say neither. */
 export const supersededWords = (cell: HistoryCell): string | null =>
-  cell.superseded?.length ? `Replaces trial${cell.superseded.length === 1 ? "" : "s"} ${listed(cell.superseded.map(String))} of this segment, kept in the ledger` : null;
+  cell.superseded?.length ? `Other trial${cell.superseded.length === 1 ? "" : "s"} of this segment: ${listed(cell.superseded.map(String))}, kept in the ledger` : null;
 
 /** The combined verdict's hover: what it read, or, with readings missing (`missing`), the part already short of the
  *  targets that decides it (#3895), else that it is undecided: the holdout's own pass then does not make the row meet
