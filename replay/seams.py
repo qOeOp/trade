@@ -1,5 +1,6 @@
-"""The places replay starts containers: the isolated stage command (`runtime.container_command`) and
-running and stopping a named container.
+"""The places replay starts containers: the isolated stage command (`runtime.container_command`),
+running and stopping a named container, and the watch that seals a trial whose process was killed
+(`replay.watchdog`).
 
 `current` holds the implementations in force; tests swap them with `use(...)` (stand-in containers).
 """
@@ -9,7 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
+import json
+from pathlib import Path
 import subprocess
+import sys
 import threading
 
 from runtime import container
@@ -94,9 +98,30 @@ def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
 
 
 def _stop(name: str) -> None:
-    """Stop (kill) the named container; killing the docker client alone leaves it running."""
-    subprocess.run(["docker", "kill", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                   timeout=60)
+    """Stop (kill) and remove the named container; killing the docker client alone leaves it running. A stage
+    whose client still runs then reads it as gone (`_remove`: not killed at its memory limit)."""
+    subprocess.run(["docker", "rm", "--force", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=False, timeout=60)
+
+
+def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes: bool) -> Callable[[], None]:
+    """Start replay.watchdog over one trial in a session of its own, so that a SIGKILL of this process group does
+    not reach it; returns what tells it the trial is sealed. The Docker clients do not inherit the pipe's write end
+    (file descriptors are not inherited), so only this process's end closes it."""
+    watcher = subprocess.Popen(
+        [sys.executable, "-m", "replay.watchdog", json.dumps(ledger.as_json()), str(trial_id), str(workdir),
+         "1" if table_hashes else "0", *names],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        cwd=Path(__file__).resolve().parents[1])
+
+    def sealed() -> None:
+        assert watcher.stdin is not None
+        with suppress(OSError):
+            watcher.stdin.write(b"d")
+            watcher.stdin.close()
+        with suppress(subprocess.TimeoutExpired):
+            watcher.wait(60)
+    return sealed
 
 
 @dataclass(frozen=True)
@@ -104,9 +129,10 @@ class Seams:
     container_command: Callable[[dict, list, str, list[str], str], list[str]]
     run: Callable[[list[str], object, object, float | None], int]
     stop: Callable[[str], None]
+    watch: Callable[..., Callable[[], None]]
 
 
-DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop)
+DEFAULT = Seams(container_command=container.container_command, run=_run, stop=_stop, watch=_watch)
 current = DEFAULT
 
 
