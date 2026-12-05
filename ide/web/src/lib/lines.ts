@@ -7,6 +7,15 @@ export function lineHref(href: string, line: string): string {
   return `${url.pathname}${url.search}`;
 }
 
+/** This page without the address's `names` (and its selected version): `at` and `since` to follow the ledger's head,
+ *  `line` to draw the line the ledger opens on. */
+export function withoutHref(href: string, ...names: string[]): string {
+  const url = new URL(href);
+  for (const name of names) url.searchParams.delete(name);
+  url.hash = "";
+  return `${url.pathname}${url.search}`;
+}
+
 /** This page on line `line` with `version` selected and no run, stage or replay named. A page opened without
  *  a line has none in its address, and which line it draws changes with the open ones, so a link names it. */
 export function versionHref(href: string, line: string, version: string): string {
