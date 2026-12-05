@@ -16,6 +16,7 @@ async function home(read, availability) {
     "ui/hooks/useNow": { useNow: () => 0 },
     "icons/Icon": { Icon: () => null },
     "shell/phone/RunCards": { clock: () => "", LiveCard: () => null, PaperCard: () => null, UnresolvedNotice: () => null },
+    "shell/phone/RunPaperSheet": { RunPaperSheet: () => null },
     "shell/phone/PhoneTop": { PhoneTop: () => null },
     "shell/phone/LivePage": { LivePage: () => null },
     "shell/phone/PaperPage": { PaperPage: () => null },

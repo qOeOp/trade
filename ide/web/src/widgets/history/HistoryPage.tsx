@@ -10,6 +10,7 @@ import { DropdownChoice } from "../../ui/Dropdown";
 import { HistoryTile } from "../../ui/HistoryTile";
 import { InfoTip } from "../../ui/InfoTip";
 import { Skeleton } from "../../ui/Missing";
+import { NextSteps } from "../../ui/NextSteps";
 import { SortHead } from "../../ui/SortHead";
 import { LineHeader, PriorTip } from "./LineHeader";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
@@ -166,12 +167,12 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
  *  development period, the holdout and the forward part, each cell a separate replay from flat; the verdicts and the
  *  participant-deflated Sharpe as `research history` gives them. A falsification test, not out-of-sample validation. */
 export function HistoryPage() {
-  const { history, reading, error } = useHistory();
+  const { history, reading, error, next } = useHistory();
   const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("development"), [all, setAll] = useState(false);
   const [only, setOnly] = useState<Causes>("all");
   const lines = history?.lines ?? [], cols = useMemo(() => columns(lines), [lines]);
   const summaries = useResearchLines().lines, picked = usePicked(lines);
-  if (!history && error) return <Empty title="Can't read the history tests">{error}</Empty>;
+  if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
   return (
     <div className="flex h-full min-h-0 flex-col">

@@ -1,14 +1,14 @@
 // Paper runs on the page: whether the page's server has a paper daemon and reaches it, the runs it lists
 // (read every few seconds while it does and the page shows), starts and stops in flight, the dialogs that ask before one,
 // the last notice for the status bar and the last refused action. The run the Runs page shows is state/shown.ts's.
-import { ApiError, errorText } from "../lib/transport";
+import { ApiError, NoAnswer, errorText } from "../lib/transport";
 import { paperApi, type Listing, type PaperRun } from "../lib/paperApi";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { ACTIVE } from "../model/chain";
 import { full as fullMemory } from "../model/paperMemory";
 import { atom, useAtom } from "./atom";
-import { phoneNow } from "./phone";
+import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
 import { confirmStart, pendingStart, unconfirmedStarts, unsettled, type PendingStart, type Scope } from "../lib/pendingStarts";
@@ -20,7 +20,8 @@ const NOTICE_MS = 6000, FAILED_MS = 30_000;
 
 /** Whether the page's server has a paper daemon (`--paper`): "absent" when it answers 404 for one, as for
  *  any service it was not given; with one, "present" while it answers and "offline" while it does not (or cannot read
- *  its runs: its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down instead of vanishing. */
+ *  its runs: its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down instead of vanishing.
+ *  While the page's own server does not answer at all, the page cannot tell, and it stays as it was ("checking" before any answer). */
 export const paperService = atom<"checking" | "absent" | "offline" | "present">("checking");
 export const paperRuns = atom<Listing | null>(null);
 /** Versions being started from this page, each with when its start was asked (ms): the server answers only
@@ -97,6 +98,7 @@ async function poll(): Promise<void> {
     await paperApi("/health");
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
+    if (error instanceof NoAnswer) return;
     paperService.set(error instanceof ApiError && error.code === "NOT_FOUND" ? "absent" : "offline");
     return;
   }
@@ -131,7 +133,7 @@ export const activeRun = (listing: Listing | null, candidate: string) =>
 export const full = (listing: Listing | null) => fullMemory(listing?.memory);
 
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
- *  Runs page then shows it. */
+ *  Runs page then shows it, or on a phone the run's page. */
 export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
   if (starting.get().has(candidate)) return false;
   if (isStarting(candidate)) {  // from another page or device: the daemon would refuse it the same way
@@ -151,9 +153,12 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
     say(`Paper start accepted · ${candidate} · ${listed} · checking server status`);
     await refreshRuns();
-    const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
-    if (started) chooseRun(started);
-    showRunsPage();
+    if (phoneNow()) openRun({ kind: "paper", id: run.paper_id });
+    else {
+      const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
+      if (started) chooseRun(started);
+      showRunsPage();
+    }
     return true;
   } catch (error) {
     if (error instanceof ApiError && !unsettled(error.code)) confirmStart(pending.op_id);

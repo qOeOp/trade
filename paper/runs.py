@@ -374,6 +374,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         leverage = leverage_of(leverage)  # as the runner checks it
     except RuntimeRefusal as exc:
         raise refuse("USAGE_ERROR", str(exc)) from exc
+    if duration_seconds is not None and duration_seconds < 1:
+        raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
         if prior is not None:
@@ -403,8 +405,6 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         present = containers(profile)
         if _source_running(present, runnable["source_sha256"]):
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running paper run", missing=(candidate,))
-        if duration_seconds is not None and duration_seconds < 1:
-            raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
         now = time.time_ns()
         market_day, membership, chosen = selection(market, at, symbols, now)
         if absent := outside(membership["membership"], chosen, now):
@@ -435,9 +435,14 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         launched(directory, "start")
         named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds)
     except Exception as exc:
-        sealed = seal(profile, row["paper_id"], start_error=f"{type(exc).__name__}: {exc}")
-        raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and was sealed with START_FAILED: {exc}",
-                     missing=(str(sealed["paper_id"]),), write_status="written") from exc
+        # The declaration is written: whatever sealing or its cleanup raises, the answer stays written.
+        try:
+            seal(profile, row["paper_id"], start_error=f"{type(exc).__name__}: {exc}")
+            then = "was sealed with START_FAILED"
+        except Exception as failed:
+            then = f"could not be sealed or cleaned up ({type(failed).__name__}: {failed})"
+        raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and {then}: {exc}",
+                     missing=(str(row["paper_id"]),), write_status="written") from exc
     return {"paper_id": row["paper_id"], "candidate": candidate, "source_sha256": row["source_sha256"],
             "image_ref": identity["image_ref"], "symbols": chosen, "market_day": market_day,
             "directory": str(directory), "containers": named, "ledger_commit": row["ledger_commit"],
@@ -529,6 +534,8 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     config = _docker("inspect", "--format", "{{json .Config}}", named["runner"])
     if config.returncode or json.loads(config.stdout).get("Image") != row["image_ref"]:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the original pinned runner container is missing or changed")
+    if _state(named["egress"]) is None:
+        raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the run's egress proxy container is missing")
     present = containers(profile)
     if _source_running(present, row["source_sha256"]):
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "another run of this source is running")

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from engine.kline_events import LATE_NS
 from ledger import run_journal
+from paper.compare import Fell
 
 # How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
 # chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
@@ -66,6 +67,8 @@ class Journal:
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
     newest_close: int = 0
+    # the held resumes (paper.compare.Fell), read from every line, bars included
+    fell: Fell = field(default_factory=Fell)
     # name -> what derived() computed from `lines` when it held `derived_from` of them
     known: dict[str, object] = field(default_factory=dict)
     derived_from: int = 0
@@ -74,11 +77,17 @@ class Journal:
         for offset, lines, unreadable in read_chunks(path, self.offset):
             self.offset = offset
             self.unreadable += unreadable
-            self._read(lines)
+            self.add(lines)
 
-    def _read(self, lines: list[dict]) -> None:
+    def add(self, lines: list[dict]) -> None:
+        """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
+        are read."""
         for line in lines:
             self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
+            held = len(self.fell.held)
+            self.fell.see(line)
+            if len(self.fell.held) != held:  # a bar adds no line: what was derived is computed again
+                self.derived_from = -1
             if line["kind"] == "bar":
                 self.bars += 1
                 self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)

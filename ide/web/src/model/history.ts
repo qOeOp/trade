@@ -158,9 +158,11 @@ export function ordered(rows: readonly HistoryRow[], by: Order): HistoryRow[] {
   }).map(([r]) => r);
 }
 
-/** The picked replay's way on: its line, its version and whether its row's combined verdict meets the line's targets,
- *  the one case out-of-sample validation may be asked for (`research-round`'s validation reference); none with nothing
- *  picked. The row is the one holding the picked trial, else the version's first. */
+/** The picked replay's way on: its line, its version and whether out-of-sample validation may be asked for
+ *  (`research-round`'s validation reference): its row's combined verdict meets the line's targets and no line's row of
+ *  the same source falls short of its own, which report/history.py's decision reads as falsified and registration
+ *  refuses (CANDIDATE_FALSIFIED); none with nothing picked. The row is the one holding the picked trial, else the
+ *  version's first. */
 export function pickedWay(lines: readonly HistoryLine[], picked: { version: string | null; trial: number | null }):
   { line: string; version: string; validate: boolean } | null {
   const { version, trial } = picked;
@@ -168,7 +170,9 @@ export function pickedWay(lines: readonly HistoryLine[], picked: { version: stri
   const holds = (r: HistoryRow) => r.development.trial_id === trial || r.cells.some((c) => c.trial_id === trial);
   const rows = lines.flatMap((l) => l.rows.filter((r) => r.candidate === version).map((r) => [l, r] as const));
   const [line, row] = rows.find(([, r]) => holds(r)) ?? rows[0] ?? [];
-  return line && row ? { line: line.line, version, validate: row.summary?.meets_targets === true } : null;
+  if (!line || !row) return null;
+  const falsified = lines.some((l) => l.rows.some((r) => r.source_sha256 === row.source_sha256 && r.summary?.meets_targets === false));
+  return { line: line.line, version, validate: row.summary?.meets_targets === true && !falsified };
 }
 
 /** What Validate… puts in the Agent's message box, for the user to send: registering a validation writes the ledger,

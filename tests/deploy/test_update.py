@@ -595,9 +595,11 @@ class CutoverTests(unittest.TestCase):
                                                   "as v0.7"):
             self.cutover.pending()
         self.assertEqual(json.loads(self.cutover.journal.read_text()), journal, "left as it is")
-        self.cutover.journal.write_text(json.dumps({key: value for key, value in journal.items() if key != "line"}))
-        with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
-            self.cutover.pending()
+        for value in ({key: value for key, value in journal.items() if key != "line"}, {**journal, "market": 1}):
+            with self.subTest(value=value):
+                self.cutover.journal.write_text(json.dumps(value))
+                with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
+                    self.cutover.pending()
 
 
 class MainTests(unittest.TestCase):

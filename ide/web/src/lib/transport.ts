@@ -10,6 +10,10 @@ export class ApiError extends Error {
   }
 }
 
+/** `name`_UNAVAILABLE when the page's own server did not answer at all (stopped, network down), as against the server
+ *  answering that its service is unavailable: the first says nothing about the service behind the server. */
+export class NoAnswer extends ApiError {}
+
 /** An error in one line: a refusal as `CODE: message`. */
 export const errorText = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
 
@@ -57,7 +61,7 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch (error) {
-    throw new ApiError(`${name}_UNAVAILABLE`, String(error));
+    throw new NoAnswer(`${name}_UNAVAILABLE`, String(error));
   }
   if (signIn && response.status === 401) throw new ApiError("AUTH_REQUIRED", signIn);
   if (response.status === 204) return undefined as T;
@@ -66,9 +70,10 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
   return body as T;
 }
 
-/** A read the page's server did not answer with its JSON: the product's refusal, or why there is none (no such route,
- *  the product did not answer, the page offline). */
-export type Unread = { kind: "refused"; code: string; message: string } | { kind: "absent"; message: string };
+/** A read the page's server did not answer with its JSON: the product's refusal with the steps it names
+ *  (`next_actions`, none when it names none), or why there is none (no such route, the product did not answer, the
+ *  page offline). */
+export type Unread = { kind: "refused"; code: string; message: string; next: string[] } | { kind: "absent"; message: string };
 
 // The page's server's own failures, as against the product's refusals.
 const SERVED = new Set(["PRODUCT_UNAVAILABLE", "PRODUCT_FAILED", "BAD_REQUEST", "NOT_FOUND"]);
@@ -77,9 +82,12 @@ const SERVED = new Set(["PRODUCT_UNAVAILABLE", "PRODUCT_FAILED", "BAD_REQUEST", 
 export async function getJson<T>(url: string): Promise<{ kind: "ready"; body: T } | Unread> {
   try {
     const response = await pageFetch(url, { cache: "no-store" });
-    const body = await response.json().catch(() => null) as (T & { code?: string; message?: string }) | null;
+    const body = await response.json().catch(() => null) as (T & { code?: string; message?: string; next_actions?: unknown }) | null;
     if (response.ok && body) return { kind: "ready", body };
-    if (body?.code && !SERVED.has(body.code)) return { kind: "refused", code: body.code, message: body.message ?? "" };
+    if (body?.code && !SERVED.has(body.code)) {
+      const next = Array.isArray(body.next_actions) ? body.next_actions.filter((step): step is string => typeof step === "string") : [];
+      return { kind: "refused", code: body.code, message: body.message ?? "", next };
+    }
     if (body?.code === "NOT_FOUND") return { kind: "absent", message: `${body.message} is not served by this IDE` };
     return { kind: "absent", message: body?.message ?? (response.ok ? "the answer is not JSON" : `HTTP ${response.status}`) };
   } catch (error) {

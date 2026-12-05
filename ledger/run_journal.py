@@ -7,7 +7,7 @@ Paper database's records are ledger.paper's; Binance's published rates and MARKs
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 import gzip
@@ -15,14 +15,18 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import zlib
 
 from engine.config import ACCOUNT_CONTRACT, instrument_id, symbol_of
-from engine.kline_events import LATE_NS, MILLISECOND_NS, received
+from engine.kline_events import LATE_NS, MILLISECOND_NS
 from ledger import metrics
 from shared import clock
 
 
 LOG_TAIL_BYTES = 1024 * 1024
+# How much of a journal a seal reads at once: it never holds a whole journal, which a long pool run makes larger than the
+# Paper controller's memory limit (#4451).
+JOURNAL_BLOCK_BYTES = 1024 * 1024
 # How a run may end without a reason recorded: the user's stop, the engineering duration, a signal, and the end of a
 # held run once its positions are closed (engine.paper, HELD_FLAT).
 CLEAN_STOPS = frozenset({"STOP_FILE", "SIGTERM", "SIGINT", "DURATION", "HELD_FLAT"})
@@ -59,6 +63,8 @@ def _decimal(value) -> Decimal | None:
 
 
 MINUTE_NS = 60 * 10**9
+DAY_NS = 86_400 * 10**9
+LATE_CLOSES = 1_000_000  # the most bar closes late_bars matches in one pass over a journal
 
 
 def sealed_journal(files: Mapping[str, bytes]) -> list[dict]:
@@ -86,6 +92,51 @@ def journal_lines(data: bytes) -> tuple[list[dict], int]:
     return lines, unreadable
 
 
+def journal_blocks(path: Path) -> Iterator[bytes]:
+    """A journal file's bytes in blocks of whole lines of about JOURNAL_BLOCK_BYTES, the last one with any cut line;
+    journal_lines of each, in order, are journal_lines of the whole file. Nothing for a missing file or a symlink."""
+    if not path.is_file() or path.is_symlink():
+        return
+    with path.open("rb") as stream:
+        rest = b""
+        while chunk := stream.read(JOURNAL_BLOCK_BYTES):
+            data = rest + chunk
+            end = data.rfind(b"\n") + 1
+            if end:
+                yield data[:end]
+            rest = data[end:]
+        if rest:
+            yield rest
+
+
+class JournalFile:
+    """A journal file's lines (journal_lines), read again in bounded blocks on each pass over them: the lines a seal
+    reads, which never holds a whole journal."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def __iter__(self) -> Iterator[dict]:
+        for block in journal_blocks(self.path):
+            yield from journal_lines(block)[0]
+
+
+class _Gzip:
+    """gzip.compress(data, mtime=0) of data given in pieces, byte for byte: zlib's gzip stream at gzip's level with
+    gzip.compress's header (no timestamp, OS byte 255)."""
+
+    def __init__(self):
+        self._zlib = zlib.compressobj(9, zlib.DEFLATED, 31)  # gzip's level and header
+        self._parts: list[bytes] = []
+
+    def add(self, data: bytes) -> None:
+        self._parts.append(self._zlib.compress(data))
+
+    def finish(self) -> bytes:
+        data = b"".join(self._parts) + self._zlib.flush()
+        return data[:4] + b"\0\0\0\0" + data[8:9] + b"\xff" + data[10:]
+
+
 MARK_LOOKBACK_MS = 10 * 60_000  # how far before a settlement its MARK minute is looked for
 SIDES = {"LONG": 1, "SHORT": -1, "FLAT": 0}  # a position side's sign
 
@@ -101,7 +152,7 @@ def signed_quantity(event: dict) -> Decimal:
     return _decimal(event.get("signed_qty")) or Decimal(0)
 
 
-def held_at(lines: list[dict], due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
+def held_at(lines: Iterable[dict], due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
     """The positions (position ID -> signed quantity) each contract held at each settlement in `due` (contract ->
     settlement times). A replay settles once the bars closing before a settlement and every fill they caused are
     applied, and before the bar closing after it; so are the position events journaled before that contract's first
@@ -136,7 +187,7 @@ def settle(positions: dict[str, Decimal], rate: Decimal, mark: Decimal) -> Decim
                 for quantity in positions.values()), Decimal(0))
 
 
-def settlements(lines: list[dict],
+def settlements(lines: Iterable[dict],
                 published: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] | None = None) -> list[dict]:
     """Each settlement's funding by time: {instrument_id, settlement_ns, rate, mark, positions, funding}, funding None
     when positions were held and the rate or MARK is unknown. Sandbox
@@ -163,7 +214,7 @@ def settlements(lines: list[dict],
     return sorted(found, key=lambda item: (item["settlement_ns"], item["instrument_id"]))
 
 
-def published_settlements(lines: list[dict], stopped_ns: int | None,
+def published_settlements(lines: Iterable[dict], stopped_ns: int | None,
                           ) -> dict[str, list[tuple[int, Decimal | None, Decimal | None]]]:
     """The settlements Binance published for each contract the run held a position on, from its input start to its
     stop: (settlement_ns, rate, mark), the mark the close of the last MARK minute ending at or before the settlement,
@@ -192,7 +243,7 @@ def published_settlements(lines: list[dict], stopped_ns: int | None,
     return found
 
 
-def equity_path(lines: list[dict], settled: list[dict] | None = None,
+def equity_path(lines: Iterable[dict], settled: list[dict] | None = None,
                 ) -> tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]]:
     """The account's equity at each journalled minute (balance, open profit and the funding Sandbox does not
     settle: `settled`, settlements(lines) when not given) and each settlement's funding cash flow, by time."""
@@ -224,7 +275,7 @@ def _ceil_minute(ns: int) -> int:
     return -(-ns // MINUTE_NS) * MINUTE_NS
 
 
-def audit_inputs(row: dict, inputs: Path, lines: list[dict], summary: dict) -> tuple[dict, dict]:
+def audit_inputs(row: dict, inputs: Path, lines: Iterable[dict], summary: dict) -> tuple[dict, dict]:
     """(summary.json, input-coverage.json) for engine.audit over a run's native reports, in a replay's shape. The
     window runs from the input start (a recovery keeps its run's, so the first started line holds it) to the minute
     after the last stop was asked (the stop's own cancels are no gap), every instance trading from it. Entry membership
@@ -235,23 +286,39 @@ def audit_inputs(row: dict, inputs: Path, lines: list[dict], summary: dict) -> t
     reports (both from the one native event stream)."""
     from engine.config import utc_text
     from engine.load import COVERAGE_FORMAT, strategy_id
-    started = next(line for line in lines if line["kind"] == "started")
+    started: dict | None = None
+    asked: int | None = None
+    members: list[dict] = []
+    closed: list[dict] = []
+    ended: dict = {}
+    last_bar: dict[str, int] = {}
+    for line in lines:  # one pass over the journal (a seal's is read again from its file on each pass: JournalFile)
+        if line["kind"] == "started" and started is None:
+            started = line
+        elif line["kind"] == "stop_requested":
+            asked = line["wall_ns"] if asked is None else max(asked, line["wall_ns"])
+        elif line["kind"] == "membership" and line.get("member") is True:
+            members.append(line)
+        elif line["kind"] == "position" and line.get("type") == "PositionClosed":
+            closed.append(line)
+        elif line["kind"] == "order" and line.get("type") in ("OrderDenied", "OrderRejected"):
+            ended[line.get("client_order_id")] = line.get("type")
+        elif line["kind"] == "bar" and isinstance(line.get("ts_event"), int):
+            last_bar[line["instrument_id"]] = max(line["ts_event"], last_bar.get(line["instrument_id"], 0))
+    if started is None:
+        raise ValueError("the journal has no started line: audit() audits none")
     start = started["input_start_ns"]
-    asked = max((line["wall_ns"] for line in lines if line["kind"] == "stop_requested"), default=None)
     end = max(_ceil_minute(asked or summary["stopped_ns"]), start + MINUTE_NS)
     universe = json.loads((inputs / "universe.json").read_bytes())["membership"]
     first_month_end = clock.month_end(start // clock.MS_NS) * clock.MS_NS
     membership = {symbol: [[max(low, start), min(high, first_month_end)] for low, high in universe.get(symbol, [])
                            if high > start and low < first_month_end] for symbol in row["symbols"]}
-    for line in lines:
-        if line["kind"] == "membership" and line.get("member") is True and line.get("symbol") in membership:
+    for line in members:
+        if line.get("symbol") in membership:
             month = date.fromisoformat(line["month"] + "-01")
             span = [clock.day_ns(month), clock.day_ns(clock.next_month(month))]
             if span not in membership[line["symbol"]]:
                 membership[line["symbol"]].append(span)
-    closed = [line for line in lines if line["kind"] == "position" and line.get("type") == "PositionClosed"]
-    ended = {line.get("client_order_id"): line.get("type") for line in lines if line["kind"] == "order"
-             and line.get("type") in ("OrderDenied", "OrderRejected")}
     instances = (summary.get("instances") or {}).values()
     window = {"start": utc_text(start), "trade_start": utc_text(start), "end": utc_text(end)}
     audited = {
@@ -267,10 +334,6 @@ def audit_inputs(row: dict, inputs: Path, lines: list[dict], summary: dict) -> t
         "final_equity_usdt": str(_decimal(summary.get("balance_total"))),
     }
     fees = row["config"].get("fees") or {}
-    last_bar: dict[str, int] = {}
-    for line in lines:
-        if line["kind"] == "bar" and isinstance(line.get("ts_event"), int):
-            last_bar[line["instrument_id"]] = max(line["ts_event"], last_bar.get(line["instrument_id"], 0))
     coverage = {"format": COVERAGE_FORMAT, "effective_config": window, "input_identity": {"market_day": row["market_day"]},
                 "membership": {"market_day": row["market_day"], "membership": membership},
                 "export_receipts": {symbol: {"pieces": [{"instrument_id": instrument_id(symbol),
@@ -281,7 +344,7 @@ def audit_inputs(row: dict, inputs: Path, lines: list[dict], summary: dict) -> t
     return audited, coverage
 
 
-def audit(row: dict, output: Path, lines: list[dict], summary: dict | None) -> dict | None:
+def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) -> dict | None:
     """engine.audit over the native reports the runner left in ``<output>/reports/`` (engine.paper.write_native_reports),
     the replay's audit, with its inputs from audit_inputs (on a live clock: engine.live_fill_changes):
     {passed, findings, scope, fill_account_lag_ns_max, the longest a fill's account update followed it, venue_cancels
@@ -308,22 +371,56 @@ def audit(row: dict, output: Path, lines: list[dict], summary: dict | None) -> d
             "venue_cancels": result.get("venue_cancels"), "venue_cancel_lead_ns_max": result.get("venue_cancel_lead_ns_max")}
 
 
-def killed(lines: list[dict], summary: dict | None, exit_code: int | None, oom_killed: bool) -> bool:
+def killed(asked: bool, summary: dict | None, exit_code: int | None, oom_killed: bool) -> bool:
     """Whether the runner was killed from outside: SIGKILL, not at its memory limit, before it wrote its summary,
-    and not after `paper stop` asked it through the STOP file (that kill is the stop's own fallback for a runner
-    that did not stop)."""
-    asked = any(line["kind"] == "stop_requested" and line.get("reason") == "STOP_FILE" for line in lines)
+    and not after `paper stop` asked it through the STOP file (`asked`: that kill is the stop's own fallback for a
+    runner that did not stop)."""
     return exit_code == KILLED_EXIT and summary is None and not oom_killed and not asked
 
 
-def late_bars(lines: list[dict]) -> int:
-    """The bars the run received more than engine.kline_events.LATE_NS after Binance sent them (its kline_event)."""
-    found = received([line for line in lines if line["kind"] == "bar"],
-                     [line for line in lines if line["kind"] == "kline_event"])
-    return sum(len(item["late"]) for item in found.values())
+def late_bars(lines: Iterable[dict]) -> int:
+    """The bars the run received more than LATE_NS after Binance sent their close (its first kline_event: the `late`
+    of engine.kline_events.received). A bar is matched only to its own close's events, so the closes are matched a few
+    UTC days at a time, at most LATE_CLOSES of them per pass over the journal: a seal never holds the run's closes."""
+    per_day = Counter(line["ts_event"] // DAY_NS for line in lines
+                      if line["kind"] == "bar" and isinstance(line.get("ts_event"), int))
+    days: set[int] = set()
+    late = closes = 0
+    for day in sorted(per_day):
+        if days and closes + per_day[day] > LATE_CLOSES:
+            late += _late_bars_closing(lines, days)
+            days, closes = set(), 0
+        days.add(day)
+        closes += per_day[day]
+    return late + (_late_bars_closing(lines, days) if days else 0)
 
 
-def due_bars(lines: list[dict], stopped_ns: int | None) -> tuple[list[str], int, int]:
+def _late_bars_closing(lines: Iterable[dict], days: set[int]) -> int:
+    """late_bars of the bars closing on `days`, in one pass: each close's first kline_event time, and the receipts of
+    the bars journaled before it."""
+    names: dict[str, str] = {}  # one string per contract, not one per line
+    sent: dict[tuple[str, int], int] = {}
+    waiting: dict[tuple[str, int], list[int]] = {}
+    late = 0
+    for line in lines:
+        close = line.get("ts_event")
+        if line["kind"] not in ("bar", "kline_event") or not isinstance(close, int) or close // DAY_NS not in days:
+            continue
+        iid = str(line.get("instrument_id"))
+        key = (names.setdefault(iid, iid), close)
+        if line["kind"] == "kline_event":
+            if isinstance(line.get("event_ns"), int) and key not in sent:
+                sent[key] = line["event_ns"]
+        elif isinstance(line.get("ts_init"), int):
+            if key in sent:
+                late += line["ts_init"] - sent[key] > LATE_NS
+            else:
+                waiting.setdefault(key, []).append(line["ts_init"])
+    return late + sum(receipt - sent[key] > LATE_NS for key, receipts in waiting.items() if key in sent
+                      for receipt in receipts)
+
+
+def due_bars(lines: Iterable[dict], stopped_ns: int | None) -> tuple[list[str], int, int]:
     """(the run's contracts, the one-minute bars due for each, the last due close): every close after T (the started
     line's input start) that Binance would have sent more than engine.kline_events.LATE_NS before the stop."""
     started = next((line for line in lines if line["kind"] == "started"), None)
@@ -335,18 +432,25 @@ def due_bars(lines: list[dict], stopped_ns: int | None) -> tuple[list[str], int,
     return [instrument_id(symbol) for symbol in started.get("symbols") or ()], due, start + due * MINUTE_NS - MILLISECOND_NS
 
 
-def missing_bars(lines: list[dict], stopped_ns: int | None) -> int:
+def missing_bars(lines: Iterable[dict], stopped_ns: int | None) -> int:
     """The bars due for each of the run's contracts (due_bars) less the distinct closes the journal took: a feed that
-    comes up late, drops before the stop or never answers counts, as does one down across a recovery."""
+    comes up late, drops before the stop or never answers counts, as does one down across a recovery. A due close
+    taken is a byte per contract and minute, not a set of the run's closes."""
     contracts, due, last = due_bars(lines, stopped_ns)
-    taken: dict[str, set[int]] = {}
+    first = last - due * MINUTE_NS
+    taken = {iid: bytearray(due) for iid in contracts}
+    off_grid: dict[str, set[int]] = {}
     for line in lines:
-        if line["kind"] == "bar" and isinstance(line.get("ts_event"), int) and last - due * MINUTE_NS < line["ts_event"] <= last:
-            taken.setdefault(str(line.get("instrument_id")), set()).add(line["ts_event"])
-    return sum(due - len(taken.get(iid, ())) for iid in contracts)
+        close, iid = line.get("ts_event"), str(line.get("instrument_id"))
+        if line["kind"] == "bar" and isinstance(close, int) and first < close <= last and iid in taken:
+            if (close - first) % MINUTE_NS:
+                off_grid.setdefault(iid, set()).add(close)
+            else:
+                taken[iid][(close - first) // MINUTE_NS - 1] = 1
+    return sum(due - taken[iid].count(1) - len(off_grid.get(iid, ())) for iid in contracts)
 
 
-def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None, exit_code: int | None,
+def readings(row: dict, lines: Iterable[dict], unreadable: int, summary: dict | None, exit_code: int | None,
              egress: bytes | None, start_failed: bool = False, oom_killed: bool = False, failures: int = 0,
              path_and_funding: tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]] | None = None,
              audited: dict | None = None) -> dict:
@@ -356,8 +460,29 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
     with the settlements to account (a seal's are the published ones), else the journal's estimate; `audited` is
     audit()'s result: findings add AUDIT_FINDINGS, reports it could not audit AUDIT_NOT_RUN."""
     reasons: list[str] = ["START_FAILED"] if start_failed else []
-    ended_by_kill = killed(lines, summary, exit_code, oom_killed)
-    if not lines:
+    # One pass over the journal (a seal's is read again from its file on each pass: JournalFile).
+    first = last = started = None
+    kinds: Counter = Counter()
+    orders: Counter = Counter()
+    refused: list[str] = []
+    asked, closed = False, 0
+    for line in lines:
+        if first is None:
+            first = line
+        last = line
+        kinds[line["kind"]] += 1
+        if line["kind"] == "stop_requested" and line.get("reason") == "STOP_FILE":
+            asked = True
+        elif line["kind"] == "refusal":
+            refused.append(f"REFUSED:{line.get('code')}")
+        elif line["kind"] == "started" and started is None:
+            started = line
+        elif line["kind"] == "order":
+            orders[line.get("type")] += 1
+        elif line["kind"] == "position" and line.get("type") == "PositionClosed":
+            closed += 1
+    ended_by_kill = killed(asked, summary, exit_code, oom_killed)
+    if first is None:
         reasons.append("JOURNAL_MISSING")
     if summary is None and not ended_by_kill:
         reasons.append("SUMMARY_MISSING")
@@ -367,7 +492,7 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
         reasons.append("PAPER_JOURNAL_WRITE_FAILED")
     if oom_killed:
         reasons.append("OUT_OF_MEMORY")
-    if ended_by_kill and not any(line["kind"] == "bar" for line in lines):
+    if ended_by_kill and not kinds["bar"]:
         reasons.append("STOPPED_BEFORE_START")
     if failures:
         reasons.append("RUNTIME_FAILURES")
@@ -375,9 +500,7 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
         reasons.append("AUDIT_FINDINGS")
     elif audited is not None and audited["passed"] is None:
         reasons.append("AUDIT_NOT_RUN")
-    kinds = Counter(line["kind"] for line in lines)
-    reasons.extend(f"REFUSED:{line.get('code')}" for line in lines if line["kind"] == "refusal")
-    started = next((line for line in lines if line["kind"] == "started"), None)
+    reasons.extend(refused)
     if started is not None and started.get("source_sha256") != row["source_sha256"]:
         reasons.append("SOURCE_MISMATCH")
     stop_reason = KILLED if ended_by_kill else None
@@ -421,12 +544,11 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
     for day, equity in sorted(daily.items()):
         returns.append([day, float(equity / previous - 1)])
         previous = equity
-    orders = Counter(line.get("type") for line in lines if line["kind"] == "order")
     return {
         "paper_id": row["paper_id"],
         "status": verdict(reasons), "reasons": sorted(set(reasons)),
-        "started_ns": (summary or {}).get("started_ns") or (lines[0]["wall_ns"] if lines else None),
-        "stopped_ns": (summary or {}).get("stopped_ns") or (lines[-1]["wall_ns"] if lines else None),
+        "started_ns": (summary or {}).get("started_ns") or (first["wall_ns"] if first else None),
+        "stopped_ns": (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None),
         "stop_reason": stop_reason, "runner_exit_code": exit_code,
         "starting_balance_usdt": str(starting), "final_equity_usdt": str(final) if final is not None else None,
         "total_return": float(final / starting - 1) if final is not None else None,
@@ -434,9 +556,9 @@ def readings(row: dict, lines: list[dict], unreadable: int, summary: dict | None
         "daily_returns": returns, "fills": orders.get("OrderFilled", 0),
         "orders_submitted": orders.get("OrderSubmitted", 0),
         "orders_rejected_or_denied": orders.get("OrderRejected", 0) + orders.get("OrderDenied", 0),
-        "positions_closed": sum(1 for line in lines if line["kind"] == "position" and line.get("type") == "PositionClosed"),
+        "positions_closed": closed,
         "bars": kinds.get("bar", 0),
-        "missing_bars": missing_bars(lines, (summary or {}).get("stopped_ns") or (lines[-1]["wall_ns"] if lines else None)),
+        "missing_bars": missing_bars(lines, (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None)),
         "late_bars": late_bars(lines), "protection_gaps": kinds.get("protection_gap", 0),
         "socket_events": kinds.get("socket", 0), "egress_denied": denied, "unreadable_journal_lines": unreadable,
         "audit": audited,
@@ -467,8 +589,23 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
     """The capture bundle's files from a run's directories: the journal by UTC day (gzip without a
     timestamp, so the same journal always gives the same bytes), the summary, the logs and seal.json, whose funding
     is the settlements Binance published (published_settlements)."""
-    raw = _read(output / "events.jsonl") or b""
-    lines, unreadable = journal_lines(raw)
+    journal = output / "events.jsonl"
+    # The journal by UTC day, or whole (a recovery manifest binds an exact byte cut, including any interrupted tail:
+    # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks.
+    whole = _Gzip() if (output / "recovery").is_dir() else None
+    days: dict[str, _Gzip] = {}
+    unreadable, last_ns = 0, None
+    for block in journal_blocks(journal):
+        if whole is not None:
+            whole.add(block)
+        found, cut = journal_lines(block)
+        unreadable += cut
+        last_ns = found[-1]["wall_ns"] if found else last_ns
+        if whole is None:
+            for line in found:
+                days.setdefault(metrics.utc_day(line["wall_ns"]), _Gzip()).add(
+                    json.dumps(line, sort_keys=True).encode() + b"\n")
+    lines = JournalFile(journal)
     summary_bytes = _read(output / "summary.json")
     try:
         summary = json.loads(summary_bytes) if summary_bytes else None
@@ -476,16 +613,10 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         summary = None
     egress = _read(egress_log)
     files: dict[str, bytes] = {}
-    if (output / "recovery").is_dir():
-        # A recovery manifest binds an exact byte cut, including any interrupted tail.
-        # Keep this original instead of a second, re-encoded per-day journal copy.
-        files["events/native.jsonl.gz"] = gzip.compress(raw, mtime=0)
-    else:
-        days: dict[str, list[bytes]] = {}
-        for line in lines:
-            days.setdefault(metrics.utc_day(line["wall_ns"]), []).append(json.dumps(line, sort_keys=True).encode())
-        for day, found in sorted(days.items()):
-            files[f"events/{day}.jsonl.gz"] = gzip.compress(b"\n".join(found) + b"\n", mtime=0)
+    if whole is not None:
+        files["events/native.jsonl.gz"] = whole.finish()
+    for day, compressed in sorted(days.items()):
+        files[f"events/{day}.jsonl.gz"] = compressed.finish()
     if summary_bytes:
         files["summary.json"] = summary_bytes
     failures = _read(output / "runtime_failures.jsonl")
@@ -511,7 +642,7 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         for path in sorted(reports.iterdir()):
             if path.is_file() and not path.is_symlink():
                 files[f"reports/{path.name}"] = path.read_bytes()
-    stopped = (summary or {}).get("stopped_ns") or (lines[-1]["wall_ns"] if lines else None)
+    stopped = (summary or {}).get("stopped_ns") or last_ns
     path_and_funding = equity_path(lines, settlements(lines, published_settlements(lines, stopped)))
     seal = readings(row, lines, unreadable, summary, exit_code, egress, start_failed, oom_killed,
                     len((failures or b"").splitlines()), path_and_funding, audited=audit(row, output, lines, summary))

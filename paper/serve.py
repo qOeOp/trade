@@ -525,7 +525,7 @@ class Daemon:
                 run["recovery_declared"] = journal.derived("recovery_declared", compare.recovery_declared)
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.
-                since = journal.derived("held_since", compare.held_since)
+                since = journal.derived("held_since", lambda lines, held=journal.fell.held: compare.held_since(lines, held))
                 run["held_since"] = since
                 run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
         found["starting"] = sorted(self.starting)
@@ -666,9 +666,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                    rest: list[dict], seal: dict) -> None:
             """A sealed run's stream from its capture: `rest` of the journal `whole`, its failures and readings,
             then the end."""
-            bars = [line for line in whole if line["kind"] == "bar"]
-            journal = Journal(lines=[line for line in whole if line["kind"] != "bar"], bars=len(bars),
-                              last_bar_ns=max((line.get("ts_event") or 0 for line in bars), default=None))
+            journal = Journal()
+            journal.add(whole)
             self.send_event("lines", [line for line in rest if _wanted(line, instrument)])
             if instrument is None:
                 self.send_event("closes", closes(rest))

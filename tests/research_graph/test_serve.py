@@ -78,6 +78,7 @@ class FakeProduct:
         self.counts_failure: dict | None = None  # `research counts` refuses with this
         self.listed = [{"name": "historical", "closed": True}, {"name": "current", "closed": False}]  # `line list --all`
         self.replaced = False  # the head's history no longer holds the commits read before
+        self.market = {"market_day": "2026-05-31", "files": "f1"}  # `market state`
         self.followed: list[tuple[str, str]] = []
         self.resolved: list[str] = []  # refs `commit` was asked for (each a `ledger sql`)
 
@@ -152,8 +153,11 @@ class FakeProduct:
     def lines(self, commit):
         return {"ledger_commit": commit, "lines": self.listed}
 
-    def history(self, commit):
-        return {"ledger_commit": commit, "short_days": 90, "lines": [{"line": "historical", "rows": []}]}
+    def history(self, commit, market):
+        return {"ledger_commit": commit, "short_days": 90, "lines": [{"line": "historical", "rows": [], "market": json.loads(market)}]}
+
+    def market_state(self):
+        return self.market
 
     def graph(self, commit, line, since):
         if self.release is not None:
@@ -685,12 +689,17 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.get("/api/lines", Host="elsewhere:1").status, 403)
         self.assertEqual(self.get("/api/lines", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
 
-    def test_the_history_page_reads_research_history_at_the_head_or_the_snapshot_once_a_commit(self):
+    def test_the_history_page_reads_research_history_at_the_head_or_the_snapshot_once_a_commit_and_market(self):
         self.hub.product.refs["before"] = "b" * 32
         with mock.patch.object(self.hub.product, "history", wraps=self.hub.product.history) as read:
             for _ in range(2):
                 body = json.loads(self.get("/api/history?at=before").read())
             self.assertEqual((body["ledger_commit"], body["lines"][0]["line"], read.call_count), ("b" * 32, "historical", 1))
+            # An import changes what the test is planned on (a holdout cut, a backfilled month) without a ledger commit (#4172).
+            self.hub.product.market = {"market_day": "2026-05-31", "files": "f2"}
+            self.hub.reads.drop(lambda key: key[0] == "market")  # STATUS_SECONDS later
+            body = json.loads(self.get("/api/history?at=before").read())
+            self.assertEqual((body["lines"][0]["market"]["files"], read.call_count), ("f2", 2))
             self.assertEqual(self.get("/api/history?at=missing").status, 400)
         self.assertEqual(self.get("/api/history", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
 
