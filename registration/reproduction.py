@@ -6,7 +6,7 @@ only a complete execution with the same result can be treated as a reproduction 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 import json
 
 from ledger import db, execution, problems
@@ -21,14 +21,20 @@ IDENTITY = ("source_sha256", "symbols", "input_start", "trade_start", "trade_end
 RESULT_TABLES = ("fills", "positions", "exposures", "returns_series")
 
 
-def _trials(conn: db.LedgerConnection, where: str = "", args: tuple = ()) -> list[dict]:
-    """Trial rows with their image digest and instruments (`symbols`), by trial ID."""
-    rows = conn.dicts(f"SELECT *, {db.IMAGE_DIGEST} FROM trial{where} ORDER BY trial_id", args)
+def _trials(conn: db.LedgerConnection, trial_ids: Collection[int] | None = None) -> list[dict]:
+    """Trial rows with their image digest and instruments (`symbols`), by trial ID: every trial, or those of
+    `trial_ids`."""
+    if trial_ids is None:
+        rows = conn.dicts(f"SELECT *, {db.IMAGE_DIGEST} FROM trial ORDER BY trial_id")
+        instruments = conn.rows("SELECT trial_id, symbol FROM trial_instrument ORDER BY trial_id, symbol")
+    else:
+        ids = sorted(set(trial_ids))
+        rows = conn.rows_in(f"SELECT *, {db.IMAGE_DIGEST} FROM trial WHERE trial_id IN () ORDER BY trial_id", ids,
+                            dicts=True)
+        instruments = conn.rows_in("SELECT trial_id, symbol FROM trial_instrument WHERE trial_id IN () "
+                                   "ORDER BY trial_id, symbol", ids)
     symbols: dict[int, list[str]] = {}
-    instruments = "SELECT trial_id, symbol FROM trial_instrument"
-    if where:
-        instruments += f" WHERE trial_id IN (SELECT trial_id FROM trial{where})"
-    for trial_id, symbol in conn.rows(instruments + " ORDER BY trial_id, symbol", args):
+    for trial_id, symbol in instruments:
         symbols.setdefault(trial_id, []).append(symbol)
     for row in rows:
         row["symbols"] = symbols.get(row["trial_id"], [])
@@ -37,7 +43,7 @@ def _trials(conn: db.LedgerConnection, where: str = "", args: tuple = ()) -> lis
 
 @db.pinned_read
 def trial_record(conn: db.LedgerConnection, trial_id: int) -> dict | None:
-    found = _trials(conn, " WHERE trial_id = %s", (trial_id,))
+    found = _trials(conn, (trial_id,))
     return found[0] if found else None
 
 
@@ -93,16 +99,17 @@ def differing_tables(fingerprint: Mapping, recorded: Mapping) -> list[str]:
 ANCHORS = ("precheck", "research", "validation", "history")  # the purposes a reproduction can reproduce
 
 
-def matcher(conn: db.LedgerConnection) -> Callable[[int, int], bool]:
-    """`matches` for one read of many pairs. On first use it reads every trial row, then the captures and recorded table
-    hashes of every trial that can be in a pair (an explore and the earlier anchors of its identity), a few batched reads
-    in place of several per trial. The captures are listing reads: only the start receipt and execution.LISTING_FILES are
-    read and hash checked; every other file, the fingerprint result included, is compared by its stored hash."""
+def matcher(conn: db.LedgerConnection, trial_ids: Collection[int] | None = None) -> Callable[[int, int], bool]:
+    """`matches` for one read of many pairs. On first use it reads every trial row (with `trial_ids`, only those: a pair
+    outside them does not match), then the captures and recorded table hashes of every trial that can be in a pair (an
+    explore and the earlier anchors of its identity), a few batched reads in place of several per trial. The captures
+    are listing reads: only the start receipt and execution.LISTING_FILES are read and hash checked; every other file,
+    the fingerprint result included, is compared by its stored hash."""
     read: dict[str, dict] = {}
 
     def load() -> dict[str, dict]:
         if not read:
-            rows = _trials(conn)
+            rows = _trials(conn, trial_ids)
             paired = _pairable(rows)
             read.update(records={row["trial_id"]: row for row in rows}, captures=execution.read_captures(conn, paired, listing=True),
                         tables=_recorded_tables_of(conn, paired))

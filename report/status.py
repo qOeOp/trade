@@ -16,14 +16,12 @@ import json
 import math
 import statistics
 
-import numpy as np
-
 from ledger import db, evidence, judgments, lines, problems, witness
 from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
 from registration import availability, comparability, precheck, register, reproduction
-from report import candidates as report_candidates, iteration as report_iteration, measures, seams, splits
+from report import candidates as report_candidates, correlation, iteration as report_iteration, measures, seams, splits
 
 
 SINGLE_KINDS = ("recommendation", "priority")
@@ -251,7 +249,8 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
         registrations = [registration_id for (registration_id,) in conn.rows(
             "SELECT registration_id FROM validation_registration ORDER BY registration_id")]
         (bound,), = conn.rows("SELECT COUNT(*) FROM trial WHERE validation_registration_id IS NOT NULL")
-        unwitnessed = sum(_stamp(conn, registration_id) is None for registration_id in registrations)
+        unwitnessed = sum(not isinstance(stamp, tuple)
+                          for stamp in witness.registration_stamps(conn, registrations).values())
         line = line or (opened[0] if len(opened) == 1 else None)
         testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
@@ -278,58 +277,6 @@ def overlapping_trials(trials: Iterable[Mapping], instruments: set[str], start: 
     every purpose, market day and line, since each looked at the same contract and period."""
     return [trial for trial in trials if trial["trade_start"] < end and start < trial["trade_end"]
             and _contracts(trial["instruments"]) & instruments]
-
-
-CANCELLATION = 1e-4  # a centred sum of squares under this share of its raw sum has lost over 4 digits
-BLOCK = 256  # series whose pairs one set of matrix products reads (memory grows with it times the series)
-
-
-def mean_correlation(series: Sequence[Mapping[int, float]]) -> float | None:
-    """The mean Pearson correlation of every pair of daily return series, each pair over the days both
-    hold; a pair with fewer than two common days, or constant on them, is left out. None without a pair.
-    Each pair's common-day sums come from matrix products over BLOCK series at a time; a pair where
-    centring cancels nearly all of a side's sum of squares (a side close to constant) is centred again
-    on its own common-day means."""
-    days = sorted(set().union(*series))
-    column = {day: index for index, day in enumerate(days)}
-    values = np.zeros((len(series), len(days)))
-    held = np.zeros((len(series), len(days)))
-    for row, found in enumerate(series):
-        columns = [column[day] for day in found]
-        values[row, columns] = list(found.values())
-        held[row, columns] = 1.0
-    squared = values * values
-    correlations: list[np.ndarray] = []
-    for start in range(0, len(series), BLOCK):
-        rows = slice(start, start + BLOCK)
-        count = held[rows] @ held.T
-        later = (np.arange(len(series))[None, :] > np.arange(start, start + count.shape[0])[:, None]) & (count >= 2)
-        first, second = np.nonzero(later)
-        count = count[later]
-        x, y = (values[rows] @ held.T)[later], (held[rows] @ values.T)[later]  # each side summed over the common days
-        xx, yy = (squared[rows] @ held.T)[later], (held[rows] @ squared.T)[later]
-        sxy = (values[rows] @ values.T)[later] - x * y / count
-        sxx, syy = xx - x * x / count, yy - y * y / count
-        for at in np.flatnonzero((sxx <= CANCELLATION * xx) | (syy <= CANCELLATION * yy)):
-            common = (held[start + first[at]] * held[second[at]]).astype(bool)
-            a = np.where(common, values[start + first[at]], 0.0)
-            b = np.where(common, values[second[at]], 0.0)
-            a, b = np.where(common, a - a.sum() / count[at], 0.0), np.where(common, b - b.sum() / count[at], 0.0)
-            sxy[at], sxx[at], syy[at] = (a * b).sum(), (a * a).sum(), (b * b).sum()
-        kept = (sxx > 0) & (syy > 0)
-        correlations.append(sxy[kept] / np.sqrt(sxx[kept] * syy[kept]))
-    pairs = np.concatenate(correlations).tolist() if correlations else []
-    return statistics.fmean(pairs) if pairs else None
-
-
-def effective_trials(correlation: float | None, trials: int) -> float | None:
-    """Bailey & López de Prado (2014, eq. 9)'s number of independent trials among `trials` correlated
-    ones of mean correlation ρ: ρ + (1 − ρ)·trials. A negative mean is taken as zero (independent
-    trials), so the number never exceeds `trials`. None without a correlation."""
-    if correlation is None or trials < 1:
-        return None
-    rho = min(max(correlation, 0.0), 1.0)
-    return rho + (1 - rho) * trials
 
 
 def line_instruments(conn: db.LedgerConnection, line_id: int) -> set[str] | None:
@@ -426,20 +373,12 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
         sharpe = measures.sharpe_365([days[day] for day in sorted(days)])
         if sharpe is not None:
             daily[trial_id] = sharpe / math.sqrt(365)
-    correlation = mean_correlation([series[trial_id] for trial_id in daily])
+    mean = correlation.mean_correlation([series[trial_id] for trial_id in daily])
     return {"line": record["name"], "dev_start": record["dev_start"], "dev_end": record["dev_end"],
             "instruments": sorted(instruments), **_counts(conn, record, found),
-            "runs_with_returns": len(daily), "mean_correlation": correlation,
-            "effective_trials": effective_trials(correlation, len(research)),
+            "runs_with_returns": len(daily), "mean_correlation": mean,
+            "effective_trials": correlation.effective_trials(mean, len(research)),
             "daily_sharpe_variance": statistics.variance(daily.values()) if len(daily) > 1 else None}
-
-
-def _stamp(conn: db.LedgerConnection, registration_id: int):
-    """The verified witness of a validation registration, None without one or with a token that does not verify."""
-    try:
-        return witness.registration_stamp(conn, registration_id)
-    except Refusal:
-        return None
 
 
 # The comparison table
@@ -677,24 +616,37 @@ def _judgments(conn: db.LedgerConnection, line_id: int) -> dict[str, list[dict]]
     return found
 
 
-def _subject_facts(conn: db.LedgerConnection, subject: Mapping, checker: Mapping, records: list) -> dict:
-    if subject.get("strategy_id") is not None:
-        row = conn.one("SELECT c.strategy_id, c.revision, c.source_sha256, c.parent_source_sha256, "
-                       f"CONCAT(p.strategy_id, '@', p.revision) AS parent, c.difference FROM {report_candidates.CANDIDATES} "
-                       "WHERE c.strategy_id = %s AND c.revision = %s", (subject["strategy_id"], subject["revision"]))
-        return {"candidate": row}
-    if subject.get("trial_id") is not None:
-        trial = conn.one("SELECT t.trial_id, t.purpose, t.source_sha256, r.status FROM trial t LEFT JOIN run r "
-                         "ON r.trial_id = t.trial_id WHERE t.trial_id = %s", (subject["trial_id"],))
-        if trial is None or trial["status"] is None:
-            return {"trial": trial, "availability": None, "headline": None}
-        value = report_candidates.assess_listed(conn, trial["trial_id"], checker, records)
-        headline = None
-        if trial["status"] == "passed" and value["economic_evidence_available"]:
-            derived = measures.derive_measures(measures.run_facts(conn, trial["trial_id"]), wanted=measures.HEADLINE)
-            headline = {name: derived[name] for name in measures.HEADLINE}
-        return {"trial": trial, "availability": value, "headline": headline}
-    return {"registration_id": subject.get("research_registration_id")}
+def _subject_facts(conn: db.LedgerConnection, subjects: Sequence[Mapping], checker: Mapping, records: list) -> list[dict]:
+    """The read-time facts of each subject, in order. Each candidate and trial is read once however many subjects name
+    it, and the runs together: one listing read for their availability, chunked listing reads for the headlines."""
+    keys = sorted({(item["strategy_id"], item["revision"]) for item in subjects if item.get("strategy_id") is not None})
+    candidates = {key: conn.one("SELECT c.strategy_id, c.revision, c.source_sha256, c.parent_source_sha256, "
+                                f"CONCAT(p.strategy_id, '@', p.revision) AS parent, c.difference FROM "
+                                f"{report_candidates.CANDIDATES} WHERE c.strategy_id = %s AND c.revision = %s", key)
+                  for key in keys}
+    named = sorted({item["trial_id"] for item in subjects
+                    if item.get("strategy_id") is None and item.get("trial_id") is not None})
+    trials = {row["trial_id"]: row for row in conn.rows_in(
+        "SELECT t.trial_id, t.purpose, t.source_sha256, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+        "WHERE t.trial_id IN ()", named, dicts=True)}
+    ran = [trial_id for trial_id in named if trial_id in trials and trials[trial_id]["status"] is not None]
+    assessed = report_candidates.assess_runs(conn, ran, checker, records)
+    headlines = {trial_id: {name: derived[name] for name in measures.HEADLINE} for trial_id, derived in (
+        (trial_id, measures.derive_measures(facts, wanted=measures.HEADLINE)) for trial_id, facts in measures.runs_facts(
+            conn, [trial_id for trial_id in ran if trials[trial_id]["status"] == "passed"
+                   and assessed[trial_id]["economic_evidence_available"]]))}
+
+    def facts(subject: Mapping) -> dict:
+        if subject.get("strategy_id") is not None:
+            return {"candidate": candidates[(subject["strategy_id"], subject["revision"])]}
+        if subject.get("trial_id") is not None:
+            trial = trials.get(subject["trial_id"])
+            if trial is None or trial["status"] is None:
+                return {"trial": trial, "availability": None, "headline": None}
+            return {"trial": trial, "availability": assessed[trial["trial_id"]],
+                    "headline": headlines.get(trial["trial_id"])}
+        return {"registration_id": subject.get("research_registration_id")}
+    return [facts(subject) for subject in subjects]
 
 
 def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | None) -> list[int] | None:
@@ -710,8 +662,9 @@ def _behind(conn: db.LedgerConnection, trials: list[int], current_image: str | N
     explores += conn.rows_in("SELECT trial_id, source_sha256 FROM trial WHERE purpose = 'explore' AND "
                              "SUBSTRING_INDEX(image_ref, '@', -1) = %s AND source_sha256 IN ()", sources,
                              before=(current_image,))
+    matches = reproduction.matcher(conn, [*stale, *(later for later, _ in explores)])
     return [trial_id for trial_id in trials if trial_id in stale
-            and not any(source == stale[trial_id] and later > trial_id and reproduction.matches(conn, later, trial_id)
+            and not any(source == stale[trial_id] and later > trial_id and matches(later, trial_id)
                         for later, source in explores)]
 
 
@@ -808,8 +761,11 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
                 earlier[name], judged[kind] = len(judged[kind]) - len(kept), kept
         if full:
             checker, records = availability.check_identity(), precheck.review_records(pinned)
-            for item in itertools.chain(*judged.values()):
-                item["facts"] = [_subject_facts(pinned, subject, checker, records) for subject in item["subjects"]]
+            items = list(itertools.chain(*judged.values()))
+            found = iter(_subject_facts(pinned, [subject for item in items for subject in item["subjects"]],
+                                        checker, records))
+            for item in items:
+                item["facts"] = [next(found) for _ in item["subjects"]]
         for item in itertools.chain(*judged.values(), original["entries"]):
             item["subjects"] = [{key: value for key, value in subject.items() if value is not None}
                                 for subject in item["subjects"]]
