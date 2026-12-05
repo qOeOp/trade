@@ -50,9 +50,10 @@ def _source_layout(paths) -> bool:
     """A layout an image or revision may declare: distinct normalized relative paths, among them the configuration
     that declares them. An image is checked against its own declaration (owner decision on #4620, remedy B), never
     the checkout's, so a closure change within a contract leaves the images built before it replayable."""
-    return (isinstance(paths, (list, tuple)) and len(set(paths)) == len(paths) and CONFIG_PATH in paths
+    return (isinstance(paths, (list, tuple))
             and all(isinstance(path, str) and path and posixpath.normpath(path) == path
-                    and not path.startswith("/") and path != ".." and not path.startswith("../") for path in paths))
+                    and not path.startswith("/") and path != ".." and not path.startswith("../") for path in paths)
+            and len(set(paths)) == len(paths) and CONFIG_PATH in paths)
 
 
 # Seconds a docker client call may take before the runtime counts as unavailable; uncalibrated example values.

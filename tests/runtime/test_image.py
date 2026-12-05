@@ -84,7 +84,8 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(caught.code, "RUNTIME_MISMATCH")
         without_config = tuple(path for path in SOURCE_PATHS if path != "engine/config.py")
         for declared in ("not a list", [], without_config, [*SOURCE_PATHS, SOURCE_PATHS[0]],
-                         [*SOURCE_PATHS, "../outside.py"], [*SOURCE_PATHS, "/abs.py"]):
+                         [*SOURCE_PATHS, "../outside.py"], [*SOURCE_PATHS, "/abs.py"],
+                         [*SOURCE_PATHS, ["engine/fill.py"]]):
             with self.subTest(declared=declared):
                 caught = refused(self.inspect, declared=declared)
             self.assertEqual(caught.code, "RUNTIME_PROBE_INVALID")
