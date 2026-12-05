@@ -138,8 +138,9 @@ know are canceled with every order on their contract (native cancel-all, regular
 stay closed for the run, as they do after changed account modes. An external bar stamped no later than the last of its type (a closed kline pushed again, revised or not) is journalled
 as `bar_repeated` and never reaches the source. A missing external bar on any contract (Binance's
 stream does not resend a close it missed) is not patched: entries on every contract close and working ones are
-withdrawn; a position keeps its instance and exits. Once no instance holds a position, order or held entry, no
-instance sees a further bar, and after two agreeing comparisons this start ends
+withdrawn; a position keeps its instance and exits. While the run holds no position, no instance of a trading
+contract sees a further bar, an order of the run left open included (an entry could only be refused; issue 4099).
+Once no instance holds a position, order or held entry, after two agreeing comparisons this start ends
 without closing anything (`rewarming`, exit status 3). The control starts the run again, whose warm-up reads Binance's
 complete bars (decision `docs/plans/live-bars-missing-rewarm-20261113.zh.md`). An aggregated time bar the source receives more
 than 60 seconds after its bucket's end counts as a missing bar too (`bars_missing` with the bar's `received_ns`; the evidence pack's `late_aggregate` row holds its timing, which
