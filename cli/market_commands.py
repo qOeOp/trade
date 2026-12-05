@@ -1,5 +1,5 @@
 """market: the market directory's imports and reads (init, import, import-quotes, import-trades,
-import-metrics, follow, lifecycle, coverage, bars)."""
+import-metrics, follow, lifecycle, coverage, bars, day)."""
 
 from __future__ import annotations
 
@@ -141,6 +141,12 @@ def market_coverage(args):
     found = coverage.diagnose_coverage(market, at, list(symbols), start, end, lifecycle)
     found["scope"] = {"symbols": list(symbols), "start": start, "end": end, "expanded": expanded}
     return found
+
+
+def market_day(args):
+    """The newest market day the market directory names."""
+    from market import files as market_files
+    return {"market_day": market_files.resolve_day(market_files.open_market(profiles.market(args.market), "reader"), None)}
 
 
 def market_bars(args):
@@ -373,4 +379,6 @@ delivered at its funding_time_ms. Without --output at most --limit bar periods f
 returned and next_start names where the rest begins (null when the interval is complete); with
 --output the whole interval goes to the file, rows included, and the printed result keeps only the
 counts. Lifecycle episodes are not applied (one contract as stored)."""),
+    command(market_day, "market", "day", "the newest market day the market directory names", (
+        "the bars' and followed metrics' last complete days (reader)", "nothing", "market_day", "MARKET_EMPTY"), MARKET),
 ]
