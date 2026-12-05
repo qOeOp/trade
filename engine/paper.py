@@ -107,7 +107,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
-from engine import history, metrics, paper_terms, strategy as strategy_runtime
+from engine import history, metrics, paper_terms, strategy as strategy_runtime, warmup_read
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import MARKET_CAP, OrderRules, denied_exiting, set_caps, violation
@@ -401,7 +401,7 @@ class PaperInputs:
     strategy_id: str
     universe_membership: Membership
     warm_at: int  # T of this process's warm-up: the input start, or for a recovery the first minute it can be
-    # The warm-up's fetch (fetch_at: engine.history.fetch into this run's Catalog), the read of the metrics
+    # The warm-up's fetch (fetch_at: engine.warmup_read.fetch into this run's Catalog), the read of the metrics
     # (engine.metrics.read) and, for each entry, the terms Binance's differ in from the market's (TERMS_CHANGED).
     fetch: Callable
     read_metrics: Callable
@@ -410,9 +410,9 @@ class PaperInputs:
 
 def fetch_at(instrument_id, at: int, declared, precisions: tuple[int, int], *, catalog: Path, proxy_url: str | None,
              session: Session, **kwargs):
-    """engine.history.fetch, and for a recovery of a contract with working orders the contract's klines of the
+    """engine.warmup_read.fetch, and for a recovery of a contract with working orders the contract's klines of the
     interruption on the same reader thread (engine.paper_session.Session.read_downtime)."""
-    found = history.fetch(instrument_id, at, declared, precisions, catalog, proxy_url, **kwargs)
+    found = warmup_read.fetch(instrument_id, at, declared, precisions, catalog, proxy_url, **kwargs)
     if str(instrument_id) in session.working and not kwargs.get("prime"):
         session.read_downtime(instrument_id, at, precisions, proxy_url)
     return found
@@ -1146,7 +1146,7 @@ def _run(args) -> bool:
         backend.close()
         raise
     started_ns = saved["started_ns"] if saved else time.time_ns()
-    history.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
+    warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
     warm_at = history.start_at(time.time_ns())
@@ -1173,7 +1173,7 @@ def _run(args) -> bool:
             journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
-        Cadence.published = functools.partial(history.published_settlements, proxy_url=args.proxy_url)
+        Cadence.published = functools.partial(warmup_read.published_settlements, proxy_url=args.proxy_url)
         planned = plan(list(args.symbols), membership, start_ns, warm_at, args.universe.parent / membership_months.MONTHS,
                        fetch=functools.partial(fetch_at, catalog=catalog, proxy_url=args.proxy_url, session=SESSION),
                        read_metrics=functools.partial(metrics.read, proxy_url=args.proxy_url),

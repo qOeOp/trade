@@ -108,7 +108,7 @@ A contract whose history never holds in the window gets no instance. A deferred 
 are summary limitations, and a run in which no contract can start is `WARMUP_INSUFFICIENT`.
 
 Paper and Live warm a source the same way at their own T, the first whole minute at least 30 s after their
-pre-read (`history.preread`). The pre-read reads every contract's klines that had closed 15 s before it began, and the
+pre-read (`warmup_read.preread`). The pre-read reads every contract's klines that had closed 15 s before it began, and the
 declared funding history of all contracts at once (`fapi/v1/fundingRate` without a symbol), on a few threads at half
 of Binance's per-IP limits (`rest_pace.py`), so hundreds of contracts spread their reads over minutes
 (`docs/plans/paced-two-phase-warmup-20261203.zh.md`). From T + 15 s (a just-closed Binance kline was final by then in every probe) they fetch

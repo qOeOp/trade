@@ -22,7 +22,7 @@ class Cadence:
     next_funding_ns: int | None = None
     # (instrument ID, settled_ns, next_funding_ns, ts_event) -> [(settlement hour, published rate or None for the
     # stream's)] from the settlement named before a feed gap through the update after it
-    # (engine.history.published_settlements); None in a process that set none
+    # (engine.warmup_read.published_settlements); None in a process that set none
     published: ClassVar[Callable[[Any, int, int, int], list[tuple[int, Any]]] | None] = None
 
     def mark(self, update) -> bool:

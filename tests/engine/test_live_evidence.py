@@ -20,7 +20,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.persistence import DataCatalogConfig
 
-from engine import history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup
+from engine import history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup, warmup_read
 from engine.config import Refusal
 from engine.live_evidence import EVIDENCE, MARKET, Evidence
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
@@ -139,7 +139,7 @@ class LiveEvidenceTests(unittest.TestCase):
     def on_historical_bars(self, bars):
         self.observed.append((str(bars[0].bar_type).split("-", 2)[2], [bar.ts_event for bar in bars]))
 ''')
-        with unittest.mock.patch.object(history, "preread_source"):  # Binance is `klines` here, at T
+        with unittest.mock.patch.object(warmup_read, "preread_source"):  # Binance is `klines` here, at T
             session.sources = live_source_runtime.live_source(loaded, session)
         [source] = session.sources.values()
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
@@ -158,8 +158,8 @@ class LiveEvidenceTests(unittest.TestCase):
             engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
             engine.add_strategy(source)
             # Binance is `klines` alone: the prime's row reads fail, so the first live minute subscribes at T + 3 s
-            with unittest.mock.patch.object(history.klines, "bars", klines), \
-                    unittest.mock.patch.object(history.klines, "rows", side_effect=OSError("no network in tests")):
+            with unittest.mock.patch.object(warmup_read.klines, "bars", klines), \
+                    unittest.mock.patch.object(warmup_read.klines, "rows", side_effect=OSError("no network in tests")):
                 settled = at + history.SETTLE_NS  # the backtest clock fires timers up to its last data
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts) for ts in (at, settled)],
                      settled)
