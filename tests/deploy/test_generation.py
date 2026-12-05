@@ -557,7 +557,7 @@ class GenerationTests(unittest.TestCase):
         whole = {"line": "v0.6", "revision": B, "service": SERVICE,
                  "archive": "20261123T000000Z-" + B[:12], "phase": "archiving", "market": "stopped"}
         for value in ({"revision": B, "phase": "archiving"}, {**whole, "kind": "cutover"}, {**whole, "archive": None},
-                      {**whole, "line": "main"},
+                      {**whole, "line": "main"}, {**whole, "market": "paused"},
                       {key: value for key, value in whole.items() if key != "archive"}):
             with self.subTest(value=value):
                 (self.host.state / JOURNAL).write_text(json.dumps(value))
