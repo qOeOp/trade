@@ -235,7 +235,7 @@ labels in text colours (a coloured mark beside them gives identity), headroom ab
 the axes that the tick labels make way for; each chart's SVG is layered in named groups (plot bands, grid, series, plot
 lines, axis labels) in paint order. In Progress bars fill 70% of a trial (at most 24px), flat, rounded only at their far
 end, under a thin solid target line; the crosshair's trial is a shaded column behind the
-bars, and the hovered run's return is read out on the value axis. In Return vs drawdown the dominated runs
+bars, and the hovered run's return is read out on the value axis. In Annual return vs drawdown the dominated runs
 are light grey, the frontier a blue line with its ends and the recommendation named above their points, the corner
 meeting both targets a green band, its thresholds stated in the legend (no axis titles on either chart: the panel names them), and the selected version's runs filled bright yellow above every other point; where runs crowd, the wheel zooms in around the pointer, a drag
 pans and a double-click (or Reset zoom) shows them all again. Hovering a mark dims every other
@@ -251,7 +251,7 @@ sides first. As in IntelliJ, a stripe on each side opens tool windows, one per s
 Versions (the versions as a tree by lineage) and Sources (one `<version>.py` file per version, a strategy with several
 revisions a folder of them) on the left, Details (the selected version as cards in groups: long text in paragraphs and
 lists, folded to its first paragraph or sentence with the rest behind Show more, a registration as a chip cut in the middle that copies on click) on the right, and
-Progress (research-run returns as bars from zero on the canvas's x), Return vs drawdown (the scatter with the non-dominated
+Progress (research-run returns as bars from zero on the canvas's x), Annual return vs drawdown (the scatter with the non-dominated
 frontier), Version table, Data gaps and Trades (`⌥9`, the paper run's trades, events, exceptions and comparison) at the bottom, switched by the stripe as on the sides; each island has the same header with its actions (locate, expand
 all, collapse all, hide). Served with a chat service, the right side also has Agent (`⌥0`): the open
 thread with answers written as they stream, each under the model that wrote it, product commands as

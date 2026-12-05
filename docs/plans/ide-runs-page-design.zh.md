@@ -292,7 +292,7 @@ Registration、不足一周的 Calendar 默认折叠；用户手动开合的按�
 Fees、Funding；没有 Size、Entry、Exit 列），其余三个标签不出现，空态一句话：`Order events of a backtest come
 back only from a reproduction, which this page never runs.` 选中模拟盘时就是今天的四个标签。⌘J 收起后图表占满高度。
 
-Progress ⌥3、Return vs drawdown ⌥4、Version table ⌥5、Data gaps ⌥6 在运行页上重新可用（页面以版本为主键，
+Progress ⌥3、Annual return vs drawdown ⌥4、Version table ⌥5、Data gaps ⌥6 在运行页上重新可用（页面以版本为主键，
 这些版本范围的窗自然适用）。
 
 ### 3.3 左侧与 Agent
