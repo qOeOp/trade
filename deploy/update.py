@@ -234,7 +234,8 @@ class Cutover:
         value = json.loads(self.journal.read_text())
         if (not isinstance(value, dict) or set(value) != {"revision", "line", "archive", "phase", "market"}
                 or value["phase"] not in generation.PHASES[:2] or not generation.ARCHIVE_NAME.fullmatch(value["archive"])
-                or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])):
+                or not isinstance(value["line"], str) or not generation.LINE.fullmatch(value["line"])
+                or not isinstance(value["market"], (str, type(None)))):  # market.json's text, put back as it was
             raise RuntimeError(f"{self.journal} is not a cutover journal this version writes; left as it is")
         self.docker("pull", "--quiet", self.service)
         line = generation.version(self.docker, self.service, read_env(self.env).get("TRADE_RESEARCH_ORIGIN") or "")[

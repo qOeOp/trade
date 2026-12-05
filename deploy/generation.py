@@ -317,7 +317,7 @@ class Generation:
             return None
         value = read_journal(self.journal, frozenset({"line", "revision", "service", "archive", "phase", "market"}))
         if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"])
-                or not ARCHIVE_NAME.fullmatch(value["archive"])):
+                or not ARCHIVE_NAME.fullmatch(value["archive"]) or value["market"] not in ("running", "stopped")):
             raise RuntimeError(JOURNAL_FORMAT)
         return value
 
