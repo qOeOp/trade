@@ -109,6 +109,8 @@ def version(docker, service: str, base: str) -> dict:
         raise RuntimeError("TRADE_RESEARCH_ORIGIN does not name a DoltHub repository")
     value = json.loads(docker("run", "--rm", "--network", "none", "--read-only", "--entrypoint", "python", service,
                               "-c", ORIGIN))
+    if not isinstance(value.get("line"), str) or not LINE.fullmatch(value["line"]):
+        raise RuntimeError("the version names no version line; this deployment does not move to it")
     return {**value, "origin": base}
 
 

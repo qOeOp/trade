@@ -683,6 +683,10 @@ class VersionTests(unittest.TestCase):
         for base in ("file:///tmp/r", BASE + "/x"):
             with self.subTest(base=base), self.assertRaisesRegex(RuntimeError, "DoltHub repository"):
                 generation.version(docker, SERVICE, base)
+        for line in (None, "main", "v0", "v01"):
+            docker.return_value = json.dumps({"line": line, "research": 2, "paper": 1})
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "names no version line"):
+                generation.version(docker, SERVICE, BASE)
 
     def test_where_a_ledger_stands_decides_what_the_version_does(self):
         wanted = {"origin": BASE, "line": "v0.6"}
