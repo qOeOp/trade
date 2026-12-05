@@ -317,14 +317,14 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(kept, lines)
         self.assertEqual(run_journal.sealed_journal(first), lines, "CF-24: the one decoder gives the captured journal back")
         self.assertEqual(json.loads(first["seal.json"])["unreadable_journal_lines"], 1)
+        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64):  # the sealed stream's blocks (#4614)
+            self.assertEqual([item for block in run_journal.sealed_blocks(first)
+                              for item in run_journal.journal_lines(block)[0]], lines)
         import paper.compare as comparison
-        import paper.serve as daemon
-        with mock.patch.object(run_journal, "sealed_journal", wraps=run_journal.sealed_journal) as decoded, \
+        with mock.patch.object(run_journal, "sealed_blocks", wraps=run_journal.sealed_blocks) as decoded, \
                 mock.patch.object(paper, "paper_files", return_value=first) as read:
-            streamed = daemon.Daemon.sealed_lines(mock.Mock(), 1, first)
             compared = comparison._journal(mock.Mock(), 1)
-        self.assertEqual((streamed, compared, decoded.call_count), (lines, lines, 2),
-                         "the stream and the comparison read the journal through the one decoder")
+        self.assertEqual((compared, decoded.call_count), (lines, 1), "the comparison reads the journal through the one decoder")
         self.assertEqual(read.call_args.args[1:], (1, "events/"))
 
     def test_a_seal_reads_the_journal_in_blocks_without_holding_it(self):
