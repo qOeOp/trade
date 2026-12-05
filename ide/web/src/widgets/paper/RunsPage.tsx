@@ -27,8 +27,8 @@ function Offline() {
   return (
     <div className="grid h-full place-items-center p-6">
       <div className="max-w-md text-center text-dense">
-        <p className="font-semibold text-fg">Paper daemon offline</p>
-        <p className="mt-2 text-balance text-fg-muted">Runs keep going in their containers. One that ends is sealed when the daemon is back, and this page reconnects on its own.</p>
+        <p className="font-semibold text-fg">Paper not answering</p>
+        <p className="mt-2 text-balance text-fg-muted">The Paper daemon, its database or Docker does not answer, so the runs' states are not known now. A run that ends meanwhile is sealed once they answer, and this page reconnects on its own.</p>
       </div>
     </div>
   );

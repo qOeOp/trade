@@ -119,3 +119,17 @@ test("a listing refused for another reason keeps Paper present and says why", as
   assert.equal(paper.paperService.get(), "present");
   assert.equal(paper.notice.get()?.failed, true);
 });
+
+test("a listing read after an action does not bring an offline daemon back past the check of this tab's unanswered starts", async () => {
+  const disk = storage();
+  (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] });
+  let down = true;
+  const { paper, calls, tick } = await reload(disk, false, async () => { if (down) throw new ApiError("PAPER_UNAVAILABLE", "no answer"); return {}; });
+  await paper.detectPaperService();
+  down = false;
+  await paper.resumePaper({ paper_id: 3, candidate: "v@1", state: "unsealed" });
+  assert.equal(paper.paperService.get(), "offline", "only the next poll turns it present");
+  await tick();
+  assert.equal(paper.paperService.get(), "present");
+  assert.ok(calls.includes("GET /starts"));
+});

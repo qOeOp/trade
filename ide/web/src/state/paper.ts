@@ -68,8 +68,8 @@ let missed = 0;
  *  its last listing is no longer current (the page calls it offline and keeps it as the last facts). */
 const MISSING = new Set(["PAPER_UNAVAILABLE", "LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE"]);
 
-/** Reads the daemon's runs; whether the daemon is present after it. A daemon not yet "present" turns so on any
- *  answer but a miss, and offline on its first miss. */
+/** Reads the daemon's runs; false on a miss. A daemon not yet "present" turns offline on its first miss; only poll()
+ *  makes it present, after asking for the starts this tab left unanswered. */
 async function refreshRuns(): Promise<boolean> {
   try {
     const listing = await paperApi<Listing>("/runs");
@@ -77,7 +77,6 @@ async function refreshRuns(): Promise<boolean> {
     // original operation too, so a later explicit Run again is a new user command.
     for (const run of listing.runs) if (run.op_id) confirmStart(run.op_id);
     missed = 0;
-    paperService.set("present");
     paperRuns.set(shared(paperRuns.get(), listing));
     if (!phoneNow() && pickWanted(listing.runs)) showRunsPage();
     return true;
@@ -87,7 +86,6 @@ async function refreshRuns(): Promise<boolean> {
       if (++missed >= MISSES || paperService.get() !== "present") paperService.set("offline");
       return false;
     }
-    paperService.set("present");
     say(`Paper runs could not be read: ${errorText(error)}`, true);
     return true;
   }
@@ -103,6 +101,7 @@ async function poll(): Promise<void> {
     return;
   }
   if (!await refreshRuns()) return;
+  paperService.set("present");
   // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
   // except those this page is sending now.
   await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
