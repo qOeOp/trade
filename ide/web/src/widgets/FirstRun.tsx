@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { copyText } from "../lib/clipboard";
 import { askSetup, namesRepository, question, readSetup, refusesKey, refusesRepository, stepLine, type Setup, type SetupRefusal } from "../lib/setupApi";
 import { signedOut } from "../lib/transport";
 import { useAtom } from "../state/atom";
@@ -52,14 +53,11 @@ function Answers({ repository, keyAdded, onChange }: { repository: string | null
 
 function CopyKey({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
-  const copy = () => void navigator.clipboard.writeText(text).then(() => {
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
-  });
+  const copy = async () => { if (await copyText(text)) { setCopied(true); window.setTimeout(() => setCopied(false), 1500); } };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-control border border-line-strong bg-island p-2">
       <code className="select-all break-all font-mono">{text}</code>
-      <FormButton onClick={copy}>{copied ? "Copied" : "Copy"}</FormButton>
+      <FormButton onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</FormButton>
     </div>
   );
 }
