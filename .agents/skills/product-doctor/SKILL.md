@@ -120,8 +120,8 @@ as ITEM/SCENARIO where only some do) with `doctor.py scope` before any evidence,
    merge; remove; add, only for a wrong output, a trust boundary or recurrence. Net mechanisms, rules and words must
    be stated. An issue calls a code remedy unverified unless it ran on a scratch copy, where the callers, retries
    and documented repairs it touches still worked. A remedy that relaxes a refusal, audit, trust boundary, stored
-   record or order safety or changes their tests, or adds or changes a test bar or CI gate, is an `authority` item: ask
-   the user; a restatement keeping every outcome and test is not.
+   record or order safety, their tests, a test bar or a CI gate is an `authority` item: ask the user; adding or
+   tightening one, or a restatement keeping every outcome, is not.
 8. **Report.** Issues per [record.md](references/record.md), updating existing ones. Report `doctor.py report`
    verbatim (but for its `examined` coverage rows, which the record keeps), spent against budget (time at least its evidence span; tokens the host
    hides are unknown), and the `@` objects no pass took. For an audit of one session, tell the user only of perspectives its
