@@ -197,6 +197,23 @@ class Notices(unittest.TestCase):
         self.tick(runs=runs[:2])
         self.assertEqual(len(self.call.texts()), 3)
 
+    def test_a_running_paper_run_without_a_bar_for_half_an_hour_is_sent_once_while_it_lasts(self):
+        """A runner that is up while its data stopped stayed silent outside the Paper page (#4288)."""
+        def run(paper_id, last, state="running"):
+            return {"id": paper_id, "candidate": "rsi2@3", "state": state, "recovery": None, "unprotected": [],
+                    "last": last}
+        stalled = run(7, NOW - 45 * 60 * 10**9)
+        runs = [stalled, run(8, NOW - 29 * 60 * 10**9), run(9, None),  # fresh enough; before its first bar
+                run(10, NOW - 2 * HOUR, state="stopping")]
+        self.tick(runs=runs)
+        self.tick(runs=runs)
+        self.assertEqual(self.call.texts(), [
+            "Paper run 7 (rsi2@3) is running but has had no bar for 45 minutes. Its runner is up and its data "
+            "stopped; see the Paper page and the runner log."])
+        self.tick(runs=[run(7, NOW - 60 * 10**9)])  # bars arrive again: cleared
+        self.tick(runs=[stalled])
+        self.assertEqual(len(self.call.texts()), 2, "again only after it cleared")
+
     def test_a_held_runs_unprotected_position_is_sent_once_while_it_lasts(self):
         """User 2026-11-17: a held position with no working stop stays held and is named at once."""
         runs = [{"id": 7, "candidate": "rsi2@3", "state": "running", "recovery": None, "unprotected": ["P-1", "<b>"]}]
