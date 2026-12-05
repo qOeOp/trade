@@ -148,15 +148,19 @@ class NativeCache:
 
     def _keys(self, collection: str) -> set[str]:
         """The IDs Nautilus keeps under `collection` (accounts, orders or positions)."""
-        found, cursor, pattern = set(), b"0", f"{self.prefix}{collection}:*"
+        found: set[str] = set()
+        cursor, pattern = "0", f"{self.prefix}{collection}:*"
         while True:
             try:
-                cursor, keys = redis_child.command(self.port, "SCAN", cursor.decode(), "MATCH", pattern, "COUNT", "1000",
-                                                   timeout=SECONDS, items=ITEMS)  # type: ignore[misc]
-            except (OSError, TypeError, ValueError) as exc:
+                reply = redis_child.command(self.port, "SCAN", cursor, "MATCH", pattern, "COUNT", "1000",
+                                            timeout=SECONDS, items=ITEMS)
+                if not isinstance(reply, list):
+                    raise ValueError(f"SCAN answered {reply!r}")
+                cursor, keys = reply[0].decode(), reply[1]
+                found |= {key.decode()[len(pattern) - 1:] for key in keys}
+            except (OSError, TypeError, ValueError, IndexError, AttributeError) as exc:
                 raise checkpoint.fail(f"the native cache read failed: {exc}") from exc
-            found |= {key.decode()[len(pattern) - 1:] for key in keys}
-            if cursor == b"0":
+            if cursor == "0":
                 return found
 
     def snapshot(self, cache, state: dict) -> dict:
