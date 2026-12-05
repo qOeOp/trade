@@ -14,31 +14,35 @@ const ID = /^[a-f0-9-]{36}$/;
 
 export class ThreadStore {
   private readonly dir: string;
+  /** Every thread's title, status and times, read once at start; this service is the files' only writer. */
+  private readonly metas = new Map<string, ThreadMeta>();
 
+  /** Reads every thread file once; one that cannot be read or parsed, or holds no thread, is named on stderr
+   * and left out of the list. */
   constructor(dataDir: string) {
     this.dir = privateDir(join(dataDir, "threads"));
+    for (const n of readdirSync(this.dir).filter((n) => n.endsWith(".json"))) {
+      try {
+        const thread = readJson<Thread | null>(join(this.dir, n), null);
+        if (thread === null) continue;
+        if (typeof thread?.id !== "string" || typeof thread.updated !== "string") throw new Error("not a thread");
+        this.remember(thread);
+      } catch (error) {
+        console.error(`thread ${n} left out of the list: ${(error as Error).message}`);
+      }
+    }
   }
 
   private path(id: string): string | null {
     return ID.test(id) ? join(this.dir, `${id}.json`) : null;
   }
 
-  /** Every readable thread; a file that cannot be read or parsed is named on stderr and left out. */
+  private remember({ messages: _, ...meta }: Thread): void {
+    this.metas.set(meta.id, meta);
+  }
+
   list(): ThreadMeta[] {
-    return readdirSync(this.dir).filter((n) => n.endsWith(".json"))
-      .flatMap((n) => {
-        try {
-          const thread = readJson<Thread | null>(join(this.dir, n), null);
-          if (thread === null) return [];
-          if (typeof thread?.id !== "string" || typeof thread.updated !== "string") throw new Error("not a thread");
-          return [thread];
-        } catch (error) {
-          console.error(`thread ${n} left out of the list: ${(error as Error).message}`);
-          return [];
-        }
-      })
-      .map(({ messages: _, ...meta }) => meta)
-      .sort((a, b) => b.updated.localeCompare(a.updated));
+    return [...this.metas.values()].sort((a, b) => b.updated.localeCompare(a.updated));
   }
 
   get(id: string): Thread | null {
@@ -50,6 +54,7 @@ export class ThreadStore {
     const now = new Date().toISOString();
     const thread: Thread = { id: randomUUID(), title: null, status: "regular", created: now, updated: now, messages: [] };
     writeJson(this.path(thread.id)!, thread);
+    this.remember(thread);
     return thread;
   }
 
@@ -70,6 +75,7 @@ export class ThreadStore {
     const path = this.path(id);
     if (!path || !this.get(id)) return false;
     rmSync(path);
+    this.metas.delete(id);
     return true;
   }
 
@@ -78,6 +84,7 @@ export class ThreadStore {
     if (!thread) return null;
     const next = { ...f(thread), updated: new Date().toISOString() };
     writeJson(this.path(id)!, next);
+    this.remember(next);
     return next;
   }
 }
