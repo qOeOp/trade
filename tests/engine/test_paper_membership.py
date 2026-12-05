@@ -157,9 +157,9 @@ class RunningPaperTests(Clocked):
                          ["membership_stale", "entry_not_sent", "membership"])
         self.assertEqual(strategy_runtime.BREACHES, [])
 
-    def rule_breaking_entry(self, member: bool, back_filled: bool = False) -> None:
-        """As in Live and a replay, the order rules see an entry before membership and a recovery's back-filled bar
-        do."""
+    def rule_breaking_entry(self, member: bool, back_filled: bool = False, exit_: bool = False) -> None:
+        """As in Live and a replay, the order rules see an order before membership and a recovery's back-filled bar
+        do; `exit_`: a reduce-only order naming no open position."""
         engine, source, feed = self.running()
         if member:
             self.month(["AAAUSDT"])
@@ -169,7 +169,8 @@ class RunningPaperTests(Clocked):
             patcher.start()
             self.addCleanup(patcher.stop)
             paper.SESSION.handing = ("back-filled 15-MINUTE bar", self.now, [], str(fixture.INSTRUMENT_ID))
-        source.submit_order(source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010")))
+        source.submit_order(source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.SELL if exit_ else OrderSide.BUY,
+                                                        Quantity.from_str("0.010"), reduce_only=exit_))
         self.assertEqual([code for code, _ in strategy_runtime.BREACHES], ["ORDER_RULE"])
         self.assertNotIn("entry_not_sent", [kind for kind, _ in self.lines])
         self.assertIsNone(paper.SESSION.refused)  # not the recovery's refusal
@@ -182,3 +183,6 @@ class RunningPaperTests(Clocked):
 
     def test_a_members_entry_that_breaks_the_order_rules_on_a_back_filled_bar_is_a_breach(self):
         self.rule_breaking_entry(member=True, back_filled=True)
+
+    def test_an_exit_that_breaks_the_order_rules_on_a_back_filled_bar_is_a_breach(self):
+        self.rule_breaking_entry(member=True, back_filled=True, exit_=True)
