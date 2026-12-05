@@ -670,6 +670,12 @@ class PauseTests(unittest.TestCase):
             with self.subTest(reason=reason), mock.patch.object(paper, "SESSION", self.unprotocolled(holding=True)):
                 paper.STOP_REASON[:] = [reason]
                 self.assertFalse(paper.pausing(), "the user's stop and the duration cancel")
+        # The duration counts from the run's start, which a resumed process keeps: a resume started an hour after
+        # the start of a half-hour run stops at once, not half an hour later.
+        hour = 3600 * 10**9
+        self.assertTrue(paper.duration_over(1800, time.time_ns() - hour))
+        self.assertFalse(paper.duration_over(1800, time.time_ns()))
+        self.assertFalse(paper.duration_over(None, time.time_ns() - hour))
 
     def test_a_held_pause_whose_last_position_closes_while_it_waits_cancels_what_is_left(self):
         """Its cut needs an open position, so it would end with the entry and the target still working: once flat it

@@ -235,6 +235,12 @@ def mutation(callback):
     return call
 
 
+def duration_over(duration_seconds: int | None, started_ns: int) -> bool:
+    """Whether the run's set duration (--duration-seconds) has passed since the run started, which a resumed process
+    keeps (`paper resume` starts the runner again with the same arguments)."""
+    return duration_seconds is not None and time.time_ns() >= started_ns + duration_seconds * 1_000_000_000
+
+
 def pausing() -> bool:
     """Whether the stop leaves the working orders as they are: the pause (SIGTERM, SIGINT) of a recovery-capable
     source, or of any other source that held a position when the stop was requested (`Session.holding`: it is then
@@ -1158,12 +1164,11 @@ def _main(args) -> bool:
         recorder.handle = node.handle()
 
         def watch():
-            deadline = None if args.duration_seconds is None else time.monotonic() + args.duration_seconds
             written = 0
             while not STOP.is_set():
                 if (args.output / "STOP").exists():
                     request_stop("STOP_FILE")
-                elif deadline is not None and time.monotonic() >= deadline:
+                elif duration_over(args.duration_seconds, started_ns):
                     request_stop("DURATION")
                 total = sum(receipt["count"] for receipt in strategy_runtime.FAILURES)
                 if total != written:
