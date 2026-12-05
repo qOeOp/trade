@@ -100,7 +100,7 @@ test('a commit main-ready withheld and then moved past is decided here, once its
   h.onSleep = (k) => { if (k.sleeps === 2) k.runs[B].pop(); };
   await h.go();
   assert.deepEqual([h.assessed, h.sleeps], [[B], 2], 'never decided while a push run is still going');
-  const k = fixture(); k.staged = [{ revision: B, image: null }]; k.admits = true;
-  await assert.rejects(k.go(), /Gave up/, 'while it is the newest source, main-ready decides again');
-  assert.deepEqual([g.releases, k.releases, k.assessed], [[], [], []]);
+  const k = fixture(); k.staged = [{ revision: B, image: null }]; k.onSleep = (m) => { m.admits = m.sleeps === 2; };
+  await k.go().catch((error) => assert.fail(`a withheld newest source its checks admit is released here: ${error}`));
+  assert.deepEqual([g.releases, k.assessed, k.releases[0].target_commitish], [[], [B, B, B], B]);
 });

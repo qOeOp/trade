@@ -12,7 +12,8 @@ automatic. The version must be above the newest released one. The workflow opens
 the version in `pyproject.toml`, follows it in `uv.lock` and runs `python .github/scripts/changelog-release.py X.Y.Z`
 (every `changelog.d/` entry moves under the version with today's date, breaking entries first, and the files are
 deleted; when `pyproject.toml` already carries the version, the entries join its section), and sets it to merge once
-its checks pass. It then waits until `main-ready` admits the commit carrying that version and creates the GitHub
+its checks pass. It then waits until `main-ready` admits the commit carrying that version, or until that commit's
+push runs have ended and its checks and tested artifacts admit it as `main-ready` would, and creates the GitHub
 release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. The bump pull request needs the
 `RELEASE_TOKEN` secret ([`release.yml`](.github/workflows/release.yml) says why and which token).
 

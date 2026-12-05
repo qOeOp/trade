@@ -308,7 +308,7 @@ async function production(job, trigger) {
   }
 }
 
-// The decision main-ready would make about one main commit (release.cjs, for a commit main-ready moved past).
+// The decision main-ready would make about one main commit (release.cjs, once its push runs have ended).
 const decide = ({ github, repo, readArchive = archive }, sha) =>
   assess({ github, repo, readArchive, inputs: runtimeInputs(github, repo) }, sha, null);
 

@@ -79,10 +79,10 @@ module.exports = async function release({ github, context, core, version, merged
     const runs = await pushRuns(github, repo, sha);
     const failed = runs.filter((run) => run.status === 'completed' && run.conclusion !== 'success');
     if (failed.length) throw Error(`${STAGING} cannot admit ${sha}: ${failed.map((run) => `${run.name} ${run.conclusion}`).join(', ')}`);
-    if (state === 'passed' && runs.every((run) => run.status === 'completed')) {
-      // main-ready will not decide about it again: make its decision here, from the same checks and tested artifacts.
+    if (runs.every((run) => run.status === 'completed')) {
+      // A late check (sbom) wakes no main-ready decision: decide here as it would, from the same checks and artifacts.
       if ((await assess({ github, repo }, sha))?.image) break;
-      throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
+      if (state === 'passed') throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
         + 'it either; release it by hand once they do');
     }
     await wait(`${STAGING} to admit ${sha}`);
