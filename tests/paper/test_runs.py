@@ -13,6 +13,7 @@ from deploy import release_host
 from ledger import db, strategies
 from paper import runs
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
+from shared.errors import Refusal
 from tests.helpers import refused
 
 # A source that declares Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
@@ -310,6 +311,22 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status, caught.missing),
                          ("PAPER_NOT_IN_UNIVERSE", "not_written", ("BTCUSDT",)))
         self.assertEqual(self.copies(), 0)
+
+    def test_a_start_in_a_months_last_minutes_is_judged_at_the_runners_input_start(self):
+        """#4115: the runner takes its input start up to INPUT_START_WITHIN_NS after the start's clock reading; a
+        contract the universe holds only until the month's end is refused before the copy in the month's last minutes,
+        and admitted (reaching the declaration) earlier that day."""
+        november = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[1_793_491_200 * 10**9, 1_796_083_200 * 10**9]]}}
+        for at, expected in ((1_796_083_160, "PAPER_NOT_IN_UNIVERSE"), (1_796_040_000, "declared")):  # 23:59:20, 12:00
+            with self.subTest(at=at), mock.patch.object(runs.time, "time_ns", return_value=at * 10**9):
+                try:
+                    self.start(membership=november, declared=RuntimeError("declared"))
+                except Refusal as exc:
+                    found = exc.code
+                except RuntimeError:
+                    found = "declared"
+            self.assertEqual(found, expected)
+        self.assertEqual(self.copies(), 1)
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""
