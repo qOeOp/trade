@@ -584,6 +584,37 @@ class CompareOutputTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z"])
 
 
+class StopTests(unittest.TestCase):
+    """A stop of a run sealed since the page last read the listing says so and starts no background stop (#4170)."""
+
+    def stop(self, asked):
+        daemon = serve.Daemon.__new__(serve.Daemon)
+        daemon.lock, daemon.stopping, daemon.listed = threading.Lock(), set(), None
+        daemon.cli = mock.Mock(return_value=asked)
+        with mock.patch.object(serve.threading, "Thread") as thread:
+            return daemon.stop(4), daemon.stopping, thread
+
+    def test_a_sealed_run_is_answered_sealed_and_nothing_is_stopped(self):
+        sealed = {"paper_id": 4, "state": "sealed", "write_status": "replayed"}
+        answer, stopping, thread = self.stop(sealed)
+        self.assertEqual((answer, stopping), (sealed, set()))
+        thread.assert_not_called()
+        answer, stopping, thread = self.stop({"paper_id": 4, "state": "stopping", "write_status": "written"})
+        self.assertEqual((answer, stopping), ({"paper_id": 4, "state": "stopping"}, {4}))
+        thread.return_value.start.assert_called_once_with()
+
+    def test_the_route_answers_a_sealed_run_200_and_a_stop_202(self):
+        daemon = mock.Mock(profile=SimpleNamespace(database="paper"))
+        found, port = server(daemon)
+        self.addCleanup(found.server_close)
+        self.addCleanup(found.shutdown)
+        json_body = {"Content-Type": "application/json"}
+        for state, status in (("sealed", 200), ("stopping", 202)):
+            daemon.stop.return_value = {"paper_id": 4, "state": state}
+            self.assertEqual(request(port, "POST", "/api/paper/runs/4/stop", b"{}", **json_body),
+                             (status, {"paper_id": 4, "state": state}))
+
+
 class ResumeTests(unittest.TestCase):
     def test_a_resume_leaves_out_the_lines_and_bars_the_page_holds(self):
         whole = journal()
