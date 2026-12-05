@@ -1665,14 +1665,22 @@ class NativeEntryTests(unittest.TestCase):
             asset.update(walletBalance="200", availableBalance="250")
         self.assertEqual(self.admit(self.limit(quantity="6.000")).status, OrderStatus.ACCEPTED)
 
-    def test_entry_limit_uses_the_smaller_of_wallet_and_available(self):
-        self.session.brake.budget = Decimal("50")
+    def test_entry_limit_is_three_times_wallet_plus_unrealized_whatever_the_available_balance(self):
+        # The available balance (60, below the floor of 100) is the wallet less the run's own margin: replay's equity
+        # is the wallet plus its unrealized result, 180, so the limit is 540 (issue #4211).
+        self.session.brake.budget = Decimal("100")
         for asset in self.reader.snapshot_value["account"]["assets"]:
-            asset.update(walletBalance="200", availableBalance="60")
-        _, observation = self.submit_pending(self.limit(quantity="1.801"))
+            asset.update(walletBalance="200", availableBalance="60", unrealizedProfit="-20")
+        _, observation = self.submit_pending(self.limit(quantity="5.401"))
         self.finish_read(observation)
         self.assert_dispatch_refused("LIVE_BUDGET")
         self.assert_no_orders()
+
+    def test_entry_past_the_available_balance_dispatches_within_three_times_equity(self):
+        self.session.brake.budget = Decimal("100")
+        for asset in self.reader.snapshot_value["account"]["assets"]:
+            asset.update(walletBalance="200", availableBalance="60", unrealizedProfit="-20")
+        self.assertEqual(self.admit(self.limit(quantity="5.400")).status, OrderStatus.ACCEPTED)
 
     def stop_entry(self, quantity):
         return self.source.order_factory.stop_market(self.iid, OrderSide.BUY, Quantity.from_str(quantity),

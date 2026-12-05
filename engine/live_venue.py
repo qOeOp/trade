@@ -299,16 +299,19 @@ def require_account_mode(snapshot: dict, manifest: dict, *, read_ns: int | None 
 
 # Live also measures engine.order_rules.ENTRY_EQUITY_MULTIPLE against the account observation taken for each entry
 # (custody: the native portfolio's equity is checked too). Each entry repeats admission with flat=False: the account
-# may hold the run's own positions and orders, and its equity is the lower of USDT wallet and available balance; the
-# budget stays a cash floor.
+# may hold the run's own positions and orders. Its equity is replay's (engine.live_brake.equity: USDT wallet plus its
+# unrealized result) and its cash floor reads the wallet alone: Binance's available balance subtracts the run's own
+# initial margin, so neither may shrink with the run's own positions (issue #4211). The budget stays a cash floor.
 
 
 def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *, flat: bool = True,
                       symbols: list[str] | None = None) -> Decimal:
     """Admit a fresh USDT-funded trial without converting other collateral to cash; return the snapshot's USDT equity
-    (the lower of wallet and available balance), the base of the entry limit. `budget` is the run's cash floor
-    (engine.live_brake: a share of the USDT wallet at its first arming). The account must be flat when the run starts
-    (`flat`); a later entry may join the run's own positions and orders (user, 2026-11-11). `symbols` are the contracts
+    (wallet plus its unrealized result, as replay's equity), the base of the entry limit. `budget` is the run's cash
+    floor (engine.live_brake: a share of the USDT wallet at its first arming): the USDT wallet must cover it, and so
+    must the available balance of a flat account. The account must be flat when the run starts (`flat`); a later
+    entry may join the run's own positions and orders (user, 2026-11-11), whose margin the available balance
+    subtracts, so a later entry's floor reads the wallet alone. `symbols` are the contracts
     whose status, terms and minimum size are checked: every contract of the run by default, an entry's own for an
     entry (the user, 2026-11-13)."""
     require_account_mode(snapshot, manifest)
@@ -340,9 +343,13 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
             raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT available balance")
         if usdt["marginAvailable"] is not True:
             raise Refusal("LIVE_ACCOUNT_MODE", "the venue does not report USDT as usable margin (marginAvailable)")
-        if min(wallet, available) < budget:
-            raise Refusal("LIVE_FUNDS", "the run's cash floor exceeds USDT wallet cash or available balance")
-        equity = min(wallet, available)
+        cash = min(wallet, available) if flat else wallet
+        if cash < budget:
+            raise Refusal("LIVE_FUNDS", "the run's cash floor exceeds USDT wallet cash or available balance" if flat
+                          else "the run's cash floor exceeds USDT wallet cash")
+        equity = wallet + Decimal(usdt["unrealizedProfit"])
+        if not equity.is_finite():
+            raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not report a finite USDT unrealized result")
         for symbol in manifest["symbols"] if symbols is None else symbols:
             details = snapshot["symbols"][symbol]
             terms = details["instrument"]

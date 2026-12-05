@@ -54,10 +54,10 @@ def needs_redis(test):
 class Loopback:
     def __init__(self, *, wallet: str = "100", source: str = SOURCE, terms: dict | None = None,
                  environment: str = "live", venue_key: tuple[str, str] | None = None,
-                 symbols: tuple[str, ...] = (SYMBOL,)):
+                 symbols: tuple[str, ...] = (SYMBOL,), leverage: int = 50):
         """`environment`: the run's (its manifest's config.environment); the runner puts the fake venue on that
         environment's hosts alone. `venue_key`: the key the venue's account knows, when not the run's (another
-        environment's key). `symbols`: the run's contracts, each with `terms`."""
+        environment's key). `symbols`: the run's contracts, each with `terms`. `leverage`: the run's and the venue's."""
         self.environment = environment
         self.symbols = symbols
         self.temp = tempfile.TemporaryDirectory(prefix="live-loopback-")
@@ -69,7 +69,8 @@ class Loopback:
         self.credentials = Credentials(KEY, SECRET)
         known = venue_key or (self.credentials.api_key, self.credentials.api_secret)
         self.venue = Venue(api_key=known[0], api_secret=known[1],
-                           symbols={symbol: dict(TERMS, **(terms or {})) for symbol in symbols}, wallet=wallet)
+                           symbols={symbol: dict(TERMS, **(terms or {})) for symbol in symbols}, wallet=wallet,
+                           leverage=leverage)
         self.process: subprocess.Popen | None = None
         self.stdout = None
         self.manifest = self._prepare(source, wallet)
@@ -108,7 +109,8 @@ class Loopback:
             "candidate": {"strategy_id": "loopback-probe", "revision": 1},
             "source": {"entry_class": "Probe", "source_sha256": hashlib.sha256(source.encode()).hexdigest()},
             "runtime": {"image_ref": image, "image_digest": "sha256:" + "a" * 64, "runtime_contract": RUNTIME_CONTRACT},
-            "config": {"environment": self.environment, "drawdown_brake": "0.15", "duration_seconds": None, "leverage": "50"},
+            "config": {"environment": self.environment, "drawdown_brake": "0.15", "duration_seconds": None,
+                       "leverage": str(self.venue.leverage)},
             "market": {"market_day": datetime.now(UTC).date().isoformat(), "terms": {symbol: {
                 "price_increment": self.venue.terms[symbol]["tick"], "size_increment": self.venue.terms[symbol]["step"],
                 "min_notional": self.venue.terms[symbol]["min_notional"]} for symbol in self.symbols}},
