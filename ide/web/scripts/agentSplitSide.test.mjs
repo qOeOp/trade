@@ -17,7 +17,7 @@ const { namespace, loaded } = loader({ stubs: {
     useAgentService: () => "present",
   },
   "state/editors": { openSource() {}, locate() {} },
-  "state/paper": { activeRun: () => null, startDialog: { set() {} }, starting: { get: () => new Set() }, usePaperRuns: () => [], usePaperService: () => "absent" },
+  "state/paper": { activeRun: () => null, startDialog: { set() {} }, useStarting: () => false, usePaperRuns: () => [], usePaperService: () => "absent" },
   "state/atom": { atom: (v) => { let x = v; return { get: () => x, set: (y) => { x = y; } }; },
                   persistedAtom: (_k, v) => { let x = v; return { get: () => x, set: (y) => { x = y; } }; },
                   useAtom: (a) => a.get() },

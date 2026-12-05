@@ -14,12 +14,13 @@ function storage() {
     setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) };
 }
 
-async function reload(sessionStorage, accepted, health = async () => ({})) {
+const idle = async () => ({ runs: [], running: 0, memory: null, starting: [] });
+async function reload(sessionStorage, accepted, health = async () => ({}), runs = idle) {
   const calls = [];
   const paperApi = async (path, init = {}) => {
     calls.push(`${init.method ?? "GET"} ${path.split("?")[0]}`);
     if (path === "/health") return health();
-    if (path === "/runs" && !init.method) return { runs: [], running: 0, memory: null, starting: [] };
+    if (path === "/runs" && !init.method) return runs();
     if (path.startsWith("/starts")) return { run: accepted ? { paper_id: 7, symbols: ["BTCUSDT"] } : null };
     return { paper_id: 7, symbols: ["BTCUSDT"] };
   };
@@ -63,4 +64,15 @@ test("a server given no paper daemon answers 404, and the page calls Paper absen
   await paper.detectPaperService();
   assert.equal(paper.paperService.get(), "absent");
   assert.deepEqual(calls, ["GET /health"]);
+});
+
+test("a version the daemon lists as starting, from another page or device, is busy here, and a start of it is refused without being sent", async () => {
+  const listed = async () => ({ runs: [], running: 0, memory: null, starting: ["example@1"] });
+  const { paper, calls } = await reload(storage(), false, async () => ({}), listed);
+  await paper.detectPaperService();
+  assert.equal(paper.isStarting("example@1"), true);
+  assert.equal(paper.isStarting("other@1"), false);
+  assert.equal(await paper.startPaper("example@1", { symbols: ["BTCUSDT"] }), false);
+  assert.deepEqual(calls.filter((c) => c.startsWith("POST")), []);
+  assert.equal(paper.refusal.get()?.code, "PAPER_RUN_ACTIVE", "a click from a dialog opened before says why");
 });

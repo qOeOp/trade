@@ -3,7 +3,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
-import { deleteDialog, deletePaper, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns } from "../../state/paper";
+import { deleteDialog, deletePaper, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
 import { Skeleton } from "../../ui/Missing";
@@ -15,7 +15,7 @@ function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), elsewhere = useStarting(candidate) && !busy;
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
   useEffect(() => {
     startDefaults(candidate).then(({ symbols: found, outside, account }) => {
@@ -62,7 +62,7 @@ function StartDialog({ candidate }: { candidate: string }) {
       </dl>
       <div className="flex justify-end gap-2 pt-1">
         <Dialog.Close asChild><FormButton>Cancel</FormButton></Dialog.Close>
-        <FormButton primary icon="run" disabled={!ready || busy} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</FormButton>
+        <FormButton primary icon="run" disabled={!ready || busy || elsewhere} onClick={() => void start()}>{busy || elsewhere ? "Starting…" : "Start"}</FormButton>
       </div>
     </Dialog.Content>
   );
