@@ -22,7 +22,9 @@ import { useFolded } from "./useFolded";
 const TOP = 40, BOTTOM = 16, RIGHT = 12;
 // Bars fill 70% of a trial's slot up to 24px, flat; the far end is rounded, the foot on the axis square.
 const SLOT = 0.7, MAX_BAR = 24, R = 3;
-const LEGEND: readonly [ColorRole, string][] = [["meets", "Meets target"], ["bar", "Gain below target"], ["misses", "Loss"]];
+// A line may have no target (ledger/targets.py): then a gain is only a gain.
+const legend = (target: number | null): readonly [ColorRole, string][] =>
+  [["meets", "Meets target"], ["bar", target == null ? "Gain" : "Gain below target"], ["misses", "Loss"]];
 const crisp = (n: number) => Math.round(n) + 0.5;
 // A level's height, as a transform so it can glide.
 const level = (y: number) => ({ transform: `translateY(${y}px)` });
@@ -124,7 +126,7 @@ export function Progress({ widget }: { widget: ProgressWidget }) {
         {!all.length && <span className="mr-auto text-fg-faint">Each research run's annual return appears here.</span>}
         <span className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 text-fg-muted">
           <FoldedRuns n={all.length - points.length} />
-          {LEGEND.filter(([role]) => points.some((p) => tone(p.annual_return) === role)).map(([role, label]) => (
+          {legend(target).filter(([role]) => points.some((p) => tone(p.annual_return) === role)).map(([role, label]) => (
             <span key={label} className="flex items-center gap-1.5 whitespace-nowrap">
               <svg width={8} height={8} className="shrink-0"><rect width={8} height={8} rx={2} fill={v(role)} /></svg>{label}
             </span>
