@@ -986,6 +986,35 @@ class StreamTests(unittest.TestCase):
         self.assertLess(max(map(len, parts)), len(sent) / 4)
         self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
 
+    def test_a_long_sealed_runs_stream_holds_one_block_of_its_capture_not_the_whole_journal(self):
+        """#4614: a sealed run's stream parsed its whole capture into one list; a two-day pool run's (1.2M lines) took
+        1.9 GiB, past the controller's 1 GiB limit."""
+        contracts, minutes = 20, 16 * 60
+        bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
+            line("bar", START + i * MINUTE + 2, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 ts_init=START + i * MINUTE + 1, close="1.0", volume="10.0"),
+            line("kline_event", START + i * MINUTE + 1, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 event_ns=START + i * MINUTE))]
+        plain = "".join(json.dumps(item) + "\n" for item in [*journal(), *bars]).encode()
+        with db.connect(self.profile, "writer") as writer:
+            records.seal_paper_run(writer, self.row["paper_id"], {
+                "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
+        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), mock.patch.object(serve, "STREAM_SECONDS", 0):
+            tracemalloc.start()
+            try:
+                response, found = self.stream("?symbol=C3USDT"), []
+                while (event := events(response))[0] != "end":
+                    found.append(event)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, len(plain) // 2, f"peak {peak} bytes streaming a {len(plain)}-byte journal")
+        sent = [item for kind, value in found if kind == "lines" for item in value]
+        self.assertEqual(sent, [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")])
+        self.assertGreater([kind for kind, _ in found].count("lines"), 4, "the first batch is sent as it is read")
+        self.assertEqual([kind for kind, _ in found][-3:], ["loaded", "failures", "readings"])
+        self.assertEqual(found[-1][1]["bars"], contracts * minutes + 1)
+
     def stream(self, query: str = "") -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream{query}", headers={"Host": HOST})
@@ -993,23 +1022,29 @@ class StreamTests(unittest.TestCase):
         return conn.getresponse()
 
     def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
-        """#4193: the sealed stream counted no late bar, whatever its journal held."""
+        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time, its
+        journal forgets a kline event UNMATCHED_NS behind; the seal paired the whole journal, and its count stands."""
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
-        lines = [*journal(), line("kline_event", 0, instrument_id=iid, ts_event=close, event_ns=close + 10**9),
+        others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
+                       ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
+        lines = [*journal(), line("kline_event", 0, instrument_id=iid, ts_event=close, event_ns=close + 10**9), *others,
                  line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
         self.assertEqual(run_journal.late_bars(lines), 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
-        response = self.stream()
-        self.assertEqual(events(response)[0], "lines")
-        self.assertEqual(events(response)[0], "closes")
-        self.assertEqual(events(response), ("loaded", {}))
-        self.assertEqual(events(response), ("failures", []))
-        kind, readings = events(response)
-        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]), ("readings", 2, close, 1))
-        self.assertEqual(events(response), ("end", {"status": "complete"}))
+                "seal.json": json.dumps({"status": "complete", "late_bars": run_journal.late_bars(lines)}).encode(),
+                "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
+        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 512):
+            response = self.stream()
+            self.assertEqual(events(response)[0], "lines")
+            self.assertEqual(events(response)[0], "closes")
+            self.assertEqual(events(response), ("loaded", {}))
+            self.assertEqual(events(response), ("failures", []))
+            kind, readings = events(response)
+        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]),
+                         ("readings", 2 + len(others), START + 69 * MINUTE, 1))
+        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 1}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
         write(self.out / "events.jsonl", journal())
