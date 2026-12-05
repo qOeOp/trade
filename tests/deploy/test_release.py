@@ -26,7 +26,7 @@ from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
 from deploy.paper_host import route_config as paper_route
 from deploy.paper_release import PaperRelease
-from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT, WEB, Config,
+from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, DockerFailure, KEPT_RELEASES, LEDGER, MARKET_IMPORT, WEB, Config,
                                  PROBE, DockerHost, HostCondition, ReaderFailure, Registry,
                                  moment, revision, route_config, route_name)
 from tests.deploy.test_paper_release import Host as PaperStandIn
@@ -103,6 +103,7 @@ class Host:
         self.disk = self.live = WEB + A
         self.containers = {WEB + A: True, AGENT + D: True}
         self.calls = []
+        self.readings = []  # each warm and health read: whether it read the Paper controller
         self.fail = None
         self.rollback_fails = False
         self.protected_identity = {"paper-worker": {"id": "original", "started": "original"}}
@@ -177,20 +178,21 @@ class Host:
             assert (self.state / "transaction.json").exists(), "must journal before any Agent mutation"
         self.containers[name] = False
 
-    def lines(self, name):
-        return ["active-paper-line"]
+    def lines(self, name, paper=True):
+        return ["active-paper-line"] if paper else ["newest-line"]
 
-    def warm(self, name, protected):
+    def warm(self, name, protected, paper=True):
         if getattr(self, "on_warm", None):
             self.on_warm(name)
         if self.fail == "warm" and name == WEB + B:
             raise RuntimeError("bad candidate")
         if self.fail == "protected" and name == WEB + B:
             raise RuntimeError("protected identity changed")
-        return self.lines(name)
+        self.readings.append(("warm", name, paper))
+        return self.lines(name, paper)
 
-    def health(self, name, lines, routed=False):
-        pass
+    def health(self, name, lines, routed=False, paper=True):
+        self.readings.append(("health", name, tuple(lines), paper))
 
     def auth_denied(self):
         pass
@@ -404,6 +406,23 @@ class JointReleaseTests(unittest.TestCase):
         self.release.recover()
         self.settled(A)
         self.assertTrue((self.release.failed / B).exists())
+
+    def test_a_rollback_to_a_paper_controller_that_cannot_stay_up_clears_both_journals_for_the_next_version(self):
+        """qOeOp/trade#4575: the previous Paper controller is OOM-killed in a loop by its own image. Both rollbacks
+        end without its answers (the Web's leaves its Paper reads out), the version is marked failed, and the next
+        admitted version is released over it instead of every tick failing on the same probe."""
+        self.controller.down = {PAPER + A: DockerFailure("exec", 137, "")}
+        self.controller.restarts[PAPER + A] = 473
+        self.host.fail = "observe"
+        with self.assertRaisesRegex(RuntimeError, "failed after switch"):
+            self.release.apply(TARGET)
+        self.settled(A)
+        self.assertTrue((self.release.failed / B).exists())
+        self.assertIn(("warm", WEB + A, False), self.host.readings)
+        self.assertIn(("health", WEB + A, ("newest-line",), False), self.host.readings)
+        self.host.fail = None  # the next version's release reads only its own controller, which answers
+        Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
+        self.settled(C)
 
     def test_a_paper_refusal_before_the_journal_changes_nothing_and_marks_nothing_failed(self):
         def low_memory():
@@ -1185,6 +1204,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(host.lines(WEB + B), ["old"])
         runs = {"status": 200, "runs": [{"candidate": "from-an-earlier-ledger", "state": "running"}]}
         self.assertEqual(host.lines(WEB + B), ["new"])
+        runs = {"status": 200, "runs": [{"candidate": "v1", "state": "running"}]}
+        host.probe.reset_mock()
+        self.assertEqual(host.lines(WEB + B, paper=False), ["new"], "no Paper runs read")
+        host.agent = Mock()
+        host.health(WEB + B, [], routed=True, paper=False)
+        self.assertNotIn("/api/paper", str(host.probe.call_args_list), "a Paper controller that cannot stay up")
         lines = []
         self.assertEqual(host.lines(WEB + B), [], "a new ledger has no graph to warm")
         host.probe = Mock(side_effect=RuntimeError("docker exec failed"))
@@ -1343,7 +1368,7 @@ class FollowHost(Host):
         assert (name, path, routed) == (WEB + A, "/api/paper/runs", True)
         return json.loads(json.dumps(self.runs))
 
-    def health(self, name, lines, routed=False, live=True):
+    def health(self, name, lines, routed=False, live=True, paper=True):
         # The Web's /api/live lists under the Live account lock (live/state.py reading): while the release holds it
         # (RecordingLive.barrier) that read waits until the probe times out, as on the host (doctor 20261117-02).
         if routed and live and self.live_locked:

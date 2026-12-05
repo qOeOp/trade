@@ -12,8 +12,8 @@ Otherwise it rolls back to the previous controller, before the Web rolls back, a
 
 import os
 from .paper_host import PAPER, PaperHost
-from .release_host import (RUNTIME_REF, WEB, HostCondition, durable_json, read_journal, revision,
-                           sync_directory)
+from .release_host import (ERROR_CLASS, RUNTIME_REF, WEB, DockerFailure, HostCondition, ReaderFailure, durable_json,
+                           read_journal, revision, sync_directory)
 
 
 class PaperRelease:
@@ -72,13 +72,12 @@ class PaperRelease:
                 self.host.stop(candidate)
                 held()
                 self.host.start(previous)
-                if not self.lenient:
-                    self.host.warm_controller(previous, self.host.protected())
+                serving = self.lenient or self.serving(previous, self.host.protected())
                 held()
                 self.host.pending(candidate, previous)
                 self.host.persist_route(previous, "starts")
                 self.host.switch(previous, "starts")
-            if not self.lenient:
+            if not self.lenient and serving:
                 self.host.controller_health(previous)
         self.host.pending(candidate, previous)
         if self.host.live_route() != previous or self.host.disk_route() != previous:
@@ -88,6 +87,23 @@ class PaperRelease:
         self.clear()
         self.host.normalize()
         print(f"Restored Paper controller {previous}; every strategy keeps its original image", flush=True)
+
+    def serving(self, name: str, protected: dict) -> bool:
+        """True once the controller `name` answers healthy (warm_controller). False when it gives no answer at all
+        (its exec fails, or its probe gets no HTTP status: `answered`) and Docker's restart policy has restarted its
+        container since it was last started: it cannot stay up on its own image (qOeOp/trade#4575), which holding a
+        rollback open never repairs and only a newer version's release replaces. A rollback then ends on its route,
+        container and protected checks alone. An answer that is wrong, and any other failure, raises."""
+        try:
+            self.host.warm_controller(name, protected)
+            return True
+        except (DockerFailure, ReaderFailure) as error:
+            silent = isinstance(error, DockerFailure) or error.answer == "no answer" or ERROR_CLASS.fullmatch(error.answer)
+            if not silent or not self.host.inspect(name)["restarts"]:
+                raise
+        print(f"Paper controller {name} restarts on its own and does not answer; the rollback does not wait for it",
+              flush=True)
+        return False
 
     def prepare(self, target: dict) -> dict | None:
         """The Paper side's refusals before any journal of the release, so a transient one marks nothing failed.

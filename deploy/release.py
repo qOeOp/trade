@@ -234,11 +234,13 @@ class Release:
         protected = self.host.protected()
         lenient = self.generation().done()  # the previous version cannot read a new generation's ledger
         if not lenient:
-            self.host.warm(previous, protected)
+            # A routed Paper controller that cannot stay up on its own leaves the Paper reads out (PaperRelease.serving)
+            paper = self.paper().serving(self.paper().host.disk_route(), protected)
+            self.host.warm(previous, protected, paper=paper)
         self.known_routes(transaction)
         self.host.switch(previous)
         if not lenient:
-            self.host.health(previous, self.host.lines(previous), routed=True)
+            self.host.health(previous, self.host.lines(previous, paper=paper), routed=True, paper=paper)
         self.host.auth_denied()
         self.known_routes(transaction)
         if self.host.live_route() != previous:
