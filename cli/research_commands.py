@@ -648,7 +648,7 @@ COMMANDS = [
         "export_sha256, comparable_config_sha256, image_digest}, ledger_commit, replayed",
         "STALE_CHECKOUT (HEAD is not the fetched origin/main, or the work tree has uncommitted or untracked files; "
         "checked before anything else); "
-        "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); LINEAGE_MISMATCH (the grid "
+        "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); REGISTRATION_UNKNOWN (retry_of); LINEAGE_MISMATCH (the grid "
         "candidates do not share one parent, or their difference is not the first grid candidate's); "
         "RESEARCH_LINE_REQUIRED (no "
         "open line); LINE_AMBIGUOUS (several open lines and no --line); LINE_ENDED (--line is closed, or its closing has begun: it has a history trial); LINE_UNKNOWN; "

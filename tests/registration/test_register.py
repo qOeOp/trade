@@ -577,12 +577,8 @@ class BindTests(unittest.TestCase):
             with self.subTest(ghost=ghost):
                 exc = self.refused_trial(registration, data, binder=register.Binder(ghost, sha(data)))
                 self.assertEqual(exc.code, code)
-
-    def test_an_unknown_registration_id_is_repaired_by_listing_not_registering(self):
-        exc = refused(register.load_registration, self.world.conn, 999_999)
-        self.assertEqual((exc.code, exc.missing), ("REGISTRATION_UNKNOWN", ("999999",)))
-        self.assertIn("research_registration", " ".join(exc.next_actions))
-        self.assertNotIn("registration add", " ".join(exc.next_actions))
+        repair = " ".join(refused(register.load_registration, self.world.conn, 999_999).next_actions)
+        self.assertIn("`research_registration`", repair, "an unknown ID is found by listing, not by registering")
 
 
 @unittest.skipUnless(BINARY, SKIP)

@@ -280,9 +280,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                           "rule and test design; bind a retry the chain already holds instead of registering "
                           "another; a run refused because a retry was registered first is not stored again: bind that "
                           "retry; an attempt already retried keeps its reading. A poor result is no reason to retry.",),
-    "REGISTRATION_UNKNOWN": ("List the registrations with `ledger sql` on the table the message names: "
-                             "`research_registration` for a research registration, `validation_registration` for a "
-                             "validation.",),
+    "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` or "
+                             "`validation_registration` table.",),
     "REGISTRATION_CONSUMED": ("Register a new validation; a bound registration stays consumed.",),
     "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
