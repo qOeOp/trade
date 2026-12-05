@@ -66,7 +66,7 @@ test("a server given no paper daemon answers 404, and the page calls Paper absen
   assert.deepEqual(calls, ["GET /health"]);
 });
 
-test("a version the daemon lists as starting, from another page or device, is busy here and its start is not sent", async () => {
+test("a version the daemon lists as starting, from another page or device, is busy here, and a start of it is refused without being sent", async () => {
   const listed = async () => ({ runs: [], running: 0, memory: null, starting: ["example@1"] });
   const { paper, calls } = await reload(storage(), false, async () => ({}), listed);
   await paper.detectPaperService();
@@ -74,5 +74,5 @@ test("a version the daemon lists as starting, from another page or device, is bu
   assert.equal(paper.isStarting("other@1"), false);
   assert.equal(await paper.startPaper("example@1", { symbols: ["BTCUSDT"] }), false);
   assert.deepEqual(calls.filter((c) => c.startsWith("POST")), []);
-  assert.equal(paper.refusal.get(), null);
+  assert.equal(paper.refusal.get()?.code, "PAPER_RUN_ACTIVE", "a click from a dialog opened before says why");
 });

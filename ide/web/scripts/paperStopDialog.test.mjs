@@ -20,7 +20,7 @@ async function dialog(clicked, listed) {
     "state/atom": { useAtom: (a) => a.value },
     "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: null },
       usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
-      deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {} },
+      deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {}, useStarting: () => false },
     "icons/Icon": { Icon: () => null },
   } });
   const { PaperDialogs } = await namespace("widgets/paper/PaperDialogs.tsx");

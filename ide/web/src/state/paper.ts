@@ -119,7 +119,11 @@ export const full = (listing: Listing | null) => fullMemory(listing?.memory);
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
  *  Runs page then shows it. */
 export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
-  if (isStarting(candidate)) return false;
+  if (starting.get().has(candidate)) return false;
+  if (isStarting(candidate)) {  // from another page or device: the daemon would refuse it the same way
+    refuse(`Paper run not started · ${candidate}`, new ApiError("PAPER_RUN_ACTIVE", `${candidate} is already starting`));
+    return false;
+  }
   starting.set(new Map([...starting.get(), [candidate, Date.now()]]));
   const pending = pendingStart(candidate, scope);
   try {
