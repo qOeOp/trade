@@ -391,7 +391,8 @@ def retry_of(prior: dict, market: dict | None, research: db.LedgerProfile) -> bo
     """scope_retry for the declared start `prior`: of the pool of `market`, else of the default, a research replay of
     its source on the research ledger `research`."""
     if market is not None:
-        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at)[2]])
+        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at,
+                                                        at + INPUT_START_WITHIN_NS)[2]])
     with db.read_as_of(research) as source:
         return scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
 
@@ -445,7 +446,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          missing=(candidate,))
         now = time.time_ns()
         latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
-        market_day, membership, chosen = selection(market, at, symbols, latest)
+        market_day, membership, chosen = selection(market, at, symbols, now, latest)
         if absent := outside(membership["membership"], chosen, now, latest):
             raise refuse("PAPER_NOT_IN_UNIVERSE",
                          f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "

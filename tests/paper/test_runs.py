@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from deploy import release_host
 from ledger import db, strategies
 from paper import runs
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
+from shared import clock
 from shared.errors import Refusal
 from tests.helpers import refused
 
@@ -265,17 +267,22 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         with db.connect(self.profile, "reader") as conn:
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
-    def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None):
+    def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
+              symbols=None):
+        """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool)."""
         membership = membership or MEMBER
+        chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
+            if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
         with mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
-                mock.patch.object(runs, "containers", return_value=list(present)), \
-                mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])), \
+                mock.patch.object(runs, "containers", return_value=list(present)), chosen, \
+                mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
-            runs.start.__wrapped__(self.profile, {}, None, candidate, None, None, research=self.research, pool=True)
+            runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
+                                   pool=symbols is None)
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")
@@ -313,20 +320,32 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual(self.copies(), 0)
 
     def test_a_start_in_a_months_last_minutes_is_judged_at_the_runners_input_start(self):
-        """#4115: the runner takes its input start up to INPUT_START_WITHIN_NS after the start's clock reading; a
-        contract the universe holds only until the month's end is refused before the copy in the month's last minutes,
-        and admitted (reaching the declaration) earlier that day."""
-        november = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[1_793_491_200 * 10**9, 1_796_083_200 * 10**9]]}}
-        for at, expected in ((1_796_083_160, "PAPER_NOT_IN_UNIVERSE"), (1_796_040_000, "declared")):  # 23:59:20, 12:00
-            with self.subTest(at=at), mock.patch.object(runs.time, "time_ns", return_value=at * 10**9):
+        """#4115: the runner takes its input start up to INPUT_START_WITHIN_NS after the start's clock reading. In a
+        month's last minutes a named contract the universe holds only until the month's end is refused before the copy;
+        the pool is the members held through that bound, whether next month's pool grows or shrinks, and a retry of
+        the declared pool start replays it (scope_retry rebuilds it the same way)."""
+        nov, dec, jan = (clock.moment_ns(datetime(year, month, 1, tzinfo=UTC)) for year, month in
+                         ((2026, 11), (2026, 12), (2027, 1)))
+        last, noon = dec - 40 * 10**9, dec - 12 * 3600 * 10**9  # 2026-11-30 23:59:20 and 12:00
+        universe = {"universe_rule": "fixed", "membership": {
+            "BTCUSDT": [[nov, jan]], "ETHUSDT": [[dec, jan]], "SOLUSDT": [[nov, dec]]}}
+        cases = ((last, ["SOLUSDT"], "PAPER_NOT_IN_UNIVERSE"), (noon, ["SOLUSDT"], ["SOLUSDT"]),
+                 (last, None, ["BTCUSDT"]), (noon, None, ["BTCUSDT", "SOLUSDT"]))
+        for at, symbols, expected in cases:
+            declare = mock.Mock(side_effect=RuntimeError("declared"))
+            with self.subTest(at=at, symbols=symbols), mock.patch.object(runs.time, "time_ns", return_value=at):
                 try:
-                    self.start(membership=november, declared=RuntimeError("declared"))
+                    self.start(universe=universe, symbols=symbols, declared=declare)
                 except Refusal as exc:
                     found = exc.code
                 except RuntimeError:
-                    found = "declared"
-            self.assertEqual(found, expected)
-        self.assertEqual(self.copies(), 1)
+                    found = None
+                self.assertEqual(found if found else declare.call_args.args[3], expected)
+        prior = {"market_day": "c" * 32, "created_at": datetime.fromtimestamp((last + 5 * 10**9) / 10**9, UTC),
+                 "symbols": ["BTCUSDT"]}
+        with mock.patch("market.universe.membership_path", return_value=universe), \
+                mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32):
+            self.assertTrue(runs.retry_of(prior, {}, self.research), "the declared pool start replays")
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""
