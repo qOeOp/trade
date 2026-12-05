@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -16,6 +17,7 @@ from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quanti
 from engine import order_rules, paper, paper_terms, run
 from engine import strategy as strategy_runtime
 from engine.load import load_strategy
+from engine.paper_session import Session
 from tests.engine import test_fill_model as fixture
 from tests.helpers import paper_start, refused
 
@@ -155,18 +157,28 @@ class RunningPaperTests(Clocked):
                          ["membership_stale", "entry_not_sent", "membership"])
         self.assertEqual(strategy_runtime.BREACHES, [])
 
-    def rule_breaking_entry(self, member: bool) -> None:
-        """As in Live and a replay, the order rules see an entry before membership does."""
+    def rule_breaking_entry(self, member: bool, back_filled: bool = False) -> None:
+        """As in Live and a replay, the order rules see an entry before membership and a recovery's back-filled bar
+        do."""
         engine, source, feed = self.running()
         if member:
             self.month(["AAAUSDT"])
         feed(FEB + 5 * MINUTE)
+        if back_filled:  # the real check of an order on a recovery's back-filled bar
+            patcher = mock.patch.object(paper.SESSION, "submitted", types.MethodType(Session.submitted, paper.SESSION))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            paper.SESSION.handing = ("back-filled 15-MINUTE bar", self.now, [], str(fixture.INSTRUMENT_ID))
         source.submit_order(source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010")))
         self.assertEqual([code for code, _ in strategy_runtime.BREACHES], ["ORDER_RULE"])
         self.assertNotIn("entry_not_sent", [kind for kind, _ in self.lines])
+        self.assertIsNone(paper.SESSION.refused)  # not the recovery's refusal
 
     def test_a_members_entry_that_breaks_the_order_rules_is_a_breach(self):
         self.rule_breaking_entry(member=True)
 
     def test_an_entry_that_breaks_the_order_rules_is_a_breach_outside_membership_too(self):
         self.rule_breaking_entry(member=False)
+
+    def test_a_members_entry_that_breaks_the_order_rules_on_a_back_filled_bar_is_a_breach(self):
+        self.rule_breaking_entry(member=True, back_filled=True)
