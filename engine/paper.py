@@ -1192,7 +1192,7 @@ def _main(args) -> bool:
             except Exception as exc:  # the seal then audits nothing and says so
                 journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
             if pausing():
-                SESSION.try_cut(node.cache)
+                SESSION.final_cut(node.cache, signal=STOP_REASON[0] in ("SIGTERM", "SIGINT"))
             node.dispose()
     finally:
         JOURNAL.close()
