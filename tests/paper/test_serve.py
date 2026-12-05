@@ -840,6 +840,7 @@ class StreamTests(unittest.TestCase):
         self.addCleanup(conn.close)
         kind, first = events(response)
         self.assertEqual((kind, first), ("lines", journal()))
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("state", {"positions": [], "orders": []}))
         kind, live = events(response)
         self.assertEqual((kind, live["fills"], len(live["equity"]), live["equity_from"]), ("readings", 1, 3, 0))
@@ -861,6 +862,7 @@ class StreamTests(unittest.TestCase):
         response = self.stream()
         self.assertEqual(events(response), ("lines", [item for item in journal() if item["kind"] != "bar"]))
         self.assertEqual(events(response)[0], "closes")
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response)[0], "readings")
         later = [snapshot(START + 3 * MINUTE, "99990", "25"),
                  line("bar", START + 3 * MINUTE, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + 3 * MINUTE,
@@ -978,6 +980,7 @@ class StreamTests(unittest.TestCase):
                 parts = []
                 while (found := events(response))[0] == "lines":
                     parts.append(found[1])
+        self.assertEqual(found, ("loaded", {}), "the page counts the run loaded once every part is sent")
         self.assertEqual([item for part in parts for item in part], sent)
         self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
         self.assertLess(max(map(len, parts)), len(sent) / 4)
@@ -1002,6 +1005,7 @@ class StreamTests(unittest.TestCase):
         response = self.stream()
         self.assertEqual(events(response)[0], "lines")
         self.assertEqual(events(response)[0], "closes")
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", []))
         kind, readings = events(response)
         self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]), ("readings", 2, close, 1))
@@ -1040,6 +1044,7 @@ class StreamTests(unittest.TestCase):
         response = self.stream()
         self.assertEqual(events(response)[0], "lines")
         self.assertEqual(events(response), ("closes", {}))
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", [FAILURE]))
         self.assertEqual(events(response)[1]["exceptions"], 4)
         with db.connect(self.profile, "writer") as writer:
@@ -1061,6 +1066,7 @@ class StreamTests(unittest.TestCase):
         response = self.stream()
         self.assertEqual(events(response)[0], "lines")
         self.assertEqual(events(response), ("closes", {}))
+        self.assertEqual(events(response), ("loaded", {}))
         self.assertEqual(events(response), ("failures", [FAILURE]))
         kind, readings = events(response)
         self.assertEqual((kind, readings["exceptions"]), ("readings", 4))

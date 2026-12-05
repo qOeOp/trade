@@ -14,7 +14,7 @@ export type Stream = {
   /** The stream itself: asking for its first batch (a run opened, or another contract of it), sending, or
    *  lost and reconnecting. */
   link: "connecting" | "open" | "lost";
-  /** Whether the run's first batch of lines has arrived: before it nothing is known of the run, after it
+  /** Whether the run's first batch of lines has arrived, all its parts: before it nothing is known of the run, after it
    *  what the stream has not sent (readings of a run that has written none) is missing, not being read. */
   loaded: boolean;
 };
@@ -107,7 +107,7 @@ export function follow(paperId: number | null, symbol: string | null): void {
     // an earlier stream of the run gave. A later batch that adds nothing to either keeps it as it was, so what
     // is derived from it once per list (trades) is not derived again.
     update((s) => {
-      const next = { ...s, link: "open" as const, loaded: true,
+      const next = { ...s, link: "open" as const,
         lines: !first ? (rest.length ? [...s.lines, ...rest] : s.lines) : from ? linesAfter(s.lines, from.lines, rest) : again(s.lines, rest),
         bars: !first ? (bars.length ? [...s.bars, ...bars] : s.bars) : from ? barsAfter(s.bars, from.bars, bars) : again(s.bars, bars) };
       if (symbol) cached.bars.set(symbol, next.bars);
@@ -125,6 +125,8 @@ export function follow(paperId: number | null, symbol: string | null): void {
     });
     firstCloses = false;
   });
+  // A first batch may come in parts (paper/serve.py first()): the run is loaded once all of them are here.
+  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true })));
   events.addEventListener("state", (event) => update((s) => ({ ...s, state: JSON.parse((event as MessageEvent).data) })));
   events.addEventListener("failures", (event) => update((s) => ({ ...s, failures: JSON.parse((event as MessageEvent).data) })));
   // A stream's readings carry the equity path from `equity_from` on (paper/serve.py equity_tail): the rest is kept.

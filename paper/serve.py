@@ -619,10 +619,13 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
             return rest
 
-        def send_batch(self, kept: list[dict], found: dict[str, list[list]], instrument: str | None) -> None:
+        def send_batch(self, kept: list[dict], found: dict[str, list[list]], instrument: str | None, last: bool) -> None:
+            """A part of the first batch; after its `last` part, `loaded`: the page holds the journal so far."""
             self.send_event("lines", kept)
             if instrument is None:
                 self.send_event("closes", found)
+            if last:
+                self.send_event("loaded", {})
 
         def first(self, path: Path, paper_id: int, instrument: str | None, resume: Resume | None) -> tuple[int, int]:
             """Send a running run's first batch as resume() makes it, the journal read a chunk at a time (sent_chunks) from
@@ -642,7 +645,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     kept, found = batch(resumed((line for chunk in following(start[0]) for line in chunk), resume,
                                                 start[2]), instrument)
                     self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
-                    self.send_batch(kept, found, instrument)
+                    self.send_batch(kept, found, instrument, True)
                     return reached[0], reached[1]
                 except NotThePage:
                     reached[:] = [0, 0]
@@ -653,22 +656,22 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 for symbol, pairs in closes.items():
                     found.setdefault(symbol, []).extend(pairs)
                 if time.monotonic() - since >= STREAM_SECONDS:
-                    self.send_batch(kept, found, instrument)
+                    self.send_batch(kept, found, instrument, False)
                     kept, found, since, sent = [], {}, time.monotonic(), True
             if kept or found or not sent:
-                self.send_batch(kept, found, instrument)
+                self.send_batch(kept, found, instrument, True)
+            else:
+                self.send_event("loaded", {})
             return reached[0], reached[1]
 
         def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], whole: list[dict],
-                   rest: list[dict], seal: dict) -> None:
-            """A sealed run's stream from its capture: `rest` of the journal `whole`, its failures and readings,
-            then the end."""
+                   rest: list[dict], seal: dict, first: bool) -> None:
+            """A sealed run's stream from its capture: `rest` of the journal `whole` (the `first` batch, or what follows
+            a running run's), its failures and readings, then the end."""
             journal = Journal()
             journal.add(whole)
             kept, found = batch(rest, instrument)
-            self.send_event("lines", kept)
-            if instrument is None:
-                self.send_event("closes", found)
+            self.send_batch(kept, found, instrument, first)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
             self.send_event("readings", equity_tail(None, readings(row, journal) | {
@@ -678,7 +681,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
         def stream(self, paper_id: int, instrument: str | None, resume: Resume | None = None) -> None:
             """Server-sent events: `lines` (the journal so far, a running run's in parts (first()), then what is
             appended: every line but the bars of other contracts), `closes` (for a stream of no contract, the
-            Account view's: every contract's bar closes (batch()), all of them and then what is appended), `state` (state.json as it is
+            Account view's: every contract's bar closes (batch()), all of them and then what is appended), `loaded` (once the
+            first `lines` and `closes`, in one part or several, are sent), `state` (state.json as it is
             replaced), `failures` (the strategy's runtime failure records as the runner rewrites them, or the
             sealed capture's), `readings` (readings(), as they change, with the equity path's new points only:
             equity_tail()) and `end` (the seal) once the run
@@ -696,7 +700,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             self.end_headers()
             try:
                 if sealed is not None:
-                    self.sealed(row, instrument, files, whole, self.resume(whole, resume), sealed)
+                    self.sealed(row, instrument, files, whole, self.resume(whole, resume), sealed, True)
                     return
                 directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
                 # `seen`: the journal lines read so far, the sealed capture's journal goes on from there
@@ -738,7 +742,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                         # and readings come from the capture, then the end.
                         files = daemon.files(paper_id, "events/", FAILURES)
                         whole = daemon.sealed_lines(paper_id, files)
-                        self.sealed(row, instrument, files, whole, whole[seen:], listed["seal"])
+                        self.sealed(row, instrument, files, whole, whole[seen:], listed["seal"], False)
                         return
                     current = (listed or {}).get("readings")
                     if current is not None and _changed(current) != shown:  # a new minute, bar or fill
