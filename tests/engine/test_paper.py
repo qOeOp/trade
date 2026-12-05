@@ -830,12 +830,10 @@ class CredentialTests(unittest.TestCase):
             raised = refused(paper.main, [], error=Refusal)
         self.assertEqual(raised.code, "PAPER_CREDENTIALS_PRESENT")
         self.assertNotIn("never-read", str(raised))
-
-    def test_help_answers_with_a_credential_name_in_the_environment(self):
-        # A research data key in an operator's shell matches by name; reading the runner's help starts no run.
+        # Reading the runner's help starts no run: it answers in a shell holding a research key named like one.
         with mock.patch.dict("os.environ", {"FRED_API_KEY": "x"}), redirect_stdout(io.StringIO()) as out:
-            exited = refused(paper.main, ["--help"], error=SystemExit)
-        self.assertEqual(exited.code, 0)
+            answered = refused(paper.main, ["--help"], error=(SystemExit, Refusal))
+        self.assertEqual(getattr(answered, "code", None), 0, answered)
         self.assertIn("--strategy-file", out.getvalue())
 
 
