@@ -307,6 +307,10 @@ def _terminate_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
 
 
+def _unwatched() -> None:
+    pass
+
+
 def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: list[tuple[Path, str, bool]],
             workdir: Path, runner_args: list[str], purpose: str, *, table_hashes: bool = False) -> tuple:
     """Run the runner, then (with every report present) the auditor and the fingerprint, each in its
@@ -346,8 +350,12 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         return code
 
     failed = False
-    sealed = seams.current.watch(ledger, trial_id, workdir, [container_name(ledger, trial_id, name) for name in stages],
-                                 table_hashes)
+    try:
+        sealed = seams.current.watch(ledger, trial_id, workdir,
+                                     [container_name(ledger, trial_id, name) for name in stages], table_hashes)
+    except Exception as exc:  # the replay and its own seal go on; only a kill would then leave the trial unsealed
+        print(f"trial {trial_id}'s watch did not start ({type(exc).__name__}: {exc})", file=sys.stderr)
+        sealed = _unwatched
     with _terminate_as_interrupt():
         try:
             native_exit = run("native", layout["runner_module"], mounts, list(runner_args))

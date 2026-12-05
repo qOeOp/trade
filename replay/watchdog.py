@@ -4,9 +4,11 @@ A host may end a command with SIGKILL to its whole process group (Antigravity's 
 the stage containers run on, and the trial has neither capture nor run, so its registration can never be retried.
 replay.entry.execute starts this watch in a session of its own, holding the write end of a pipe the watch reads,
 and writes DONE to it once the trial is sealed. End of input without DONE means the process ended without sealing:
-the watch then stops the trial's stage containers by name and seals the capture as interrupted from the process
-record, as an interrupt the process saw would have. It acts only on its own trial, and only after the process that
-ran it has ended; a capture already there (the process sealed and ended before writing DONE) is left as it is.
+the watch then stops and removes the trial's stage containers by name and seals the capture as interrupted from the
+process record, as an interrupt the process saw would have. It acts only on its own trial, and only after the process
+that ran it has ended; a capture already there (the process sealed and ended before writing DONE) is left as it is. A
+process killed before its first process record started no container and leaves nothing to seal: its trial stays
+without a capture.
 """
 
 from __future__ import annotations
@@ -31,12 +33,12 @@ def watch(ledger: db.LedgerProfile, trial_id: int, workdir: Path, names: list[st
     trial as interrupted. Whether it sealed."""
     if stream.read(1) == DONE:
         return False
+    for name in names:  # first, so that they stop even when the ledger cannot be reached; a sealed trial has none
+        with suppress(OSError, subprocess.SubprocessError):  # a Docker client that fails leaves the seal to come
+            seams.current.stop(name)
     with db.connect(ledger, "writer") as conn:
         if execution.read_capture(conn, trial_id)["status"] != "missing":
             return False
-    for name in names:
-        with suppress(OSError, subprocess.SubprocessError):  # a Docker client that fails leaves the seal to come
-            seams.current.stop(name)
     stages = json.loads((Path(workdir) / execution.PROCESS).read_text(encoding="utf-8"))["stages"]
     with db.connect(ledger, "writer") as conn:
         execution.seal_capture(conn, trial_id, Path(workdir), stages, {"kind": "interrupted", "detail": KILLED},

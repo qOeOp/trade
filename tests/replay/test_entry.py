@@ -243,6 +243,13 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(b"")),
                          "a trial already sealed is left as it is")
 
+        def unstartable(*args):
+            raise BlockingIOError("no process left")
+        with seams.use(watch=unstartable), contextlib.redirect_stderr(io.StringIO()):
+            explored = self.explore("unwatched")
+        self.assertEqual(execution.read_capture(self.world.conn, explored["trial_id"])["outcome"]["kind"], "completed",
+                         "a watch that cannot start leaves the replay and its own seal as they were")
+
     def test_the_watch_runs_in_a_session_of_its_own_and_seals_when_its_owner_ends(self):
         """#4559: the real watch process, outside the owner's process group, seals once the pipe closes unsaid."""
         trial_id, workdir, names = self.killed("killed-process")

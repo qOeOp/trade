@@ -98,9 +98,10 @@ def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:
 
 
 def _stop(name: str) -> None:
-    """Stop (kill) the named container; killing the docker client alone leaves it running."""
-    subprocess.run(["docker", "kill", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                   timeout=60)
+    """Stop (kill) and remove the named container; killing the docker client alone leaves it running. A stage
+    whose client still runs then reads it as gone (`_remove`: not killed at its memory limit)."""
+    subprocess.run(["docker", "rm", "--force", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=False, timeout=60)
 
 
 def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes: bool) -> Callable[[], None]:
