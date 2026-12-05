@@ -69,6 +69,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/order_rules.py",
     "engine/protection.py",
     "engine/warmup.py",
+    "engine/warmup_log.py",
     "engine/history.py",
     "engine/klines.py",
     "engine/binance_ban.py",
