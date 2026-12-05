@@ -15,7 +15,7 @@ import { VersionMenu } from "./runs/VersionMenu";
 
 const col = columns<TableRow>();
 type Measure = "annual_return" | "max_drawdown" | "sharpe" | "plan_win_rate";
-const HEADER: Record<Measure, string> = { annual_return: "Return", max_drawdown: "Drawdown", sharpe: "Sharpe", plan_win_rate: "Plan win rate" };
+const HEADER: Record<Measure, string> = { annual_return: "Annual return", max_drawdown: "Drawdown", sharpe: "Sharpe", plan_win_rate: "Plan win rate" };
 
 function reading(key: Measure, higher: boolean, target: number | null | undefined, format: (x: number) => string): Column<TableRow> {
   return col.accessor(key, {

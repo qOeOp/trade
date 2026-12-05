@@ -23,7 +23,7 @@ const PLACEHOLDERS: Trial[] = [{ trial_id: 1, purpose: "research" }, { trial_id:
 const FIT = { trial: "w-[calc(5ch+1rem)]", elig: "w-[calc(4ch+1rem)]" };
 /** In a card too narrow for the six columns side by side (below 32.3em, 388px of 12px text, Validation would
  *  touch its return), a row takes two lines of three: what the trial is (Trial, Use, Elig) above its readings
- *  (Return, Drawdown, Sharpe), every column right-aligned. The child numbers are the order of `cols`; the first
+ *  (Annual return, Drawdown, Sharpe), every column right-aligned. The child numbers are the order of `cols`; the first
  *  two tracks are never narrower than 1234.56% and Validation. */
 const STACK = [
   "@max-[32.3em]:[&_tr]:grid @max-[32.3em]:[&_tr]:grid-cols-[calc(8ch+--spacing(4))_minmax(calc(10ch+--spacing(4)),1fr)_1fr]",
@@ -42,7 +42,7 @@ export function ReplayTable({ trials, targets, loading = false }: { trials: Tria
       cell: (x) => (loading ? <Skeleton className="w-6" /> : x.getValue()) }) as Column<Trial>,
     col.accessor("purpose", { header: "Use",
       cell: (x) => (loading ? <Skeleton className="w-12" /> : PURPOSE[x.getValue()] ?? x.getValue()) }) as Column<Trial>,
-    col.accessor("annual_return", { header: "Return", meta: { numeric: true }, sortUndefined: "last",
+    col.accessor("annual_return", { header: "Annual return", meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), meets(x.getValue(), targets?.annual_return, true), loading) }) as Column<Trial>,
     col.accessor("max_drawdown", { header: "Drawdown", meta: { numeric: true }, sortUndefined: "last",
       cell: (x) => value(x.getValue(), pct(x.getValue()), meets(x.getValue(), targets?.max_drawdown, false), loading) }) as Column<Trial>,

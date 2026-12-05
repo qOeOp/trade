@@ -23,7 +23,7 @@ export const RENDERERS = {
   sources: r("Sources", SourceTree),
   detail: r("Details", Detail),
   progress: r("Progress", Progress),
-  scatter: r("Return vs drawdown", Scatter),
+  scatter: r("Annual return vs drawdown", Scatter),
   table: r("Version table", VersionTable),
   notes: r("Data gaps", Notes),
 } as const;

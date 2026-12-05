@@ -42,7 +42,7 @@ export function Recommendation({ widget }: { widget: SummaryWidget }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-dense h-[1lh] overflow-hidden">
       {widget.status === "masked" && <Metric label="Now" miss tip={ROLE.masked.hint}>Ineligible</Metric>}
-      <Metric label="Return" tip={`Target ≥ ${pct(t.annual_return)}`} miss={meets(r?.annual_return, t.annual_return, true) === false}>{num(r?.annual_return, percent)}</Metric>
+      <Metric label="Annual return" tip={`Target ≥ ${pct(t.annual_return)}`} miss={meets(r?.annual_return, t.annual_return, true) === false}>{num(r?.annual_return, percent)}</Metric>
       <Metric label="Drawdown" tip={`Target ≤ ${pct(t.max_drawdown)}`} miss={meets(r?.max_drawdown, t.max_drawdown, false) === false}>{num(r?.max_drawdown, percent)}</Metric>
       <Metric label="Sharpe">{num(r?.sharpe, two)}</Metric>
       <Metric label="Picked from" unit="runs" tip={counts && <PickedFrom counts={counts} own={widget.research_runs} />}>{counts ? counts.research_trials : <Missing />}</Metric>
