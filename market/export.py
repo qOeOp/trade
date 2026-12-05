@@ -389,7 +389,7 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
                          f"{instrument_id}: a trade price or quantity is not exact at precisions {price_precision}, "
                          f"{size_precision}", missing=(str(instrument_id),))
         if (previous is not None and block[0, 0] < previous) or np.any(np.diff(block[:, 0]) < 0):
-            raise refuse("TRADES_UNSORTED", f"{instrument_id}: trade times go backwards", missing=(str(instrument_id),))
+            raise refuse("SERIES_UNSORTED", f"{instrument_id}: trade times go backwards", missing=(str(instrument_id),))
         previous = int(block[-1, 0])
         pending = np.concatenate((pending, block))
         while len(pending):

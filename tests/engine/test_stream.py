@@ -817,7 +817,7 @@ class StreamTests(unittest.TestCase):
             later, earlier = (march + 2, 5, 10**10, 10**5, 0), (march + 1, 6, 10**10, 10**5, 0)
             for batches in ([[later, earlier]], [[later], [earlier]]):  # a damaged file, inside or across batches
                 self.assertEqual(refused(export.write_trades, store, iid, batches, 2, 3, error=errors.Refusal).code,
-                                 "TRADES_UNSORTED")
+                                 "SERIES_UNSORTED")
 
     def test_metrics_months_follow_create_time_not_the_delivery_past_month_end(self):
         """January's last rows (23:50, 23:55) are delivered on 1 February; they never make February held. A
