@@ -5,7 +5,7 @@ a loss. So the clocks come only from Binance's official announcements, read thro
 rules against the stored trades (`market.trade_halts`); whoever runs the command chooses only which notices to read.
 
 - A notice names a contract when its title or text holds the contract's symbol or its base asset as a whole word.
-- A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" both are UTC.
+- A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" or "D1 T1, D2 T2, and D3 T3 (UTC)" each is UTC.
 - CLOSE of a halt: the one clock, stated by a delisting notice that names the contract and was published before
   it, that lies 0 to 10 minutes before the stored data stop. None or two different ones: the contract is uncovered.
 - PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
@@ -49,7 +49,7 @@ DELISTING = re.compile(r"delist|settle|terminat|remov|swap|migrat|merg|rebrand|r
 LAUNCH = re.compile(r"launch", re.I)
 _DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s*(?:at\s*)?\(?\s*(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM)\b)?", re.I)
 _UTC = re.compile(r"\s*\(?\s*UTC\b(?!\s*[+-]\s*0*[1-9])", re.I)  # UTC, UTC+0, not UTC+8
-_JOIN = re.compile(r"\s*(?:,|and)\s*", re.I)
+_JOIN = re.compile(r"\s*(?:,\s*and|,|and)\s*", re.I)
 _BLOCKS = frozenset({"p", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "br", "div"})
 
 
