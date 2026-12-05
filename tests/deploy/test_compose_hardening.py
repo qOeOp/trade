@@ -1,0 +1,40 @@
+"""Every long-lived compose service drops all capabilities and gains none on exec (#4202)."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+ENV = ("TRADE_SERVICE_IMAGE=s\nTRADE_IDE_IMAGE=i\nTRADE_RUNTIME_IMAGE=r\nTRADE_UID=1\nTRADE_GID=1\nTRADE_DATA=/data\n"
+       "TRADE_RESEARCH_ORIGIN=o/r\nTRADE_GITHUB_CLIENT_ID=c\nTRADE_GITHUB_ORG=o\nTRADE_GITHUB_TEAM=t\n"
+       "TRADE_GITHUB_CLIENT_SECRET_FILE=/dev/null\nTRADE_OAUTH_COOKIE_SECRET_FILE=/dev/null\nTRADE_DOMAIN=d.test\n")
+# The one capability a service keeps, and why: the root ide reads the reader service.json, 0600 under TRADE_UID.
+KEPT = {"ide": ["DAC_OVERRIDE"], "docker-api": ["DAC_READ_SEARCH"]}
+
+
+@unittest.skipUnless(shutil.which("docker"), "needs Docker Compose")
+class Hardening(unittest.TestCase):
+    def services(self, *files: str) -> dict:
+        with tempfile.TemporaryDirectory() as root:
+            env = Path(root) / "trade.env"
+            env.write_text(ENV)
+            command = ["docker", "compose", "--env-file", str(env), "--profile", "*"]
+            for name in files:
+                command += ["-f", str(DEPLOY / name)]
+            result = subprocess.run([*command, "config", "--format", "json"], capture_output=True, text=True,
+                                    timeout=60, check=True)
+        return json.loads(result.stdout)["services"]
+
+    def test_workstation_and_remote_services_drop_every_capability(self):
+        for files in (("compose.yaml",), ("compose.yaml", "remote/compose.yaml")):
+            for name, service in self.services(*files).items():
+                with self.subTest(files=files, service=name):
+                    self.assertEqual(service.get("cap_drop"), ["ALL"])
+                    self.assertEqual(service.get("cap_add", []), KEPT.get(name, []))
+                    self.assertIn("no-new-privileges:true", service.get("security_opt", []))
+
+
+if __name__ == "__main__":
+    unittest.main()

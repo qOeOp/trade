@@ -17,6 +17,8 @@ x-product: &product
   image: ${TRADE_SERVICE_IMAGE:?run deploy/images.py, README.md here}
   init: true
   user: "${TRADE_UID:?set TRADE_UID in .env}:${TRADE_GID:?set TRADE_GID in .env}"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
   logging: *logging
 
@@ -26,6 +28,11 @@ services:
   ide:
     image: ${TRADE_IDE_IMAGE:?run deploy/images.py, README.md here}
     init: true
+    # It runs as root and reads the reader service.json, 0600 under TRADE_UID: DAC_OVERRIDE is the one capability
+    # it keeps, as on the release host (release_host.py).
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:${TRADE_IDE_PORT:-8765}:8765"
     environment:
@@ -123,8 +130,6 @@ services:
     command: ["sh", "-c", "exec python -m cli.main market follow --market /run/trade/market-import.json $$TRADE_MARKET_ARGS"]
     environment:
       TRADE_MARKET_ARGS: ${TRADE_MARKET_ARGS:-}
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
     configs:
       - source: market
         target: /run/trade/market-import.json
