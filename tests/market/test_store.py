@@ -574,6 +574,36 @@ class HaltTests(unittest.TestCase):
                 **pieces[0]["episode"], "events": []}}, pieces[1]]):
             self.assertEqual(derived_instruments(broken), set())
 
+    def test_a_span_its_bundle_leaves_out_is_derived_beside_the_listed_one(self):
+        """#4550: a bundle listing a contract's noticed delisting but not its relaunch (no launch notice) exported only
+        the listed episode, dropping every trade after the relaunch; the span it leaves out is derived from the stored
+        trades under its number."""
+        from engine.load import read_market
+        first, second = "CCCUSDT-E1-PERP.BINANCE", "CCCUSDT-E2-PERP.BINANCE"
+
+        def status(action, at):
+            return {"type": "InstrumentStatus", "instrument_id": first, "action": action, "ts_event": at,
+                    "ts_init": at, "reason": "delisting", "trading_event": None, "is_trading": None,
+                    "is_quoting": None, "is_short_sell_restricted": None}
+        closed = (self.stop - MINUTE) * 1_000_000
+        body = {"format": lifecycle.FORMAT, "market_day": self.day, "episodes": [
+            {"symbol": "CCCUSDT", "instrument_id": first, "start_ns": 0, "sources": ["notice.txt"],
+             "events": [status("PRE_CLOSE", closed - 3 * DAY * 1_000_000), status("CLOSE", closed)]}]}
+        files = {"lifecycle.json": json.dumps(body).encode(), "notice.txt": b"the exchange notice"}
+        episodes = lifecycle.validate_lifecycle(body, self.day, files)
+        start, end = ns(FEB), ns(date(2025, 3, 20))
+        done = export.export_catalogs(self.profile, self.day, ["CCCUSDT"], start, end, episodes, files, fresh=True)
+        self.addCleanup(shutil.rmtree, done["root"], True)
+        pieces = done["receipts"]["CCCUSDT"]["pieces"]
+        self.assertEqual([piece["episode"] for piece in pieces],
+                         [episodes["CCCUSDT"][0], lifecycle.derived_episode("CCCUSDT", second, None, self.start * 1_000_000)])
+        self.assertEqual(pieces[1]["first_bar_ns"], (self.start + MINUTE - 1) * 1_000_000)
+        rows = read_market(Path(done["root"]), ["CCCUSDT"], self.day, start, end)
+        self.assertEqual([str(row["instrument_id"]) for row in rows], [first, second])
+        listed_twice = {"CCCUSDT": [*episodes["CCCUSDT"], {**episodes["CCCUSDT"][0], "instrument_id": "CCCUSDT-E3-PERP.BINANCE"}]}
+        assert_refused(self, "EPISODE_SHAPE", export.listed_spans, "CCCUSDT", listed_twice["CCCUSDT"],
+                       [(self.stop, self.start)])
+
     def test_a_window_that_meets_one_span_keeps_the_contracts_name(self):
         from engine.load import derived_instruments
         name = "CCCUSDT-PERP.BINANCE"

@@ -90,10 +90,40 @@ class EpisodeTests(unittest.TestCase):
                             "OMGUSDT": [(ms("2024-12-17 09:01"), None)]},  # stated only by a notice published after it
                            DELIST, LAUNCH, notice("e", "2024-12-18 00:00", "Binance Futures Will Delist OMGUSDT",
                                                   "OMGUSDT was settled at 2024-12-17 09:00 (UTC)."))
-        self.assertIsNone(found["manifest"])
+        self.assertEqual([item["instrument_id"] for item in found["manifest"]["episodes"]], ["SRMUSDT-E1-PERP.BINANCE"],
+                         "the span before SRMUSDT's relaunch is noticed; the one after it is left to the exporter")
         self.assertEqual({symbol: [item["reason"][:22] for item in items] for symbol, items in found["uncovered"].items()},
                          {"RAYUSDT": ["no notice states a set"], "SRMUSDT": ["no notice states a lau"],
                           "OMGUSDT": ["no notice states a set"]})
+
+    def test_a_noticed_halt_is_listed_whatever_another_halt_of_the_contract_lacks(self):
+        """#4550: AERGOUSDT's 2025-03-27 delisting is noticed, its relaunch and its 2026-07-24 halt are not; the
+        contract was dropped whole, so every replay met an unannounced CLOSE on the noticed halt too."""
+        delist = notice("h", "2025-03-21 05:50", "Binance Will Delist AERGO, AST on 2025-03-28",
+                        "Binance Futures will close all positions and conduct an automatic settlement on the "
+                        "AERGOUSDT Perpetual Contract at 2025-03-27 09:00 (UTC).")
+        launch = notice("i", "2025-04-15 08:00", "Binance Futures Will Launch USDⓈ-M AERGOUSDT Perpetual Contract",
+                        "Binance Futures will launch the USDⓈ-M AERGOUSDT perpetual contract at 2025-04-16 11:00 (UTC).")
+        first = (ms("2025-03-27 09:01"), ms("2025-04-16 11:30"))  # relaunched with no launch clock before it
+        second = (ms("2026-07-24 00:00"), None)
+        found = self.build({"AERGOUSDT": [first, second]}, delist, launch)
+        (episode,) = found["manifest"]["episodes"]
+        self.assertEqual((episode["instrument_id"], [(e["action"], e["ts_event"] // 10**6) for e in episode["events"]]),
+                         ("AERGOUSDT-E1-PERP.BINANCE", [("PRE_CLOSE", ms("2025-03-21 05:50")),
+                                                        ("CLOSE", ms("2025-03-27 09:00"))]))
+        self.assertEqual([item["reason"][:22] for item in found["uncovered"]["AERGOUSDT"]],
+                         ["no notice states a lau", "no notice states a set"])
+        lifecycle.validate_lifecycle(found["manifest"], "2025-03-01", found["files"])
+        # with its launch clock the relaunched span starts there, and its own uncovered end still leaves it out
+        relaunched = self.build({"AERGOUSDT": [(first[0], ms("2025-04-16 11:00")), second]}, delist, launch)
+        self.assertEqual([item["instrument_id"] for item in relaunched["manifest"]["episodes"]],
+                         ["AERGOUSDT-E1-PERP.BINANCE"])
+        self.assertEqual(relaunched["unused"], ["i" * 32], "a launch clock no listed span starts at is cited by none")
+        # trading on after a noticed relaunch, that span is listed from its launch clock
+        trading = self.build({"AERGOUSDT": [(first[0], ms("2025-04-16 11:00"))]}, delist, launch)
+        self.assertEqual([(item["instrument_id"], item["start_ns"] // 10**6, item["sources"])
+                          for item in trading["manifest"]["episodes"]][1:],
+                         [("AERGOUSDT-E2-PERP.BINANCE", ms("2025-04-16 11:00"), ["binance-" + "i" * 32 + ".json"])])
 
 
 if __name__ == "__main__":
