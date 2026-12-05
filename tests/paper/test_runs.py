@@ -183,7 +183,7 @@ class SealCollectTests(unittest.TestCase):
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
-    def start(self, root, failing):
+    def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         row = {"paper_id": 7, "write_status": "written", "source_sha256": "s" * 64, "ledger_commit": "l"}
         found = {"source_sha256": "s" * 64, "source": RECOVERING, "entry_class": "Fixture"}
@@ -198,7 +198,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
-                mock.patch.object(runs, "seal", return_value={"paper_id": 7}) as seal:
+                mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
                              pool=True)
         return caught, seal
@@ -209,6 +209,15 @@ class StartFailureTests(unittest.TestCase):
         self.assertEqual(refusal.code, "PAPER_START_FAILED")
         self.assertEqual(seal.call_args.args[1], 7)
         self.assertIn("No space left on device", seal.call_args.kwargs["start_error"])
+
+    def test_docker_lost_while_sealing_still_answers_written(self):
+        """The declaration is written before the seal: a seal whose container sweep loses Docker (#4133) must not turn
+        the answer into RUNTIME_UNAVAILABLE / not_written."""
+        lost = runs.refuse("RUNTIME_UNAVAILABLE", "Cannot connect to the Docker daemon")
+        with tempfile.TemporaryDirectory() as name:
+            refusal, _ = self.start(Path(name) / "7", OSError("docker run failed"), sealing=lost)
+        self.assertEqual((refusal.code, refusal.write_status, refusal.missing), ("PAPER_START_FAILED", "written", ("7",)))
+        self.assertIn("Cannot connect to the Docker daemon", str(refusal))
 
     def test_a_directory_left_from_before_seals_start_failed(self):
         with tempfile.TemporaryDirectory() as name:

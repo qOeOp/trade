@@ -11,6 +11,7 @@ reports and comparison.json stay in a new temporary directory (docs/plans/paper-
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 import itertools
 import json
 from pathlib import Path
@@ -45,26 +46,46 @@ def recovery_declared(lines: list[dict]) -> bool | None:
     return found if isinstance(found, bool) else None
 
 
-def held_since(lines: list[dict]) -> int | None:
+@dataclass
+class Fell:
+    """The wall times of the `resumed` lines the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal`
+    and then went on (a later `bar`): the journal read line by line, bars included (see), so a reader that keeps no
+    bars (paper.journal.Journal) applies the same rule as one that reads them all."""
+    held: set[int] = field(default_factory=set)
+    resumed: int | None = None
+    state: str = ""  # "resumed" on the line after a `resumed`, "refused" after its refusal until a bar
+
+    def see(self, line: dict) -> None:
+        kind = line["kind"]
+        if kind == "resumed":
+            self.resumed, self.state = line.get("wall_ns"), "resumed"
+        elif self.state == "resumed":
+            self.state = "refused" if kind == "refusal" and line.get("code") == "PAPER_RECOVERY_UNAVAILABLE" else ""
+        elif self.state == "refused" and kind == "bar" and isinstance(self.resumed, int):
+            self.held.add(self.resumed)
+            self.state = ""
+
+
+def fell(lines: list[dict]) -> set[int]:
+    found = Fell()
+    for line in lines:
+        found.see(line)
+    return found.held
+
+
+def held_since(lines: list[dict], held: set[int] | None = None) -> int | None:
     """When the run was first held (engine.paper_session, held): the wall time of its first `resumed` for a source
     without the recovery protocol (the runner's verdict on the `started` line, recovery_declared), and for one with it
     the first `resumed` the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal` and then went on (a
     later `bar`): a recovery that crossed a funding settlement (Session.hold). A refused recovery stops without a bar.
-    Derived from the journal; a run with no verdict is not taken as held."""
+    Derived from the journal; a run with no verdict is not taken as held. `held` is Fell's reading of the whole
+    journal, for a reader whose `lines` leave the bars out (paper.journal.Journal); default fell(lines)."""
+    held = fell(lines) if held is None else held
     declared = recovery_declared(lines)
     if declared is None:
         return None
-    for index, line in enumerate(lines):
-        if line["kind"] != "resumed":
-            continue
-        if declared is False:
-            return line["wall_ns"]
-        following = lines[index + 1:]
-        if (following and following[0]["kind"] == "refusal" and following[0].get("code") == "PAPER_RECOVERY_UNAVAILABLE"
-                and any(item["kind"] == "bar" for item in itertools.takewhile(
-                    lambda item: item["kind"] != "resumed", following))):
-            return line["wall_ns"]
-    return None
+    return next((line["wall_ns"] for line in lines
+                 if line["kind"] == "resumed" and (declared is False or line.get("wall_ns") in held)), None)
 
 
 def _held_resumes(lines: list[dict], held: int) -> list[tuple[int, int, int]]:

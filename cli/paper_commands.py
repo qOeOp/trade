@@ -86,7 +86,8 @@ COMMANDS = [
         "--universe, and no research replay of the candidate); "
         "PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or on_load); "
         "UNKNOWN_CANDIDATE, BAD_REF; RUNTIME_UNAVAILABLE; LEDGER_KIND (--ledger is not a Paper database); "
-        "PAPER_START_FAILED (the containers did not start; the run is sealed with START_FAILED, write_status written)"),
+        "PAPER_START_FAILED (the containers did not start; the run is declared, write_status written, and sealed with "
+        "START_FAILED unless sealing failed too, which the message names: then `paper seal` it once Docker answers)"),
          PAPER, MARKET, MARKET_DAY, option("--candidate", required=True, help=CANDIDATE_HELP),
          one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT (default: the contracts of "
                                                     "the candidate's last research replay)"),
