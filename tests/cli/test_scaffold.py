@@ -59,7 +59,8 @@ class ScaffoldTests(unittest.TestCase):
 
     def test_a_name_python_reads_otherwise_is_no_class_name_and_writes_no_scaffold(self):
         root = tempdir(self.addCleanup, prefix="scaffold-")
-        for name in ("class", "None", "lambda", "\uff43lass", "Not A Class"):  # a keyword, a fullwidth "c"
+        for name in ("class", "None", "lambda", "\uff43lass", "Not A Class",  # a keyword, a fullwidth "c"
+                     "Position", "MINUTE_NS", "Strategy", "str"):  # a name the stub's own code reads
             with self.subTest(name=name):
                 caught = refused(research_commands.candidate_new, str(root / "w"), "fresh", name, error=Refusal)
                 self.assertEqual(caught.code, "ENTRY_CLASS_INVALID")

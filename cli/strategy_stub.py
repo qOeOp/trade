@@ -1,5 +1,7 @@
 """The new strategy file `candidate new` writes, formatted with its duty header and entry class."""
 
+import symtable
+
 STRATEGY_STUB = '''{header}
 from decimal import Decimal
 
@@ -90,3 +92,20 @@ class {entry_class}(Strategy):
         """Self-check hook: every finding returned, and every denied or rejected order, makes the run invalid."""
         return []
 '''
+
+
+def _global_names(source: str) -> frozenset[str]:
+    """Every name the source binds at module level or a function of it reads as a global (builtins included)."""
+    names: set[str] = set()
+    tables = [symtable.symtable(source, "strategy.py", "exec")]
+    while tables:
+        table = tables.pop()
+        tables.extend(table.get_children())
+        names.update(symbol.get_name() for symbol in table.get_symbols()
+                     if table.get_type() == "module" or symbol.is_global())
+    return frozenset(names)
+
+
+_PLACEHOLDER = "EntryClassPlaceholder"
+# An entry class named like one of these rebinds what the stub's own code reads (#4416).
+STUB_NAMES = _global_names(STRATEGY_STUB.format(header='""""""', entry_class=_PLACEHOLDER)) - {_PLACEHOLDER}
