@@ -7,7 +7,7 @@
 1. 图由产品命令 `research graph` 只从账本读出：只组合产品已有的读取函数、不加自己的规则，同一账本提交永远得到同一张图；图里带该提交上这条路线生效的两个用户目标，从账本读出。
 2. 图须通过 `ide.py check`；不为迁就数据放宽格式。
 3. 用户在 compose 部署上打开 `http://127.0.0.1:8765/`（`?line=`、`since=`，或 `at=` 看固定版本）；它读活动账本的头，写入提交后就显示。
-4. 新渲染器只读视图模型；新图表是新的 widget 类型；图的新事实是新的格式版本，格式、`research graph`、布局、对比与 product-doctor 的反向测试一起改。
+4. 新渲染器只读视图模型；新图表是新的 widget 类型；图的新事实是新的格式版本，格式、`research graph` 与布局一起改。
 
 ## 工具：ide
 
@@ -17,7 +17,6 @@
 | 格式 | graph.json（research-graph@4）→ 问题清单 | 图的形状（schema/graph.schema.json） |
 | 布局 | graph.json → view.json（research-graph-view） | 画什么、放在哪，以行和本线自己的试验为单位（本线第 n 个试验在 n，标签是它的试验编号），不含像素；按 widget 分块，每种类型一块（summary、lineage、progress、scatter、table、notes、candidate-detail、sources） |
 | 渲染 | view.json → 页面 | 像素、颜色、文字与交互；web 渲染器是一个 HTML 页面和它引用的带哈希文件，源码一变就重建 |
-| 对比 | 两份 graph.json → 差异 | 哪些事实不同，不做归类（供 product-doctor 的反向测试） |
 
 阶段之间只通过这些文档交接，任一阶段可单独替换。渲染器只有一个；另加的渲染器（如经 HTTP 发送 widget 文档的 server，只提供视图、不读写账本）读取同样的 widget。
 
