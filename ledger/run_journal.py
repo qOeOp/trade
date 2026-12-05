@@ -384,7 +384,8 @@ def late_bars(lines: Iterable[dict]) -> int:
     UTC days at a time, at most LATE_CLOSES of them per pass over the journal: a seal never holds the run's closes."""
     per_day = Counter(line["ts_event"] // DAY_NS for line in lines
                       if line["kind"] == "bar" and isinstance(line.get("ts_event"), int))
-    late, days, closes = 0, set(), 0
+    days: set[int] = set()
+    late = closes = 0
     for day in sorted(per_day):
         if days and closes + per_day[day] > LATE_CLOSES:
             late += _late_bars_closing(lines, days)
