@@ -273,8 +273,8 @@ the user's 15% maximum-drawdown target, or a tighter share the run was prepared 
 with `stop_reason` `drawdown`, writes the account read beside it, is not a failure, and never trades again. With a
 position open and no equity read for 60 seconds the brake cannot be applied: the run stops, failed
 (`drawdown_unverified`); so does a position with no mark price of its contract for 60 seconds (`mark_missing`). The cash floor is 85% of
-the USDT wallet at the first arming: each entry still needs
-that much USDT wallet and available cash, a last line should the brake fail. The brake does not bound a gap or a
+the USDT wallet at the first arming: the start needs that much USDT wallet and available cash, each later entry
+that much USDT wallet, a last line should the brake fail. The brake does not bound a gap or a
 rejected close; a trigger makes one close attempt. Do not transfer or trade by hand during a run.
 
 Each entry's account read and the connection's comparisons also bound the clock (`LIVE_CLOCK`): an entry that passes
