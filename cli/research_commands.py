@@ -676,7 +676,7 @@ COMMANDS = [
         "product_commit, comparison_source_sha256, availability, evidence (paired daily log difference, intervals, p, "
         "design), attribution (headline, slices, predictions, trade_pairs), limitations; a registration without "
         "a control gives evidence and attribution null with a reason; large (one entry per trade pair)",
-        "REGISTRATION_INVALID (no such research registration); RUN_NOT_IN_GRID; UNKNOWN_RUN; RUN_NOT_PASSED, "
+        "REGISTRATION_UNKNOWN (no such research registration); RUN_NOT_IN_GRID; UNKNOWN_RUN; RUN_NOT_PASSED, "
         "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (either side); CLOCK_MISMATCH; "
         "COMPARISON_UNAVAILABLE (too few usable days)"), LEDGER,
          option("--registration", required=True, type=int, help="research registration ID"),

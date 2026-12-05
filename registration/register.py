@@ -655,14 +655,15 @@ def load_registration(conn: db.LedgerConnection, registration_id) -> dict:
     """One research registration: {registration_id, line_id, retry_of, control_trial_id, comparison (the
     design's DESIGN_KEYS, or None), execution {image_ref, image_digest, market_day, universe_rule,
     lifecycle_bundle, export_sha256, comparable_config_sha256}, body, grid [{candidate, source_sha256,
-    source_review_id}], parent (strategy_id@revision or None), change, created_at}; REGISTRATION_INVALID when
+    source_review_id}], parent (strategy_id@revision or None), change, created_at}; REGISTRATION_UNKNOWN when
     there is none."""
     if not isinstance(registration_id, int) or isinstance(registration_id, bool):
         raise _invalid(f"{registration_id!r} is no registration_id", str(registration_id))
     row = conn.one(f"SELECT {', '.join(REGISTRATION_COLUMNS)} FROM research_registration WHERE registration_id = %s",
                    (registration_id,))
     if row is None:
-        raise _invalid(f"no research registration {registration_id}", str(registration_id))
+        raise refuse("REGISTRATION_UNKNOWN", f"no research registration {registration_id}",
+                     missing=(str(registration_id),))
     points = conn.dicts("SELECT g.source_sha256, g.source_review_id, c.strategy_id, c.revision, c.parent_source_sha256, "
                         "c.difference FROM registration_grid_point g JOIN candidate c ON c.source_sha256 = "
                         "g.source_sha256 WHERE g.registration_id = %s ORDER BY c.strategy_id, c.revision",
