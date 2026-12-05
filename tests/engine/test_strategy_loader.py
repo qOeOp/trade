@@ -357,6 +357,32 @@ class StrategyLoaderTests(unittest.TestCase):
                     continue
                 self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
 
+    def test_super_or_a_strategy_class_reaching_a_data_command_is_refused(self):
+        """engine.strategy.Subscriptions, history.Warming and Paper sit before the source: a subscribe_*,
+        unsubscribe_* or request_* reached through super() or a strategy class resolves past them to the native
+        Strategy, so replay, Paper and Live could warm or stream differently with no breach recorded (#4500)."""
+        for body, code in (("        self.subscribe_bars(order)\n", None),
+                           ("        self.request_bars(order)\n", None),  # refused at run time, on the instance
+                           ("        super().on_start()\n", None),
+                           ("        super().request_bars(order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        Strategy.request_bars(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        ProbeStrategy.subscribe_quotes(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        super().subscribe_bars(order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        super(ProbeStrategy, self).unsubscribe_bars(order)\n",
+                            "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        trading.Strategy.request_instrument(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
+                           ("        super().submit_order(order)\n", "ORDER_RULE")):
+            changed = (SOURCE.replace("from nautilus_trader.trading import Strategy\n",
+                                      "import nautilus_trader.trading as trading\nfrom nautilus_trader.trading import Strategy\n")
+                       + f"\n    def send(self, order):\n{body}\n")
+            with self.subTest(body=body):
+                self.source.write_text(changed)
+                digest = hashlib.sha256(changed.encode()).hexdigest()
+                if code is None:
+                    self.load(digest=digest)
+                    continue
+                self.assertEqual(refused(self.load, digest=digest, error=Refusal).code, code)
+
     def test_a_strategy_class_reached_as_a_value_is_refused(self):
         """A class object the source never names (a classmethod's cls, a nested or aliased base, a class hook) holds
         the native commands unbound as well; a helper class of its own keeps its own super() (#3793)."""
