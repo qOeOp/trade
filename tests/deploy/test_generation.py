@@ -187,6 +187,7 @@ class Live:
     def __init__(self):
         self.busy = False
         self.inspected: list[str] = []
+        self.changed = lambda: False  # whether the account lock changed since the barrier admitted the hold
 
     def prepare(self, owner, target):
         pass
@@ -196,7 +197,11 @@ class Live:
         self.inspected.append(name)
         if self.busy:
             raise LiveBusy("a Live run holds the account")
-        yield lambda: None
+
+        def held():
+            if self.changed():
+                raise RuntimeError("Live account lock identity changed during release")
+        yield held
 
 
 class GenerationTests(unittest.TestCase):
@@ -410,6 +415,14 @@ class GenerationTests(unittest.TestCase):
             self.assertLessEqual(self.docker.seconds, minutes * 60 / 2,
                                  "the rest of a tick (preparing, Live's inspection) needs the other half")
         self.assertEqual(self.journal()["phase"], "done")
+
+    def test_a_live_lock_changed_during_the_stops_refuses_the_archive(self):
+        self.live.changed = lambda: any(call[0] == "stop" and call[-1] == LEDGER for call in self.docker.calls)
+        with self.assertRaisesRegex(RuntimeError, "account lock identity changed"):
+            self.due()
+        self.assertFalse([call for call in self.docker.calls if generation.ARCHIVER_SCRIPT in call])
+        self.assertIn(VOLUME, self.docker.volumes)
+        self.assertEqual(self.journal()["phase"], "archiving")
 
     def test_the_volume_stays_until_its_paper_database_is_archived(self):
         with patch.object(generation.tarfile, "open", side_effect=OSError("no space left")), self.assertRaises(OSError):
