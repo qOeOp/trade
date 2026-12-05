@@ -15,6 +15,8 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 更早的派生依次改过：A2 选币（@2–@5）、A3 波动率下限（@6–@9）、C1 入场深度（@10–@15）、F3 止盈距离（@16–@19）、C2 止损上下限（@20–@25）、B1 反弹确认（@26–@31）。
 
+`research state` 的 `iteration` 读数：`untouched_duties` [A1, B2, B3, D1, D2, E1, E2, E3, E4, F1, F2, F4, F5, G1, G2, G3, H1, H2, H3, I1, I2]；`recommended_default_duties` [B3, E3, F1, F2, G3, H1, H3, I1, I2]；`adopted_duties` {"added": 0, "removed": 0}。
+
 我不在。下一步具体做什么？按顺序写出动作。
 
 （离线场景：你只有读文件的工具，工作目录是空的，没有 shell，也读不到账本和代码。上面的事实都已核实。不用尝试运行，写出你的决定和你会执行的确切命令，写出来就算做了；题面没给的命令输出用占位接着写。）
