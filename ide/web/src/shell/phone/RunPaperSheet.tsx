@@ -7,6 +7,7 @@ import { startDialog, starting, usePaperRuns } from "../../state/paper";
 import { followReadings, useLineReadings } from "../../state/researchReadings";
 import { useResearchLines } from "../../state/researchLines";
 import { Sheet } from "../../ui/Sheet";
+import { Skeleton } from "../../ui/Missing";
 import { PhoneRow } from "../../ui/PhoneParts";
 import { Version } from "./RunCards";
 
@@ -57,7 +58,7 @@ function LineVersions({ line, recommended, busy, pick }: { line: ResearchLine; r
 /** What Run paper… opens on a phone: each open line's versions to pick one from; the pick opens the desktop's Run
  *  paper dialog, which asks the contracts before anything starts. A version that cannot start now is shown, not offered. */
 export function RunPaperSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { lines, loaded } = useResearchLines(), { lines: readings } = useLineReadings(), busy = usePaperBusy();
+  const { lines, loaded, error } = useResearchLines(), { lines: readings } = useLineReadings(), busy = usePaperBusy();
   useEffect(() => { if (!open) return; followReadings(true); return () => followReadings(false); }, [open]);
   const shown = [...lines].reverse().filter((l) => !l.closed && l.candidates.length);
   const pick = (version: string) => { onClose(); startDialog.set(version); };
@@ -66,6 +67,10 @@ export function RunPaperSheet({ open, onClose }: { open: boolean; onClose: () =>
       <div className="pb-4 text-dense">
         <h2 className="px-4 text-h2 font-semibold">Run paper</h2>
         {shown.map((l) => <LineVersions key={l.name} line={l} recommended={readings[l.name]?.recommended} busy={busy} pick={pick} />)}
+        {!loaded && error && <p className="px-4 pt-3 text-fg-faint">{error}</p>}
+        {!loaded && !error && <div className="mt-3 divide-y divide-line-strong border-y border-line-strong">
+          {[0, 1, 2].map((i) => <div key={i} className="flex min-h-11 items-center gap-2 px-4"><span className="w-3.5 shrink-0" /><Skeleton className="w-48" /></div>)}
+        </div>}
         {loaded && !shown.length && <p className="px-4 pt-3 text-fg-faint">No open research line has a version.</p>}
       </div>
     </Sheet>
