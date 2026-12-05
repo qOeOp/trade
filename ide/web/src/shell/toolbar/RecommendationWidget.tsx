@@ -24,7 +24,7 @@ export function RecommendationWidget() {
         The latest recommendation names {summary.recommended}, but its latest research run no longer carries economic evidence.</p>}
       <DropdownLabel>
         Recommended versions · newest first
-        {summary.trial_counts && ` · picked from ${summary.trial_counts.research_trials} runs`}
+        {summary.trial_counts && ` · picked from ${plural(summary.trial_counts.research_trials, "run")}`}
         {summary.runs_since_recommendation_changed != null && ` · unchanged for ${summary.runs_since_recommendation_changed}`}
       </DropdownLabel>
       {history.map((t, i) => {
