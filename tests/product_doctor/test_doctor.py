@@ -425,11 +425,18 @@ class DoctorTests(unittest.TestCase):
                   "import subprocess; from shop import price; open('page.txt', 'w').write(str(price.total(2))); "
                   "print(subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout)")
         row = doctor.rows(self.evidence)[-1]
-        self.assertEqual(row["tree"], self.broken)
         self.assertEqual((self.evidence / row["output"]).read_text().strip(), self.broken)
-        self.assertEqual((row["exit"], row["reached"]), (0, ["shop/price.py"]))
+        self.assertEqual((row.get("tree"), row["exit"], row["reached"]), (self.broken, 0, ["shop/price.py"]))
         self.assertIsNotNone(row["artifact_sha256"])
         self.assertFalse((self.repo / page).exists())  # the caller's checkout is left alone
+        (self.repo / "extra").mkdir()  # a package only the caller's checkout holds, on its import path
+        (self.repo / "extra/__init__.py").write_text("")
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):
+            self.call("run", "gates", "shop:failed", "--", sys.executable, "-c", "import extra")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 1)
+        with mock.patch.dict(os.environ, {"PYTHONPATH": str(self.repo)}):  # unless the command goes there
+            self.call("run", "gates", "shop:failed", "--", "sh", "-c", f"cd '{self.repo}' && '{sys.executable}' -c 'import extra'")
+        self.assertEqual(doctor.rows(self.evidence)[-1]["exit"], 0)
 
     def test_a_themed_audit_is_judged_only_against_the_scope_it_declared_first(self):
         with self.assertRaises(SystemExit):

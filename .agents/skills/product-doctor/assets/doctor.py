@@ -164,6 +164,12 @@ except ModuleNotFoundError as error:
     sys.modules["sitecustomize"] = me
 finally:
     sys.path[:] = path
+# A run's other checkouts of this repository (an editable install's .pth, the caller's PYTHONPATH) import nothing,
+# but the one a command went into.
+cwd = os.path.join(os.path.realpath("."), "")
+hidden = {os.path.realpath(entry) for entry in os.environ.get("DOCTOR_HIDDEN", "").split(os.pathsep)
+          if entry and not cwd.startswith(os.path.join(os.path.realpath(entry), ""))}
+sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry or ".") not in hidden]
 '''
 
 # A run's or probe's Node processes load it first (NODE_OPTIONS): a test runner, a test, and what either starts note
@@ -844,8 +850,10 @@ def run(args: argparse.Namespace) -> None:
         try:
             # A group of its own, so that what the command leaves in it is told from every other process; output to a
             # file, which no process it leaves holds open for the run to wait on.
+            hidden = os.pathsep.join(str(home) for home in checkouts() if home.resolve() != root)
             started = subprocess.Popen(piped(args.command), cwd=root, stdout=kept, stderr=subprocess.STDOUT,
-                                       env={**os.environ, **environment}, start_new_session=True)
+                                       env={**os.environ, **environment, "DOCTOR_HIDDEN": hidden},
+                                       start_new_session=True)
         except OSError as error:
             kept.write(str(error).encode())
         else:
