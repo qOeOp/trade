@@ -218,6 +218,16 @@ class StartFailureTests(unittest.TestCase):
         self.assertEqual(refusal.code, "PAPER_START_FAILED")
         self.assertIn("FileExistsError", seal.call_args.kwargs["start_error"])
 
+    def test_a_duration_below_one_second_is_a_usage_error_before_the_ledger_or_docker(self):
+        """#4178: it was checked after the runtime image and Docker's containers, so Docker down answered first."""
+        profile = SimpleNamespace(database="paper", service_root=Path("/nonexistent"))
+        with mock.patch.object(runs.db, "connect", side_effect=AssertionError("ledger reached")), \
+                mock.patch.object(runs.image, "resolve", side_effect=AssertionError("image reached")), \
+                mock.patch.object(runs, "containers", side_effect=AssertionError("docker reached")):
+            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
+                             research=profile)
+        self.assertEqual(caught.code, "USAGE_ERROR")
+
 
 @unittest.skipUnless(BINARY, SKIP)
 class RefusedStartWritesNothingTests(unittest.TestCase):
