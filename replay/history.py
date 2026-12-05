@@ -18,17 +18,21 @@ Segments replay several at once, as many as Docker's memory has room for: each s
 run one after another, so a segment starts while the limits of those running and its own fit in the Docker
 engine's memory, less what its running containers held when the test began and `MARGIN`, and the first always
 starts. A segment killed at a limit below the stage limit (STAGE_MEMORY_LIMIT) is replayed again at once at the
-whole stage limit. Each segment exports its own inputs into a fresh directory and seals through replay.entry.seal, whose
-ledger writes rerun on a concurrent commit; the segments start in the order above, and what ran is returned in
+whole stage limit. The segments of one window, selection, lifecycle bundle and flags share one export into a fresh
+directory, exported by the first of them to start and removed once the last has sealed (#4552: participants replay
+one segment over the same inputs; their mounts are read-only), and each seals through replay.entry.seal, whose
+ledger writes rerun on a concurrent commit; the segments start in the order above, those of one export together from the first of them, and what ran is returned in
 that order whatever finished first.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 import contextlib
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import date, timedelta
+import json
 import math
 import re
 import subprocess
@@ -165,10 +169,68 @@ class _Stages:
                 seams.current.stop(name)
 
 
-def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, stages: _Stages,
-             memory: int) -> dict:
+def _export_key(window: dict, selection, lifecycle_bundle: str | None, flags: dict) -> str:
+    """The key of a segment's inputs: its window, selection, lifecycle bundle and include_* flags, the arguments of
+    registration.inputs.market_inputs besides the market day every segment of a call shares."""
+    span = {"start": clock.moment_ns(window["input_start"]), "trade_start": clock.moment_ns(window["trade_start"]),
+            "end": clock.moment_ns(window["trade_end"])}
+    return json.dumps([span, selection, lifecycle_bundle, flags], sort_keys=True)
+
+
+def _planned_key(conn: db.LedgerConnection, item: dict) -> str | None:
+    """The export key `item` (of lines.history_plan) will have, read from its research run's coverage receipt (the
+    input identity's selection and lifecycle bundle, execution.recorded_inputs' flags); None when it is unreadable,
+    so the segment exports alone and refuses as it would have."""
+    try:
+        coverage = execution.recorded_coverage(conn, item["trial_id"])
+        flags = execution.recorded_inputs(coverage)
+    except Refusal:
+        return None
+    selection = flags.pop("selection")
+    return _export_key(item["window"], selection, coverage["input_identity"].get("lifecycle_bundle"), flags)
+
+
+class _Exports:
+    """The inputs one history test exports, each once per key (_export_key) and shared by the segments it is
+    planned for (`uses`): a segment replays only its window, so participants of one selection, lifecycle bundle and
+    flags read the same export (#4552). An export is removed once the last segment planned on it is `done` (or at
+    `close`); an export that raises is not kept, so the next segment of its key exports again. A segment whose
+    key differs from the planned one (None: unreadable) exports alone."""
+
+    def __init__(self, uses: dict[str, int]):
+        self.lock, self.uses = threading.Lock(), dict(uses)
+        self.held: dict[str, dict] = {}
+        self.locks = {key: threading.Lock() for key in uses}
+
+    def get(self, planned: str | None, key: str, export: Callable[[], dict]) -> tuple[dict, bool]:
+        """(the inputs of `key`, whether the caller alone holds them and removes them)."""
+        if planned != key or planned is None:
+            return export(), True
+        with self.locks[key]:
+            if key not in self.held:
+                self.held[key] = export()
+            return self.held[key], False
+
+    def done(self, planned: str | None) -> None:
+        if planned is None:
+            return
+        with self.lock:
+            self.uses[planned] -= 1
+            last = self.uses[planned] == 0
+        if last:
+            with self.locks[planned]:
+                registration_inputs.cleanup(self.held.pop(planned, None))
+
+    def close(self) -> None:
+        for key in list(self.held):
+            with self.locks[key]:
+                registration_inputs.cleanup(self.held.pop(key, None))
+
+
+def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
+             exports: _Exports, stages: _Stages, memory: int) -> dict:
     """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
-    stages are limited to `memory` bytes."""
+    stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it."""
     with db.connect(ledger, "reader") as conn:
         stored = metrics.load_run(conn, item["trial_id"])
         revision = strategies.candidate_by_sha(conn, item["source_sha256"])
@@ -179,18 +241,20 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
             "trade_start": clock.moment_ns(window["trade_start"]), "end": clock.moment_ns(window["trade_end"])}
     # The segment changes only the window: the image must give the run's configuration otherwise unchanged.
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
-    exported = None
+    selection = dict(recorded["selection"])
+    key = _export_key(window, selection, recorded.get("lifecycle_bundle"), flags)
+    exported, own = None, False
     try:
-        exported = registration_inputs.market_inputs(
-            market, market_day, span, dict(recorded["selection"]), recorded.get("lifecycle_bundle"), True, ledger,
-            **flags)
+        exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
+            market, market_day, span, dict(selection), recorded.get("lifecycle_bundle"), True, ledger, **flags))
         if stages.stopped:
             raise KeyboardInterrupt
         sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None, None,
                             market=market, history=line_id,
                             comparable_config=trials.comparable_config_sha256(effective), memory=memory)
     finally:
-        registration_inputs.cleanup(exported)
+        if own:
+            registration_inputs.cleanup(exported)
     return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
 
@@ -227,24 +291,32 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                                     -(order[item["trial_id"]] or 0), item["trial_id"]))
         chosen = todo[:limit]
         needs = _needs(conn, chosen, covered["members"]) if chosen else []
+        planned = [_planned_key(conn, item) for item in chosen]
     ran = []
     if chosen:
         total, held = (memory or engine_memory)()
         room, stages = total - held - MARGIN, _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
-        queue = list(range(len(chosen)))  # segments to start, in order
+        # Segments to start: in order, but those of one export key together from the first of them, so an export
+        # is held while its segments run, not from the first participant's segment to the last one's.
+        first = {key: index for index, key in reversed(list(enumerate(planned)))}
+        queue = sorted(range(len(chosen)), key=lambda index: (
+            index if planned[index] is None else first[planned[index]], index))
         running: dict[Future, int] = {}  # running attempts' segments
+        exports = _Exports(Counter(key for key in planned if key is not None))
 
         def failed() -> bool:
             return any(slot is not None and slot.done() and slot.exception() is not None for slot in slots)
-        with seams.use(run=stages.run), ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool:
+        with (contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
+              ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
+            cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
             try:
                 while queue or running:
                     while (queue and not failed() and (
                             not running or sum(needs[index] for index in running.values()) + needs[queue[0]] <= room)):
                         index = queue.pop(0)
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
-                                              stages, needs[index])
+                                              planned[index], exports, stages, needs[index])
                         slots[index], running[attempt] = attempt, index
                     if not running:
                         break
@@ -256,6 +328,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                                 and needs[index] < container.STAGE_MEMORY_BYTES):
                             needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
                             queue.insert(0, index)
+                        else:
+                            exports.done(planned[index])
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise
@@ -265,7 +339,9 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
             if failure is not None:
                 raise failure
         ran = [future.result() for future in started]
-    rest = todo[len(ran):]
+        rest = [item for item, slot in zip(chosen, slots, strict=True) if slot is None] + todo[len(chosen):]
+    else:
+        rest = todo
     return {"line": record["name"], "market_day": market_day, "ran": ran,
             "left": sum(item["done"] is None for item in rest),
             "invalid_left": sum(item["done"] is not None for item in rest),

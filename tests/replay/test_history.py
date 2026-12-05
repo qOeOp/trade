@@ -3,8 +3,10 @@ the line-close requirement and the reading."""
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import replace
 from datetime import date, datetime
+from pathlib import Path
 import math
 import random
 import statistics
@@ -967,6 +969,50 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(parallel_rows, serial_rows, "item by item the same sealed status, reading and fingerprints")
         self.assertTrue(all(row["status"] == "passed" for row in serial_rows))
 
+    def test_participants_of_a_segment_share_one_export(self):
+        """#4552: two participants of one selection replay each segment over the same inputs, exported once and
+        removed once both have sealed, at one export_sha256 per segment as before; their segments start together, so
+        one at a time holds one export on disk, not one per segment."""
+        for width in (1, 3):
+            world = self.world(f"history-shared-{width}")
+            export, calls, roots, most = world.market.export_catalogs, [], [], [0]
+
+            def counted(*args, **kwargs):
+                found = export(*args, **kwargs)
+                calls.append(args[2:4])
+                roots.append(found["root"])
+                most[0] = max(most[0], sum(Path(root).exists() for root in roots))
+                return found
+            with patch.object(world.market, "export_catalogs", counted):
+                done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
+                                           memory=self.memory(width))
+            self.assertEqual(len(done["ran"]), 6)
+            self.assertEqual([item["segment"] for item in done["ran"]], [item["segment"] for item in done["ran"][:3]] * 2,
+                             "returned participant by participant, as planned")
+            self.assertTrue(all(item["status"] == "passed" for item in done["ran"]))
+            self.assertEqual((len(calls), len(set(calls))), (3, 3), "one export per segment, not per pair")
+            self.assertFalse([root for root in roots if Path(root).exists()], "every shared export is removed")
+            if width == 1:
+                self.assertEqual(most[0], 1, "one export on disk at a time")
+            hashes = world.conn.rows("SELECT trade_start, COUNT(*), COUNT(DISTINCT export_sha256) FROM trial "
+                                     "WHERE purpose = 'history' GROUP BY trade_start")
+            self.assertEqual(sorted((count, distinct) for _, count, distinct in hashes), [(2, 1)] * 3)
+
+    def test_an_unreadable_research_run_lets_the_segments_before_it_seal(self):
+        """#4552 doctor check: a participant's run is read when its segment starts, so one that cannot be replayed
+        refuses there and the segment started before it seals, as before."""
+        world = self.world("history-unreadable")
+        stored_runner_argv = history.reproduce.stored_runner_argv
+        unreadable = world.conn.rows("SELECT MIN(trial_id) FROM trial WHERE purpose = 'research'")[0][0]  # the second by Sharpe
+
+        def refusing(stored, *args):
+            if stored["trial"]["trial_id"] == unreadable:
+                raise RuntimeError("unreadable run")
+            return stored_runner_argv(stored, *args)
+        with patch.object(history.reproduce, "stored_runner_argv", refusing), self.assertRaises(RuntimeError):
+            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))
+        self.assertEqual(len(self.sealed(world)), 1, "the segment started before the refusing one sealed")
+
     def test_segments_reserving_their_derived_bound_share_one_stage_limit(self):
         """#4551: on room for one 16 GiB stage, segments whose research runs bound them far lower run together; a
         research run recorded as a quote replay, which no measurement bounds, reserves the whole limit and runs
@@ -1014,12 +1060,16 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def test_a_failing_segment_lets_the_others_seal_and_a_rerun_resumes(self):
         world = self.world("history-resume")
         line = world.line["line"]
-        export, failed = world.market.export_catalogs, threading.Event()
+        export, failed, started = world.market.export_catalogs, threading.Event(), threading.Barrier(2)
 
         def flaky(market_day, symbols, start_ns, end_ns, *args, **kwargs):
             if not failed.is_set():
-                failed.set()
-                raise RuntimeError("export failed")
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    # the three segments room admits have started (the first two share one export); the barrier
+                    # picks one of the two exports to fail
+                    if started.wait(timeout=10) == 0:
+                        failed.set()
+                        raise RuntimeError("export failed")
             return export(market_day, symbols, start_ns, end_ns, *args, **kwargs)
         with patch.object(world.market, "export_catalogs", flaky):
             with self.assertRaises(RuntimeError):
