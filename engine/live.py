@@ -216,7 +216,7 @@ def start(args, manifest: dict, credentials, session: Session, resuming: bool) -
     session.account_reader = observer
     try:
         clock = observer.clock() if args.mode in ("preflight", "run") else None
-        snapshot = observer.snapshot(manifest["symbols"])
+        snapshot = observer.snapshot(manifest["symbols"], fees=True)
         read_ns = time.time_ns()
         if clock is not None:
             snapshot["clock"] = clock

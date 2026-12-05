@@ -13,7 +13,7 @@ from unittest.mock import patch
 import urllib.error
 import urllib.parse
 
-from engine import binance_ban, klines
+from engine import binance_ban, klines, rest_pace
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import (
     require_clock, require_own_symbol,
@@ -478,6 +478,70 @@ class ReadOnlyVenueTest(unittest.TestCase):
         self.assertIn("signature=", seen[-1].full_url)
         self.assertNotIn("hidden", str(caught))
         self.assertNotIn("signature", str(caught))
+
+
+class ReadWeightTest(unittest.TestCase):
+    """Account reads weigh what Binance counts (#4225) and wait for its 2 400 a minute, beside the warm-up's half."""
+
+    SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"]
+
+    def setUp(self):
+        rest_pace.clear()
+        self.addCleanup(rest_pace.clear)
+        self.now = 0.0
+        self.sent: list[tuple[float, str, int]] = []  # (when, path, Binance's weight)
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        paced = patch("engine.rest_pace.time", clock)
+        paced.start()
+        self.addCleanup(paced.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def client(self) -> BinanceReadOnly:
+        snapshot, _ = fixture()
+        details = snapshot["symbols"]["BTCUSDT"]
+        answers = {"/fapi/v2/account": snapshot["account"], "/fapi/v1/accountConfig": snapshot["config"],
+                   "/fapi/v3/positionRisk": [], "/fapi/v1/openOrders": [], "/fapi/v1/openAlgoOrders": [],
+                   "/fapi/v1/exchangeInfo": {"symbols": [{"symbol": name} for name in self.SYMBOLS]},
+                   "/fapi/v1/symbolConfig": details["config"], "/fapi/v1/premiumIndex": details["mark"],
+                   "/fapi/v1/commissionRate": {"makerCommissionRate": "0.0002", "takerCommissionRate": "0.0005"},
+                   BinanceReadOnly.TIME: {"serverTime": 1}}
+        # Binance's published weights, independent of engine.rest_pace's table
+        weights = {"/fapi/v2/account": 5, "/fapi/v1/accountConfig": 5, "/fapi/v3/positionRisk": 5,
+                   "/fapi/v1/symbolConfig": 5, "/fapi/v1/commissionRate": 20, "/fapi/v1/openOrders": 40,
+                   "/fapi/v1/openAlgoOrders": 40, "/fapi/v1/premiumIndex": 1}
+
+        def respond(request, timeout):
+            parts = urllib.parse.urlsplit(request.full_url)
+            self.sent.append((self.now, parts.path, weights.get(parts.path, 1)))
+            return io.BytesIO(json.dumps(answers[parts.path]).encode())
+
+        client = BinanceReadOnly(Credentials("test-key", "test-secret"))
+        client.opener = SimpleNamespace(open=respond)
+        return client
+
+    def test_entry_reads_stay_within_half_the_minutes_weight_and_each_answers_together(self):
+        client = self.client()
+        for _ in range(20):  # a burst of entries, each with its own account read
+            first = len(self.sent)
+            snapshot = client.snapshot(self.SYMBOLS)
+            self.assertNotIn("commission", snapshot["symbols"]["BTCUSDT"])
+            # one observation's reads are answered together: pacing waits before the first, never between them
+            self.assertEqual(len({at for at, _, _ in self.sent[first:]}), 1)
+        heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
+                       for begin, _, _ in self.sent)
+        self.assertLessEqual(heaviest, 2400)  # Binance's, per IP
+        self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
+        self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
+
+    def test_a_starts_read_records_each_contracts_commission_unheld_by_a_warm_up(self):
+        for _ in range(rest_pace.WEIGHT_PER_MINUTE // 2):  # the warm-up's klines spent their half of the minute
+            rest_pace.take("https://fapi.binance.com/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=499")
+        snapshot = self.client().snapshot(self.SYMBOLS, fees=True)
+        self.assertEqual(snapshot["symbols"]["DOGEUSDT"]["commission"]["takerCommissionRate"], "0.0005")
+        self.assertEqual(sum(weight for _, _, weight in self.sent), 101 + 28 * len(self.SYMBOLS))
+        self.assertEqual({at for at, _, _ in self.sent}, {0.0})
 
 
 class ReadRetryTest(unittest.TestCase):

@@ -39,7 +39,7 @@ class FixtureReader:
     def clock(self):
         return venue_clock()
 
-    def snapshot(self, symbols):
+    def snapshot(self, symbols, fees=False):
         self.calls.append(tuple(symbols))
         return {
             "observed_ns": live.time.time_ns(), "credential_binding": self.credential_binding,

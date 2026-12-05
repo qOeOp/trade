@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 from uuid import UUID
 
-from engine import binance_ban
+from engine import binance_ban, rest_pace
 from engine.config import terms_changed, venue_inactive, venue_terms
 from engine.live_errors import LiveRefusal as Refusal
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE
@@ -118,6 +118,8 @@ class BinanceReadOnly:
     def _get_once(self, path: str, params: dict):
         """One signed (when private) GET; a failure worth another attempt raises _Passing."""
         headers = {}
+        # Binance's weight of the read, within its minute; before the venue's time a signed read carries
+        rest_pace.take(self.origin + path + "?" + urllib.parse.urlencode(params), account=True)
         if path in self.PRIVATE:
             params = {**params, "timestamp": self.server_time(), "recvWindow": 5000}
             headers["X-MBX-APIKEY"] = self.credentials.api_key
@@ -171,8 +173,17 @@ class BinanceReadOnly:
         return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 
-    def snapshot(self, symbols: list[str]) -> dict:
-        """Actual account state and instrument filters, never simulated starting capital."""
+    def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
+        """Actual account state and instrument filters, never simulated starting capital. Each contract's commission
+        (weight 20, the most of its reads) only with `fees`: a start's observations record it (live/compare.py), an
+        entry's or a comparison's do not need it. The reads wait for room for all of them first, so pacing never
+        spreads one observation past its 30 s (require_account_mode)."""
+        per_symbol = ["/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex"] + (["/fapi/v1/commissionRate"] if fees else [])
+        reads = [(path, False) for path in ("/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders",
+                                            "/fapi/v1/openOrders", "/fapi/v3/positionRisk", "/fapi/v1/exchangeInfo")]
+        reads += [(path, True) for path in per_symbol] * len(symbols)
+        # each signed read first reads the venue's time (weight 1)
+        rest_pace.room(self.origin, sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads))
         snapshot = self.wallet()
         config = self.get("/fapi/v1/accountConfig")
         # Conditional orders, then orders, then positions: whatever triggers or fills between two reads shows up
@@ -192,8 +203,9 @@ class BinanceReadOnly:
             terms[symbol] = {
                 "instrument": rows[0], "config": self.get("/fapi/v1/symbolConfig", symbol=symbol),
                 "mark": self.get("/fapi/v1/premiumIndex", symbol=symbol),
-                "commission": self.get("/fapi/v1/commissionRate", symbol=symbol),
             }
+            if fees:
+                terms[symbol]["commission"] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         return {**snapshot, "config": config, "positions": positions, "orders": orders, "algo_orders": algos,
                 "symbols": terms}
 
