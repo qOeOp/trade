@@ -357,7 +357,7 @@ def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) 
     reports = output / "reports"
     if summary is None:
         return None
-    start = next((line["input_start_ns"] for line in lines if line["kind"] == "started"), None)
+    start = next((line.get("input_start_ns") for line in lines if line["kind"] == "started"), None)
     if not (reports / "orders.csv").is_file() or not isinstance(start, int):
         return {"passed": None, "findings": [], "scope": "the runner left no native reports or no input start"}
     asked = max((line["wall_ns"] for line in lines if line["kind"] == "stop_requested"), default=None)
