@@ -657,10 +657,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614):
             the first batch (send_first), or with `seen` the lines after the first `seen` a running stream sent; its
             failures and readings, then the end."""
-            journal = [Journal()]
+            journal = [Journal(forgets=False)]
 
             def chunks():
-                journal[0] = Journal()
+                journal[0] = Journal(forgets=False)
                 for block in run_journal.sealed_blocks(files):
                     lines = run_journal.journal_lines(block)[0]
                     journal[0].add(lines)
