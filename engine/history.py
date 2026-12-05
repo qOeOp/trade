@@ -55,7 +55,7 @@ from nautilus_trader.model import BarType
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import klines, order_rules, warmup
+from engine import klines, order_rules, warmup, warmup_log
 from engine.config import MINUTE_NS, Refusal
 
 SECOND_NS = 1_000_000_000
@@ -158,6 +158,7 @@ def late_aggregate(bar, now: int) -> bool:
 
 
 def clear() -> None:
+    warmup_log.clear()
     STATES.clear()
     ACTORS.clear()
     PREREAD.clear()
@@ -397,7 +398,7 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
     revises them), into PREREAD, and (`funding` declared) the funding table, read on POOL at
     engine.rest_pace's pace. Hundreds of contracts then spread their reads over minutes; at T, fetch reads only what
     is newer. A read that fails leaves its part to fetch, which refuses as before: nothing here refuses."""
-    at, cut = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS
+    at, cut, began = start_at(now_ns), (now_ns - SETTLE_NS) // MINUTE_NS * MINUTE_NS, time.monotonic()
     origin = base or klines.REST_BASE
 
     def read(instrument_id, period, first_open, last_open):
@@ -418,7 +419,7 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
         jobs.append(POOL.submit(TABLE.intervals, proxy_url, get, base))
     concurrent.futures.wait(jobs)
     failed = [job.exception() for job in jobs if job.exception() is not None]
-    return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed),
+    return {"cut_ns": cut, "reads": len(jobs), "failed": len(failed), "seconds": round(time.monotonic() - began, 3),
             "errors": sorted({f"{type(error).__name__}: {error}"[:120] for error in failed})[:3]}
 
 
@@ -527,6 +528,7 @@ class Warming:
         precisions = (instrument.price_precision, instrument.size_precision)
         state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
                                                               precisions, since=state["since"], prime=True))
+        state["priming"].add_done_callback(lambda _: warmup_log.mark(state, "prime_read"))
         self._warming_clock().set_timer("runner-warmup-primed", WAIT, callback=self._warming_primed)
 
     def _warming_primed(self, _event=None) -> None:
@@ -538,6 +540,7 @@ class Warming:
         state["primed"] = True
         self._warming_clock().cancel_timer("runner-warmup-primed")
         if not state["done"] and state["priming"].exception() is None and state["priming"].result():
+            warmup_log.mark(state, "prime_requested")
             ACTORS[0].prime(self, state["instrument_id"], state["at"], state["priming"].result())
 
     def _warming_follow(self, _event=None) -> None:
@@ -569,6 +572,7 @@ class Warming:
 
         state["read"] = read
         state["thread"] = POOL.submit(state["read"])
+        state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
         self._warming_clock().set_timer("runner-warmup-wait", WAIT, callback=self._warming_wait)
 
     def _warming_wait(self, _event=None) -> None:
@@ -580,8 +584,9 @@ class Warming:
         now = self._warming_clock().timestamp_ns()
         if now >= state["at"] + DEADLINE_NS:
             found = state["result"]
+            warmup_log.report(STATES, "timeout")
             return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
-                                      f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])}"
+                                      f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
                                       + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
         if state["requested"] or not state["thread"].done():
             return None
@@ -605,6 +610,7 @@ class Warming:
     def _warming_request(self, planned, answers) -> None:
         state = self._warming_state()
         state["requested"] = True
+        warmup_log.mark(state, "requested")
         instrument_id = state["instrument_id"]
         for index, (role, period, _, _) in enumerate(planned):
             # A replay does not wait for its aggregation warm-ups: its responses arrive in stream order.
@@ -666,6 +672,7 @@ class Warming:
                                       f"{len(settled)} funding settlements at or before {utc(state['at'])}, not the "
                                       f"{state['funding']} declared")
         state["done"] = True
+        warmup_log.mark(state, "complete")
         if state["thread"]:
             self._warming_clock().cancel_timer("runner-warmup-wait")
         if state["funding"]:
@@ -674,6 +681,7 @@ class Warming:
         self._warming_begin()
         if state["fetch"] is not None:
             release(state)
+            warmup_log.settled(STATES)
 
     def _warming_stop(self, code: str, text: str) -> None:
         state = self._warming_state()
@@ -683,6 +691,7 @@ class Warming:
         if state["thread"]:
             self._warming_clock().cancel_timer("runner-warmup-wait")
         self._warming_failed(code, text)
+        warmup_log.settled(STATES)
 
     def _warming_failed(self, code: str, text: str) -> None:
         self._runner_breach(code, text)  # type: ignore[attr-defined]  # engine.strategy.Subscriptions or the runner's
@@ -721,6 +730,10 @@ class WarmupActor(DataActor):
         self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
 
+    def on_start(self) -> None:
+        if self.live:
+            warmup_log.watch(self.clock, lambda: all(state["done"] for state in STATES.values()))
+
     def warm(self, source, instrument_id, period: str, first: int, last: int, expected) -> None:
         minute = warmup.bar_type(instrument_id, "1-MINUTE")
         self.pending.setdefault(str(minute), []).append((first, last, expected, source, period))
@@ -747,6 +760,7 @@ class WarmupActor(DataActor):
             if first <= stamps[0] and stamps[-1] <= last:
                 del primes[index]
                 if not primes:
+                    warmup_log.mark(source._warming_state(), "prime_answered")
                     self.follow(source, bars[0].bar_type.instrument_id, at)
                 return None
         queue = self.pending.get(str(bars[0].bar_type), [])

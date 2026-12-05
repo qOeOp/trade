@@ -3,7 +3,10 @@ declared history arrives once, adjacent, before on_start; no order goes out befo
 complete; an instance waits for its history or, without one, the replay is refused. A declared funding history is the
 last settlements before T, the same native updates in replay (the export) and in Paper and Live (Binance's REST)."""
 
+import concurrent.futures
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import time
@@ -743,6 +746,35 @@ class FetchTests(unittest.TestCase):
         while (history.PREREAD or history.PRIMED or history.TABLE.held) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
+
+    def test_a_paper_or_live_warm_up_logs_where_its_contracts_spent_their_time(self):
+        """#4186: the runner log shows, per phase, how many contracts reached it and when, and a WARMUP_TIMEOUT names
+        the phase each late contract was in, so a refused start is explained by its sealed files."""
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        stopped, sources = [], {}
+        for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
+            source = history.Warming()
+            history.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            state = history.STATES[sid]
+            source._warming_state = lambda state=state: state  # type: ignore[method-assign]
+            source._warming_clock = lambda: mock.Mock(timestamp_ns=lambda: at + history.DEADLINE_NS)  # type: ignore[method-assign]
+            source._warming_failed = lambda code, text: stopped.append((code, text))  # type: ignore[method-assign]
+            sources[sid] = source
+        done = history.STATES["R1-BTCUSDT"]
+        done.update(done=True, requested=True, phases={"read_at_t": at + 16 * 10**9, "requested": at + 16 * 10**9,
+                                                       "complete": at + 17 * 10**9})
+        history.STATES["R1-ETHUSDT"]["thread"] = concurrent.futures.Future()  # still reading at T
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            sources["R1-ETHUSDT"]._warming_wait()
+        self.assertEqual([code for code, _ in stopped], ["WARMUP_TIMEOUT"])
+        self.assertIn("(reading at T)", stopped[0][1])
+        lines = {line.split(":", 1)[0]: json.loads(line.split(":", 1)[1]) for line in out.getvalue().splitlines()}
+        timeout, settled = lines["warm-up phases (timeout)"], lines["warm-up phases (settled)"]
+        self.assertEqual(timeout["now"], {"complete": 1, "reading at T": 1})
+        self.assertEqual(timeout["phases"]["read_at_t"], {"contracts": 1, "seconds_after_t": [16.0, 16.0, 16.0, 16.0]})
+        self.assertEqual(timeout["phases"]["prime_read"], {"contracts": 0, "seconds_after_t": None})
+        self.assertEqual(settled["now"], {"complete": 1, "refused": 1})
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""
