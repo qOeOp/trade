@@ -364,6 +364,7 @@ class StrategyLoaderTests(unittest.TestCase):
         for body, code in (("        self.subscribe_bars(order)\n", None),
                            ("        self.request_bars(order)\n", None),  # refused at run time, on the instance
                            ("        super().on_start()\n", None),
+                           ("        return ProbeStrategy.request_window\n", None),  # its own name, not a command
                            ("        super().request_bars(order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        Strategy.request_bars(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
                            ("        ProbeStrategy.subscribe_quotes(self, order)\n", "SUBSCRIPTION_OUTSIDE_CONTRACT"),
@@ -374,7 +375,7 @@ class StrategyLoaderTests(unittest.TestCase):
                            ("        super().submit_order(order)\n", "ORDER_RULE")):
             changed = (SOURCE.replace("from nautilus_trader.trading import Strategy\n",
                                       "import nautilus_trader.trading as trading\nfrom nautilus_trader.trading import Strategy\n")
-                       + f"\n    def send(self, order):\n{body}\n")
+                       + f"\n    request_window = 5\n\n    def send(self, order):\n{body}\n")
             with self.subTest(body=body):
                 self.source.write_text(changed)
                 digest = hashlib.sha256(changed.encode()).hexdigest()

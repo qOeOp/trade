@@ -193,7 +193,7 @@ ORDER_COMMANDS = frozenset({"submit_order", "modify_order", "modify_orders", "ca
 DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_")
 BYPASSES: tuple[tuple[str, Callable[[str], bool], str], ...] = (
     ("ORDER_RULE", ORDER_COMMANDS.__contains__, "the native order commands past the order rules (engine.order_rules)"),
-    ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS),
+    ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS) and hasattr(Strategy, name),
      "the native subscriptions and requests past the run's contract (engine.strategy.Subscriptions)"))
 
 
@@ -210,9 +210,9 @@ def bypass_findings(source: bytes, guarded: Callable[[str], bool]) -> list[str]:
     strategy class (native Strategy or ExecutionAlgorithm, a source class extending one, a name assigned one, a
     classmethod's `cls` in one) may serve as a base, a class check, a super() argument, a class pattern, an `is`
     operand, an annotation, text or the reader of a non-command attribute, nothing else. super() in a strategy class
-    or a class it extends, or with arguments, may only read a non-command attribute at once. No class defines a hook that receives a class or takes class keywords, no
-    strategy class or class it extends is decorated or has a base other than a traced class name, no strategy class
-    is kept as a class attribute, the source rebinds none of the
+    or a class it extends, or with arguments, may only read a non-command attribute at once. No class defines a hook
+    that receives a class or takes class keywords, no strategy class or class it extends is decorated or has a base
+    other than a traced class name, no strategy class is kept as a class attribute, the source rebinds none of the
     builtins this check trusts, and `classmethod` appears only as a decorator."""
     tree = ast.parse(source, filename="<strategy>")
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
