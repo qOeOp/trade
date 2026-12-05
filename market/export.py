@@ -366,7 +366,7 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
     as the trade ID. A file never straddles a millisecond or a UTC month."""
     from nautilus_trader.model import AggressorSide, Price, Quantity, TradeId, TradeTick
     factor = 10 ** (NAUTILUS_SCALE - files.TRADE_SCALE)
-    written, last = 0, None
+    written, last, previous = 0, None, None
     pending = np.empty((0, 5), dtype=np.int64)
 
     def flush(part: np.ndarray) -> None:
@@ -388,6 +388,9 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
             raise refuse("TRADE_INEXACT",
                          f"{instrument_id}: a trade price or quantity is not exact at precisions {price_precision}, "
                          f"{size_precision}", missing=(str(instrument_id),))
+        if (previous is not None and block[0, 0] < previous) or np.any(np.diff(block[:, 0]) < 0):
+            raise refuse("TRADES_UNSORTED", f"{instrument_id}: trade times go backwards", missing=(str(instrument_id),))
+        previous = int(block[-1, 0])
         pending = np.concatenate((pending, block))
         while len(pending):
             if last is None or pending[0, 0] >= last:

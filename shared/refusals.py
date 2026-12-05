@@ -411,6 +411,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "QUOTE_INEXACT": ("Report the contract named; the quote table and the instrument terms disagree.",),
     "TRADE_INEXACT": ("Report the contract named; the agg_trade table and the instrument terms disagree.",),
     "QUOTES_UNSORTED": ("Report the contract named; the exporter never reorders quotes.",),
+    "TRADES_UNSORTED": ("Report the contract named; the exporter never reorders trades.",),
     "GRID_MISALIGNED": ("Pass bars read from the market at one market day.",),
     "VOLUME_OVERFLOW": ("Report the contract and timeframe named; derivation never truncates.",),
     "EXCHANGE_INFO_MALFORMED": ("Rerun the import; report the contract if exchangeInfo keeps the shape.",),
