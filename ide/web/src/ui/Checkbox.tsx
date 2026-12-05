@@ -9,7 +9,7 @@ export function Checkbox({ className = "", ...rest }: Omit<InputHTMLAttributes<H
     <span className={`relative inline-grid size-4 shrink-0 place-items-center ${className}`}>
       <input type="checkbox" {...rest}
              className="peer col-start-1 row-start-1 size-4 appearance-none rounded-badge border border-line-strong bg-island outline-none checked:border-primary checked:bg-primary focus-visible:ring-2 focus-visible:ring-focus/40 disabled:opacity-50" />
-      <Icon name="check" size={12} className="pointer-events-none col-start-1 row-start-1 hidden text-primary-fg peer-checked:block" />
+      <Icon name="check" size={12} className="pointer-events-none col-start-1 row-start-1 text-primary-fg opacity-0 peer-checked:opacity-100" />
     </span>
   );
 }
