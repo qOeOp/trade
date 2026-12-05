@@ -13,7 +13,7 @@ import { signed } from "../../lib/paperApi";
 const NOTE: Record<Kind, (up: boolean) => string> = {
   win: () => "winning trades before fees",
   loss: () => "losing trades before fees",
-  other: () => "Booked without a close in the journal",
+  other: () => "Realized without a closed trade",
   funding: (up) => (up ? "Funding received" : "Funding paid"),
   open: (up) => (up ? "Open positions in profit" : "Open positions at a loss"),
   fees: () => "Fees on every fill",

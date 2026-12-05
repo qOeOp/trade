@@ -6,10 +6,11 @@ type HistoryMeasures = {
   annual_return: number | null; mark_max_drawdown: number | null; sharpe_365: number | null; cycles: number | null; plan_win_rate: number | null;
 };
 /** One history run (a veto year, the control, the holdout or the forward part) or the research run itself
- *  (`development`); measures only for a passed run. */
+ *  (`development`); measures only for a passed run. `cut`: a holdout that ends before the planned holdout's end or the
+ *  market's end, read in no summary. */
 export type HistoryCell = {
   trial_id: number; kind: "veto" | "control" | "holdout" | "forward" | "development"; label: string;
-  trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean;
+  trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean; cut: boolean;
   measures?: HistoryMeasures;
 };
 export type HistorySummary = {

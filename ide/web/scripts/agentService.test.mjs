@@ -50,11 +50,11 @@ test("a 404 means the server has no chat service, and nothing asks again", async
   assert.equal(p.ticks.length, 0);
 });
 
-for (const [name, failure] of [["a 502", 502], ["an unreachable server", new TypeError("Load failed")]]) {
-  test(`${name} is offline, and the service is present once it answers, with no reload`, async () => {
+for (const [name, failure, first] of [["a 502", 502, "offline"], ["an unreachable server (#4441: it may have no chat service)", new TypeError("Load failed"), "checking"]]) {
+  test(`${name} is ${first}, and the service is present once it answers, with no reload`, async () => {
     const p = await page([failure, 502, 200], [[{ id: "a" }]]);
     await p.detectAgentService();
-    assert.equal(p.agentService.get(), "offline");
+    assert.equal(p.agentService.get(), first);
     assert.equal(p.ticks[0].ms, 30_000);
     await p.tick();
     assert.equal(p.agentService.get(), "offline");

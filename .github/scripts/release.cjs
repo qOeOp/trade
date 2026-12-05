@@ -4,6 +4,7 @@
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const STAGING = 'main-ready';
+const ready = require('./release-ready.cjs');
 const MINUTE = 60 * 1000;
 
 const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
@@ -31,8 +32,8 @@ async function product(github, repo, merged) {
   throw Error(`No main commit at or before ${merged} built the product images`);
 }
 
-// main-ready's last decision about `sha`: 'admitted', 'withheld', 'passed' (the channel moved past it without one) or
-// null (none yet). Records are read newest first until one is about an earlier commit; records made after `before`
+// main-ready's last decision about `sha`: 'admitted', 'withheld', 'passed' (the channel moved past it without admitting
+// it: main-ready rechecks only its newest source, so a withheld commit it moved past stays withheld) or null (none yet). Records are read newest first until one is about an earlier commit; records made after `before`
 // are left out.
 async function staged(github, repo, sha, before) {
   const commits = (await github.rest.repos.listCommits({ ...repo, sha: STAGING, per_page: 30 })).data;
@@ -42,7 +43,7 @@ async function staged(github, repo, sha, before) {
     const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
     const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
     if (!SHA.test(record.revision)) throw Error(`Invalid ${STAGING} record`);
-    if (record.revision === sha) return record.image ? 'admitted' : 'withheld';
+    if (record.revision === sha) return record.image ? 'admitted' : passed ? 'passed' : 'withheld';
     if (!await atOrAfter(github, repo, sha, record.revision)) break;
     passed = true;
   }
@@ -50,7 +51,7 @@ async function staged(github, repo, sha, before) {
 }
 
 module.exports = async function release({ github, context, core, version, merged, notes,
-  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180 }) {
+  sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected repository');
   if (!VERSION.test(version) || !SHA.test(merged) || !notes.trim()) throw Error('A version, its merged commit and its notes are required');
@@ -79,7 +80,10 @@ module.exports = async function release({ github, context, core, version, merged
     const failed = runs.filter((run) => run.status === 'completed' && run.conclusion !== 'success');
     if (failed.length) throw Error(`${STAGING} cannot admit ${sha}: ${failed.map((run) => `${run.name} ${run.conclusion}`).join(', ')}`);
     if (state === 'passed' && runs.every((run) => run.status === 'completed')) {
-      throw Error(`${STAGING} moved past ${sha} without a decision about it; release it by hand once its checks pass`);
+      // main-ready will not decide about it again: make its decision here, from the same checks and tested artifacts.
+      if ((await assess({ github, repo }, sha))?.image) break;
+      throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
+        + 'it either; release it by hand once they do');
     }
     await wait(`${STAGING} to admit ${sha}`);
   }

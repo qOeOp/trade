@@ -352,3 +352,35 @@ class ReplaySelectorTests(unittest.TestCase):
         self.assertTrue(self.select("workflow_dispatch"))
         with self.assertRaises(ValueError):
             self.select("pull_request")
+
+
+class PublishPlatformImageTests(unittest.TestCase):
+    """publish-platform-image.sh reads back the manifest it pushed; ghcr may serve it a moment late."""
+
+    def publish(self, misses: int) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as directory:
+            bin_ = Path(directory)
+            manifest = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": arch}}
+                                                 for arch in ("arm64", "amd64")]})
+            (bin_ / "docker").write_text(textwrap.dedent(f"""\
+                #!/usr/bin/env bash
+                [ "$3" = create ] && exit 0
+                count=$(($(cat "{bin_}/reads" 2>/dev/null || echo 0) + 1)); echo "$count" > "{bin_}/reads"
+                if [ "$count" -le {misses} ]; then echo "ERROR: not found" >&2; exit 1; fi
+                echo '{manifest}'
+                """))
+            (bin_ / "sleep").write_text("#!/usr/bin/env bash\n")
+            for name in ("docker", "sleep"):
+                (bin_ / name).chmod(0o755)
+            return subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"), "ghcr.io/o/i",
+                                   "abc", ""], env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}"},
+                                  capture_output=True, text=True)
+
+    def test_a_manifest_served_late_is_read_back_and_one_never_served_fails_with_a_message(self):
+        late = self.publish(misses=2)
+        self.assertEqual(late.returncode, 0, late.stderr)
+        self.assertIn("Published native arm64 and amd64 manifest", late.stdout)
+        never = self.publish(misses=99)
+        self.assertNotEqual(never.returncode, 0)
+        self.assertIn("served no manifest after 5 reads", never.stderr)
+        self.assertNotIn("JSONDecodeError", never.stderr)

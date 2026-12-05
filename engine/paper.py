@@ -1086,11 +1086,11 @@ def restates(before, state) -> bool:
 
 
 def main(argv: list[str] | None = None) -> None:
+    args = parse(argv)  # first, so --help answers in any shell; every run is still checked below
     found = credential_names(os.environ)
     if found:
         raise Refusal("PAPER_CREDENTIALS_PRESENT", "exchange credential variables are in the environment: " +
                       ", ".join(found) + "; start the runner with an allowlisted environment")
-    args = parse(argv)
     with Signals(request_stop):
         failed = _main(args)
     if failed:

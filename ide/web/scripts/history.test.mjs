@@ -35,6 +35,17 @@ test("a thick border needs both targets on a segment of three months or more", (
   assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { measures: undefined }), targets), false, "an invalid run has no measures");
 });
 
+test("a cut holdout counts in no verdict: no star, and the holdout Sharpe order passes over it (#4171)", () => {
+  const targets = line([]).targets, cut = cell("holdout", "holdout", 0.35, 0.15, { cut: true });
+  assert.equal(h.meetsBoth(cut, targets), false, "the market ended before the planned holdout: read in no verdict");
+  assert.equal(h.meetsBoth({ ...cut, cut: false }, targets), true);
+  assert.deepEqual([cut, { ...cut, short: true }, { ...cut, cut: false }, cell("veto", "2020")].map(h.counted), [false, false, true, true]);
+  const held = (run, sharpe, extra) => row(run, [cell("holdout", "holdout", 0.1, 0.1, { ...extra, measures: { annual_return: 0.1, mark_max_drawdown: 0.1,
+    sharpe_365: sharpe, cycles: 3, plan_win_rate: 0.5 } })]);
+  const a = held(1, 3, { cut: true }), b = held(2, 1, {}), c = held(3, 2, { short: true });
+  assert.deepEqual(h.ordered([a, b, c], "holdout_sharpe").map((r) => r.run), [2, 1, 3], "a cut or short holdout's Sharpe sorts as unknown");
+});
+
 test("returns colour by sign and size; rows with no edge hide; orders put unknowns last", () => {
   assert.deepEqual([-0.5, -0.2, -0.05, 0.01, 0.05, 0.2, 0.5, null].map(h.returnStep), [-3, -2, -1, 0, 1, 2, 3, null]);
   assert.deepEqual(h.RETURN_RANGES, ["below −40%", "−40% to −15%", "−15% to −2%", "−2% to +2%", "+2% to +15%", "+15% to +40%", "above +40%"]);

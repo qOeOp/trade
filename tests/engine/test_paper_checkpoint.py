@@ -54,6 +54,48 @@ class CheckpointTests(unittest.TestCase):
         (self.output / "recovery" / f"{self.point['cache_sha256']}.rdb").write_bytes(b"changed")
         self.refuses()
 
+    def test_a_cut_hashes_only_the_journal_appended_since_the_previous_cut(self):
+        """The runner cuts every second; a whole-journal hash each time grew with the run (#4191)."""
+        journal = self.output / "events.jsonl"
+        journal.write_bytes(b'{"kind":"bar"}\n' * 65536)
+        prefix = checkpoint.Prefix(journal)
+        checkpoint.dirty(self.output)
+        checkpoint.publish(self.output, self.identity, self.rdb, prefix)
+        with journal.open("ab") as stream:
+            stream.write(b'{"kind":"mark"}\n')
+        read = []
+        original = Path.open
+
+        def counted(path, *args, **kwargs):
+            handle = original(path, *args, **kwargs)
+            if path == journal:
+                inner = handle.read
+                handle.read = lambda *size: read.append(len(data := inner(*size))) or data  # type: ignore[method-assign]
+            return handle
+
+        checkpoint.dirty(self.output)
+        with mock.patch.object(Path, "open", counted):
+            found = checkpoint.publish(self.output, self.identity, self.rdb, prefix)
+        self.assertEqual(sum(read), len(b'{"kind":"mark"}\n'))
+        self.assertEqual((found["journal_bytes"], found["journal_sha256"]), (journal.stat().st_size, checkpoint.digest(journal)))
+        self.assertEqual(checkpoint.read(self.output, self.identity), found)
+
+    def test_a_carried_journal_hash_never_hides_a_changed_journal(self):
+        journal = self.output / "events.jsonl"
+        prefix = checkpoint.Prefix(journal)
+        prefix.digest()
+        original = journal.read_bytes()
+        journal.write_bytes(original.replace(b"started", b"stopped"))  # same size, prefix changed in place
+        checkpoint.dirty(self.output)
+        checkpoint.publish(self.output, self.identity, self.rdb, prefix)
+        self.refuses()
+        for changed in (b"short\n", original + b'{"kind":"order"}\n'):  # a truncated, a replaced file: hashed whole
+            with self.subTest(changed=changed):
+                replaced = self.output / "replaced"
+                replaced.write_bytes(changed)
+                replaced.replace(journal)
+                self.assertEqual(prefix.digest(), (len(changed), checkpoint.digest(journal)))
+
     def test_failed_manifest_publication_leaves_the_previous_original_and_dirty_intent(self):
         checkpoint.dirty(self.output)
         self.rdb.write_bytes(b"newer-native-original")

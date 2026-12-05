@@ -41,7 +41,6 @@ live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
 from __future__ import annotations
 
 import concurrent.futures
-import queue
 import threading
 import time
 from collections.abc import Callable
@@ -55,7 +54,7 @@ from nautilus_trader.model import BarType
 from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy
 
-from engine import klines, order_rules, warmup, warmup_log
+from engine import klines, order_rules, rest_pace, warmup, warmup_log
 from engine.config import MINUTE_NS, Refusal
 
 SECOND_NS = 1_000_000_000
@@ -89,38 +88,7 @@ ACTORS: list[WarmupActor] = []
 WORKERS = 8
 
 
-class Pool:
-    """A few daemon threads running submitted reads, each answered by a concurrent.futures.Future: unlike a
-    ThreadPoolExecutor's, they never hold the process's exit for the reads still queued or running."""
-
-    def __init__(self, workers: int) -> None:
-        self.workers = workers
-        self.jobs: queue.SimpleQueue[tuple[concurrent.futures.Future, Callable, tuple]] = queue.SimpleQueue()
-        self.threads: list[threading.Thread] = []
-        self.lock = threading.Lock()
-
-    def submit(self, fn: Callable, *args) -> concurrent.futures.Future:
-        found: concurrent.futures.Future = concurrent.futures.Future()
-        self.jobs.put((found, fn, args))
-        with self.lock:
-            if len(self.threads) < self.workers:
-                thread = threading.Thread(target=self.work, name=f"binance-rest-{len(self.threads)}", daemon=True)
-                self.threads.append(thread)
-                thread.start()
-        return found
-
-    def work(self) -> None:
-        while True:
-            found, fn, args = self.jobs.get()
-            if not found.set_running_or_notify_cancel():
-                continue
-            try:
-                found.set_result(fn(*args))
-            except BaseException as exc:  # handed to whoever waits on the future
-                found.set_exception(exc)
-
-
-POOL = Pool(WORKERS)
+POOL = rest_pace.Pool(WORKERS)
 FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
 PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
 # The pre-read (preread): (REST origin, instrument ID, period) -> the kline rows of [first, last] open times that had
@@ -128,6 +96,9 @@ PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by th
 PREREAD: dict[tuple[str, str, str], dict] = {}
 # (Catalog, instrument ID) -> the last one-minute ts_event prime wrote there: fetch writes only the minutes after it.
 PRIMED: dict[tuple[str, str], int] = {}
+# The warm-ups set up in this process, so a forget queued on POOL (release) leaves a later warm-up's reads alone.
+SETUPS = [0]
+SETUPS_LOCK = threading.Lock()
 
 
 def _aligned_step(bar_type: str) -> int | None:
@@ -438,13 +409,22 @@ def release(state: dict) -> None:
     state.update(received={}, delivered={}, settlements=None, thread=None,
                  expected={key: bars for key, bars in state["expected"].items() if key[0] == "warm"})
     if all(other["done"] for other in STATES.values()):
-        POOL.submit(_forget_reads)
+        POOL.submit(_forget_reads, SETUPS[0])
 
 
-def _forget_reads() -> None:
-    PREREAD.clear()
-    PRIMED.clear()
-    TABLE.clear()
+def _forget_reads(setups: int) -> None:
+    """Drop the reads unless a warm-up was set up after the release that queued this: a pool thread can run it late,
+    after a new warm-up primed (#4153: a test's queued forget cleared the next test's prime between it and its read at
+    T, and that warm-up never completed)."""
+    with SETUPS_LOCK:
+        if setups != SETUPS[0]:
+            return
+        PREREAD.clear()
+        PRIMED.clear()
+    with TABLE.lock, SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
+        if setups == SETUPS[0]:
+            TABLE.held.clear()
+            TABLE.known.clear()
 
 
 def _same(found, expected) -> bool:
@@ -477,6 +457,8 @@ class Warming:
         instead. `follows`: the Paper or Live source reads funding (on_funding_rate). `reads`: `fetch` reads at T even
         without a request (a Paper recovery's interruption klines, engine.paper_session.Session.read_downtime).
         `since`: the aggregations a Paper recovery back-fills (see requests)."""
+        with SETUPS_LOCK:
+            SETUPS[0] += 1
         order_rules.WARMING.add(str(strategy_id))
         order_rules.CONTRACTS[str(strategy_id)] = instrument_id
         STATES[str(strategy_id)] = {
