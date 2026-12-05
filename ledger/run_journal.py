@@ -351,7 +351,7 @@ def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) 
     and venue_cancel_lead_ns_max, how many reduce-only cancels the venue made before the strategy's request and the
     longest lead (engine.audit.venue_cancel_lead)}; passed is None
     when a runner that wrote its summary left no reports to audit, or stopped before any bar was due (due_bars: a stop
-    before its input start T or within T's first minute leaves a window that holds no data to audit). None without a
+    before its input start T or within T's first minute) and took none: its window holds no data to audit. None without a
     summary (a runner killed or never started, which its other reasons say)."""
     from engine import audit as native
     reports = output / "reports"
@@ -361,8 +361,9 @@ def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) 
     if not (reports / "orders.csv").is_file() or not isinstance(start, int):
         return {"passed": None, "findings": [], "scope": "the runner left no native reports or no input start"}
     asked = max((line["wall_ns"] for line in lines if line["kind"] == "stop_requested"), default=None)
-    if not due_bars(lines, asked or summary["stopped_ns"])[1]:  # the stop audit_inputs' window ends at
-        return {"passed": None, "findings": [], "scope": "the run stopped before any bar was due"}
+    if not due_bars(lines, asked or summary["stopped_ns"])[1] and \
+            not any(line["kind"] == "bar" and (line.get("ts_event") or 0) > start for line in lines):
+        return {"passed": None, "findings": [], "scope": "the run stopped before any bar was due or taken"}
     audited, coverage = audit_inputs(row, output.parent / "inputs", lines, summary)
     with tempfile.TemporaryDirectory(prefix="paper-audit-") as name:
         run = Path(name) / "reports"
