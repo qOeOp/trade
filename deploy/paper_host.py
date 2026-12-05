@@ -44,8 +44,9 @@ except Exception as e:
 print(json.dumps(out))
 """
 # Run in a Paper controller: the runs it has not sealed (id, candidate, state), each asked to stop (paper serve's POST
-# .../stop, whose `paper stop` cancels the run's working orders and seals it with its journal and runner log). Like CONTROLLER_PROBE: a stop's or the listing's HTTP status, or the error class.
-CONTROLLER_STOP = """import json,sys,urllib.error,urllib.request
+# .../stop, whose `paper stop` cancels the run's working orders and seals it with its journal and runner log). Like
+# CONTROLLER_PROBE: a stop's or the listing's HTTP status, or the error class.
+CONTROLLER_STOP = """import json,urllib.error,urllib.request
 base,head="http://127.0.0.1:8767/api/paper/runs",{"Host":"paper:8767","Content-Type":"application/json"}
 def call(url,data=None):
  with urllib.request.urlopen(urllib.request.Request(url,data=data,headers=head),timeout=60) as r:
