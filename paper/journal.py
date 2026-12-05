@@ -123,6 +123,9 @@ class Journal:
     late_bars: int = 0
     closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
     last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
+    # bars the Recorder took (a bar line's wall_ns; the strategy decides on it then or later) more than LATE_NS after
+    # the client received them (ts_init): decided on late though they came on time. Derived, not in the seal (#4214).
+    handled_late_bars: int = 0
     # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
@@ -167,6 +170,7 @@ class Journal:
                     self.closes[str(line.get("instrument_id"))] = (count + 1, line["ts_event"])
                 if isinstance(line.get("ts_init"), int):
                     self._bar((str(line.get("instrument_id")), line.get("ts_event") or 0), line["ts_init"])
+                    self.handled_late_bars += isinstance(wall := line.get("wall_ns"), int) and wall - line["ts_init"] > LATE_NS
                 self.last_bars[str(line.get("instrument_id"))] = line
             elif line["kind"] == "position":
                 if (bar := self.last_bars.pop(str(line.get("instrument_id")), None)) is not None:
@@ -212,7 +216,7 @@ def readings(row: dict, journal: Journal) -> dict:
     """The readings a seal would compute from the journal so far, with the equity path behind them."""
     return journal.derived("readings", lambda lines: _readings(row, lines, journal.unreadable)) | {
         "bars": journal.bars, "last_bar_ns": journal.last_bar_ns, "late_bars": journal.late_bars,
-        "missing_bars": missing_bars(journal)}
+        "handled_late_bars": journal.handled_late_bars, "missing_bars": missing_bars(journal)}
 
 
 def missing_bars(journal: Journal) -> int:
