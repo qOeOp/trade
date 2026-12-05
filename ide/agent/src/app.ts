@@ -7,12 +7,15 @@ import { Hono, type Context as HonoContext } from "hono";
 import { z } from "zod";
 import { KeyRequired, PROVIDERS, publicAgent, type AgentStore } from "./agents.ts";
 import { chat, ChatRefusal, type ChatDeps } from "./chat.ts";
+import { refusal } from "./egress.ts";
 import { probe, type ProbeDeps } from "./probe.ts";
 import type { ThreadStore } from "./threads.ts";
 
 export type Deps = { agents: AgentStore; threads: ThreadStore; hosts: ReadonlySet<string>; chat: Omit<ChatDeps, "store">; probe: ProbeDeps };
 
-const url = z.string().url().refine((u) => /^https?:\/\//.test(u), "http or https").nullable();
+const url = z.string().url().refine((u) => /^https?:\/\//.test(u), "http or https")
+  .superRefine((u, ctx) => { const reason = refusal(u); if (reason) ctx.addIssue({ code: "custom", message: `a provider URL must name a public host: ${reason}` }); })
+  .nullable();
 const agentInput = z.object({
   name: z.string().trim().min(1).max(60),
   provider: z.enum(PROVIDERS),

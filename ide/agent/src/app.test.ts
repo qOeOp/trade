@@ -144,3 +144,15 @@ test("threads keep their message rows", async () => {
   assert.equal((await call(`/threads/${thread.id}`, { method: "DELETE" })).status, 204);
   assert.equal((await call(`/threads/${thread.id}/messages`)).status, 404);
 });
+
+test("a base URL that names this machine, a private address or a local-only name is refused", async () => {
+  const { agents, call } = setup();
+  for (const baseURL of ["http://127.0.0.1:8769", "http://2130706433/", "http://[::1]:8767", "http://[::ffff:169.254.169.254]/", "http://169.254.169.254/latest",
+    "http://10.0.0.5/v1", "http://192.168.1.2/v1", "http://paper:8767", "http://ledger.:8770", "http://localhost/v1", "http://host.docker.internal:11434/v1"]) {
+    const response = await call("/agents", { method: "POST", body: JSON.stringify({ ...input, baseURL }) });
+    assert.equal(response.status, 400, baseURL);
+    assert.match((await response.json() as { message: string }).message, /public host/, baseURL);
+  }
+  assert.equal(agents.list().length, 0);
+  assert.equal((await call("/agents", { method: "POST", body: JSON.stringify({ ...input, baseURL: "https://proxy.example/v1" }) })).status, 201);
+});

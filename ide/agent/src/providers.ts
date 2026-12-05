@@ -4,6 +4,7 @@ import { createDeepSeek } from "@ai-sdk/deepseek";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModel } from "ai";
 import type { Agent, Provider } from "./agents.ts";
+import { providerFetch } from "./egress.ts";
 
 export const DEFAULT_URL: Record<Provider, string> = {
   deepseek: "https://api.deepseek.com",
@@ -14,7 +15,7 @@ export const DEFAULT_URL: Record<Provider, string> = {
 type Credentials = Pick<Agent, "provider" | "baseURL" | "key">;
 
 export function languageModel(agent: Credentials, model: string): LanguageModel {
-  const settings = { apiKey: agent.key, baseURL: agent.baseURL ?? DEFAULT_URL[agent.provider] };
+  const settings = { apiKey: agent.key, baseURL: agent.baseURL ?? DEFAULT_URL[agent.provider], fetch: providerFetch };
   switch (agent.provider) {
     case "deepseek": return createDeepSeek(settings)(model);
     case "openai": return createOpenAI(settings)(model);
@@ -34,7 +35,7 @@ export async function listModels(agent: Credentials): Promise<string[]> {
     : { authorization: `Bearer ${agent.key}` };
   let response: Response;
   try {
-    response = await fetch(`${base}/models${agent.provider === "anthropic" ? "?limit=1000" : ""}`,
+    response = await providerFetch(`${base}/models${agent.provider === "anthropic" ? "?limit=1000" : ""}`,
       { headers, signal: AbortSignal.timeout(20_000) });
   } catch (error) {
     throw new Error(`${base} did not answer: ${(error as Error).message}`);
