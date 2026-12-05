@@ -432,13 +432,7 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
         for block in re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL):
             with suppress(ValueError):
                 coverage = json.loads(block)
-                # One of another shape is no record of this one: names as strings, (item, subject) pairs.
-                if isinstance(coverage, dict) and all(
-                        isinstance(coverage.get(key, []), list) and all(
-                            isinstance(entry, str) if key in ("objects", "missing", "reached") else isinstance(
-                                entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
-                            for entry in coverage.get(key, []))
-                        for key in ("objects", "missing", "unexamined", "examined", "reached", "shown")):
+                if isinstance(coverage, dict):
                     found.append((issue["createdAt"], coverage))
     return [(at[:10], coverage) for at, coverage in sorted(found, key=lambda pair: pair[0])], named
 

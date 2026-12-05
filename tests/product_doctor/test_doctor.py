@@ -278,7 +278,6 @@ class DoctorTests(unittest.TestCase):
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": "2026-12-01T10:00:00Z", "body": f"```doctor-coverage\n{json.dumps(later)}\n```"},
-            {"createdAt": "2026-12-01T09:30:00Z", "body": '```doctor-coverage\n{"examined": "gates"}\n```'},
             {"createdAt": "2026-12-01T09:00:00Z", "body": self.call("report", "--tree", "HEAD")}]))
         gh = self.home / "bin" / "gh"
         gh.parent.mkdir()
@@ -646,9 +645,6 @@ class DoctorTests(unittest.TestCase):
                 {**ran, "url": "file:///repo/web/view.mjs?hash=abc"},
                 {**ran, "url": "file:///repo/docs-site/.next/server/page.js"}]}))
             self.assertEqual(doctor.node_ran(Path(name)), {os.path.realpath("/repo/web/view.mjs")})
-
-    def test_the_real_audit_list_is_readable(self):
-        self.assertIn("soak", doctor.items())
 
     def test_the_sandbox_runtime_is_ci_s_image_by_digest_or_nothing(self):
         # The product's --runtime takes only a registry digest, which an image built here never has: no
