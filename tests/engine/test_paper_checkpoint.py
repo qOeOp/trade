@@ -46,6 +46,10 @@ class CheckpointTests(unittest.TestCase):
                 self.refuses()
                 self.assertEqual((self.output / "events.jsonl").read_bytes(), original + tail)
 
+    def test_a_missing_journal_is_refused(self):
+        (self.output / "events.jsonl").unlink()
+        self.refuses()
+
     def test_changed_prefix_and_cache_are_refused(self):
         original = (self.output / "events.jsonl").read_bytes()
         (self.output / "events.jsonl").write_bytes(original.replace(b"started", b"stopped"))
