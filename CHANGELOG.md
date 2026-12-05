@@ -46,6 +46,30 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.11 (2026-12-05)
+
+- `line history` no longer replays an invalid segment when the rerun would only repeat it. That is when its export
+  (`export_sha256`), image digest and comparable configuration all equal those of its invalid run, and that run ran
+  to its end and judged the strategy (audit findings, a recorded runtime failure, a runner refusal). Replays are
+  deterministic, so it would fail the same way. The segment is listed under `skipped` with the reason
+  `RERUN_UNCHANGED`, the invalid trial and the three values. It keeps its invalid run, so `line close` accepts it as
+  before. A rerun still happens when any of the three differs, or when the invalid run did not settle (interrupted,
+  a host failure, a capture refused for size, inputs changed during the replay) or never judged the strategy (a
+  Docker client that did not start, a stage killed without reports). So environment and transient failures still
+  recover. This narrows the 11-20 rerun rule (20261120-03). Before, every call replayed each invalid segment again.
+  `line history --help` now names the `held` and `skipped` outputs (#4552).
+- The `release` workflow no longer waits indefinitely on a bump commit `main-ready` withheld. Once that commit's push
+  runs have ended, it decides as `main-ready` would, from the same checks and tested artifacts, and releases it when
+  they admit it. Its last check (`runtime-image-sbom`'s `sbom`) ends after release-ready's last callback, and GitHub
+  may skip release-ready's 15-minute schedule for hours, so `main-ready` kept withholding v0.6.7 and v0.6.9 until the
+  release was created by hand (#4621).
+- The runtime probe checks an image's hashed source paths against the `RUNTIME_SOURCE_PATHS` the image's own
+  `engine/config.py` declares, read by a second isolated command in the image, and a main or CI build against the
+  declaration at its own revision, instead of against the checkout's. An image built before a source-closure change of
+  the same contract (such as the v8 images built before #4598) passes again, so `line history` and `replay reproduce`
+  can replay the runs sealed on it; hashed paths that differ from the image's declaration are still refused
+  `RUNTIME_MISMATCH` (#4620).
+
 ## 0.6.10 (2026-12-05)
 
 - The product also runs from a release bundle: a root without `.git` whose environment states the release's commit
