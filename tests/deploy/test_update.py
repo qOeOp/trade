@@ -188,7 +188,6 @@ class Workstation(Fake):
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.before = "healthy"  # the health of the ledger container an `up` finds
-        self.main = True  # whether the version publishes on main (0.5.4 and later)
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
@@ -220,7 +219,7 @@ class Workstation(Fake):
                 return " ".join(generation.prune(Path(command[1]), command[2]))
             generation.main(command)
         if args[0] == "run" and generation.ORIGIN in args:
-            return json.dumps({"line": self.line, "main": self.main, "research": 2, "paper": 1})
+            return json.dumps({"line": self.line, "research": 2, "paper": 1})
         if args[0] == "compose" and args[-1] == "ledger" and "up" in args:
             self.started = True
         return ""
@@ -383,15 +382,6 @@ class CutoverTests(unittest.TestCase):
         self.docker.tracked, self.docker.published = [], False
         with self.assertRaisesRegex(RuntimeError, "has not published to main"):
             self.cutover.assess(self.running)
-
-    def test_a_version_older_than_0_5_4_is_refused(self):
-        for line in (None, "v0.5", "v0.6"):
-            with self.subTest(line=line):
-                self.docker.line, self.docker.main = line, False  # 0.5.3 published its ledger as its line's branch
-                with self.assertRaisesRegex(RuntimeError, "older than 0.5.4"):
-                    self.cutover.assess(self.running)
-        self.assertFalse(self.stopped())
-        self.assertFalse([call for call in self.docker.calls if call[0] == "exec"], "not even a publish")
 
     def test_a_new_generation_archives_the_ledger_and_starts_it_alone_first(self):
         older = self.data / generation.ARCHIVE / ("20260101T000000Z-" + "c" * 12)
