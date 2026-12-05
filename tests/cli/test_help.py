@@ -32,6 +32,9 @@ class HelpTests(unittest.TestCase):
                 if not isinstance(action, argparse._HelpAction):
                     with self.subTest(command=f"{noun} {verb}", option=action.option_strings or action.dest):
                         self.assertTrue(action.help)
+                        if "--at" in action.option_strings:
+                            # db.read_as_of refuses a malformed ref INVALID_REF, one it cannot find UNKNOWN_REF (#4179).
+                            self.assertIn("INVALID_REF, UNKNOWN_REF (--at", " ".join(command.format_help().split()))
 
     def test_version_names_the_pyproject_version(self):
         out = io.StringIO()

@@ -30,7 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("graph")
     command = sub.add_parser("serve", help="serve a ledger's research graph as a page that follows the ledger")
     command.add_argument("--ledger", required=True, help="ledger profile the product reads (a reader-only profile)")
-    command.add_argument("--market", help="market profile the Runs page's daily bars are read from (default: the active one)")
+    command.add_argument("--market", help="market profile the IDE reads: the Runs page's daily bars, the Market page's held contracts and "
+                         "the market days the History page's tests are planned on (default: the active one)")
     command.add_argument("--product", default=str(Path(__file__).resolve().parents[2]),
                          help="product checkout whose command line is run (default: this one)")
     command.add_argument("--host", default="127.0.0.1", help="address to listen on")
