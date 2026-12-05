@@ -219,6 +219,22 @@ class CredentialStoreTests(unittest.TestCase):
         with patch.object(runs, "inspect_runner", side_effect=runner), self.assertRaises(LiveRefusal):
             self.save(self.other)
 
+    def test_a_runner_removed_with_its_recycled_preflight_is_not_inspected_again(self):
+        """Recycling verified and removed the first preflight's runner; only a later preflight's runner is read (#4102)."""
+        self.save()
+        directory = self.prepared(ref=self.ref)
+        self.launch(directory, mode="preflight", container="removed")
+        state.append(directory / "lifecycle.jsonl", "recycled", directory.name, state="preflight_complete", exit_code=0)
+        self.launch(directory, mode="preflight", container="latest")
+
+        def runner(root, run_id, run_dir, manifest, launch):
+            return None if launch["container"] == "removed" else {"State": {"Status": "exited", "Running": False}}
+
+        with patch.object(runs, "inspect_runner", side_effect=runner):
+            self.save(self.other)
+        self.assertEqual([row["credential_ref"] for row in credentials.listing_locked(self.root)["live"] if row["selected"]],
+                         [self.other])
+
     def test_exited_preflight_allows_rotation_only_with_consistent_host_state(self):
         self.save()
         directory = self.prepared(ref=self.ref)
