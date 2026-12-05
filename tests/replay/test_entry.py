@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -20,7 +21,7 @@ from ledger import db, evidence, execution, metrics, problems, server, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
-from replay import entry, seams
+from replay import entry, seams, watchdog
 from report import runs
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP, source
 from tests.registration.world import LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW
@@ -205,6 +206,59 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(register.retryable(self.world.conn, trial_id))
         signal.raise_signal(signal.SIGTERM)
         self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
+
+    def killed(self, name: str) -> tuple[int, Path, list[str]]:
+        """A replay whose process ends before it seals (a SIGKILL): its trial, working directory and the stage
+        containers its watch was given."""
+        watched = []
+
+        def watch(ledger, trial_id, workdir, names, table_hashes):
+            watched.append(names)
+            return lambda: None
+
+        def die(command, stdout, stderr, timeout):  # killed while the runner runs: nothing after this line runs
+            raise SystemExit(137)
+        with seams.use(watch=watch, run=die), patch.object(entry.execution, "seal_capture", side_effect=SystemExit), \
+                self.assertRaises(SystemExit):
+            self.explore(name)
+        (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+        return trial_id, self.world.output(name), watched[0]
+
+    def test_a_killed_replay_is_stopped_and_sealed_as_interrupted_by_its_watch(self):
+        """#4559: a host's Stop SIGKILLs the process group; the watch stops the containers and seals, so retry_of
+        resolves. Told the trial is sealed, it does nothing."""
+        trial_id, workdir, names = self.killed("killed")
+        self.assertEqual(names, [entry.container_name(self.world.profile, trial_id, stage)
+                                 for stage in ("native", "audit", "fingerprint")])
+        stopped = len(self.world.stopped)
+        self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(watchdog.DONE)))
+        self.assertEqual((len(self.world.stopped), execution.read_capture(self.world.conn, trial_id)["status"]),
+                         (stopped, "missing"))
+        self.assertTrue(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(b"")))
+        capture = execution.read_capture(self.world.conn, trial_id)
+        self.assertEqual((capture["outcome"]["kind"], capture["stages"]["native"]["state"], self.world.stopped[-3:]),
+                         ("interrupted", "started", names))
+        self.assertTrue(register.retryable(self.world.conn, trial_id))
+        self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(b"")),
+                         "a trial already sealed is left as it is")
+
+    def test_the_watch_runs_in_a_session_of_its_own_and_seals_when_its_owner_ends(self):
+        """#4559: the real watch process, outside the owner's process group, seals once the pipe closes unsaid."""
+        trial_id, workdir, names = self.killed("killed-process")
+        started = []
+        real = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            started.append(real(*args, **kwargs))
+            return started[-1]
+        with patch.object(seams.subprocess, "Popen", side_effect=popen):
+            seams.DEFAULT.watch(self.world.profile, trial_id, workdir, [], False)
+        watcher, = started
+        self.assertNotEqual(os.getpgid(watcher.pid), os.getpgid(0))
+        watcher.stdin.close()  # the owner's end closes as its process ends
+        self.assertEqual(watcher.wait(120), 0)
+        self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
 
     def test_a_terminated_unrecorded_replay_stops_its_container(self):
         """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""

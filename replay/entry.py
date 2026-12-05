@@ -102,11 +102,15 @@ class StageLog:
 
 
 def _write_json(path: Path, value) -> None:
-    with path.open("w", encoding="utf-8") as stream:
+    """Write whole or not at all: a process killed while writing leaves the previous file (replay.watchdog reads
+    the process record after a kill)."""
+    partial = path.with_name(path.name + ".partial")
+    with partial.open("w", encoding="utf-8") as stream:
         json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True, default=str)
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
+    os.replace(partial, path)
 
 
 def _read_json(path: Path):
@@ -310,8 +314,10 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     connection spans the containers, so a ledger restart while they run does not stop the seal.
 
     An interrupt (SIGINT, or SIGTERM from a host restart or `kill`) stops the running container and is sealed as
-    interrupted, so the trial stays retryable. A research or validation capture refused for size is stored as an
-    invalid run with its recovery material before the refusal is raised.
+    interrupted, so the trial stays retryable; a SIGKILL, which no handler sees (a host's Stop of the process
+    group), is stopped and sealed the same way by replay.watchdog once this process has ended. A research or
+    validation capture refused for size is stored as an invalid run with its recovery material before the refusal
+    is raised.
     """
     workdir = Path(workdir)
     layout = LAYOUT
@@ -340,6 +346,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
         return code
 
     failed = False
+    sealed = seams.current.watch(ledger, trial_id, workdir, [container_name(ledger, trial_id, name) for name in stages],
+                                 table_hashes)
     with _terminate_as_interrupt():
         try:
             native_exit = run("native", layout["runner_module"], mounts, list(runner_args))
@@ -366,6 +374,8 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
                     raise
                 print(f"execution capture of trial {trial_id} was refused ({refusal.code}): {refusal.message}",
                       file=sys.stderr)
+            finally:
+                sealed()
     return native_exit, audit_exit
 
 
