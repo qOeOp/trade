@@ -12,7 +12,8 @@ import { shell } from "./shell";
 const POLL_MS = 30_000;
 
 /** "absent" when the server has no overview service, so the page has no Market button; with one,
- *  "present" while it answers and "offline" while it does not. */
+ *  "present" while it answers and "offline" while it does not. While the page's own server does not answer at all,
+ *  the page cannot tell whether it has one: a service seen before is "offline", otherwise it stays as it was. */
 const overviewService = atom<"checking" | "absent" | "offline" | "present">("checking");
 const snapshot = atom<{ data: Snapshot; read: number } | null>(null);
 const marketPath = atom<Path>([]);
@@ -48,10 +49,14 @@ async function read(path: string): Promise<Response | null> {
   try { return await pageFetch(path, { cache: "no-store" }); } catch { return null; }
 }
 
+/** The service's state after the page's own server did not answer: only a service already seen is offline. */
+const noAnswer = () => { if (overviewService.get() === "present") overviewService.set("offline"); };
+
 async function readSnapshot(): Promise<void> {
   const response = await read("/api/overview/snapshot");
-  if (response?.status === 404) return overviewService.set("absent");
-  const data = response?.ok ? ((await response.json().catch(() => null)) as Snapshot | null) : null;
+  if (!response) return noAnswer();
+  if (response.status === 404) return overviewService.set("absent");
+  const data = response.ok ? ((await response.json().catch(() => null)) as Snapshot | null) : null;
   if (!data) return overviewService.set("offline");
   overviewService.set("present");
   snapshot.set({ data: shared(snapshot.get()?.data, data), read: Date.now() });
@@ -80,7 +85,8 @@ marketCoin.subscribe(() => void readCoin());
 async function follow(): Promise<void> {
   if (onPage()) return readSnapshot();
   const health = await read("/api/overview/health");
-  overviewService.set(health?.status === 404 ? "absent" : health?.ok ? "present" : "offline");
+  if (!health) return noAnswer();
+  overviewService.set(health.status === 404 ? "absent" : health.ok ? "present" : "offline");
 }
 
 /** Follows the service while the server has one. */
