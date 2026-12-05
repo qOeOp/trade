@@ -99,7 +99,8 @@ class PairedTests(unittest.TestCase):
             t.append((means[-1] - observed) / deviation(nested))
         error = deviation(means)
         basic = [2 * observed - quantile(means, 0.95), 2 * observed - quantile(means, 0.05)]
-        studentized = [observed - quantile(t, 0.95) * error, observed - quantile(t, 0.05) * error]
+        half = quantile([abs(value) for value in t], 0.9) * error
+        studentized = [observed - half, observed + half]
         self.assertGreater(abs(basic[0] - quantile(means, 0.05)), 1e-5, "the percentile interval is another one")
         for name, expected in (("mean_log_basic_interval", basic), ("mean_log_studentized_interval", studentized)):
             for value, wanted in zip(found[name], expected, strict=True):
