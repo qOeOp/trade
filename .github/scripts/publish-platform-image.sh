@@ -26,7 +26,20 @@ elif [ -n "$alias" ]; then
 fi
 docker buildx imagetools create "${tags[@]}" \
   "$image:${prefix}sha-$revision-arm64" "$image:${prefix}sha-$revision-amd64"
-docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision" | python3 -c '
+# ghcr may not serve a tag the moment it is pushed: read it back a few times before failing.
+manifest=""
+for attempt in 1 2 3 4 5; do
+  if manifest="$(docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision")" && [ -n "$manifest" ]; then
+    break
+  fi
+  manifest=""
+  if [ "$attempt" -lt 5 ]; then sleep 3; fi
+done
+if [ -z "$manifest" ]; then
+  echo "$image:${prefix}sha-$revision was pushed but ghcr served no manifest after 5 reads" >&2
+  exit 1
+fi
+printf '%s' "$manifest" | python3 -c '
 import json,sys
 manifest=json.load(sys.stdin)
 platforms={(x["platform"]["os"],x["platform"]["architecture"]) for x in manifest["manifests"]}
