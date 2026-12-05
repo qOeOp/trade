@@ -33,6 +33,7 @@ import time
 import urllib.parse
 
 MINUTE_MS = 60_000
+UNSCHEDULED_MS = 4_133_404_800_000  # Binance's deliveryDate of a perpetual with no delisting scheduled
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 TAKER = Decimal("0.0005")
 MAKER = Decimal("0.0002")
@@ -107,6 +108,7 @@ class Venue:
         self.api_key, self.api_secret = api_key, api_secret.encode()
         self.terms = {symbol: dict(spec) for symbol, spec in symbols.items()}
         self.status = {symbol: "TRADING" for symbol in symbols}
+        self.delivery = {symbol: UNSCHEDULED_MS for symbol in symbols}  # exchangeInfo deliveryDate
         self.last = {symbol: Decimal(spec["price"]) for symbol, spec in symbols.items()}
         self.wallet = Decimal(wallet)
         self.leverage = leverage
@@ -220,10 +222,14 @@ class Venue:
         """Push the next closed kline this many more times (a duplicate push)."""
         self.repeat_kline = times
 
-    def set_symbol(self, symbol: str, *, status: str | None = None, tick: str | None = None) -> None:
+    def set_symbol(self, symbol: str, *, status: str | None = None, tick: str | None = None,
+                   delivery: int | None = None) -> None:
+        """`delivery`: the contract's deliveryDate (ms); Binance sets it to the delisting time once one is scheduled."""
         with self.lock:
             if status is not None:
                 self.status[symbol] = status
+            if delivery is not None:
+                self.delivery[symbol] = delivery
             if tick is not None:
                 self.terms[symbol]["tick"] = tick
 
@@ -415,7 +421,7 @@ class Venue:
         spec = self.terms[symbol]
         tick, step = spec["tick"], spec["step"]
         return {
-            "symbol": symbol, "pair": symbol, "contractType": "PERPETUAL", "deliveryDate": 4133404800000,
+            "symbol": symbol, "pair": symbol, "contractType": "PERPETUAL", "deliveryDate": self.delivery[symbol],
             "onboardDate": 1569398400000, "status": self.status[symbol], "maintMarginPercent": "2.5000",
             "requiredMarginPercent": "5.0000", "baseAsset": symbol[:-4], "quoteAsset": "USDT", "marginAsset": "USDT",
             "pricePrecision": max(0, -Decimal(tick).normalize().as_tuple().exponent),

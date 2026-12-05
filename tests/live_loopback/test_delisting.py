@@ -1,0 +1,40 @@
+"""Live on the loopback venue when Binance schedules the delisting of a contract mid-run (#4093): the contract stays
+TRADING and its deliveryDate becomes the delisting time. The rc7 adapter sends no status for it; the runner hands the
+source one PRE_CLOSE, as a replay's lifecycle bundle gives it, and entries stay open."""
+
+import re
+import time
+import unittest
+
+from tests.live_loopback.harness import SYMBOL, TERMS, Loopback
+from tests.live_loopback.probe_source import SOURCE
+
+STATUS_SOURCE = SOURCE.replace("        self.subscribe_bars(self.bar_type)\n", """        self.subscribe_bars(self.bar_type)
+        self.subscribe_instrument_status(self.iid)
+
+    def on_instrument_status(self, status):
+        print(f"probe status {status.instrument_id} {status.action.name} {status.is_trading}", flush=True)
+""", 1)
+
+
+class DelistingTests(unittest.TestCase):
+    def test_a_scheduled_delisting_reaches_the_source_once_as_pre_close(self):
+        assert STATUS_SOURCE != SOURCE
+        with Loopback(wallet="1000", source=STATUS_SOURCE) as run:
+            run.start()
+            run.enter()  # its entry's read shows the placeholder deliveryDate: no status
+            statuses = lambda: re.findall(r"^probe status (.+)$", run.log(), re.MULTILINE)  # noqa: E731
+            self.assertEqual(statuses(), [])
+            run.venue.set_symbol(SYMBOL, delivery=(time.time_ns() // 1_000_000) + 7 * 86_400_000)
+            for count in (2, 3):  # two more entries, each read again: one PRE_CLOSE, and the entries are sent
+                run.venue.bar(SYMBOL, TERMS["price"], volume=2)
+                run.wait(lambda count=count: len(run.venue.open_algos()) == count, what=f"stop {count} at the venue")
+            self.assertEqual(statuses(), [f"{SYMBOL}-PERP.BINANCE PRE_CLOSE None"])
+            run.stop()
+            self.assertEqual(run.wait_exit(180), 0, run.log()[-3000:])
+            self.assertEqual(run.events()[-1]["event"], "clean_stop")
+            self.assertEqual(run.venue.errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
