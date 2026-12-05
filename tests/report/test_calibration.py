@@ -90,15 +90,15 @@ class StudentizedCalibrationTests(unittest.TestCase):
     def test_the_studentized_interval_excludes_zero_no_more_often_than_nominal_on_mostly_flat_days(self):
         """The nested interval of `paired` and `single` at the registration template's design (#4557): an equal-tailed
         one excluded zero about 9% of the time here; the symmetric one is conservative."""
-        rng, hits, replications = np.random.default_rng(4557), 0, 1000
-        for replication in range(replications):
+        rng, hits = np.random.default_rng(4557), 0
+        for replication in range(REPLICATIONS):
             values = mostly_flat(rng)
             outer = comparison._outer(values, BLOCK, RESAMPLES, replication + 1, ALPHA)
             design = {"block_days": BLOCK, "inner_resamples": 99, "seed": replication + 1}
             interval, _ = comparison._studentized(values, outer, design, ALPHA, [])
             hits += interval is not None and not interval[0] <= 0 <= interval[1]
-        low, high = wilson(hits, replications)
-        self.assertLessEqual(low, ALPHA, f"{hits} of {replications}: [{low:.3f}, {high:.3f}]")
+        low, high = wilson(hits, REPLICATIONS)
+        self.assertLessEqual(low, ALPHA, f"{hits} of {REPLICATIONS}: [{low:.3f}, {high:.3f}]")
 
 
 class DeflatedSharpeCalibrationTests(unittest.TestCase):
