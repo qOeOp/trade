@@ -7,6 +7,7 @@ scored or refused.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Iterable, Mapping
 
 from ledger import db, judgments, lines, strategies
@@ -15,11 +16,12 @@ from report import candidates as report_candidates, measures, splits
 
 
 _NUMBER = "<number>"  # what every number literal, and arithmetic over number literals only, reads as
+_SPELLED = re.compile(r"[+-]?(\d[\d_]*(\.[\d_]*)?|\.\d[\d_]*)([eE][+-]?\d+)?")  # a finite number written as a string
 
 
 class _Numbers(ast.NodeTransformer):
     @staticmethod
-    def _number(node: ast.AST) -> ast.AST:
+    def _number(node: ast.AST) -> ast.Name:
         return ast.copy_location(ast.Name(id=_NUMBER, ctx=ast.Load()), node)
 
     @staticmethod
@@ -29,6 +31,20 @@ class _Numbers(ast.NodeTransformer):
     def visit_Constant(self, node: ast.Constant) -> ast.AST:
         numeric = isinstance(node.value, (int, float, complex)) and not isinstance(node.value, bool)
         return self._number(node) if numeric else node
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        node.args = [self._number(arg) if self._spelled(arg) else arg for arg in node.args]
+        for keyword in node.keywords:
+            if self._spelled(keyword.value):
+                keyword.value = self._number(keyword.value)
+        return node
+
+    @staticmethod
+    def _spelled(node: ast.AST) -> bool:
+        """A number spelled as a call's string argument (`Decimal("0.07")`, `Price.from_str("100.5")`)."""
+        return isinstance(node, ast.Constant) and isinstance(node.value, str) \
+            and _SPELLED.fullmatch(node.value.strip()) is not None
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> ast.AST:
         self.generic_visit(node)
@@ -41,9 +57,10 @@ class _Numbers(ast.NodeTransformer):
 
 def rules_of(source: bytes) -> str:
     """A strategy source's rules: its syntax tree without docstrings (the duty header included) and with every
-    number literal, and arithmetic over number literals only, read as one placeholder. Two sources of equal rules
-    differ only in such numbers: a change between them is a retune (research-round). A rule written as a
-    string, a flag or a new name is a rule; a sizing change written as code reads as a rule change."""
+    number literal, every number spelled as a call's string argument (`Decimal("0.07")`), and arithmetic over number
+    literals only, read as one placeholder. Two sources of equal rules differ only in such numbers: a change between
+    them is a retune (research-round). A rule written as another string, a flag or a new name is a rule; a sizing
+    change written as code reads as a rule change."""
     tree = ast.parse(source)
     for node in ast.walk(tree):
         body = getattr(node, "body", None)

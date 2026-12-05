@@ -719,8 +719,9 @@ class ExecutionIdentityTests(unittest.TestCase):
 
 
 class RulesTests(unittest.TestCase):
-    """A retune changes only numbers (research-round): rules_of reads every number literal, and arithmetic over
-    numbers only, as one placeholder and drops docstrings, the duty header included."""
+    """A retune changes only numbers (research-round): rules_of reads every number literal, every number spelled as
+    a call's string argument, and arithmetic over numbers only, as one placeholder and drops docstrings, the duty
+    header included."""
 
     @staticmethod
     def code(header: str, body: str) -> bytes:
@@ -741,6 +742,25 @@ class RulesTests(unittest.TestCase):
         for label, data in other.items():
             with self.subTest(label=label):
                 self.assertNotEqual(iteration.rules_of(data), iteration.rules_of(base))
+
+    def test_a_number_spelled_as_a_call_argument_is_a_number(self):
+        # #4554: sizing constants written as Decimal("...") change in a retune
+        def rules(body: str) -> str:
+            return iteration.rules_of(self.code("", "    WEIGHT = Decimal('0.07')\n" + body))
+
+        base = rules("    TICK = Price.from_str(value='0.10')\n")
+        retune = iteration.rules_of(self.code("", "    WEIGHT = Decimal('-6E-2')\n    TICK = Price.from_str(value='0.5')\n"))
+        self.assertEqual(retune, base)
+        other = {"a non-numeric argument": "    TICK = Price.from_str(value='NaN')\n",
+                 "a string the argument names": "    TICK = Price.from_str(value='BTCUSDT-PERP.BINANCE')\n",
+                 "another call": "    TICK = Quantity.from_str(value='0.10')\n",
+                 "a new rule": "    TICK = Price.from_str(value='0.10')\n    SIDE = 'BUY'\n"}
+        for label, body in other.items():
+            with self.subTest(label=label):
+                self.assertNotEqual(rules(body), base)
+        self.assertNotEqual(iteration.rules_of(self.code("", "    KEY = '0.07'\n")),
+                            iteration.rules_of(self.code("", "    KEY = '0.06'\n")),
+                            "a number string outside a call is a string")
 
     def test_a_run_narrows_the_gap_when_one_shortfall_shrinks_and_no_other_widens(self):
         reference = (0.12, 0.0, 0.03)  # research-round's example: worst year 8% against 20%, drawdown 12% within 15%
