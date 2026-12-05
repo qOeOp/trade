@@ -3,25 +3,45 @@ the readings a seal computes need, and those readings derived again only once it
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from engine.kline_events import LATE_NS
 from ledger import run_journal
 
+# How much of a journal is parsed at once: a reader that keeps only part of each chunk (Journal) holds at most one
+# chunk's lines, however long the run has journalled (#4445: a ~200-contract pool's journal parsed whole passed the
+# controller's memory limit at every start).
+CHUNK_BYTES = 4 * 2**20
+
+
+def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
+    """The complete journal lines appended after `offset`, about CHUNK_BYTES of them at a time: each chunk's new
+    offset, its lines and its unreadable count. A line still being written is read next time."""
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return
+    with stream:
+        stream.seek(offset)
+        carried = b""
+        while data := stream.read(CHUNK_BYTES):
+            data = carried + data
+            end = data.rfind(b"\n") + 1
+            carried = data[end:]
+            if end:
+                offset += end
+                lines, unreadable = run_journal.journal_lines(data[:end])
+                yield offset, lines, unreadable
+
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict], int]:
-    """The complete journal lines appended after `offset`: the new offset, the lines, the unreadable count.
-    A line still being written is read next time."""
-    try:
-        with path.open("rb") as stream:
-            stream.seek(offset)
-            data = stream.read()
-    except FileNotFoundError:
-        return offset, [], 0
-    end = data.rfind(b"\n") + 1
-    lines, unreadable = run_journal.journal_lines(data[:end])
-    return offset + end, lines, unreadable
+    """The complete journal lines appended after `offset`, all at once: the new offset, the lines, the unreadable
+    count. A line still being written is read next time."""
+    chunks = list(read_chunks(path, offset))
+    return (chunks[-1][0] if chunks else offset, [line for _, lines, _ in chunks for line in lines],
+            sum(unreadable for _, _, unreadable in chunks))
 
 
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it
@@ -49,8 +69,12 @@ class Journal:
     derived_from: int = 0
 
     def read(self, path: Path) -> None:
-        self.offset, lines, unreadable = read_lines(path, self.offset)
-        self.unreadable += unreadable
+        for offset, lines, unreadable in read_chunks(path, self.offset):
+            self.offset = offset
+            self.unreadable += unreadable
+            self._read(lines)
+
+    def _read(self, lines: list[dict]) -> None:
         for line in lines:
             if line["kind"] == "bar":
                 self.bars += 1

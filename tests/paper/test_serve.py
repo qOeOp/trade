@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tracemalloc
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -276,6 +277,35 @@ class JournalTests(unittest.TestCase):
                 found.read(path)
                 self.assertEqual(serve.readings(ROW, found)["equity"][-1][0], START + 3 * MINUTE)
                 self.assertEqual(computed.call_count, 1, "a new line derives the readings again")
+
+    def test_a_long_journal_read_from_its_start_holds_one_chunk_of_parsed_lines_not_the_whole_journal(self):
+        """#4445: a controller that (re)starts reads each running journal from offset 0; parsed whole, a pool run's
+        bars and kline events passed its memory limit at every start, so it was killed in a loop."""
+        contracts, minutes = 20, 8 * 60
+        bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
+            line("bar", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8,
+                 open="1.0", high="1.0", low="1.0", close="1.0", volume="10.0"),
+            line("kline_event", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 event_ns=START + i * MINUTE + 10**6))]
+        with tempfile.TemporaryDirectory() as root:
+            path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
+            write(path, [*journal(), *bars], '{"kind": "snapshot", "wall')
+            write(plain, [*journal(), *bars])
+            whole = serve.Journal()
+            whole.read(plain)
+            size = path.stat().st_size
+            with mock.patch.object(paper_journal, "CHUNK_BYTES", 64 * 2**10, create=True):
+                found = serve.Journal()
+                tracemalloc.start()
+                try:
+                    found.read(path)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+            self.assertLess(peak, size // 2, f"peak {peak} bytes reading a {size}-byte journal")
+            self.assertEqual((found.offset, found.bars, found.late_bars, found.unreadable, found.lines),
+                             (size - len('{"kind": "snapshot", "wall'), whole.bars, whole.late_bars, 0, whole.lines))
+            self.assertEqual(found.bars, contracts * minutes + 1)
 
     def test_waiting_input_boundary_is_derived_from_the_existing_journal(self):
         found = serve.Journal(lines=[line("started", START, input_start_ns=START + 1440 * MINUTE),
