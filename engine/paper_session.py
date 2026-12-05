@@ -552,16 +552,20 @@ class Session:
             print(f"Paper checkpoint deferred: {found}", flush=True)
             self.error = found
 
-    def final_cut(self, cache) -> str | None:
-        """The pause's last cut, after the node stopped; why it published no checkpoint, if it did not. The daemon
-        resumes only a pause with a clean checkpoint and seals the rest, so the runner journals this as the refusal
-        the seal reads (#4161)."""
+    def final_cut(self, cache, signal: bool) -> None:
+        """The pause's last cut, after the node stopped. The daemon resumes only a pause that leaves a clean checkpoint
+        and seals the rest, so a signal's pause that leaves none journals why, the refusal the seal reads
+        (REFUSED:<code>, #4161); a refused recovery's latched reason first, which a signal before the stop timer's
+        next tick left unjournalled. Any other pause is a refused run's stop, which journalled its own refusal."""
         if not self.ready:
-            return "the pause came before the run started its sources; no checkpoint was published"
-        self.try_cut(cache)
-        if not (self.backend.root / "dirty").exists():
-            return None
-        return self.error or "the final checkpoint was not published"
+            found = self.refused or "the pause came before the run started its sources; no checkpoint was published"
+        else:
+            self.try_cut(cache)
+            if not (self.backend.root / "dirty").exists():
+                return
+            found = self.error or "the final checkpoint was not published"
+        if signal:
+            self.journal.write("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=found)
 
     def restore_source(self, strategy, iid: str) -> None:
         saved = (self.saved or {}).get("sources", {}).get(iid)

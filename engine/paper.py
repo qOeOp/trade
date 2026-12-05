@@ -249,17 +249,6 @@ def pausing() -> bool:
     return (SESSION.supported or SESSION.holding) and STOP_REASON[0] in ("SIGTERM", "SIGINT")
 
 
-def final_cut(cache) -> None:
-    """A pause's checkpoint, after the node stopped. The daemon resumes only a pause that leaves a clean one and seals
-    the rest, so a signal's pause that leaves none journals why, the refusal the seal reads (REFUSED:<code>, #4161).
-    Any other pause is a refused recovery's or a refused run's stop, which journalled its own refusal."""
-    if not pausing():
-        return
-    unpaused = SESSION.final_cut(cache)
-    if unpaused and STOP_REASON[0] in ("SIGTERM", "SIGINT"):
-        journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=unpaused)
-
-
 def journal(kind: str, **fields) -> None:
     if JOURNAL is not None:
         JOURNAL.write(kind, **fields)
@@ -1202,7 +1191,8 @@ def _main(args) -> bool:
                 write_native_reports(args.output, node.cache)
             except Exception as exc:  # the seal then audits nothing and says so
                 journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
-            final_cut(node.cache)
+            if pausing():
+                SESSION.final_cut(node.cache, signal=STOP_REASON[0] in ("SIGTERM", "SIGINT"))
             node.dispose()
     finally:
         JOURNAL.close()
