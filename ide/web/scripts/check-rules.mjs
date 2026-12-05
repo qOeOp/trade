@@ -80,6 +80,9 @@ for (const f of code) {
   });
   for (const m of text.matchAll(CONTROL))
     if ([...m[2].matchAll(/"([^"]*)"|`([^`]*)`/g)].some((q) => STRETCHED.test(q[1] ?? q[2]))) fail(f, `<${m[1]}> given a height by its caller`, lineOf(text, m.index));
+  // A resizer is a keyboard Tab stop: without a name it is a blank "separator" that says nothing of the split it resizes.
+  for (const m of text.matchAll(/<Separator\b((?:=>|[^>])*?)\/?>/g))
+    if (!/\baria-label(ledby)?=/.test(m[1])) fail(f, "<Separator> without an aria-label naming the split it resizes", lineOf(text, m.index));
   // Inline styles keep to the same steps: a literal padding, margin or gap (a number, or a string in px) is one of them.
   for (const style of text.matchAll(/style=\{\{([\s\S]*?)\}\}/g)) for (const m of style[1].matchAll(/\b(padding\w*|margin\w*|gap|rowGap|columnGap)\s*:\s*([^,\n]*)/g))
     for (const n of m[2].matchAll(/(?<![\w.$-])(\d+(?:\.\d+)?)(px|rem)?(?![\w.])/g)) if (!PX_STEPS.includes(pxOf(n[1], n[2]))) fail(f, `inline ${m[1]} ${n[0]} off the design steps`, lineOf(text, style.index));

@@ -60,7 +60,7 @@ export function Shell() {
     ? <Panel id="right" panelRef={refs.right} defaultSize={size.right} minSize={MIN.right}>
         <Group orientation="vertical" onLayoutChanged={keep}>
           <Panel id="right-top" minSize={MIN.split}><ToolWindowIsland side="right" open={right} /></Panel>
-          <Separator />{side("split", lower)}
+          <Separator aria-label="Resize Details and Agent" />{side("split", lower)}
         </Group>
       </Panel>
     : right ? side("right", right)
@@ -74,16 +74,16 @@ export function Shell() {
       <div className="flex min-h-0 min-w-0">
         <Stripe side="left" windows={windows} actions={actions} />
         <Group orientation="horizontal" className="min-w-0 flex-1" onLayoutChanged={keep}>
-          {left && <>{side("left", left)}<Separator /></>}
+          {left && <>{side("left", left)}<Separator aria-label="Resize left tool window" /></>}
           <Panel id="centre" minSize={EDITOR_MIN}>
             <Group orientation="vertical" onLayoutChanged={keep}>
               <Panel id="editor" minSize="25%">
                 <Editor />
               </Panel>
-              {bottom && <><Separator />{side("bottom", bottom)}</>}
+              {bottom && <><Separator aria-label="Resize bottom tool window" />{side("bottom", bottom)}</>}
             </Group>
           </Panel>
-          {rightSide && <><Separator />{rightSide}</>}
+          {rightSide && <><Separator aria-label="Resize right tool window" />{rightSide}</>}
         </Group>
         <Stripe side="right" windows={windows} actions={actions} />
       </div>
