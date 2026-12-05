@@ -20,10 +20,10 @@ class Cadence:
     """Per instrument and consumer: which live MARK and funding updates count."""
     mark_minute: int | None = None
     next_funding_ns: int | None = None
-    # (instrument ID, settled_ns, next_funding_ns) -> [(settlement hour, published rate, None for the latest)] from
-    # the settlement named before a feed gap through the latest one (engine.history.published_settlements); None
-    # in a process that set none
-    published: ClassVar[Callable[[Any, int, int], list[tuple[int, Any]]] | None] = None
+    # (instrument ID, settled_ns, next_funding_ns, ts_event) -> [(settlement hour, published rate or None for the
+    # stream's)] from the settlement named before a feed gap through the update after it
+    # (engine.history.published_settlements); None in a process that set none
+    published: ClassVar[Callable[[Any, int, int, int], list[tuple[int, Any]]] | None] = None
 
     def mark(self, update) -> bool:
         """The first MARK of each minute passes."""
@@ -39,9 +39,9 @@ class Cadence:
         replay's update is stamped at Binance's settlement time, which can be some milliseconds after the hour.
         Binance's first estimate after a settlement carried the settled rate in the native probes (2026-11-15: the
         rate its funding-rate history then published); the sealing step accounts with the rate Binance publishes. A
-        feed silent past more than one settlement (#4532) brings the rate of the latest only: the earlier ones and
-        their rates are Binance's published ones (`published`, set by the runner), read only when the first estimate
-        after a settlement comes an hour or more after it. A settlement of the source's start hour is not here: a
+        feed silent past more than one settlement (#4532) brings the rate of the latest only: the settlements and
+        their rates are then Binance's published ones (`published`, set by the runner), read only when the first
+        estimate after a settlement comes an hour or more after it; one not published yet has the stream's rate. A settlement of the source's start hour is not here: a
         declared history holds one stamped T, and the warm-up gives one stamped after T (engine.history, step 6). An
         estimate before the named time that names a later one is no settlement: Binance moved it when it changed the
         funding interval. An estimate without a next funding time (Binance sent 0) is none either, and keeps the one
@@ -55,7 +55,7 @@ class Cadence:
         published = Cadence.published  # through the class: a partial is bound as a method on an instance
         if published is not None and update.ts_event >= settled + HOUR_NS:
             try:
-                found = published(update.instrument_id, settled, update.next_funding_ns) or found
+                found = published(update.instrument_id, settled, update.next_funding_ns, update.ts_event) or found
             except (OSError, ValueError) as exc:  # the stream's own settlement still counts, as before #4532
                 print(f"funding settlements of {update.instrument_id} after {settled} not read: {exc}",
                       file=sys.stderr, flush=True)

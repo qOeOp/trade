@@ -268,19 +268,20 @@ def settlements(instrument_id, at: int, count: int, proxy_url: str | None, get=k
     return known[len(known) - count:], [update for update in seen if update.ts_event > at]
 
 
-def published_settlements(instrument_id, settled_ns: int, next_ns: int, proxy_url: str | None,
+def published_settlements(instrument_id, settled_ns: int, next_ns: int, at_ns: int, proxy_url: str | None,
                           get=klines.get_json, base: str | None = None) -> list[tuple[int, str | None]]:
     """engine.cadence.Cadence.published: after a live feed gap, the settlements from `settled_ns` (the one named before
-    it) through the latest before `next_ns` (the one named after it) by the contract's funding interval now (Binance
-    changes it only after a settlement): (settlement hour, rate) as Binance published them, the latest with None, its
-    rate the stream's. Only the latest when that is `settled_ns`."""
-    interval = TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
-    latest = next_ns - interval
-    if latest <= settled_ns:
-        return [(settled_ns, None)]
-    held = TABLE.settled(klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS,
-                         (latest - HOUR_NS // 2) // klines.NS_PER_MS, proxy_url, get, base)
-    return [*((_slot(stamp * klines.NS_PER_MS), rate) for stamp, rate in held), (latest, None)]
+    it) through `at_ns` (the first estimate after it, which names `next_ns`), as (settlement hour, rate): those Binance's
+    funding-rate history lists, `settled_ns` always, and the one before `next_ns` by the contract's funding interval now
+    while the history does not list it yet. A settlement the history does not list has None, the stream's rate."""
+    held = dict((_slot(stamp * klines.NS_PER_MS), rate) for stamp, rate in TABLE.settled(
+        klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS, at_ns // klines.NS_PER_MS,
+        proxy_url, get, base))
+    latest = next_ns - TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
+    stamps = {settled_ns, *(stamp for stamp in held if settled_ns <= stamp <= at_ns)}
+    if settled_ns < latest <= at_ns:
+        stamps.add(latest)
+    return [(stamp, held.get(stamp)) for stamp in sorted(stamps)]
 
 
 def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog: Path, proxy_url: str | None,

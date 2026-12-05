@@ -1047,24 +1047,31 @@ class CadenceTests(unittest.TestCase):
 
     def test_a_feed_gap_past_two_settlements_gives_each_with_its_published_rate(self):
         """#4532: a 1-hour contract's feed silent 70 minutes past 00:00 named 00:00 before the gap and 02:00 after it;
-        the replay streams 00:00's and 01:00's settlements, 00:00's at the rate Binance published."""
+        the replay streams 00:00's and 01:00's settlements at the rates Binance published. So it does when Binance
+        moved the contract to 4 hours after 01:00 (the update names 04:00), and a settlement the history does not
+        list yet keeps the stream's rate."""
         hour, settlement = 3600 * 10**9, 1767225600 * 10**9  # 2026-01-01 00:00 UTC
-
-        def get(url, _proxy):
-            if "fundingInfo" in url:
-                return [{"symbol": "BTCUSDT", "fundingIntervalHours": 1}]
-            return [{"symbol": "BTCUSDT", "fundingTime": (settlement + hour * n) // 10**6 + 4, "fundingRate": rate}
-                    for n, rate in ((0, "0.00030000"), (1, "0.00020000"))]
-        cadence = Cadence()
-        with mock.patch.object(Cadence, "published",
-                               functools.partial(history.published_settlements, proxy_url=None, get=get)):
-            self.assertEqual([], cadence.funding(estimate(settlement - 5 * MINUTE_NS, settlement)))
-            passed = cadence.funding(estimate(settlement + 70 * MINUTE_NS, settlement + 2 * hour, "0.0002"))
-            self.assertEqual([], cadence.funding(estimate(settlement + 71 * MINUTE_NS, settlement + 2 * hour)))
-        history.clear()
-        self.assertEqual([(update.ts_event, update.next_funding_ns, update.rate) for update in passed],
-                         [(settlement, settlement, Decimal("0.0003")),
-                          (settlement + hour, settlement + hour, Decimal("0.0002"))])
+        published = ((0, "0.00030000"), (1, "0.00020000"))
+        for hours, listed, expected in ((1, published, ("0.0003", "0.0002")), (4, published, ("0.0003", "0.0002")),
+                                        (1, published[1:], ("0.0005", "0.0002")), (1, published[:1], ("0.0003", "0.0005"))):
+            with self.subTest(hours=hours, listed=listed):
+                def get(url, _proxy, hours=hours, listed=listed):
+                    if "fundingInfo" in url:
+                        return [{"symbol": "BTCUSDT", "fundingIntervalHours": hours}]
+                    return [{"symbol": "BTCUSDT", "fundingTime": (settlement + hour * n) // 10**6 + 4, "fundingRate": rate}
+                            for n, rate in listed]
+                cadence = Cadence()
+                with mock.patch.object(Cadence, "published",
+                                       functools.partial(history.published_settlements, proxy_url=None, get=get)):
+                    self.assertEqual([], cadence.funding(estimate(settlement - 5 * MINUTE_NS, settlement)))
+                    passed = cadence.funding(estimate(settlement + 70 * MINUTE_NS, settlement + (1 + hours) * hour,
+                                                      "0.0005"))
+                    self.assertEqual([], cadence.funding(estimate(settlement + 71 * MINUTE_NS,
+                                                                  settlement + (1 + hours) * hour)))
+                history.clear()
+                self.assertEqual([(update.ts_event, update.next_funding_ns, update.rate) for update in passed],
+                                 [(settlement + n * hour, settlement + n * hour, Decimal(rate))
+                                  for n, rate in enumerate(expected)])
 
 
 class PlanTests(unittest.TestCase):
