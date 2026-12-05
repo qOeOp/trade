@@ -83,6 +83,12 @@ class GateTests(unittest.TestCase):
                                 **{"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         self.assertEqual((status, found), (200, {"paper_id": 1}))
 
+    def test_a_stop_of_a_run_already_sealed_is_answered_200_and_a_stop_202(self):
+        for state, status in (("sealed", 200), ("stopping", 202)):
+            self.daemon.stop.return_value = {"paper_id": 4, "state": state}
+            self.assertEqual(request(self.port, "POST", "/api/paper/runs/4/stop", b"{}", **{"Content-Type": "application/json"}),
+                             (status, {"paper_id": 4, "state": state}))
+
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
         daemon = SimpleNamespace(research_profile=None, market=None)
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
@@ -450,6 +456,15 @@ class RestartTests(unittest.TestCase):
             daemon.cli.assert_called_once_with("resume", "--paper-id", "1")  # no market configured: none passed
             daemon.start.assert_not_called()
             self.assertEqual(daemon.recovery_failures[1]["code"], "PAPER_RECOVERY_UNAVAILABLE")
+
+    def test_a_stop_of_a_run_sealed_meanwhile_says_sealed_and_starts_no_stop(self):
+        daemon = self.daemon(None)
+        daemon.lock, daemon.stopping = threading.Lock(), set()
+        daemon.cli.return_value = {"paper_id": 4, "state": "sealed", "write_status": "replayed"}
+        with mock.patch.object(serve.threading, "Thread") as thread:
+            self.assertEqual(daemon.stop(4), daemon.cli.return_value)
+        self.assertEqual(daemon.stopping, set())
+        thread.assert_not_called()
 
     def test_a_command_that_times_out_or_cannot_run_is_that_run_s_failure(self):
         with tempfile.TemporaryDirectory() as name:
