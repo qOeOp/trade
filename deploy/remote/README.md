@@ -99,7 +99,7 @@ stays as it is. Before its journal, a release asks, with the candidate's own cod
 service image with the Paper controller's profiles: which line it publishes as, where the mirror follows, which
 branches it tracks and which line it holds, and whether its `ledger service check` refuses the research mirror or the
 Paper database with `SCHEMA_MISMATCH`. A candidate of a later line starts a new data generation on this host, even
-when its schema did not change; one of an earlier line, a candidate before 0.5.4 and a mirror without a line tag fail
+when its schema did not change; one of an earlier line and a mirror without a line tag fail
 the tick. One of the mirror's line that does not read it waits (a schema change needs a new line; the release workflow
 never releases one), and so does a mirror that has not fetched `main` yet; a mirror of any other repository fails the
 tick. Any

@@ -72,10 +72,9 @@ TAG = "line/"  # a ledger's line tag, on its first commit
 LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(TAG)}) = '{TAG}'"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
 MAIN = "main"  # the repository's branch of the ledger in use
-# Run in the version's service image: the line and generations of that version's code, and whether it publishes its
-# ledger on main (0.5.4 on: publish.TAG).
+# Run in the version's service image: the line and generations of that version's code.
 ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line': getattr(publish, 'LINE', None), "
-          "'main': hasattr(publish, 'TAG'), 'research': db.SCHEMA_VERSION, 'paper': db.PAPER_SCHEMA_VERSION}))")
+          "'research': db.SCHEMA_VERSION, 'paper': db.PAPER_SCHEMA_VERSION}))")
 # Run in the version's service image with the reader's profile: where the host's ledger publishes (publish.where).
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
 # Run in the version's service image by archiver: the archive, told by the version's own market code whether the
@@ -105,15 +104,13 @@ def archive_name(sha: str, now: datetime | None = None) -> str:
 def version(docker, service: str, base: str) -> dict:
     """The research repository `base` (TRADE_RESEARCH_ORIGIN), the line of the ledger the version of service image
     `service` publishes and its two schema generations, from its own code (`docker(*args)` returns what the command
-    printed). A version older than 0.5.4 is refused: it publishes its ledger as its line's branch, not on `main`, so it
-    would start a new generation on a host whose ledger is already on `main`."""
+    printed)."""
     if not REPOSITORY.fullmatch(base):
         raise RuntimeError("TRADE_RESEARCH_ORIGIN does not name a DoltHub repository")
     value = json.loads(docker("run", "--rm", "--network", "none", "--read-only", "--entrypoint", "python", service,
                               "-c", ORIGIN))
-    if not isinstance(value.get("line"), str) or not LINE.fullmatch(value["line"]) or value.get("main") is not True:
-        raise RuntimeError("the version does not publish its ledger on main (it is older than 0.5.4); this deployment "
-                           "does not move to it")
+    if not isinstance(value.get("line"), str) or not LINE.fullmatch(value["line"]):
+        raise RuntimeError("the version names no version line; this deployment does not move to it")
     return {**value, "origin": base}
 
 

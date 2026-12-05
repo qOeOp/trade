@@ -89,7 +89,7 @@ class Docker:
                 generation.main(command)
             return out.getvalue()
         if args[0] == "run" and generation.ORIGIN in args:
-            return json.dumps({"line": self.line, "main": True, "research": 2, "paper": 1})
+            return json.dumps({"line": self.line, "research": 2, "paper": 1})
         if args[0] == "run" and generation.WHERE in args:
             return json.dumps(self.where)
         return ""
@@ -677,17 +677,15 @@ class ContainsTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_the_version_s_line_comes_from_its_code_and_the_base_is_the_repository_itself(self):
-        docker = Mock(return_value=json.dumps({"line": "v0.5", "main": True, "research": 2, "paper": 1}))
+        docker = Mock(return_value=json.dumps({"line": "v0.5", "research": 2, "paper": 1}))
         self.assertEqual(generation.version(docker, SERVICE, BASE),
-                         {"line": "v0.5", "main": True, "research": 2, "paper": 1, "origin": BASE})
+                         {"line": "v0.5", "research": 2, "paper": 1, "origin": BASE})
         for base in ("file:///tmp/r", BASE + "/x"):
             with self.subTest(base=base), self.assertRaisesRegex(RuntimeError, "DoltHub repository"):
                 generation.version(docker, SERVICE, base)
-        for line, main in ((None, True), ("main", True), ("v0", True), ("v01", True), ("v0.5", False),
-                           ("v0.5", None)):
-            docker.return_value = json.dumps({"line": line, "research": 2, "paper": 1,
-                                              **({} if main is None else {"main": main})})
-            with self.subTest(line=line, main=main), self.assertRaisesRegex(RuntimeError, "older than 0.5.4"):
+        for line in (None, "main", "v0", "v01"):
+            docker.return_value = json.dumps({"line": line, "research": 2, "paper": 1})
+            with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "names no version line"):
                 generation.version(docker, SERVICE, BASE)
 
     def test_where_a_ledger_stands_decides_what_the_version_does(self):
