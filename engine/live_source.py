@@ -269,8 +269,7 @@ def _gated(name: str, method):
                 return None  # a repeated bar: the source decided on it already
             if live_connection.held_bar(self._live, args[0]):
                 return None  # the run ends before the source decides again (engine.live_connection.held_bar)
-            if live_connection.rewarm_due(self._live) and live_connection.rewarm_pending(
-                    self._live, native_cache(self)):
+            if live_connection.flat_after_gap(self._live, lambda: native_cache(self), self._live_symbol):
                 return None  # a flat source decides on nothing after a gap: the next start warms it up again
             if method is None:
                 return None
@@ -337,6 +336,9 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
     callbacks["_runner_reads_funding"] = funding is not None
     if funding:
         callbacks["_warming_settled"] = _gated("on_funding_rate", funding)
+    Cadence.published = functools.partial(history.published_settlements,
+                                           proxy_url=session.manifest["config"].get("proxy_url"),
+                                           base=VENUES[session.manifest["config"]["environment"]]["rest"])
     for name in ("on_mark_price", "on_funding_rate"):  # as a replay gives them (engine.cadence)
         if callbacks.get(name):
             callbacks[name] = Cadence.wrap(name, "_live_cadence", _deliver(callbacks[name]))

@@ -11,6 +11,8 @@ export type Readings = {
   input_start_ns: number | null;
   total_return: number | null; max_drawdown: number; final_equity_usdt: string | null; funding_usdt: string;
   fills: number; orders_submitted: number; positions_closed: number; missing_bars: number; late_bars: number;
+  /** Bars the runner took more than 2 s after it received them: its decisions lagged (derived, not in the seal). */
+  handled_late_bars?: number;
   protection_gaps: number; started_ns: number | null; bars: number; last_bar_ns: number | null;
   starting_balance_usdt: string; equity: [number, number][];
   /** How often the strategy raised so far: the runner rewrites its records at each power of two, so the

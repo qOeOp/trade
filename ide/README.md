@@ -109,7 +109,9 @@ rule); 503 without a readable status. The status bar then names the service's st
 
 The Research line menu lists every line, including closed lines, through `/api/lines?at=<commit>`
 and the read-only `line list` command. A live page preloads the current index at startup and follows
-new head notifications; a page with an explicit `at` keeps that snapshot's index. The toolbar keeps
+new head notifications; a page with an explicit `at` keeps that snapshot's index. A phone draws no graph, so it
+holds no `/api/view` or `/api/events`: it reads the index once and follows the head its `/api/readings` answers name,
+which the service reads itself while no live page keeps it fresh (and draws nothing for). The toolbar keeps
 the loaded choices while a newer index is fetched, so opening the menu performs no request and a
 refresh never replaces useful choices with an empty loading state. Each entry shows its
 window and Open/Closed state. Switching changes `?line=`, retains an explicit `at`, and drops the

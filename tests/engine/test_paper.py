@@ -19,7 +19,7 @@ from unittest import mock
 from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide, OrderStatus, OrderType, Price,
                                    TriggerType)
 
-from engine import klines, membership as membership_months, paper, paper_session, realtime
+from engine import history, klines, membership as membership_months, paper, paper_session, realtime
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
@@ -898,7 +898,10 @@ class StartedTests(unittest.TestCase):
                 caught = refused(paper._main, args, error=Refusal)
             self.assertEqual(caught.code, "PAPER_RECOVERY_UNAVAILABLE")
             native.assert_not_called()
-            self.assertEqual(list(root.iterdir()), [])
+            # A new run's refusal is journalled, so the daemon seals it (#4163); nothing else is written.
+            self.assertEqual(list(root.iterdir()), [root / "events.jsonl"])
+            self.assertEqual([line["kind"] for line in run_journal.journal_lines(
+                (root / "events.jsonl").read_bytes())[0]], ["refusal"])
 
 
 class LoadRefusalTests(unittest.TestCase):
@@ -935,6 +938,37 @@ class LoadRefusalTests(unittest.TestCase):
             journal.write_bytes(b'{"kind": "started", "wall_ns": 1}\n')
             self.refused(Path(name))
             self.assertEqual(journal.read_bytes(), b'{"kind": "started", "wall_ns": 1}\n')
+
+
+    def test_every_refusal_before_the_node_runs_is_journalled(self):
+        """#4163: a refusal after the journal opened (plan, build_node) or, for a new run, before it (the universe,
+        the recovery binding, the native cache) left no `refusal` line: the seal read no REFUSED:<code> and the
+        daemon took the summary-less run for an interruption to resume."""
+        refusal = Refusal("PAPER_NOT_IN_UNIVERSE", "BTCUSDT is not in the universe at T")
+        for step in ("read_universe", "plan"):
+            with self.subTest(step=step), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                (root / "terms.json").write_text("{}")
+                (root / "recovery.json").write_text('{"identity": "i"}')
+                args = SimpleNamespace(symbols=["BTCUSDT"], output=root / "out", strategy_file=root / "strategy.py",
+                                       strategy_class="S", strategy_sha256="x", universe=root / "u.json",
+                                       terms=root / "terms.json", proxy_url=None)
+                backend = mock.Mock(output=args.output, **{"state.return_value": None})
+                with mock.patch.object(paper, "JOURNAL", None), mock.patch.object(paper, "SESSION", None), \
+                        mock.patch.object(paper, "NativeCache", return_value=backend), \
+                        mock.patch.object(paper, "load_strategy",
+                                          return_value=SimpleNamespace(strategy_class=paper.Strategy, warmup=())), \
+                        mock.patch.object(paper, "read_universe", side_effect=refusal if step == "read_universe" else None), \
+                        mock.patch.object(paper.history, "preread_source"), \
+                        mock.patch.object(paper, "strategy_metadata", return_value={}), \
+                        mock.patch.object(paper, "plan", side_effect=refusal):
+                    self.assertIs(refused(paper._main, args, error=Refusal), refusal)
+                lines, _ = run_journal.journal_lines((args.output / "events.jsonl").read_bytes())
+                self.assertEqual(lines[-1]["kind"], "refusal")
+                self.assertEqual(lines[-1]["code"], "PAPER_NOT_IN_UNIVERSE")
+                found = run_journal.readings({"paper_id": 1, "source_sha256": "a" * 64, "config": {}}, lines, 0, None,
+                                             2, None)
+                self.assertIn("REFUSED:PAPER_NOT_IN_UNIVERSE", found["reasons"])
 
 
 class SnapshotTests(unittest.TestCase):
@@ -987,13 +1021,12 @@ class CadenceTests(unittest.TestCase):
     def test_one_funding_update_per_settlement_stamped_at_the_settlement(self):
         cadence = Cadence()
         settlement, following = DAY + 8 * 3600 * 10**9, DAY + 16 * 3600 * 10**9
-        self.assertIsNone(cadence.funding(estimate(DAY + 1, settlement)))
-        self.assertIsNone(cadence.funding(estimate(DAY + 2, settlement)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 1, settlement)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 2, settlement)))
         # #4224: an estimate whose next funding time Binance sent as 0 (Nautilus: None) does not forget the settlement
-        self.assertIsNone(cadence.funding(estimate(DAY + 3, None)))
-        settled = cadence.funding(estimate(settlement + 3, following, "0.0002"))
-        self.assertIsNone(cadence.funding(estimate(settlement + 4, following)))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 3, None)))
+        [settled] = cadence.funding(estimate(settlement + 3, following, "0.0002"))
+        self.assertEqual([], cadence.funding(estimate(settlement + 4, following)))
         self.assertEqual((settled.ts_event, settled.ts_init, settled.next_funding_ns, settled.rate),
                          (settlement, settlement + 3, settlement, Decimal("0.0002")))
 
@@ -1003,15 +1036,42 @@ class CadenceTests(unittest.TestCase):
         00:00 is no settlement at 21:00, and the replay streams none; the next is 00:00's."""
         hour = 3600 * 10**9
         cadence = Cadence()
-        self.assertIsNone(cadence.funding(estimate(DAY + 19 * hour + 5, DAY + 20 * hour)))
-        settled = cadence.funding(estimate(DAY + 20 * hour + 3, DAY + 21 * hour))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 19 * hour + 5, DAY + 20 * hour)))
+        [settled] = cadence.funding(estimate(DAY + 20 * hour + 3, DAY + 21 * hour))
         self.assertEqual(settled.ts_event, DAY + 20 * hour)
-        self.assertIsNone(cadence.funding(estimate(DAY + 20 * hour + MINUTE_NS, DAY + 24 * hour)))
-        self.assertIsNone(cadence.funding(estimate(DAY + 23 * hour, DAY + 24 * hour)))
-        settled = cadence.funding(estimate(DAY + 24 * hour + 4, DAY + 28 * hour))
-        assert settled is not None
+        self.assertEqual([], cadence.funding(estimate(DAY + 20 * hour + MINUTE_NS, DAY + 24 * hour)))
+        self.assertEqual([], cadence.funding(estimate(DAY + 23 * hour, DAY + 24 * hour)))
+        [settled] = cadence.funding(estimate(DAY + 24 * hour + 4, DAY + 28 * hour))
         self.assertEqual(settled.ts_event, DAY + 24 * hour)
+
+
+    def test_a_feed_gap_past_two_settlements_gives_each_with_its_published_rate(self):
+        """#4532: a 1-hour contract's feed silent 70 minutes past 00:00 named 00:00 before the gap and 02:00 after it;
+        the replay streams 00:00's and 01:00's settlements at the rates Binance published. So it does when Binance
+        moved the contract to 4 hours after 01:00 (the update names 04:00), and a settlement the history does not
+        list yet keeps the stream's rate."""
+        hour, settlement = 3600 * 10**9, 1767225600 * 10**9  # 2026-01-01 00:00 UTC
+        published = ((0, "0.00030000"), (1, "0.00020000"))
+        for hours, listed, expected in ((1, published, ("0.0003", "0.0002")), (4, published, ("0.0003", "0.0002")),
+                                        (1, published[1:], ("0.0005", "0.0002")), (1, published[:1], ("0.0003", "0.0005"))):
+            with self.subTest(hours=hours, listed=listed):
+                def get(url, _proxy, hours=hours, listed=listed):
+                    if "fundingInfo" in url:
+                        return [{"symbol": "BTCUSDT", "fundingIntervalHours": hours}]
+                    return [{"symbol": "BTCUSDT", "fundingTime": (settlement + hour * n) // 10**6 + 4, "fundingRate": rate}
+                            for n, rate in listed]
+                cadence = Cadence()
+                with mock.patch.object(Cadence, "published",
+                                       functools.partial(history.published_settlements, proxy_url=None, get=get)):
+                    self.assertEqual([], cadence.funding(estimate(settlement - 5 * MINUTE_NS, settlement)))
+                    passed = cadence.funding(estimate(settlement + 70 * MINUTE_NS, settlement + (1 + hours) * hour,
+                                                      "0.0005"))
+                    self.assertEqual([], cadence.funding(estimate(settlement + 71 * MINUTE_NS,
+                                                                  settlement + (1 + hours) * hour)))
+                history.clear()
+                self.assertEqual([(update.ts_event, update.next_funding_ns, update.rate) for update in passed],
+                                 [(settlement + n * hour, settlement + n * hour, Decimal(rate))
+                                  for n, rate in enumerate(expected)])
 
 
 class PlanTests(unittest.TestCase):

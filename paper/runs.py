@@ -65,6 +65,7 @@ BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"
 MEMINFO = Path("/proc/meminfo")
 EGRESS_PORT = 3128
+TAIL_BYTES = 65536  # how much of a journal's end ends_refused reads
 STOP_SECONDS = 60  # the STOP file to SIGTERM: the runner cancels its orders and writes its summary
 STOP_KILL_SECONDS = container.PAPER_STOP_SECONDS  # SIGTERM to SIGKILL
 DOCKER_SECONDS = 120
@@ -174,11 +175,18 @@ def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
                  expected=f"at most {state['free']} MiB for a new run")
 
 
-def outside(membership: dict, symbols: list[str], now_ns: int) -> list[str]:
+# The runner takes its input start T itself, the first whole minute at least 30 s after it boots
+# (engine.history.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
+# and the runner's boot included. A start judges the universe from its reading to this bound, as the runner judges T.
+INPUT_START_WITHIN_NS = 150 * 10**9
+
+
+def outside(membership: dict, symbols: list[str], *instants: int) -> list[str]:
     """The contracts of `symbols` the universe `membership` ({symbol: [[start_ns, end_ns], ...]}) does not hold at
-    `now_ns`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE)."""
+    every one of `instants`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE). The
+    universe changes only at month starts, so two instants at most a month apart stand for every one between."""
     return [symbol for symbol in symbols
-            if not any(low <= now_ns < high for low, high in membership.get(symbol, []))]
+            if not all(any(low <= at < high for low, high in membership.get(symbol, [])) for at in instants)]
 
 
 def ledger_key(profile: db.LedgerProfile) -> str:
@@ -223,14 +231,30 @@ def resumable(profile: db.LedgerProfile, paper_id: int) -> bool:
     a source without the recovery protocol leaves one only while it holds a position (it is then held, engine.paper);
     a flat one cancels its orders and cuts none, so `resume` would refuse it forever (finding 20261117-04). Every other
     end (STOP, duration, a runner refusal, the node stopping by itself, the end of a held run, a signal without a
-    checkpoint, a kill at the memory limit) is sealed."""
+    checkpoint, a kill at the memory limit) is sealed. A runner refused before its node ran writes no summary: its
+    journal ends in the refusal (engine.paper._main), after no clean checkpoint (#4163)."""
     output = run_dir(profile, paper_id) / "out"
     try:
         summary = json.loads((output / "summary.json").read_bytes())
     except (FileNotFoundError, ValueError):
         summary = None
-    return ((summary is None or (summary.get("stop_reason") in ("SIGTERM", "SIGINT") and checkpoint.paused(output)))
-            and not (output / "STOP").exists() and not oom_killed(profile, paper_id))
+    if summary is None:
+        paused = checkpoint.paused(output) or not ends_refused(output / "events.jsonl")
+    else:
+        paused = summary.get("stop_reason") in ("SIGTERM", "SIGINT") and checkpoint.paused(output)
+    return paused and not (output / "STOP").exists() and not oom_killed(profile, paper_id)
+
+
+def ends_refused(journal: Path) -> bool:
+    """Whether the journal's last line is a `refusal`: what a runner refused before its node ran leaves, with no
+    summary after it (engine.paper._main). Only the tail is read; a last line longer than it reads as not."""
+    try:
+        with journal.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - TAIL_BYTES))
+            tail = stream.read().rstrip(b"\n").rsplit(b"\n", 1)[-1]
+        return json.loads(tail).get("kind") == "refusal"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def paused_runs(profile: db.LedgerProfile, present: list[dict]) -> set[int]:
@@ -384,7 +408,8 @@ def retry_of(prior: dict, market: dict | None, research: db.LedgerProfile) -> bo
     """scope_retry for the declared start `prior`: of the pool of `market`, else of the default, a research replay of
     its source on the research ledger `research`."""
     if market is not None:
-        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at)[2]])
+        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at,
+                                                        at + INPUT_START_WITHIN_NS)[2]])
     with db.read_as_of(research) as source:
         return scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
 
@@ -437,11 +462,12 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running or paused paper run",
                          missing=(candidate,))
         now = time.time_ns()
-        market_day, membership, chosen = selection(market, at, symbols, now)
-        if absent := outside(membership["membership"], chosen, now):
+        latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
+        market_day, membership, chosen = selection(market, at, symbols, now, latest)
+        if absent := outside(membership["membership"], chosen, now, latest):
             raise refuse("PAPER_NOT_IN_UNIVERSE",
-                         f"{len(absent)} of the {len(chosen)} contracts are not in the current month's universe: "
-                         f"{', '.join(absent)}", missing=tuple(absent))
+                         f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
+                         f"input start: {', '.join(absent)}", missing=tuple(absent))
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)

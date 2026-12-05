@@ -203,18 +203,21 @@ def membership_path(market, market_day: str, window_end: int) -> dict:
     return {"universe_rule": rule_of(market, market_day), "membership": merge_months(rows)}
 
 
-def selection(market: dict, at: str | None, symbols: list[str] | None, now_ns: int) -> tuple[str, dict, list[str]]:
+def selection(market: dict, at: str | None, symbols: list[str] | None, now_ns: int,
+              until_ns: int | None = None) -> tuple[str, dict, list[str]]:
     """The market day `at` (None: the latest), its membership object for the chosen contracts and the contracts: the
-    given ones, or (symbols None, Paper's pool) every member of the current month. A Paper or Live run's universe
+    given ones, or (symbols None, Paper's pool) every member held from `now_ns` to `until_ns` (default `now_ns`: a
+    Paper start's latest input start, paper.runs). The universe must cover `until_ns`. A Paper or Live run's universe
     file; Live always names its contracts."""
     from market import files
+    until_ns = now_ns if until_ns is None else until_ns
     opened = files.open_market(market, "reader")
     market_day = files.resolve_day(opened, at)
-    found = membership_path(opened, market_day, now_ns)
+    found = membership_path(opened, market_day, until_ns)
     members = found["membership"]
-    if symbols is None:
+    if symbols is None:  # membership changes only at month starts: both ends stand for every instant between
         symbols = sorted(symbol for symbol, intervals in members.items()
-                         if any(low <= now_ns < high for low, high in intervals))
+                         if all(any(low <= instant < high for low, high in intervals) for instant in (now_ns, until_ns)))
         if not symbols:
             raise refuse("UNIVERSE_EMPTY", f"market day {market_day} has no member for the current month",
                          missing=("symbols",))

@@ -7,7 +7,7 @@ or once sealed) never reach the page."""
 from __future__ import annotations
 
 from contextlib import redirect_stderr
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import gzip
@@ -280,6 +280,24 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3]))
                           if paper_journal._wanted(item, iid)], [])
 
+    def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
+        """#4214: a pool run that received every bar on time but took each two minutes later read healthy."""
+        def taken(after_ns: int) -> list[dict]:
+            lines = [line("started", START, source_sha256="s")]
+            for minute in range(1, 6):
+                for contract in range(3):
+                    iid, close = f"C{contract}USDT-PERP.BINANCE", START + minute * MINUTE - 10**6
+                    sent = close + 2 * 10**8
+                    lines += [line("kline_event", sent, instrument_id=iid, ts_event=close, event_ns=sent),
+                              line("bar", sent + 5 * 10**8 + after_ns, instrument_id=iid, ts_event=close,
+                                   ts_init=sent + 5 * 10**8)]
+            return lines
+        for after_ns, late in ((120 * 10**9, 15), (10**8, 0)):
+            found = serve.Journal()
+            found.add(taken(after_ns))
+            self.assertEqual((serve.readings(ROW, found)["late_bars"], serve.readings(ROW, found)["handled_late_bars"]),
+                             (0, late))
+
     def test_a_long_journal_keeps_no_metrics_or_unmatched_closes_and_is_derived_once_per_new_line(self):
         """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
         the metrics it never reads, the closes whose other half never comes, or the polls between new lines."""
@@ -381,6 +399,7 @@ class OrphanTests(unittest.TestCase):
             time.tzset()
 
 
+
 class RestartTests(unittest.TestCase):
     def setUp(self):
         killed = mock.patch.object(runs, "oom_killed", return_value=False)  # Docker: no runner was killed at its limit
@@ -414,12 +433,20 @@ class RestartTests(unittest.TestCase):
             10: ("SIGTERM", "paused dirty", "seal"),  # an earlier cut, then a callback the stop did not checkpoint
             14: (None, "paused OOM", "seal"),  # killed at its memory limit (#4215): no summary, a clean cut
             15: ("SIGTERM", "paused OOM", "seal"),
+            16: (None, "refused", "seal"),  # refused before its node ran: the journal ends in it (#4163)
+            17: (None, "refused paused", "resume"),  # a clean cut after a held recovery's refusal, then a kill
+            18: (None, "refused bar", "resume"),  # a refusal the run went on after
+            19: (None, "orphan", "seal"),  # no runner container, which `resume` needs (#4163)
+            20: ("SIGTERM", "paused orphan", "seal"),  # a pause whose containers were removed
         }
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             daemon = self.daemon(root)
             daemon.market, daemon.stopping = "/market", {11}
-            daemon.runs.return_value = {"runs": [{"paper_id": i, "state": "ended"} for i in (*ends, 11)] + [
+            old = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+            daemon.runs.return_value = {"runs": [
+                {"paper_id": i, "state": "unsealed", "created_at": old} if "orphan" in ends[i][1] else
+                {"paper_id": i, "state": "ended"} for i in ends] + [{"paper_id": 11, "state": "ended"}] + [
                 {"paper_id": 12, "state": "running"}, {"paper_id": 13, "state": "sealed"}]}
             for i, (reason, left, _) in ends.items():
                 output = root / str(i) / "out"
@@ -433,6 +460,10 @@ class RestartTests(unittest.TestCase):
                     (output / "recovery/dirty").touch()
                 if "STOP" in left:
                     (output / "STOP").touch()
+                if "refused" in left:
+                    lines = [{"kind": "started"}, {"kind": "refusal", "code": "PAPER_NOT_IN_UNIVERSE"}]
+                    lines += [{"kind": "bar"}] if "bar" in left else []
+                    (output / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
             self.killed.side_effect = lambda _, i: "OOM" in ends.get(i, ("", ""))[1]
             with mock.patch.object(runs, "run_dir", side_effect=lambda _, i: root / str(i)):
                 daemon.seal_found()

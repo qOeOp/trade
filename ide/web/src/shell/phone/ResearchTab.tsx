@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { PhoneDisclosure } from "../../ui/PhoneParts";
 import { ReadingBadge } from "../../widgets/ReadingBadge";
@@ -7,7 +7,7 @@ import { ResearchSyncLine } from "../../widgets/ResearchSync";
 import { pct } from "../../lib/format";
 import type { ResearchLine } from "../../lib/lines";
 import { meets } from "../../model/semantics";
-import { followReadings, useLineReadings, type LineReading } from "../../state/researchReadings";
+import { useLineReadings, type LineReading } from "../../state/researchReadings";
 import { useResearchLines } from "../../state/researchLines";
 import { Track } from "../../widgets/detail/ReadingsBoard";
 import { TextButton } from "../../ui/TextButton";
@@ -52,7 +52,6 @@ function Opened({ line, r, read }: { line: ResearchLine; r: LineReading | null |
 export function ResearchTab() {
   const { lines, loaded, error } = useResearchLines(), { lines: readings, read } = useLineReadings();
   const asked = new URLSearchParams(window.location.search).get("line"), [open, setOpen] = useState<string | null>(asked);
-  useEffect(() => { followReadings(true); return () => followReadings(false); }, []);
   const order = [...lines].reverse().sort((a, b) => Number(a.closed) - Number(b.closed)), closed = lines.filter((l) => l.closed).length;
   return (
     <>

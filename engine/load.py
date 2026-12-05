@@ -188,24 +188,31 @@ FORBIDDEN_ORDER_APIS = frozenset({"submit_order_list", "bracket", "add_exec_algo
 # super() or through a strategy class rather than the instance, one resolves past them to the native Strategy.
 ORDER_COMMANDS = frozenset({"submit_order", "modify_order", "modify_orders", "cancel_order", "cancel_orders",
                             "cancel_all_orders", "close_position", "market_exit"})
+# The native data commands, which engine.strategy.Subscriptions, history.Warming and Paper refuse or record before
+# the source (#4500). Each route-past check: its refusal, the command names it guards, what they would skip.
+DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_")
+BYPASSES: tuple[tuple[str, Callable[[str], bool], str], ...] = (
+    ("ORDER_RULE", ORDER_COMMANDS.__contains__, "the native order commands past the order rules (engine.order_rules)"),
+    ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS) and hasattr(Strategy, name),
+     "the native subscriptions and requests past the run's contract (engine.strategy.Subscriptions)"))
 
 
-# Hooks through which the language hands a source a class object it never named, and the builtins the order
-# bypass check trusts by name.
+# Hooks through which the language hands a source a class object it never named, and the builtins the bypass
+# check trusts by name.
 CLASS_HOOKS = frozenset({"__init_subclass__", "__set_name__", "__get__", "__set__", "__delete__", "__class_getitem__",
                          "__mro_entries__", "__prepare__", "__instancecheck__", "__subclasscheck__"})
 CLASS_CHECKS = frozenset({"isinstance", "issubclass", "super"}) | SOURCE_TYPE_USES
 TRUSTED_BUILTINS = CLASS_CHECKS | {"classmethod"}
 
 
-def order_bypass_findings(source: bytes) -> list[str]:
-    """The routes past the order rules, one line each. A strategy class (native Strategy or ExecutionAlgorithm, a
-    source class extending one, a name assigned one, a classmethod's `cls` in one) may serve as a base, a class
-    check, a super() argument, a class pattern, an `is` operand, an annotation, text or the reader of a non-command
-    attribute, nothing else. super() in a strategy class or a class it extends, or with arguments, may only read a
-    non-command attribute at once. No class defines a hook that receives a class or takes class keywords, no
-    strategy class or class it extends is decorated or has a base other than a traced class name, no strategy class
-    is kept as a class attribute, the source rebinds none of the
+def bypass_findings(source: bytes, guarded: Callable[[str], bool]) -> list[str]:
+    """The routes past the runner's guard of the command names `guarded` admits (BYPASSES), one line each. A
+    strategy class (native Strategy or ExecutionAlgorithm, a source class extending one, a name assigned one, a
+    classmethod's `cls` in one) may serve as a base, a class check, a super() argument, a class pattern, an `is`
+    operand, an annotation, text or the reader of a non-command attribute, nothing else. super() in a strategy class
+    or a class it extends, or with arguments, may only read a non-command attribute at once. No class defines a hook
+    that receives a class or takes class keywords, no strategy class or class it extends is decorated or has a base
+    other than a traced class name, no strategy class is kept as a class attribute, the source rebinds none of the
     builtins this check trusts, and `classmethod` appears only as a decorator."""
     tree = ast.parse(source, filename="<strategy>")
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
@@ -294,7 +301,7 @@ def order_bypass_findings(source: bytes) -> list[str]:
 
     def allowed(node: ast.AST) -> bool:
         parent = parents.get(node)
-        if (isinstance(parent, ast.Attribute) and parent.value is node and parent.attr not in ORDER_COMMANDS
+        if (isinstance(parent, ast.Attribute) and parent.value is node and not guarded(parent.attr)
                 or isinstance(parent, ast.ClassDef) and node in parent.bases
                 or isinstance(parent, ast.MatchClass) and parent.cls is node
                 or isinstance(parent, ast.Compare) and all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops)
@@ -337,7 +344,7 @@ def order_bypass_findings(source: bytes) -> list[str]:
             owner = enclosing_class(node)
             if call is not None and not call.args and owner is not None and owner.name not in related:
                 continue
-            if not (isinstance(above, ast.Attribute) and above.value is call and above.attr not in ORDER_COMMANDS):
+            if not (isinstance(above, ast.Attribute) and above.value is call and not guarded(above.attr)):
                 found.add((line, ast.unparse(above if isinstance(above, ast.Attribute) else parent or node)))
         elif (isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load) and strategy_class(node)
               and not allowed(node)):
@@ -374,10 +381,11 @@ def load_strategy(
     named = sorted({node.attr for node in attributes if node.attr in FORBIDDEN_ORDER_APIS})
     if named:
         raise Refusal("ORDER_RULE", f"the source names {', '.join(named)}, outside the order rules (engine.order_rules)")
-    past = order_bypass_findings(source)
-    if past:
-        raise Refusal("ORDER_RULE", f"{'; '.join(past)}: super() or a strategy class reaches the native order "
-                                    "commands past the order rules (engine.order_rules); send them on the instance")
+    for code, guarded, what in BYPASSES:
+        past = bypass_findings(source, guarded)
+        if past:
+            raise Refusal(code, f"{'; '.join(past)}: super() or a strategy class reaches {what}; send them on the "
+                                "instance")
     source_path = source_path.resolve()
     module_name = f"_strategy_{actual_sha256}"
     module = sys.modules.get(module_name)

@@ -1017,10 +1017,10 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
-                    with hub.lock:
-                        commit = at or hub.head
+                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read now, drawing nothing
+                        fresh = hub.head if time.monotonic() - hub.checked <= hub.poll else None
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, commit or hub.product.commit()), JSON)
+                    self.send(200, hub.kept(read, at or fresh or hub._head()), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)

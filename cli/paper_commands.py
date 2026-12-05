@@ -81,7 +81,7 @@ COMMANDS = [
         "paper_id, candidate, source_sha256, image_ref, symbols, market_day, directory, containers, "
         "ledger_commit, write_status (a replay gives paper_id, write_status, directory)",
         "PAPER_RUN_ACTIVE (this source already runs); PAPER_MEMORY_FULL (its reservation exceeds the free paper memory); EMPTY_SYMBOLS; "
-        "PAPER_NOT_IN_UNIVERSE (a contract, named or the last replay's, is not in the current month's universe); "
+        "PAPER_NOT_IN_UNIVERSE (a contract, named or the last replay's, is not in the universe from now to the run's input start); "
         "UNIVERSE_EMPTY (--universe pool and no member for the current month); NO_LAST_REPLAY (neither --symbols nor "
         "--universe, and no research replay of the candidate); "
         "PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or on_load); "

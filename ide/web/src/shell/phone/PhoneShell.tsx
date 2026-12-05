@@ -6,6 +6,7 @@ import { useLiveTrading } from "../../state/liveTrading";
 import { pricesWanted, useOverviewService } from "../../state/market";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { follow } from "../../state/paperStream";
+import { followReadings } from "../../state/researchReadings";
 import { choosePhoneTab, phoneTab, usePhoneRoot, type PhoneTab } from "../../state/phone";
 import { PaperDialogs } from "../../widgets/paper/PaperDialogs";
 import { MarketTab } from "./MarketTab";
@@ -20,7 +21,14 @@ export function PhoneShell() {
   usePhoneRoot();
   const tab = useAtom(phoneTab), paper = usePaperService(), overview = useOverviewService(), market = overview === "present" || overview === "offline";
   const dot = runsDot(useLiveTrading().view.runs, usePaperRuns(), paper);
-  useEffect(() => { follow(null, null); pricesWanted.set(true); return () => pricesWanted.set(false); }, []);
+  // The lines' readings, on every tab: their head is what keeps the line index current on a phone, which follows no graph
+  // (live.ts followGraph), and the Paper page names a run's line and targets from it.
+  useEffect(() => {
+    follow(null, null);
+    pricesWanted.set(true);
+    followReadings(true);
+    return () => { pricesWanted.set(false); followReadings(false); };
+  }, []);
   const items: PhoneTabItem<PhoneTab>[] = [
     { id: "runs", icon: "tool.runs", label: "Runs", dot },
     ...(market ? [{ id: "market" as const, icon: "tool.market" as const, label: "Market", dot: overview === "offline" ? "fail" as const : undefined }] : []),

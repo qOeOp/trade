@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { MISSING, pct, plural, ratio } from "../../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, unreadLabel, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
+import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, supersededWords, unreadLabel, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
 import { showToolWindow } from "../../state/shell";
@@ -51,6 +51,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
         <p>Annual return {pct(m.annual_return)} · max drawdown {pct(m.mark_max_drawdown)} · Sharpe {ratio(m.sharpe_365)}</p>
         <p>{m.cycles == null ? "Trades unknown" : plural(m.cycles, "trade")} · win rate {pct(m.plan_win_rate)}</p>
       </> : <p>{cell.status === "invalid" ? "The run is invalid: no readings" : "No run yet"}</p>}
+      {supersededWords(cell) && <p>{supersededWords(cell)}</p>}
       {cell.kind === "development" && row.control_reproduces !== null &&
         <p>{row.control_reproduces ? "Its replay at closing reproduced it exactly" : "Its replay at closing differs: the row has no verdict"}</p>}
       {row.candidate && <p className="text-fg-faint">Click to show it in Details</p>}
