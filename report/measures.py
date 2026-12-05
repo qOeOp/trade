@@ -107,17 +107,13 @@ def run_facts(conn: db.LedgerConnection, trial_id: int) -> dict:
     return facts_of(metrics.load_run(conn, trial_id))
 
 
-FACTS_CHUNK = 100  # runs whose series a listing holds at once
-
-
 def runs_facts(conn: db.LedgerConnection, trial_ids) -> Iterator[tuple[int, dict]]:
-    """(trial ID, run_facts) of each trial, in trial ID order, from listing reads of FACTS_CHUNK runs at a time
-    (metrics.load_runs), so a caller that keeps what it derives holds one chunk's series at a time; a run
+    """(trial ID, run_facts) of each trial, in trial ID order, from listing reads of one metrics.series_batches batch
+    at a time (metrics.load_runs), so a caller that keeps what it derives holds one batch's series at a time; a run
     load_run refuses raises its refusal, as run_facts does."""
     from shared.errors import Refusal
-    ids = sorted(set(trial_ids))
-    for at in range(0, len(ids), FACTS_CHUNK):
-        for trial_id, loaded in metrics.load_runs(conn, ids[at:at + FACTS_CHUNK], listing=True).items():
+    for batch in metrics.series_batches(conn, trial_ids):
+        for trial_id, loaded in metrics.load_runs(conn, batch, listing=True).items():
             if isinstance(loaded, Refusal):
                 raise loaded
             yield trial_id, facts_of(loaded)
