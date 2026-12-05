@@ -883,7 +883,10 @@ class StartedTests(unittest.TestCase):
                 caught = refused(paper._main, args, error=Refusal)
             self.assertEqual(caught.code, "PAPER_RECOVERY_UNAVAILABLE")
             native.assert_not_called()
-            self.assertEqual(list(root.iterdir()), [])
+            # A new run's refusal is journalled, so the daemon seals it (#4163); nothing else is written.
+            self.assertEqual(list(root.iterdir()), [root / "events.jsonl"])
+            self.assertEqual([line["kind"] for line in run_journal.journal_lines(
+                (root / "events.jsonl").read_bytes())[0]], ["refusal"])
 
 
 class LoadRefusalTests(unittest.TestCase):
