@@ -731,7 +731,7 @@ class WarmupActor(DataActor):
         self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
 
     def on_start(self) -> None:
-        if self.live:
+        if self.live and STATES:  # a held Paper start warms nothing: no timer that would never stop
             warmup_log.watch(self.clock, lambda: all(state["done"] for state in STATES.values()))
 
     def warm(self, source, instrument_id, period: str, first: int, last: int, expected) -> None:

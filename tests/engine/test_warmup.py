@@ -775,6 +775,12 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(timeout["phases"]["read_at_t"], {"contracts": 1, "seconds_after_t": [16.0, 16.0, 16.0, 16.0]})
         self.assertEqual(timeout["phases"]["prime_read"], {"contracts": 0, "seconds_after_t": None})
         self.assertEqual(settled["now"], {"complete": 1, "refused": 1})
+        clock = mock.Mock()
+        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        clock.set_timer.assert_called_once()
+        history.STATES.clear()  # a held Paper start: no instance warms, so no lag timer that never stops
+        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        clock.set_timer.assert_called_once()
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""
