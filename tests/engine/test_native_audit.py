@@ -578,6 +578,12 @@ class LifecycleAuditTests(unittest.TestCase):
         self.assertTrue(self.run_audit(stop, bundle=None, sources=())["passed"])
         held = self.run_audit([self.status("CLOSE", "2026-01-01 00:08:00+00:00")], bundle=None, sources=())
         self.assertEqual(codes(held), {"POSITION_OPEN_AT_TERMINATION", "ORDER_OPEN_AT_TERMINATION"})
+        # a derived termination says so, so an input defect does not read as the strategy's; a noticed one names it
+        derived = "(derived from the data end)"
+        self.assertTrue(all(derived in item for item in held["findings"]), held["findings"])
+        noticed = self.run_audit([self.status("CLOSE", "2026-01-01 00:08:00+00:00")])
+        self.assertTrue(all("(notice notice.txt)" in item and derived not in item for item in noticed["findings"]),
+                        noticed["findings"])
         # a stop that is not where the exported bars end, or an episode citing a source, still needs a bundle
         moved = self.run_audit(stop, bundle=None, sources=(), last_bar="2026-01-01 00:10:00+00:00")
         self.assertIn("LIFECYCLE_BUNDLE_MISSING", codes(moved))
