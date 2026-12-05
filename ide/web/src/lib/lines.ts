@@ -7,6 +7,15 @@ export function lineHref(href: string, line: string): string {
   return `${url.pathname}${url.search}`;
 }
 
+/** This page following the ledger's head: no commit pinned (`at`) or graph start (`since`). */
+export function headHref(href: string): string {
+  const url = new URL(href);
+  url.searchParams.delete("at");
+  url.searchParams.delete("since");
+  url.hash = "";
+  return `${url.pathname}${url.search}`;
+}
+
 /** This page on line `line` with `version` selected and no run, stage or replay named. A page opened without
  *  a line has none in its address, and which line it draws changes with the open ones, so a link names it. */
 export function versionHref(href: string, line: string, version: string): string {

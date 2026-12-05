@@ -4,19 +4,19 @@ import { test } from "node:test";
 import { createContext } from "node:vm";
 import { namespace } from "./load.mjs";
 
-async function page(stored = null, views = []) {
-  const requests = [], shown = [], notices = [], nexts = [], updates = [], timers = [], urls = [], kept = [], forgotten = [], later = [];
+async function page(stored = null, views = [], { search = "?line=line-a", lines = [] } = {}) {
+  const requests = [], shown = [], notices = [], nexts = [], offered = [], updates = [], timers = [], urls = [], kept = [], forgotten = [], later = [];
   let events, streams = 0, visibility;
   const document = { hidden: false, addEventListener: (type, listener) => { assert.equal(type, "visibilitychange"); visibility = listener; } };
   const context = createContext({
     document,
     URL, URLSearchParams,
-    window: { location: { search: "?line=line-a", href: "http://ide/?line=line-a" }, setTimeout: (callback, ms) => (ms ? later : timers).push(callback) },
+    window: { location: { search, href: `http://ide/${search}` }, setTimeout: (callback, ms) => (ms ? later : timers).push(callback) },
     fetch: (url) => new Promise((resolve) => requests.push({ url, resolve })),
     EventSource: class { static CLOSED = 2; constructor(url) { events = this; urls.push(url); streams++; this.readyState = 1; } close() { this.readyState = 2; streams--; } },
   });
   const live = await namespace("live.ts", { context, sources: ["lib/lines", "lib/transport"], packages: [], stubs: {
-    "state/researchLines": { readResearchLines: () => Promise.resolve(), researchLines: { get: () => ({ lines: [] }) } },
+    "state/researchLines": { readResearchLines: () => Promise.resolve(), researchLines: { get: () => ({ lines }) } },
     "lib/storage": {
       keep: (kind, key, value) => { kept.push([kind, key, value.scope.ledger_commit, value.scope.drawn_commit]); return Promise.resolve(); },
       readKept: () => Promise.resolve(stored),
@@ -24,7 +24,7 @@ async function page(stored = null, views = []) {
     },
     "state/update": { update: { set: (value) => updates.push(value) } },
   } });
-  live.follow((view) => { shown.push(view?.scope.ledger_commit ?? null); views.push(view); }, (text, busy, choices, next) => { notices.push(text); nexts.push(next); });
+  live.follow((view) => { shown.push(view?.scope.ledger_commit ?? null); views.push(view); }, (text, busy, choices, next) => { notices.push(text); nexts.push(next); offered.push(choices); });
   const flush = async () => {
     for (let i = 0; i < 12; i++) {
       await Promise.resolve();
@@ -33,7 +33,7 @@ async function page(stored = null, views = []) {
   };
   await flush();
   return {
-    requests, shown, notices, nexts, updates, flush, kept, urls, forgotten,
+    requests, shown, notices, nexts, offered, updates, flush, kept, urls, forgotten,
     streams: () => streams,
     hide: (hidden) => { document.hidden = hidden; visibility(); },
     open: () => { events.readyState = 1; events.onopen(); },
@@ -117,6 +117,22 @@ test("a refusal before any view brings the product's next actions", async () => 
   await p.flush();
   assert.match(p.notices.at(-1), /LEDGER_UNKNOWN: none/);
   assert.deepEqual([...p.nexts.at(-1)], ["Make a ledger"]);
+});
+
+test("a link to a line or commit the ledger does not have offers the page's way back, not CLI commands", async () => {
+  const line = { name: "line-b", closed: false };
+  const p = await page(null, [], { search: "?line=nope", lines: [line] });
+  await p.answer(0, 400, { code: "LINE_UNKNOWN", message: "no research line 'nope'", next_actions: ["select a line with `line select`"] });
+  await p.flush();
+  assert.ok(p.nexts.every((next) => next === undefined), "no CLI advice is drawn");
+  assert.match(p.notices.at(-1), /no research line “nope”\. Choose a research line to draw:/);
+  assert.deepEqual([...p.offered.at(-1)].map((c) => c.href), ["/?line=line-b"]);
+  const q = await page(null, [], { search: "?line=line-a&at=zzzz" });
+  await q.answer(0, 400, { code: "UNKNOWN_REF", message: "no commit zzzz", next_actions: ["List commits with `ledger sql`"] });
+  await q.flush();
+  assert.equal(q.nexts.at(-1), undefined);
+  assert.match(q.notices.at(-1), /UNKNOWN_REF: no commit zzzz/);
+  assert.deepEqual([...q.offered.at(-1)].map((c) => c.href), ["/?line=line-a"]);
 });
 
 test("the lines to choose from stay while the ledger moves", async () => {
