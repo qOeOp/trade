@@ -286,8 +286,8 @@ class LiveEvidenceTests(unittest.TestCase):
         kind = BarType.from_str(f"{fixture.INSTRUMENT_ID}-1-HOUR-LAST-INTERNAL")
         stamped = HOUR_NS + history.BUILD_DELAY_US * 1000
         hour = Bar(kind, *[Price.from_str("100.00")] * 4, Quantity.from_str("40.000"), stamped, stamped)
-        source = SimpleNamespace(_live=session)
-        with patch.object(live_source_runtime.live_connection, "rewarm_due", return_value=False):
+        source = SimpleNamespace(_live=session, _live_symbol="BTCUSDT")
+        with patch.object(live_source_runtime.live_connection, "flat_after_gap", return_value=False):
             for late in (0, 1):  # not yet late, then late
                 with patch.object(realtime.time, "time_ns", return_value=HOUR_NS + history.AGGREGATE_LATE_NS + late):
                     live_source_runtime._gated("on_bar", None)(source, hour)
