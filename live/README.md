@@ -287,7 +287,7 @@ permissions every hour: a failure (withdrawals on, IP restriction gone, unreadab
 A run has an optional duration (none: it runs until stopped), counted from its first arming. SIGTERM or SIGINT (a
 host restart, a release, `docker stop`) interrupts it instead of stopping it (design
 `docs/plans/live-continuous-operation-design-20261110.zh.md` §3.4): working entries get their cancels, positions and
-their exchange stops stay, and the runner records `interrupted` and exits 3. An armed run whose latest start ended
+their exchange stops stay, and the runner records `interrupted` and exits 3. A STOP, a source failure or the lapsed duration seen while an interruption still waits for its entries' cancels ends the run through the STOP path instead (issue 4100). An armed run whose latest start ended
 with no ending event (`clean_stop`, `reconciled_flat`, `venue_flat`, `reconcile_stopped`, `unresolved`) and no
 `STOP` file (or one asked for after a stop that ends the run was begun: below), so also a killed runner, is started again as itself by the paired control, with the credential it was
 started with, from the same native cache; at most four run launches an hour (the first start and three restarts),
