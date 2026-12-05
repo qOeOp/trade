@@ -341,10 +341,9 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, r
                                "with the main image")
         if not on_main and not _holds(where, revision, "cat-file", "-e", f"{revision}^{{commit}}"):
             raise refuse(code, f"runtime image revision {revision} is in no history of origin")
-        config_path = "engine/config.py"
-        config = _git("show", f"{revision}:{config_path}", cwd=where)
+        config = _git("show", f"{revision}:{CONFIG_PATH}", cwd=where)
         if config.returncode:
-            raise refuse(code, f"runtime revision {revision} has no {config_path}")
+            raise refuse(code, f"runtime revision {revision} has no {CONFIG_PATH}")
         expected = _expected(inspection, _declared_source_paths(config.stdout, code), code)
         for path, digest in expected.items():
             blob = _git("show", f"{revision}:{path}", cwd=where)

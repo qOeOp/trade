@@ -12,13 +12,12 @@ from unittest.mock import patch
 from engine import config
 from shared.errors import Refusal
 from runtime import image
-from runtime.identity import LAYOUT
 from tests.runtime import test_image as image_tests
 from tests.helpers import refused
 
 
 CONTRACT = config.RUNTIME_CONTRACT
-CURRENT = LAYOUT["source_paths"]
+CURRENT = config.RUNTIME_SOURCE_PATHS
 # An incomplete map: five of the current files, without the package's engine/__init__.py.
 INCOMPLETE = ("engine/config.py", "engine/run.py", "engine/load.py", "engine/report.py", "engine/compare.py")
 # An earlier map of the same contract: the one v8 images built before #4598 report (#4620).

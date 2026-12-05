@@ -17,7 +17,7 @@ from tests.helpers import assert_refused, refused
 
 
 CONTRACT = engine_config.RUNTIME_CONTRACT
-SOURCE_PATHS = LAYOUT["source_paths"]
+SOURCE_PATHS = engine_config.RUNTIME_SOURCE_PATHS
 IDENTITY = {"image_ref": "registry.invalid/research/native@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
             "platform": "linux/arm64", "runtime_contract": CONTRACT}
 

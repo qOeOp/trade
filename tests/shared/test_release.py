@@ -13,7 +13,6 @@ from engine import config as engine_config
 from ledger import metrics
 from registration import runner, seams
 from runtime import image
-from runtime.identity import LAYOUT
 from shared import release
 from shared.refusals import refuse
 from tests.helpers import assert_refused, tempdir
@@ -38,7 +37,7 @@ def bundle(**variables: str):
 
 def inspection() -> dict:
     digest = hashlib.sha256(b"x").hexdigest()
-    return {"source_files_sha256": {path: digest for path in LAYOUT["source_paths"]},
+    return {"source_files_sha256": {path: digest for path in engine_config.RUNTIME_SOURCE_PATHS},
             "audit_source_sha256": digest, "dependency_lock_sha256": digest}
 
 

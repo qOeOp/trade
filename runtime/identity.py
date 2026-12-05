@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from engine.config import AUDIT_PATH, RUNTIME_CONTRACT, RUNTIME_SOURCE_PATHS
+from engine.config import AUDIT_PATH, RUNTIME_CONTRACT
 from ledger.execution import IDENTITY_FIELDS
 from shared.refusals import refuse
 
@@ -15,13 +15,14 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 PLATFORMS = frozenset({"linux/arm64", "linux/amd64"})
-# The modules and files of the one runtime contract (engine.config.RUNTIME_CONTRACT). The replay image holds only
-# the source paths, the auditor and the lock; the Paper and Live modules are only in the execution image, which adds
+# The modules and files of the one runtime contract (engine.config.RUNTIME_CONTRACT); each image declares its own
+# source paths (engine.config.RUNTIME_SOURCE_PATHS, runtime.image). The replay image holds only the source paths,
+# the auditor and the lock; the Paper and Live modules are only in the execution image, which adds
 # the rest of engine/ and Redis (engine/runtime/Dockerfile).
 LAYOUT: dict = {
     "runner_module": "engine.run", "audit_module": "engine.audit", "fingerprint_module": "engine.compare",
     "paper_module": "engine.paper", "egress_module": "engine.egress", "live_module": "engine.live",
-    "source_paths": RUNTIME_SOURCE_PATHS, "audit_path": AUDIT_PATH, "lock_path": "uv.lock"}
+    "audit_path": AUDIT_PATH, "lock_path": "uv.lock"}
 
 
 def validate_identity(value) -> dict:
