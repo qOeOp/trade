@@ -118,7 +118,8 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   targets. Before any registration write a priority judgment on the new line whose body begins
   `Line decision.`: the old line and its stop (or the user's switch), the starts weighed, the pick
   and why, and that the user delegated it (date and scope, never a quote), with the start as
-  subject. Tell the user once and continue. One stop brings one replacement.
+  subject. Tell the user once, asking nothing about closing the old line or choosing another, and
+  continue. One stop brings one replacement.
 
 When the user chooses, check readiness ([readiness.md](references/readiness.md)); a new root is then
 published, prechecked and reviewed (research-round's template.md, First report). `line select`
