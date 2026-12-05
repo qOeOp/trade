@@ -308,6 +308,10 @@ async function production(job, trigger) {
   }
 }
 
+// The decision main-ready would make about one main commit (release.cjs, for a commit main-ready moved past).
+const decide = ({ github, repo, readArchive = archive }, sha) =>
+  assess({ github, repo, readArchive, inputs: runtimeInputs(github, repo) }, sha, null);
+
 module.exports = async function publish({ github, context, core, readArchive = archive }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected publishing repository');
@@ -330,3 +334,4 @@ module.exports = async function publish({ github, context, core, readArchive = a
   await production(job, trigger?.head_sha).catch((error) => errors.push(error));
   if (errors.length) throw errors[0];
 };
+module.exports.assess = decide;
