@@ -1,6 +1,6 @@
 // The pieces a phone's pages are made of (docs/plans/ide-phone-scope-20261111.zh.md): the desktop's card, its
 // equity figure (the whole part in the text colour, cents and unit faint), a change in a tinted capsule, a notice
-// in a data colour, a section's heading and a held position's row.
+// in a data colour, a section's heading, a held position's row and a sheet's pickable row.
 import type { ReactNode } from "react";
 import { fixed, signed } from "../lib/paperApi";
 import { Icon } from "../icons/Icon";
@@ -14,6 +14,16 @@ export function PhoneCard({ onClick, label, children }: { onClick: () => void; l
     <button type="button" aria-label={label} onClick={onClick}
             className="relative block w-full overflow-hidden rounded-card border border-card-border bg-island-alt text-left active:bg-pressed">
       <span className="absolute right-3 top-2 text-icon"><Icon name="chevron-right" /></span>
+      {children}
+    </button>
+  );
+}
+
+/** A row of a sheet's list that a tap picks, a touch target's height; a disabled one is shown, not offered. */
+export function PhoneRow({ onClick, disabled, children }: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick}
+            className="flex min-h-11 w-full items-center gap-2 px-4 text-left active:bg-pressed disabled:active:bg-transparent">
       {children}
     </button>
   );

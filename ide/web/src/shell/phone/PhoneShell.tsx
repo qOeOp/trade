@@ -7,18 +7,19 @@ import { pricesWanted, useOverviewService } from "../../state/market";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { follow } from "../../state/paperStream";
 import { choosePhoneTab, phoneTab, usePhoneRoot, type PhoneTab } from "../../state/phone";
+import { PaperDialogs } from "../../widgets/paper/PaperDialogs";
 import { MarketTab } from "./MarketTab";
 import { ResearchTab } from "./ResearchTab";
 import { RunsTab } from "./RunsTab";
 
 /** The phone's window (docs/plans/ide-phone-scope-20261111.zh.md): three tabs, a page at a time to the screen's
  *  edges. Runs: the Live and paper runs going now, each opening its page (a tap on Runs again goes back to the list), and Live's one action, a stop that asks
- *  first. Market: a glance at prices. Research: each line's readings. The listings carry what a phone shows, but a
+ *  first, and Run paper…. Market: a glance at prices. Research: each line's readings. The listings carry what a phone shows, but a
  *  paper run's orders: its page follows that run's stream while it is open. The settings menu at the end of each page's bar has the way to the desktop. */
 export function PhoneShell() {
   usePhoneRoot();
-  const tab = useAtom(phoneTab), overview = useOverviewService(), market = overview === "present" || overview === "offline";
-  const dot = runsDot(useLiveTrading().view.runs, usePaperRuns(), usePaperService());
+  const tab = useAtom(phoneTab), paper = usePaperService(), overview = useOverviewService(), market = overview === "present" || overview === "offline";
+  const dot = runsDot(useLiveTrading().view.runs, usePaperRuns(), paper);
   useEffect(() => { follow(null, null); pricesWanted.set(true); return () => pricesWanted.set(false); }, []);
   const items: PhoneTabItem<PhoneTab>[] = [
     { id: "runs", icon: "tool.runs", label: "Runs", dot },
@@ -31,6 +32,7 @@ export function PhoneShell() {
         {tab === "market" ? <MarketTab /> : tab === "research" ? <ResearchTab /> : <RunsTab />}
       </main>
       <PhoneTabs items={items} value={tab} onChange={choosePhoneTab} />
+      {paper === "present" && <PaperDialogs />}
     </div>
   );
 }

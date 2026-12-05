@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../../icons/Icon";
+import { Checkbox } from "../Checkbox";
 import { Kbd } from "../Kbd";
 
 // The app's form controls (the agent form, Live, paper dialogs, the phone): a labelled text field, a checklist and a button.
@@ -55,7 +56,7 @@ export function Checklist({ items, checked, onToggle, star, onStar }: {
       {items.map((item) => (
         <li key={item} className="flex h-(--row-h) items-center gap-2 px-2 hover:bg-row-hover">
           <label className="flex min-w-0 flex-1 cursor-default items-center gap-2">
-            <input type="checkbox" checked={checked.has(item)} onChange={() => onToggle(item)} className="accent-(--focus)" />
+            <Checkbox checked={checked.has(item)} onChange={() => onToggle(item)} />
             <span className="truncate font-mono text-dense">{item}</span>
           </label>
           {/* The default is a label; every other chosen model offers "make default", always shown so it is found;
