@@ -261,8 +261,9 @@ class JournalTests(unittest.TestCase):
             found.read(path)
             without.read(plain)
             self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
-            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in ("bars", "last_bar_ns")},
-                             {key: value for key, value in serve.readings(ROW, without).items() if key not in ("bars", "last_bar_ns")})
+            kept = ("bars", "last_bar_ns", "missing_bars")  # read from the bars, kept as counts
+            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
+                             {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             for waiting in (found.receipts, found.sent):
                 self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
                 self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")

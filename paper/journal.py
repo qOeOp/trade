@@ -41,6 +41,7 @@ class Journal:
     unreadable: int = 0
     late_bars: int = 0
     closes: dict[str, tuple[int, int]] = field(default_factory=dict)  # contract -> (distinct closes, the latest)
+    last_wall_ns: int | None = None  # of the journal's last line, bars included: the stop a seal would take
     # (contract, close) of a bar or kline event still waiting for the other: the bar's ts_init, the event's event_ns
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
@@ -53,6 +54,7 @@ class Journal:
         self.offset, lines, unreadable = read_lines(path, self.offset)
         self.unreadable += unreadable
         for line in lines:
+            self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
             if line["kind"] == "bar":
                 self.bars += 1
                 self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
@@ -105,10 +107,10 @@ def readings(row: dict, journal: Journal) -> dict:
 
 
 def missing_bars(journal: Journal) -> int:
-    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: at
-    most a contract's latest close is not yet due."""
-    contracts, due, last = run_journal.due_bars(journal.lines, journal.lines[-1]["wall_ns"] if journal.lines else None)
-    taken = {iid: count - (latest > last) for iid, (count, latest) in journal.closes.items()}
+    """run_journal.missing_bars from the bars kept as counts (the lines hold none), to the journal's last line: a bar
+    is journalled after its close, so at most a contract's latest close is not yet due."""
+    contracts, due, last = run_journal.due_bars(journal.lines, journal.last_wall_ns)
+    taken = {iid: min(due, count - (latest > last)) for iid, (count, latest) in journal.closes.items()}
     return sum(due - taken.get(iid, 0) for iid in contracts)
 
 
