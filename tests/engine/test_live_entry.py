@@ -370,6 +370,36 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_the_short_stays_protected(stop)
         self.assertEqual(self.read_events("entry_cancel_requested"), [])
 
+    def test_a_stop_while_an_interruption_waits_for_its_entry_cancel_closes_the_position(self):
+        """#4100: the interruption leaves the position, but a STOP seen while the entry's cancel is pending supersedes
+        it; once the node is stopped (no entry left) a STOP changes nothing."""
+        self.owned_position()
+        entry = self.limit(price="95.00")
+        Strategy.submit_order(self.source, entry)
+        self.advance()
+        observer = SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0, query_account=Mock())
+        self.session.interrupt_requested.set()
+        self.session.observe_stop_intent()
+        live_lifecycle.Observer.observe(observer)
+        self.assertTrue(self.session.interrupting and self.session.awaiting_cancels)
+        self.session.node.handle.return_value.stop.assert_not_called()
+        (self.root / "STOP").write_text("operator stop\n")
+        self.assertTrue(self.session.observe_stop_intent())
+        self.assertFalse(self.session.interrupting)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["interrupted", "requested"])
+
+    def test_a_stop_after_an_interruption_stopped_the_node_leaves_it_an_interruption(self):
+        self.owned_position()
+        self.session.interrupt_requested.set()
+        self.session.observe_stop_intent()
+        live_lifecycle.Observer.observe(SimpleNamespace(session=self.session, cache=self.engine.cache, last_query=0,
+                                                        query_account=Mock()))
+        self.session.node.handle.return_value.stop.assert_called_once()
+        (self.root / "STOP").write_text("operator stop\n")
+        self.session.observe_stop_intent()
+        self.assertTrue(self.session.interrupting)
+        self.assertEqual([row["reason"] for row in self.read_events("stopping")], ["interrupted"])
+
     def test_a_held_start_withdraws_its_inherited_entry_on_disconnect(self):
         """A held start has keepers and no sources (engine.live_node); its working entries are still withdrawn (#4101)."""
         entry = self.limit(price="95.00")
