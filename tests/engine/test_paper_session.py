@@ -135,6 +135,35 @@ class SessionTests(unittest.TestCase):
         session.try_cut(None)
         self.assertIsNone(session.error, "a cut that succeeds again clears the deferral")
 
+    def test_a_signals_pause_that_publishes_no_checkpoint_journals_why(self):
+        """#4161: the daemon seals a pause without a clean checkpoint; its seal reads the refusal (REFUSED:<code>):
+        a source timer at the pause, a refused recovery's latched reason, or a run that had not started its sources.
+        A published cut journals nothing, and any other stop journalled its own refusal."""
+        timer = "the pause had a source timer; no timer state was checkpointed"
+        touched = "the BTC minutes of the interruption touched order O-1"
+        unstarted = "the pause came before the run started its sources; no checkpoint was published"
+        for ready, latched, signal, reason in ((True, None, True, "PAPER_RECOVERY_UNAVAILABLE: " + timer),
+                                               (False, touched, True, touched), (False, None, True, unstarted),
+                                               (True, None, False, None)):
+            with self.subTest(ready=ready, latched=latched, signal=signal):
+                session = self.session()
+                (session.backend.root / "dirty").write_bytes(b"")
+                session.ready, session.refused, session.pause_error = ready, latched, timer
+                with mock.patch("builtins.print"):
+                    session.final_cut(None, signal)
+                self.assertEqual(session.journal.write.call_args_list, [
+                    mock.call("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=reason)] if reason else [])
+        session = self.session()
+        (session.backend.root / "dirty").write_bytes(b"")
+
+        def publish(cache, state):  # what NativeCache.snapshot leaves: a complete cut, no dirty marker
+            (session.backend.root / "dirty").unlink()
+            return {}
+        session.backend.snapshot.side_effect = publish
+        with mock.patch.dict(strategy_runtime.STRATEGIES, clear=True):
+            session.final_cut(None, True)
+        session.journal.write.assert_not_called()
+
     def test_a_deferred_cut_leaves_no_cycle_holding_the_owners_cache(self):
         """rc7's PyCache may only be freed on the thread that made it. A deferred cut that kept its exception left a
         cycle holding `cache`, and a collection on the native cache's I/O thread printed one "PyCache is unsendable"

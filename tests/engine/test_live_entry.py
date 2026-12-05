@@ -370,6 +370,19 @@ class NativeEntryTests(unittest.TestCase):
         self.assert_the_short_stays_protected(stop)
         self.assertEqual(self.read_events("entry_cancel_requested"), [])
 
+    def test_a_held_start_withdraws_its_inherited_entry_on_disconnect(self):
+        """A held start has keepers and no sources (engine.live_node); its working entries are still withdrawn (#4101)."""
+        entry = self.limit(price="95.00")
+        Strategy.submit_order(self.source, entry)
+        self.advance()
+        self.session.mode, self.session.keepers, self.session.sources = "held", {"BTCUSDT": self.source}, {}
+        self.addCleanup(self.session.keepers.clear)
+        self.session.cancel_entries("connected_account_unverified")
+        self.advance()
+        self.assertEqual(self.engine.cache.order(entry.client_order_id).status, OrderStatus.CANCELED)
+        self.assertEqual([row["client_order_id"] for row in self.read_events("entry_cancel_requested")],
+                         [str(entry.client_order_id)])
+
     def test_a_lost_entry_cancel_on_stop_keeps_a_short_positions_stop(self):
         stop, entry = self.lost_buy_cancel_beside_a_short_stop()
         self.session.begin_stop("fixture")

@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
+import { TextButton } from "../../ui/TextButton";
 import { PhoneHeading, PhoneNotice } from "../../ui/PhoneParts";
 import { useNow } from "../../ui/hooks/useNow";
 import { ACTIVE } from "../../model/chain";
@@ -12,6 +14,7 @@ import { nsMilliseconds } from "../../lib/time";
 import { clock, LiveCard, PaperCard, UnresolvedNotice } from "./RunCards";
 import { LivePage } from "./LivePage";
 import { PaperPage } from "./PaperPage";
+import { RunPaperSheet } from "./RunPaperSheet";
 import { PhoneTop } from "./PhoneTop";
 
 const count = (n: number, what: string) => `${n} ${what}`;
@@ -38,9 +41,12 @@ function Notices() {
   );
 }
 
-/** The Runs tab, the phone's front page: every Live run and paper run still going as a card, each opening its page. */
+/** The Runs tab, the phone's front page: every Live run and paper run still going as a card, each opening its page,
+ *  and Run paper… to start another (stopping one stays the desktop's). */
 function Home() {
   const { view, read } = useLiveTrading(), listing = usePaperRuns(), service = usePaperService(), now = useNow(5000);
+  const [picking, setPicking] = useState(false), offer = service === "present";
+  const run = <TextButton size="form" className="-mx-1" onClick={() => setPicking(true)}>Run paper…</TextButton>;
   const live = shownLive(view.runs), runs = listing?.runs ?? [];
   const going = runs.filter((r) => ACTIVE.has(r.state)), sealed = runs.length - going.length;
   const running = view.runs.filter((r) => r.running).length;
@@ -57,8 +63,10 @@ function Home() {
         <PhoneHeading title="Paper" aside={service === "absent" ? "Not served" : !listing ? (service === "offline" ? "Not connected" : "Reading") : `${count(going.length, "running")} · ${count(sealed, "sealed")}`} />
         <div className="space-y-2 px-3 pb-4">
           {going.map((r) => <PaperCard key={r.paper_id} run={r} now={now} />)}
-          {listing && !going.length && <p className="text-dense text-fg-faint">No paper run. A run starts from the desktop.</p>}
+          {listing && !going.length && <p className="flex items-center gap-1 text-dense text-fg-faint">No paper run{offer && <> · {run}</>}</p>}
+          {offer && listing && going.length > 0 && <p className="text-dense">{run}</p>}
         </div>
+        {offer && <RunPaperSheet open={picking} onClose={() => setPicking(false)} />}
       </PhonePage>
     </>
   );

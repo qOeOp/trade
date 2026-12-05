@@ -139,11 +139,13 @@ class Journal:
             self.unreadable += unreadable
             self.count += len(lines)
             self.listed += sum(line["kind"] not in NOT_LISTED for line in lines)
-            self._read(lines)
+            self.add(lines)
             if offset - (self.marks[-1][0] if self.marks else 0) >= CHUNK_BYTES:
                 self.marks.append((offset, self.count, self.listed, self.last_bar_ns or 0))
 
-    def _read(self, lines: list[dict]) -> None:
+    def add(self, lines: list[dict]) -> None:
+        """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
+        are read."""
         for line in lines:
             self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
             if line["kind"] == "bar":

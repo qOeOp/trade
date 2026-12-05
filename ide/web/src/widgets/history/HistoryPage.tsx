@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { MISSING, pct, plural, ratio } from "../../lib/format";
 import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { cause, CAUSES_SAID, cellAt, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
+import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
 import { showToolWindow } from "../../state/shell";
@@ -10,6 +10,7 @@ import { DropdownChoice } from "../../ui/Dropdown";
 import { HistoryTile } from "../../ui/HistoryTile";
 import { InfoTip } from "../../ui/InfoTip";
 import { Skeleton } from "../../ui/Missing";
+import { NextSteps } from "../../ui/NextSteps";
 import { SortHead } from "../../ui/SortHead";
 import { LineHeader, PriorTip } from "./LineHeader";
 import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
@@ -45,6 +46,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
       <p className="font-semibold">{KIND[cell.kind]}{column.kind === "year" ? ` ${column.label}` : ""} · trial {cell.trial_id}</p>
       <p>{day(cell.trade_start)} to {day(cell.trade_end)} UTC{cell.short ? ` · under ${shortDays} days, ${cell.whole_year ? "its drawdown alone counted" : "counted in no summary"}` : ""}</p>
       {cell.kind === "veto" && !cell.whole_year && !cell.short && <p>Part of the year: the rest is before the market</p>}
+      {cell.cut && <p>Cut: it ends before the holdout's end or the market's, so it counts in no verdict</p>}
       {m ? <>
         <p>Annual return {pct(m.annual_return)} · max drawdown {pct(m.mark_max_drawdown)} · Sharpe {ratio(m.sharpe_365)}</p>
         <p>{m.cycles == null ? "Trades unknown" : plural(m.cycles, "trade")} · win rate {pct(m.plan_win_rate)}</p>
@@ -57,18 +59,19 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
 }
 
 /** One heatmap cell: the chosen metric in its own colour, a star when the segment meets both of
- *  the line's targets, grey when it is too short to count, and words when there is nothing to read. */
+ *  the line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
+ *  when there is nothing to read. */
 function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: HistoryCell | null; row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked }) {
   const base = "h-7 min-w-[4.75rem] px-1.5 text-center tabular-nums";
   if (!cell) return <td className={`${base} text-fg-ghost`}><Tip content={column.kind === "forward" ? "No forward part: the holdout reaches the market's end"
     : column.kind === "year" ? "No run this year: the contracts were not listed, or the year is in another segment" : "No run"}><span>{MISSING}</span></Tip></td>;
   const m = cell.measures, traded = !!m && m.cycles !== 0;
   const text = !m ? (cell.status === "invalid" ? "Invalid" : "Running") : !traded ? "No trades" : shown(metric, m);
-  const version = row.candidate;
+  const version = row.candidate, quiet = !counted(cell) || !traded;
   return (
     <td className="p-0.5">
       <Tip content={tip(cell, row, column, shortDays)}>
-        <HistoryTile step={cell.short || !traded ? null : metricStep(metric, m!)} quiet={cell.short || !traded} short={cell.short}
+        <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short}
                      meets={meetsBoth(cell, line.targets)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
                      onPick={version === null ? undefined : () => { openTrial(line.line, version, cell.trial_id); showToolWindow("inspector", "right"); }}>{text}</HistoryTile>
@@ -164,12 +167,12 @@ function LineRows({ line, first, cols, metric, order, onOrder, all, only, shortD
  *  development period, the holdout and the forward part, each cell a separate replay from flat; the verdicts and the
  *  participant-deflated Sharpe as `research history` gives them. A falsification test, not out-of-sample validation. */
 export function HistoryPage() {
-  const { history, reading, error } = useHistory();
+  const { history, reading, error, next } = useHistory();
   const [metric, setMetric] = useState<Metric>("annual_return"), [order, setOrder] = useState<Order>("development"), [all, setAll] = useState(false);
   const [only, setOnly] = useState<Causes>("all");
   const lines = history?.lines ?? [], cols = useMemo(() => columns(lines), [lines]);
   const summaries = useResearchLines().lines, picked = usePicked(lines);
-  if (!history && error) return <Empty title="Can't read the history tests">{error}</Empty>;
+  if (!history && error) return <Empty title="Can't read the history tests" next={<NextSteps steps={next} className="mt-3 text-left" />}>{error}</Empty>;
   if (history && !lines.length) return <Empty title="No line has a history test yet">A line's closing replays every participant over the years before its development period, its holdout and what follows; they show here as they run.</Empty>;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -184,7 +187,7 @@ export function HistoryPage() {
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Show" label="Show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
-          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: the segment meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · hatched: part of a year. `
+          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: the segment meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
             + "The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>

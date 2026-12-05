@@ -48,3 +48,27 @@ for (const [name, fetch, why] of cases) test(`${name}: the notes say why`, async
   const text = renderToStaticMarkup(createElement(StatusBar)).split(/<[^>]*>/).join("");
   assert.ok(text.includes(`trial 3 · ${why}`), text);
 });
+
+const plain = (value) => JSON.parse(JSON.stringify(value));  // out of the vm context
+test("a refusal keeps the steps the product names, and the History page shows them under it (#4179)", async () => {
+  // shared/refusals.py's steps for MARKET_DAY_UNRESOLVED on an empty market (the first two of three).
+  const steps = ["Pass head or a market day (YYYY-MM-DD) of the market; `market coverage` without --market-day prints the newest as market_day.",
+                 "A market that is still empty (MARKET_EMPTY in the message) has no market day: import two months with `market import` first (the first has no members)."];
+  const refusal = { code: "MARKET_DAY_UNRESOLVED", message: "market reference None did not resolve (MARKET_EMPTY)", next_actions: steps };
+  assert.deepEqual(plain(await read(answer(400, refusal))), { kind: "refused", code: refusal.code, message: refusal.message, next: steps });
+  assert.deepEqual(plain((await read(answer(400, { code: "LINE_UNKNOWN", message: "x" }))).next), [], "a refusal naming none");
+  const context = createContext({ fetch: answer(400, refusal) });
+  const { fetchHistory } = await namespace("lib/historyApi.ts", { context, sources: ["lib/transport"], packages: [] });
+  assert.deepEqual(plain(await fetchHistory(null)), { kind: "failed", message: refusal.message, next: steps });
+  const { HistoryPage } = await loader({ stubs: {
+    "state/history": { useHistory: () => ({ history: null, reading: false, error: refusal.message, next: steps }) },
+    "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
+    "widgets/history/LinePanels": { LineSummary: () => null, PickedBar: () => null, usePicked: () => ({}) },
+    "widgets/history/LineHeader": empty("LineHeader", "PriorTip"), "state/shell": { showToolWindow() {} }, "state/stage": { openTrial() {} },
+    "ui/Dropdown": empty("DropdownChoice"), "ui/HistoryTile": empty("HistoryTile"), "ui/InfoTip": empty("InfoTip"),
+    "ui/SortHead": empty("SortHead"), "ui/Tip": empty("Tip"),
+  } }).namespace("widgets/history/HistoryPage.tsx");
+  const page = renderToStaticMarkup(createElement(HistoryPage)).split(/<[^>]*>/).join("");
+  assert.ok(page.includes("Can't read the history tests") || page.includes("Can&#x27;t read the history tests"), page);
+  assert.ok(page.includes("import two months with market import first"), page);
+});

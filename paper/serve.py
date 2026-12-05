@@ -656,9 +656,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                    rest: list[dict], seal: dict) -> None:
             """A sealed run's stream from its capture: `rest` of the journal `whole`, its failures and readings,
             then the end."""
-            bars = [line for line in whole if line["kind"] == "bar"]
-            journal = Journal(lines=[line for line in whole if line["kind"] != "bar"], bars=len(bars),
-                              last_bar_ns=max((line.get("ts_event") or 0 for line in bars), default=None))
+            journal = Journal()
+            journal.add(whole)
             kept, found = batch(rest, instrument)
             self.send_event("lines", kept)
             if instrument is None:

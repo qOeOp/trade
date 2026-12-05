@@ -104,6 +104,13 @@ class ResumePolicyTests(unittest.TestCase):
         self.started[-2].return_value = SimpleNamespace(returncode=0, stdout=b'{"Image":"another-image"}')
         self.refused()
 
+    def test_a_missing_egress_container_refuses(self):
+        """The runner cannot start without its egress proxy: a removed one is no recovery, not Docker being down."""
+        egress, found = runs.names(self.profile, 8)["egress"], self.started[-2].return_value
+        self.started[-2].side_effect = lambda *argv, **kwargs: (
+            SimpleNamespace(returncode=1, stdout=b"") if argv[-1] == egress else found)
+        self.refused()
+
     def test_terms_that_no_longer_match_the_market_day_refuse(self):
         """CF-18 (user 2026-11-11, "授权"): the runner reads inputs/terms.json on every start, so a resume first
         re-exports the terms at the run's market day."""

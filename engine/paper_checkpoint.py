@@ -25,19 +25,39 @@ def fail(message: str) -> Refusal:
     return Refusal("PAPER_RECOVERY_UNAVAILABLE", message)
 
 
+class Prefix:
+    """The SHA-256 of the append-only journal, carried from one cut to the next so a cut reads only the bytes appended
+    since the previous one: a whole-file hash every second grew with the run (#4191). A prefix that changed under it
+    is not hidden: the cut then binds a hash the file does not have, and `read` refuses it on recovery."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.state: tuple[int, int, int, hashlib._Hash] | None = None  # (st_dev, st_ino, bytes hashed, hash)
+
+    def digest(self) -> tuple[int, str]:
+        """(size, SHA-256) of the file as one stat saw it."""
+        if self.path.is_symlink() or not self.path.is_file():
+            raise fail(f"recovery original is missing or a symlink: {self.path.name}")
+        with self.path.open("rb") as stream:
+            found = os.fstat(stream.fileno())
+            state = self.state
+            if state is None or (state[0], state[1]) != (found.st_dev, found.st_ino) or state[2] > found.st_size:
+                state = (found.st_dev, found.st_ino, 0, hashlib.sha256())
+            result = state[3].copy()
+            stream.seek(state[2])
+            remaining = found.st_size - state[2]
+            while remaining:
+                data = stream.read(min(remaining, 1 << 20))
+                if not data:
+                    raise fail(f"recovery original is shorter than its cut: {self.path.name}")
+                result.update(data)
+                remaining -= len(data)
+        self.state = (found.st_dev, found.st_ino, found.st_size, result)
+        return found.st_size, result.copy().hexdigest()
+
+
 def digest(path: Path) -> str:
-    if path.is_symlink() or not path.is_file():
-        raise fail(f"recovery original is missing or a symlink: {path.name}")
-    result = hashlib.sha256()
-    with path.open("rb") as stream:
-        remaining = path.stat().st_size
-        while remaining:
-            data = stream.read(min(remaining, 1 << 20))
-            if not data:
-                raise fail(f"recovery original is shorter than its cut: {path.name}")
-            result.update(data)
-            remaining -= len(data)
-    return result.hexdigest()
+    return Prefix(path).digest()[1]
 
 
 def dirty(output: Path) -> None:
@@ -80,11 +100,12 @@ def read(output: Path, identity: str) -> dict:
     return found
 
 
-def publish(output: Path, identity: str, rdb: Path) -> dict:
-    """Called only after the owner has saved hooks, drained the native FIFO and frozen Redis."""
+def publish(output: Path, identity: str, rdb: Path, journal: Prefix | None = None) -> dict:
+    """Called only after the owner has saved hooks, drained the native FIFO and frozen Redis. `journal` carries the
+    journal's hash from the previous cut; without it the whole journal is read."""
     root = output / "recovery"
     root.mkdir(parents=True, exist_ok=True)
-    journal = output / "events.jsonl"
+    journal = journal or Prefix(output / "events.jsonl")
     cache_hash = digest(rdb)
     cache = root / f"{cache_hash}.rdb"
     if not cache.exists():
@@ -98,8 +119,9 @@ def publish(output: Path, identity: str, rdb: Path) -> dict:
             sync_directory(root)
         finally:
             temporary.unlink(missing_ok=True)
+    size, journal_hash = journal.digest()
     found = {"format": FORMAT, "identity": identity, "cache_sha256": cache_hash,
-             "journal_bytes": journal.stat().st_size, "journal_sha256": digest(journal)}
+             "journal_bytes": size, "journal_sha256": journal_hash}
     atomic(root / "current.json", json.dumps(found, sort_keys=True).encode())
     (root / "dirty").unlink(missing_ok=True)
     sync_directory(root)

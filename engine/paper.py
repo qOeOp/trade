@@ -1086,11 +1086,11 @@ def restates(before, state) -> bool:
 
 
 def main(argv: list[str] | None = None) -> None:
+    args = parse(argv)  # first, so --help answers in any shell; every run is still checked below
     found = credential_names(os.environ)
     if found:
         raise Refusal("PAPER_CREDENTIALS_PRESENT", "exchange credential variables are in the environment: " +
                       ", ".join(found) + "; start the runner with an allowlisted environment")
-    args = parse(argv)
     with Signals(request_stop):
         failed = _main(args)
     if failed:
@@ -1192,7 +1192,7 @@ def _main(args) -> bool:
             except Exception as exc:  # the seal then audits nothing and says so
                 journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
             if pausing():
-                SESSION.try_cut(node.cache)
+                SESSION.final_cut(node.cache, signal=STOP_REASON[0] in ("SIGTERM", "SIGINT"))
             node.dispose()
     finally:
         JOURNAL.close()

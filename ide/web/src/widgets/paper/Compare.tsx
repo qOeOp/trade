@@ -9,6 +9,7 @@ import { Tip } from "../../ui/Tip";
 import { FormButton } from "../../ui/chat/Field";
 import { pickTrade, usePickedTrade } from "../../state/paperStream";
 import { CELL, HEAD, usePickedScroll } from "./table";
+import { activates } from "../../ui/activates";
 import { compare, type Cause, type Comparison, type Group, type OrderRow, type RowClass, type SideDown, type Stage } from "../../state/compare";
 
 const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fee", funding: "Funding" };
@@ -71,7 +72,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
   };
   const at = atNs(row), bps = row.price_bps ?? null, delay = row.delay_ms ?? row.decision_delay_ms ?? null;
   return (
-    <tr ref={ref} data-selected={picked ? "" : undefined} onClick={() => pickTrade(span.id, span.from, span.to)} className={`cursor-pointer transition-colors hover:bg-row-hover ${same || follows || !lead ? "text-fg-muted" : ""}`}>
+    <tr ref={ref} data-selected={picked ? "" : undefined} {...activates(() => pickTrade(span.id, span.from, span.to))} className={`cursor-pointer transition-colors hover:bg-row-hover ${same || follows || !lead ? "text-fg-muted" : ""}`}>
       {!only && <td className={`${CELL} text-left`}>{lead ? symbolOf(g.instrument) : ""}</td>}
       <td className={`${CELL} text-left text-fg-muted`}>{row.side === "BUY" ? "Buy" : "Sell"} {ROLE[row.role] ?? row.role}</td>
       <td className={`${CELL} text-left text-fg-muted`}>{dateTime(Math.floor(at / 1e6), zone)}</td>
