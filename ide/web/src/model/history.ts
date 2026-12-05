@@ -26,10 +26,14 @@ export function cellAt(row: HistoryRow, column: Column): HistoryCell | null {
   return row.cells.find((c) => c.kind === column.kind) ?? null;
 }
 
-/** Whether a cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
+/** Whether a cell is counted: not under `short_days`, and not a holdout the market's end cut before the planned
+ *  holdout's end (`cut`); for a holdout this is report/history.py's _countable. */
+export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
+
+/** Whether a counted cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
 export function meetsBoth(cell: HistoryCell | null, targets: HistoryLine["targets"]): boolean {
   const m = cell?.measures;
-  if (!m || cell!.short || !targets || targets.annual_return == null || targets.max_drawdown == null) return false;
+  if (!m || !counted(cell!) || !targets || targets.annual_return == null || targets.max_drawdown == null) return false;
   return m.annual_return != null && m.mark_max_drawdown != null && m.annual_return >= targets.annual_return && m.mark_max_drawdown <= targets.max_drawdown;
 }
 
@@ -140,11 +144,11 @@ function key(r: HistoryRow, by: Exclude<Order, "development">): number | null {
   if (by === "meeting") return s?.veto.years_meeting_targets ?? null;
   if (by === "holdout_return") return s?.holdout.annual_return ?? null;
   if (by === "holdout_drawdown") return s?.holdout.mark_max_drawdown == null ? null : -s.holdout.mark_max_drawdown;
-  return r.cells.find((c) => c.kind === "holdout")?.measures?.sharpe_365 ?? null;
+  return r.cells.find((c) => c.kind === "holdout" && counted(c) && c.measures)?.measures?.sharpe_365 ?? null;
 }
 
 /** The rows in the order chosen: as the command gives them (development-period Sharpe), by the median whole-year return,
- *  the years meeting targets, the holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
+ *  the years meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
  *  unknowns last, ties keep the command's order. */
 export function ordered(rows: readonly HistoryRow[], by: Order): HistoryRow[] {
   if (by === "development") return [...rows];
