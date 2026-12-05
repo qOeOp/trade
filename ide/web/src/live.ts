@@ -227,7 +227,7 @@ export function follow(show: (view: View | null) => void, status: (text: string,
 
 let following = false, onPhone = false;
 /** `follow`, once, where the graph is drawn: the desktop's. A phone draws none, so it holds no graph stream (which
- *  keeps the service drawing for it): it reads the line index once (its Research tab's readings keep it at the
+ *  keeps the service drawing for it): it reads the line index once (the phone shell's readings keep it at the
  *  head) and follows only once it draws the desktop. */
 export function followGraph(show: Parameters<typeof follow>[0], status: Parameters<typeof follow>[1]): void {
   if (following || onPhone) return;
