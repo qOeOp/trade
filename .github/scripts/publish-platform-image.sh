@@ -10,16 +10,40 @@ tags=(--tag "$image:${prefix}sha-$revision")
 if [ "$alias" = "${prefix}main" ]; then
   # Main builds of different commits run at the same time, so an older one can finish last: move `main` (or
   # `exec-main`) only to a revision equal to or ahead of the one it names now (its org.opencontainers.image.revision).
-  current="$(docker buildx imagetools inspect --format '{{json .Image}}' "$image:$alias" 2>/dev/null \
-    | jq -r '."linux/amd64".config.Labels."org.opencontainers.image.revision" // empty' || true)"
-  status=ahead
-  if [ -n "$current" ]; then
-    status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$current...$revision" --jq .status)"
+  inspect() { docker buildx imagetools inspect --format '{{json .Image}}' "$1" 2>/dev/null || true; }
+  label() { jq -r '."linux/amd64".config.Labels."org.opencontainers.image.revision" // empty' || true; }
+  order() {  # $revision against revision $1: ahead, identical, behind or diverged (no revision: ahead)
+    if [ -z "$1" ]; then echo ahead; else gh api "repos/$GITHUB_REPOSITORY/compare/$1...$revision" --jq .status; fi
+  }
+  named="$(inspect "$image:$alias")"
+  current="$(label <<< "$named")"
+  status="$(order "$current")"
+  reason="$revision is $status of it"
+  if [ "${image##*/}" = trade-runtime ] && [ -z "$prefix" ]; then
+    # The replay image `main` names a content, not a commit: research identifies runs by its digest, and a build
+    # whose layers and configuration equal it in all but the revision label (a push checked while an earlier build
+    # was still running, #4582) would move every run's identity for nothing, so `main` keeps its digest and label.
+    # `main-built`, which replay-changed.py compares with, moves forward to every main build, and `main` moves only
+    # to a build ahead of it too: a build of an older commit finishing last (a change since reverted) stays out.
+    built="$(inspect "$image:main-built" | label)"
+    latest="$(order "$built")"
+    if [ "$latest" = ahead ] || [ "$latest" = identical ]; then
+      tags+=(--tag "$image:main-built")
+    else
+      status="$latest" reason="$revision is $latest of the last build, $built"
+    fi
+    content='{config: (.config | .Labels |= del(."org.opencontainers.image.revision")), rootfs, architecture, os}'
+    platforms="[.\"linux/amd64\", .\"linux/arm64\"] | map($content)"
+    new="$(for arch in amd64 arm64; do inspect "$image:sha-$revision-$arch"; done | jq -cS -s "map($content)")" \
+      || new=""
+    if [ -n "$current" ] && [ "$new" = "$(jq -cS "$platforms" <<< "$named")" ]; then
+      status=same reason="$revision built the same image"
+    fi
   fi
   if [ "$status" = ahead ] || [ "$status" = identical ]; then
     tags+=(--tag "$image:$alias")
   else
-    echo "$image:$alias stays at $current: $revision is $status of it"
+    echo "$image:$alias stays at $current: $reason"
   fi
 elif [ -n "$alias" ]; then
   tags+=(--tag "$image:$alias")

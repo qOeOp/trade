@@ -352,14 +352,15 @@ strings, is the same in every process that runs a replay.
   dependencies and only the replay closure, the import closure of `engine.run`, `engine.audit` and `engine.compare`
   (`RUNTIME_SOURCE_PATHS` and `AUDIT_PATH` in `config.py`). Research identifies a run by this image's digest, so a
   main build runs only when a replay input (a closure file, `pyproject.toml`, `uv.lock`, the Dockerfile or the
-  workflow) differs from the commit the current `main` image was built from. A Paper, Live or tooling change leaves
+  workflow) differs from the commit the last main build (`main-built`) was built from, and `main` moves only to a
+  later build of a different image. A Paper, Live or tooling change, or a build that produced the same image, leaves
   `main` on its digest, and earlier runs stay comparable. CI scripts and tool configuration are not replay inputs:
   ruff and mypy read `ruff.toml` and `mypy.ini`, and `pyproject.toml` holds only the project and its dependencies.
   `dependency_lock_sha256` (`config.py` `runtime_lock`) hashes only what `uv sync --no-dev` installs from `uv.lock`:
   the packages the project's runtime dependencies reach, without the project's own version. A ruff, mypy or type-stub
   pin, or a release (which bumps only the project's own version, in `pyproject.toml` and in `uv.lock`'s editable
-  package), therefore rebuilds nothing and keeps every replay identity. Tags: `main`, `pr-N`,
-  `sha-COMMIT`.
+  package), therefore rebuilds nothing and keeps every replay identity. Tags: `main`, `main-built`,
+  `pr-N`, `sha-COMMIT`.
   `tests/runtime/test_replay_closure.py` keeps the closure, both source lists, the Dockerfile's copies and the
   workflow's replay paths equal.
 - **Execution image** ([`runtime/Dockerfile`](runtime/Dockerfile)) for Paper and Live: the replay image's steps

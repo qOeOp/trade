@@ -384,3 +384,48 @@ class PublishPlatformImageTests(unittest.TestCase):
         self.assertNotEqual(never.returncode, 0)
         self.assertIn("served no manifest after 5 reads", never.stderr)
         self.assertNotIn("JSONDecodeError", never.stderr)
+
+    def test_the_replay_main_moves_only_to_a_later_build_of_a_different_image(self):
+        def config(revision, layer):
+            return {"architecture": "amd64", "os": "linux", "rootfs": {"diff_ids": [layer]},
+                    "config": {"Env": ["A=1"], "Labels": {"org.opencontainers.image.revision": revision}}}
+        # (image, layer built, the revision `main-built` names, main moves, main-built moves); `main` is "old" with l1
+        cases = {
+            "same image": ("trade-runtime", "l1", "old", False, True),
+            "different image": ("trade-runtime", "l2", "old", True, True),
+            "a later build published first (a revert)": ("trade-runtime", "l2", "later", False, False),
+            "an IDE image": ("trade-ide", "l1", None, True, False),
+        }
+        for case, (name, layer, last, moves, marks) in cases.items():
+            with tempfile.TemporaryDirectory() as directory:
+                bin_ = Path(directory)
+                (bin_ / "main.json").write_text(json.dumps({arch: config("old", "l1")
+                                                            for arch in ("linux/amd64", "linux/arm64")}))
+                if last:
+                    (bin_ / "main-built.json").write_text(json.dumps({"linux/amd64": config(last, "l1")}))
+                (bin_ / "built.json").write_text(json.dumps(config("new", layer)))
+                manifest = json.dumps({"manifests": [{"platform": {"os": "linux", "architecture": arch}}
+                                                     for arch in ("arm64", "amd64")]})
+                (bin_ / "docker").write_text(textwrap.dedent(f"""\
+                    #!/usr/bin/env bash
+                    [ "$3" = create ] && {{ echo "$*" > "{bin_}/created"; exit 0; }}
+                    case "${{@: -1}}" in
+                      *:main) cat "{bin_}/main.json";;
+                      *:main-built) cat "{bin_}/main-built.json";;
+                      *-amd64|*-arm64) cat "{bin_}/built.json";;
+                      *) echo '{manifest}';;
+                    esac
+                    """))
+                (bin_ / "gh").write_text('#!/usr/bin/env bash\ncase "$2" in *later...new) echo behind;; '
+                                         '*) echo ahead;; esac\n')
+                for program in ("docker", "gh"):
+                    (bin_ / program).chmod(0o755)
+                result = subprocess.run(["bash", str(ROOT / ".github/scripts/publish-platform-image.sh"),
+                                         f"ghcr.io/o/{name}", "new", "main"],
+                                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
+                                             "GITHUB_REPOSITORY": "o/r"}, capture_output=True, text=True)
+                with self.subTest(case):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    created = (bin_ / "created").read_text().split()
+                    self.assertEqual(f"ghcr.io/o/{name}:main" in created, moves)
+                    self.assertEqual(f"ghcr.io/o/{name}:main-built" in created, marks)

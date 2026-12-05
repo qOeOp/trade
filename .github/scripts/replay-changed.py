@@ -1,9 +1,10 @@
 """Select the replay image build: does HEAD's replay input differ from the build it would replace?
 
-A pull request compares with its base, as ci-paths.py does. A push to main compares with the revision the current
-replay image (`main`) was built from, read from its label: a replay input changed since that build, or no such build
-can be read, selects a build. Comparing with the image, not with the previous push, means a cancelled or failed run
-leaves the next one to build, so `main` never stays behind the replay inputs on main. Any other event builds.
+A pull request compares with its base, as ci-paths.py does. A push to main compares with the revision the last main
+replay build (`main-built`; `main` itself moves only to a different image, publish-platform-image.sh) was built from,
+read from its label: a replay input changed since that build, or no such build can be read, selects a build. Comparing
+with the image, not with the previous push, means a cancelled or failed run leaves the next one to build, so `main`
+never stays behind the replay inputs on main. Any other event builds.
 A difference only in what the image copies but never reads selects no build, since a new digest would leave every
 passed run behind the image: `pyproject.toml`'s `project.version`, `build-system` and `tool.uv.build-backend`, which
 an install with `--no-install-project` never reads, nor its `dependency-groups`, which `--no-dev` never installs; and in
