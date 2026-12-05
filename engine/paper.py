@@ -1115,18 +1115,25 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def _main(args) -> bool:
-    """Run the node to its end; whether the journal failed on the way (the runner then exits JOURNAL_FAILED_EXIT)."""
+    """Run the node to its end; whether the journal failed on the way (the runner then exits JOURNAL_FAILED_EXIT).
+    A refusal is journalled, so the seal reads its code (REFUSED:<code>) and the daemon seals a run that ended on one
+    before its summary (#4163). Bytes that are not the declared source are no verdict on it, and a resumed run refused
+    before its journal opened keeps the journal at its checkpoint."""
+    try:
+        return _run(args)
+    except Refusal as exc:
+        if not exc.code.startswith("CONTENT_HASH_") and (JOURNAL is not None or
+                                                          not (args.output / "events.jsonl").exists()):
+            written = Journal(args.output)
+            written.write("refusal", code=exc.code, reason=str(exc))
+            written.close()
+        raise
+
+
+def _run(args) -> bool:
     global JOURNAL, SESSION, KLINES
     strategy_runtime.begin_run(args.output, {"Metrics": {instrument_id(symbol) for symbol in args.symbols}})
-    try:
-        loaded = load_strategy(args.strategy_file, args.strategy_class, args.strategy_sha256)
-    except Refusal as exc:
-        # Bytes that are not the declared source are no verdict on it; a resumed run's journal stays at its checkpoint.
-        if not exc.code.startswith("CONTENT_HASH_") and not (args.output / "events.jsonl").exists():
-            JOURNAL = Journal(args.output)
-            journal("refusal", code=exc.code, reason=str(exc))
-            JOURNAL.close()
-        raise
+    loaded = load_strategy(args.strategy_file, args.strategy_class, args.strategy_sha256)
     membership = read_universe(args.universe, list(args.symbols))
     binding = args.strategy_file.parent / "recovery.json"  # paper.recovery.bind writes it before every start
     if not binding.is_file():

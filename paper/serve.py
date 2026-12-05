@@ -404,7 +404,8 @@ class Daemon:
             orphan = orphaned(run, now)
             if (run["state"] != "ended" and not orphan) or run["paper_id"] in self.stopping:
                 continue
-            action = "resume" if runs.resumable(self.profile, run["paper_id"]) else "seal"
+            # An orphan has no runner container, which `resume` needs (#4163).
+            action = "resume" if not orphan and runs.resumable(self.profile, run["paper_id"]) else "seal"
             try:
                 self.cli(action, "--paper-id", str(run["paper_id"]), *(self.market_args() if action == "resume" else []))
                 self.recovery_failures.pop(run["paper_id"], None)
