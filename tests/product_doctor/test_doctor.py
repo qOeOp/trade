@@ -599,7 +599,8 @@ class DoctorTests(unittest.TestCase):
 
     def test_a_probe_reads_an_install_its_lock_names(self):
         lock = {"packages": {"": {}, "node_modules/widgets": {"version": "2.0.0"}}}
-        self.commit({"web/package.json": '{"type": "module"}\n', "web/package-lock.json": json.dumps(lock),
+        self.commit({"web/package.json": '{"type": "module", "dependencies": {"next": "16"}}\n',
+                     "web/package-lock.json": json.dumps(lock),
                      "web/view.mjs": 'import { label } from "widgets";\nexport const shown = () => label("held");\n'})
         other = self.home / "other"
         self.git("worktree", "add", "-q", "--detach", other, "HEAD")
@@ -614,7 +615,7 @@ class DoctorTests(unittest.TestCase):
                 "'import { shown } from \"./view.mjs\"; console.log(shown())'], cwd='web', capture_output=True, "
                 "text=True).stdout.strip(), '[held]'\n")
         self.assertEqual(self.probed(node, "--tree", "HEAD")["main"]["state"], "holds")
-        # A copy inside the tree, not a link out of it: Turbopack builds no package whose install leaves its root.
+        # A Next package's install is a copy inside the tree, not a link out of it, which Turbopack refuses.
         inside = ("import os\ndef probe():\n    return os.path.realpath('web/node_modules/widgets/index.js')"
                   ".startswith(os.getcwd() + os.sep), True\n")
         self.assertEqual(self.probed(inside, "--tree", "HEAD")["main"]["state"], "holds")

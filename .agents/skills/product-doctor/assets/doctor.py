@@ -276,7 +276,7 @@ def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
 
 def copy(source: Path, target: Path) -> None:
     """`target` a copy of the folder `source`, its links kept as links: on APFS one clone of the hierarchy (about a second
-    for docs-site's install), elsewhere file by file. A link instead leaves the tree's root, which Turbopack refuses."""
+    for docs-site's install), elsewhere file by file."""
     if sys.platform != "darwin" or ctypes.CDLL(None, use_errno=True).clonefile(bytes(source), bytes(target), 0):
         shutil.copytree(source, target, symlinks=True)
 
@@ -317,7 +317,12 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 found = next((home / package / "node_modules" for home in homes if installs(
                     home / package / "node_modules", root / package / "package-lock.json")), None)
                 if found and not (root / package / "node_modules").exists():
-                    copy(found, root / package / "node_modules")
+                    # Next's Turbopack builds no package whose install leaves its root: that one gets a copy, the
+                    # rest a link (a copy of ide/web's costs minutes to delete).
+                    if "next" in json.loads((root / package / "package.json").read_text()).get("dependencies", {}):
+                        copy(found, root / package / "node_modules")
+                    else:
+                        (root / package / "node_modules").symlink_to(found)
             yield root
         finally:
             with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops
