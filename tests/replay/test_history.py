@@ -834,9 +834,16 @@ class HistoryRunTests(unittest.TestCase):
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         caught = refused(lines.close_line, world.profile, line, b"summary", days)
         self.assertEqual(caught.code, "HISTORY_INCOMPLETE", "of every participant, the ledger's own rule")
+        locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
+        locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
+        self.addCleanup(locked.chmod, 0o755)
+        profile = replace(world.profile, backup_root=locked / "export")
         with patch.object(report_history, "market_days", return_value=days):
-            closed = research_commands.line_close(world.profile, line, b"summary", {})
+            closed = research_commands.line_close(profile, line, b"summary", {})
         self.assertFalse(closed["replayed"], "`line close` requires the candidates' segments only")
+        self.assertEqual((closed["backup"], closed["backup_failed"]["code"]), (None, "EXPORT_PATH_INVALID"),
+                         "#4207: a backup directory that cannot be created is reported, after the closing stands")
+        self.assertTrue(lines.read_line(world.conn, line)["closed"])
 
 
 @unittest.skipUnless(BINARY, SKIP)

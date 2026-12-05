@@ -149,7 +149,12 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
     """Sync the whole history to `target`; a first backup is made beside it and renamed once whole, since Dolt leaves
     files without a manifest when its sync is interrupted or fails, which backup_head refuses. An existing backup whose head is no commit of the branch's history (a rewritten commit, or another
     database's backup) is BACKUP_DIVERGED: dolt_backup would overwrite it silently."""
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as exc:
+        raise refuse("EXPORT_PATH_INVALID", f"the backup directory {target.parent} cannot be created "
+                                            f"({type(exc).__name__}: {exc.strerror})",
+                     missing=(str(target.parent),)) from exc
     existing = target.is_dir() and any(target.iterdir())
     previous = backup_head(target) if existing else None
     made = target if existing else target.with_name(target.name + ".partial")

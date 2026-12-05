@@ -290,8 +290,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "COVERAGE_INCOMPLETE": ("Export the market inputs for the whole warm-up and trading interval again.",),
     # Export and backup (ledger/admin.py)
     "EXPORT_PATH_INVALID": ("Declare a backup directory outside the service directory and any checkout, new or "
-                            "holding this ledger's `backup`. A directory holding `backup.partial` and no `backup` is "
-                            "a first backup that was interrupted: check that nothing else is in it, then the operator "
+                            "holding this ledger's `backup`, on a mounted volume this user can write. A directory "
+                            "holding `backup.partial` and no `backup` is a first backup that was interrupted: check that nothing else is in it, then the operator "
                             "may move or delete it and the export be rerun.",),
     "DOLT_BACKUP": ("Check the backup directory and the service, then rerun the export.",),
     "BACKUP_DIVERGED": ("Run `ledger review` and report the finding; a backup is replaced "
