@@ -26,7 +26,8 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # audit and streaming fingerprint: the native stage peaks highest, at about 0.7 GiB for 3 years of the pool plus
 # 45 KB per fill (8.5 GiB at 186k fills), so 16 GiB admits about 350k fills over 3 years and three stages at once
 # leave about 14 GiB of the 62.7 GiB Docker VM (docs/plans/line-close-history-test-20261110.zh.md, 7). A history test
-# runs as many replays at once as Docker's memory has room for at this peak (replay.history).
+# gives each segment's stages a lower limit, its reservation from measured peaks (replay.history.reservation), and
+# runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
 NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
@@ -112,15 +113,22 @@ def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, a
                 ["--name", name, "--rm", "--network", "none"])
 
 
+def memory_size(limit: int | None) -> str:
+    """Docker's --memory value of a stage limit in bytes (STAGE_MEMORY when None), in whole MiB rounded up."""
+    return STAGE_MEMORY if limit is None else f"{-(-limit // 2**20)}m"
+
+
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
-                      name: str) -> list[str]:
+                      name: str, memory: int | None = None) -> list[str]:
     """One replay stage's command: a module the contract's layout declares, existing absolute host
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
-    read; it has STAGE_MEMORY and no swap, and is not removed on exit (replay.seams removes it)."""
+    read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
+    removes it)."""
     identity = validate_identity(identity)
+    size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                ["--name", name, "--network", "none", "--memory", STAGE_MEMORY, "--memory-swap", STAGE_MEMORY])
+                ["--name", name, "--network", "none", "--memory", size, "--memory-swap", size])
 
 
 def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],

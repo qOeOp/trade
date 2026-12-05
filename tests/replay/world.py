@@ -210,9 +210,9 @@ class ReplayWorld(World):
                 getattr(self, name).__exit__(None, None, None)
         super().close()
 
-    def command(self, identity, mounts, module, argv, name):
+    def command(self, identity, mounts, module, argv, name, memory=None):
         spec, command = stand_in(mounts, module, argv, name, self.scenario, self.fingerprint)
-        self.commands.append(spec)
+        self.commands.append({**spec, "memory": memory})
         return command
 
     def output(self, name: str) -> Path:

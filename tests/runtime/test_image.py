@@ -349,3 +349,9 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(command[:4], ["docker", "run", "--name", "replay-x"])
             self.assertIn(f"type=bind,source={path.resolve()},target=/inputs/catalog,readonly", command)
             self.assertIn(f"type=bind,source={path.resolve()},target=/reports", command)
+            self.assertEqual(command[command.index("--memory"):command.index("--memory") + 4],
+                             ["--memory", "16g", "--memory-swap", "16g"], "the stage limit by default")
+            limited = container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit", [], "replay-x",
+                                                  memory=6 * 2**30 + 1)
+            self.assertEqual(limited[limited.index("--memory"):limited.index("--memory") + 4],
+                             ["--memory", "6145m", "--memory-swap", "6145m"], "a history segment's lower limit, MiB up")

@@ -10,6 +10,7 @@ import random
 import statistics
 import subprocess
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -317,12 +318,26 @@ class DiscountTests(unittest.TestCase):
         self.assertIsNone(found["trials_with_prior"], "no prior count read")
 
 
-class WidthTests(unittest.TestCase):
-    def test_as_many_replays_as_stage_limits_fit_beside_what_docker_holds(self):
-        gib = 2**30
-        cases = {(62 * gib, gib): 3, (62 * gib, 30 * gib): 1, (8 * gib, 0): 1, (0, 0): 1, (200 * gib, 0): 5}
-        self.assertEqual({key: history.width(lambda key=key: key, 5) for key in cases}, cases,
-                         "62.7 GiB Docker VM: 3 at 16 GiB; never 0; never more than the segments")
+class ReservationTests(unittest.TestCase):
+    def test_a_segment_reserves_its_measured_bound_twice_over_at_most_a_stage_limit(self):
+        mib = 2**20
+        with patch.multiple(history, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, CONTRACT_MONTH_BYTES=mib,
+                            FILL_BYTES=mib // 4):
+            self.assertEqual(history.reservation(10, 40, 400), history.HEADROOM * (50 + 40 + 100) * mib)
+            self.assertEqual(history.reservation(1, 13, 0), history.HEADROOM * 100 * mib, "never below a process's own")
+            self.assertEqual(history.reservation(10**6, 0, 0), STAGE_MEMORY_BYTES, "never above a stage's limit")
+        # The probes measured (contracts, contract months, fills: native stage memory.peak, GiB).
+        measured = {(1, 13, 0): 0.33, (146, 571, 0): 1.25, (146, 571, 76_523): 14.35, (194, 2038, 1462): 3.13,
+                    (537, 2087, 714): 6.26, (298, 6478, 4572): 7.11}
+        for size, peak in measured.items():
+            self.assertGreaterEqual(history.reservation(*size), min(STAGE_MEMORY_BYTES, 1.5 * peak * 2**30),
+                                    f"{size}: at least half again what the replay used")
+        self.assertLessEqual(3 * history.reservation(194, 2038, 1462), 25161318400 - 2 * 2**30 - history.MARGIN,
+                             "#4551: three one-year pool veto segments at once on the 24 GiB engine")
+
+    def test_months_a_window_touches(self):
+        self.assertEqual(history._months(date(2023, 11, 25), date(2024, 2, 1)), {"2023-11", "2023-12", "2024-01"})
+        self.assertEqual(history._months(date(2024, 1, 1), date(2024, 1, 2)), {"2024-01"})
 
     def test_docker_memory_is_its_total_less_its_containers(self):
         answers = {"info": "67305488384\n", "stats": "302.5MiB / 40GiB\n1.5GiB / 62.68GiB\n\n42kB / 3GiB\n"}
@@ -373,6 +388,7 @@ class HistoryRunTests(unittest.TestCase):
         self.world = ReplayWorld("history")
         # Room for three replays at once, so these tests run the segments concurrently.
         self.enterContext(patch.object(history, "engine_memory", lambda: (3 * STAGE_MEMORY_BYTES + history.MARGIN, 0)))
+        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
 
     def tearDown(self):
         self.world.close()
@@ -881,10 +897,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def memory(width):
         return lambda: (width * STAGE_MEMORY_BYTES + history.MARGIN, 0)
 
-    def world(self, name):
+    def world(self, name, reserve=True):
         world = ReplayWorld(name)
         self.addCleanup(world.close)
         self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))
+        if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
+            self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second"])
         for returns in ([0.002, -0.001], [0.003, -0.001]):
             world.scenario = {"returns": returns}
@@ -948,6 +966,50 @@ class ConcurrentHistoryTests(unittest.TestCase):
                          {key: value for key, value in serial.items() if key != "ran"})
         self.assertEqual(parallel_rows, serial_rows, "item by item the same sealed status, reading and fingerprints")
         self.assertTrue(all(row["status"] == "passed" for row in serial_rows))
+
+    def test_segments_reserving_their_derived_bound_share_one_stage_limit(self):
+        """#4551: on room for one 16 GiB stage, segments whose research runs bound them far lower run together; a
+        research run recorded as a quote replay, which no measurement bounds, reserves the whole limit and runs
+        alone."""
+        found = {}
+        for quotes in (False, True):
+            world = self.world(f"history-derived-{quotes}", reserve=False)
+            record: list[int] = []
+            recorded = SimpleNamespace(recorded_coverage=execution.recorded_coverage, recorded_inputs=lambda coverage: {
+                **execution.recorded_inputs(coverage), "include_quotes": quotes})
+            with (replay_seams.use(run=self.at_once(record, overlap=not quotes)),
+                  patch.object(history, "execution", recorded)):
+                done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
+                                           memory=self.memory(1))
+            limits = {spec["memory"] for spec in world.commands[-18:]}
+            found[quotes] = (len(done["ran"]), max(record), limits)
+        self.assertEqual(found[True], (6, 1, {STAGE_MEMORY_BYTES}), "a quote replay alone, at the whole limit")
+        ran, most, limits = found[False]
+        self.assertEqual(ran, 6)
+        self.assertGreater(most, 1, "bars segments bounded far below the limit run several at once")
+        self.assertTrue(limits and max(limits) * most <= STAGE_MEMORY_BYTES,
+                        "each stage is limited to its reservation, so those running never exceed the room")
+
+    def test_a_segment_killed_at_its_lower_limit_is_replayed_at_once_at_the_whole_limit(self):
+        """#4551: the killed attempt seals no run, so a later call would see the segment as never run and give it the
+        same limit; the same call replays it at the stage limit instead, and every segment seals."""
+        world = self.world("history-killed", reserve=False)
+        inner, killed = replay_seams.current.run, []
+
+        def run(*args):
+            if not killed:
+                killed.append(True)
+                raise replay_seams.MemoryLimit(137)
+            return inner(*args)
+        with replay_seams.use(run=run):
+            done = history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"],
+                                       memory=self.memory(1))
+        self.assertEqual(len(done["ran"]), 6)
+        self.assertTrue(all(item["status"] == "passed" for item in done["ran"]))
+        first = world.commands[-19]  # the killed native stage, then the stages of six segments
+        retried = [spec for spec in world.commands[-18:] if spec["memory"] == STAGE_MEMORY_BYTES]
+        self.assertLess(first["memory"], STAGE_MEMORY_BYTES)
+        self.assertEqual(len(retried), 3, "the killed segment's three stages again, at the whole limit")
 
     def test_a_failing_segment_lets_the_others_seal_and_a_rerun_resumes(self):
         world = self.world("history-resume")

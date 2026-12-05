@@ -33,7 +33,7 @@ def _copy(pipe, sink, failures: list[Exception]) -> None:
 
 
 class MemoryLimit(Exception):
-    """The kernel killed a stage's container at its memory limit (runtime.container.STAGE_MEMORY)."""
+    """The kernel killed a stage's container at its memory limit (runtime.container.container_command)."""
 
     def __init__(self, exit_code: int):
         super().__init__(f"killed at its memory limit, exit code {exit_code}")
@@ -126,7 +126,7 @@ def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes:
 
 @dataclass(frozen=True)
 class Seams:
-    container_command: Callable[[dict, list, str, list[str], str], list[str]]
+    container_command: Callable[..., list[str]]
     run: Callable[[list[str], object, object, float | None], int]
     stop: Callable[[str], None]
     watch: Callable[..., Callable[[], None]]
