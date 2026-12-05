@@ -352,14 +352,18 @@ class SessionTests(unittest.TestCase):
             session.loaded = SimpleNamespace(strategy_class=Hooks, warmup=(("15-MINUTE", 3),))
             self.assertEqual(session.crossed(T), (T, {}), "a held recovery back-fills nothing")
             self.assertFalse(session.missed_settlement(), "a held recovery has no source to miss it")
-        # One due after the process started, once the node runs the source, still refuses.
+        # One due after the process started, once the node runs the source, still refuses: latched for the runner's
+        # stop timer to journal with its reason (#4160), no source started.
         with mock.patch("engine.paper_session.time.time_ns", return_value=T - 2 * MINUTE_NS):
             session = self.session(saved=saved)
         session.ready, session.expected_starts = False, 1
         session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
             to_dict=lambda: {"calculate_account_state": True}))
-        with mock.patch("engine.paper_session.time.time_ns", return_value=T), self.assertRaises(checkpoint.Refusal):
-            session.start(lambda: None)
+        seen: list = []
+        with mock.patch("engine.paper_session.time.time_ns", return_value=T):
+            session.start(lambda: seen.append("BTC"))
+        self.assertEqual((seen, session.ready, session.refused),
+                         ([], False, "recovery crossed an unobserved funding settlement; the original point is retained"))
 
 
 QUARTER = 15 * MINUTE_NS
@@ -1033,6 +1037,21 @@ class InterruptionTests(unittest.TestCase):
         self.assertEqual(asked[0][1], "http://proxy")
         self.assertEqual([bar.ts_event for bar in session.downtime[IID]],
                          [LAST + index * MINUTE_NS for index in range(1, 5)])
+
+    def test_an_unrestored_account_is_latched_for_the_runner_not_raised(self):
+        """#4160: the start's refusals run inside whichever start callback completes the barrier; raised there, the
+        runner's stop timer journals the deadline's generic reason instead of theirs. Latched, as `touched` and a
+        settlement due since the process started are, no source starts and the runner journals the real reason."""
+        reason = "native account initialization did not restore Sandbox calculation mode"
+        for account in (SimpleNamespace(to_dict=lambda: {"calculate_account_state": False}), None):
+            with self.subTest(account=account):
+                session = self.session(saved={"sources": {}, "cut_ns": 0})
+                session.ready, session.expected_starts = False, 2
+                session.cache = SimpleNamespace(account_for_venue=lambda _, found=account: found, orders=list)
+                seen: list = []
+                session.start(lambda: seen.append("recorder"))
+                session.start(lambda: seen.append("BTC"))
+                self.assertEqual((seen, session.ready, session.refused), ([], False, reason))
 
     def test_a_touched_order_starts_no_source_and_leaves_the_refusal_for_the_runner(self):
         account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
