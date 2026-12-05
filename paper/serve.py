@@ -649,7 +649,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     return reached[0], reached[1]
                 except NotThePage:
                     reached[:] = [0, 0]
-            kept, found, since, sent = [], {}, time.monotonic(), False
+            kept, found, since = [], {}, time.monotonic()
             for chunk in following(0):
                 more, closes = batch(chunk, instrument)
                 kept += more
@@ -657,11 +657,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     found.setdefault(symbol, []).extend(pairs)
                 if time.monotonic() - since >= STREAM_SECONDS:
                     self.send_batch(kept, found, instrument, False)
-                    kept, found, since, sent = [], {}, time.monotonic(), True
-            if kept or found or not sent:
-                self.send_batch(kept, found, instrument, True)
-            else:
-                self.send_event("loaded", {})
+                    kept, found, since = [], {}, time.monotonic()
+            self.send_batch(kept, found, instrument, True)
             return reached[0], reached[1]
 
         def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], whole: list[dict],
