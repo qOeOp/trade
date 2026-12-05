@@ -41,14 +41,35 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
 
 test("an unanswered start is asked of the daemon on the next load, never posted again by itself", async () => {
   const disk = storage();
-  const first = await reload(disk, false);
-  const op = first.pending.pendingStart("example@1", { symbols: ["BTCUSDT"] }).op_id;
+  (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] });
   const { paper, pending, calls } = await reload(disk, false);
   await paper.detectPaperService();
   assert.deepEqual(calls.filter((c) => c.startsWith("POST")), []);
   assert.ok(calls.includes("GET /starts"));
-  assert.equal(pending.unconfirmedStarts().map((p) => p.op_id).join(), op, "kept: a click sends it again under its op_id");
+  assert.equal(pending.unconfirmedStarts().length, 0, "the daemon has no record and is not starting it: a click is a new start");
   assert.equal(paper.notice.get()?.failed, true);
+});
+
+test("a start the daemon never received is said once, not on every later load of the tab", async () => {
+  const disk = storage();
+  (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] });
+  const said = [];
+  for (let i = 0; i < 3; i++) {
+    const { paper } = await reload(disk, false);
+    await paper.detectPaperService();
+    said.push(paper.notice.get()?.text ?? null);
+  }
+  assert.equal(said.filter(Boolean).length, 1, said.join(" | "));
+});
+
+test("an unanswered start of a version the daemon is still starting is kept and not called lost", async () => {
+  const disk = storage();
+  const op = (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] }).op_id;
+  const busy = async () => ({ runs: [], running: 0, memory: null, starting: ["example@1"] });
+  const { paper, pending } = await reload(disk, false, async () => ({}), busy);
+  await paper.detectPaperService();
+  assert.equal(pending.unconfirmedStarts().map((p) => p.op_id).join(), op);
+  assert.equal(paper.notice.get(), null);
 });
 
 test("an unanswered start the daemon accepted is confirmed on the next load", async () => {

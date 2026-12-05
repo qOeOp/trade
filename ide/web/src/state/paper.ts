@@ -109,7 +109,13 @@ export async function detectPaperService(): Promise<void> {
 async function checkStart(p: PendingStart): Promise<void> { // an unanswered start, never resent
   const prior = await paperApi<{ run: unknown }>(`/starts?op_id=${encodeURIComponent(p.op_id)}`).catch(() => null);
   if (prior?.run) confirmStart(p.op_id);
-  else if (prior) say(`Paper start not confirmed · ${p.candidate} · start it again if no run appears`, true);
+  else if (prior && paperRuns.get()?.starting.includes(p.candidate) === false) {
+    // No record of it and the version is not starting: it never reached the daemon, or failed before it was recorded,
+    // and no run will come of it. Said once, and the command dropped: a click again is a new start. While the version
+    // is still starting, it is asked again later.
+    confirmStart(p.op_id);
+    say(`Paper start not confirmed · ${p.candidate} · no run was recorded; start it again`, true);
+  }
 }
 /** The version's run that has not been sealed yet, if any (one per version at a time). */
 export const activeRun = (listing: Listing | null, candidate: string) =>
