@@ -151,17 +151,18 @@ class CleanTests(unittest.TestCase):
                   {"Id": "sha256:pr", "RepoTags": ["ghcr.io/qoeop/trade-runtime:pr-7"], "RepoDigests": None},
                   {"Id": "sha256:other", "RepoTags": None, "RepoDigests": ["redis@sha256:1"]}]
         stale = {**replay("replay-temp-trial-4-native", NOW - timedelta(hours=2)), "Image": "sha256:runtime"}
-        listed = ["container replay-temp-trial-4-native", "image sha256:dangling (sha256:dangling)",
+        listed = ["container replay-temp-trial-4-native", "volume v1", "image sha256:dangling (sha256:dangling)",
                   "image sha256:pr (ghcr.io/qoeop/trade-runtime:pr-7)"]
         for remove in (False, True):
             docker = Fake({("image", "ls"): "sha256:dangling sha256:pr sha256:other",
                            ("image", "inspect"): json.dumps(images), ("ps", "-aq"): "stale",
                            ("container", "inspect"): json.dumps([stale]), ("rm",): "replay-temp-trial-4-native",
-                           ("image", "rm"): "Deleted"})
+                           ("volume", "ls"): "v1", ("volume", "rm"): "v1", ("image", "rm"): "Deleted"})
             self.assertEqual(clean(docker, [], NOW, remove=remove), listed)
-            # `update --check` (remove false) only lists; an update removes the stale replay container too.
-            self.assertEqual([call for call in docker.calls if call[0] == "rm" or call[:2] == ("image", "rm")],
-                             [("rm", "-v", "replay-temp-trial-4-native"), ("image", "rm", "sha256:dangling"),
+            # `update --check` (remove false) only lists; an update removes them.
+            self.assertEqual([call for call in docker.calls if "rm" in call[:2]],
+                             [("rm", "-v", "replay-temp-trial-4-native"), ("volume", "rm", "v1"),
+                              ("image", "rm", "sha256:dangling"),
                               ("image", "rm", "ghcr.io/qoeop/trade-runtime:pr-7")] if remove else [])
 
     def test_a_replay_container_goes_only_once_its_replay_is_surely_over(self):
