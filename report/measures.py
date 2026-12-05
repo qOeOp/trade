@@ -280,9 +280,8 @@ EULER_GAMMA = 0.5772156649015329
 
 def serial_factor(returns: Sequence[float]) -> float | None:
     """Lo (2002)'s serial-correlation factor of a per-day Sharpe ratio's variance: 1 + 2 sum_k rho_k over the lags
-    1..lag_selection(T) that sharpe_lo also reads (1 when there is no such lag). None when it is not positive."""
-    lags = min(lag_selection(len(returns)), len(returns) - 2)
-    factor = 1 + 2 * sum(autocorrelations(returns, lags)) if lags >= 1 else 1.0
+    1..lag_selection(T) that sharpe_lo also reads, for T of at least three days. None when it is not positive."""
+    factor = 1 + 2 * sum(autocorrelations(returns, lag_selection(len(returns))))
     return factor if factor > 0 else None
 
 
