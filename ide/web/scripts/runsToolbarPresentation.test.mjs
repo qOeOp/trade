@@ -148,8 +148,9 @@ test("Live's toolbar action opens Settings and never dispatches a trading comman
 });
 
 test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
-  let page, backtest = { kind: "reading" };
+  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }];
   const pageGraph = loader({ stubs: {
+    "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items } : undefined) },
     "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
     "state/paper": { usePaperService: () => "present" },
     "state/atom": { useAtom: () => null },
@@ -167,4 +168,7 @@ test("the Runs page heads a selected version's unread or missing chart with its 
   assert.match(draw({ version: "v@1" }), /data-stages="false false"[^]*Nothing to draw/, "with no chart to draw");
   assert.match(draw({ version: "v@1", run: paperRun, stage: "paper" }), /data-stages="false true"[^]*Reading the paper runs/);
   assert.doesNotMatch(draw({ version: null }), /data-stages/, "no version, no stages");
+  assert.match(draw({ version: null }), /Pick a version in the lineage/);
+  items = [];
+  assert.match(draw({ version: null }), /No versions to show/, "no lineage to pick from on a view without versions");
 });
