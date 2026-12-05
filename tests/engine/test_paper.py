@@ -1116,7 +1116,8 @@ class EventFieldTests(unittest.TestCase):
 class TermsTests(unittest.TestCase):
     MARKET = {"price_increment": "0.10", "size_increment": "0.001", "min_notional": "50"}
 
-    def check(self, **changes):
+    def check(self, *, missing: bool = False, **changes):
+        """`missing`: the loader gave no instrument for the contract."""
         from nautilus_trader.model import Currency, Money, Quantity
         loaded = {"price_increment": Price.from_str("0.10"), "size_increment": Quantity.from_str("0.001"),
                   "min_notional": Money(50, Currency.from_str("USDT")), "margin_init": Decimal("0.1"),
@@ -1124,7 +1125,7 @@ class TermsTests(unittest.TestCase):
         recorder = paper.Recorder(paper.RecorderConfig([str(IID)], {str(IID): self.MARKET}))
         self.addCleanup(paper.STOP.clear)
         self.addCleanup(paper.STOP_REASON.clear)
-        cache = SimpleNamespace(instrument=lambda iid: SimpleNamespace(**loaded))
+        cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded))
         with mock.patch.object(paper.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
                 mock.patch.object(paper, "journal") as journal:
             recorder._check_terms()
@@ -1144,6 +1145,33 @@ class TermsTests(unittest.TestCase):
                 journal.assert_called_once_with("refusal", code="TERMS_CHANGED", instrument_id=str(IID), changed=[text])
                 paper.STOP.clear()
                 paper.STOP_REASON.clear()
+
+    def test_a_contract_the_loader_gave_no_instrument_for_stops_the_run(self):
+        journal = self.check(missing=True)
+        self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
+        journal.assert_called_once_with("refusal", code="TERMS_CHANGED", instrument_id=str(IID),
+                                        changed=["the loader gave no instrument"])
+
+    def test_entries_released_behind_a_refused_one_are_not_sent(self):
+        """In one release (engine.paper_terms.release) the entries queued behind one refused with TERMS_CHANGED are
+        not sent: the run was told to stop."""
+        for value in (paper.STOP, paper.STOP_REASON, paper.paper_terms.QUEUE):
+            self.addCleanup(value.clear)
+        sent = []
+        for name, changed in (("O-1", ["price_increment: market 0.10, exchange 0.01"]), ("O-2", []), ("O-3", [])):
+            item = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id=name),
+                                           send=functools.partial(sent.append, name), end=mock.Mock())
+            item.reading.changed = changed
+            item.reading.done.set()
+            paper.paper_terms.QUEUE.append(item)
+        with mock.patch.object(paper, "journal") as journal:
+            paper.paper_terms.release(paper.journal, paper.request_stop, stopping=paper.STOP.is_set())
+        self.assertEqual(sent, [])
+        self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
+        self.assertEqual([(call.args[0], call.kwargs.get("code"), call.kwargs["client_order_id"])
+                          for call in journal.call_args_list],
+                         [("refusal", "TERMS_CHANGED", "O-1"), ("entry_not_sent", None, "O-2"),
+                          ("entry_not_sent", None, "O-3")])
 
 
 class EntryTermsTests(unittest.TestCase):
