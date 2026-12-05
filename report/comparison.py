@@ -128,9 +128,12 @@ def _outer(values: np.ndarray, block: int, resamples: int, seed: int, alpha: flo
 
 def _studentized(values: np.ndarray, outer: Mapping, design: Mapping, alpha: float,
                  limitations: list[str]) -> tuple[list[float] | None, int]:
-    """The nested (studentized) interval: each outer resample's standard error from the design's inner block
-    resamples (their own random stream, seeded by (seed, 1)); None, with a DEGENERATE_NESTED limitation when
-    any inner one is degenerate."""
+    """The nested (studentized) interval, symmetric about the observed mean: each outer resample's standard error
+    from the design's inner block resamples (their own random stream, seeded by (seed, 1)) studentizes its mean, and
+    the 1 - alpha quantile of the absolute studentized means times the outer standard error is the half-width. An
+    equal-tailed one over-rejected on mostly flat days (#4557): a resample drawing few active days gets a small
+    standard error and a mean pulled toward zero, which skews the studentized means away from the observed mean's
+    sign. None, with a DEGENERATE_NESTED limitation, when any inner one is degenerate."""
     observed, se = float(values.mean()), outer["se"]
     rng = np.random.default_rng([design["seed"], 1])
     stats, degenerate = [], 0
@@ -148,8 +151,8 @@ def _studentized(values: np.ndarray, outer: Mapping, design: Mapping, alpha: flo
                            "studentized interval is empty")
     if degenerate or se <= 0 or not stats:
         return None, degenerate
-    low, high = np.quantile(np.asarray(stats), [alpha / 2, 1 - alpha / 2])
-    return [observed - float(high) * se, observed - float(low) * se], degenerate
+    half = float(np.quantile(np.abs(np.asarray(stats)), 1 - alpha)) * se
+    return [observed - half, observed + half], degenerate
 
 
 def max_drawdown(returns: np.ndarray) -> np.ndarray:

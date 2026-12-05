@@ -75,6 +75,32 @@ class BootstrapCalibrationTests(unittest.TestCase):
             self.assertTrue(low <= expected <= high, f"{shift} SE: {expected:.3f} outside [{low:.3f}, {high:.3f}]")
 
 
+def mostly_flat(rng: np.random.Generator) -> np.ndarray:
+    """180 days, zero on about 70% of them in clustered spells (a two-state Markov chain that stays active with
+    probability 0.9), Student-t(4) on active days: serially uncorrelated, like a strategy mostly out of the market."""
+    days, active, state = 180, 0.3, False
+    values = np.empty(days + 200)
+    for day in range(days + 200):
+        state = rng.random() < (0.9 if state else 0.1 * active / (1 - active))
+        values[day] = rng.standard_t(4) / math.sqrt(2) * 0.01 if state else 0.0
+    return values[200:]
+
+
+class StudentizedCalibrationTests(unittest.TestCase):
+    def test_the_studentized_interval_excludes_zero_no_more_often_than_nominal_on_mostly_flat_days(self):
+        """The nested interval of `paired` and `single` at the registration template's design (#4557): an equal-tailed
+        one excluded zero about 9% of the time here; the symmetric one is conservative."""
+        rng, hits = np.random.default_rng(4557), 0
+        for replication in range(REPLICATIONS):
+            values = mostly_flat(rng)
+            outer = comparison._outer(values, BLOCK, RESAMPLES, replication + 1, ALPHA)
+            design = {"block_days": BLOCK, "inner_resamples": 99, "seed": replication + 1}
+            interval, _ = comparison._studentized(values, outer, design, ALPHA, [])
+            hits += interval is not None and not interval[0] <= 0 <= interval[1]
+        low, high = wilson(hits, REPLICATIONS)
+        self.assertLessEqual(low, ALPHA, f"{hits} of {REPLICATIONS}: [{low:.3f}, {high:.3f}]")
+
+
 class DeflatedSharpeCalibrationTests(unittest.TestCase):
     def exceedances(self, trials: int, series=gaussian) -> int:
         """How many seeded families of `trials` zero-mean `series` give their best Sharpe ratio a deflated Sharpe of
