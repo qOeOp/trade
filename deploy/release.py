@@ -8,7 +8,6 @@ version's own control releases it (deploy/control.py). Git and Docker use no exi
 import argparse
 import contextlib
 import fcntl
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +31,7 @@ from .release_host import (
     DockerHost,
     JOURNAL_FORMAT,
     durable_json,
+    mark_failed,
     read_journal,
     revision,
     sync_directory,
@@ -185,16 +185,6 @@ class Release:
         self.transaction.unlink()
         sync_directory(self.state)
 
-    def mark_failed(self, candidate: str) -> None:
-        self.failed.mkdir(exist_ok=True)
-        # A failed or interrupted uncommitted attempt, not a verdict about strategy evidence.
-        path = self.failed / revision(candidate)
-        with path.open("w") as out:
-            out.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
-            out.flush()
-            os.fsync(out.fileno())
-        sync_directory(self.failed)
-
     def known_routes(self, transaction: dict) -> None:
         allowed = {transaction["previous"], transaction["candidate"]}
         if self.host.live_route() not in allowed or self.host.disk_route() not in allowed:
@@ -255,7 +245,7 @@ class Release:
             held()
             self.host.persist_route(previous)
             if failed:
-                self.mark_failed(candidate)
+                mark_failed(self.failed, revision(candidate))
             self.clear()  # only a verified rollback commits removal of the recovery journal
             self.stop_controls(previous)  # the candidate's control admitted no effect while the journal was open
         if self.host.exists(candidate):

@@ -157,6 +157,17 @@ def sync_directory(path: Path) -> None:
         os.close(fd)
 
 
+def mark_failed(failed: Path, sha: str) -> None:
+    """Mark revision `sha` failed, one marker per version shared by the Web and Paper releases: a failed or interrupted
+    uncommitted attempt, not a verdict about strategy evidence."""
+    failed.mkdir(exist_ok=True)
+    with (failed / sha).open("w") as out:
+        out.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
+        out.flush()
+        os.fsync(out.fileno())
+    sync_directory(failed)
+
+
 def durable_copy(source: Path, target: Path) -> None:
     """Copy a regular file's bytes to `target` (0644), replacing it in one rename."""
     temporary = target.with_name(target.name + ".pending")

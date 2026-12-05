@@ -10,9 +10,8 @@ only when the Web release committed the same revision: no Web journal is open an
 Otherwise it rolls back to the previous controller, before the Web rolls back, and the version is marked failed.
 """
 
-import os
 from .paper_host import PAPER, PaperHost
-from .release_host import (RUNTIME_REF, WEB, HostCondition, durable_json, read_journal, revision,
+from .release_host import (RUNTIME_REF, WEB, HostCondition, durable_json, mark_failed, read_journal, revision,
                            sync_directory)
 
 
@@ -29,14 +28,6 @@ class PaperRelease:
     def clear(self):
         self.transaction.unlink()
         sync_directory(self.host.state)
-
-    def fail(self, candidate):
-        self.failed.mkdir(exist_ok=True)
-        with (self.failed / revision(candidate, PAPER)).open("w") as stream:
-            stream.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        sync_directory(self.failed)
 
     def web_committed(self, candidate: str) -> bool:
         """The Web release of the candidate's revision committed: the crash fell between the two commits."""
@@ -84,7 +75,7 @@ class PaperRelease:
         if self.host.live_route() != previous or self.host.disk_route() != previous:
             raise RuntimeError("Paper rollback route changed during final checks")
         if not self.web_transaction.exists():
-            self.fail(candidate)  # otherwise the Web's verified rollback, which follows, marks the version
+            mark_failed(self.failed, revision(candidate, PAPER))  # otherwise the Web's verified rollback, which follows, marks the version
         self.clear()
         self.host.normalize()
         print(f"Restored Paper controller {previous}; every strategy keeps its original image", flush=True)
