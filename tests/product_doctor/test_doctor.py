@@ -422,7 +422,7 @@ class DoctorTests(unittest.TestCase):
     def test_a_run_exercises_the_tree_it_is_credited_to_not_the_callers_checkout(self):
         page = Path("page.txt")  # relative: the tree's
         self.call("run", "gates", "shop:empty", "--tree", self.broken, "--artifact", page, "--", sys.executable, "-c",
-                  "import subprocess; from shop import price; open('page.txt', 'w').write(str(price.total(2))); "
+                  "import pathlib, subprocess; from shop import price; pathlib.Path('page.txt').write_text(str(price.total(2))); "
                   "print(subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout)")
         row = doctor.rows(self.evidence)[-1]
         self.assertEqual((self.evidence / row["output"]).read_text().strip(), self.broken)
