@@ -216,9 +216,10 @@ class Workstation(Fake):
         if args[0] == "run" and "deploy.generation" in args:
             command = [str(self.volume) if item == generation.MOUNTED else item
                        for item in args[args.index("deploy.generation") + 1:]]
-            if command[0] == "prune":
-                return " ".join(generation.prune(Path(command[1]), command[2]))
-            generation.main(command)
+            out = io.StringIO()  # the command the image runs, through main()'s dispatch
+            with redirect_stdout(out):
+                generation.main(command)
+            return out.getvalue()
         if args[0] == "run" and generation.ORIGIN in args:
             return json.dumps({"line": self.line, "main": self.main, "research": 2, "paper": 1})
         if args[0] == "compose" and args[-1] == "ledger" and "up" in args:
