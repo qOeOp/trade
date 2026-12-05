@@ -9,6 +9,7 @@ import { Chips, PillButton } from "../../ui/Tabs";
 import { useAtom } from "../../state/atom";
 import { highlighted, pickedDay, showTime, shownCategories, type Stream } from "../../state/paperStream";
 import { usePickedScroll } from "./table";
+import { activates } from "../../ui/activates";
 
 const SHOWN = 2000;  // the latest events listed; older ones stay in the journal
 // One grid for every row: chevron gutter, time, contract, category, text with its status.
@@ -40,13 +41,14 @@ export function Chip({ status }: { status: Status | null }) {
   );
 }
 
-function Row({ line, onClick, picked, gutter, category, text, status, title }: {
-  line: JournalLine; onClick: () => void; picked: boolean; gutter?: ReactNode; category?: string; text: ReactNode; status: Status | null; title?: string;
+/** One event, or a bracket's folded orders (`expanded` says whether they show): a click or Enter/Space picks or toggles it. */
+function Row({ line, onClick, picked, gutter, category, text, status, title, expanded }: {
+  line: JournalLine; onClick: () => void; picked: boolean; gutter?: ReactNode; category?: string; text: ReactNode; status: Status | null; title?: string; expanded?: boolean;
 }) {
   const ref = usePickedScroll<HTMLDivElement>(picked), zone = useTimeZone();
   const c = categoryOf(line);
   return (
-    <div ref={ref} role="row" onClick={onClick} title={title} data-selected={picked ? "" : undefined} className={GRID}>
+    <div ref={ref} role="button" aria-expanded={expanded} {...activates(onClick)} title={title} data-selected={picked ? "" : undefined} className={GRID}>
       <span className="grid place-items-center text-icon">{gutter ?? (c === "strategy" && <i className="hidden size-1.5 rounded-full bg-event @max-md/page:block" />)}</span>
       <span title={dateTime(eventMs(line), zone)} className="font-mono text-small text-fg-faint">{clockTime(eventMs(line), zone)}</span>
       <span className="truncate font-mono text-small @max-md/page:hidden">{contractOf(line)}</span>
@@ -112,7 +114,7 @@ export function Events({ s, only }: { s: Stream; only: string | null }) {
           <Fragment key={item.key}>
             {separator}
             <Row line={latest} picked={false} onClick={() => toggle(item.key)} category="Orders" text={<>{bracket(children, digits)} <span className="text-fg-faint">· {children.length} events</span></>}
-                 status={bracketStatus(children)} title={String(item.line.order_list_id ?? "")}
+                 status={bracketStatus(children)} expanded={open.has(item.key)} title={String(item.line.order_list_id ?? "")}
                  gutter={<span className={`grid transition-transform ${open.has(item.key) ? "rotate-90" : ""}`}><Icon name="chevron-right" size={12} /></span>} />
             {open.has(item.key) && [...children].reverse().map((line, j) => (
               <Row key={j} line={line} picked={line === picked} onClick={() => pick(line)} text={<span className="pl-3 text-fg-muted">{describe(line, digits, zone)}</span>} status={lineStatus(line)} />
