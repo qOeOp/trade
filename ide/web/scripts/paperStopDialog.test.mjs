@@ -14,11 +14,11 @@ const run = (positions) => ({ paper_id: 41, candidate: "rsi@3", state: "running"
 const part = ({ children }) => createElement(Fragment, null, children);
 const parts = { Root: part, Portal: part, Overlay: () => null, Content: part, Title: part, Description: part, Close: part, Cancel: part, Action: part };
 
-async function dialog(clicked, listed) {
+async function dialog(clicked, listed, doomed = null) {
   const { namespace } = loader({ stubs: {
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
-    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: null },
+    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed },
       usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
       deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {} },
     "icons/Icon": { Icon: () => null },
@@ -43,4 +43,14 @@ test("a flat run says so", async () => {
   const html = await dialog(run([position("P-1", "BTCUSDT", "0", "97123.5", "96410.2", "0 USDT")]), []);
   assert.match(html, /Currently flat/);
   assert.doesNotMatch(html, /BTCUSDT/);
+});
+
+// "Delete run?" names only the copies that keep a deleted run: `paper delete` removes it from the Paper database,
+// whose Dolt history and backup keep it; the Paper database never reaches the research ledger or its public copy.
+test("deleting a sealed run names the Paper database, its history and backup, not the ledger or a public copy", async () => {
+  const html = await dialog(null, [], { paper_id: 41, candidate: "rsi@3", state: "sealed" });
+  const said = html.slice(html.indexOf("Delete run?")).replace(/\s+/g, " ");
+  assert.match(said, /Paper database/);
+  assert.match(said, /backup/);
+  assert.doesNotMatch(said, /DoltHub|public|ledger/i);
 });
