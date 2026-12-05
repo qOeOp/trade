@@ -1,0 +1,54 @@
+name: CodeQL
+
+# Code scanning, in place of CodeQL default setup (#4542): the same languages, query suite (default) and weekly
+# schedule. Default setup cancelled a main commit's scan when a newer push arrived and GitHub refused to retry it, so
+# release-ready, which admits a main commit only when every check of it passed, could never admit that commit.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 3 * * 2'
+
+permissions: {}
+
+# A newer push to a pull request cancels the older run. On main every commit keeps its own run, never cancelled or
+# replaced while pending: a cancelled scan leaves that merged commit unreleasable.
+concurrency:
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      # No `queries` input: the default suite, as default setup ran. Go builds itself (build-mode autobuild).
+      - uses: github/codeql-action/init@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@6f2ac81f5cd81fe351a197ba0b00d91d03cd2aee # v4.39.0
+        with:
+          category: /language:${{ matrix.language }}
