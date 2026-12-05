@@ -229,7 +229,7 @@ class Session:
         self.expected_starts = 0
         self.error: str | None = None
         self.pause_error: str | None = None
-        self.refused: str | None = None  # why the recovery was refused before it was ready (touched, backfill)
+        self.refused: str | None = None  # why the start was refused before it was ready (a settlement, the account, touched, backfill)
         self.downtime: dict[str, list] = {}  # contract: the one-minute klines of the interruption (read_downtime)
         self.working: set[str] = set()  # the contracts of the restored unfinished orders (engine.paper.build_node)
         self.stopped_ns: int | None = None  # when a pause stopped the node (before_stop)
