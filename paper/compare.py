@@ -45,12 +45,26 @@ def recovery_declared(lines: list[dict]) -> bool | None:
     return found if isinstance(found, bool) else None
 
 
-def held_since(lines: list[dict]) -> int | None:
+def went_on(lines: list[dict]) -> set[int]:
+    """The indices of the `resumed` lines of `lines` a `bar` followed before the next `resumed`."""
+    found, last = set(), None
+    for index, line in enumerate(lines):
+        if line["kind"] == "resumed":
+            last = index
+        elif line["kind"] == "bar" and last is not None:
+            found.add(last)
+            last = None
+    return found
+
+
+def held_since(lines: list[dict], resumed_on: set[int] | None = None) -> int | None:
     """When the run was first held (engine.paper_session, held): the wall time of its first `resumed` for a source
     without the recovery protocol (the runner's verdict on the `started` line, recovery_declared), and for one with it
     the first `resumed` the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal` and then went on (a
     later `bar`): a recovery that crossed a funding settlement (Session.hold). A refused recovery stops without a bar.
-    Derived from the journal; a run with no verdict is not taken as held."""
+    Derived from the journal; a run with no verdict is not taken as held. `resumed_on` is went_on(lines) for a reader
+    whose `lines` leave the bars out (paper.journal.Journal)."""
+    resumed_on = went_on(lines) if resumed_on is None else resumed_on
     declared = recovery_declared(lines)
     if declared is None:
         return None
@@ -59,10 +73,9 @@ def held_since(lines: list[dict]) -> int | None:
             continue
         if declared is False:
             return line["wall_ns"]
-        following = lines[index + 1:]
+        following = lines[index + 1:index + 2]
         if (following and following[0]["kind"] == "refusal" and following[0].get("code") == "PAPER_RECOVERY_UNAVAILABLE"
-                and any(item["kind"] == "bar" for item in itertools.takewhile(
-                    lambda item: item["kind"] != "resumed", following))):
+                and index in resumed_on):
             return line["wall_ns"]
     return None
 

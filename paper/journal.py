@@ -66,6 +66,9 @@ class Journal:
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
     newest_close: int = 0
+    # the indices in `lines` of the `resumed` lines a bar followed (paper.compare.went_on), and the last one still waiting
+    resumed_on: set[int] = field(default_factory=set)
+    resumed_at: int | None = None
     # name -> what derived() computed from `lines` when it held `derived_from` of them
     known: dict[str, object] = field(default_factory=dict)
     derived_from: int = 0
@@ -80,6 +83,9 @@ class Journal:
         for line in lines:
             self.last_wall_ns = line.get("wall_ns", self.last_wall_ns)
             if line["kind"] == "bar":
+                if self.resumed_at is not None:  # a bar adds no line: what was derived is computed again
+                    self.resumed_on.add(self.resumed_at)
+                    self.resumed_at, self.derived_from = None, -1
                 self.bars += 1
                 self.last_bar_ns = max(self.last_bar_ns or 0, line.get("ts_event") or 0)
                 count, latest = self.closes.get(str(line.get("instrument_id")), (0, 0))
@@ -91,6 +97,8 @@ class Journal:
                 if isinstance(line.get("event_ns"), int):
                     self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
             elif line["kind"] != UNREAD:
+                if line["kind"] == "resumed":
+                    self.resumed_at = len(self.lines)
                 self.lines.append(line)
         self._forget(self.receipts)
         self._forget(self.sent)

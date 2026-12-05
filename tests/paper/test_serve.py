@@ -560,6 +560,35 @@ class RestartTests(unittest.TestCase):
                                                            "since_ns": 25})
 
 
+    def test_the_listing_marks_a_held_run_of_a_source_declaring_recovery_from_the_journal_it_reads(self):
+        """#4131: a source declaring recovery is held once its recovery crossed a funding settlement (`resumed`, the
+        PAPER_RECOVERY_UNAVAILABLE refusal, then a bar). The daemon's journal keeps no bars, yet its listing reads the
+        hold and the position without a stop, from the bar that arrives after the refusal on."""
+        bar = lambda at: {"kind": "bar", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": at, "wall_ns": at}  # noqa: E731
+        before = [{"kind": "started", "recovery_declared": True, "wall_ns": 1_000, "input_start_ns": 0}, bar(1_500),
+                  {"kind": "resumed", "wall_ns": 2_000},
+                  {"kind": "refusal", "code": "PAPER_RECOVERY_UNAVAILABLE", "reason": "held", "wall_ns": 2_001}]
+        after = [bar(2_002), {"kind": "protection_gap", "position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
+                              "since_ns": 2_000, "wall_ns": 2_003}]
+        daemon = self.daemon(Path("/nonexistent"))
+        daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
+        daemon.recovery_failures = {}
+        with tempfile.TemporaryDirectory() as name, \
+                mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
+                mock.patch.object(runs, "run_dir", return_value=Path(name)), \
+                mock.patch.object(serve, "readings", side_effect=lambda row, journal: {}):
+            (Path(name) / "out").mkdir()
+            journal = Path(name) / "out" / "events.jsonl"
+            seen = []
+            for lines in (before, after[:1], after[1:]):
+                with journal.open("a") as file:
+                    file.writelines(json.dumps(line) + "\n" for line in lines)
+                daemon.listed = None
+                run = serve.Daemon._runs(daemon)["runs"][0]
+                seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
+        self.assertEqual(seen, [(None, []), (2_000, []), (2_000, ["P-1"])])
+
+
 def paused(output: Path) -> None:
     """What the runner leaves when it pauses: a published checkpoint and no dirty marker (paper_checkpoint)."""
     (output / "recovery").mkdir(parents=True, exist_ok=True)
