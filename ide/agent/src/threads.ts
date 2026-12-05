@@ -29,7 +29,9 @@ export class ThreadStore {
       .flatMap((n) => {
         try {
           const thread = readJson<Thread | null>(join(this.dir, n), null);
-          return thread ? [thread] : [];
+          if (thread === null) return [];
+          if (typeof thread?.id !== "string" || typeof thread.updated !== "string") throw new Error("not a thread");
+          return [thread];
         } catch (error) {
           console.error(`thread ${n} left out of the list: ${(error as Error).message}`);
           return [];
