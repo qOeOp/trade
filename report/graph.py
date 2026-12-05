@@ -452,13 +452,16 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
                 continue  # a research run on another window or market day belongs to another line
             drawn.append((key, row))
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
-        loaded = metrics.load_runs(conn, read, listing=True)  # availability and the measures
+        readings = {}  # availability and the measures, one batch's series held at a time
+        for batch in measures.series_batches(conn, read):
+            for trial_id, run in metrics.load_runs(conn, batch, listing=True).items():
+                readings[trial_id] = _run_reading(conn, trial_id, checker, records, run)
         for key, row in drawn:
             trial = {"trial_id": row["trial_id"], "purpose": row["purpose"], "status": row["status"],
                      "annual_return": None, "max_drawdown": None, "sharpe": None, "plan_win_rate": None,
                      "eligible": None, "ineligible_reason": None, "at": _iso(row["created_at"])}
-            if row["trial_id"] in loaded:
-                reading, check = _run_reading(conn, row["trial_id"], checker, records, loaded[row["trial_id"]])
+            if row["trial_id"] in readings:
+                reading, check = readings[row["trial_id"]]
                 trial.update(reading)
                 if check is not None:
                     source_checks[row["trial_id"]] = check

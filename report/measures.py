@@ -9,8 +9,8 @@ is None with a named reason; nothing is guessed.
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
 import functools
@@ -107,17 +107,40 @@ def run_facts(conn: db.LedgerConnection, trial_id: int) -> dict:
     return facts_of(metrics.load_run(conn, trial_id))
 
 
-FACTS_CHUNK = 100  # runs whose series a listing holds at once
+# The series rows (daily returns and position cycles, about 1.7 kB each as read) one batch of series_batches holds: a
+# pool line's runs read together outgrew the Web's memory limit (#4560). A run larger than this is read alone.
+SERIES_ROWS = 100_000
+
+
+def series_batches(conn: db.LedgerConnection, trial_ids: Iterable[int]) -> Iterator[list[int]]:
+    """The trials in ID order, in batches whose stored series together hold at most SERIES_ROWS rows (one run at
+    least): a caller that reads each batch with metrics.load_runs and keeps only what it derives holds one batch's
+    series."""
+    ids = sorted(set(trial_ids))
+    sizes: Counter[int] = Counter()
+    for table in ("run_return", "run_cycle"):
+        for trial_id, count in conn.rows_in(f"SELECT trial_id, COUNT(*) FROM {table} WHERE trial_id IN () "
+                                            "GROUP BY trial_id", ids):
+            sizes[trial_id] += count
+    batch: list[int] = []
+    held = 0
+    for trial_id in ids:
+        if batch and held + sizes[trial_id] > SERIES_ROWS:
+            yield batch
+            batch, held = [], 0
+        batch.append(trial_id)
+        held += sizes[trial_id]
+    if batch:
+        yield batch
 
 
 def runs_facts(conn: db.LedgerConnection, trial_ids) -> Iterator[tuple[int, dict]]:
-    """(trial ID, run_facts) of each trial, in trial ID order, from listing reads of FACTS_CHUNK runs at a time
-    (metrics.load_runs), so a caller that keeps what it derives holds one chunk's series at a time; a run
+    """(trial ID, run_facts) of each trial, in trial ID order, from listing reads of one series_batches batch
+    at a time (metrics.load_runs), so a caller that keeps what it derives holds one batch's series at a time; a run
     load_run refuses raises its refusal, as run_facts does."""
     from shared.errors import Refusal
-    ids = sorted(set(trial_ids))
-    for at in range(0, len(ids), FACTS_CHUNK):
-        for trial_id, loaded in metrics.load_runs(conn, ids[at:at + FACTS_CHUNK], listing=True).items():
+    for batch in series_batches(conn, trial_ids):
+        for trial_id, loaded in metrics.load_runs(conn, batch, listing=True).items():
             if isinstance(loaded, Refusal):
                 raise loaded
             yield trial_id, facts_of(loaded)
