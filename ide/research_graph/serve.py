@@ -672,6 +672,15 @@ class Hub:
                     else self.product.commit(ref)) if ref else None
         return full(since), full(at)
 
+    def current(self) -> str:
+        """The head for a read that draws no graph (the line index, history, readings): the one read last while a live
+        page keeps it fresh, else read now. A phone follows no graph, so nothing else keeps it fresh for it, and reading
+        it here moves no graph's head (which `refresh` does, queueing every open line's draw)."""
+        with self.lock:
+            if self.head is not None and time.monotonic() - self.checked <= self.poll:
+                return self.head
+        return self._head()
+
     def view(self, line: str | None, since: str | None, at: str | None, have: str | None = None) -> tuple[int, dict]:
         """(200, view), (202, state) after asking for it, or (503, failure) when there is no head. Only the
         first head is waited for; a stale one is refreshed in the background, and the page hears of a new head
@@ -1017,10 +1026,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
-                    with hub.lock:
-                        commit = at or hub.head
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, commit or hub.product.commit()), JSON)
+                    self.send(200, hub.kept(read, at or hub.current()), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)

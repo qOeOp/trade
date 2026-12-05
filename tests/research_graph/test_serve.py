@@ -678,6 +678,17 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.get("/api/readings?at=missing").status, 400)
         self.assertEqual(self.get("/api/readings", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
 
+    def test_with_no_live_page_the_readings_and_lines_read_the_head_now_and_draw_nothing(self):
+        self.hub.refresh(wait=True)
+        self.hub.product.head = "c" * 32  # the head moved while no page follows a graph (a phone)
+        time.sleep(0.1)  # past the poll: no live page keeps the head read last fresh
+        for path in ("/api/readings", "/api/lines"):
+            with self.subTest(path=path):
+                self.assertEqual(json.loads(self.get(path).read())["ledger_commit"], "c" * 32)
+        time.sleep(0.1)
+        self.assertEqual(self.hub.head, "a" * 32, "no graph's head moved")
+        self.assertNotIn("c" * 32, self.hub.product.drawn, "no graph drawn at the head they read")
+
     def test_the_line_index_includes_closed_lines_and_honors_the_snapshot(self):
         self.hub.product.refs["before"] = "b" * 32
         response = self.get("/api/lines?at=before")

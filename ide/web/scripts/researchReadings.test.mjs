@@ -267,3 +267,19 @@ test("backtest market_exposure and period slices parse and render Alpha vs Beta 
   assert.match(periodsHtml, /Notional \(up \/ down mo\)/);
   assert.match(periodsHtml, /Scale \(level \/ timing\)/);
 });
+
+test("the readings' head moves the line index there, which is how a phone (no graph stream) keeps it current", async () => {
+  const { createContext } = await import("node:vm");
+  for (const [search, wanted] of [["", ["h2"]], ["?at=old", []]]) {
+    const read = [];
+    let answer;
+    const { followReadings } = await loader({ context: createContext({ window: { location: { search } }, URLSearchParams }), sources: ["state/researchReadings"], stubs: {
+      "lib/polled": { polled: (url, ms, map) => { answer = map; return { read: empty, stop: empty }; } },
+      "state/atom": { atom: (value) => ({ get: () => value, set: (next) => { value = next; } }), useAtom: empty },
+      "state/researchLines": { readResearchLines: (at) => { read.push(at); return Promise.resolve(); } },
+    } }).namespace("state/researchReadings.ts");
+    followReadings(true);
+    answer({ ok: true, status: 200, body: { ledger_commit: "h2", lines: [{ name: "a", recommendation: null }] } });
+    assert.deepEqual(read, wanted, search || "a page at the head");
+  }
+});

@@ -4,6 +4,7 @@
 import type { ResearchLine } from "../lib/lines";
 import { polled, type Answer, type Poll } from "../lib/polled";
 import { atom, useAtom } from "./atom";
+import { readResearchLines } from "./researchLines";
 
 /** A line's recommendation: the version the latest recommendation judgment names, since when it has, the line's research
  *  trials and how many came after, and that version's latest research run: eligible now, and its readings while it is. */
@@ -16,8 +17,13 @@ const readings = atom<{ lines: Record<string, LineReading | null>; read: boolean
 export const useLineReadings = () => useAtom(readings);
 
 function map(answer: Answer): void {
-  const body = answer?.body as { lines?: Listed[]; message?: string } | null | undefined;
-  if (answer?.ok && body?.lines) readings.set({ lines: Object.fromEntries(body.lines.map((l) => [l.name, l.recommendation])), read: true, error: null });
+  const body = answer?.body as { lines?: Listed[]; ledger_commit?: string; message?: string } | null | undefined;
+  if (answer?.ok && body?.lines) {
+    readings.set({ lines: Object.fromEntries(body.lines.map((l) => [l.name, l.recommendation])), read: true, error: null });
+    // The head they were read at: the line index follows it there, as the graph's events move it on the desktop (the
+    // same commit, read once), and on a phone, which follows no graph. A page pinned to a commit keeps its own.
+    if (body.ledger_commit && !new URLSearchParams(window.location.search).has("at")) void readResearchLines(body.ledger_commit);
+  }
   else readings.set({ ...readings.get(), error: body?.message ?? (answer ? `HTTP ${answer.status}` : "The page's server did not answer.") });  // the last ones stay
 }
 

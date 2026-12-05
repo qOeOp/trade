@@ -22,6 +22,11 @@ export const usePhone = () => {
   return small && !asked;
 };
 export const phoneNow = () => narrow.get() && !desktopLayout.get();
+/** Calls `listener` whenever the page may have turned from a phone to the desktop or back; returns its stop. */
+export function onPhoneChange(listener: () => void): () => void {
+  const stops = [narrow.subscribe(listener), desktopLayout.subscribe(listener)];
+  return () => stops.forEach((stop) => stop());
+}
 
 export type PhoneTab = "runs" | "market" | "research";
 /** A run's page over the Runs tab: a Live run by its id, a paper run by its number. */
