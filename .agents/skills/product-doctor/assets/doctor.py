@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import ctypes
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -40,7 +41,7 @@ import sys
 import tempfile
 import time
 from typing import Any, cast
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 SKILL = Path(__file__).resolve().parents[1]
 LENSES = SKILL / "references/lenses.md"
@@ -245,9 +246,10 @@ def node_ran(folder: Path) -> set[str]:
     found: set[str] = set()
     for notes in folder.glob("*.json") if folder.is_dir() else ():
         with suppress(OSError, ValueError, KeyError, TypeError):
-            scripts = [(os.path.realpath(unquote(script["url"][len("file://"):])), script["functions"])
+            scripts = [(os.path.realpath(unquote(urlsplit(script["url"]).path)), script["functions"])
                        for script in json.loads(notes.read_text())["result"] if script["url"].startswith("file://")]
-            mine = [(file, functions) for file, functions in scripts if "/node_modules/" not in file]
+            # An install's or a build's output is no file of the checkout.
+            mine = [(file, functions) for file, functions in scripts if not {"node_modules", ".next"} & set(Path(file).parts)]
             if not any(TEST.search(file) for file, _ in mine):
                 # The first is the script's own body: a file only loaded is no path run.
                 found |= {file for file, functions in mine if any(one["ranges"][0]["count"] for one in functions[1:])}
@@ -270,6 +272,13 @@ def reach(path: str) -> Iterator[tuple[dict[str, str], list[str]]]:
         for file in python | node_ran(Path(name) / "node"):
             ran += [file[len(root):] for root in roots if file.startswith(root)][:1]
         ran.sort()
+
+
+def copy(source: Path, target: Path) -> None:
+    """`target` a copy of the folder `source`, its links kept as links: on APFS one clone of the hierarchy (about a second
+    for docs-site's install), elsewhere file by file. A link instead leaves the tree's root, which Turbopack refuses."""
+    if sys.platform != "darwin" or ctypes.CDLL(None, use_errno=True).clonefile(bytes(source), bytes(target), 0):
+        shutil.copytree(source, target, symlinks=True)
 
 
 @contextmanager
@@ -308,7 +317,7 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 found = next((home / package / "node_modules" for home in homes if installs(
                     home / package / "node_modules", root / package / "package-lock.json")), None)
                 if found and not (root / package / "node_modules").exists():
-                    (root / package / "node_modules").symlink_to(found)
+                    copy(found, root / package / "node_modules")
             yield root
         finally:
             with suppress(SystemExit):  # what is left is only an entry `git worktree prune` drops

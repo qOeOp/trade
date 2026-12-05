@@ -614,6 +614,18 @@ class DoctorTests(unittest.TestCase):
                 "'import { shown } from \"./view.mjs\"; console.log(shown())'], cwd='web', capture_output=True, "
                 "text=True).stdout.strip(), '[held]'\n")
         self.assertEqual(self.probed(node, "--tree", "HEAD")["main"]["state"], "holds")
+        # A copy inside the tree, not a link out of it: Turbopack builds no package whose install leaves its root.
+        inside = ("import os\ndef probe():\n    return os.path.realpath('web/node_modules/widgets/index.js')"
+                  ".startswith(os.getcwd() + os.sep), True\n")
+        self.assertEqual(self.probed(inside, "--tree", "HEAD")["main"]["state"], "holds")
+
+    def test_node_reach_is_the_checkout_s_scripts_not_a_build_s(self):
+        with tempfile.TemporaryDirectory() as name:
+            ran = {"functions": [{"ranges": [{"count": 1}]}, {"ranges": [{"count": 1}]}]}
+            (Path(name) / "coverage-1.json").write_text(json.dumps({"result": [
+                {**ran, "url": "file:///repo/web/view.mjs?hash=abc"},
+                {**ran, "url": "file:///repo/docs-site/.next/server/page.js"}]}))
+            self.assertEqual(doctor.node_ran(Path(name)), {os.path.realpath("/repo/web/view.mjs")})
 
     def test_the_real_audit_list_is_readable(self):
         self.assertIn("soak", doctor.items())
