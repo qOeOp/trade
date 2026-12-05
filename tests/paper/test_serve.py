@@ -795,8 +795,12 @@ class StreamTests(unittest.TestCase):
         self.addCleanup(conn.close)
         return conn.getresponse()
 
-    def test_sealed_stream_preserves_its_observed_bar_count_and_cutoff(self):
-        lines = journal()
+    def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
+        """#4193: the sealed stream counted no late bar, whatever its journal held."""
+        iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
+        lines = [*journal(), line("kline_event", 0, instrument_id=iid, ts_event=close, event_ns=close + 10**9),
+                 line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
+        self.assertEqual(run_journal.late_bars(lines), 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
@@ -806,8 +810,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response)[0], "closes")
         self.assertEqual(events(response), ("failures", []))
         kind, readings = events(response)
-        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"]),
-                         ("readings", 1, START + MINUTE - 10**6))
+        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]), ("readings", 2, close, 1))
         self.assertEqual(events(response), ("end", {"status": "complete"}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
