@@ -39,7 +39,7 @@ export function LineSummary({ text, colSpan }: { text: string; colSpan: number }
 
 /** The picked replay's way on from the page's header: its version's source, the Runs page and Run paper… (the start
  *  ⌘K and the graph's ▶ ask with, while the page reaches a paper daemon and the version has no run on paper); and,
- *  when its row's verdict meets the targets and the page has an Agent, Validate…, which opens a new chat holding the
+ *  when its row's verdict meets the targets, no line's falsifies its source (pickedWay) and the page has an Agent, Validate…, which opens a new chat holding the
  *  ask for the user to send: registering a validation is the Agent's (Details and the breadcrumb already name it). */
 export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; picked: Picked }) {
   const paper = usePaperService() === "present", listing = usePaperRuns(), agent = useAgentService() === "present";
