@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 
 from engine import config
-from shared import clock
+from shared import clock, release
 from shared.refusals import refuse
 
 
@@ -111,7 +111,9 @@ def _git(root: Path, *argv: str) -> subprocess.CompletedProcess:
 
 def require_fresh(root: Path) -> None:
     """Validation: refuse unless the product checkout's HEAD contains origin's latest main commit; uncommitted
-    or untracked files in its work tree are not checked."""
+    or untracked files in its work tree are not checked. A release bundle (shared.release) passes unchecked."""
+    if release.commit(root) is not None:
+        return
 
     def stale(why: str):
         return refuse("STALE_CHECKOUT", why, missing=(str(root),))
@@ -129,7 +131,9 @@ def require_fresh(root: Path) -> None:
 def require_current(root: Path) -> None:
     """Research registration and replay: refuse unless the product checkout's HEAD is the locally fetched
     `origin/main` and its work tree has no uncommitted or untracked file, so a run records the commit it ran
-    from. No network: the checkout fetches first."""
+    from. No network: the checkout fetches first. A release bundle (shared.release) passes unchecked."""
+    if release.commit(root) is not None:
+        return
 
     def stale(why: str):
         return refuse("STALE_CHECKOUT", why, missing=(str(root),), expected="HEAD = origin/main, clean work tree")

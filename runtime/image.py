@@ -22,6 +22,7 @@ import tempfile
 import time
 
 from engine.config import config_sha256, dependency_lock_sha256
+from shared import release
 from shared.refusals import refuse
 from runtime import container
 from runtime.identity import LAYOUT, REVISION, validate_identity
@@ -106,8 +107,14 @@ def _pull(reference: str) -> None:
 
 
 def resolve(reference: str | None = None) -> dict:
-    """Pin a tag or digest reference (default: the main tag) to its single manifest digest and read
-    the identity from the image."""
+    """Pin a tag or digest reference (default: the main tag; in a release bundle, the replay image it states) to its
+    single manifest digest and read the identity from the image."""
+    if not reference and release.commit(CHECKOUT) is not None:
+        reference = release.runtime()
+        if reference is None or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference):
+            raise refuse("RUNTIME_UNAVAILABLE", f"the release bundle states no replay image digest in {release.RUNTIME}"
+                                                f" ({reference!r}); pass --runtime or rerun the release script",
+                         missing=(release.RUNTIME,))
     reference = reference or CURRENT
     if not isinstance(reference, str) or not reference.strip():
         raise refuse("RUNTIME_UNAVAILABLE", "the runtime reference is empty", missing=("runtime",))
@@ -268,6 +275,24 @@ def require_main_build(identity: dict, inspection: dict) -> str:
     return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True)
 
 
+def _expected(inspection: dict, required, code: str) -> dict:
+    """The source, audit and lock digests the inspection reports, which must cover exactly the `required` source
+    paths."""
+    try:
+        hashes = inspection["source_files_sha256"]
+        if not isinstance(hashes, dict) or set(hashes) != set(required):
+            raise ValueError("source layout differs from the trusted revision")
+        expected = dict(hashes)
+        expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
+        expected[LAYOUT["lock_path"]] = inspection["dependency_lock_sha256"]
+        if any(not isinstance(digest, str) or not SHA256.fullmatch(digest) for digest in expected.values()):
+            raise ValueError("invalid source, audit or lock digest")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise refuse(code, "the inspection does not completely identify the trusted revision's source "
+                           "layout") from exc
+    return expected
+
+
 def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -> str:
     identity = validate_identity(identity)
     if repository(identity["image_ref"]) != REPOSITORY:
@@ -277,6 +302,9 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
+    if release.commit(CHECKOUT) is not None:  # a release bundle reads no history: its layout is its own
+        _expected(inspection, LAYOUT["source_paths"], code)
+        return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
         if on_main and not _holds(where, "main", "merge-base", "--is-ancestor", revision, main):
@@ -288,19 +316,7 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
         config = _git("show", f"{revision}:{config_path}", cwd=where)
         if config.returncode:
             raise refuse(code, f"runtime revision {revision} has no {config_path}")
-        required = _declared_source_paths(config.stdout, code)
-        try:
-            hashes = inspection["source_files_sha256"]
-            if not isinstance(hashes, dict) or set(hashes) != set(required):
-                raise ValueError("source layout differs from the trusted revision")
-            expected = dict(hashes)
-            expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
-            expected[LAYOUT["lock_path"]] = inspection["dependency_lock_sha256"]
-            if any(not isinstance(digest, str) or not SHA256.fullmatch(digest) for digest in expected.values()):
-                raise ValueError("invalid source, audit or lock digest")
-        except (KeyError, TypeError, ValueError) as exc:
-            raise refuse(code, "the inspection does not completely identify the trusted revision's source "
-                               "layout") from exc
+        expected = _expected(inspection, _declared_source_paths(config.stdout, code), code)
         for path, digest in expected.items():
             blob = _git("show", f"{revision}:{path}", cwd=where)
             try:
