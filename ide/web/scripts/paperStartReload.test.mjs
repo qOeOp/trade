@@ -24,18 +24,19 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
     if (path.startsWith("/starts")) return { run: accepted ? { paper_id: 7, symbols: ["BTCUSDT"] } : null };
     return { paper_id: 7, symbols: ["BTCUSDT"] };
   };
+  const poller = {};
   const context = createContext({ window: { sessionStorage, setTimeout: () => 0 }, crypto: { randomUUID: () => `${Math.random()}` } });
   const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage"], packages: [], stubs: {
     "lib/transport": { ApiError, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
-    "lib/polled": { polled: (read) => { const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
+    "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
     "model/paperMemory": { full: () => null }, "state/phone": { phoneNow: () => false },
     "state/shell": { showRunsPage: () => {} }, "state/stage": { chooseRun: () => {}, pickWanted: () => {} },
     "state/session": { sessionRequired: atom(false) },
   } });
   const paper = await graph.namespace("state/paper.ts");
   const pending = graph.loaded("lib/pendingStarts.ts");
-  return { paper, pending, calls };
+  return { paper, pending, calls, tick: () => poller.read() };
 }
 
 test("an unanswered start is asked of the daemon on the next load, never posted again by itself", async () => {
@@ -75,4 +76,19 @@ test("a version the daemon lists as starting, from another page or device, is bu
   assert.equal(await paper.startPaper("example@1", { symbols: ["BTCUSDT"] }), false);
   assert.deepEqual(calls.filter((c) => c.startsWith("POST")), []);
   assert.equal(paper.refusal.get()?.code, "PAPER_RUN_ACTIVE", "a click from a dialog opened before says why");
+});
+
+test("an unanswered start found while the daemon is offline is asked of it once it answers again", async () => {
+  const disk = storage();
+  (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] });
+  let down = true;
+  const { paper, calls, tick } = await reload(disk, false, async () => { if (down) throw new ApiError("PAPER_UNAVAILABLE", "no answer"); return {}; });
+  await paper.detectPaperService();
+  assert.equal(paper.paperService.get(), "offline");
+  assert.ok(!calls.includes("GET /starts"));
+  down = false;
+  await tick();
+  assert.equal(paper.paperService.get(), "present");
+  assert.ok(calls.includes("GET /starts"));
+  assert.equal(paper.notice.get()?.failed, true);
 });
