@@ -188,10 +188,9 @@ FORBIDDEN_ORDER_APIS = frozenset({"submit_order_list", "bracket", "add_exec_algo
 # super() or through a strategy class rather than the instance, one resolves past them to the native Strategy.
 ORDER_COMMANDS = frozenset({"submit_order", "modify_order", "modify_orders", "cancel_order", "cancel_orders",
                             "cancel_all_orders", "close_position", "market_exit"})
-# The native data commands: the runner's classes (engine.strategy.Subscriptions, history.Warming, Paper) refuse or
-# record them before the source, so reached the same way they would skip the run's contract (#4500).
+# The native data commands, which engine.strategy.Subscriptions, history.Warming and Paper refuse or record before
+# the source (#4500). Each route-past check: its refusal, the command names it guards, what they would skip.
 DATA_COMMANDS = ("subscribe_", "unsubscribe_", "request_")
-# What each route-past check guards, and the refusal it raises.
 BYPASSES: tuple[tuple[str, Callable[[str], bool], str], ...] = (
     ("ORDER_RULE", ORDER_COMMANDS.__contains__, "the native order commands past the order rules (engine.order_rules)"),
     ("SUBSCRIPTION_OUTSIDE_CONTRACT", lambda name: name.startswith(DATA_COMMANDS),
