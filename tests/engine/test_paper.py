@@ -273,6 +273,53 @@ class MetricsJournalTests(unittest.TestCase):
         clock.cancel_timer.assert_called_with("runner-metrics")
 
 
+class DelistingTests(unittest.TestCase):
+    """#4093: the PRE_CLOSE the runner hands a source (engine.delisting) for a perpetual Binance scheduled for
+    delisting, which rc7's adapter never sends: journalled as a status, and held as any data callback."""
+
+    setUp = HoldTests.setUp
+
+    def test_a_handed_pre_close_is_journalled_and_waits_with_the_held_bar_for_its_fills(self):
+        from engine import delisting
+        seen: list = []
+        native: list = []
+
+        class Native:
+            def subscribe_instrument_status(self, instrument_id):
+                native.append(instrument_id)
+
+        class Source(Native):
+            def on_start(self):
+                self.subscribe_instrument_status(IID)
+
+            def on_bar(self, bar):
+                seen.append(("bar", bar.ts_init))
+
+            def on_instrument_status(self, status):
+                seen.append(("status", status.action.name))
+        cls = type("PaperStatus", (paper._PaperConfigured, Source), {**paper.paper_callbacks(Source), "clock": None})
+        source = object.__new__(cls)
+        source._paper_held, source._paper_released_ns = [], 0
+        source._paper_cadence = {str(IID): mock.Mock(**{"mark.return_value": False})}
+        paper.strategy_runtime.STRATEGIES["BTC"] = source
+        Source.on_start(source)
+        self.assertEqual(native, [IID])  # the native subscription still carries rc7's own statuses
+        due = DAY + MINUTE_NS
+        self.now[0] = due
+        source.on_bar(HoldTests.bar(due))  # held for the fills the Sandbox matched on it
+        rows = delisting.rows_by_instrument([{"symbol": "BTCUSDT", "contractType": "PERPETUAL", "status": "TRADING",
+                                              "deliveryDate": (DAY + 7 * DAY_NS) // 10**6}])
+        with mock.patch.object(paper, "JOURNAL") as journal:
+            delisting.announce(rows, due, lambda handed, status: handed._status_handed(status))  # the recorder's timer
+            self.assertEqual(seen, [], "it releases no held callback: the bar still waits for its fills")
+            source.on_mark_price(mark(due + 1))  # the next data dispatch
+        self.assertEqual(seen, [("bar", due), ("status", "PRE_CLOSE")])
+        [call] = journal.write.call_args_list
+        self.assertEqual((call.args[0], call.kwargs["instrument_id"], call.kwargs["source"]),
+                         ("instrument_status", str(IID), "delisting"))
+        self.assertIn("PRE_CLOSE", call.kwargs["status"])
+
+
 class TradeSubscriptionTests(unittest.TestCase):
     def setUp(self):
         paper_start(self)

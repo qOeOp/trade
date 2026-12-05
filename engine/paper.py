@@ -107,7 +107,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy
 
-from engine import history, metrics, paper_terms, strategy as strategy_runtime, warmup_read
+from engine import delisting, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import MARKET_CAP, OrderRules, denied_exiting, set_caps, violation
@@ -284,7 +284,8 @@ def _paper_clock(self):
     return PaperClock(Strategy.clock.__get__(self, type(self)), self)
 
 
-class _PaperConfigured(history.Warming, metrics.Feed, paper_terms.Waiting, OrderRules, strategy_runtime.Subscriptions):
+class _PaperConfigured(history.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
+                       strategy_runtime.Subscriptions):
     """Construct the source's entry class from the paper runner's inputs (the same source arguments as Replay).
     Paper trading streams no trades, so any trade subscription stops the run (TRADES_NOT_SERVED): its orders
     would match the bars, as a replay's in the bar environment. Metrics come from REST (engine.metrics.Feed)."""
@@ -540,6 +541,14 @@ def paper_callbacks(strategy_class: type) -> dict:
         if source["on_data"]:
             _hold(self, source["on_data"], data, data, release=not handed)
 
+    def _status_handed(self, status):
+        """A PRE_CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
+        status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
+        releases no held callback, as a metrics row (on_data above)."""
+        journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status), source="delisting")
+        if found.get("on_instrument_status"):
+            _hold(self, found["on_instrument_status"], status, status, release=False)
+
     def _warming_settled(self, update):
         """The settlement of T's hour (engine.history, step 6): data like any other, held until the next dispatch."""
         _hold(self, source["on_funding_rate"], update, update)
@@ -557,7 +566,7 @@ def paper_callbacks(strategy_class: type) -> dict:
 
     callbacks = {**found, **held, "on_mark_price": on_mark_price, "on_funding_rate": on_funding_rate,
                  "on_order_event": on_order_event, "on_position_event": on_position_event, "on_data": on_data,
-                 "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
+                 "_status_handed": _status_handed, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
     return {**{name: mutation(value) if callable(value) else value for name, value in callbacks.items()},
             "clock": property(_paper_clock)}
 
@@ -671,6 +680,7 @@ def watch(args, started_ns: int) -> None:
 class RecorderConfig:
     instrument_ids: list
     terms: dict  # instrument ID -> the market's terms at the run's market day (paper start's inputs/terms.json)
+    proxy_url: str | None = None  # of Binance's public reads (engine.delisting.Poll)
 
 
 class Recorder(DataActor):
@@ -688,6 +698,7 @@ class Recorder(DataActor):
         self.stopping_since: float | None = None
         self.handle = None
         self.checked_account = False
+        self.delisting = delisting.Poll(functools.partial(klines.contracts, config.proxy_url))
 
     def on_start(self):
         self.clock.set_timer("paper-stop", timedelta(seconds=1), callback=self.on_stop_timer)
@@ -827,6 +838,8 @@ class Recorder(DataActor):
                 journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
                 request_stop("PAPER_CACHE_UNAVAILABLE")
                 return  # the next tick runs the stop sequence
+        if SESSION.ready and not STOP.is_set():
+            self.delisting.tick(lambda source, status: source._status_handed(status))
         if not SESSION.ready and not STOP.is_set() and (
                 SESSION.refused or time.monotonic() >= SESSION.restore_deadline):
             checkpoint.dirty(SESSION.backend.output)
@@ -993,7 +1006,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
         node.add_strategy(Holder(inputs, proxy_url) if session.held
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
     node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
-    recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
+    recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms, proxy_url))
     node.add_actor(recorder)
     if recorder.trader_id is None:  # the node registers this instance itself; one it does not would record nothing
         raise Refusal("NATIVE_EXECUTION_FAILED", "the node did not register the paper recorder")

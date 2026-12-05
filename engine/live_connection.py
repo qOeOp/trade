@@ -38,7 +38,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import history, live_observation
+from engine import delisting, history, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
@@ -533,12 +533,17 @@ def contract(session, snapshot: dict) -> None:
     """Binance's status of each contract of the run, from a comparison's read or an entry's own (the user,
     2026-11-13): not TRADING closes entries on that contract alone, and an entry on it is then denied natively and the
     run goes on; working entries and positions with their exchange stops stay. Back at TRADING, the run's entries
-    reopen once the account check passes; entries waiting to be sent are held until then, and each is read again."""
+    reopen once the account check passes; entries waiting to be sent are held until then, and each is read again. A
+    contract still TRADING whose delisting Binance has scheduled is PRE_CLOSE to the sources that follow its status
+    (engine.delisting), as a replay's lifecycle gives it; its entries stay open, as there."""
+    rows = {}
     for symbol in session.manifest["symbols"]:
         try:
-            status = snapshot["symbols"][symbol]["instrument"]["status"]
+            row = snapshot["symbols"][symbol]["instrument"]
+            status = row["status"]
         except (KeyError, TypeError, IndexError):
             continue  # an incomplete read says nothing about the contract
+        rows[symbol] = row
         if not isinstance(status, str) or not re.fullmatch(r"[A-Z_]{1,40}", status):
             continue
         state = session.connection
@@ -554,6 +559,8 @@ def contract(session, snapshot: dict) -> None:
                           status=status)
             if holdable(session):
                 hold_queued(session)
+    delisting.announce(lambda instrument_id: rows.get(symbol_of(instrument_id)), time.time_ns(),
+                       lambda source, status: source.on_instrument_status(status))
 
 
 def settle_stale(state: Connection, found: dict) -> None:

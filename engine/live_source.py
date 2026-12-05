@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import history, metrics, strategy as strategy_runtime, unsent, warmup_read
+from engine import delisting, history, metrics, strategy as strategy_runtime, unsent, warmup_read
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file
@@ -35,7 +35,7 @@ class LiveClock(strategy_runtime.GuardedClock):
         return lambda *args, **kwargs: None if self._instance._live.observe_stop_intent() else guarded(*args, **kwargs)
 
 
-class _LiveConfigured(history.Warming, metrics.Feed, unsent.Waiting):
+class _LiveConfigured(history.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
     config: Any
     _runner_orders_allowed: Any  # engine.order_rules.OrderRules, after this class in the source's bases
     _source_constructor_args: tuple[tuple, dict]
