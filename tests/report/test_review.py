@@ -110,6 +110,12 @@ class TamperTests(unittest.TestCase):
         self.assertEqual(refused(admin.back_up, self.profile, foreign).code, "EXPORT_PATH_INVALID")
         (foreign / "backup.partial").mkdir()
         self.assertEqual(refused(admin.back_up, self.profile, foreign).code, "EXPORT_PATH_INVALID")
+        unreadable = self.backups / "unreadable" / "backup"
+        unreadable.mkdir(parents=True)
+        unreadable.chmod(0)
+        self.addCleanup(unreadable.chmod, 0o700)
+        self.assertEqual(refused(admin.back_up, self.profile, unreadable.parent).code, "EXPORT_PATH_INVALID",
+                         "#4207: a backup directory this user cannot read")
         broken = self.backups / "broken" / "backup"
         broken.mkdir(parents=True)
         (broken / "chunk").write_text("not a Dolt store")
