@@ -10,6 +10,10 @@ export class ApiError extends Error {
   }
 }
 
+/** `name`_UNAVAILABLE when the page's own server did not answer at all (stopped, network down), as against the server
+ *  answering that its service is unavailable: the first says nothing about the service behind the server. */
+export class NoAnswer extends ApiError {}
+
 /** An error in one line: a refusal as `CODE: message`. */
 export const errorText = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
 
@@ -57,7 +61,7 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch (error) {
-    throw new ApiError(`${name}_UNAVAILABLE`, String(error));
+    throw new NoAnswer(`${name}_UNAVAILABLE`, String(error));
   }
   if (signIn && response.status === 401) throw new ApiError("AUTH_REQUIRED", signIn);
   if (response.status === 204) return undefined as T;
