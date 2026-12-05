@@ -428,13 +428,17 @@ def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], r
     """Gives each object of `table` what the earlier audits' records say: each lens group's last day (`audits`), the
     scenarios they named not exercised or not examined that none exercised later (`unreached`) and, once audited, its
     Python and JavaScript/TypeScript files of which no function ran in any (`never_ran`). Returns the records' days
-    and, per item, how many audits examined it, how many claims it showed and the last day it did (`lenses`)."""
+    and, per item, how many audits examined it or showed a claim under it, how many claims it showed and the last day
+    it did (`lenses`)."""
     named, listed, ran = groups(), items(), set[str]()
     lenses: dict[str, dict[str, Any]] = {}
     open_: dict[str, dict[tuple[str, str], None]] = {name: {} for name in table}
+    # A scenario an audit missed is missed by its whole scope, as `report` counts it: one later run of it on any
+    # object reaches it.
+    wide: dict[tuple[str, str], set[str]] = {}
     for day, coverage in found:
         ran |= set(coverage.get("reached", []))
-        for item in {item for item, _ in coverage.get("examined", []) if item in listed}:
+        for item in {item for item, _ in [*coverage.get("examined", []), *coverage.get("shown", [])] if item in listed}:
             lenses.setdefault(item, {"audits": 0, "shown": 0, "last_shown": None})["audits"] += 1
         for item, _ in coverage.get("shown", []):
             if item in listed:
@@ -445,13 +449,19 @@ def history(table: dict[str, dict[str, Any]], tops: dict[str, dict[str, Any]], r
                 table[top].setdefault("audits", {})[named[item]] = day
                 for key in ((item, split(subject)[1]), (item, ANY)):
                     open_[top].pop(key, None)
-        named_open = [(item, split(subject)[1], covers(subject, tops)) for item, subject in coverage.get("unexamined", [])]
-        named_open += [(item, scenario, set(coverage.get("objects", []))) for wanted in coverage.get("missing", [])
-                       if " " not in wanted for item, _, scenario in [wanted.partition("/")]
-                       if (scenario or ANY) in [*listed.get(item, []), ANY]]  # a scenario lenses.md dropped is history
-        for item, scenario, where in named_open:
-            for top in (where & table.keys()) if item in named else ():
-                open_[top][item, scenario or ANY] = None
+            for key in ((item, split(subject)[1]), (item, ANY)):
+                wide.pop(key, None)
+        for item, subject in coverage.get("unexamined", []):
+            for top in (covers(subject, tops) & table.keys()) if item in named else ():
+                open_[top][item, split(subject)[1] or ANY] = None
+        for wanted in coverage.get("missing", []):
+            item, _, scenario = wanted.partition("/")
+            # A scenario lenses.md dropped is history; an object missed is no scenario.
+            if " " not in wanted and item in named and (scenario or ANY) in [*listed.get(item, []), ANY]:
+                wide.setdefault((item, scenario or ANY), set()).update(coverage.get("objects", []))
+    for key, where in wide.items():
+        for top in where & table.keys():
+            open_[top][key] = None
     for top, keys in open_.items():
         table[top].setdefault("audits", {})
         if keys:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -13,6 +14,8 @@ from deploy import release_host
 from ledger import db, strategies
 from paper import runs
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
+from shared import clock
+from shared.errors import Refusal
 from tests.helpers import refused
 
 # A source that declares Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
@@ -28,8 +31,8 @@ class Fixture(Strategy):
     def on_load(self, state):
         pass
 """
-RUNNING = [{"name": "a-runner", "running": True}, {"name": "a-egress", "running": True},
-           {"name": "b-runner", "running": False}]
+RUNNING = [{"name": "a-runner", "paper_id": 1, "running": True}, {"name": "a-egress", "paper_id": 1, "running": True},
+           {"name": "b-runner", "paper_id": 2, "running": False}]
 
 
 class DockerClientTests(unittest.TestCase):
@@ -71,6 +74,14 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(1024, 2500)["free"], 2500 - release_host.RELEASE_MEMORY_MIB)
         self.assertEqual(self.state(4096, 8000)["free"], 0)
         self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
+
+    def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
+        """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
+        source cannot take what the resume needs."""
+        with mock.patch.object(runs, "limits", return_value=0) as limits, \
+                mock.patch.object(runs, "_host_available", return_value=None):
+            runs.memory_state(RUNNING, {2})
+        limits.assert_called_once_with(["a-runner", "a-egress", "b-runner"])
 
     def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
         self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
@@ -183,7 +194,7 @@ class SealCollectTests(unittest.TestCase):
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
-    def start(self, root, failing):
+    def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         row = {"paper_id": 7, "write_status": "written", "source_sha256": "s" * 64, "ledger_commit": "l"}
         found = {"source_sha256": "s" * 64, "source": RECOVERING, "entry_class": "Fixture"}
@@ -198,7 +209,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
                 mock.patch.object(runs, "_run_containers", side_effect=AssertionError("no containers after a failure")), \
-                mock.patch.object(runs, "seal", return_value={"paper_id": 7}) as seal:
+                mock.patch.object(runs, "seal", return_value={"paper_id": 7}, side_effect=sealing) as seal:
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", None, None, research=profile,
                              pool=True)
         return caught, seal
@@ -210,6 +221,15 @@ class StartFailureTests(unittest.TestCase):
         self.assertEqual(seal.call_args.args[1], 7)
         self.assertIn("No space left on device", seal.call_args.kwargs["start_error"])
 
+    def test_docker_lost_while_sealing_still_answers_written(self):
+        """The declaration is written before the seal: a seal whose container sweep loses Docker (#4133) must not turn
+        the answer into RUNTIME_UNAVAILABLE / not_written."""
+        lost = runs.refuse("RUNTIME_UNAVAILABLE", "Cannot connect to the Docker daemon")
+        with tempfile.TemporaryDirectory() as name:
+            refusal, _ = self.start(Path(name) / "7", OSError("docker run failed"), sealing=lost)
+        self.assertEqual((refusal.code, refusal.write_status, refusal.missing), ("PAPER_START_FAILED", "written", ("7",)))
+        self.assertIn("Cannot connect to the Docker daemon", str(refusal))
+
     def test_a_directory_left_from_before_seals_start_failed(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name) / "7"
@@ -217,6 +237,16 @@ class StartFailureTests(unittest.TestCase):
             refusal, seal = self.start(root, AssertionError("no binding after a failed mkdir"))
         self.assertEqual(refusal.code, "PAPER_START_FAILED")
         self.assertIn("FileExistsError", seal.call_args.kwargs["start_error"])
+
+    def test_a_duration_below_one_second_is_a_usage_error_before_the_ledger_or_docker(self):
+        """#4178: it was checked after the runtime image and Docker's containers, so Docker down answered first."""
+        profile = SimpleNamespace(database="paper", service_root=Path("/nonexistent"))
+        with mock.patch.object(runs.db, "connect", side_effect=AssertionError("ledger reached")), \
+                mock.patch.object(runs.image, "resolve", side_effect=AssertionError("image reached")), \
+                mock.patch.object(runs, "containers", side_effect=AssertionError("docker reached")):
+            caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
+                             research=profile)
+        self.assertEqual(caught.code, "USAGE_ERROR")
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -237,17 +267,22 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         with db.connect(self.profile, "reader") as conn:
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
-    def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None):
+    def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
+              symbols=None):
+        """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool)."""
         membership = membership or MEMBER
+        chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
+            if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
         with mock.patch.object(runs.image, "resolve", return_value={"image_ref": "image@sha256:" + "a" * 64}), \
-                mock.patch.object(runs, "containers", return_value=list(present)), \
-                mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])), \
+                mock.patch.object(runs, "containers", return_value=list(present)), chosen, \
+                mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
-            runs.start.__wrapped__(self.profile, {}, None, candidate, None, None, research=self.research, pool=True)
+            runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
+                                   pool=symbols is None)
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")
@@ -260,6 +295,21 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
         self.assertEqual(self.copies(), 0)
 
+    def test_a_start_refused_for_a_paused_run_of_the_source_copies_no_source(self):
+        """A paused run (its runner exited, unsealed, awaiting the daemon's resume) holds its source like a running one
+        (#4132); the same run once stopped by the user (STOP: the daemon seals it) does not."""
+        paused = [{"name": "r", "paper_id": 1, "role": "runner", "source_sha256": self.sha, "running": False}]
+        with mock.patch.object(runs, "oom_killed", return_value=False):
+            caught = refused(self.start, present=paused)
+            self.assertEqual((caught.code, caught.write_status), ("PAPER_RUN_ACTIVE", "not_written"))
+            self.assertEqual(self.copies(), 0)
+            out = runs.run_dir(self.profile, 1) / "out"
+            out.mkdir(parents=True)
+            (out / "STOP").touch()
+            with self.assertRaises(RuntimeError):
+                self.start(present=paused, declared=RuntimeError("declared"))
+        self.assertEqual(self.copies(), 1)
+
     def test_a_source_without_paper_recovery_or_a_contract_outside_the_universe_is_refused_before_its_copy(self):
         caught = refused(self.start, candidate="plain@1")
         self.assertEqual((caught.code, caught.write_status, caught.missing),
@@ -268,6 +318,34 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.assertEqual((caught.code, caught.write_status, caught.missing),
                          ("PAPER_NOT_IN_UNIVERSE", "not_written", ("BTCUSDT",)))
         self.assertEqual(self.copies(), 0)
+
+    def test_a_start_in_a_months_last_minutes_is_judged_at_the_runners_input_start(self):
+        """#4115: the runner takes its input start up to INPUT_START_WITHIN_NS after the start's clock reading. In a
+        month's last minutes a named contract the universe holds only until the month's end is refused before the copy;
+        the pool is the members held through that bound, whether next month's pool grows or shrinks, and a retry of
+        the declared pool start replays it (scope_retry rebuilds it the same way)."""
+        nov, dec, jan = (clock.moment_ns(datetime(year, month, 1, tzinfo=UTC)) for year, month in
+                         ((2026, 11), (2026, 12), (2027, 1)))
+        last, noon = dec - 40 * 10**9, dec - 12 * 3600 * 10**9  # 2026-11-30 23:59:20 and 12:00
+        universe = {"universe_rule": "fixed", "membership": {
+            "BTCUSDT": [[nov, jan]], "ETHUSDT": [[dec, jan]], "SOLUSDT": [[nov, dec]]}}
+        cases = ((last, ["SOLUSDT"], "PAPER_NOT_IN_UNIVERSE"), (noon, ["SOLUSDT"], ["SOLUSDT"]),
+                 (last, None, ["BTCUSDT"]), (noon, None, ["BTCUSDT", "SOLUSDT"]))
+        for at, symbols, expected in cases:
+            declare = mock.Mock(side_effect=RuntimeError("declared"))
+            with self.subTest(at=at, symbols=symbols), mock.patch.object(runs.time, "time_ns", return_value=at):
+                try:
+                    self.start(universe=universe, symbols=symbols, declared=declare)
+                except Refusal as exc:
+                    found = exc.code
+                except RuntimeError:
+                    found = None
+                self.assertEqual(found if found else declare.call_args.args[3], expected)
+        prior = {"market_day": "c" * 32, "created_at": datetime.fromtimestamp((last + 5 * 10**9) / 10**9, UTC),
+                 "symbols": ["BTCUSDT"]}
+        with mock.patch("market.universe.membership_path", return_value=universe), \
+                mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32):
+            self.assertTrue(runs.retry_of(prior, {}, self.research), "the declared pool start replays")
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""

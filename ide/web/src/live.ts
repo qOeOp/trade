@@ -3,7 +3,7 @@
 import type { SummaryWidget, View } from "./model/types";
 import { forgetKept, keep, readKept } from "./lib/storage";
 import { update, type Choice } from "./state/update";
-import { lineHref } from "./lib/lines";
+import { lineHref, withoutHref } from "./lib/lines";
 import { pageFetch, SIGN_IN, signedOut } from "./lib/transport";
 import { readResearchLines, researchLines } from "./state/researchLines";
 
@@ -38,6 +38,7 @@ export function follow(show: (view: View | null) => void, status: (text: string,
   const pinned = asked.get("at");
   // Only a page following one named line's head has a graph to keep: any other answers a different question.
   const line = pinned === null && asked.get("since") === null ? asked.get("line") : null;
+  const named = asked.get("line");
   void readResearchLines(pinned);
   let shown: string | null = null;
   let latest: State | null = null;  // the last event, applied again once a view is shown
@@ -72,13 +73,22 @@ export function follow(show: (view: View | null) => void, status: (text: string,
     const choices = lines(error);
     if (choices) status("Several research lines are open. Choose one to draw:", false, choices);
     else if (refusal === "RESEARCH_LINE_REQUIRED") status("No research line is open. To start one, open your Agent at the repository root and say “start research”.");
-    else status(`The graph could not be drawn. ${error?.code ?? "ERROR"}: ${error?.message ?? ""}`, false, undefined, error?.next_actions);
-    // With no chosen graph (including an all-closed ledger), history must still be reachable.
-    if (refusal !== null) {
+    else {
+      const said = `The graph could not be drawn. ${error?.code ?? "ERROR"}: ${error?.message ?? ""}`;
+      // A stale or mistyped link: the page itself recovers (the line choices below, or the head), so the CLI's advice is not shown.
+      // (a malformed reference is refused INVALID_REF before it is looked up)
+      if (error?.code === "UNKNOWN_REF" || error?.code === "INVALID_REF") status(said, false, [{ label: "Open the ledger's head", href: withoutHref(window.location.href, "at", "since") }]);
+      // Until the ledger's lines are read (and on a ledger with none), the page as opened without a line.
+      else if (error?.code === "LINE_UNKNOWN") status(said, false, [{ label: "Open without a line", href: withoutHref(window.location.href, "line") }]);
+      else status(said, false, undefined, error?.next_actions);
+    }
+    // With no chosen graph (including an all-closed ledger, or a line it does not have), history must still be reachable.
+    if (refusal !== null || error?.code === "LINE_UNKNOWN") {
       void readResearchLines(pinned ?? latest?.ledger_commit ?? null)
         .then(() => {
           const entries = researchLines.get().lines;
-          if (shown === null && entries.length) status("Choose a research line to draw:", false,
+          const lead = error?.code === "LINE_UNKNOWN" ? `This ledger has no research line “${named}”. ` : "";
+          if (shown === null && entries.length) status(`${lead}Choose a research line to draw:`, false,
             [...entries].reverse().map((line) => ({
               label: `${line.name} · ${line.closed ? "Closed" : "Open"}`,
               href: lineHref(window.location.href, line.name),

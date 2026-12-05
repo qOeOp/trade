@@ -345,6 +345,14 @@ def rewarm_pending(session, cache) -> bool:
         not order.is_closed for order in owned(cache.orders, session.manifest))
 
 
+def flat_after_gap(session, cache_of, symbol: str) -> bool:
+    """A missing bar closed entries, the run holds no position and `symbol` is TRADING: an entry would be refused, not
+    denied (the user, 2026-11-13), so the source decides on no bar until the next start warms it up again, also while
+    an order of the run stays open and no restart is due yet (rewarm_pending; #4099)."""
+    return ("bars_missing" in session.connection.closed and symbol not in session.connection.halted
+            and not owned(cache_of().positions_open, session.manifest))
+
+
 def rewarm(session) -> None:
     """End this start without closing anything; the control starts the run again (engine.live INTERRUPTED) and its
     warm-up reads Binance's complete bars: the data is not patched."""

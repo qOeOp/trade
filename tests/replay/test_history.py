@@ -132,7 +132,9 @@ class VerdictTests(unittest.TestCase):
         short = [self.summary(self.cell("veto", annual, dd, short=True), self.HOLDOUT)
                  for annual, dd in ((-0.5, 0.6), (None, 1.0), (-0.5, 0.15), (-0.5, None))]
         self.assertEqual([(found["meets_targets"], found["veto"]["years_meeting_targets"]) for found in short],
-                         [(False, 0), (False, 0), (True, 0), (True, 0)], "#3823: on its drawdown alone, never meeting both")
+                         [(False, 0), (False, 0), (True, 0), (None, None)], "#3823: on its drawdown alone, never meeting both")
+        self.assertEqual(self.verdict(short[-1]), (None, None, ["veto 2020"]),
+                         "#4096: a short whole year without its drawdown is missing, not passed")
 
     def test_a_test_without_a_whole_veto_year_is_judged_on_the_holdout_alone(self):
         found = self.summary(self.cell("veto", -0.5, 0.6, whole=False), self.HOLDOUT)

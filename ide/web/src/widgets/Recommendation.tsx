@@ -34,6 +34,8 @@ function PickedFrom({ counts, own }: { counts: NonNullable<SummaryWidget["trial_
 // The current recommendation's readout against the targets (or that it is ineligible now, CF-08), how many runs it was chosen from (the
 // multiple-testing context of "best") and how long it has held. The toolbar names the version itself.
 // One line high: readings that do not fit wrap onto a hidden second line, so none shows cut in half.
+const runs = (n?: number | null) => (n === 1 ? "run" : "runs");
+
 export function Recommendation({ widget }: { widget: SummaryWidget }) {
   const t = widget.targets ?? {};
   const r = widget.reading;
@@ -45,8 +47,8 @@ export function Recommendation({ widget }: { widget: SummaryWidget }) {
       <Metric label="Annual return" tip={`Target ≥ ${pct(t.annual_return)}`} miss={meets(r?.annual_return, t.annual_return, true) === false}>{num(r?.annual_return, percent)}</Metric>
       <Metric label="Drawdown" tip={`Target ≤ ${pct(t.max_drawdown)}`} miss={meets(r?.max_drawdown, t.max_drawdown, false) === false}>{num(r?.max_drawdown, percent)}</Metric>
       <Metric label="Sharpe">{num(r?.sharpe, two)}</Metric>
-      <Metric label="Picked from" unit="runs" tip={counts && <PickedFrom counts={counts} own={widget.research_runs} />}>{counts ? counts.research_trials : <Missing />}</Metric>
-      <Metric label="Unchanged for" unit="runs" tip={`Research runs since the recommendation last moved to this version; the last ${widget.recommendations_unchanged} of ${widget.recommendations} recommendation judgments kept it`}>
+      <Metric label="Picked from" unit={runs(counts?.research_trials)} tip={counts && <PickedFrom counts={counts} own={widget.research_runs} />}>{counts ? counts.research_trials : <Missing />}</Metric>
+      <Metric label="Unchanged for" unit={runs(widget.runs_since_recommendation_changed)} tip={`Research runs since the recommendation last moved to this version; the last ${widget.recommendations_unchanged} of ${widget.recommendations} recommendation judgments kept it`}>
         {widget.runs_since_recommendation_changed}
       </Metric>
     </div>

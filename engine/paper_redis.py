@@ -49,6 +49,7 @@ class NativeCache:
         self.io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paper-native-cache")
         self.working = tempfile.TemporaryDirectory(prefix="paper-native-cache-")
         self.restored = checkpoint.read(output, identity) if (output / "events.jsonl").exists() else None
+        self.journal = checkpoint.Prefix(output / "events.jsonl")
         directory = Path(self.working.name)
         self.rdb = directory / "dump.rdb"
         if self.restored:
@@ -56,7 +57,9 @@ class NativeCache:
             atomic(self.rdb, checkpoint.retain_used(output, self.restored).read_bytes())
         try:
             self.process, port = redis_child.start(
-                directory, ["--dbfilename", "dump.rdb", "--save", "", "--appendonly", "no"], sys.stderr)
+                # A cut SAVEs every second; at the notice level each would add a line to the runner log (#4191).
+                directory, ["--dbfilename", "dump.rdb", "--save", "", "--appendonly", "no", "--loglevel", "warning"],
+                sys.stderr)
         except FileNotFoundError:
             raise checkpoint.fail("the pinned runtime does not carry the native cache service") from None
         if not redis_child.ready(self.process, port):
@@ -200,7 +203,7 @@ class NativeCache:
             raise checkpoint.fail(f"the native cache snapshot failed: {exc}") from exc
         if saved != b"OK":
             raise checkpoint.fail("the native cache snapshot failed")
-        found = checkpoint.publish(self.output, self.identity, self.rdb)
+        found = checkpoint.publish(self.output, self.identity, self.rdb, self.journal)
         # Only current and actually-used originals are retained. Unused generations are working cache.
         for old in self.root.glob("*.rdb"):
             if old.name != f"{found['cache_sha256']}.rdb":

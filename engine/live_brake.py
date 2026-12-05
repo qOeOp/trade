@@ -6,8 +6,8 @@ count. Once equity falls the run's brake share below the highest equity the run 
 path (closes, stops, the user is told) and is not started again. The run's highest equity starts at its first
 arming's equity and is journalled then and whenever it rises (`equity_peak`), so a start again carries it on.
 
-The cash floor (budget) is BUDGET_SHARE of the USDT wallet at the first arming: every entry still needs that much
-USDT wallet and available cash, a last line should the brake fail.
+The cash floor (budget) is BUDGET_SHARE of the USDT wallet at the first arming: the start needs that much USDT wallet
+and available cash, each later entry that much USDT wallet, a last line should the brake fail.
 """
 from __future__ import annotations
 

@@ -3,7 +3,10 @@ declared history arrives once, adjacent, before on_start; no order goes out befo
 complete; an instance waits for its history or, without one, the replay is refused. A declared funding history is the
 last settlements before T, the same native updates in replay (the export) and in Paper and Live (Binance's REST)."""
 
+import concurrent.futures
+import contextlib
 import hashlib
+import io
 import json
 import tempfile
 import time
@@ -23,7 +26,7 @@ from market import export
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
 from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract
-from tests.helpers import refused
+from tests.helpers import READ_WAIT_S, refused
 
 NS = 10**6  # per millisecond
 WARMED = '''
@@ -685,7 +688,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(order, [])
         order.append("primed")
         primed.set_result([])
-        state["thread"].exception(5)
+        state["thread"].exception(READ_WAIT_S)
         self.assertEqual(order, ["primed", "fetch"])
 
     def test_a_contracts_prime_is_requested_once_however_often_its_timer_fires(self):
@@ -743,6 +746,73 @@ class FetchTests(unittest.TestCase):
         while (history.PREREAD or history.PRIMED or history.TABLE.held) and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual((history.PREREAD, history.PRIMED, history.TABLE.held), ({}, {}, {}))
+
+    def test_a_late_forget_leaves_a_later_warm_up_s_reads(self):
+        """#4153: the forget a completed warm-up queues on POOL can run after a later warm-up of the process primed;
+        it then drops nothing, or that warm-up's read at T finds its primed minutes gone and never completes."""
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+
+        def setup():
+            source = history.Warming()
+            history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            state = history.STATES["R1-BTCUSDT"]
+            state.update(requested=True, thread=mock.Mock())
+            source._warming_state = lambda: state  # type: ignore[method-assign]
+            source._warming_clock = mock.Mock  # type: ignore[method-assign]
+            source._warming_begin = lambda: None  # type: ignore[method-assign]
+            return source
+
+        with mock.patch.object(history.POOL, "submit") as submit:
+            setup()._warming_complete()
+        (forget, *args), _ = submit.call_args
+        history.STATES.clear()
+        setup()  # the next warm-up primes before the pool runs the forget
+        history.PRIMED[("catalog", str(IID))] = at
+        forget(*args)
+        self.assertEqual(history.PRIMED, {("catalog", str(IID)): at})
+        history.STATES["R1-BTCUSDT"]["done"] = True
+        with history.TABLE.lock:  # a failed read still holding the funding table does not hold the rest
+            history.release(history.STATES["R1-BTCUSDT"])
+            deadline = time.monotonic() + 5
+            while history.PRIMED and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(history.PRIMED, {}, "its own forget still drops them")
+
+    def test_a_paper_or_live_warm_up_logs_where_its_contracts_spent_their_time(self):
+        """#4186: the runner log shows, per phase, how many contracts reached it and when, and a WARMUP_TIMEOUT names
+        the phase each late contract was in, so a refused start is explained by its sealed files."""
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        stopped, sources = [], {}
+        for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
+            source = history.Warming()
+            history.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            state = history.STATES[sid]
+            source._warming_state = lambda state=state: state  # type: ignore[method-assign]
+            source._warming_clock = lambda: mock.Mock(timestamp_ns=lambda: at + history.DEADLINE_NS)  # type: ignore[method-assign]
+            source._warming_failed = lambda code, text: stopped.append((code, text))  # type: ignore[method-assign]
+            sources[sid] = source
+        done = history.STATES["R1-BTCUSDT"]
+        done.update(done=True, requested=True, phases={"read_at_t": at + 16 * 10**9, "requested": at + 16 * 10**9,
+                                                       "complete": at + 17 * 10**9})
+        history.STATES["R1-ETHUSDT"]["thread"] = concurrent.futures.Future()  # still reading at T
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            sources["R1-ETHUSDT"]._warming_wait()
+        self.assertEqual([code for code, _ in stopped], ["WARMUP_TIMEOUT"])
+        self.assertIn("(reading at T)", stopped[0][1])
+        lines = {line.split(":", 1)[0]: json.loads(line.split(":", 1)[1]) for line in out.getvalue().splitlines()}
+        timeout, settled = lines["warm-up phases (timeout)"], lines["warm-up phases (settled)"]
+        self.assertEqual(timeout["now"], {"complete": 1, "reading at T": 1})
+        self.assertEqual(timeout["phases"]["read_at_t"], {"contracts": 1, "seconds_after_t": [16.0, 16.0, 16.0, 16.0]})
+        self.assertEqual(timeout["phases"]["prime_read"], {"contracts": 0, "seconds_after_t": None})
+        self.assertEqual(settled["now"], {"complete": 1, "refused": 1})
+        clock = mock.Mock()
+        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        clock.set_timer.assert_called_once()
+        history.STATES.clear()  # a held Paper start: no instance warms, so no lag timer that never stops
+        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        clock.set_timer.assert_called_once()
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):
         """_same compares what to_dict gives without it (#4143): a price written 1.00 and answered 1.0 differs."""

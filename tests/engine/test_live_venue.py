@@ -266,10 +266,36 @@ class LiveAdmissionTest(unittest.TestCase):
         observation["account"]["assets"][0].update(walletBalance="5000", availableBalance="5000")
         self.assertEqual(require_admission(observation, manifest, Decimal("4250")), Decimal("5000"))
 
-    def test_admission_returns_the_smaller_of_wallet_and_available(self):
+    def test_admission_returns_replays_equity_the_wallet_plus_its_unrealized_result(self):
         observation, manifest = fixture()
-        observation["account"]["assets"][0].update(walletBalance="120", availableBalance="80.5")
-        self.assertEqual(require_admission(observation, manifest, Decimal("50")), Decimal("80.5"))
+        observation["account"]["assets"][0].update(walletBalance="120", availableBalance="80.5",
+                                                   unrealizedProfit="-4.5")
+        self.assertEqual(require_admission(observation, manifest, Decimal("50")), Decimal("115.5"))
+        for unrealized in ("NaN", "Infinity"):
+            observation["account"]["assets"][0]["unrealizedProfit"] = unrealized
+            with self.subTest(unrealized=unrealized):
+                self.assertEqual(refused(require_admission, observation, manifest, Decimal("50"),
+                                         error=Refusal).code, "LIVE_ACCOUNT_RESPONSE")
+
+    def test_the_runs_own_margin_shrinks_neither_an_entrys_floor_nor_its_3x_base(self):
+        # Leverage 3, wallet 1000, floor 850 (85% at the first arming): the run's own 1000 USDT position takes 333.33 of
+        # initial margin, so Binance reports 666.67 available. Replay's rule 2 still admits up to 3 times its equity,
+        # 3000 here (issue #4211); a flat start's available balance is still read against the floor.
+        observation, manifest = fixture()
+        manifest["config"]["leverage"] = "3"
+        observation["symbols"]["BTCUSDT"]["config"][0]["leverage"] = 3
+        observation["account"]["assets"][0].update(walletBalance="1000", availableBalance="666.67",
+                                                   unrealizedProfit="0")
+        observation["positions"] = [{"symbol": "BTCUSDT", "positionSide": "LONG", "positionAmt": "0.013"}]
+        self.assertEqual(require_admission(observation, manifest, Decimal("850"), flat=False, symbols=["BTCUSDT"]),
+                         Decimal("1000"))
+        observation["account"]["assets"][0]["walletBalance"] = "849.99"  # the wallet itself below the floor
+        self.assertEqual(refused(require_admission, observation, manifest, Decimal("850"), flat=False,
+                                 symbols=["BTCUSDT"], error=Refusal).code, "LIVE_FUNDS")
+        observation["account"]["assets"][0]["walletBalance"] = "1000"
+        observation["positions"] = []
+        self.assertEqual(refused(require_admission, observation, manifest, Decimal("850"),
+                                 error=Refusal).code, "LIVE_FUNDS")
 
     def test_minimum_notional_and_lot_both_must_fit_three_times_equity(self):
         # Wallet 100 USDT: the limit is 300.

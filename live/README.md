@@ -138,8 +138,9 @@ know are canceled with every order on their contract (native cancel-all, regular
 stay closed for the run, as they do after changed account modes. An external bar stamped no later than the last of its type (a closed kline pushed again, revised or not) is journalled
 as `bar_repeated` and never reaches the source. A missing external bar on any contract (Binance's
 stream does not resend a close it missed) is not patched: entries on every contract close and working ones are
-withdrawn; a position keeps its instance and exits. Once no instance holds a position, order or held entry, no
-instance sees a further bar, and after two agreeing comparisons this start ends
+withdrawn; a position keeps its instance and exits. While the run holds no position, no instance of a trading
+contract sees a further bar, an order of the run left open included (an entry could only be refused; issue 4099).
+Once no instance holds a position, order or held entry, after two agreeing comparisons this start ends
 without closing anything (`rewarming`, exit status 3). The control starts the run again, whose warm-up reads Binance's
 complete bars (decision `docs/plans/live-bars-missing-rewarm-20261113.zh.md`). An aggregated time bar the source receives more
 than 60 seconds after its bucket's end counts as a missing bar too (`bars_missing` with the bar's `received_ns`; the evidence pack's `late_aggregate` row holds its timing, which
@@ -222,11 +223,12 @@ account read included) ends the run one way: each entry not yet sent is journale
 marked failed and takes the STOP path with `stop_reason` `entry_admission_failed`, which withdraws working entries
 and closes the run's positions. A run may enter any number of times; each entry passes its own admission.
 Besides the native portfolio equity of the order rules, Live also measures the 3-times limit
-(`engine.order_rules.ENTRY_EQUITY_MULTIPLE`, user 2026-11-09 and 2026-11-10) against the lower of USDT wallet and
-available balance in the account observation the entry's own admission read, which may hold the run's own positions
+(`engine.order_rules.ENTRY_EQUITY_MULTIPLE`, user 2026-11-09 and 2026-11-10) against replay's equity, the USDT wallet
+plus its unrealized result, in the account observation the entry's own admission read, which may hold the run's own positions
 and orders on its contracts (no other symbol's), and checks the status, terms and minimum size of the entry's own
 contract. That admission still
-requires USDT wallet and available cash of at least the budget, so the budget is a cash floor, not a size limit:
+requires a USDT wallet of at least the budget; Binance's available balance subtracts the run's own initial margin, so
+it is not read against the floor once the run may hold positions. The budget is a cash floor, not a size limit:
 a source sizing from equity at up to 3 times stays admitted however its equity grows. The venue leverage is observed, never set; an entry above the
 cash needs it set high enough on the venue. It is not a realized execution amount or loss guarantee, including for a SELL filled higher
 than its limit. The native global notional cap is omitted because it also rejects necessary reductions;
@@ -272,8 +274,8 @@ the user's 15% maximum-drawdown target, or a tighter share the run was prepared 
 with `stop_reason` `drawdown`, writes the account read beside it, is not a failure, and never trades again. With a
 position open and no equity read for 60 seconds the brake cannot be applied: the run stops, failed
 (`drawdown_unverified`); so does a position with no mark price of its contract for 60 seconds (`mark_missing`). The cash floor is 85% of
-the USDT wallet at the first arming: each entry still needs
-that much USDT wallet and available cash, a last line should the brake fail. The brake does not bound a gap or a
+the USDT wallet at the first arming: the start needs that much USDT wallet and available cash, each later entry
+that much USDT wallet, a last line should the brake fail. The brake does not bound a gap or a
 rejected close; a trigger makes one close attempt. Do not transfer or trade by hand during a run.
 
 Each entry's account read and the connection's comparisons also bound the clock (`LIVE_CLOCK`): an entry that passes
@@ -287,7 +289,7 @@ permissions every hour: a failure (withdrawals on, IP restriction gone, unreadab
 A run has an optional duration (none: it runs until stopped), counted from its first arming. SIGTERM or SIGINT (a
 host restart, a release, `docker stop`) interrupts it instead of stopping it (design
 `docs/plans/live-continuous-operation-design-20261110.zh.md` §3.4): working entries get their cancels, positions and
-their exchange stops stay, and the runner records `interrupted` and exits 3. An armed run whose latest start ended
+their exchange stops stay, and the runner records `interrupted` and exits 3. A STOP, a source failure or the lapsed duration seen while an interruption still waits for its entries' cancels ends the run through the STOP path instead (issue 4100). An armed run whose latest start ended
 with no ending event (`clean_stop`, `reconciled_flat`, `venue_flat`, `reconcile_stopped`, `unresolved`) and no
 `STOP` file (or one asked for after a stop that ends the run was begun: below), so also a killed runner, is started again as itself by the paired control, with the credential it was
 started with, from the same native cache; at most four run launches an hour (the first start and three restarts),

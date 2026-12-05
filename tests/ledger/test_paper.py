@@ -12,6 +12,7 @@ import gzip
 import json
 from pathlib import Path
 import tempfile
+import tracemalloc
 import unittest
 from unittest import mock
 
@@ -82,7 +83,22 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual([day for day, _ in found["daily_returns"]], ["2026-10-25", "2026-10-26"])
         self.assertAlmostEqual(found["daily_returns"][0][1], 0.0)  # the minute before midnight is flat
         self.assertAlmostEqual(found["total_return"], 0.000199)
-        self.assertEqual((found["fills"], found["orders_submitted"], found["missing_bars"], found["bars"]), (1, 1, 2, 1))
+        self.assertEqual((found["fills"], found["orders_submitted"], found["bars"]), (1, 1, 1))
+
+    def test_missing_bars_counts_each_contract_from_its_input_start_to_its_stop(self):
+        """Every close in (T, stop] Binance sent before the stop: a feed late to come up or down before the stop, and
+        a contract that never got a bar, are missing too, not only gaps between two received bars (#4216)."""
+        def sealed(minutes, symbols=("BTCUSDT",)):
+            lines = [line("started", START, source_sha256=SOURCE, symbols=list(symbols), input_start_ns=START)]
+            lines += [line("bar", START + m * MINUTE, instrument_id="BTCUSDT-PERP.BINANCE",
+                           ts_event=START + m * MINUTE - 10**6) for m in minutes]
+            found = run_journal.readings(ROW, lines, 0, summary(stopped_ns=START + 10 * MINUTE + 3 * 10**9,
+                                                                positions_at_stop=[]), 0, b"")
+            return found["missing_bars"]
+        self.assertEqual(sealed([5, 6, 7]), 7)  # minutes 1-4 and 8-10 never came
+        self.assertEqual(sealed([1, 2, 3, 5, 6, 7, 8, 9, 10, 10]), 1)  # one gap between received bars; a repeat is one
+        self.assertEqual(sealed(range(1, 11), symbols=("BTCUSDT", "ETHUSDT")), 10)  # ETHUSDT never got a bar
+        self.assertEqual(sealed(range(1, 11)), 0)
 
     def test_a_settlement_held_without_a_mark_is_unknown_not_free(self):
         lines = [item if item["kind"] != "funding_settlement" else {**item, "mark": None} for item in journal()]
@@ -247,12 +263,12 @@ class ReadingTests(unittest.TestCase):
             (root / "events.jsonl").write_bytes(raw)
             (root / "recovery/current.json").write_bytes(b'{}')
             (root / "recovery/cache.rdb").write_bytes(b'native original')
-            with mock.patch.object(run_journal.gzip, "compress", wraps=gzip.compress) as compress:
+            with mock.patch.object(run_journal, "_Gzip", wraps=run_journal._Gzip) as compress:
                 files = run_journal.capture(ROW, root, root / "missing", None, 1)
             journals = {key: value for key, value in files.items() if key.startswith("events/")}
             self.assertEqual(list(journals), ["events/native.jsonl.gz"])
             self.assertEqual(compress.call_count, 1, "CF-24: no per-day journal is encoded only to be dropped")
-            self.assertEqual(gzip.decompress(journals["events/native.jsonl.gz"]), raw)
+            self.assertEqual(journals["events/native.jsonl.gz"], gzip.compress(raw, mtime=0))
             self.assertEqual(files["recovery/cache.rdb"], b'native original')
             self.assertEqual(json.loads(files["seal.json"])["unreadable_journal_lines"], 1)
 
@@ -283,6 +299,48 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((streamed, compared, decoded.call_count), (lines, lines, 2),
                          "the stream and the comparison read the journal through the one decoder")
         self.assertEqual(read.call_args.args[1:], (1, "events/"))
+
+    def test_a_seal_reads_the_journal_in_blocks_without_holding_it(self):
+        """#4451: `paper seal` runs inside the Paper controller's memory limit, and a long pool run's journal (183 MB,
+        875k lines) parsed whole takes more than that limit."""
+        from engine.kline_events import received
+        lines = [line("started", START, source_sha256=SOURCE)]
+        for minute in range(4 * 1440):
+            close = START + minute * MINUTE + MINUTE - 10**6
+            for index in range(3):
+                iid, at = f"C{index}USDT-PERP.BINANCE", close + (30 * 10**9 if minute % 7 == index else 2 * 10**6)
+                bar = line("bar", at, instrument_id=iid, ts_event=close, ts_init=at, open="101.5", high="102.25",
+                           low="100.75", close="101.125", volume="12345.678")
+                sent = line("kline_event", close + 10**6, instrument_id=iid, ts_event=close, event_ns=close + 10**6)
+                # a close's event journaled before its bar, after it, or not at all; the metrics no reading reads
+                lines += [[sent, bar], [bar, sent], [bar]][(minute + index) % 3] + [
+                    line("metrics", close + 3 * 10**6, instrument_id=iid, ts_event=close, open_interest="123456.789",
+                         long_short_ratio="1.2345", taker_buy_sell_ratio="0.9876", top_trader_ratio="1.1111")]
+        late = sum(len(item["late"]) for item in received([item for item in lines if item["kind"] == "bar"],
+                                                          [item for item in lines if item["kind"] == "kline_event"]).values())
+        data = "".join(json.dumps(item) + "\n" for item in lines).encode()
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root, "out")
+            out.mkdir()
+            (out / "events.jsonl").write_bytes(data[:256 * 1024])
+            run_journal.capture(ROW, out, Path(root, "egress.log"), None, 0)  # the modules a seal imports, untraced
+            (out / "events.jsonl").write_bytes(data)
+            tracemalloc.start()
+            try:
+                with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 1024), \
+                        mock.patch.object(run_journal, "LATE_CLOSES", 5000):
+                    files = run_journal.capture(ROW, out, Path(root, "egress.log"), None, 0)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, len(data) // 2, "a seal never holds the journal it reads")
+        days: dict[str, list[bytes]] = {}
+        for item in lines:
+            days.setdefault(run_journal.metrics.utc_day(item["wall_ns"]), []).append(json.dumps(item, sort_keys=True).encode())
+        self.assertEqual({name: value for name, value in files.items() if name.startswith("events/")},
+                         {f"events/{day}.jsonl.gz": gzip.compress(b"\n".join(found) + b"\n", mtime=0)
+                          for day, found in days.items()}, "the journal by UTC day, the bytes gzip gives it whole")
+        self.assertEqual((json.loads(files["seal.json"])["late_bars"], late > 0), (late, True))
 
 
 @unittest.skipUnless(BINARY, SKIP)

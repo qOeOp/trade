@@ -90,11 +90,20 @@ export class Levels implements ISeriesPrimitive<Time> {
       placed.push({ level: this.last, y, edge: y > last ? "top" : y < last ? "bottom" : null, anchor: true });
     }
     placed.sort((a, b) => a.y - b.y);
-    const anchor = Math.max(0, placed.findIndex((p) => p.anchor));
-    for (let i = anchor - 1; i >= 0; i--) placed[i]!.y = Math.min(placed[i]!.y, placed[i + 1]!.y - PITCH);
+    const at = placed.map((p) => p.y), last1 = placed.length - 1;
+    const anchor = Math.max(0, placed.findIndex((p) => p.anchor)), fixed = placed[anchor]?.anchor === true;
     // Below the last price's tag, the countdown's room too.
     const room = (i: number) => (i === anchor + 1 && placed[anchor]?.anchor && this.counted(placed[anchor]!) ? CHIP_H : 0);
-    for (let i = anchor + 1; i < placed.length; i++) placed[i]!.y = Math.max(placed[i]!.y, placed[i - 1]!.y + PITCH + room(i));
+    const up = () => { for (let i = anchor - 1; i >= 0; i--) placed[i]!.y = Math.min(placed[i]!.y, placed[i + 1]!.y - PITCH); };
+    const down = () => { for (let i = anchor + 1; i <= last1; i++) placed[i]!.y = Math.max(placed[i]!.y, placed[i - 1]!.y + PITCH + room(i)); };
+    up();
+    down();
+    // A stack pushed past the pane's top or foot (several levels pinned there) comes back from that edge, the last
+    // price's tag staying where it is; only a pane with no room for them all leaves some past it.
+    const top = Math.min(INSET + CHIP_H / 2, at[0] ?? 0), bottom = Math.max(foot - INSET - CHIP_H / 2, at[last1] ?? 0);
+    for (let i = 0; i < anchor; i++) placed[i]!.y = Math.max(placed[i]!.y, i === 0 ? top : placed[i - 1]!.y + PITCH);
+    for (let i = last1; i > (fixed ? anchor : -1); i--) placed[i]!.y = Math.min(placed[i]!.y, i === last1 ? bottom : placed[i + 1]!.y - PITCH - room(i + 1));
+    if (fixed) { up(); down(); }
     return placed;
   }
 

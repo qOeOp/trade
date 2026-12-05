@@ -171,5 +171,5 @@ function SelectedDetail({ widget }: { widget: DetailWidget }) {
   const c = loose ? undefined : widget.items.find((item) => item.id === (selected ?? widget.default));
   if (c) return <VersionDetail c={c} targets={targets} versions={widget.items} />;
   if (waiting) return <VersionDetail c={{ ...PLACEHOLDER, id: run?.candidate ?? selected ?? "" }} targets={targets} loading />;
-  return <p className="p-4 text-fg-faint">{loose ? "No version of this line declared for this run" : "Pick a version in the lineage, the table or the scatter."}</p>;
+  return <p className="p-4 text-fg-faint">{loose ? "No version of this line declared for this run" : widget.items.length ? "Pick a version in the lineage, the table or the scatter." : "No versions to show"}</p>;
 }

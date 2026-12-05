@@ -13,7 +13,7 @@ const decided = (veto = {}, holdout = {}, extra = {}) => ({
           years_meeting_targets: 1, meets_targets: false, ...veto },
   holdout: { annual_return: 0.1, mark_max_drawdown: 0.1, meets_targets: false, deflated_sharpe: 0.4, ...holdout },
   meets_targets: false, judged_on: "veto and holdout", missing: [], ...extra });
-const row = (run, cells, veto = {}, holdout = {}, extra = {}) => ({ source_sha256: "s", candidate: `c@${run}`, run,
+const row = (run, cells, veto = {}, holdout = {}, extra = {}) => ({ source_sha256: `s${run}`, candidate: `c@${run}`, run,
   development: cell("development", "development"), cells, control_reproduces: true, summary: decided(veto, holdout, extra) });
 const line = (rows) => ({ line: "l", closed: true, dev_start: "", dev_end: "", targets: { max_drawdown: 0.2, annual_return: 0.3 }, participants: rows.length, research_trials: 9, rows });
 
@@ -27,12 +27,28 @@ test("every line shares the calendar-year columns, then development, holdout and
   assert.equal(h.cellAt(r, cols[4]).kind, "holdout");
 });
 
+test("a cell without measures reads Invalid or No run, never Running: an interrupted run's status stays null (#4179)", () => {
+  assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", measures: undefined })), "Invalid");
+  assert.equal(h.unreadLabel(cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })), "No run");
+});
+
 test("a thick border needs both targets on a segment of three months or more", () => {
   const targets = line([]).targets;
   assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15), targets), true);
   assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.25), targets), false);
   assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { short: true }), targets), false, "a short segment counts in nothing");
   assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { measures: undefined }), targets), false, "an invalid run has no measures");
+});
+
+test("a cut holdout counts in no verdict: no star, and the holdout Sharpe order passes over it (#4171)", () => {
+  const targets = line([]).targets, cut = cell("holdout", "holdout", 0.35, 0.15, { cut: true });
+  assert.equal(h.meetsBoth(cut, targets), false, "the market ended before the planned holdout: read in no verdict");
+  assert.equal(h.meetsBoth({ ...cut, cut: false }, targets), true);
+  assert.deepEqual([cut, { ...cut, short: true }, { ...cut, cut: false }, cell("veto", "2020")].map(h.counted), [false, false, true, true]);
+  const held = (run, sharpe, extra) => row(run, [cell("holdout", "holdout", 0.1, 0.1, { ...extra, measures: { annual_return: 0.1, mark_max_drawdown: 0.1,
+    sharpe_365: sharpe, cycles: 3, plan_win_rate: 0.5 } })]);
+  const a = held(1, 3, { cut: true }), b = held(2, 1, {}), c = held(3, 2, { short: true });
+  assert.deepEqual(h.ordered([a, b, c], "holdout_sharpe").map((r) => r.run), [2, 1, 3], "a cut or short holdout's Sharpe sorts as unknown");
 });
 
 test("returns colour by sign and size; rows with no edge hide; orders put unknowns last", () => {
@@ -138,6 +154,16 @@ test("the picked replay's way on: nothing with nothing picked; Validate only whe
   assert.equal(h.pickedWay(lines, { version: "c@2", trial: 12 }).validate, false);
   assert.equal(h.pickedWay(lines, { version: "c@3", trial: 1 }).validate, false, "an undecided verdict is not a meeting one");
   assert.equal(h.pickedWay(lines, { version: "c@4", trial: 1 }).validate, false, "a control that differs has no verdict");
+});
+
+test("Validate is offered only when no line's closing test falsifies the same source (#4173)", () => {
+  const passes = row(1, [cell("holdout", "holdout", 0.4, 0.1, { trial_id: 11 })], {}, {}, { meets_targets: true });
+  const elsewhere = (verdict) => ({ ...line([{ ...row(5, []), source_sha256: "s1", candidate: "c@1", summary: decided({}, {}, { meets_targets: verdict }) }]), line: "strict" });
+  const way = (other) => h.pickedWay([{ ...line([passes]), line: "momentum" }, other], { version: "c@1", trial: 11 });
+  assert.deepEqual(way(elsewhere(false)), { line: "momentum", version: "c@1", validate: false }, "another line judged it short of its targets");
+  assert.equal(way(elsewhere(true)).validate, true, "both lines meet their targets");
+  assert.equal(way(elsewhere(null)).validate, true, "another line leaving it undecided does not falsify it");
+  assert.equal(way(line([])).validate, true, "a line that did not test it");
 });
 
 test("Validate's message names the line and the version and asks the Agent to register out-of-sample validation", () => {

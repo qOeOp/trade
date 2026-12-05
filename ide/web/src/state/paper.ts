@@ -1,14 +1,14 @@
 // Paper runs on the page: whether the page's server has a paper daemon and reaches it, the runs it lists
 // (read every few seconds while it does and the page shows), starts and stops in flight, the dialogs that ask before one,
 // the last notice for the status bar and the last refused action. The run the Runs page shows is state/shown.ts's.
-import { ApiError, errorText } from "../lib/transport";
+import { ApiError, NoAnswer, errorText } from "../lib/transport";
 import { paperApi, type Listing, type PaperRun } from "../lib/paperApi";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { ACTIVE } from "../model/chain";
 import { full as fullMemory } from "../model/paperMemory";
 import { atom, useAtom } from "./atom";
-import { phoneNow } from "./phone";
+import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
 import { chooseRun, pickWanted } from "./stage";
 import { confirmStart, pendingStart, unconfirmedStarts, unsettled, type PendingStart, type Scope } from "../lib/pendingStarts";
@@ -19,8 +19,9 @@ const POLL_MS = 3000, PHONE_POLL_MS = 15_000;
 const NOTICE_MS = 6000, FAILED_MS = 30_000;
 
 /** Whether the page's server has a paper daemon (`--paper`): "absent" when it answers 404 for one, as for
- *  any service it was not given; with one, "present" while it answers and "offline" while it does not, asked again every
- *  few seconds, so the Runs page says the daemon is down instead of vanishing. */
+ *  any service it was not given; with one, "present" while it answers and "offline" while it does not (or cannot read
+ *  its runs: its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down instead of vanishing.
+ *  While the page's own server does not answer at all, the page cannot tell, and it stays as it was ("checking" before any answer). */
 export const paperService = atom<"checking" | "absent" | "offline" | "present">("checking");
 export const paperRuns = atom<Listing | null>(null);
 /** Versions being started from this page, each with when its start was asked (ms): the server answers only
@@ -64,8 +65,13 @@ const drop = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set].filter((x) =
 // Polls the daemon goes unanswered before the page calls it offline: one may be a blip.
 const MISSES = 2;
 let missed = 0;
+/** A listing refused for these is a miss: the daemon is not answering, or cannot reach its database or Docker, so
+ *  its last listing is no longer current (the page calls it offline and keeps it as the last facts). */
+const MISSING = new Set(["PAPER_UNAVAILABLE", "LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE"]);
 
-async function refreshRuns(): Promise<void> {
+/** Reads the daemon's runs; false on a miss. A daemon not yet "present" turns offline on its first miss; only poll()
+ *  makes it present, after asking for the starts this tab left unanswered. */
+async function refreshRuns(): Promise<boolean> {
   try {
     const listing = await paperApi<Listing>("/runs");
     // A response can be lost while the server succeeds. Polling acknowledges that
@@ -74,28 +80,30 @@ async function refreshRuns(): Promise<void> {
     missed = 0;
     paperRuns.set(shared(paperRuns.get(), listing));
     if (!phoneNow() && pickWanted(listing.runs)) showRunsPage();
+    return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
-    if (error instanceof ApiError && error.code === "PAPER_UNAVAILABLE") {
-      if (++missed >= MISSES) paperService.set("offline");
-      return;
+    if (error instanceof ApiError && MISSING.has(error.code)) {
+      if (++missed >= MISSES || paperService.get() !== "present") paperService.set("offline");
+      return false;
     }
     say(`Paper runs could not be read: ${errorText(error)}`, true);
+    return true;
   }
 }
 
 async function poll(): Promise<void> {
-  if (paperService.get() === "present") return refreshRuns();
+  if (paperService.get() === "present") return void await refreshRuns();
   try {
     await paperApi("/health");
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
+    if (error instanceof NoAnswer) return;
     paperService.set(error instanceof ApiError && error.code === "NOT_FOUND" ? "absent" : "offline");
     return;
   }
-  missed = 0;
+  if (!await refreshRuns()) return;
   paperService.set("present");
-  await refreshRuns();
   // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
   // except those this page is sending now.
   await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
@@ -109,7 +117,13 @@ export async function detectPaperService(): Promise<void> {
 async function checkStart(p: PendingStart): Promise<void> { // an unanswered start, never resent
   const prior = await paperApi<{ run: unknown }>(`/starts?op_id=${encodeURIComponent(p.op_id)}`).catch(() => null);
   if (prior?.run) confirmStart(p.op_id);
-  else if (prior) say(`Paper start not confirmed · ${p.candidate} · start it again if no run appears`, true);
+  else if (prior && paperRuns.get()?.starting.includes(p.candidate) === false) {
+    // No record of it and the version is not starting: it never reached the daemon, or failed before it was recorded,
+    // and no run will come of it. Said once, and the command dropped: a click again is a new start. While the version
+    // is still starting, it is asked again later.
+    confirmStart(p.op_id);
+    say(`Paper start not confirmed · ${p.candidate} · no run was recorded; start it again`, true);
+  }
 }
 /** The version's run that has not been sealed yet, if any (one per version at a time). */
 export const activeRun = (listing: Listing | null, candidate: string) =>
@@ -119,7 +133,7 @@ export const activeRun = (listing: Listing | null, candidate: string) =>
 export const full = (listing: Listing | null) => fullMemory(listing?.memory);
 
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
- *  Runs page then shows it. */
+ *  Runs page then shows it, or on a phone the run's page. */
 export async function startPaper(candidate: string, scope: Scope = {}): Promise<boolean> {
   if (starting.get().has(candidate)) return false;
   if (isStarting(candidate)) {  // from another page or device: the daemon would refuse it the same way
@@ -139,9 +153,12 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");
     say(`Paper start accepted · ${candidate} · ${listed} · checking server status`);
     await refreshRuns();
-    const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
-    if (started) chooseRun(started);
-    showRunsPage();
+    if (phoneNow()) openRun({ kind: "paper", id: run.paper_id });
+    else {
+      const started = paperRuns.get()?.runs.find((r) => r.paper_id === run.paper_id);
+      if (started) chooseRun(started);
+      showRunsPage();
+    }
     return true;
   } catch (error) {
     if (error instanceof ApiError && !unsettled(error.code)) confirmStart(pending.op_id);

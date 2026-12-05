@@ -10,7 +10,8 @@ const encode = (value) => ({ data: { content: Buffer.from(value).toString('base6
 function fixture() {
   const f = { runs: { [A]: [run('quality', A), run('ide-image', A)], [B]: [run('quality', B), run('ide-image', B)] },
     images: [run('ide-image', B), run('ide-image', A)], versions: { [A]: '0.4.4', [B]: '0.5.0' },
-    staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {} };
+    staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {},
+    assessed: [], admits: false };
   const actions = {
     listWorkflowRunsForRepo() {},
     async listWorkflowRuns({ workflow_id, page }) {
@@ -41,7 +42,8 @@ function fixture() {
   let clock = 0;
   f.go = (merged = B, started = A) => release({ github: f.github, context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77 },
     core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', now: () => clock,
-    sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); } });
+    sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); },
+    assess: async (job, sha) => { f.assessed.push(sha); return { revision: sha, image: f.admits ? 'ide' : null }; } });
   return f;
 }
 
@@ -73,7 +75,7 @@ test('a failed run, or main-ready passing the commit by, ends the wait without a
   const f = fixture(); f.staged = [{ revision: B, image: null }]; f.runs[B].push(run('ide-web', B, { conclusion: 'failure' }));
   await assert.rejects(f.go(), /main-ready cannot admit .*: ide-web failure/);
   const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: A, image: 'ide' }];
-  await assert.rejects(g.go(), /moved past .* without a decision/);
+  await assert.rejects(g.go(), /moved past .* without admitting it/);
   const h = fixture(); h.staged = [{ revision: A, image: 'ide' }];
   await assert.rejects(h.go(), /Gave up after 180 minutes waiting for main-ready/);
   for (const k of [f, g, h]) assert.deepEqual(k.releases, []);
@@ -85,4 +87,20 @@ test('on the commit this run started on, main-ready withholding it while the run
   assert.equal(f.releases[0].target_commitish, B); assert.equal(f.sleeps, 0);
   const g = fixture(); g.staged = [{ revision: B, image: null, at: '2026-11-22T10:15:00Z' }, { revision: B, image: 'ide' }];
   await assert.rejects(g.go(B, A), /Gave up/);
+});
+
+test('a commit main-ready withheld and then moved past is decided here, once its push runs have ended', async () => {
+  const f = fixture(); f.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; f.admits = true;
+  await f.go();
+  assert.deepEqual([f.assessed, f.releases[0].target_commitish, f.sleeps], [[B], B, 0]);
+  const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }];
+  await assert.rejects(g.go(), /moved past .* without admitting it, and its checks and tested artifacts do not admit/);
+  const h = fixture(); h.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; h.admits = true;
+  h.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
+  h.onSleep = (k) => { if (k.sleeps === 2) k.runs[B].pop(); };
+  await h.go();
+  assert.deepEqual([h.assessed, h.sleeps], [[B], 2], 'never decided while a push run is still going');
+  const k = fixture(); k.staged = [{ revision: B, image: null }]; k.admits = true;
+  await assert.rejects(k.go(), /Gave up/, 'while it is the newest source, main-ready decides again');
+  assert.deepEqual([g.releases, k.releases, k.assessed], [[], [], []]);
 });

@@ -595,9 +595,11 @@ class CutoverTests(unittest.TestCase):
                                                   "as v0.7"):
             self.cutover.pending()
         self.assertEqual(json.loads(self.cutover.journal.read_text()), journal, "left as it is")
-        self.cutover.journal.write_text(json.dumps({key: value for key, value in journal.items() if key != "line"}))
-        with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
-            self.cutover.pending()
+        for value in ({key: value for key, value in journal.items() if key != "line"}, {**journal, "market": 1}):
+            with self.subTest(value=value):
+                self.cutover.journal.write_text(json.dumps(value))
+                with self.assertRaisesRegex(RuntimeError, "not a cutover journal"):
+                    self.cutover.pending()
 
 
 class MainTests(unittest.TestCase):
@@ -650,8 +652,10 @@ class MainTests(unittest.TestCase):
             docker = Workstation(data, fill(data))
             before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
             (data / ".env").write_text(before)
+            hub = DoltHub("absent")
             with self.assertRaisesRegex(RuntimeError, "does not exist"):
-                self.update(data, docker, DoltHub("absent"))
+                self.update(data, docker, hub)
+            self.assertTrue(hub.requests, "the refusal comes from the fake DoltHub, not the real one")
             self.assertEqual((data / ".env").read_text(), before)
             self.assertFalse((data / "deploy" / ADMITTED).exists())
             self.assertFalse([call for call in docker.calls if call[0] == "compose"])

@@ -310,6 +310,12 @@ class LiveCustodyTests(LiveFixture):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)
         self.assertEqual(maintain(self.root, self.run_id)["state"], "prepared")
         self.assertEqual(self.released(), ["never_armed"])
+        self.launch_record()  # a later Start armed: that release says nothing about it (#4134)
+        state.write_new(self.directory / "out" / "armed.json", b'{"observed_ns": 1}')
+        for exit_code, expected in ((137, "interrupted"), (1, "unresolved")):
+            with self.subTest(exit_code=exit_code), patch.object(runs, "inspect_runner", return_value={
+                    "State": {"Running": False, "Status": "exited", "ExitCode": exit_code}}):
+                self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
 
     def test_a_preflight_runner_alone_does_not_hold_the_slot(self):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)

@@ -10,6 +10,9 @@ import { meets } from "../../model/semantics";
 import { followReadings, useLineReadings, type LineReading } from "../../state/researchReadings";
 import { useResearchLines } from "../../state/researchLines";
 import { Track } from "../../widgets/detail/ReadingsBoard";
+import { TextButton } from "../../ui/TextButton";
+import { startDialog, usePaperService } from "../../state/paper";
+import { usePaperBusy } from "./RunPaperSheet";
 import { PhoneTop } from "./PhoneTop";
 
 const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <span className={ok ? "text-meets-fg" : "text-misses-fg"}>{ok ? yes : no}</span>;
@@ -17,16 +20,20 @@ const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <spa
 /** What a line recommends, opened in its row: the version, its max drawdown along the track to the limit, whether its
  *  annual return meets the minimum, and how long the recommendation has stood; or that its latest research run is no
  *  longer eligible (CF-08). The two numbers themselves are the row's badge, which stays in sight; a badge without an
- *  annual return holds no drawdown either, so the drawdown stays here then. */
+ *  annual return holds no drawdown either, so the drawdown stays here then. An open line's recommended version has
+ *  Run paper… at the end of its row. */
 function Opened({ line, r, read }: { line: ResearchLine; r: LineReading | null | undefined; read: boolean }) {
+  const paper = usePaperService() === "present", busy = usePaperBusy();
   const tail = <>{line.closed ? "closed" : "open"} · development {line.dev_start} to {line.dev_end}</>;
   if (r === undefined) return read ? <p className="text-dense text-fg-faint">Not in the last reading</p> : <SkeletonLines />;
   if (r === null) return <p className="text-dense text-fg-muted">{line.closed ? "No recommendation" : "No recommendation yet"} · {tail}</p>;
   const limit = line.targets?.max_drawdown ?? null, minimum = line.targets?.annual_return ?? null, dd = r.max_drawdown, annual = r.annual_return;
   return (
     <div className="space-y-2 text-dense">
-      <p className="flex min-w-0 gap-2"><span className="shrink-0 text-fg-faint">Recommended</span><span className="truncate font-mono">{r.recommended}</span>
-        {r.eligible === false && <span className="shrink-0 text-misses-fg">Ineligible now</span>}</p>
+      <p className="flex min-w-0 items-center gap-2"><span className="shrink-0 text-fg-faint">Recommended</span><span className="truncate font-mono">{r.recommended}</span>
+        {r.eligible === false && <span className="shrink-0 text-misses-fg">Ineligible now</span>}
+        {paper && !line.closed && <span className="ml-auto shrink-0">{busy.has(r.recommended) ? <span className="text-fg-faint">{busy.get(r.recommended)}</span>
+          : <TextButton size="form" className="-mr-1" onClick={() => startDialog.set(r.recommended)}>Run paper…</TextButton>}</span>}</p>
       {r.eligible === false && <p className="text-fg-muted">Its latest research run{r.trial_id ? ` (trial ${r.trial_id})` : ""} no longer carries economic evidence.</p>}
       {limit !== null && dd !== null && <div className="space-y-1.5 tabular-nums">
         <p className="flex justify-between"><span>Max drawdown</span>{annual === null && <span>{pct(dd)}</span>}</p>

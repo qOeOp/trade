@@ -7,8 +7,8 @@ opens (`/api/comparison`, at a full ledger commit), `research state --without-im
 review readings (`/api/state`, at a full ledger commit), `replay report --tables` for a trial's report (the Runs
 page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timeframe 1d` for a contract's
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
-profile given or the active one), and `market coverage` for the contracts the market directory holds bars of
-(`/api/market/local`), so this module imports no product package. Product processes start only while
+profile given or the active one), `market coverage` for the contracts the market directory holds bars of
+(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package. Product processes start only while
 the container's memory has room for their peak (`HEAVY` for a read of research data, `LIGHT` for a ledger head, status
 or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
@@ -22,7 +22,7 @@ it; the page is then told `unchanged`). Every other answer goes the same way as 
 stay in memory, keyed by commit, line and `since`, retaining a scope's newest live completion before its older
 duplicates, so a named live page can show it while a newer head is still drawing.
 Every other product read (a trial's report, a version's comparison, a line's state, counts or multiple-testing reading, the line index,
-`research history` for `/api/history`, the lines with their recommendations for `/api/readings`, a contract's daily
+`research history` for `/api/history` (also by `market state`, read for up to `STATUS_SECONDS`: it plans the test on the market), the lines with their recommendations for `/api/readings`, a contract's daily
 bars, the market directory's contracts, read once per UTC day) is kept by what it was read for in one cache of at most `KEPT` bytes of JSON, least recently used dropped first,
 and the ledger's state `/api/about` gives (`ledger service status`) for the head for up to `STATUS_SECONDS`.
 A head whose history does not continue the one read before (the old head is not in its log: the ledger was replaced) drops every view, failure and read kept for the old history's commits.
@@ -112,7 +112,7 @@ KEPT = 64 * 2**20
 # `research comparison`). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most, files included.
 HEAVY = 450 * 2**20
 LIGHT = 96 * 2**20
-LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"))
+LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"), ("market", "state"))
 # Room left for this server and the overview to grow past what they held when last measured.
 MARGIN = 64 * 2**20
 CGROUP = Path("/sys/fs/cgroup")
@@ -226,6 +226,8 @@ class Product:
     using: int = field(init=False, repr=False, compare=False, default=0)
     room: int = field(init=False, repr=False, compare=False, default=0)
 
+    markets = property(lambda self: [f"--market={self.market}"] if self.market else [])
+
     def _start(self, cost: int) -> None:
         with self.turn:
             while self.using and self.using + cost > self.room:
@@ -287,9 +289,14 @@ class Product:
     def lines(self, commit: str) -> dict:
         return self.run("line", "list", "--all", "--full", f"--ledger={self.ledger}", f"--at={commit}")
 
-    def history(self, commit: str) -> dict:
-        """Every line's closing history test (the History page's heatmap), as `research history` reads it."""
-        return self.run("research", "history", f"--ledger={self.ledger}", f"--at={commit}", *([f"--market={self.market}"] if self.market else []))
+    def history(self, commit: str, market: bytes) -> dict:
+        """Every line's closing history test (the History page's heatmap) as `research history` reads it (`market` keys it)."""
+        return self.run("research", "history", f"--ledger={self.ledger}", f"--at={commit}", *self.markets)
+
+    def market_state(self) -> dict:  # None without a market: `research history` refuses on its own when it needs one
+        with contextlib.suppress(ProductError):
+            return self.run("market", "state", *self.markets)
+        return {"market_day": None}
 
     def readings(self, commit: str) -> dict:
         """Every line with its recommendation as its graph's summary reads it, without drawing a graph (the phone)."""
@@ -331,8 +338,7 @@ class Product:
     def bars(self, symbol: str, start: str, end: str, market_day: str) -> dict:
         """A contract's daily LAST bars from UTC day `start` to `end` (left out) at a market day, all inline."""
         days = (date.fromisoformat(end) - date.fromisoformat(start)).days
-        market = [f"--market={self.market}"] if self.market else []
-        return self.run("market", "bars", *market, f"--market-day={market_day}", f"--symbol={symbol}", "--timeframe=1d", "--price-type=LAST",
+        return self.run("market", "bars", *self.markets, f"--market-day={market_day}", f"--symbol={symbol}", "--timeframe=1d", "--price-type=LAST",
                         f"--start={start}T00:00:00Z", f"--end={end}T00:00:00Z", f"--limit={days}")
 
     def local(self, day: str) -> dict:
@@ -340,8 +346,7 @@ class Product:
         universe members of UTC day `day`'s month, over that day's first minute (the window only picks the members;
         each contract's first and last held LAST bar is its `listing_delisting.data_bounds_proxy`, whatever the
         window), as {market_day, contracts: [{symbol, first_open_ms, last_open_ms}]}, a contract with no bar left out."""
-        market = [f"--market={self.market}"] if self.market else []
-        found = self.run("market", "coverage", *market, f"--start={day}T00:00:00Z", f"--end={day}T00:01:00Z")
+        found = self.run("market", "coverage", *self.markets, f"--start={day}T00:00:00Z", f"--end={day}T00:01:00Z")
         held = [(row["symbol"], row["listing_delisting"]["data_bounds_proxy"]["last"]) for row in found["coverage"]]
         return {"market_day": found["market_day"],
                 "contracts": [{"symbol": symbol, **bounds} for symbol, bounds in held if bounds is not None]}
@@ -414,6 +419,8 @@ class Hub:
 
     def kept(self, name: str, *arguments) -> bytes:
         """The JSON of the product's read `name` (a Product method) for `arguments`, kept."""
+        if name == "history":  # planned on the market as it is (`market state`), read for up to STATUS_SECONDS
+            arguments += (self.reads.get(("market", int(time.monotonic() // STATUS_SECONDS)), self.product.market_state),)
         return self.reads.get((name, *arguments), lambda: getattr(self.product, name)(*arguments))
 
     # States

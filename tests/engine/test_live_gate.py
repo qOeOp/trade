@@ -233,7 +233,7 @@ class GateTests(unittest.TestCase):
     def test_the_bar_bound_ends_the_run_before_the_source_sees_the_bar(self):
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append((bar, self.session.deciding)))
-        source = SimpleNamespace(_live=self.session)
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         self.session.evidence = mock.Mock()
         bar = SimpleNamespace(bar_type=BAR)
         with mock.patch.object(live_connection, "bar", return_value=False):
@@ -668,7 +668,7 @@ class GateTests(unittest.TestCase):
     def test_a_flat_source_sees_no_bar_after_the_gap_and_one_with_a_position_does(self):
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append(bar))
-        source = SimpleNamespace(_live=self.session)
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         self.session.evidence = mock.Mock()
         self.gap()
         bar = SimpleNamespace(bar_type=BAR, ts_event=5 * 60_000_000_000)
@@ -681,11 +681,30 @@ class GateTests(unittest.TestCase):
             on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=6 * 60_000_000_000))
         self.assertEqual(len(seen), 1)  # its exits are managed as before
 
+    def test_a_flat_source_with_an_order_left_sees_no_bar_after_the_gap(self):
+        """Flat, an entry may only be refused after a missing bar (the user, 2026-11-13), so the source decides on no bar
+        also while an order of the run is still open and no restart is due: an entry on it ended the run (#4099)."""
+        seen = []
+        on_bar = live_source._gated("on_bar", lambda source, bar: seen.append(bar))
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
+        self.session.evidence = mock.Mock()
+        self.gap()
+        left = order(1, strategy=self.strategy)  # e.g. a reduce-only order whose position closed, or an entry's cancel
+        flat = Cache(orders=[left])
+        self.assertFalse(live_connection.rewarm_pending(self.session, flat))
+        with mock.patch.object(live_source, "native_cache", return_value=flat):
+            on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=5 * 60_000_000_000))
+        self.assertEqual(seen, [])
+        self.session.connection.halted[SYMBOL] = 0.0  # not TRADING: an entry is denied natively, flat or not
+        with mock.patch.object(live_source, "native_cache", return_value=flat):
+            on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=6 * 60_000_000_000))
+        self.assertEqual(len(seen), 1)
+
     def test_a_repeated_or_revised_bar_never_reaches_the_source_twice(self):
         # Binance may push a closed kline again (audit loopback s10_dup_live): the source would decide twice on one bar.
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append(bar))
-        source = SimpleNamespace(_live=self.session)
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         self.session.evidence = mock.Mock()
         minute = 60_000_000_000
         first = SimpleNamespace(bar_type=BAR, ts_event=minute)
@@ -980,7 +999,7 @@ class GateTests(unittest.TestCase):
     def test_an_entry_held_through_a_reconnect_is_denied_by_the_gap_bar_before_the_source_sees_it(self):
         seen = []
         on_bar = live_source._gated("on_bar", lambda source, bar: seen.append(bar))
-        source = SimpleNamespace(_live=self.session)
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         self.session.evidence, self.session.cancel_entries = mock.Mock(), mock.Mock()
         self.session.entry_gate = gate = mock.Mock()
         minute = 60_000_000_000
@@ -1067,7 +1086,7 @@ class GateTests(unittest.TestCase):
 
     def test_a_failed_warm_up_after_a_start_to_warm_up_again_starts_the_run_once_more(self):
         self.session.warmup_retry = True
-        source = SimpleNamespace(_live=self.session)
+        source = SimpleNamespace(_live=self.session, _live_symbol=SYMBOL)
         live_source._LiveConfigured._warming_failed(source, "WARMUP_NOT_ADJACENT", "the first live minute is late")
         self.assertTrue(self.session.rewarming and self.session.warmup_retried and self.session.stopping)
         self.assertFalse(self.session.failed or self.session.warmup_retry)

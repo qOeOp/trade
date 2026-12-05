@@ -27,7 +27,9 @@ the node; positions stay open and are valued at their latest MARK in `summary.js
 same, except for a source that declares `PAPER_RECOVERY = 1` (below), or any other source while it holds a position
 whose working orders a checkpoint can hold (held, below): that run pauses without cancelling anything (it first waits,
 up to the same ten seconds, for the orders in flight to be answered) and the daemon resumes it with its positions and
-working orders (a held one withdraws its entries then).
+working orders (a held one withdraws its entries then). A pause that cannot publish its checkpoint (a source timer, an
+entry waiting for its terms read, an order no checkpoint can restore, or a run that had not started its sources yet)
+journals why as a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`), and the daemon seals it.
 
 `python -m cli.main paper start|resume|stop|seal|list` runs it as the product does
 (`paper/runs.py`): the candidate's source is copied from the research ledger into the separate Paper database

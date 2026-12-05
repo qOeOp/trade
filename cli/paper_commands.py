@@ -81,12 +81,13 @@ COMMANDS = [
         "paper_id, candidate, source_sha256, image_ref, symbols, market_day, directory, containers, "
         "ledger_commit, write_status (a replay gives paper_id, write_status, directory)",
         "PAPER_RUN_ACTIVE (this source already runs); PAPER_MEMORY_FULL (its reservation exceeds the free paper memory); EMPTY_SYMBOLS; "
-        "PAPER_NOT_IN_UNIVERSE (a contract, named or the last replay's, is not in the current month's universe); "
+        "PAPER_NOT_IN_UNIVERSE (a contract, named or the last replay's, is not in the universe from now to the run's input start); "
         "UNIVERSE_EMPTY (--universe pool and no member for the current month); NO_LAST_REPLAY (neither --symbols nor "
         "--universe, and no research replay of the candidate); "
         "PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or on_load); "
         "UNKNOWN_CANDIDATE, BAD_REF; RUNTIME_UNAVAILABLE; LEDGER_KIND (--ledger is not a Paper database); "
-        "PAPER_START_FAILED (the containers did not start; the run is sealed with START_FAILED, write_status written)"),
+        "PAPER_START_FAILED (the containers did not start; the run is declared, write_status written, and sealed with "
+        "START_FAILED unless sealing failed too, which the message names: then `paper seal` it once Docker answers)"),
          PAPER, MARKET, MARKET_DAY, option("--candidate", required=True, help=CANDIDATE_HELP),
          one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT (default: the contracts of "
                                                     "the candidate's last research replay)"),

@@ -57,8 +57,8 @@ class StartIdentityTests(unittest.TestCase):
         gone = refuse("MARKET_DAY_UNRESOLVED", "rebuilt")
 
         def month(pool, before=None):
-            def chose(market, day, symbols, at):
-                self.assertEqual((market, day, symbols), ({}, "2026-11-27", None))
+            def chose(market, day, symbols, at, until):
+                self.assertEqual((market, day, symbols, until), ({}, "2026-11-27", None, at + runs.INPUT_START_WITHIN_NS))
                 if at == declared:
                     return day, {}, pool
                 self.assertEqual(at, declared - runs.DECLARATION_GAP_NS)

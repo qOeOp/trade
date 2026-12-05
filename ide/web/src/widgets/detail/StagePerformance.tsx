@@ -98,7 +98,9 @@ export function StagePerformance() {
   const { stage, run, name } = useShown(), data = useRunData(), backtest = useBacktest(), reading = useStageReading();
   const tested = stage === "backtest" && backtest?.kind === "ready" ? backtest.b : null;
   const paper = stage === "paper" && data && data.run.paper_id === run?.paper_id ? data : null;
-  const testedBridge = useMemo(() => (tested?.account ? bridge(tested.account, tested.cycles.map((c) => ({ symbol: c.symbol, pnl: c.pnl ?? 0, gross: c.gross }))) : null), [tested]);
+  // A cycle still open at the window's end is not a closed trade: what its partial exits realized falls to Other, as
+  // a paper run's still-open position's does (model/bridge.ts closedGross).
+  const testedBridge = useMemo(() => (tested?.account ? bridge(tested.account, tested.cycles.filter((c) => !c.open).map((c) => ({ symbol: c.symbol, pnl: c.pnl ?? 0, gross: c.gross }))) : null), [tested]);
   const shown = tested?.account && tested.stats ? { a: tested.account, stats: tested.stats, bridge: testedBridge, exposures: tested.exposures, tested, periods: tested.periods, fills: null, of: "backtest" as const }
     : paper?.a && paper.stats ? { a: paper.a, stats: paper.stats, bridge: paper.bridge, exposures: [], tested: null, periods: null, fills: paper.fills, of: "paper" as const } : null;
   if (!shown && !reading) return null;

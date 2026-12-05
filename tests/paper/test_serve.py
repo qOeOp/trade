@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from contextlib import redirect_stderr
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import gzip
 import http.client
@@ -27,7 +28,7 @@ from unittest import mock
 
 from ledger import db, paper as records, run_journal, strategies
 from shared.errors import Refusal
-from paper import journal as paper_journal, runs, serve
+from paper import compare, journal as paper_journal, runs, serve
 from replay import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, line, snapshot, START, MINUTE
@@ -207,21 +208,50 @@ class ListenTests(unittest.TestCase):
 
 class JournalTests(unittest.TestCase):
     def test_readings_are_what_the_seal_computes_from_the_same_journal(self):
+        # Started at T for BTCUSDT: the bar closing at 23:59 never came, the one at 23:58 did.
+        lines = [line("started", START, source_sha256="s", symbols=["BTCUSDT"], input_start_ns=START), *journal()[1:]]
         with tempfile.TemporaryDirectory() as root:
             path = Path(root, "events.jsonl")
-            write(path, journal(), '{"kind": "snapshot", "wall')
+            write(path, lines, '{"kind": "snapshot", "wall')
             found = serve.Journal()
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
-        self.assertFalse(any(item["kind"] == "bar" for item in found.lines))
+        self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
         with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
-        sealed = run_journal.readings(ROW, journal(), 0, None, None, None)
-        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"]),
-                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"]))
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
+        self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
+                         (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
+        self.assertEqual(live["missing_bars"], 1)
         self.assertEqual([minute for minute, _ in live["equity"]], [START, START + MINUTE, START + 2 * MINUTE])
         self.assertAlmostEqual(live["equity"][-1][1], 100009.9)  # 99990 + 20 open, less 0.1 funding
+
+    def test_funding_is_settled_on_the_positions_held_then_not_those_held_at_the_end(self):
+        """#4192: with every bar dropped, each settlement took the journal's last positions: P-1, held across it and
+        closed after, paid nothing, and P-2, opened after it, was charged."""
+        iid = "BTCUSDT-PERP.BINANCE"
+        bar = lambda close: line("bar", close, instrument_id=iid, ts_event=close - 10**6)  # noqa: E731
+        lines = [*journal(), bar(START + 3 * MINUTE), bar(START + 4 * MINUTE),
+                 line("position", START + 4 * MINUTE, type="PositionClosed", instrument_id=iid, position_id="P-1",
+                      signed_qty="0"),
+                 bar(START + 5 * MINUTE),
+                 line("position", START + 5 * MINUTE, type="PositionOpened", instrument_id=iid, position_id="P-2",
+                      side="SHORT", quantity="0.02"),
+                 snapshot(START + 5 * MINUTE, "99990", "0")]
+        sealed = run_journal.readings(ROW, lines, 0, None, None, None)
+        self.assertEqual(Decimal(sealed["funding_usdt"]), Decimal("-0.1"))  # a long 0.01 at 100000 x 0.0001
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root, "events.jsonl")
+            write(path, lines)
+            running = serve.Journal()
+            running.read(path)
+        captured = serve.Journal()
+        captured.add(lines)  # how a sealed run's stream reads its capture
+        keys = ("funding_usdt", "final_equity_usdt", "total_return", "max_drawdown")
+        for found in (running, captured):
+            self.assertEqual({key: serve.readings(ROW, found)[key] for key in keys}, {key: sealed[key] for key in keys})
+        self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
         """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_event,
@@ -245,10 +275,28 @@ class JournalTests(unittest.TestCase):
         self.assertEqual([item["kind"] for item in found.lines], ["started"])
         self.assertEqual((serve.readings(ROW, found)["late_bars"], run_journal.readings(ROW, lines, 0, None, None, None)["late_bars"]),
                          (2, 2))
-        self.assertEqual([item["kind"] for item in lines if serve._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
+        self.assertEqual([item["kind"] for item in lines if paper_journal._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
         # A page holding the one listed line and the bars resumes with nothing new.
-        self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3])) or [None]
-                          if serve._wanted(item, iid)], [])
+        self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3]))
+                          if paper_journal._wanted(item, iid)], [])
+
+    def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
+        """#4214: a pool run that received every bar on time but took each two minutes later read healthy."""
+        def taken(after_ns: int) -> list[dict]:
+            lines = [line("started", START, source_sha256="s")]
+            for minute in range(1, 6):
+                for contract in range(3):
+                    iid, close = f"C{contract}USDT-PERP.BINANCE", START + minute * MINUTE - 10**6
+                    sent = close + 2 * 10**8
+                    lines += [line("kline_event", sent, instrument_id=iid, ts_event=close, event_ns=sent),
+                              line("bar", sent + 5 * 10**8 + after_ns, instrument_id=iid, ts_event=close,
+                                   ts_init=sent + 5 * 10**8)]
+            return lines
+        for after_ns, late in ((120 * 10**9, 15), (10**8, 0)):
+            found = serve.Journal()
+            found.add(taken(after_ns))
+            self.assertEqual((serve.readings(ROW, found)["late_bars"], serve.readings(ROW, found)["handled_late_bars"]),
+                             (0, late))
 
     def test_a_long_journal_keeps_no_metrics_or_unmatched_closes_and_is_derived_once_per_new_line(self):
         """#4268: the listing reads every run's journal each LIST_SECONDS; what it holds and derives must not grow with
@@ -268,8 +316,9 @@ class JournalTests(unittest.TestCase):
             found.read(path)
             without.read(plain)
             self.assertFalse(any(item["kind"] == "metrics" for item in found.lines))
-            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in ("bars", "last_bar_ns")},
-                             {key: value for key, value in serve.readings(ROW, without).items() if key not in ("bars", "last_bar_ns")})
+            kept = ("bars", "last_bar_ns", "missing_bars")  # read from the bars, kept as counts
+            self.assertEqual({key: value for key, value in serve.readings(ROW, found).items() if key not in kept},
+                             {key: value for key, value in serve.readings(ROW, without).items() if key not in kept})
             for waiting in (found.receipts, found.sent):
                 self.assertLessEqual(len(waiting), paper_journal.UNMATCHED_NS // MINUTE + 1)
                 self.assertGreater(len(waiting), 0, "a close within the horizon still waits for its other half")
@@ -567,12 +616,47 @@ class RestartTests(unittest.TestCase):
             self.assertEqual([item["position_id"] for item in run["unprotected"]], named)
         self.assertEqual(serve.unprotected(lines, 20)[0], {"position_id": "P-1", "instrument_id": "BTCUSDT-PERP.BINANCE",
                                                            "since_ns": 25})
+        # A source declaring recovery is held once its recovery crossed a funding settlement: `resumed`, at once the
+        # PAPER_RECOVERY_UNAVAILABLE refusal, then a bar (#4131). The daemon's journal keeps no bars, yet reads the
+        # hold from the bar after the refusal on, as `paper compare` does; a bar before the refusal is a recovery
+        # refused and stopped, not held.
+        bar = lambda at: {"kind": "bar", "instrument_id": "BTCUSDT-PERP.BINANCE", "ts_event": at, "wall_ns": at}  # noqa: E731
+        started, resumed = {"kind": "started", "recovery_declared": True, "wall_ns": 1}, {"kind": "resumed", "wall_ns": 20}
+        refusal = {"kind": "refusal", "code": "PAPER_RECOVERY_UNAVAILABLE", "reason": "held", "wall_ns": 21}
+        for steps, expected in (([[started, bar(2), resumed, refusal], [bar(22)], [gap("P-1", 30)]],
+                                 [(None, []), (20, []), (20, ["P-1"])]),
+                                ([[started, resumed, bar(22), refusal], [gap("P-1", 30)]], [(None, []), (None, [])])):
+            daemon = self.daemon(Path("/nonexistent"))
+            daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
+            daemon.recovery_failures = {}
+            seen = []
+            with self.subTest(steps=steps), tempfile.TemporaryDirectory() as name, \
+                    mock.patch.object(runs, "listing", return_value={"runs": [{"paper_id": 1, "state": "running"}]}), \
+                    mock.patch.object(runs, "run_dir", return_value=Path(name)), \
+                    mock.patch.object(serve, "readings", side_effect=lambda row, journal: {}):
+                (Path(name) / "out").mkdir()
+                for step in steps:
+                    with (Path(name) / "out" / "events.jsonl").open("a") as file:
+                        file.writelines(json.dumps(line) + "\n" for line in step)
+                    daemon.listed = None
+                    run = serve.Daemon._runs(daemon)["runs"][0]
+                    seen.append((run["held_since"], [item["position_id"] for item in run["unprotected"]]))
+                self.assertEqual(seen, expected)
+                self.assertEqual(compare.held_since(serve.read_lines(Path(name) / "out" / "events.jsonl", 0)[1]),
+                                 expected[-1][0], "paper compare reads the same hold from the whole journal")
 
 
 def paused(output: Path) -> None:
     """What the runner leaves when it pauses: a published checkpoint and no dirty marker (paper_checkpoint)."""
     (output / "recovery").mkdir(parents=True, exist_ok=True)
     (output / "recovery/current.json").write_text("{}")
+
+
+def long_journal(minutes: int) -> list[dict]:
+    """`journal()` and then a snapshot and a BTCUSDT bar a minute."""
+    return [*journal(), *(item for at in range(3, minutes) for item in (
+        snapshot(START + at * MINUTE, "99990", "25"),
+        line("bar", START + at * MINUTE + 1, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + at * MINUTE - 10**6)))]
 
 
 def events(response) -> tuple[str, object]:
@@ -648,19 +732,38 @@ class ResumeTests(unittest.TestCase):
         whole = journal()
         held = [item for item in whole if item["kind"] != "bar"][:3]
         resume = serve.Resume(3, held[-1]["wall_ns"], START + MINUTE - 10**6)
-        rest = serve.resumed(whole, resume)
+        rest = list(serve.resumed(whole, resume))
         after = whole.index(held[-1])
         self.assertEqual(rest, [item for at, item in enumerate(whole)
                                 if (item["ts_event"] > resume.bars if item["kind"] == "bar" else at > after)])
         self.assertLess(len(rest), len(whole))
         self.assertEqual([item["kind"] for item in serve.resumed(whole, serve.Resume(0, 0, 0))], [item["kind"] for item in whole])
 
-    def test_a_page_whose_journal_differs_gets_none(self):
+    def test_a_page_whose_journal_differs_is_not_resumed(self):
         whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
-        self.assertIsNone(serve.resumed(whole, serve.Resume(99, last, 0)))
-        self.assertIsNone(serve.resumed(whole, serve.Resume(3, last + 5_000, 0)))
+        for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
+            with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
+                list(serve.resumed(whole, resume))
         # The page's times are doubles: 256 ns off is still its journal.
-        self.assertIsNotNone(serve.resumed(whole, serve.Resume(3, last - 256, 0)))
+        self.assertTrue(list(serve.resumed(whole, serve.Resume(3, last - 256, 0))))
+
+    def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
+        """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
+            path = Path(root, "events.jsonl")
+            write(path, long_journal(40))
+            whole, followed = paper_journal.read_lines(path, 0)[1], serve.Journal()
+            followed.read(path)
+            self.assertGreater(len(followed.marks), 10)
+            listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+            for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0)):
+                resume = serve.Resume(held, listed[held - 1]["wall_ns"], bars)
+                for offset, count, before, newest in followed.marks:
+                    if before < resume.lines and newest <= resume.bars + serve.PRECISION:
+                        with self.subTest(held=held, offset=offset):
+                            self.assertEqual(whole[count:], paper_journal.read_lines(path, offset)[1])
+                            self.assertEqual(list(serve.resumed(whole[count:], resume, before)),
+                                             list(serve.resumed(whole, resume)))
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -798,14 +901,45 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response), ("resumed", {"lines": len(held), "bars": bars}))
         self.assertEqual(events(response), ("lines", later))
 
+    def test_a_reconnect_reads_the_journal_from_the_last_point_the_page_holds(self):
+        """#4194: a reconnect read the whole journal again, every line parsed, to send what came since."""
+        whole = long_journal(40)
+        write(self.out / "events.jsonl", whole)
+        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+        bars = START + 38 * MINUTE
+        read, chunks = [], paper_journal.read_chunks
+
+        def recorded(path, offset):
+            read.append(offset)
+            return chunks(path, offset)
+        with mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
+            self.daemon.runs()  # the daemon follows the running journal
+            marks = self.daemon.journals[self.row["paper_id"]].marks
+            with mock.patch.object(paper_journal, "read_chunks", recorded), \
+                    mock.patch.object(serve, "read_chunks", recorded, create=True):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+                conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream?symbol=BTCUSDT&lines={len(listed) - 1}"
+                                    f"&last={listed[-2]['wall_ns']}&bars={bars}", headers={"Host": HOST})
+                self.addCleanup(conn.close)
+                response = conn.getresponse()
+                self.assertEqual(events(response), ("resumed", {"lines": len(listed) - 1, "bars": bars}))
+                self.assertEqual(events(response), ("lines", [item for item in whole[whole.index(listed[-2]) + 1:]
+                                                              if item["kind"] != "bar" or item["ts_event"] > bars]))
+        self.assertTrue(read)
+        self.assertGreaterEqual(min(read), marks[-3][0], "no read went back further than the marks before the page's point")
+
     def stream(self) -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream", headers={"Host": HOST})
         self.addCleanup(conn.close)
         return conn.getresponse()
 
-    def test_sealed_stream_preserves_its_observed_bar_count_and_cutoff(self):
-        lines = journal()
+    def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
+        """#4193: the sealed stream counted no late bar, whatever its journal held."""
+        iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
+        lines = [*journal(), line("kline_event", 0, instrument_id=iid, ts_event=close, event_ns=close + 10**9),
+                 line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
+        self.assertEqual(run_journal.late_bars(lines), 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
@@ -815,8 +949,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(events(response)[0], "closes")
         self.assertEqual(events(response), ("failures", []))
         kind, readings = events(response)
-        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"]),
-                         ("readings", 1, START + MINUTE - 10**6))
+        self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]), ("readings", 2, close, 1))
         self.assertEqual(events(response), ("end", {"status": "complete"}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
