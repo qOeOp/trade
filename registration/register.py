@@ -309,15 +309,17 @@ def _retry_chain(conn: db.LedgerConnection, retry_of: int | None) -> list[dict]:
     return chain
 
 
-def _runtime_transition(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, prior: Mapping) -> bool:
+def _runtime_transition(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, prior: Mapping,
+                        before_export: bool = False) -> bool:
     """An explicitly linked technical rebuild: only the image, precheck reviews and the equivalent rebuilt
     control may differ. All research declarations, grid, configuration and inputs stay fixed. This recognizes
-    continuity, not an independent hypothesis or cross-image economic comparison."""
+    continuity, not an independent hypothesis or cross-image economic comparison. `before_export`: the inputs and
+    configuration are not known yet, so a rebuild they could still make is not ruled out."""
     previous = prior["execution"]
     if not execution.get("image_digest") or execution["image_digest"] == previous["image_digest"]:
         return False
-    if any(execution.get(key) != previous[key] for key in ("comparable_config_sha256", "export_sha256",
-                                                           "market_day", "universe_rule", "lifecycle_bundle")):
+    if not before_export and any(execution.get(key) != previous[key] for key in (
+            "comparable_config_sha256", "export_sha256", "market_day", "universe_rule", "lifecycle_bundle")):
         return False
     if (plan["body"] != prior["body"] or plan["comparison"] != prior["comparison"]
             or sorted(point["candidate"] for point in plan["points"])
@@ -354,13 +356,14 @@ def _check_retry_of(conn: db.LedgerConnection, retry_of: int | None, points: lis
                      missing=(str(retry_of),))
 
 
-def _check_retry(conn: db.LedgerConnection, chain: list[dict], plan: Mapping, execution: Mapping) -> list[dict]:
+def _check_retry(conn: db.LedgerConnection, chain: list[dict], plan: Mapping, execution: Mapping,
+                 before_export: bool = False) -> list[dict]:
     """Keep failed-attempt retries; additionally admit fixed-question rebuilds on a different image.
     Return only linked transition registrations with consumed grid points for technical exposure checks."""
     sources = {point["source_sha256"] for point in plan["points"]}
     transitions = []
     for prior in chain:
-        transition = _runtime_transition(conn, plan, execution, prior)
+        transition = _runtime_transition(conn, plan, execution, prior, before_export)
         consumed = False
         for trial_id, source in conn.rows("SELECT trial_id, source_sha256 FROM trial WHERE research_registration_id = %s "
                                           "ORDER BY trial_id", (prior["registration_id"],)):
@@ -441,6 +444,37 @@ def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], d
     return points, parent, sources
 
 
+def _cited_review(plan: Mapping, point: Mapping) -> int:
+    review = plan["prechecks"].get(point["candidate"])
+    if review is None:
+        raise refuse("SOURCE_PRECHECK_REQUIRED", f"grid candidate {point['candidate']} cites no source review",
+                     missing=(f"prechecks.{point['candidate']}",),
+                     expected=f'"prechecks": {{"{point["candidate"]}": <{precheck.REVIEW_ID}>}}')
+    return review
+
+
+def _check_before_export(conn: db.LedgerConnection, plan: Mapping, points: list[dict], given: set[str],
+                         window: Mapping, image_digest: str, line: Mapping, retry: bool) -> None:
+    """The checks of validate that need neither the market export nor the image probe's configuration, so that a
+    refusal of the ledger's records does not wait minutes for a pool's export first; validate runs them again in the
+    write. `given`: the source bundles the registration writes itself. `retry`: check the retry chain too, whose
+    trials change after a write; without it a registration already written may be replayed."""
+    body = plan["body"]
+    if body["rationale"]["external"].strip() and not body["sources"]:
+        raise refuse("SOURCES_REQUIRED", "rationale.external cites work without a source original",
+                     missing=("sources",))
+    absent = [name for name in body["sources"] if name not in given and not _bundle_exists(conn, name)]
+    if absent:
+        raise refuse("SOURCES_REQUIRED", "cited source bundles are not in the ledger: " + ", ".join(absent),
+                     missing=tuple(absent))
+    _check_window({"trade_start": trials.utc(window["trade_start"]), "trade_end": trials.utc(window["end"])}, line)
+    for point in points:
+        _cited_review(plan, point)
+    if retry:
+        _check_retry(conn, _retry_chain(conn, plan.get("retry_of")), {**plan, "points": points},
+                     {"image_digest": image_digest}, before_export=True)
+
+
 def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, binding: bool, line: Mapping,
              exclude: int | None = None) -> list[dict]:
     """Every check of a registration `plan` {body, control_trial_id, comparison, retry_of, grid (references),
@@ -456,12 +490,7 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     _check_window(execution, line)
     trees = functools.cache(functools.partial(precheck.failed_code, conn))  # one read for every grid source
     for point in points:
-        review = plan["prechecks"].get(point["candidate"])
-        if review is None:
-            raise refuse("SOURCE_PRECHECK_REQUIRED", f"grid candidate {point['candidate']} cites no source review",
-                         missing=(f"prechecks.{point['candidate']}",),
-                         expected=f'"prechecks": {{"{point["candidate"]}": <{precheck.REVIEW_ID}>}}')
-        point["review_id"] = review
+        point["review_id"] = review = _cited_review(plan, point)
         point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution, trees)
     transitions = _check_retry(conn, chain, {**plan, "points": points}, execution)
     _check_exposure(conn, execution, points, chain, exclude, transitions, trees)
@@ -575,13 +604,16 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     with db.connect(profile, "writer") as conn:
         held = lines.open_line(conn, line)
         lines.require_not_closing(conn, held["line_id"])
-        _check_plan(conn, plan)
+        points, _, _ = _check_plan(conn, plan)
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
-        if not any(db.json_column(stored) == plan["body"] for (stored,) in conn.rows(
-                "SELECT body FROM research_registration WHERE line_id = %s", (held["line_id"],))):
+        stored_bodies = [(db.json_column(stored), retry) for stored, retry in conn.rows(
+            "SELECT body, retry_of FROM research_registration WHERE line_id = %s", (held["line_id"],))]
+        if not any(stored == plan["body"] for stored, _ in stored_bodies):
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref)
         parsed = runner.runner_inputs(list(runner_argv))
+        _check_before_export(conn, plan, points, {name for name, _ in sources}, parsed["window"],
+                             identity["image_digest"], held, (plan["body"], plan["retry_of"]) not in stored_bodies)
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
@@ -599,9 +631,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                      "trade_start": trials.utc(parsed["window"]["trade_start"]),
                      "trade_end": trials.utc(parsed["window"]["end"]),
                      "symbols": sorted(set(inputs.get("symbols") or ()))}
-        if body["rationale"]["external"].strip() and not body["sources"]:
-            raise refuse("SOURCES_REQUIRED", "rationale.external cites work without a source original",
-                         missing=("sources",))
         stored = {key: execution[key] for key in ("image_ref", "market_day", "universe_rule", "lifecycle_bundle",
                                                    "export_sha256", "comparable_config_sha256")}
         payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
