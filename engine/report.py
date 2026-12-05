@@ -73,12 +73,14 @@ def readable_empty_report(report, columns):
 
 class ExposureWriter:
     """The exposure table as gzip CSV with a fixed header time, written row by row as the observer values. It holds a
-    row per held position per minute, so it is compressed at zlib's fastest level: level 9 took a quarter of a
-    303-contract buy-and-hold replay (#4129); the rows, and so the semantic fingerprint, are the same at any level."""
+    row per held position per minute, so it is compressed at zlib's level 6: level 9 took a quarter of a 303-contract
+    buy-and-hold replay, level 6 writes it about 4.5 times faster for about 4% more bytes, and level 1 kept in a
+    precheck's ledger capture would be about 29% larger (#4129); the rows, and so the semantic fingerprint, are the same
+    at any level."""
 
     def __init__(self, path: Path):
         self._raw = path.open("wb")
-        self._packed = gzip.GzipFile(filename="", mode="wb", fileobj=self._raw, mtime=0, compresslevel=1)
+        self._packed = gzip.GzipFile(filename="", mode="wb", fileobj=self._raw, mtime=0, compresslevel=6)
         self._text = io.TextIOWrapper(self._packed, encoding="utf-8", newline="")
         self._writer = csv.writer(self._text)
         self._writer.writerow(EXPOSURE_COLUMNS)
