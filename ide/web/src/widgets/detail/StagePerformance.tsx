@@ -1,5 +1,5 @@
 import { Fragment, useMemo } from "react";
-import { bridge } from "../../model/bridge";
+import { bridge, cycleGross } from "../../model/bridge";
 import { useBacktest } from "../../state/backtest";
 import { useRunData } from "../../state/runData";
 import { useShown } from "../../state/shown";
@@ -98,7 +98,7 @@ export function StagePerformance() {
   const { stage, run, name } = useShown(), data = useRunData(), backtest = useBacktest(), reading = useStageReading();
   const tested = stage === "backtest" && backtest?.kind === "ready" ? backtest.b : null;
   const paper = stage === "paper" && data && data.run.paper_id === run?.paper_id ? data : null;
-  const testedBridge = useMemo(() => (tested?.account ? bridge(tested.account, tested.cycles.map((c) => ({ symbol: c.symbol, pnl: c.pnl ?? 0, gross: c.gross }))) : null), [tested]);
+  const testedBridge = useMemo(() => (tested?.account ? bridge(tested.account, cycleGross(tested.cycles)) : null), [tested]);
   const shown = tested?.account && tested.stats ? { a: tested.account, stats: tested.stats, bridge: testedBridge, exposures: tested.exposures, tested, periods: tested.periods, fills: null, of: "backtest" as const }
     : paper?.a && paper.stats ? { a: paper.a, stats: paper.stats, bridge: paper.bridge, exposures: [], tested: null, periods: null, fills: paper.fills, of: "paper" as const } : null;
   if (!shown && !reading) return null;

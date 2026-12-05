@@ -37,6 +37,11 @@ export function closedGross(lines: readonly JournalLine[]): Gross[] {
   return [...closes.values()].flat();
 }
 
+/** A backtest's closed cycles as closed trades: a cycle still open at the window's end is not one, so what its
+ *  partial exits realized falls to Other, as a paper run's still-open position's does (closedGross). */
+export const cycleGross = (cycles: readonly { symbol: string; pnl: number | null; gross: number; open: boolean }[]): Gross[] =>
+  cycles.filter((c) => !c.open).map((c) => ({ symbol: c.symbol, pnl: c.pnl ?? 0, gross: c.gross }));
+
 /** The account's bridge from its closed trades (`trades`), every contract by name; or null before its
  *  account has its sums or when nothing has moved. Whatever the closed trades leave of the account's gross
  *  (a position booked without a close in the journal) is Other. */
