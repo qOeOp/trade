@@ -7,7 +7,8 @@ research-graph tool (ide) checks, lays out, renders and compares the document.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ProcessPoolExecutor
 import dataclasses
 import multiprocessing
@@ -30,6 +31,9 @@ EVENT_KINDS = {"recommendation": "recommendation", "priority": "priority", "inte
 # A priority judgment recording a decision made for the user opens with one of these exactly (`judgment add` refuses
 # any other near miss); its event takes the kind beside it, so a reader never parses the judgment's prose.
 DECISION_KINDS = dict(zip(DECISION_OPENINGS, ("approach_change", "line_decision"), strict=True))
+# The series rows (daily returns and position cycles, about 1.5 kB each as read) one graph read holds at once: a pool
+# line's runs read together outgrew the Web's memory limit (#4560). A run larger than this is read alone.
+SERIES_ROWS = 100_000
 
 
 def _event_kind(kind: str, body: str) -> str:
@@ -93,6 +97,26 @@ class _Lineage:
 def research_trials(conn: db.LedgerConnection) -> list[dict]:
     """Every research trial's ID, source and line, in one read (_Lineage's `researched`)."""
     return conn.dicts("SELECT trial_id, source_sha256, line_id FROM trial WHERE purpose = 'research'")
+
+
+def _series_batches(conn: db.LedgerConnection, trial_ids: list[int]) -> Iterator[list[int]]:
+    """The trials in ID order, in batches whose series together hold at most SERIES_ROWS rows (one run at least)."""
+    ids = sorted(set(trial_ids))
+    sizes: Counter[int] = Counter()
+    for table in ("run_return", "run_cycle"):
+        for trial_id, count in conn.rows_in(f"SELECT trial_id, COUNT(*) FROM {table} WHERE trial_id IN () "
+                                            "GROUP BY trial_id", ids):
+            sizes[trial_id] += count
+    batch: list[int] = []
+    held = 0
+    for trial_id in ids:
+        if batch and held + sizes[trial_id] > SERIES_ROWS:
+            yield batch
+            batch, held = [], 0
+        batch.append(trial_id)
+        held += sizes[trial_id]
+    if batch:
+        yield batch
 
 
 def _candidate_rows(conn: db.LedgerConnection) -> list[dict]:
@@ -452,13 +476,16 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
                 continue  # a research run on another window or market day belongs to another line
             drawn.append((key, row))
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
-        loaded = metrics.load_runs(conn, read, listing=True)  # availability and the measures
+        readings = {}  # availability and the measures, one batch's series held at a time
+        for batch in _series_batches(conn, read):
+            for trial_id, run in metrics.load_runs(conn, batch, listing=True).items():
+                readings[trial_id] = _run_reading(conn, trial_id, checker, records, run)
         for key, row in drawn:
             trial = {"trial_id": row["trial_id"], "purpose": row["purpose"], "status": row["status"],
                      "annual_return": None, "max_drawdown": None, "sharpe": None, "plan_win_rate": None,
                      "eligible": None, "ineligible_reason": None, "at": _iso(row["created_at"])}
-            if row["trial_id"] in loaded:
-                reading, check = _run_reading(conn, row["trial_id"], checker, records, loaded[row["trial_id"]])
+            if row["trial_id"] in readings:
+                reading, check = readings[row["trial_id"]]
                 trial.update(reading)
                 if check is not None:
                     source_checks[row["trial_id"]] = check

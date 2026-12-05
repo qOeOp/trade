@@ -115,6 +115,12 @@ class ResearchGraphTests(unittest.TestCase):
     def graph(self, **options):
         return graph.research_graph(self.world.profile, **options)
 
+    def series(self) -> dict[int, int]:
+        """Each run's series rows (daily returns and position cycles), by trial ID."""
+        with db.read_as_of(self.world.profile) as conn:
+            loaded = metrics.load_runs(conn, [r["trial_id"] for r in self.runs.values()])
+        return {trial_id: len(run["returns"]) + len(run["cycles"]) for trial_id, run in loaded.items()}
+
     def readings(self) -> dict:
         """The world's line's recommendation as `line list --readings` gives it."""
         listed = graph.line_list(self.world.profile, readings=True)["lines"]
@@ -156,18 +162,32 @@ class ResearchGraphTests(unittest.TestCase):
                  if g["code"] in ("INTERPRETATION_REQUIRED", "REVIEW_DUE")]
         self.assertEqual(found["line"]["gates"], gates, "the line carries the registration gates `research state` reads")
 
-    def test_1b_the_graph_reads_its_runs_once_as_a_listing(self):
-        """E3: one batched read of the line's research runs, their captures without the bytes the graph never reads."""
-        with patch.object(metrics, "load_runs", wraps=metrics.load_runs) as read, \
+    def test_1b_the_graph_reads_its_runs_as_listings_a_bounded_batch_at_a_time(self):
+        """E3: the line's research runs read once each as listings, their captures without the bytes the graph never
+        reads; #4560: never more series rows in one read than SERIES_ROWS (a pool line's runs read together were
+        OOM-killed in the Web), and the document is the one a single read of every run draws."""
+        held: list[int] = []
+        load = metrics.load_runs
+
+        def counted(conn, trial_ids, **options):
+            found = load(conn, trial_ids, **options)
+            held.append(sum(len(run["returns"]) + len(run["cycles"]) for run in found.values()))
+            return found
+        whole = self.graph()
+        with patch.object(graph, "SERIES_ROWS", max(self.series().values())), \
+                patch.object(metrics, "load_runs", side_effect=counted) as read, \
                 patch.object(execution, "_bundles", wraps=execution._bundles) as bundles:
             found = self.graph()
-        (call,) = read.call_args_list
-        self.assertEqual((sorted(call.args[1]), call.kwargs), (sorted(r["trial_id"] for r in self.runs.values()),
-                                                               {"listing": True}))
+            bound = graph.SERIES_ROWS
+        self.assertEqual(sorted(t for call in read.call_args_list for t in call.args[1]),
+                         sorted(r["trial_id"] for r in self.runs.values()), "each run read once")
+        self.assertEqual({tuple(call.kwargs.items()) for call in read.call_args_list}, {(("listing", True),)})
+        self.assertGreater(len(held), 1)
+        self.assertLessEqual(max(held), bound, "no read holds more series rows than the bound")
         self.assertTrue(bundles.call_args_list)
         for each in bundles.call_args_list:
             self.assertEqual(each.args[2], (problems.COVERAGE, *execution.LISTING_FILES))
-        self.assertEqual(found, self.graph(), "the document is unchanged")
+        self.assertEqual(found, whole, "the document is unchanged")
         load, drawn = register.load_registration, []
 
         def plan(conn, registration_id):
