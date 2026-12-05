@@ -435,9 +435,14 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         launched(directory, "start")
         named = _run_containers(identity, profile, row, found["entry_class"], directory, memory, duration_seconds)
     except Exception as exc:
-        sealed = seal(profile, row["paper_id"], start_error=f"{type(exc).__name__}: {exc}")
-        raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and was sealed with START_FAILED: {exc}",
-                     missing=(str(sealed["paper_id"]),), write_status="written") from exc
+        # The declaration is written: whatever sealing or its cleanup raises, the answer stays written.
+        try:
+            seal(profile, row["paper_id"], start_error=f"{type(exc).__name__}: {exc}")
+            then = "was sealed with START_FAILED"
+        except Exception as failed:
+            then = f"could not be sealed or cleaned up ({type(failed).__name__}: {failed})"
+        raise refuse("PAPER_START_FAILED", f"paper run {row['paper_id']} did not start and {then}: {exc}",
+                     missing=(str(row["paper_id"]),), write_status="written") from exc
     return {"paper_id": row["paper_id"], "candidate": candidate, "source_sha256": row["source_sha256"],
             "image_ref": identity["image_ref"], "symbols": chosen, "market_day": market_day,
             "directory": str(directory), "containers": named, "ledger_commit": row["ledger_commit"],
