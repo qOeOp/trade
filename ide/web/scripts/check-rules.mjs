@@ -44,6 +44,8 @@ for (const f of code) {
   if (top !== "ui") lines(f, /style=\{\{[^}]*\b(color|background|fill|stroke|border\w*)\s*:/, "colour in an inline style outside ui/");
   lines(f, /\b(text|rounded)-\[/, "arbitrary text-[…] or rounded-[…] class (use a token)");
   if (f.rel !== "lib/storage.ts") lines(f, /\blocalStorage\b/, "localStorage outside lib/storage.ts");
+  // A resizer is a keyboard Tab stop: without a name it is a blank "separator" that says nothing of the split it resizes.
+  lines(f, /<Separator\b(?![^>]*aria-label)/, "<Separator> without an aria-label naming the split it resizes");
   const size = Buffer.byteLength(f.text);
   if (size > MAX_BYTES) fail(f, `${size} bytes (at most ${MAX_BYTES})`);
   for (const m of f.text.matchAll(/from "(\.{1,2}\/[^"]+)"/g)) {
