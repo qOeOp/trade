@@ -32,6 +32,7 @@ from tests.helpers import refused  # noqa: E402
 
 POLL = 0.01  # shutdown() waits one poll of serve_forever, 0.5 s by default
 PAGE = b"<html><head></head>page</html>"
+SCRIPT = b"console.log(1);" * 100  # a built page's hashed script, large enough to gzip
 
 
 def setUpModule():
@@ -40,6 +41,14 @@ def setUpModule():
     page = mock.patch.object(serve, "_page", return_value=PAGE)
     page.start()
     unittest.addModuleCleanup(page.stop)
+    dist = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(dist.cleanup)
+    (Path(dist.name) / "assets").mkdir()
+    (Path(dist.name) / "assets/index-1a2b.js").write_bytes(SCRIPT)
+    (Path(dist.name) / "assets/icon-3c.svg").write_bytes(b"<svg/>")
+    built = mock.patch.object(serve.render, "PAGE", Path(dist.name) / "index.html")
+    built.start()
+    unittest.addModuleCleanup(built.stop)
 
 
 class FakeProduct:
@@ -594,6 +603,20 @@ class HttpTests(unittest.TestCase):
         plain = self.get("/", **{"If-None-Match": first.headers["ETag"]})
         self.assertEqual((plain.status, plain.read()), (200, PAGE), "another encoding is another page")
         self.assertEqual(self.get("/", Host="elsewhere:1", **{"If-None-Match": first.headers["ETag"]}).status, 403)
+
+    def test_the_files_the_page_names_are_kept_for_good_and_nothing_else_is_served_from_assets(self):
+        script = self.get("/assets/index-1a2b.js", **{"Accept-Encoding": "gzip"})
+        self.assertEqual((script.status, script.headers["Content-Type"], script.headers["Cache-Control"]),
+                         (200, "text/javascript; charset=utf-8", "private, max-age=31536000, immutable"))
+        self.assertEqual(gzip.decompress(script.read()), SCRIPT)
+        icon = self.get("/assets/icon-3c.svg", **{"Accept-Encoding": "gzip"})
+        self.assertEqual((icon.headers["Content-Type"], icon.headers.get("Content-Encoding"), icon.read()),
+                         ("image/svg+xml", None, b"<svg/>"))
+        for path in ("/assets/missing.js", "/assets/../serve.py", "/assets/"):
+            with self.subTest(path=path):
+                missing = self.get(path)
+                self.assertEqual((missing.status, json.loads(missing.read())["code"]), (404, "NOT_FOUND"))
+        self.assertEqual(self.get("/assets/index-1a2b.js", Host="elsewhere:1").status, 403)
 
     def test_a_large_answer_is_gzipped_only_for_a_browser_that_takes_it(self):
         self.assertEqual([serve._takes_gzip(h) for h in ("gzip, br", "br", None, "GZIP;q=0.5", "gzip;q=0")],
