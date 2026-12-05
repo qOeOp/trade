@@ -44,8 +44,8 @@ def copy_source(profile: db.LedgerProfile, research: db.LedgerConnection, candid
         prior = conn.one("SELECT * FROM paper_source WHERE source_sha256 = %s", (found["source_sha256"],))
         if prior is not None:
             return same(conn, prior)
-        conn.rows("INSERT INTO paper_source (source, entry_class, op_id, created_at) "
-                  "VALUES (%s, %s, %s, UTC_TIMESTAMP(6))", (found["source"], found["entry_class"], op))
+        conn.rows("INSERT INTO paper_source (source, entry_class, op_id) VALUES (%s, %s, %s)",
+                  (found["source"], found["entry_class"], op))
         return conn.one("SELECT * FROM paper_source WHERE op_id = %s", (op,))
 
     with db.connect(profile, "writer") as conn:
@@ -154,8 +154,7 @@ def seal_paper_run(conn: db.LedgerConnection, paper_id: int, files: dict[str, by
     def insert(c, op):
         if c.one("SELECT 1 FROM paper_seal WHERE paper_id = %s", (paper_id,)) is not None:
             raise refuse("OP_ID_CONFLICT", f"paper run {paper_id} is sealed with another capture")
-        c.rows("INSERT INTO paper_seal (paper_id, op_id, created_at) VALUES (%s, %s, UTC_TIMESTAMP(6))",
-               (paper_id, op))
+        c.rows("INSERT INTO paper_seal (paper_id, op_id) VALUES (%s, %s)", (paper_id, op))
         for path, content in sorted(files.items()):
             c.rows("INSERT INTO paper_file (paper_id, path, content) VALUES (%s, %s, %s)", (paper_id, path, content))
         return c.one("SELECT * FROM paper_seal WHERE op_id = %s", (op,))
