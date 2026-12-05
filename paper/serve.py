@@ -20,6 +20,7 @@ carries JSON, which a page elsewhere cannot send without a preflight this server
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from datetime import UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -490,10 +491,6 @@ class Daemon:
         with db.connect(self.profile, "reader") as conn:
             return records.paper_files(conn, paper_id, *wanted)
 
-    def sealed_lines(self, paper_id: int, files: dict[str, bytes] | None = None) -> list[dict]:
-        """The sealed run's whole journal, every contract's bars included."""
-        return run_journal.sealed_journal(self.files(paper_id, "events/") if files is None else files)
-
 
 def orphaned(run: dict, now: float) -> bool:
     """Whether a declared run with no containers started more than ORPHAN_SECONDS before `now` (epoch seconds). The
@@ -608,17 +605,6 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             self.wfile.write(f"event: {kind}\ndata: {json.dumps(value, default=str)}\n\n".encode())
             self.wfile.flush()
 
-        def resume(self, lines: list[dict], resume: Resume | None) -> list[dict]:
-            """The first batch for a page holding what `resume` says: less that, announced, when the journal
-            is the page's, else all of `lines`."""
-            try:
-                rest = lines if resume is None else list(resumed(lines, resume))
-            except NotThePage:
-                return lines
-            if resume is not None:
-                self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
-            return rest
-
         def send_batch(self, kept: list[dict], found: dict[str, list[list]], instrument: str | None, last: bool) -> None:
             """A part of the first batch; after its `last` part, `loaded`: the page holds the journal so far."""
             self.send_event("lines", kept)
@@ -627,30 +613,22 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             if last:
                 self.send_event("loaded", {})
 
-        def first(self, path: Path, paper_id: int, instrument: str | None, resume: Resume | None) -> tuple[int, int]:
-            """Send a running run's first batch as resume() makes it, the journal read a chunk at a time (sent_chunks) from
-            where the page's resume lets it start (Daemon.resume_point), never whole (#4194); the offset and line count
-            reached. A batch of the whole journal is sent a STREAM_SECONDS' read at a time, the page adding each to the
-            first (#4609): its first event comes after one such read, and no more than one is held, however long the
-            run has journalled."""
-            start = daemon.resume_point(paper_id, resume) if resume else (0, 0, 0)
-            reached = list(start[:2])
-
-            def following(at: int):
-                for reached[0], chunk, count in sent_chunks(path, at, instrument):
-                    reached[1] += count
-                    yield chunk
+        def send_first(self, instrument: str | None, resume: Resume | None, listed: int,
+                       resumable: Iterable[list[dict]], whole: Callable[[], Iterable[list[dict]]]) -> None:
+            """The first batch: of `resumable` (chunks of the journal from a point before which `listed` lines but bars
+            were written) less what the page holds, announced, when its journal is this one (resumed()); else of a pass
+            over `whole()` a STREAM_SECONDS' read at a time, the page adding each part to the first (#4609): its first
+            event comes after one such read, and no more than one is held, however long the journal."""
             if resume is not None:
                 try:
-                    kept, found = batch(resumed((line for chunk in following(start[0]) for line in chunk), resume,
-                                                start[2]), instrument)
+                    kept, found = batch(resumed((line for chunk in resumable for line in chunk), resume, listed), instrument)
                     self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
                     self.send_batch(kept, found, instrument, True)
-                    return reached[0], reached[1]
+                    return
                 except NotThePage:
-                    reached[:] = [0, 0]
+                    pass
             kept, found, since = [], {}, time.monotonic()
-            for chunk in following(0):
+            for chunk in whole():
                 more, closes = batch(chunk, instrument)
                 kept += more
                 for symbol, pairs in closes.items():
@@ -659,19 +637,45 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.send_batch(kept, found, instrument, False)
                     kept, found, since = [], {}, time.monotonic()
             self.send_batch(kept, found, instrument, True)
+
+        def first(self, path: Path, paper_id: int, instrument: str | None, resume: Resume | None) -> tuple[int, int]:
+            """Send a running run's first batch, the journal read a chunk at a time (sent_chunks) from where the page's
+            resume lets it start (Daemon.resume_point), never whole (#4194); the offset and line count reached."""
+            start = daemon.resume_point(paper_id, resume) if resume else (0, 0, 0)
+            reached = list(start[:2])
+
+            def following(at: int, count: int):
+                reached[:] = [at, count]
+                for reached[0], chunk, more in sent_chunks(path, at, instrument):
+                    reached[1] += more
+                    yield chunk
+            self.send_first(instrument, resume, start[2], following(*start[:2]), lambda: following(0, 0))
             return reached[0], reached[1]
 
-        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], whole: list[dict],
-                   rest: list[dict], seal: dict, first: bool) -> None:
-            """A sealed run's stream from its capture: `rest` of the journal `whole` (the `first` batch, or what follows
-            a running run's), its failures and readings, then the end."""
-            journal = Journal()
-            journal.add(whole)
-            kept, found = batch(rest, instrument)
-            self.send_batch(kept, found, instrument, first)
+        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, resume: Resume | None,
+                   seen: int | None) -> None:
+            """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614):
+            the first batch (send_first), or with `seen` the lines after the first `seen` a running stream sent; its
+            failures and readings, then the end."""
+            journal = [Journal()]
+
+            def chunks():
+                journal[0] = Journal()
+                for block in run_journal.sealed_blocks(files):
+                    lines = run_journal.journal_lines(block)[0]
+                    journal[0].add(lines)
+                    yield lines
+            if seen is None:
+                self.send_first(instrument, resume, 0, chunks(), chunks)
+            else:
+                rest: list[dict] = []
+                for lines in chunks():
+                    rest += lines[seen:]
+                    seen = max(0, seen - len(lines))
+                self.send_batch(*batch(rest, instrument), instrument, False)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
-            self.send_event("readings", equity_tail(None, readings(row, journal) | {
+            self.send_event("readings", equity_tail(None, readings(row, journal[0]) | {
                 "exceptions": sum(item["count"] for item in failures)}))
             self.send_event("end", seal)
 
@@ -690,14 +694,13 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 row = records.read_paper_run(conn, paper_id)
                 sealed = records.seal_of(conn, paper_id)
             files = daemon.files(paper_id, "events/", FAILURES) if sealed else {}
-            whole = daemon.sealed_lines(paper_id, files) if sealed else []
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             try:
                 if sealed is not None:
-                    self.sealed(row, instrument, files, whole, self.resume(whole, resume), sealed, True)
+                    self.sealed(row, instrument, files, sealed, resume, None)
                     return
                 directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
                 # `seen`: the journal lines read so far, the sealed capture's journal goes on from there
@@ -737,9 +740,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     if listed is not None and listed["state"] == "sealed":
                         # The run's directory may be gone before its last lines were read: they, its failures
                         # and readings come from the capture, then the end.
-                        files = daemon.files(paper_id, "events/", FAILURES)
-                        whole = daemon.sealed_lines(paper_id, files)
-                        self.sealed(row, instrument, files, whole, whole[seen:], listed["seal"], False)
+                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], None, seen)
                         return
                     current = (listed or {}).get("readings")
                     if current is not None and _changed(current) != shown:  # a new minute, bar or fill

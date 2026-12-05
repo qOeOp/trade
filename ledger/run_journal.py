@@ -7,10 +7,11 @@ Paper database's records are ledger.paper's; Binance's published rates and MARKs
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 import gzip
+import io
 import json
 from pathlib import Path
 import shutil
@@ -68,12 +69,16 @@ LATE_CLOSES = 1_000_000  # the most bar closes late_bars matches in one pass ove
 
 
 def sealed_journal(files: Mapping[str, bytes]) -> list[dict]:
-    """A sealed run's journal from its files (paper_files with "events/"): each day's gzip file in path order,
-    parsed by journal_lines. The one decoder of the sealed stream and the reconciliation (CF-24)."""
-    lines: list[dict] = []
+    """A sealed run's journal from its files (paper_files with "events/"), whole: journal_lines of sealed_blocks."""
+    return [line for block in sealed_blocks(files) for line in journal_lines(block)[0]]
+
+
+def sealed_blocks(files: Mapping[str, bytes]) -> Iterator[bytes]:
+    """A sealed run's journal from its files: each day's gzip file in path order, decompressed in blocks as
+    journal_blocks reads a file. The one decoder of the sealed stream and the reconciliation (CF-24)."""
     for name in sorted(name for name in files if name.startswith("events/")):
-        lines += journal_lines(gzip.decompress(files[name]))[0]
-    return lines
+        with gzip.GzipFile(fileobj=io.BytesIO(files[name])) as stream:
+            yield from _blocks(stream.read)
 
 
 def journal_lines(data: bytes) -> tuple[list[dict], int]:
@@ -98,15 +103,19 @@ def journal_blocks(path: Path) -> Iterator[bytes]:
     if not path.is_file() or path.is_symlink():
         return
     with path.open("rb") as stream:
-        rest = b""
-        while chunk := stream.read(JOURNAL_BLOCK_BYTES):
-            data = rest + chunk
-            end = data.rfind(b"\n") + 1
-            if end:
-                yield data[:end]
-            rest = data[end:]
-        if rest:
-            yield rest
+        yield from _blocks(stream.read)
+
+
+def _blocks(read: Callable[[int], bytes]) -> Iterator[bytes]:
+    rest = b""
+    while chunk := read(JOURNAL_BLOCK_BYTES):
+        data = rest + chunk
+        end = data.rfind(b"\n") + 1
+        if end:
+            yield data[:end]
+        rest = data[end:]
+    if rest:
+        yield rest
 
 
 class JournalFile:
