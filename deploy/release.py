@@ -17,7 +17,7 @@ from .control import HANDOFF, hand_off, running
 from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
-from .paper_release import PaperRelease
+from .paper_release import PaperRelease, mark_failed
 from .release_host import (
     AGENT,
     DockerFailure,
@@ -31,7 +31,6 @@ from .release_host import (
     DockerHost,
     JOURNAL_FORMAT,
     durable_json,
-    mark_failed,
     read_journal,
     revision,
     sync_directory,

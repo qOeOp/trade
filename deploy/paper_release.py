@@ -10,9 +10,22 @@ only when the Web release committed the same revision: no Web journal is open an
 Otherwise it rolls back to the previous controller, before the Web rolls back, and the version is marked failed.
 """
 
+import os
+from pathlib import Path
 from .paper_host import PAPER, PaperHost
-from .release_host import (RUNTIME_REF, WEB, HostCondition, durable_json, mark_failed, read_journal, revision,
+from .release_host import (RUNTIME_REF, WEB, HostCondition, durable_json, read_journal, revision,
                            sync_directory)
+
+
+def mark_failed(failed: Path, sha: str) -> None:
+    """Mark revision `sha` failed, one marker per version shared by the Web and Paper releases: a failed or interrupted
+    uncommitted attempt, not a verdict about strategy evidence."""
+    failed.mkdir(exist_ok=True)
+    with (failed / sha).open("w") as out:
+        out.write("Release failed or was interrupted before commit; inspect the host service journal.\n")
+        out.flush()
+        os.fsync(out.fileno())
+    sync_directory(failed)
 
 
 class PaperRelease:
