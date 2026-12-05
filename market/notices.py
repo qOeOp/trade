@@ -14,8 +14,11 @@ rules against the stored trades (`market.trade_halts`); whoever runs the command
   before CLOSE (a delisting postponed since).
 - A halt the contract traded again after starts a new episode at the one clock a launch notice naming the contract
   states 0 to 10 minutes before the first traded minute; none or two: uncovered.
-- A contract is listed only when every halt of it is covered; nothing is guessed. No settlement price is stated by
-  the notices, so no InstrumentClose is written.
+- Each span of trading stands alone: it is listed as an episode when the notices give both its start (the contract's
+  first span starts with it; a later one at its launch clock) and its end (the CLOSE of the halt ending it; the
+  last span may trade on). A span missing either is left out and its halt reported uncovered; the exporter derives
+  it from the stored trades (`market.export_catalogs`), beside the contract's listed episodes. Nothing is guessed. No
+  settlement price is stated by the notices, so no InstrumentClose is written.
 
 Each notice read is kept as its identity, the SHA-256 of its code, publication time, title and body (canonical JSON)
 and the sentences stating the clocks it is cited for (one not cited: every sentence stating a clock); the next
@@ -198,18 +201,22 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
     cited: dict[str, set[int]] = {}  # code -> the clocks it is cited for
     for symbol in sorted(halts):
         named = [notice for notice in notices.values() if _names(notice, symbol)]
+        stating = {notice.code: _stated(notice) for notice in named}
         built: list[dict] = []
         quoted: dict[str, set[int]] = {}
+        start: int | None = 0  # the span's start in ns, None when no notice gives it
         start_sources: list[str] = []
-        start, problems = 0, []
+        problems = []
         for number, (stop, resume) in enumerate(halts[symbol], start=1):
             instrument_id = native_symbol(symbol, number)
-            stating = {notice.code: _stated(notice) for notice in named}
             close, why = _one({at for notice in named if DELISTING.search(notice.title + " " + notice.text)
                                for at in stating[notice.code] if notice.published_ms < at and 0 <= stop - at <= LEAD_MS},
                               "settlement clock 0 to 10 minutes before the data stop")
-            relaunch = None
-            if close is not None:
+            firsts: list[tuple[int, str]] = []
+            earlier: dict[str, set[int]] = {}
+            if close is not None and start is None:
+                close, why = None, "no notice states the launch clock that starts the span this halt ends"
+            if close is not None and start is not None:
                 # The notices of this delisting: those stating the settlement clock, and earlier ones naming the
                 # contract itself that announced a clock it was postponed from (published inside the episode).
                 earlier = {notice.code: _settles(notice, symbol, notice.published_ms, close) for notice in named
@@ -219,36 +226,41 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                                 if notice.published_ms < close and (
                                     (close in stating[notice.code] and DELISTING.search(notice.title + " " + notice.text))
                                     or earlier.get(notice.code)))
-                pre_close = firsts[0][0]
-                if pre_close < start // 1_000_000:
+                if firsts[0][0] < start // 1_000_000:
                     close, why = None, "the earliest notice stating the settlement clock precedes the relaunch"
-            if close is not None and resume is not None:
-                relaunch, why = _one({at for notice in named if LAUNCH.search(notice.title) for at in stating[notice.code]
-                                      if close < at and 0 <= resume - at <= LEAD_MS},
-                                     "launch clock 0 to 10 minutes before the first traded minute")
-            if close is None or (resume is not None and relaunch is None):
+            if close is None:
                 problems.append({"stop": _iso(stop), "resume": _iso(resume), "reason": why})
-                continue
-            sources = sorted({*start_sources, *(code for _, code in firsts)})
-            for _, code in firsts:
-                quoted.setdefault(code, set()).update({close} if close in stating[code] else earlier[code])
-            built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start,
-                          "events": [_status(instrument_id, "PRE_CLOSE", pre_close * 1_000_000, "delisting announced"),
-                                     _status(instrument_id, "CLOSE", close * 1_000_000, "delisting settlement")],
-                          "sources": [f"binance-{code}.json" for code in sources]})
-            if relaunch is not None:
-                launches = sorted(notice.code for notice in named if LAUNCH.search(notice.title)
-                                  and relaunch in stating[notice.code])
-                for code in launches:
-                    quoted.setdefault(code, set()).add(relaunch)
-                start, start_sources = relaunch * 1_000_000, launches
-        if problems:
-            uncovered[symbol] = problems
-            continue
-        if halts[symbol] and halts[symbol][-1][1] is not None:  # it trades on after its last relaunch
+            else:
+                assert start is not None  # a close is kept only for a span whose start a notice gives
+                for _, code in firsts:
+                    quoted.setdefault(code, set()).update({close} if close in stating[code] else earlier[code])
+                built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start,
+                              "events": [_status(instrument_id, "PRE_CLOSE", firsts[0][0] * 1_000_000,
+                                                 "delisting announced"),
+                                         _status(instrument_id, "CLOSE", close * 1_000_000, "delisting settlement")],
+                              "sources": [f"binance-{code}.json" for code in
+                                          sorted({*start_sources, *(code for _, code in firsts)})]})
+                for code in start_sources:
+                    quoted.setdefault(code, set()).add(start // 1_000_000)
+            start, start_sources = None, []
+            if resume is not None:
+                relaunch, why = _one({at for notice in named if LAUNCH.search(notice.title) for at in stating[notice.code]
+                                      if (stop if close is None else close) < at and 0 <= resume - at <= LEAD_MS},
+                                     "launch clock 0 to 10 minutes before the first traded minute")
+                if relaunch is None:
+                    problems.append({"stop": _iso(stop), "resume": _iso(resume), "reason": why})
+                else:
+                    start = relaunch * 1_000_000
+                    start_sources = sorted(notice.code for notice in named if LAUNCH.search(notice.title)
+                                           and relaunch in stating[notice.code])
+        if halts[symbol] and halts[symbol][-1][1] is not None and start is not None:  # trades on after its relaunch
             instrument_id = native_symbol(symbol, len(halts[symbol]) + 1)
             built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start, "events": [],
                           "sources": [f"binance-{code}.json" for code in start_sources]})
+            for code in start_sources:
+                quoted.setdefault(code, set()).add(start // 1_000_000)
+        if problems:
+            uncovered[symbol] = problems
         episodes += built
         for code, at in quoted.items():
             cited.setdefault(code, set()).update(at)

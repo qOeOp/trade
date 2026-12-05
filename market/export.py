@@ -139,6 +139,29 @@ def trading_spans(symbol: str, halts: list[tuple[int, int]], stop: int | None, s
             for index, (low, high) in enumerate(inside, start=1)], inside
 
 
+def listed_spans(symbol: str, listed: list[dict], halts: list[tuple[int, int | None]]) -> list[dict]:
+    """The episodes of a contract a lifecycle bundle lists (`listed`, market.validate_lifecycle's) over every span of
+    trading of its stored trades (market.trade_halts at the bundle's market day, which numbered them): a span the
+    bundle leaves out (its notices did not give its start or end, market.notice_episodes) gets a derived episode
+    (market.derived_episode) from its first traded minute up to its stop, under the number it has."""
+    given = {episode["instrument_id"]: episode for episode in listed}
+    spans = len(halts) + (not halts or halts[-1][1] is not None)
+    found = []
+    for number in range(1, spans + 1):
+        instrument_id = native_symbol(symbol, number)
+        if instrument_id in given:
+            found.append(given.pop(instrument_id))
+            continue
+        stop = halts[number - 1][0] if number <= len(halts) else None
+        resumed = 0 if number == 1 else halts[number - 2][1] or 0
+        found.append(lifecycle.derived_episode(symbol, instrument_id, None if stop is None else stop * 1_000_000,
+                                               resumed * 1_000_000))
+    if given:
+        raise refuse("EPISODE_SHAPE", f"{symbol}: the lifecycle bundle lists {', '.join(sorted(given))}, which the "
+                                      "stored trades of its market day do not number", missing=(symbol,))
+    return found
+
+
 # Writing a Catalog (market.write_bars, market.write_marks, market.write_funding)
 
 def needed_decimals(values: np.ndarray, scale: int) -> int:
@@ -719,14 +742,17 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 point = min(end_ms, closes) if split_halts else closes
                 halts: dict[str, list[tuple[int, int]]] = {}
                 stops: dict[str, int | None] = {}
-                for symbol, spans in history.trade_halts(market, market_day, unlisted, pool).items():
+                # A listed contract's spans its bundle leaves out are derived from the same halts (listed_spans).
+                halted = history.trade_halts(market, market_day, missed, pool)
+                for symbol in unlisted:
+                    spans = halted.get(symbol, [])
                     halts[symbol] = [(stop, up) for stop, up in spans if split_halts and up is not None and up < end_ms]
                     stops[symbol] = next((stop for stop, up in spans
                                           if stop < end_ms and (up is None or up >= point - MINUTE)), None)
                 for job in jobs:
                     symbol = job["symbol"]
                     if symbol in (episodes or {}):
-                        job["episodes"] = (episodes or {})[symbol]
+                        job["episodes"] = listed_spans(symbol, (episodes or {})[symbol], halted.get(symbol, []))
                         job["cuts"] = history.daily_cuts(job["episodes"])
                     else:
                         job["episodes"], job["cuts"] = trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),

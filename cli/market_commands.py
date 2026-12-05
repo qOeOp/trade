@@ -321,8 +321,9 @@ COMMANDS = [
 delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
 of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
 since postponed); a contract that traded again starts a new episode at the one launch
-clock 0 to 10 minutes before its first traded minute. A contract any of whose halts lacks such a clock is listed
-under uncovered and left out (its replay derives a CLOSE at its data end). No settlement price is stated, so no
+clock 0 to 10 minutes before its first traded minute. Each span of trading is listed when the notices give both its
+start and its end; a halt without such a clock is listed under uncovered and the spans it starts or ends are left out
+(the export derives them from the stored trades: a CLOSE at their data end). No settlement price is stated, so no
 InstrumentClose is written. Every bundle reads again each announcement of the newest earlier one, so a later market
 day needs only the announcements published since."""),
     command(market_coverage, "market", "coverage", "per-contract coverage facts at a market day", (

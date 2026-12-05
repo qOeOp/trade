@@ -311,7 +311,7 @@ the pieces) and one Catalog per piece with the stored 1-minute LAST bars, one MA
 the window's end, and the piece's lifecycle events. Without a lifecycle the one piece is the contract
 itself (`SYMBOL-PERP.BINANCE`, Catalog in the contract directory); with a lifecycle bundle each
 episode is piece n (`SYMBOL-E<n>-PERP.BINANCE`, Catalog in `episode-<n>/`), holding only the minutes
-complete inside it. A contract no bundle lists whose last traded minute (LAST volume above zero) of everything stored
+complete inside it; a span of trading of a listed contract that its bundle leaves out (`notices.notice_episodes`: no notice gives its start or end) is piece n too, with a derived episode from its first traded minute up to its stop (`export.listed_spans`, from the same `history.trade_halts` that numbered the spans). A contract no bundle lists whose last traded minute (LAST volume above zero) of everything stored
 through the market day closes before the window's end and at least 7 days before the market day's end stops there
 (`history.trade_halts`, docs/rd W.3.2.2): its one piece stays the contract and carries a derived episode
 (`lifecycle.derived_episode`: one InstrumentStatus CLOSE at that close, no price, `start_ns` 0, no `sources`), and

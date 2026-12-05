@@ -99,7 +99,8 @@ def record_lifecycle(profile, market, at: str | None, codes: list[str], check: b
     cites, read again from the exchange and matched against the halts of the market day's stored trades. The manifest
     (lifecycle.json, native-lifecycle-v1) and the notice files it cites are validated by market.validate_lifecycle
     before anything is written; `check` writes nothing. The bundle is immutable; a correction is a new market day's
-    bundle. Contracts whose clocks the notices do not give are reported uncovered and left out."""
+    bundle. Halts whose clocks the notices do not give are reported uncovered, and the spans of trading they start or end
+are left out (the export derives them)."""
     from market import notices
     adapter = seams.current.market(market)
     market_day = adapter.resolve_day(at)
