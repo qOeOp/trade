@@ -392,7 +392,7 @@ class DoctorTests(unittest.TestCase):
         for item, subjects in doctor.items().items():
             for subject in ["shop:x"] if subjects == ["any"] else [f"shop+tests:{scenario}" for scenario in subjects]:
                 doctor.keep(self.evidence, {"kind": "run", "item": item, "subject": subject, "command": ["true"],
-                                            "checkout": "c" * 40, "dirty": False, "exit": 0, "output_bytes": 1,
+                                            "tree": "c" * 40, "exit": 0, "output_bytes": 1,
                                             "output_sha256": subject, "skipped": 0, "artifact": None,
                                             "artifact_sha256": None})
         self.assertTrue(self.call("report", "--tree", "HEAD").startswith("# Full audit"))
@@ -418,6 +418,18 @@ class DoctorTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.call("unexamined", "parity", "tests:x", "no server")
         self.call("unexamined", "parity", "tests:x", "no server", "--tree", "HEAD")
+
+    def test_a_run_exercises_the_tree_it_is_credited_to_not_the_callers_checkout(self):
+        page = Path("page.txt")  # relative: the tree's
+        self.call("run", "gates", "shop:empty", "--tree", self.broken, "--artifact", page, "--", sys.executable, "-c",
+                  "import subprocess; from shop import price; open('page.txt', 'w').write(str(price.total(2))); "
+                  "print(subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout)")
+        row = doctor.rows(self.evidence)[-1]
+        self.assertEqual(row["tree"], self.broken)
+        self.assertEqual((self.evidence / row["output"]).read_text().strip(), self.broken)
+        self.assertEqual((row["exit"], row["reached"]), (0, ["shop/price.py"]))
+        self.assertIsNotNone(row["artifact_sha256"])
+        self.assertFalse((self.repo / page).exists())  # the caller's checkout is left alone
 
     def test_a_themed_audit_is_judged_only_against_the_scope_it_declared_first(self):
         with self.assertRaises(SystemExit):

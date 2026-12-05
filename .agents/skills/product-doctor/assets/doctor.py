@@ -832,15 +832,19 @@ def piped(command: Sequence[str]) -> list[str]:
 
 
 def run(args: argparse.Namespace) -> None:
-    known(args.item, args.subject, commit(args.tree))
-    before = written(args.artifact)
-    began = time.monotonic()
+    rev = commit(args.tree)
+    known(args.item, args.subject, rev)
     status, left = None, False
-    with tempfile.TemporaryFile() as kept, reach(os.environ.get("PYTHONPATH", "")) as (environment, ran):
+    # In a worktree of the tree, as a probe runs: the caller's checkout may be another revision.
+    with tree(rev) as root, tempfile.TemporaryFile() as kept, reach(os.pathsep.join(filter(None, (
+            str(root), os.environ.get("PYTHONPATH"))))) as (environment, ran):
+        artifact = root / args.artifact if args.artifact else None  # a relative one is the tree's
+        before = written(artifact)
+        began = time.monotonic()
         try:
             # A group of its own, so that what the command leaves in it is told from every other process; output to a
             # file, which no process it leaves holds open for the run to wait on.
-            started = subprocess.Popen(piped(args.command), stdout=kept, stderr=subprocess.STDOUT,
+            started = subprocess.Popen(piped(args.command), cwd=root, stdout=kept, stderr=subprocess.STDOUT,
                                        env={**os.environ, **environment}, start_new_session=True)
         except OSError as error:
             kept.write(str(error).encode())
@@ -858,15 +862,15 @@ def run(args: argparse.Namespace) -> None:
                 started.wait()  # reaped also when a stopped run exits here
         kept.seek(0)
         output = kept.read()
+        seconds = round(time.monotonic() - began, 2)
+        # A file the command did not write (its own script, an earlier run's page) shows nothing of this run.
+        shown = artifact.read_bytes() if artifact and written(artifact) != before else None
     digest = hashlib.sha256(output).hexdigest()
     args.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     (args.directory / f"{digest[:16]}.out").write_bytes(output)
-    # A file the command did not write (its own script, an earlier run's page) shows nothing of this run.
-    shown = args.artifact.read_bytes() if written(args.artifact) != before else None
     keep(args.directory, {
-        "kind": "run", "item": args.item, "subject": args.subject, "command": args.command, "cwd": str(Path.cwd()),
-        "checkout": commit("HEAD"), "dirty": bool(git("status", "--porcelain").strip()), "exit": status,
-        "seconds": round(time.monotonic() - began, 2), "output": f"{digest[:16]}.out", "output_bytes": len(output),
+        "kind": "run", "item": args.item, "subject": args.subject, "command": args.command, "tree": rev,
+        "exit": status, "seconds": seconds, "output": f"{digest[:16]}.out", "output_bytes": len(output),
         "output_sha256": digest, "stopped_in_group": left, "reached": ran,
         "skipped": sum(int(count) for count in re.findall(rb"skipped=(\d+)", output)),
         "artifact": str(args.artifact) if args.artifact else None,
@@ -1269,8 +1273,7 @@ def report(args: argparse.Namespace) -> None:
         other = [said for _, said in entries if said not in ("examined", "failed")]
         tried = ", ".join(f"{other.count(one)} {one}" for one in dict.fromkeys(other))
         for row, said in [entry for entry in entries if entry[1] in ("examined", "failed")] or entries[-1:]:
-            evidence = (f"`{cell(' '.join(row['command']))}` exit {row['exit']}, {row['checkout'][:9]}"
-                        f"{' with changes' if row['dirty'] else ''}" if row["kind"] == "run"
+            evidence = (f"`{cell(' '.join(row['command']))}` exit {row['exit']}, {row['tree'][:9]}" if row["kind"] == "run"
                         else f"exponent {row.get('exponent')}, warm {row.get('warm_s')}" if row["kind"] == "cost"
                         else f"{row['killed']} of {len(row['mutants'])} mutants killed" if row["kind"] == "mutate"
                         else f"{len(row['tests'])} telling tests")
@@ -1476,7 +1479,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     declared.add_argument("theme", choices=THEMES)
     declared.add_argument("--items", type=named, default=[], help="comma-separated: ITEM, or ITEM/SCENARIO of a listed one")
     declared.add_argument("--objects", type=named, default=[], help="comma-separated, of those scan lists")
-    ran = add("run", run, "record a command that exercises an audit item; after `--`, the command, run without a shell "
+    ran = add("run", run, "record a command that exercises an audit item; after `--`, the command, run in a worktree of "
+                          "`--tree` (its working directory, first on the import path) without a shell "
                           "(`bash -c` for its syntax, with pipefail: a writer that `head` or `grep -q` stops fails it too). Its whole output is kept beside the row, so pipe "
                           "nothing to shorten it, and what it leaves in its process group is stopped; what starts a "
                           "session of its own is not. Output another subject's run of the item also gave counts for "
