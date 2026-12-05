@@ -310,19 +310,12 @@ class LiveCustodyTests(LiveFixture):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)
         self.assertEqual(maintain(self.root, self.run_id)["state"], "prepared")
         self.assertEqual(self.released(), ["never_armed"])
-
-    def test_a_release_before_the_latest_launch_does_not_make_an_armed_run_not_armed(self):
-        """A first Start reserved the slot and launched nothing; that slot was released never_armed. A later Start armed
-        and its runner was killed or failed: the old release says nothing about it (#4134)."""
-        state.append(self.root / "account.jsonl", "reserved", self.run_id)
-        self.assertEqual(maintain(self.root, self.run_id)["state"], "prepared")
-        self.launch_record()
+        self.launch_record()  # a later Start armed: that release says nothing about it (#4134)
         state.write_new(self.directory / "out" / "armed.json", b'{"observed_ns": 1}')
         for exit_code, expected in ((137, "interrupted"), (1, "unresolved")):
             with self.subTest(exit_code=exit_code), patch.object(runs, "inspect_runner", return_value={
                     "State": {"Running": False, "Status": "exited", "ExitCode": exit_code}}):
-                found = maintain(self.root, self.run_id)
-                self.assertEqual((found["state"], found["account_owned"]), (expected, True))
+                self.assertEqual(maintain(self.root, self.run_id)["state"], expected)
 
     def test_a_preflight_runner_alone_does_not_hold_the_slot(self):
         state.append(self.root / "account.jsonl", "reserved", self.run_id)

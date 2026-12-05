@@ -199,11 +199,11 @@ def _release_if_resolved(root: Path, run_id: str, directory: Path) -> None:
         state.append(root / "account.jsonl", "released", run_id, reason="never_armed")
 
 
-def _released_unarmed(root: Path, run_id: str, launch: dict) -> bool:
-    """A never_armed release of the latest launch; one before it (a Start that failed before launching) says nothing
-    about that launch (#4134)."""
-    return any(row["event"] == "released" and row["run_id"] == run_id and row.get("reason") == "never_armed"
-               and row["observed_ns"] >= launch["observed_ns"] for row in state.events(root / "account.jsonl"))
+def _release_reason(root: Path, run_id: str, launch: dict) -> str | None:
+    """The reason of a release after the latest launch: one before it says nothing about that launch (#4134)."""
+    return next((row.get("reason") for row in reversed(state.events(root / "account.jsonl"))
+                 if row["event"] == "released" and row["run_id"] == run_id
+                 and row["observed_ns"] >= launch["observed_ns"]), None)
 
 
 def since_removal(directory: Path) -> list[dict]:
@@ -226,9 +226,7 @@ def settled_state(root: Path, run_id: str, launch: dict | None) -> str | None:
     """A release after the latest launch already decided the run, so no container has to be read."""
     if launch is None or active_run(root) == run_id:
         return None
-    reason = next((row.get("reason") for row in reversed(state.events(root / "account.jsonl"))
-                   if row["event"] == "released" and row["run_id"] == run_id
-                   and row["observed_ns"] >= launch["observed_ns"]), None)
+    reason = _release_reason(root, run_id, launch)
     if reason == "never_armed":
         return "not_armed"
     if reason == "native_and_venue_flat":
@@ -655,7 +653,7 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     flat = _flat(directory, run_id) if launch and actual and actual["State"].get("ExitCode") == 0 else None
     running = bool(actual and actual["State"].get("Running"))
     result = ("running" if running else flat if flat
-              else "not_armed" if launch and _released_unarmed(root, run_id, launch)
+              else "not_armed" if launch and _release_reason(root, run_id, launch) == "never_armed"
               else "interrupted" if actual and _interrupted(directory, launch, actual)
               else "unresolved" if launch else "prepared")
     if launch and launch["mode"] == "preflight" and actual and not running:
