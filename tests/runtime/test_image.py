@@ -44,11 +44,13 @@ class ProbeTests(unittest.TestCase):
                  "effective_config_sha256": hashlib.sha256(b'{"fixture":true}').hexdigest()}
         return {**value, **changes}
 
-    def inspect(self, actual=None, probe=None, mounts=()):
+    def inspect(self, actual=None, probe=None, mounts=(), declared=SOURCE_PATHS):
+        """`declared`: the RUNTIME_SOURCE_PATHS the image's own engine.config holds."""
         actual = actual or {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
                             "Id": "sha256:" + "e" * 64}
         outputs = [subprocess.CompletedProcess([], 0, json.dumps([actual]), ""),
-                   subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), "")]
+                   subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), ""),
+                   subprocess.CompletedProcess([], 0, json.dumps(declared), "")]
         with patch("runtime.image.subprocess.run", side_effect=outputs) as calls:
             result = image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"], list(mounts))
         return result, calls
@@ -62,6 +64,36 @@ class ProbeTests(unittest.TestCase):
             self.assertIn(flag, command)
         self.assertEqual(command[command.index("--network") + 1], "none")
         self.assertNotIn("--mount", command)
+        declaration = calls.call_args_list[2].args[0]
+        self.assertEqual(declaration[-2:], ["-c", container.DECLARED_SOURCE_PATHS])
+        for flag in ("--read-only", "no-new-privileges", "never", "--rm"):
+            self.assertIn(flag, declaration)
+        self.assertEqual(declaration[declaration.index("--network") + 1], "none")
+        self.assertNotIn("--mount", declaration)
+
+    def test_an_image_is_checked_against_the_layout_it_declares(self):
+        # The closure v8 images built before #4598 declare and hash: three more paths than the checkout's.
+        earlier = (*SOURCE_PATHS, "engine/rest_pace.py", "engine/klines.py", "engine/binance_ban.py")
+        result, _ = self.inspect(probe=self.probe(source_files_sha256={path: "d" * 64 for path in earlier}),
+                                 declared=list(earlier))
+        self.assertEqual(sorted(result["source_files_sha256"]), sorted(earlier))
+        for hashed, declared in ((earlier, SOURCE_PATHS), (SOURCE_PATHS, earlier), (earlier[:-1], earlier)):
+            with self.subTest(hashed=len(hashed), declared=len(declared)):
+                probe = self.probe(source_files_sha256={path: "d" * 64 for path in hashed})
+                caught = refused(self.inspect, probe=probe, declared=list(declared))
+            self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+        without_config = tuple(path for path in SOURCE_PATHS if path != "engine/config.py")
+        for declared in ("not a list", [], without_config, [*SOURCE_PATHS, SOURCE_PATHS[0]],
+                         [*SOURCE_PATHS, "../outside.py"], [*SOURCE_PATHS, "/abs.py"],
+                         [*SOURCE_PATHS, ["engine/fill.py"]]):
+            with self.subTest(declared=declared):
+                caught = refused(self.inspect, declared=declared)
+            self.assertEqual(caught.code, "RUNTIME_PROBE_INVALID")
+
+    def test_the_image_declares_the_checkouts_layout(self):
+        declared = subprocess.run([sys.executable, "-c", container.DECLARED_SOURCE_PATHS], capture_output=True,
+                                  text=True, check=True, cwd=Path(__file__).resolve().parents[2]).stdout
+        self.assertEqual(json.loads(declared), list(SOURCE_PATHS))
 
     def test_a_different_image_or_probe_is_refused(self):
         for actual in ({"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "amd64"},
