@@ -4,11 +4,12 @@ the live view draws from."""
 
 import functools
 import hashlib
+import io
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -825,10 +826,17 @@ class CredentialTests(unittest.TestCase):
 
     def test_the_runner_refuses_to_start_with_a_credential_in_its_environment(self):
         with mock.patch.dict("os.environ", {"BINANCE_API_SECRET": "never-read"}), \
-                mock.patch.object(paper, "parse", side_effect=AssertionError("parsed")):
+                mock.patch.object(paper, "parse"), mock.patch.object(paper, "_main", side_effect=AssertionError("ran")):
             raised = refused(paper.main, [], error=Refusal)
         self.assertEqual(raised.code, "PAPER_CREDENTIALS_PRESENT")
         self.assertNotIn("never-read", str(raised))
+
+    def test_help_answers_with_a_credential_name_in_the_environment(self):
+        # A research data key in an operator's shell matches by name; reading the runner's help starts no run.
+        with mock.patch.dict("os.environ", {"FRED_API_KEY": "x"}), redirect_stdout(io.StringIO()) as out:
+            exited = refused(paper.main, ["--help"], error=SystemExit)
+        self.assertEqual(exited.code, 0)
+        self.assertIn("--strategy-file", out.getvalue())
 
 
 class Reassigned(paper.Strategy):
