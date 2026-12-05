@@ -180,8 +180,8 @@ export const resumePaper = async (run: PaperRun): Promise<void> => resuming.get(
   : act(resuming, run, "resume", `Resume requested · run ${run.paper_id} · waiting for server status`,
     `Paper run not resumed · run ${run.paper_id}`);
 
-/** Deletes a sealed run from the ledger: its declaration and capture leave the research branch (Dolt
- *  history and the public copy keep them). */
+/** Deletes a sealed run from the Paper database (Dolt history and its backup keep it); the Paper database never
+ *  reaches the research ledger or its public copy. */
 export const deletePaper = async (run: PaperRun): Promise<void> => deleting.get().has(run.paper_id) ? undefined
   : act(deleting, run, "delete", `Paper run deleted · ${run.candidate ?? run.paper_id} · run ${run.paper_id}`,
     `Paper run not deleted · ${run.candidate ?? run.paper_id}`);
