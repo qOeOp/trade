@@ -45,6 +45,70 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.9 (2026-12-05)
+
+- CodeQL code scanning runs as the `CodeQL` workflow instead of default setup, with the same languages, default query
+  suite and weekly schedule. A newer push to main no longer cancels an earlier commit's scan, which had left that
+  commit unreleasable: release-ready admits a commit only when every check of it passed (#4542).
+- Paper and Live now hand a source `PRE_CLOSE` for a perpetual Binance has scheduled for delisting, as a replay's
+  lifecycle bundle does. Binance keeps such a contract at `TRADING` and moves its `deliveryDate` to the delisting time;
+  the pinned Nautilus 2.0.0rc7 adapter only sent `CLOSE` once it had settled. The runner maps it as rc10's adapter does
+  (nautechsystems/nautilus_trader#5691): one `PRE_CLOSE` per following source and process, from Paper's exchangeInfo
+  read every 5 minutes and Live's account reads (#4093).
+- A Paper run stopped before any bar was due (after its start time T but before its first one-minute bar closed and
+  was due) is now sealed with `AUDIT_NOT_RUN`, as a run stopped before T already was. It used to be sealed with
+  `AUDIT_FINDINGS` (`DATA_ENDS_WITHOUT_TERMINATION`) from an audit window that held no bar. A run with at least one
+  bar due is audited as before (#4544).
+- `market lifecycle` judges each span of a contract's trading on its own: a span is listed when the notices give
+  its start (a launch clock after a halt) and its end (a delisting's CLOSE, or still trading). Before, a contract
+  with any halt the notices did not cover was dropped whole, so its noticed delistings were lost, e.g. AERGOUSDT's
+  2025-03-27 delisting. The export now gives a listed contract's left-out spans derived episodes from the stored
+  trades, numbered as `trade_halts` numbers them. A lifecycle bundle written from now on lists such contracts' noticed
+  episodes (PRE_CLOSE and CLOSE) that earlier bundles left out. Bundles already written stay as they are, and replays
+  on them do not change. The market directory and its universe rule do not change and need no rebuild (#4550).
+- `line history` gives each segment's stages a memory limit of their own and runs as many segments at once as those
+  limits fit in Docker's memory. Before, every segment counted at the 16 GiB stage limit, so on a 24 GiB Docker
+  engine a pool line's segments ran one at a time (225 replays, ~140 h on `cs-funding-carry-pool`). A segment's limit
+  is twice the native stage peak measured on replays for its contracts, their months in its window and its research
+  run's fills, at least 512 MiB and at most 16 GiB (`docs/plans/history-width-20261205.zh.md`): one-year veto
+  segments now run three at a time. A quote or trade replay, and a segment replayed again after an invalid run, get
+  the whole 16 GiB; a segment killed at its lower limit is replayed again in the same call at the whole 16 GiB
+  (#4551).
+- `line history` holds a segment for the remaining participants once two sources' latest runs of it on the same
+  export (`export_sha256`) are invalid on the same audit finding the inputs made. That covers bars ending without a
+  termination, lifecycle receipts, counts or events that do not reconcile, and a position or order left open at (or
+  an order after) a termination that no notice announced and the replay derived from where the data ends. A
+  termination that was announced is the strategy's to meet, so its findings hold nothing. A held pair is not
+  replayed and is listed under `held` with that finding, its contract, the export and the two history trials. It has
+  no run, so `line close` still refuses the line. Another export, or a passing rerun of a failing source there, lifts
+  the hold. Before, a holdout that failed on the shared inputs was replayed for every participant: 5 of 5 holdouts
+  were invalid on one lifecycle defect, ~80 min each, ~65-75 h for 45 participants (#4552).
+- `line history` exports a segment's inputs once for every participant replaying it with the same selection, lifecycle
+  bundle and input flags, and removes the export once the last of them has sealed; those segments start one after
+  another, so an export stays on disk only while its segments run. Before, each (participant, segment) pair exported
+  and hashed the same inputs again (three exports of one input on three participants; ~1.9 h of export waits in a
+  16 h closing test). Runs, inputs, their `export_sha256` and the order `ran` is returned in are unchanged (#4552).
+- research-start: on a host without a goal tool, every line option the Agent offers now carries its own `/goal`
+  command written out in full, instead of the first one in full and "the same, with the line name changed" for the
+  rest (#4565).
+- research-start: after the user leaves a line switch to the Agent, the Agent tells them once what it picked and asks
+  nothing about closing the old line or choosing another, instead of handing the choice back (#4567).
+- A release no longer asks a candidate's image whether it publishes its ledger on `main` and no longer refuses one
+  before 0.5.4: no host holds a v0.5 ledger since the v0.6 cutover, and a candidate of an earlier line is still
+  refused for going back a line (#4577).
+- The replay image no longer holds Paper's and Live's Binance warm-up reads: the pre-read, prime, fetch and funding
+  settlements move from `engine/history.py` to `engine/warmup_read.py`, outside the replay closure, and the reads'
+  thread pool into `engine.history`, so `engine/klines.py`, `engine/rest_pace.py` and `engine/binance_ban.py` leave
+  the replay image and a fix to them no longer rebuilds it or moves research's runtime identity (#4581).
+- Live's held-run verdict refuses an order row that names no hedge side (`LIVE_ACCOUNT_RESPONSE`), as its position
+  reading already did; it no longer judges one-way rows, which a Live account (hedge mode only) never returns.
+- A `product-doctor` run started by a test runner under another doctor run now notes what its own command reached;
+  it inherited the outer runner's mark and noted nothing, so the doctor's own tests failed under `doctor.py run`.
+- Paper: a long-running run's chart loads again. A stream no longer parses the kline events and the other contracts'
+  bars it never sends. Its first batch now arrives in parts as the journal is read, the first after about a second's
+  read, instead of after the whole journal. On a two-day, ~200-contract pool run the whole journal took more than a
+  minute (#4609).
+
 ## 0.6.8 (2026-12-05)
 
 - The deflated Sharpe (`research status`, `research history`) scales the variance of a run's daily Sharpe ratio by
