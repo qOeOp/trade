@@ -151,11 +151,11 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
     database's backup) is BACKUP_DIVERGED: dolt_backup would overwrite it silently."""
     try:
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        existing = target.is_dir() and any(target.iterdir())
     except OSError as exc:
-        raise refuse("EXPORT_PATH_INVALID", f"the backup directory {target.parent} cannot be created "
+        raise refuse("EXPORT_PATH_INVALID", f"the backup directory {target} cannot be created or read "
                                             f"({type(exc).__name__}: {exc.strerror})",
-                     missing=(str(target.parent),)) from exc
-    existing = target.is_dir() and any(target.iterdir())
+                     missing=(str(target),)) from exc
     previous = backup_head(target) if existing else None
     made = target if existing else target.with_name(target.name + ".partial")
     if not existing:
