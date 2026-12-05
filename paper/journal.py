@@ -168,9 +168,6 @@ class Journal:
     receipts: dict[tuple[str, int], int] = field(default_factory=dict)
     sent: dict[tuple[str, int], int] = field(default_factory=dict)
     newest_close: int = 0
-    # Whether those still waiting UNMATCHED_NS behind the newest close are dropped after each add(): not for a sealed
-    # capture read a block at a time, which pairs them as the seal does (#4614)
-    forgets: bool = True
     # contract -> its last bar since its last position event, kept in `lines` only once another one follows
     last_bars: dict[str, dict] = field(default_factory=dict)
     # the held resumes (paper.compare.Fell), read from every line, bars included
@@ -222,9 +219,8 @@ class Journal:
                     self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
             elif line["kind"] != UNREAD:
                 self.lines.append(line)
-        if self.forgets:
-            self._forget(self.receipts)
-            self._forget(self.sent)
+        self._forget(self.receipts)
+        self._forget(self.sent)
 
     def derived(self, name: str, compute):
         """compute(lines), computed again only once lines were added since."""

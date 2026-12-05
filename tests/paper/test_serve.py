@@ -1022,8 +1022,8 @@ class StreamTests(unittest.TestCase):
         return conn.getresponse()
 
     def test_sealed_stream_preserves_its_observed_bar_count_cutoff_and_late_bars(self):
-        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time, it
-        still pairs a bar with its kline event journalled more than UNMATCHED_NS before, as the seal does."""
+        """#4193: the sealed stream counted no late bar, whatever its journal held. #4614: read a block at a time, its
+        journal forgets a kline event UNMATCHED_NS behind; the seal paired the whole journal, and its count stands."""
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
         others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
                        ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
@@ -1033,7 +1033,8 @@ class StreamTests(unittest.TestCase):
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
+                "seal.json": json.dumps({"status": "complete", "late_bars": run_journal.late_bars(lines)}).encode(),
+                "events/2026-10-25.jsonl.gz": gzip.compress(capture, mtime=0)})
         with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 512):
             response = self.stream()
             self.assertEqual(events(response)[0], "lines")
@@ -1043,7 +1044,7 @@ class StreamTests(unittest.TestCase):
             kind, readings = events(response)
         self.assertEqual((kind, readings["bars"], readings["last_bar_ns"], readings["late_bars"]),
                          ("readings", 2 + len(others), START + 69 * MINUTE, 1))
-        self.assertEqual(events(response), ("end", {"status": "complete"}))
+        self.assertEqual(events(response), ("end", {"status": "complete", "late_bars": 1}))
 
     def test_the_listing_leaves_the_equity_path_to_the_stream(self):
         write(self.out / "events.jsonl", journal())

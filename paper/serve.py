@@ -657,10 +657,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614):
             the first batch (send_first), or with `seen` the lines after the first `seen` a running stream sent; its
             failures and readings, then the end."""
-            journal = [Journal(forgets=False)]
+            journal = [Journal()]
 
             def chunks():
-                journal[0] = Journal(forgets=False)
+                journal[0] = Journal()
                 for block in run_journal.sealed_blocks(files):
                     lines = run_journal.journal_lines(block)[0]
                     journal[0].add(lines)
@@ -675,8 +675,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 self.send_batch(*batch(rest, instrument), instrument, False)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
-            self.send_event("readings", equity_tail(None, readings(row, journal[0]) | {
-                "exceptions": sum(item["count"] for item in failures)}))
+            self.send_event("readings", equity_tail(None, readings(row, journal[0]) | {  # the seal paired every bar (#4614)
+                "exceptions": sum(item["count"] for item in failures), "late_bars": seal.get("late_bars", journal[0].late_bars)}))
             self.send_event("end", seal)
 
         def stream(self, paper_id: int, instrument: str | None, resume: Resume | None = None) -> None:
