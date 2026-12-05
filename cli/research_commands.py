@@ -293,7 +293,11 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     stands whatever the sync does: a refused sync is reported as backup_failed, and `ledger review` reports the
     backup as behind until a sync succeeds."""
     from report import history as report_history
-    closed = lines.close_line(profile, line, summary, report_history.market_days(market), report_history.qualified)
+    with db.connect(profile, "reader") as conn:
+        own = str(lines.read_line(conn, line)["market_day"])
+    # Planned at the line's own market day, where `line history` runs by default (#4549): at a later day the forward
+    # segment can reach past what that default replayed.
+    closed = lines.close_line(profile, line, summary, report_history.market_days(market, own), report_history.qualified)
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:
@@ -621,7 +625,7 @@ COMMANDS = [
     command(_line_close, "line", "close", "end a line with its summary", (
         "--summary (a regular UTF-8 file, at most 32 KB); the line, its passed research runs with their economic "
         "evidence, its history trials and its closing at the head "
-        "(writer); the market's first and latest complete day at the newest day",
+        "(writer); the market's first and latest complete day at the line's own market day",
         "one line_close row holding the summary, which ends the line; the same summary again is a replay; then the "
         "profile's backup is synced as `ledger export` does",
         "line, line_id, closed_at, ledger_commit, replayed, backup ({ledger_commit, backup_path}, null without a backup "
