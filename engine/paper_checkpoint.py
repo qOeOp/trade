@@ -25,21 +25,6 @@ def fail(message: str) -> Refusal:
     return Refusal("PAPER_RECOVERY_UNAVAILABLE", message)
 
 
-def digest(path: Path) -> str:
-    if path.is_symlink() or not path.is_file():
-        raise fail(f"recovery original is missing or a symlink: {path.name}")
-    result = hashlib.sha256()
-    with path.open("rb") as stream:
-        remaining = path.stat().st_size
-        while remaining:
-            data = stream.read(min(remaining, 1 << 20))
-            if not data:
-                raise fail(f"recovery original is shorter than its cut: {path.name}")
-            result.update(data)
-            remaining -= len(data)
-    return result.hexdigest()
-
-
 class Prefix:
     """The SHA-256 of the append-only journal, carried from one cut to the next so a cut reads only the bytes appended
     since the previous one: a whole-file hash every second grew with the run (#4191). A prefix that changed under it
@@ -69,6 +54,10 @@ class Prefix:
                 remaining -= len(data)
         self.state = (found.st_dev, found.st_ino, found.st_size, result)
         return found.st_size, result.copy().hexdigest()
+
+
+def digest(path: Path) -> str:
+    return Prefix(path).digest()[1]
 
 
 def dirty(output: Path) -> None:
