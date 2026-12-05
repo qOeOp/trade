@@ -179,8 +179,9 @@ class Session:
                 self.interrupting = True
                 self.begin_stop("interrupted")
             return self.stopping
-        if (self.rewarming or self.interrupting) and (
-                strategy_runtime.FAILURES or (self.output / "STOP").exists() or self.duration_reached()):
+        superseding = (self.rewarming or self.interrupting) and bool(
+            strategy_runtime.FAILURES or (self.output / "STOP").exists() or self.duration_reached())
+        if superseding:
             # A stop that ends the run supersedes starting it again, or leaving it to start again (an interruption whose
             # entries' cancels are still pending, #4100): the Observer takes the STOP path and closes.
             self.failed = self.failed or self.rewarming and self.warmup_retried  # a failed warm-up not tried again
@@ -190,7 +191,7 @@ class Session:
             self.begin_stop("source_failure")
         elif (self.output / "STOP").exists():
             self.begin_stop("requested")
-        elif self.interrupt_requested.is_set() and not self.stopping:
+        elif self.interrupt_requested.is_set() and not self.stopping and not superseding:
             self.interrupting = True
             self.begin_stop("interrupted")
         elif self.duration_reached():
