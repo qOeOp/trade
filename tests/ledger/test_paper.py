@@ -310,6 +310,11 @@ class RecordTests(unittest.TestCase):
                              self.copied["source_sha256"], "a second copy of the same source writes nothing")
             tables = {name for (name,) in research.rows("SHOW TABLES")}
         self.assertFalse({"paper_run", "paper_seal", "paper_file", "paper_source"} & tables)
+        stored = {(table, column) for table, column in self.conn.rows(
+            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()")}
+        self.assertFalse({("paper_file", "sha256"), ("paper_seal", "created_at"), ("paper_source", "created_at")}
+                         & stored, "#4201: no stored column without a reader")
+        self.assertIn(("paper_run", "created_at"), stored)
         self.assertEqual(db.profile(None, holds="paper"), self.profile)
         for name, holds in (("paper", "research"), ("research", "paper")):
             with self.subTest(name):
