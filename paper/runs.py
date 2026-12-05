@@ -174,11 +174,18 @@ def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
                  expected=f"at most {state['free']} MiB for a new run")
 
 
-def outside(membership: dict, symbols: list[str], now_ns: int) -> list[str]:
+# The runner takes its input start T itself, the first whole minute at least 30 s after it boots
+# (engine.history.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
+# and the runner's boot included. A start judges the universe from its reading to this bound, as the runner judges T.
+INPUT_START_WITHIN_NS = 150 * 10**9
+
+
+def outside(membership: dict, symbols: list[str], *instants: int) -> list[str]:
     """The contracts of `symbols` the universe `membership` ({symbol: [[start_ns, end_ns], ...]}) does not hold at
-    `now_ns`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE)."""
+    every one of `instants`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE). The
+    universe changes only at month starts, so two instants at most a month apart stand for every one between."""
     return [symbol for symbol in symbols
-            if not any(low <= now_ns < high for low, high in membership.get(symbol, []))]
+            if not all(any(low <= at < high for low, high in membership.get(symbol, [])) for at in instants)]
 
 
 def ledger_key(profile: db.LedgerProfile) -> str:
@@ -384,7 +391,8 @@ def retry_of(prior: dict, market: dict | None, research: db.LedgerProfile) -> bo
     """scope_retry for the declared start `prior`: of the pool of `market`, else of the default, a research replay of
     its source on the research ledger `research`."""
     if market is not None:
-        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at)[2]])
+        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at,
+                                                        at + INPUT_START_WITHIN_NS)[2]])
     with db.read_as_of(research) as source:
         return scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
 
@@ -437,11 +445,12 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running or paused paper run",
                          missing=(candidate,))
         now = time.time_ns()
-        market_day, membership, chosen = selection(market, at, symbols, now)
-        if absent := outside(membership["membership"], chosen, now):
+        latest = now + INPUT_START_WITHIN_NS  # the runner's input start is in [now, latest] (#4115)
+        market_day, membership, chosen = selection(market, at, symbols, now, latest)
+        if absent := outside(membership["membership"], chosen, now, latest):
             raise refuse("PAPER_NOT_IN_UNIVERSE",
-                         f"{len(absent)} of the {len(chosen)} contracts are not in the current month's universe: "
-                         f"{', '.join(absent)}", missing=tuple(absent))
+                         f"{len(absent)} of the {len(chosen)} contracts are not in the universe from now to the run's "
+                         f"input start: {', '.join(absent)}", missing=tuple(absent))
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
