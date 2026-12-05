@@ -374,6 +374,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         leverage = leverage_of(leverage)  # as the runner checks it
     except RuntimeRefusal as exc:
         raise refuse("USAGE_ERROR", str(exc)) from exc
+    if duration_seconds is not None and duration_seconds < 1:
+        raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
         if prior is not None:
@@ -403,8 +405,6 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         present = containers(profile)
         if _source_running(present, runnable["source_sha256"]):
             raise refuse("PAPER_RUN_ACTIVE", f"{candidate} already has a running paper run", missing=(candidate,))
-        if duration_seconds is not None and duration_seconds < 1:
-            raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
         now = time.time_ns()
         market_day, membership, chosen = selection(market, at, symbols, now)
         if absent := outside(membership["membership"], chosen, now):
