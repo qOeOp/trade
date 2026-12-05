@@ -28,10 +28,12 @@ type Rows = readonly Record<string, unknown>[];
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const isHttp = (link: string) => /^https?:\/\//.test(link);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+/** A numeric character reference's character; one past U+10FFFF is U+FFFD, as in HTML. */
+const codePoint = (cp: number) => String.fromCodePoint(cp <= 0x10ffff ? cp : 0xfffd);
 /** An element's text: CDATA unwrapped, character references decoded. */
 const unescape = (s: string) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
   .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, e: string) =>
-    e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? whole)
+    e[0] === "#" ? codePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? whole)
   .trim();
 const element = (xml: string, tag: string) => { const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(xml); return m ? unescape(m[1]!) : ""; };
 
