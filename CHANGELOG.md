@@ -45,6 +45,19 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.10 (2026-12-05)
+
+- The product also runs from a release bundle: a root without `.git` whose environment states the release's commit
+  in `TRADE_RELEASE_COMMIT` (40 hex) and its replay image digest in `TRADE_RELEASE_RUNTIME`, as the generated release
+  script sets them. Its runs record the stated commit as `product_commit`; research and validation gates pass without
+  git; without `--runtime` it replays on the stated image (`RUNTIME_UNAVAILABLE` when none is stated); runtime build
+  checks keep their local checks and skip origin's history. Nothing is verified against GitHub: edited unpacked
+  files or a stale bundle are not detected. A checkout ignores both variables and keeps every rule.
+- Paper: opening a long sealed run no longer reads its whole journal into the paper controller's memory. A sealed
+  run's stream now decompresses and parses its capture a block at a time and sends its first batch in parts, as a
+  running run's does. On a 1.2M-line capture the peak fell from 2.2 GiB to under 200 MiB, under the controller's
+  1 GiB limit (#4614).
+
 ## 0.6.9 (2026-12-05)
 
 - CodeQL code scanning runs as the `CodeQL` workflow instead of default setup, with the same languages, default query
