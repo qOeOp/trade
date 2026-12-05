@@ -113,3 +113,44 @@ test("an unanswered start found while the daemon is offline is asked of it once 
   assert.ok(calls.includes("GET /starts"));
   assert.equal(paper.notice.get()?.failed, true);
 });
+
+for (const code of ["LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE"]) {
+  test(`a listing the daemon refuses ${code} is not shown as current: Paper turns offline and stays so while refused (#4165)`, async () => {
+    const running = { runs: [{ paper_id: 1, candidate: "v@1", state: "running" }], running: 1, memory: null, starting: [] };
+    let refused = false;
+    const runs = async () => { if (refused) throw new ApiError(code, "down"); return running; };
+    const { paper, tick } = await reload(storage(), false, async () => ({}), runs);
+    await paper.detectPaperService();
+    assert.equal(paper.paperService.get(), "present");
+    refused = true;
+    const seen = [];
+    for (let i = 0; i < 5; i++) { await tick(); seen.push(paper.paperService.get()); }
+    assert.deepEqual(seen, ["present", "offline", "offline", "offline", "offline"], "one refusal may be a blip; the daemon's /health still answers");
+    assert.equal(paper.notice.get(), null, "the offline state says it, not a notice every poll");
+    assert.equal(paper.paperRuns.get(), running, "kept as the last facts");
+    refused = false;
+    await tick();
+    assert.equal(paper.paperService.get(), "present");
+  });
+}
+
+test("a listing refused for another reason keeps Paper present and says why", async () => {
+  const { paper } = await reload(storage(), false, async () => ({}), async () => { throw new ApiError("PAPER_FAILED", "bad"); });
+  await paper.detectPaperService();
+  assert.equal(paper.paperService.get(), "present");
+  assert.equal(paper.notice.get()?.failed, true);
+});
+
+test("a listing read after an action does not bring an offline daemon back past the check of this tab's unanswered starts", async () => {
+  const disk = storage();
+  (await reload(disk, false)).pending.pendingStart("example@1", { symbols: ["BTCUSDT"] });
+  let down = true;
+  const { paper, calls, tick } = await reload(disk, false, async () => { if (down) throw new ApiError("PAPER_UNAVAILABLE", "no answer"); return {}; });
+  await paper.detectPaperService();
+  down = false;
+  await paper.resumePaper({ paper_id: 3, candidate: "v@1", state: "unsealed" });
+  assert.equal(paper.paperService.get(), "offline", "only the next poll turns it present");
+  await tick();
+  assert.equal(paper.paperService.get(), "present");
+  assert.ok(calls.includes("GET /starts"));
+});

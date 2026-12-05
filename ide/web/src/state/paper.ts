@@ -19,8 +19,8 @@ const POLL_MS = 3000, PHONE_POLL_MS = 15_000;
 const NOTICE_MS = 6000, FAILED_MS = 30_000;
 
 /** Whether the page's server has a paper daemon (`--paper`): "absent" when it answers 404 for one, as for
- *  any service it was not given; with one, "present" while it answers and "offline" while it does not, asked again every
- *  few seconds, so the Runs page says the daemon is down instead of vanishing. */
+ *  any service it was not given; with one, "present" while it answers and "offline" while it does not (or cannot read
+ *  its runs: its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down instead of vanishing. */
 export const paperService = atom<"checking" | "absent" | "offline" | "present">("checking");
 export const paperRuns = atom<Listing | null>(null);
 /** Versions being started from this page, each with when its start was asked (ms): the server answers only
@@ -64,8 +64,13 @@ const drop = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set].filter((x) =
 // Polls the daemon goes unanswered before the page calls it offline: one may be a blip.
 const MISSES = 2;
 let missed = 0;
+/** A listing refused for these is a miss: the daemon is not answering, or cannot reach its database or Docker, so
+ *  its last listing is no longer current (the page calls it offline and keeps it as the last facts). */
+const MISSING = new Set(["PAPER_UNAVAILABLE", "LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE"]);
 
-async function refreshRuns(): Promise<void> {
+/** Reads the daemon's runs; false on a miss. A daemon not yet "present" turns offline on its first miss; only poll()
+ *  makes it present, after asking for the starts this tab left unanswered. */
+async function refreshRuns(): Promise<boolean> {
   try {
     const listing = await paperApi<Listing>("/runs");
     // A response can be lost while the server succeeds. Polling acknowledges that
@@ -74,18 +79,20 @@ async function refreshRuns(): Promise<void> {
     missed = 0;
     paperRuns.set(shared(paperRuns.get(), listing));
     if (!phoneNow() && pickWanted(listing.runs)) showRunsPage();
+    return true;
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
-    if (error instanceof ApiError && error.code === "PAPER_UNAVAILABLE") {
-      if (++missed >= MISSES) paperService.set("offline");
-      return;
+    if (error instanceof ApiError && MISSING.has(error.code)) {
+      if (++missed >= MISSES || paperService.get() !== "present") paperService.set("offline");
+      return false;
     }
     say(`Paper runs could not be read: ${errorText(error)}`, true);
+    return true;
   }
 }
 
 async function poll(): Promise<void> {
-  if (paperService.get() === "present") return refreshRuns();
+  if (paperService.get() === "present") return void await refreshRuns();
   try {
     await paperApi("/health");
   } catch (error) {
@@ -93,9 +100,8 @@ async function poll(): Promise<void> {
     paperService.set(error instanceof ApiError && error.code === "NOT_FOUND" ? "absent" : "offline");
     return;
   }
-  missed = 0;
+  if (!await refreshRuns()) return;
   paperService.set("present");
-  await refreshRuns();
   // Each time the daemon answers again (at load, or back from offline): the starts whose answer was lost,
   // except those this page is sending now.
   await Promise.all(unconfirmedStarts().filter((p) => !starting.get().has(p.candidate)).map(checkStart));
