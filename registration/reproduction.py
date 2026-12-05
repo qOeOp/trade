@@ -96,14 +96,15 @@ ANCHORS = ("precheck", "research", "validation", "history")  # the purposes a re
 def matcher(conn: db.LedgerConnection) -> Callable[[int, int], bool]:
     """`matches` for one read of many pairs. On first use it reads every trial row, then the captures and recorded table
     hashes of every trial that can be in a pair (an explore and the earlier anchors of its identity), a few batched reads
-    in place of several per trial."""
+    in place of several per trial. The captures are listing reads: only the start receipt and execution.LISTING_FILES are
+    read and hash checked; every other file, the fingerprint result included, is compared by its stored hash."""
     read: dict[str, dict] = {}
 
     def load() -> dict[str, dict]:
         if not read:
             rows = _trials(conn)
             paired = _pairable(rows)
-            read.update(records={row["trial_id"]: row for row in rows}, captures=execution.read_captures(conn, paired),
+            read.update(records={row["trial_id"]: row for row in rows}, captures=execution.read_captures(conn, paired, listing=True),
                         tables=_recorded_tables_of(conn, paired))
         return read
 
