@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { loader } from "./load.mjs";
 
 class ApiError extends Error { constructor(code, message) { super(message); this.code = code; } }
+class NoAnswer extends ApiError {}
 const atom = (value) => { const listeners = new Set(); return { get: () => value, set: (next) => { value = next; listeners.forEach((l) => l()); }, subscribe: (l) => (listeners.add(l), () => listeners.delete(l)) }; };
 
 function storage() {
@@ -27,7 +28,7 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
   const poller = {};
   const context = createContext({ window: { sessionStorage, setTimeout: () => 0 }, crypto: { randomUUID: () => `${Math.random()}` } });
   const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage"], packages: [], stubs: {
-    "lib/transport": { ApiError, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
+    "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
     "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
     "model/paperMemory": { full: () => null }, "state/phone": { phoneNow: () => false },
@@ -153,4 +154,16 @@ test("a listing read after an action does not bring an offline daemon back past 
   await tick();
   assert.equal(paper.paperService.get(), "present");
   assert.ok(calls.includes("GET /starts"));
+});
+
+test("a page whose own server does not answer does not call a paper daemon offline: it may have none (#4118)", async () => {
+  const { paper } = await reload(storage(), false, async () => { throw new NoAnswer("PAPER_UNAVAILABLE", "TypeError: Failed to fetch"); });
+  await paper.detectPaperService();
+  assert.equal(paper.paperService.get(), "checking");
+});
+
+test("a server that answers its paper daemon is down has one, and the page calls it offline", async () => {
+  const { paper } = await reload(storage(), false, async () => { throw new ApiError("PAPER_UNAVAILABLE", "connection refused"); });
+  await paper.detectPaperService();
+  assert.equal(paper.paperService.get(), "offline");
 });
