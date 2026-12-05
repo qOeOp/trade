@@ -229,9 +229,11 @@ class Observer(Strategy):
         session.cancel_open(self.cache, entries, now)
         if session.interrupting or session.rewarming:
             # Positions and their reduce-only exchange orders stay; only entries, which nothing would protect, go.
+            timed_out = session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS
+            session.awaiting_cancels = session.interrupting and bool(entries) and not timed_out
             if not entries:
                 session.node.handle().stop()
-            elif session.stop_at is not None and now - session.stop_at > STOP_GRACE_SECONDS:
+            elif timed_out:
                 session.failed = True
                 session.event("unresolved", reason="interrupt_entry_timeout", strict=False)
                 session.node.handle().stop()

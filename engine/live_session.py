@@ -52,6 +52,9 @@ class Session:
     # and the same run resumes when its runner starts again (design §3.4).
     interrupt_requested: threading.Event = field(default_factory=threading.Event)
     interrupting: bool = False
+    # An interruption whose node is not stopped: it waits for its entries' cancels (engine.live_lifecycle.Observer), and a
+    # stop that ends the run may still take the STOP path instead (observe_stop_intent, #4100).
+    awaiting_cancels: bool = False
     held_flat: bool = False  # a held resume saw the venue flat: the next start trades again
     # Binance held nothing while the native cache still held a position: the run ended there, nothing sent
     # (engine.live_connection.venue_flat_exit).
@@ -179,13 +182,13 @@ class Session:
                 self.interrupting = True
                 self.begin_stop("interrupted")
             return self.stopping
-        superseding = (self.rewarming or self.interrupting) and bool(
+        superseding = (self.rewarming or self.interrupting and self.awaiting_cancels) and bool(
             strategy_runtime.FAILURES or (self.output / "STOP").exists() or self.duration_reached())
         if superseding:
             # A stop that ends the run supersedes starting it again, or leaving it to start again (an interruption whose
             # entries' cancels are still pending, #4100): the Observer takes the STOP path and closes.
             self.failed = self.failed or self.rewarming and self.warmup_retried  # a failed warm-up not tried again
-            self.rewarming = self.interrupting = self.stopping = False
+            self.rewarming = self.interrupting = self.awaiting_cancels = self.stopping = False
         if strategy_runtime.FAILURES:
             self.failed = True
             self.begin_stop("source_failure")

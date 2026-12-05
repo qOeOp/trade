@@ -910,7 +910,7 @@ class LiveTests(unittest.TestCase):
     def test_a_stop_failure_or_lapsed_duration_while_interrupting_takes_the_stop_path(self):
         """SIGTERM begins an interruption, which leaves positions open; a STOP, a source failure or the lapsed duration
         seen while its entries' cancels are pending ends the run instead: the Observer closes, and a start killed meanwhile
-        finishes that stop (#4100)."""
+        finishes that stop (#4100). Once the interruption stopped the node, nothing would close: it stays an interruption."""
         endings = {"requested": lambda session: (self.output / "STOP").write_text("operator stop\n"),
                    "source_failure": lambda session: live.strategy_runtime.FAILURES.append({}),
                    "duration": lambda session: setattr(session, "duration_reached", lambda: True)}
@@ -926,7 +926,10 @@ class LiveTests(unittest.TestCase):
                 self.assertTrue(session.interrupting)
                 ending(session)
                 self.assertTrue(session.observe_stop_intent())
-                self.assertFalse(session.interrupting)
+                self.assertTrue(session.interrupting)  # the node may be stopped already: nothing would close then
+                session.awaiting_cancels = True  # the Observer waits for the entries' cancels (test_live_entry)
+                self.assertTrue(session.observe_stop_intent())
+                self.assertFalse(session.interrupting or session.awaiting_cancels)
                 self.assertEqual(session.failed, reason == "source_failure")
                 self.assertEqual([row["reason"] for row in self.events() if row["event"] == "stopping"],
                                  ["interrupted", reason])
