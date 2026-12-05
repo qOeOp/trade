@@ -9,8 +9,10 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 
 import pymysql
 
@@ -89,6 +91,12 @@ def ledger_service(profile: db.LedgerProfile, action: str) -> dict:
 LOG_TAIL = 40  # lines of a failed temporary service's log kept on stderr
 
 
+def _terminated(received, frame) -> None:
+    """SIGTERM out through `ledger temp`'s cleanup, as SIGINT goes; a second one must not interrupt that cleanup."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(128 + received)
+
+
 def ledger_temp(root: str | None) -> dict:
     """ledger temp: an isolated temporary ledger under the temporary root, with its own profile file,
     database name, port and service; later commands name it with --ledger <profile>."""
@@ -99,6 +107,10 @@ def ledger_temp(root: str | None) -> dict:
     root_path.mkdir(mode=0o700, parents=True)
     previous = os.environ.get("TRADE_LEDGER_HOME")
     os.environ["TRADE_LEDGER_HOME"] = str(root_path)  # the profile file is written into the new root
+    # Until the profile file names the service, only this command can stop it (#4209); a handler can be set
+    # only on the main thread.
+    main = threading.current_thread() is threading.main_thread()
+    handler = signal.signal(signal.SIGTERM, _terminated) if main else None
     try:
         created = ledger_init(name, "temporary", root_path / "s")
     except BaseException:
@@ -112,6 +124,8 @@ def ledger_temp(root: str | None) -> dict:
         shutil.rmtree(root_path, ignore_errors=True)
         raise
     finally:
+        if main:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if handler is None else handler)
         if previous is None:
             os.environ.pop("TRADE_LEDGER_HOME", None)
         else:
