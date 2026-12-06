@@ -129,8 +129,10 @@ Record a later change of the targets the user states with `line targets`, and ne
 research-round's rule for ledger text (English, structured). The targets are the reference for
 reading reports; ask for nothing else (no sizing, budgets or stages).
 
-An idea the user adds with the choice is one ordinary hypothesis in the line, through every
-research-round stage to its registration (the user's impression is conjecture), never
+An idea the user adds with the choice is one ordinary hypothesis in the line (research-round's
+hypothesis stage: retained evidence read with `evidence export`, what it leaves searched with
+`research-sources`, reasons labelled external, local or conjecture (the user's impression is
+conjecture), then publish, precheck and an independent `source review` before its registration), never
 exempt from registration or applied by editing source and replaying. A
 source the user gives is transcribed into a new root at once (research-round's template.md), never
 kept only as evidence or split into changes of this line's source; the user chooses its line.
