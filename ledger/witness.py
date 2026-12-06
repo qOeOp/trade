@@ -28,8 +28,10 @@ from shared.refusals import refuse
 
 
 # The default authorities, tried in order until one grants a token: each chains to a root pinned in
-# `tsa-roots.pem` (DigiCert Trusted Root G4, USERTrust RSA).
-TSA_URLS = ("https://timestamp.digicert.com", "https://timestamp.sectigo.com")
+# `tsa-roots.pem` (DigiCert Trusted Root G4, USERTrust RSA). DigiCert serves RFC 3161 only over plain HTTP (its
+# port 443 refuses), the one http endpoint admitted: a token's trust is its signature against the pinned roots.
+DIGICERT_HTTP = "http://timestamp.digicert.com"
+TSA_URLS = (DIGICERT_HTTP, "https://timestamp.sectigo.com")
 ROOTS = Path(__file__).with_name("tsa-roots.pem")
 ROOTS_SHA256 = "133af3571b9f12e4bd82b95ebbda550f7fbc47705c72bc5265495a270c03997e"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
@@ -151,8 +153,8 @@ def witness(conn: db.LedgerConnection, commit: str | None, tsa_url: str | None =
     verified and kept; an unreachable or refusing authority passes to the next.
     """
     urls = (tsa_url,) if tsa_url else TSA_URLS
-    if not all(url.startswith("https://") for url in urls):
-        raise ValueError("the timestamp authority endpoint must be https")
+    if not all(url.startswith("https://") or url == DIGICERT_HTTP for url in urls):
+        raise ValueError(f"the timestamp authority endpoint must be https or {DIGICERT_HTTP}")
     registered = None
     if isinstance(commit, str) and COMMIT.fullmatch(commit):
         registered = _registered(conn, commit)

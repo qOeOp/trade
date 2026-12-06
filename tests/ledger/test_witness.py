@@ -147,8 +147,9 @@ class WitnessLedgerTests(unittest.TestCase):
         self.assertEqual(caught.code, "WITNESS_INVALID")
         self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM witness WHERE commit_hash = %s",
                                           (commit,)), [(0,)])
-        with self.assertRaises(ValueError):
-            witness.witness(self.conn, commit, tsa_url="http://timestamp.example.invalid")
+        for url in ("http://timestamp.example.invalid", witness.DIGICERT_HTTP + ".example.invalid"):
+            with self.assertRaises(ValueError):
+                witness.witness(self.conn, commit, tsa_url=url)
 
     def test_an_unreachable_default_authority_passes_to_the_next(self):
         commit = self.register("fallback")
