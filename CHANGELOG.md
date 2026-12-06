@@ -46,6 +46,47 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.12 (2026-12-06)
+
+- Breaking: `paper start` stores how it chose its contracts (`scope`: `symbols` for `--symbols`, `pool` for
+  `--universe pool`, `last` for the contracts of the candidate's last research replay) in its run's `config`, and a
+  retry with the same `op_id` replays only a start declared with the same scope (and, for `symbols`, the same
+  contracts). A retry whose scope differs from the stored one is `OP_ID_CONFLICT`, even when the contracts it would
+  choose are equal, where the retry used to rebuild the earlier start's pool or read the research replays and replayed
+  whenever it could not tell. The upgrade drops retries of starts declared before it: a run without a stored scope
+  conflicts on retry; start a new operation instead (#4637).
+- Paper: the paper listing's `memory` carries `full`, why not even the smallest run fits and what frees room, as
+  `PAPER_MEMORY_FULL` says it (or null). The IDE shows it instead of deriving its own cause, which could name the
+  paper budget where the server named the host's memory (paused runs reserving beyond a lowered budget) (#4636).
+- The ten chart series primitives (equity layers, fills, closes and notes; levels, event flags, cycle band, span
+  mark, trade marks, stretch captions) share one base for what they are attached with and one pane-view helper,
+  instead of each repeating them; a test now checks every primitive's attach, detach and drawing layers. Charts
+  draw as before (#4627).
+- Dollar amounts in the IDE (market cap, volume, open interest) just below a unit no longer read as 1000 of the
+  smaller one: 999,996,000 shows as $1B, not $1000M.
+- The IDE's market-import status no longer reports `IDE_UNREACHABLE` ("Market: no status" in the status bar) when
+  the page's own server does not answer before the status was ever read, as on a page loaded during an IDE restart
+  or a release switch-over, or on an IDE started without `--market-import`; it stays unknown, as the Agent, Market
+  and Paper services do, until the server answers. A status already read still turns `IDE_UNREACHABLE`. The four
+  services now derive their presence from one function.
+- Research Details' Alpha and beta and Periods and regimes cards colour a figure by the text it prints: a figure
+  that reads zero (a close-year price P&L of +0.3 shown as `0`, a return shown as `+0.0%`) takes the zero's colour,
+  not the gain or loss colour, as every other widget does (#4628).
+- Picking another contract of a running Paper run draws its candles within about half a second instead of after a
+  read of the whole journal (about 12 s on a two-day 209-contract pool run). The Paper daemon now notes where each
+  contract's bars sit in the journal as it follows it (about 6 MB for 775,000 bars), and a contract switch reads
+  that contract's bars by those places and the rest of the journal only from the page's last mark on (#4662).
+- The Runs page's Paper chart reads a contract's bars while that contract's stream has not answered, instead of saying
+  "Waiting for the first <contract> bar". Picking another contract of a running run resumes the stream from the lines
+  the page holds, and a long journal's first batch comes only once the daemon has read it whole (about 12 s for a
+  209-contract pool after 2.5 days), so a run with thousands of bars read as if it had none (#4654).
+- A Paper stream resumed on a contract switch no longer reads on after the page has closed it. Switching through
+  several contracts of a long pool run used to leave one full journal read running per switch (about 12 s each on a
+  two-day 209-contract run). A running run's resumed stream now checks the page's last line from the nearest
+  journal mark first, then sends its first batch in parts, as a whole stream does. A sealed run's stream marks
+  each block it reads while it resumes. A page that holds the run takes in a first batch once all of it has
+  arrived, so its trades, bars and the Account view's closes no longer shrink to a first part meanwhile (#4659).
+
 ## 0.6.11 (2026-12-05)
 
 - `line history` no longer replays an invalid segment when the rerun would only repeat it. That is when its export
