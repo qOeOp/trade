@@ -97,6 +97,7 @@ class BinanceReadOnly:
         self.origin = origin or self.ORIGIN
         proxy = {"https": proxy_url} if proxy_url else {}
         self.opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler(proxy))
+        self.commission: dict[str, dict] = {}  # each contract's, read once a process (snapshot)
 
     def get(self, path: str, **params):
         if path not in self.PUBLIC | self.PRIVATE:
@@ -174,16 +175,22 @@ class BinanceReadOnly:
                 "account": self.get("/fapi/v2/account")}
 
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
-        """Actual account state and instrument filters, never simulated starting capital. Each contract's commission
-        (weight 20, the most of its reads) only with `fees`: a start's observations record it (live/compare.py), an
-        entry's or a comparison's do not need it. The reads wait for room for all of them first, so pacing never
-        spreads one observation past its 30 s (require_account_mode)."""
-        per_symbol = ["/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex"] + (["/fapi/v1/commissionRate"] if fees else [])
+        """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and
+        mark come in one read each, so an observation weighs the same (117) for one contract or hundreds and always
+        fits the half of Binance's minute a warm-up leaves (engine.rest_pace): pacing never holds it past its 30 s
+        (engine.live_observation, #4682). With `fees`, each contract's commission (weight 20 a contract, the only
+        per-contract read) too: read once a process, at its start's read (engine.live), and before that read's
+        account, so neither the start's nor a later observation's 30 s counts it; a start's observations record it
+        (live/compare.py), an entry's or a comparison's do not need it."""
+        unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
         reads = [(path, False) for path in ("/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders",
-                                            "/fapi/v1/openOrders", "/fapi/v3/positionRisk", "/fapi/v1/exchangeInfo")]
-        reads += [(path, True) for path in per_symbol] * len(symbols)
+                                            "/fapi/v1/openOrders", "/fapi/v3/positionRisk", "/fapi/v1/exchangeInfo",
+                                            "/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex")]
+        reads += [("/fapi/v1/commissionRate", True)] * len(unread)
         # each signed read first reads the venue's time (weight 1)
         rest_pace.room(self.origin, sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads))
+        for symbol in unread:
+            self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         snapshot = self.wallet()
         config = self.get("/fapi/v1/accountConfig")
         # Conditional orders, then orders, then positions: whatever triggers or fills between two reads shows up
@@ -192,23 +199,27 @@ class BinanceReadOnly:
         orders = self.get("/fapi/v1/openOrders")
         positions = self.get("/fapi/v3/positionRisk")
         exchange = self.get("/fapi/v1/exchangeInfo")
+        settings = self.get("/fapi/v1/symbolConfig")
+        marks = self.get("/fapi/v1/premiumIndex")
         terms = {}
         for symbol in symbols:
             try:
                 rows = [row for row in exchange["symbols"] if row["symbol"] == symbol]
+                config_rows = [row for row in settings if row["symbol"] == symbol]
+                mark_rows = [row for row in marks if row["symbol"] == symbol]
             except (KeyError, TypeError) as exc:
-                raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply a complete instrument list") from exc
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", "the venue did not supply a complete instrument list, "
+                                                       "settings or marks") from exc
             if len(rows) != 1:
                 raise Refusal("LIVE_INSTRUMENT_UNKNOWN", f"Binance has no unique USD-M instrument {symbol}")
-            terms[symbol] = {
-                "instrument": rows[0], "config": self.get("/fapi/v1/symbolConfig", symbol=symbol),
-                "mark": self.get("/fapi/v1/premiumIndex", symbol=symbol),
-            }
+            if len(mark_rows) != 1:
+                raise Refusal("LIVE_ACCOUNT_RESPONSE", f"the venue did not supply a unique mark price of {symbol}")
+            # Settings as Binance answers a read for this contract alone: require_account_mode wants exactly one row.
+            terms[symbol] = {"instrument": rows[0], "config": config_rows, "mark": mark_rows[0]}
             if fees:
-                terms[symbol]["commission"] = self.get("/fapi/v1/commissionRate", symbol=symbol)
+                terms[symbol]["commission"] = self.commission[symbol]
         return {**snapshot, "config": config, "positions": positions, "orders": orders, "algo_orders": algos,
                 "symbols": terms}
-
 
 def require_clock(snapshot: dict) -> None:
     """The venue accepts timestamp < serverTime + 1000 and serverTime - timestamp <= recvWindow. Only bounds are
