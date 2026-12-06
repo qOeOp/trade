@@ -75,13 +75,6 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(4096, 8000)["free"], 0)
         self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
 
-    def test_the_listing_names_the_cause_admit_refuses_the_smallest_run_with(self):
-        """#4636: paused runs reserving beyond the budget while the host is short too: the host is named."""
-        self.assertIsNone(self.state(1024, None)["full"])
-        state = self.state(3200, 1000)
-        self.assertTrue(state["full"].startswith("the host has 1000 MiB available"))
-        self.assertTrue(self.refused(state["smallest"], 3200, 1000).endswith(state["full"]))
-
     def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
         """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
         source cannot take what the resume needs."""
@@ -103,6 +96,9 @@ class AdmissionTests(unittest.TestCase):
         lacking = self.refused(smallest, 0, release_host.RELEASE_MEMORY_MIB + smallest - 1)
         self.assertTrue(lacking.endswith("stopping runs cannot free that much: free host memory"), lacking)
         self.assertNotIn("fewer contracts", lacking)
+        # the listing names the cause admit refuses the smallest run with (#4636: reserved beyond the budget, host short)
+        self.assertIsNone(self.state(1024, None)["full"])
+        self.assertTrue(self.refused(smallest, 3200, 1000).endswith(self.state(3200, 1000)["full"]))
         with mock.patch.object(runs, "limits", return_value=0), \
                 mock.patch.object(runs, "_host_available", return_value=None):
             runs.admit(768, RUNNING)

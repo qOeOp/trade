@@ -144,10 +144,10 @@ def memory_state(present: list[dict], paused: Collection[int] = ()) -> dict:
     reserved = limits([item["name"] for item in present if item["running"] or item["paper_id"] in paused])
     host = _host_available()
     free = total - reserved if host is None else min(total - reserved, host - RELEASE_MEMORY_MIB)
+    smallest = mib(runner_memory(1)) + mib(EGRESS_MEMORY)
     state = {"budget": total, "reserved": reserved, "host_available": host, "headroom": RELEASE_MEMORY_MIB,
-             "free": max(free, 0),
-             "smallest": mib(runner_memory(1)) + mib(EGRESS_MEMORY)}
-    return state | {"full": shortfall(state["smallest"], state)}
+             "free": max(free, 0), "smallest": smallest}
+    return state | {"full": shortfall(smallest, state)}
 
 
 def shortfall(need: int, state: dict) -> str | None:
