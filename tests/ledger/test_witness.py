@@ -210,6 +210,8 @@ class WitnessLedgerTests(unittest.TestCase):
         self.assertNotIn(first, [item["commit"] for item in synced["witnessed"]])
         self.assertGreaterEqual(synced["already"], 1)
         self.assertEqual(witness.sync_witness(self.conn)["witnessed"], [])
+        with self.assertRaises(ValueError):
+            witness.sync_witness(self.conn, "http://timestamp.example.invalid")
 
     def ahead(self, commits: dict[str, timedelta]):
         """Patch the registration lookup so each named commit's created_at reads as its Dolt host ahead by that much."""
