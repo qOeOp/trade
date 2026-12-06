@@ -63,3 +63,7 @@ export function loader({ stubs = {}, sources = true, packages = true, context } 
 
 /** The exports of `path` (under src/) in a module map of its own; `options` as loader() takes them. */
 export const namespace = (path, options) => loader(options).namespace(path);
+
+// A span reading `text` whose class list holds each tone class, in any order beside any layout class.
+export const toned = (text, ...tones) =>
+  `<span class="${tones.map((t) => `(?=[^"]*(?<![\\w-])${t.replace(/[.:]/g, "\\$&")}(?![\\w-]))`).join("")}[^"]*">${text}</span>`;

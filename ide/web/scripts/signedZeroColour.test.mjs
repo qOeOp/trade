@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { createElement } from "react";
 import { Tooltip } from "radix-ui";
 import { renderToStaticMarkup } from "react-dom/server";
-import { namespace } from "./load.mjs";
+import { namespace, toned } from "./load.mjs";
 
 const html = (el) => renderToStaticMarkup(createElement(Tooltip.Provider, null, el));
 const { pnlClass } = await namespace("theme/roles.ts");
@@ -33,9 +33,9 @@ test("the profit and loss card's return reads 0.00% with no arrow or colour", as
   const card = (ret, net) => html(createElement(PnlBridge, { a: { starting: 10000, equity: 10000 + net, net, ret, gross: 0, fees: 0, funding: 0, open: 0, drawdown: null, maxDrawdown: null, path: [] },
     b: { trades: [], gross: 0, costs: [], net, dp: 2 } }));
   const zero = card(-0.0000001, -0.001);
-  assert.match(zero, /<span class="font-semibold text-fg-muted">0\.00%<\/span>/);
-  assert.match(zero, /<span class="text-right text-fg-muted font-semibold">0\.00<\/span>/, "the Net row too");
-  assert.match(card(-0.0001, -1), /<span class="font-semibold text-pnl-down">↓0\.01%<\/span>/);
+  assert.match(zero, new RegExp(toned("0\\.00%", "font-semibold", "text-fg-muted")));
+  assert.match(zero, new RegExp(toned("0\\.00", "font-semibold", "text-fg-muted")), "the Net row too");
+  assert.match(card(-0.0001, -1), new RegExp(toned("↓0\\.01%", "font-semibold", "text-pnl-down")));
 });
 
 test("the market's signed figures: a funding rate that reads 0.0000% and a change that reads 0.0% are neutral", async () => {
