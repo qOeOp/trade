@@ -59,6 +59,7 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
     trades = minutes = adjustments = changes = 0
     gaps: list[np.ndarray] = []
     bid, ask = state.bid, state.ask
+    starts = (0, True)  # the day's first agg_trade_id and whether it follows the day before
     for batch in day:
         if not batch.num_rows:
             continue
@@ -71,11 +72,8 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
         # first row against the day before.
         if before is None:
             joined, at_times, at_firsts, at_lasts = ids, times, firsts, lasts
-            if not aggtrades.follows(state.last_id, state.last_time, state.last_trade, int(ids[0]), int(times[0]),
-                                     int(firsts[0])):
-                faults.setdefault(0, refuse(
-                    "SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (the day starts at agg_trade_id "
-                    f"{int(ids[0])}, the day before ended at {state.last_id})", missing=(label,)))
+            starts = (int(ids[0]), aggtrades.follows(state.last_id, state.last_time, state.last_trade, int(ids[0]),
+                                                     int(times[0]), int(firsts[0])))
         else:
             joined, at_times, at_firsts, at_lasts = (np.concatenate(([value], column)) for value, column in
                                                      zip(before, (ids, times, firsts, lasts), strict=True))
@@ -137,6 +135,10 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
             names=["agg_trade_id", "ts", "bid", "ask"])
     if not trades:
         raise refuse("SOURCE_SHAPE", f"{label}: no trades", missing=(label,))
+    if not starts[1]:  # named after a break within the day, as a day read whole names it
+        faults.setdefault(0, refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (the day starts at "
+                                    f"agg_trade_id {starts[0]}, the day before ended at {state.last_id})",
+                                    missing=(label,)))
     if faults:
         raise faults[min(faults)]
     assert before is not None

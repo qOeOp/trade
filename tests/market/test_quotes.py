@@ -82,6 +82,15 @@ class RuleTests(unittest.TestCase):
                                  "day 3", error=Refusal).code, "SEQUENCE_GAP")
         self.assertEqual(refused(derived, table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False)]),
                                  Decimal("0.01"), quotes.State(), "t", error=Refusal).code, "SOURCE_SHAPE")
+        # Read whole or batch by batch, a gap refuses before a time reversal and is named where it is within the day.
+        both = table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False), (3, "100.02", 3_000, True),
+                      (5, "100.03", 4_000, False)])
+        for size in (None, 2, 1):
+            caught = refused(derived, both, Decimal("0.01"), quotes.State(), "t", size)
+            self.assertEqual((caught.code, "after agg_trade_id 3 comes 5" in str(caught)), ("SEQUENCE_GAP", True))
+        caught = refused(derived, table([(9, "100.00", 1_000, True), (11, "100.01", 2_000, False)]), Decimal("0.01"),
+                         state, "day 4", 1)
+        self.assertIn("after agg_trade_id 9 comes 11", str(caught))
 
     def test_a_repeated_id_feeds_a_later_distinct_trade_and_any_other_repeat_refuses(self):
         state = quotes.State()
@@ -161,16 +170,6 @@ class RuleTests(unittest.TestCase):
         whole = derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t")
         with patch.object(quotes, "CHUNK", 7):
             self.assertEqual(derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t", 333), whole)
-
-    def test_a_days_refusal_is_the_first_in_precedence_whichever_batch_holds_it(self):
-        """A time reversal in the day's first batch and an id gap in a later one refuse as the gap, as a day read
-        whole does."""
-        day = table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False), (3, "100.02", 3_000, True),
-                     (5, "100.03", 4_000, False)])
-        for size in (None, 2, 1):
-            with self.subTest(size=size):
-                caught = refused(derived, day, Decimal("0.01"), quotes.State(), "t", size)
-                self.assertEqual((caught.code, "after agg_trade_id 3 comes 5" in str(caught)), ("SEQUENCE_GAP", True))
 
     def test_a_chunk_boundary_never_splits_one_millisecond(self):
         """Several states in one millisecond (a trade burst) straddling the writer's chunk size land in one catalog
