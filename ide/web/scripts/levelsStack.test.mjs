@@ -52,4 +52,6 @@ test("a last price off the scale is pinned at that edge with an arrow to it", ()
   assert.deepEqual(text(150), ["↑ 150"]);
   assert.deepEqual(text(50), ["↓ 50"]);
   assert.deepEqual(text(80), ["80"]);
+  const pinned = make([], 150, "0:42");
+  assert.deepEqual([pinned.tags(), pinned.priceAxisViews().map((v) => v.text())], [[8.5], ["↑ 150"]], "no countdown under a pinned last price");
 });
