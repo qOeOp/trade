@@ -1,5 +1,5 @@
 // The phone's Stop sheet starts over each time it opens: after a refused stop, Request stop… again offers Hold to stop,
-// and a stop Live has recorded is not asked again.
+// one still on its way shows its progress, and a stop Live has recorded is not asked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loader } from "./load.mjs";
@@ -30,12 +30,12 @@ const text = (node) => !node || typeof node === "boolean" ? "" : typeof node !==
   : Array.isArray(node) ? node.map(text).join("") : text(node.props?.children);
 
 async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
-  const { useState, render } = hooks(), sent = [];
+  const { useState, render } = hooks(), sent = [], action = { busy: false, failed: false, submit: (f) => f() };
   const Sheet = () => null, HoldButton = () => null;
   const { StopSheet } = await loader({ stubs: {
     react: { useState },
     "ui/Sheet": { Sheet }, "ui/HoldButton": { HoldButton }, "ui/chat/Field": { FormButton: () => null },
-    "widgets/live/LiveActionState": { useLiveAction: () => ({ busy: false, failed: false, submit: (f) => f() }), LiveActionFailure: () => null },
+    "widgets/live/LiveActionState": { useLiveAction: () => action, LiveActionFailure: () => null },
     "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null }, "lib/paperApi": { fixed: String },
     "model/runSnapshot": { liveSnapshot: () => ({ held: [], entries: [], status: { word: "Running" } }) },
     "state/liveTrading": { useLiveTrading: () => ({ view, actions: { stop: (id) => {
@@ -45,7 +45,7 @@ async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
     "state/market": { useSnapshot: () => null }, "shell/phone/RunCards": { Version: ({ name }) => name },
   } }).namespace("shell/phone/StopSheet.tsx");
   const show = (open) => { const { props } = render(StopSheet, { run, open, onClose() {} }); return { title: props.title, hold: find(props.children, HoldButton), text: text(props.children) }; };
-  return { show, sent };
+  return { show, sent, action };
 }
 
 const stop = (id, outcome) => ({ request_id: id, action: "stop", target: { run_id: "r1" }, outcome });
@@ -62,10 +62,15 @@ test("after a refused stop, opening the sheet again offers Hold to stop", async 
   assert.ok(again.hold, "Hold to stop is offered again");
 });
 
-test("a stop Live has recorded is not offered again when the sheet reopens", async () => {
-  const run = { id: "r1", candidate: "a@1", ended: false, stopRequested: false }, { show } = await sheet({ requests: [] }, run);
+test("a stop still on its way shows its progress when the sheet reopens", async () => {
+  const { show, action } = await sheet({ requests: [] });
   show(true).hold.props.onHeld();
+  action.busy = true;
   show(false);
-  run.stopRequested = true;
+  assert.equal(show(true).title, "Stopping the Live run");
+});
+
+test("a stop Live has recorded is not offered again", async () => {
+  const { show } = await sheet({ requests: [] }, { id: "r1", candidate: "a@1", ended: false, stopRequested: true });
   assert.equal(show(true).hold.props.disabled, true);
 });

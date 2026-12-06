@@ -29,10 +29,11 @@ function steps(run: LiveRun, outcome: string | undefined, { held, entries, statu
 }
 
 /** The sheet Request stop… opens: what stopping does now, held for 1.5 s to send; then where the stop is. Each opening
- *  starts at the question again, so a refused stop can be held again; a stop Live has recorded is not asked again. */
+ *  starts at the question again unless a stop is still on its way, so a refused stop can be held again; a stop Live
+ *  has recorded is not asked again. */
 export function StopSheet({ run, open, onClose }: { run: LiveRun; open: boolean; onClose: () => void }) {
   const { view, actions } = useLiveTrading(), action = useLiveAction(), [sent, setSent] = useState(false), [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) { setWasOpen(open); if (open) setSent(false); }
+  if (open !== wasOpen) { setWasOpen(open); if (open) setSent(action.busy); }
   const snap = liveSnapshot(run, useSnapshot()?.coins);
   const request = [...view.requests].reverse().find((r) => r.action === "stop" && r.target.run_id === run.id);
   const send = () => { setSent(true); void action.submit(() => actions.stop?.(run.id)); };
