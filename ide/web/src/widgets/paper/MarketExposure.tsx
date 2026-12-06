@@ -1,11 +1,13 @@
 import { Fragment, type ReactNode } from "react";
-import { MISSING, pct, signedPct } from "../../lib/format";
+import { change, MISSING, pct, signedPct } from "../../lib/format";
 import { fixed, signed } from "../../lib/paperApi";
 import type { MarketExposure as ExposureRow, PeriodBreakdown } from "../../model/backtest";
+import { pnlClass } from "../../theme/roles";
 import { Section } from "../../ui/Section";
 import { Tip } from "../../ui/Tip";
 
-const tone = (v: number | null) => (v === null || v === 0 ? "text-fg-muted" : v > 0 ? "text-pnl-up" : "text-pnl-down");
+/** The P&L colour of a fraction printed in percent to `digits` places: zero's colour when the text reads zero. */
+const pctClass = (v: number | null, digits: number) => pnlClass(v === null ? null : v * 100, digits);
 
 /** A column heading, with its explanation on hover when it has one. */
 function Head({ tip, right = false, children }: { tip?: string; right?: boolean; children: ReactNode }) {
@@ -13,8 +15,7 @@ function Head({ tip, right = false, children }: { tip?: string; right?: boolean;
   return tip ? <Tip content={tip}>{label}</Tip> : label;
 }
 
-const dailyAlpha = (alpha: number | null) =>
-  alpha === null ? MISSING : `${alpha > 0 ? "+" : alpha < 0 ? "−" : ""}${Math.abs(alpha * 100).toFixed(3)}%/d`;
+const dailyAlpha = (alpha: number | null) => (alpha === null ? MISSING : `${change(alpha * 100, 3)}/d`);
 
 /** One benchmark's return split bar: when Alpha and Beta share the same sign, a stacked proportional bar;
  *  when they pull in opposite directions, a zero-centred bar showing Beta vs Alpha around 0. Alpha is drawn
@@ -85,7 +86,7 @@ export function MarketExposure({ rows }: { rows: readonly ExposureRow[] }) {
               <Fragment key={r.benchmark}>
                 <span className="truncate text-fg-muted" title={r.note ?? undefined}>{r.label}</span>
                 <span className="text-right text-fg">{r.beta === null ? MISSING : r.beta.toFixed(2)}</span>
-                <span className={`text-right ${tone(r.betaReturn)}`}>{signedPct(r.betaReturn, 1)}</span>
+                <span className={`text-right ${pctClass(r.betaReturn, 1)}`}>{signedPct(r.betaReturn, 1)}</span>
                 <span className="text-right font-medium text-fg">{signedPct(r.alphaReturn, 1)}</span>
                 <span className="text-right text-fg"
                       title={r.alphaSe !== null ? `SE ${(r.alphaSe * 100).toFixed(3)}%/d` : undefined}>{dailyAlpha(r.alpha)}</span>
@@ -117,8 +118,8 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Fragment key={g.regime}>
                 <span className="text-fg-muted">{g.label}</span>
                 <span className="text-right text-fg-muted">{g.days}</span>
-                <span className={`text-right ${tone(g.dailyReturn)}`}>{dailyAlpha(g.dailyReturn)}</span>
-                <span className={`text-right font-medium ${tone(g.totalReturn)}`}>{signedPct(g.totalReturn, 1)}</span>
+                <span className={`text-right ${pctClass(g.dailyReturn, 3)}`}>{dailyAlpha(g.dailyReturn)}</span>
+                <span className={`text-right font-medium ${pctClass(g.totalReturn, 1)}`}>{signedPct(g.totalReturn, 1)}</span>
               </Fragment>
             ))}
           </div>
@@ -131,7 +132,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
             {p.devYears.map((y) => (
               <Fragment key={y.start}>
                 <span className="text-fg-muted">{y.start} – {y.end}</span>
-                <span className={`text-right font-medium ${tone(y.ret)}`}>{signedPct(y.ret, 1)}</span>
+                <span className={`text-right font-medium ${pctClass(y.ret, 1)}`}>{signedPct(y.ret, 1)}</span>
                 <span className="text-right text-fg-muted">{pct(y.drawdown)}</span>
               </Fragment>
             ))}
@@ -144,7 +145,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
             {p.devQuarters.map((q) => (
               <Fragment key={q.start}>
                 <span className="text-fg-muted">{q.start} – {q.end}{q.partial && <span className="text-fg-faint"> (part)</span>}</span>
-                <span className={`text-right font-medium ${tone(q.ret)}`}>{signedPct(q.ret, 1)}</span>
+                <span className={`text-right font-medium ${pctClass(q.ret, 1)}`}>{signedPct(q.ret, 1)}</span>
               </Fragment>
             ))}
           </div>
@@ -160,7 +161,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Fragment key={y.year}>
                 <span className="text-fg-muted">{y.year}</span>
                 <span className="text-right text-fg-muted">{y.closed}</span>
-                <span className={`text-right font-medium ${tone(y.price)}`}>{signed(y.price, 0)}</span>
+                <span className={`text-right font-medium ${pnlClass(y.price, 0)}`}>{signed(y.price, 0)}</span>
                 <span className="text-right text-fg-muted">{fixed(y.fees, 2) ?? MISSING}</span>
                 <span className="text-right text-fg-muted">{signed(y.funding, 2)}</span>
               </Fragment>
@@ -179,7 +180,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Tip content="Compounded return left after removing up to five daily log returns in the direction of their total: the largest when the total is positive or zero, the smallest when it is negative">
                 <span className="text-fg-muted">Ex top 5 days</span>
               </Tip>
-              <span className={`text-right ${tone(Math.expm1(p.residualAfterTop5Days))}`}>{signedPct(Math.expm1(p.residualAfterTop5Days), 1)}</span>
+              <span className={`text-right ${pctClass(Math.expm1(p.residualAfterTop5Days), 1)}`}>{signedPct(Math.expm1(p.residualAfterTop5Days), 1)}</span>
             </>
           )}
           {p.exBestYearAnnual !== null && (
@@ -187,7 +188,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Tip content="The window's annual return over its days without the best whole development year">
                 <span className="text-fg-muted">Ex best year (annualized)</span>
               </Tip>
-              <span className={`text-right ${tone(p.exBestYearAnnual)}`}>{signedPct(p.exBestYearAnnual, 1)}</span>
+              <span className={`text-right ${pctClass(p.exBestYearAnnual, 1)}`}>{signedPct(p.exBestYearAnnual, 1)}</span>
             </>
           )}
           {p.worstQuarter !== null && (
@@ -195,7 +196,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Tip content="The lowest return of a whole development quarter; a part quarter is left out">
                 <span className="text-fg-muted">Worst whole quarter</span>
               </Tip>
-              <span className={`text-right ${tone(p.worstQuarter)}`}>{signedPct(p.worstQuarter, 1)}</span>
+              <span className={`text-right ${pctClass(p.worstQuarter, 1)}`}>{signedPct(p.worstQuarter, 1)}</span>
             </>
           )}
           {p.exBestQuarterAnnual !== null && (
@@ -203,7 +204,7 @@ export function PeriodsAndRegimes({ p }: { p: PeriodBreakdown }) {
               <Tip content="The window's annual return over its days without the best whole development quarter">
                 <span className="text-fg-muted">Ex best quarter (annualized)</span>
               </Tip>
-              <span className={`text-right ${tone(p.exBestQuarterAnnual)}`}>{signedPct(p.exBestQuarterAnnual, 1)}</span>
+              <span className={`text-right ${pctClass(p.exBestQuarterAnnual, 1)}`}>{signedPct(p.exBestQuarterAnnual, 1)}</span>
             </>
           )}
           {(p.upMonthNotional !== null || p.downMonthNotional !== null) && (
