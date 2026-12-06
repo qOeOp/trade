@@ -20,7 +20,7 @@ from typing import Any
 
 from engine.config import Refusal as EngineRefusal
 from engine.live_errors import LiveRefusal
-from engine.live_stop import ENDED_EVENTS, begun_stop, first_stop
+from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from shared.errors import Refusal
@@ -571,7 +571,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     """Start the run's runner once. `launch_requested` (with `request_id`) is durable before `docker run`, so the same
     request never starts a second one (sent_locked). While the latest launch's container cannot be found and was not
     recycled, nothing new is launched: it may still be alive."""
-    if mode not in state.MODES:
+    if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     directory, manifest = read_manifest(root, run_id)
     if mode == "run" and not manifest["evidence"]:

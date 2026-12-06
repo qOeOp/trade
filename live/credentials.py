@@ -19,6 +19,7 @@ import stat
 import time
 
 from engine.live_errors import LiveRefusal
+from engine.live_stop import MODES
 from live import configuration, runs, state
 
 
@@ -296,7 +297,7 @@ def prepare_path_locked(root: Path, environment: str, expected_ref: str) -> Path
 
 
 def run_path_locked(root: Path, run_id: str, mode: str) -> Path:
-    if mode not in state.MODES:
+    if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     matches = [item for item in _runs(root) if item[0] == run_id]
     if len(matches) != 1:

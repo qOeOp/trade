@@ -16,7 +16,6 @@ from engine.live_errors import LiveRefusal
 
 
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")
-MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live --mode)
 
 
 def fail(code: str, message: str):

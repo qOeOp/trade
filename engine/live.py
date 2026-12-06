@@ -40,7 +40,7 @@ from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, read_cre
 from engine.live_records import contract, journal, keep, pending_orders, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
-from engine.live_stop import ENDED_EVENTS
+from engine.live_stop import ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
 from engine import binance_ban, live_brake, live_held
@@ -385,7 +385,7 @@ def main(argv=None) -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--credentials-file", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--mode", choices=("preflight", "run", "reconcile"), required=True)
+    parser.add_argument("--mode", choices=MODES, required=True)
     args = parser.parse_args(argv)
     try:
         return execute(args)

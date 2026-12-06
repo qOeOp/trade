@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from engine.live_stop import MODES
 from runtime import container
 from live import state
 
@@ -109,7 +110,7 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
         expected_mounts = {"/reports": (str((directory / "egress").resolve()), True)}
         expected_command = ["-m", "engine.egress", *egress_argv(manifest)]
     else:
-        if role != "runner" or mode not in state.MODES or not credentials_path:
+        if role != "runner" or mode not in MODES or not credentials_path:
             raise state.fail("LIVE_IDENTITY_CHANGED", "the retained launch lacks its complete execution binding")
         expected_mounts = {"/inputs": (str((directory / "inputs").resolve()), False),
                            "/reports": (str((directory / "out").resolve()), True),
