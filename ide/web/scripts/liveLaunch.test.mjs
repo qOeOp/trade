@@ -288,6 +288,11 @@ test("targets are shown with their answer but never hold back the start; another
   const busy = columns(view({ runs: [other] }), checked());
   assert.match(row(busy, "alone").reason, /web-other still holds the account/);
   assert.equal(model.ready(busy), false);
+  // An unresolved run whose custody sample is missing (account_owned null, live/views.py) still holds it.
+  const unresolved = { ...checked(), id: "web-lost", running: false, hostState: "unresolved", accountOwned: null };
+  const lost = columns(view({ runs: [unresolved] }), checked());
+  assert.match(row(lost, "alone").reason, /web-lost still holds the account/);
+  assert.equal(model.ready(lost), false);
   const brake = (percent) => row(columns(view(), checked(), { edits: { drawdown_brake: percent } }), "drawdown_brake").mark;
   assert.deepEqual(["10", "15", "15.5", "0", "x"].map(brake), ["pass", "pass", "fail", "fail", "fail"], "only tighter than the target");
 });

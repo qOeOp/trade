@@ -192,6 +192,11 @@ test("the latest comparison and the continuous facts read the control's records 
     { day: "2026-11-12", text: "0 of 9 unexplained", attention: false });
   assert.deepEqual(mapped({ day: "2026-11-12", state: "done", unexplained_count: 2, measures: { groups: 9 } }).compared,
     { day: "2026-11-12", text: "2 of 9 unexplained", attention: true });
+  assert.deepEqual(mapped({ day: "2026-11-12", state: "done", unexplained_count: 1, measures: { groups: 9 } }).compared,
+    { day: "2026-11-12", text: "1 of 9 unexplained", attention: true }, "one unexplained decision needs attention");
+  // One failed day is not yet a mark; two running is (live/notify.py: "failing two days running").
+  assert.deepEqual(mapped({ day: "2026-11-12", state: "failed", code: "LIVE_COMPARE_EMPTY", failures: 1 }).compared,
+    { day: "2026-11-12", text: "failed (LIVE_COMPARE_EMPTY)", attention: false });
   assert.deepEqual(mapped({ day: "2026-11-12", state: "failed", code: "LIVE_COMPARE_EMPTY", failures: 2 }).compared,
     { day: "2026-11-12", text: "failed (LIVE_COMPARE_EMPTY), 2 days running", attention: true });
   assert.equal(mapped({ day: "2026-11-12", state: "waiting" }).compared.text, "waiting for the market");
