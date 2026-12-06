@@ -166,10 +166,11 @@ def shortfall(need: int, state: dict) -> str | None:
         fix = []
         if need > smallest and smallest <= min(room, state["budget"]):
             fix.append("name fewer contracts")
-        if need <= room:
-            fix.append(f"raise {BUDGET_ENV}")
+        # a run no smaller than this one fits only once both limits it exceeds are raised
+        grow = [f"raise {BUDGET_ENV}"] if need > state["budget"] else []
         if need > room:
-            fix.append("free host memory")  # a run no smaller than this one would not fit either
+            grow.append("free host memory")
+        fix.append(" and ".join(grow))
         then = "stopping runs cannot free that much: " + " or ".join(fix)
     return f"{why}; {then}"
 

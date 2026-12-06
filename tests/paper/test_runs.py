@@ -213,8 +213,11 @@ class AdmissionTests(unittest.TestCase):
         # what stopping every run cannot admit asks for fewer contracts, or a larger budget where the host has room
         self.assertIn("stop a run first", self.refused(2048, 1024, 3500))
         self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, None))
-        self.assertTrue(self.refused(4096, 0, 4763).endswith(
+        self.assertTrue(self.refused(3072, 0, 4763).endswith(
             "stopping runs cannot free that much: name fewer contracts or free host memory"))
+        # #4687: beyond both the budget and the host's room, freeing host memory alone still leaves the budget short
+        self.assertTrue(self.refused(4096, 0, 4763).endswith(
+            f"stopping runs cannot free that much: name fewer contracts or raise {runs.BUDGET_ENV} and free host memory"))
         # the smallest run cannot be named smaller: only more host memory (or a larger budget) helps
         smallest = runs.mib(runs.runner_memory(1)) + runs.mib(runs.EGRESS_MEMORY)
         lacking = self.refused(smallest, 0, release_host.RELEASE_MEMORY_MIB + smallest - 1)
