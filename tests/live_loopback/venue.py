@@ -33,6 +33,8 @@ import time
 import urllib.parse
 
 MINUTE_MS = 60_000
+FUNDING_MS = 28_800_000  # the venue's contracts settle funding every 8 hours (fundingInfo), at 00:00, 08:00 and 16:00 UTC
+UNIT_MS = {"m": MINUTE_MS, "h": 60 * MINUTE_MS, "d": 1_440 * MINUTE_MS}
 UNSCHEDULED_MS = 4_133_404_800_000  # Binance's deliveryDate of a perpetual with no delisting scheduled
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 TAKER = Decimal("0.0005")
@@ -387,9 +389,52 @@ class Venue:
                 for symbol in list(self.terms):
                     self._mark(symbol)
 
-    def kline_row(self, symbol: str, start_ms: int, bar: Bar) -> list:
+    def kline_row(self, symbol: str, start_ms: int, bar: Bar, step_ms: int = MINUTE_MS) -> list:
         return [start_ms, text(bar.open), text(bar.high), text(bar.low), text(bar.close), text(bar.volume),
-                start_ms + MINUTE_MS - 1, text(bar.close * bar.volume), 1, "0", "0", "0"]
+                start_ms + step_ms - 1, text(bar.close * bar.volume), 1, "0", "0", "0"]
+
+    def _klines(self, params: dict) -> tuple[int, object]:
+        """GET /fapi/v1/klines as Binance documents it: `interval` is required; klines are identified by their open
+        time and answered ascending, those that open in [startTime, endTime] (the one still open included), the first
+        `limit` (default 500, max 1500) from startTime, or the latest `limit` up to endTime (or now) without it."""
+        symbol, interval = params.get("symbol"), str(params.get("interval", ""))
+        if symbol not in self.terms:
+            return 400, {"code": -1121, "msg": "Invalid symbol."}
+        unit, count = interval[-1:], interval[:-1]
+        if unit not in UNIT_MS or not count.isdigit() or int(count) < 1:
+            return 400, {"code": -1120, "msg": "Invalid interval."}
+        step = int(count) * UNIT_MS[unit]
+        limit = min(int(params.get("limit", 500)), 1500)
+        end = min(int(params.get("endTime", now_ms())), now_ms()) // step * step
+        if "startTime" in params:
+            first = -(-int(params["startTime"]) // step) * step
+            opens = range(first, min(end, first + (limit - 1) * step) + 1, step)
+        else:
+            opens = range(max(end - (limit - 1) * step, 0), end + 1, step)
+        price = self.last[symbol]
+        return 200, [self.kline_row(symbol, at, Bar(price, price, price, price, Decimal(1)), step) for at in opens]
+
+    def _funding_rates(self, params: dict) -> tuple[int, object]:
+        """GET /fapi/v1/fundingRate as Binance documents it: `symbol` is optional (every contract's settlements when
+        absent, in time order); startTime and endTime are inclusive; ascending; the first `limit` (default 100, max
+        1000) rows from startTime, or the latest `limit` up to endTime (or now) without it."""
+        symbol = params.get("symbol")
+        if symbol is not None and symbol not in self.terms:
+            return 400, {"code": -1121, "msg": "Invalid symbol."}
+        names = [symbol] if symbol else sorted(self.terms)
+        limit = min(int(params.get("limit", 100)), 1000)
+        end = min(int(params.get("endTime", now_ms())), now_ms()) // FUNDING_MS * FUNDING_MS
+        times_needed = -(-limit // len(names)) if names else 0
+        if "startTime" in params:
+            first = -(-int(params["startTime"]) // FUNDING_MS) * FUNDING_MS
+            times = range(first, min(end, first + (times_needed - 1) * FUNDING_MS) + 1, FUNDING_MS)
+            pick = slice(None, limit)
+        else:
+            times = range(max(end - (times_needed - 1) * FUNDING_MS, 0), end + 1, FUNDING_MS)
+            pick = slice(-limit, None) if limit else slice(0)
+        rows = [{"symbol": name, "fundingTime": at, "fundingRate": "0.0001", "markPrice": text(self.last[name])}
+                for at in times for name in names]
+        return 200, rows[pick]
 
     def _kline(self, symbol: str, start_ms: int, bar: Bar) -> None:
         stamp = now_ms()
@@ -518,22 +563,13 @@ class Venue:
             if path == "/fapi/v1/premiumIndex":
                 rows = [{"symbol": name, "markPrice": text(self.last[name]), "indexPrice": text(self.last[name]),
                          "estimatedSettlePrice": text(self.last[name]), "lastFundingRate": "0.0001",
-                         "interestRate": "0.0001", "nextFundingTime": (now_ms() // 28_800_000 + 1) * 28_800_000,
+                         "interestRate": "0.0001", "nextFundingTime": (now_ms() // FUNDING_MS + 1) * FUNDING_MS,
                          "time": now_ms()} for name in self.terms if symbol in (None, name)]
                 return 200, rows[0] if symbol else rows
             if path == "/fapi/v1/klines":
-                start = int(params.get("startTime", now_ms() - 1500 * MINUTE_MS)) // MINUTE_MS * MINUTE_MS
-                end = min(int(params.get("endTime", now_ms())), now_ms() // MINUTE_MS * MINUTE_MS - 1)
-                limit = int(params.get("limit", 500))
-                price = self.last[symbol]
-                return 200, [self.kline_row(symbol, at, Bar(price, price, price, price, Decimal(1)))
-                             for at in range(start, end - MINUTE_MS + 2, MINUTE_MS)][:limit]
+                return self._klines(params)
             if path == "/fapi/v1/fundingRate":
-                end = int(params.get("endTime", now_ms()))
-                last = end // 28_800_000 * 28_800_000
-                count = int(params.get("limit", 100))
-                return 200, [{"symbol": symbol, "fundingTime": last - index * 28_800_000, "fundingRate": "0.0001",
-                              "markPrice": text(self.last[symbol])} for index in reversed(range(count))]
+                return self._funding_rates(params)
             if path == "/fapi/v1/fundingInfo":
                 return 200, [{"symbol": name, "fundingIntervalHours": 8, "adjustedFundingRateCap": "0.003",
                               "adjustedFundingRateFloor": "-0.003", "disclaimer": False} for name in self.terms]
