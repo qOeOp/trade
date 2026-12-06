@@ -31,8 +31,12 @@ export const marketThrough = (v: string) => { const day = marketDay(v); return d
 /** Dollars, compact: $1.56T, $820M, $4.1K; `digits` after the point (two by default). */
 export function usd(v?: number | null, digits = 2): string {
   if (v == null) return MISSING;
-  const [d, unit] = ([[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const).find(([d]) => Math.abs(v) >= d) ?? [1, ""];
-  return minus(`$${+(v / d).toFixed(digits)}${unit}`);
+  const units = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"], [1, ""]] as const;
+  const at = (d: number) => +(v / d).toFixed(digits);
+  // Just under a unit, a value that rounds to 1000 of the smaller one reads in the larger: $1B, not $1000M.
+  const i = units.findIndex(([d], k) => Math.abs(v) >= d || Math.abs(at(units[k + 1]?.[0] ?? 1)) >= 1000);
+  const [d, unit] = units[i] ?? [1, ""];
+  return minus(`$${at(d)}${unit}`);
 }
 /** A price to four significant figures, never in exponent form: 109,420, 3.412, 0.00001234. */
 export const price = (v?: number | null) => (v == null ? MISSING
