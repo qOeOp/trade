@@ -198,7 +198,7 @@ UNMATCHED_NS = 3600 * 10**9
 @dataclass
 class Journal:
     """A run's journal read so far: its lines except bars (kept as a count, and a contract's last bar before each of
-    its position events: what places a funding settlement among them, run_journal.held_at), kline events (matched to
+    its position events: what places a funding settlement among them, run_journal.Positions), kline events (matched to
     their bar: the late bars, engine.kline_events) and metrics (UNREAD); and what was derived from those lines
     (derived())."""
     offset: int = 0

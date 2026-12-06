@@ -161,23 +161,10 @@ def signed_quantity(event: dict) -> Decimal:
     return _decimal(event.get("signed_qty")) or Decimal(0)
 
 
-def held_at(lines: Iterable[dict], due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
-    """The positions (position ID -> signed quantity) each contract held at each settlement in `due` (contract ->
-    settlement times). A replay settles once the bars closing before a settlement and every fill they caused are
-    applied, and before the bar closing after it; so are the position events journaled before that contract's first
-    bar stamped after the settlement."""
-    positions = Positions()
-    for line in lines:
-        positions.see(line)
-    return positions.held_at(due)
-
-
 class Positions:
     """Each contract's position events, each with the latest bar close the contract had journaled before it: what
     held_at reads for any settlement times, so a seal learns them after its one pass (the settlements Binance
-    published are asked once the pass has said which contracts held a position). The first bar stamped after a
-    settlement is the first that takes the contract's latest close past it, so the positions held then are those
-    the events journaled while the latest close was not yet past it leave."""
+    published are asked once the pass has said which contracts held a position)."""
 
     def __init__(self) -> None:
         self._close: dict[str | None, int] = {}
@@ -196,6 +183,10 @@ class Positions:
                                                      else quantity))
 
     def held_at(self, due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
+        """The positions (position ID -> signed quantity) each contract held at each settlement in `due` (contract ->
+        settlement times). A replay settles once the bars closing before a settlement and every fill they caused are
+        applied, and before the bar closing after it; so are the position events journaled before that contract's
+        first bar stamped after the settlement: the first that takes its latest close past the settlement."""
         found: dict[tuple[str, int], dict[str, Decimal]] = {}
         for iid, times in due.items():
             events, applied, open_ = self._events.get(iid, []), 0, dict[str, Decimal]()

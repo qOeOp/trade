@@ -124,7 +124,7 @@ class ReadingTests(unittest.TestCase):
                       signed_qty="4.9999999998", quantity="5", side="LONG"),
                  line("position", at + MINUTE, type="PositionClosed", instrument_id=iid, position_id="P-2",
                       signed_qty="0")]
-        held = run_journal.held_at(lines, {iid: [at, at + 2 * MINUTE]})
+        held = run_journal.Reading.of(lines).positions.held_at({iid: [at, at + 2 * MINUTE]})
         self.assertEqual(held[(iid, at)], {"P-1": Decimal(2), "P-2": Decimal(-1)})
         self.assertEqual(held[(iid, at + 2 * MINUTE)], {"P-1": Decimal(5)})
         found = run_journal.settlements(lines, {iid: [(at, Decimal("0.0001"), Decimal("100.123456789")),
