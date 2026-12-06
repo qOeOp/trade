@@ -143,6 +143,24 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual([line.split(": ")[1] for line in result.stdout.splitlines()],
                          ["templates/gone.md", "references/gone.md"])
 
+    def test_link_fragments_must_name_a_heading(self):
+        self.commit({"engine/README.md": "# Engine\n## Native `strategy` allocation\n## Notes\n## Notes\n"
+                                                 "## _Read_ the closing_order_tags\n",
+                     ".agents/skills/x/references/real.md": "## Readings\n```\n## Fenced\n```\n",
+                     ".agents/skills/x/SKILL.md": "## Own part\nSee [r](references/real.md#readings), [o](#own-part), "
+                                                  "[e](../../../engine/README.md#native-strategy-allocation).\n",
+                     "README.md": "See [e](engine/README.md#notes-1), [t](engine/README.md#read-the-closing_order_tags) "
+                                  "and [x](.agents/skills/x/SKILL.md#own-part).\n"})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.commit({".agents/skills/x/SKILL.md": "See [r](references/real.md#fenced) and [o](#gone).\n",
+                     "README.md": "See [e](engine/README.md#notes-2) and [g](engine/GONE.md).\n"})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([line.split(": ")[1:] for line in result.stdout.splitlines()],
+                         [["references/real.md#fenced", "no heading #fenced"], ["#gone", "no heading #gone"],
+                          ["engine/README.md#notes-2", "no heading #notes-2"], ["engine/GONE.md", "no such file"]])
+
     def test_a_fenced_call_missing_a_required_option_is_refused(self):
         tree, _, _, required = names.command_tree()
         call, need = next((call, needs[0]) for call, needs in sorted(required.items()) if len(needs) == 1)
