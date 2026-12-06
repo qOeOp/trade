@@ -500,6 +500,9 @@ def write_metrics(root: Path, instrument_id: str, rows: list[tuple]) -> int:
     if not rows:
         return 0
     stamps = np.array([row[0] for row in rows], dtype=np.int64)
+    if len(stamps) > 1 and not np.all(np.diff(stamps) > 0):
+        raise refuse("SERIES_UNSORTED", f"{instrument_id}: metrics times are not strictly increasing",
+                     missing=(instrument_id,))
     columns = {"ts_event": pa.array((stamps + METRICS_DESCRIBES_MS) * 1_000_000, pa.int64()),
                "ts_init": pa.array((stamps + METRICS_VISIBLE_MS) * 1_000_000, pa.int64())}
     for index, name in enumerate(files.METRICS_VALUES, start=1):

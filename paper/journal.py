@@ -117,7 +117,12 @@ def resume_point(path: Path, marks: list[tuple[int, int, int, int]], resume: Res
 
 def bars_from(path: Path, offsets: Iterable[int], instrument: str | None, rest: Iterable[list[dict]]) -> Iterator[list[dict]]:
     """The bar lines of `instrument` at `offsets` (Journal.bars_at) in the journal at `path`, about a CHUNK_BYTES span
-    of the journal at a time, then `rest`: a contract's bars without the rest of the journal they are spread across (#4662)."""
+    of the journal at a time, then `rest`: a contract's bars without the rest of the journal they are spread across (#4662).
+    With no offsets the journal is not opened: a resumed stream may start before the run wrote it."""
+    offsets = list(offsets)
+    if not offsets:
+        yield from rest
+        return
     with path.open("rb") as stream:
         kept: list[dict] = []
         since = None

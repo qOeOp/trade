@@ -19,7 +19,7 @@ class EgressTests(unittest.TestCase):
         for line in ("CONNECT fapi.binance.com:80 HTTP/1.1", "CONNECT api.binance.com:443 HTTP/1.1",
                      "CONNECT testnet.binancefuture.com:443 HTTP/1.1", "CONNECT fapi.binance.com.evil.io:443 HTTP/1.1",
                      "GET http://fapi.binance.com/fapi/v1/time HTTP/1.1", "CONNECT fapi.binance.com HTTP/1.1",
-                     "CONNECT fapi.binance.com:443", ""):
+                     "CONNECT fapi.binance.com:443", "CONNECT fapi.binance.com:\xb2 HTTP/1.1", ""):
             with self.subTest(line=line):
                 self.assertIsNone(egress.admitted(line))
 

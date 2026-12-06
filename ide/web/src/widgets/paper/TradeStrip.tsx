@@ -1,3 +1,4 @@
+import { plural } from "../../lib/format";
 import { dateTime, displayDay } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { useRef, useState, type MouseEvent, type WheelEvent } from "react";
@@ -48,11 +49,11 @@ export function TradeStrip({ trades }: { trades: readonly Closed[] }) {
           <span className="truncate text-fg-muted">{hovered.symbol} {hovered.long ? "long" : "short"} · {dateTime(hovered.closed, zone)}</span>
           <span className={pnlClass(hovered.pnl, 2)}>{signed(hovered.pnl!)}</span>
         </> : <>
-          <span className="text-fg-muted">{n} trades</span>
+          <span className="text-fg-muted">{plural(n, "trade")}</span>
           <span className="text-fg-faint">best <span className={pnlClass(best, 2)}>{signed(best)}</span> · worst <span className={pnlClass(worst, 2)}>{signed(worst)}</span></span>
         </>}
       </div>
-      <div role="img" aria-label={`${n} closed trades, profit and loss each`} className="flex h-28 cursor-pointer py-2"
+      <div role="img" aria-label={`${plural(n, "closed trade")}, profit and loss each`} className="flex h-28 cursor-pointer py-2"
            onMouseMove={(e) => setAt(index(e))} onMouseLeave={() => setAt(null)} onWheel={sweep}
            onClick={(e) => { pickedTrade.set(shown[index(e)]!.id); tradesTab.set("trades"); }}>
         {shown.map((t, i) => {

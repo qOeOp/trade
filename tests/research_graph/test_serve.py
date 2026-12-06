@@ -765,7 +765,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.hub.product.reports, [(3, at)])
         response = self.get(f"/api/trial?trial_id=7&at={at}")
         self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "RUN_NOT_PASSED"))
-        for query in ("trial_id=3", f"trial_id=x&at={at}", "trial_id=3&at=main"):
+        for query in ("trial_id=3", f"trial_id=x&at={at}", f"trial_id=%C2%B2&at={at}", "trial_id=3&at=main"):
             self.assertEqual(self.get(f"/api/trial?{query}").status, 400, query)
         self.assertEqual(self.get(f"/api/trial?trial_id=3&at={at}", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
         self.assertEqual(self.hub.product.reports, [(3, at), (7, at)])
@@ -779,7 +779,7 @@ class HttpTests(unittest.TestCase):
         response = self.get(f"/api/comparison?registration=12&trial_id=7&at={at}")
         self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "MARKET_UNREACHABLE"))
         for query in ("registration=12&trial_id=3", f"trial_id=3&at={at}", f"registration=registration-a&trial_id=3&at={at}",
-                      f"registration=12&trial_id=x&at={at}"):
+                      f"registration=12&trial_id=x&at={at}", f"registration=%C2%B2&trial_id=3&at={at}"):
             self.assertEqual(self.get(f"/api/comparison?{query}").status, 400, query)
 
     def test_a_line_state_is_read_once_per_commit_and_its_refusal_reaches_the_page(self):

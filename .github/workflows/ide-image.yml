@@ -395,7 +395,6 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          BEFORE: ${{ github.event.before }}
         run: |
           revision="$(git rev-parse HEAD)"
           registry="ghcr.io/${OWNER,,}"
@@ -403,9 +402,11 @@ jobs:
           # The runtime this commit's replays pair with: its own replay image when replay-changed.py selects a replay
           # build against the same base, as runtime-image.yml does, otherwise the current replay image `main`. A
           # commit that changes only the execution image's inputs builds no replay image to wait for.
-          case "$EVENT" in pull_request) base="$PR_BASE";; push) base="$BEFORE";; *) base="$(git rev-parse HEAD^1)";; esac
-          CI_EVENT_NAME=pull_request CI_BASE_SHA="$base" GITHUB_OUTPUT="$RUNNER_TEMP/runtime" \
-            python3 .github/scripts/replay-changed.py
+          # A push compares with the revision of the last main replay build (`main-built`), as runtime-image.yml does.
+          case "$EVENT" in pull_request) event=pull_request base="$PR_BASE";; push) event=push base="";;
+            *) event=pull_request base="$(git rev-parse HEAD^1)";; esac
+          CI_EVENT_NAME="$event" CI_BASE_SHA="$base" CI_REPLAY_IMAGE="$registry/trade-runtime:main-built" \
+            GITHUB_OUTPUT="$RUNNER_TEMP/runtime" python3 .github/scripts/replay-changed.py
           if grep -qx 'changed=true' "$RUNNER_TEMP/runtime"; then
             tag="$registry/trade-runtime:sha-$revision-amd64"
             for _ in $(seq 80); do docker buildx imagetools inspect "$tag" >/dev/null 2>&1 && break; sleep 30; done

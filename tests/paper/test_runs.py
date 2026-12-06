@@ -376,7 +376,9 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", side_effect=AssertionError("docker reached")):
             caught = refused(runs.start.__wrapped__, profile, {}, None, "example@1", ["BTCUSDT"], None, 0,
                              research=profile)
-        self.assertEqual(caught.code, "USAGE_ERROR")
+            self.assertEqual(caught.code, "USAGE_ERROR")
+            with self.assertRaisesRegex(AssertionError, "ledger reached"):  # one second is a duration
+                runs.start.__wrapped__(profile, {}, None, "example@1", ["BTCUSDT"], None, 1, research=profile)
 
 
 @unittest.skipUnless(BINARY, SKIP)
