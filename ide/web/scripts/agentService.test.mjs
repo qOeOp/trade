@@ -27,7 +27,7 @@ async function page(health, agents = []) {
     } },
     "state/atom": { atom, persistedAtom: (_key, fallback) => atom(fallback), useAtom: (a) => a.get() },
   };
-  const module = await namespace("state/agent.ts", { context, stubs, sources: ["lib/transport", "lib/polled"], packages: [] });
+  const module = await namespace("state/agent.ts", { context, stubs, sources: ["lib/transport", "lib/polled", "lib/presence"], packages: [] });
   const tick = async () => {
     ticks.at(-1).tick();
     await new Promise((done) => setImmediate(done));

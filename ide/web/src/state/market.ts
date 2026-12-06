@@ -5,16 +5,15 @@
 import { shared } from "../lib/shared";
 import { pageFetch } from "../lib/transport";
 import { polled } from "../lib/polled";
+import { presence, type Presence } from "../lib/presence";
 import type { CoinDetail, Color, NewsItem, Path, Size, Snapshot } from "../model/market";
 import { atom, useAtom } from "./atom";
 import { shell } from "./shell";
 
 const POLL_MS = 30_000;
 
-/** "absent" when the server has no overview service, so the page has no Market button; with one,
- *  "present" while it answers and "offline" while it does not. While the page's own server does not answer at all,
- *  the page cannot tell whether it has one: a service seen before is "offline", otherwise it stays as it was. */
-const overviewService = atom<"checking" | "absent" | "offline" | "present">("checking");
+/** Whether the server has an overview service (lib/presence.ts): "absent" leaves the page without a Market button. */
+const overviewService = atom<Presence>("checking");
 const snapshot = atom<{ data: Snapshot; read: number } | null>(null);
 const marketPath = atom<Path>([]);
 export const marketCoin = atom<string | null>(null);
@@ -49,16 +48,13 @@ async function read(path: string): Promise<Response | null> {
   try { return await pageFetch(path, { cache: "no-store" }); } catch { return null; }
 }
 
-/** The service's state after the page's own server did not answer: only a service already seen is offline. */
-const noAnswer = () => { if (overviewService.get() === "present") overviewService.set("offline"); };
+const answered = (response: Response | null, up: boolean) => overviewService.set(presence(overviewService.get(), response?.status ?? null, up));
 
 async function readSnapshot(): Promise<void> {
   const response = await read("/api/overview/snapshot");
-  if (!response) return noAnswer();
-  if (response.status === 404) return overviewService.set("absent");
-  const data = response.ok ? ((await response.json().catch(() => null)) as Snapshot | null) : null;
-  if (!data) return overviewService.set("offline");
-  overviewService.set("present");
+  const data = response?.ok ? ((await response.json().catch(() => null)) as Snapshot | null) : null;
+  answered(response, !!data);
+  if (!data) return;
   snapshot.set({ data: shared(snapshot.get()?.data, data), read: Date.now() });
   await Promise.all([readCoin(), readNews()]);
 }
@@ -85,8 +81,7 @@ marketCoin.subscribe(() => void readCoin());
 async function follow(): Promise<void> {
   if (onPage()) return readSnapshot();
   const health = await read("/api/overview/health");
-  if (!health) return noAnswer();
-  overviewService.set(health.status === 404 ? "absent" : health.ok ? "present" : "offline");
+  answered(health, !!health?.ok);
 }
 
 /** Follows the service while the server has one. */

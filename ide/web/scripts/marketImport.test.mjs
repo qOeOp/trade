@@ -2,6 +2,7 @@
 // the worst condition is named, in the order the healthcheck would fail, and skipped months are not one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createContext } from "node:vm";
 import { namespace } from "./load.mjs";
 
 const { position, rows, summary } = await namespace("model/marketImport.ts", { sources: [], packages: [] });
@@ -50,4 +51,33 @@ test("bars name the last day they hold: the status's through is an exclusive end
   assert.equal(position({ state: "caught_up", through: "2026-11-01" }), "through 2026-10-31");
   assert.equal(position({ state: "caught_up", through: "2026-01-01" }), "through 2025-12-31");
   assert.equal(line(status({}, { kinds: { bars: { scope: { state: "lagging", through: "2026-10-28" } } } })).text, "Market: lagging bars through 2026-10-27");
+});
+
+/** state/marketImport.ts after the page's server answers each of `replies` in turn: an HTTP status, or "none" when
+ *  the page's own server does not answer. */
+async function importState(replies) {
+  const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
+  const context = createContext({
+    window: { setTimeout: () => 0, clearTimeout: () => {} },
+    document: { hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
+    fetch: async () => {
+      const reply = replies.shift();
+      if (reply === "none") throw new TypeError("Failed to fetch");
+      return { status: reply, ok: reply < 300, json: async () => (reply < 300 ? { read_at: AT, stale: false, status: { at: AT } } : null) };
+    },
+  });
+  const m = await namespace("state/marketImport.ts", { context, sources: ["lib/transport", "lib/polled", "lib/presence"], packages: [],
+    stubs: { "state/atom": { atom, useAtom: (a) => a.get() } } });
+  await m.detectMarketImport();
+  while (replies.length) await m.readMarketImport();
+  const state = m.useMarketImport();
+  return state.kind === "unavailable" ? [state.kind, state.error.code] : [state.kind];
+}
+
+test("a page server that does not answer leaves the service unknown until it has been seen", async () => {
+  assert.deepEqual(await importState(["none"]), ["checking"]);
+  assert.deepEqual(await importState([404, "none"]), ["absent"]);
+  assert.deepEqual(await importState([200, "none"]), ["unavailable", "IDE_UNREACHABLE"]);
+  assert.deepEqual(await importState([200]), ["ready"]);
+  assert.deepEqual(await importState([500]), ["unavailable", "MARKET_IMPORT_UNREADABLE"]);
 });

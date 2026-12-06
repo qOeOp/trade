@@ -4,15 +4,14 @@
 import { agentApi, type Agent, type Provider } from "../lib/agentApi";
 import { pageFetch } from "../lib/transport";
 import { polled } from "../lib/polled";
+import { presence, type Presence } from "../lib/presence";
 import { atom, persistedAtom, useAtom } from "./atom";
 
 type Choice = { agent: string; model: string };
 export type ModelOption = Choice & { name: string; provider: Provider };
 
-/** "absent" when the server has no chat service, so the page has no Agent window; "offline" while one does not answer.
- *  While the page's own server does not answer at all, the page cannot tell whether it has one: a service seen before
- *  is "offline", otherwise it stays as it was. */
-export const agentService = atom<"checking" | "absent" | "offline" | "present">("checking");
+/** Whether the server has a chat service (lib/presence.ts): "absent" leaves the page without an Agent window. */
+export const agentService = atom<Presence>("checking");
 const RETRY_MS = 30_000;
 export const agents = atom<readonly Agent[]>([]);
 const isChoice = (v: unknown): v is Choice | null =>
@@ -49,10 +48,8 @@ export async function refreshAgents(): Promise<void> {
 export async function detectAgentService(): Promise<void> {
   const ask = async () => {
     const health = await pageFetch("/api/agent/health", { cache: "no-store" }).catch(() => null);
-    if (!health) return void (agentService.get() === "present" && agentService.set("offline"));
-    if (health.status === 404) return agentService.set("absent");
-    const listed = health.ok && await refreshAgents().then(() => true, () => false);
-    agentService.set(listed ? "present" : "offline");
+    const listed = !!health?.ok && await refreshAgents().then(() => true, () => false);
+    agentService.set(presence(agentService.get(), health?.status ?? null, listed));
   };
   await polled(ask, () => ["offline", "checking"].includes(agentService.get()) ? RETRY_MS : null).read();
 }
