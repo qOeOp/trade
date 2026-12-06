@@ -33,7 +33,6 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
     "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
     "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
-    "model/paperMemory": { full: () => null },
     "state/phone": { phoneNow: () => phone, openRun: (r) => shown.push(["openRun", r.kind, r.id]) },
     "state/shell": { showRunsPage: () => shown.push(["showRunsPage"]) },
     "state/stage": { chooseRun: (r) => shown.push(["chooseRun", r.paper_id]), pickWanted: () => false },

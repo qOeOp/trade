@@ -138,21 +138,23 @@ def limits(names_: list[str]) -> int:
 def memory_state(present: list[dict], paused: Collection[int] = ()) -> dict:
     """This ledger's paper memory in MiB, from its containers `present`: the budget, what its running containers and
     those of its `paused` runs (paused_runs: their resume takes them back) reserve (their limits), the host's available memory and what it keeps (`headroom`), what a new run may reserve
-    (`free`) and the least a run needs (`smallest`)."""
+    (`free`), the least a run needs (`smallest`) and, when even that does not fit, why and what frees room (`full`,
+    as admit refuses it; the page shows it as is)."""
     total = budget()
     reserved = limits([item["name"] for item in present if item["running"] or item["paper_id"] in paused])
     host = _host_available()
     free = total - reserved if host is None else min(total - reserved, host - RELEASE_MEMORY_MIB)
-    return {"budget": total, "reserved": reserved, "host_available": host, "headroom": RELEASE_MEMORY_MIB,
-            "free": max(free, 0),
-            "smallest": mib(runner_memory(1)) + mib(EGRESS_MEMORY)}
+    state = {"budget": total, "reserved": reserved, "host_available": host, "headroom": RELEASE_MEMORY_MIB,
+             "free": max(free, 0),
+             "smallest": mib(runner_memory(1)) + mib(EGRESS_MEMORY)}
+    return state | {"full": shortfall(state["smallest"], state)}
 
 
-def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
-    """Refuses a run that would reserve `need` MiB beyond the budget or the host's headroom (memory_state)."""
-    state = memory_state(present, paused)
+def shortfall(need: int, state: dict) -> str | None:
+    """Why a run that reserves `need` MiB does not fit the memory `state` (memory_state), and what frees room; None
+    when it fits."""
     if need <= state["free"]:
-        return
+        return None
     host = state["host_available"]
     if host is not None and host - RELEASE_MEMORY_MIB < state["budget"] - state["reserved"]:
         why = f"the host has {host} MiB available and keeps {RELEASE_MEMORY_MIB} MiB free"
@@ -171,8 +173,15 @@ def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
         if need > room:
             fix.append("free host memory")  # a run no smaller than this one would not fit either
         then = "stopping runs cannot free that much: " + " or ".join(fix)
-    raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}; {then}",
-                 expected=f"at most {state['free']} MiB for a new run")
+    return f"{why}; {then}"
+
+
+def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
+    """Refuses a run that would reserve `need` MiB beyond the budget or the host's headroom (memory_state)."""
+    state = memory_state(present, paused)
+    if why := shortfall(need, state):
+        raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}",
+                     expected=f"at most {state['free']} MiB for a new run")
 
 
 # The runner takes its input start T itself, the first whole minute at least 30 s after it boots

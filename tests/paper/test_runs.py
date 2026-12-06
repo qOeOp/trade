@@ -75,6 +75,13 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(4096, 8000)["free"], 0)
         self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
 
+    def test_the_listing_names_the_cause_admit_refuses_the_smallest_run_with(self):
+        """#4636: paused runs reserving beyond the budget while the host is short too: the host is named."""
+        self.assertIsNone(self.state(1024, None)["full"])
+        state = self.state(3200, 1000)
+        self.assertTrue(state["full"].startswith("the host has 1000 MiB available"))
+        self.assertTrue(self.refused(state["smallest"], 3200, 1000).endswith(state["full"]))
+
     def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
         """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
         source cannot take what the resume needs."""
