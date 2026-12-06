@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from engine.config import utc_text
-from replay import comparison, rerun
+from replay import comparison, equity, rerun
 
 
 MINUTE = comparison.MINUTE_NS
@@ -485,6 +485,24 @@ class ReplayFunding(unittest.TestCase):
         self.assertEqual(comparison.replay_funding(None), {})
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(comparison.replay_funding(Path(tmp)), {})
+
+
+class EquityOrdersDiffer(unittest.TestCase):
+    """An equity difference follows a differing group only by a fill either side counted in the minute by then."""
+
+    def cause(self, run_fill: int | None, replay_fill: int | None) -> str:
+        sides = {side: {"order": f"{side}-E", "fill": None if at is None else {"ts_ns": at}}
+                 for side, at in (("run", run_fill), ("replay", replay_fill))}
+        compared = [{"class": "differs", "orders": [sides]}]
+        return equity.equity_differences([(START, Decimal(101))], {START: Decimal(100)}, compared, {})[0]["cause"]
+
+    def test_a_fill_by_either_sides_cut_and_none_after_it(self):
+        run_cut, replay_cut = START + MINUTE, START + MINUTE - 10**6  # the minute's end; its bar's close
+        self.assertEqual(self.cause(run_cut, None), "orders_differ")
+        self.assertEqual(self.cause(None, replay_cut), "orders_differ")
+        self.assertEqual(self.cause(run_cut + 1, replay_cut + 1), "unexplained")
+        self.assertEqual(self.cause(None, replay_cut + 1), "unexplained")
+        self.assertEqual(self.cause(None, None), "unexplained")
 
 
 class Warmup(unittest.TestCase):
