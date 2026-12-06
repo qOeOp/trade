@@ -161,7 +161,7 @@ test("the Runs page heads a selected version's unread or missing chart with its 
     "widgets/paper/ChartCard": { ChartCard: () => createElement("p", null, "chart") },
     "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
     "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
-  }, sources: ["widgets/paper/RunsPage"] });
+  }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton"] });
   const { RunsPage } = await pageGraph.namespace("widgets/paper/RunsPage.tsx");
   const draw = (shown) => { page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*Reading the backtest/, "while the backtest is read");
