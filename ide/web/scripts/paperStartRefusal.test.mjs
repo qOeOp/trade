@@ -48,9 +48,10 @@ test("Start waits while the paper memory has no room, and the dialog says why", 
   assert.match(text(render()), /No room for another paper run: .*stop a run first/);
 });
 
-test("a refused start is shown in the dialog and taken off the page, and can be started again", async () => {
+test("a refused start is shown in the dialog with its next steps and taken off the page, and can be started again", async () => {
   const { render, start, refusal } = await dialog({ startPaper: (refusal) => {
-    refusal.set({ title: "Paper run not started · rsi@3", code: "PAPER_NOT_IN_UNIVERSE", message: "XYZUSDT is not a member" });
+    refusal.set({ title: "Paper run not started · rsi@3", code: "PAPER_NOT_IN_UNIVERSE", message: "XYZUSDT is not a member",
+      next: ["Name only current members with --symbols, or take them all with --universe pool."] });
     return Promise.resolve(false);
   } });
   start().props.onClick();
@@ -61,6 +62,8 @@ test("a refused start is shown in the dialog and taken off the page, and can be 
   assert.match(text(nodes), /Paper run not started · rsi@3/);
   assert.match(text(nodes), /XYZUSDT is not a member/);
   assert.match(text(nodes), /PAPER_NOT_IN_UNIVERSE/);
+  assert.deepEqual(nodes.find((node) => node.type?.name === "NextSteps")?.props.steps,
+    ["Name only current members with --symbols, or take them all with --universe pool."]);
   assert.equal(start().props.disabled, false, "the contracts can be changed and started again");
 });
 

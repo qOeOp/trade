@@ -36,7 +36,7 @@ export const deleteDialog = atom<PaperRun | null>(null);
 export const notice = atom<{ text: string; failed: boolean; n: number } | null>(null);
 /** The last refused start, stop, resume or delete, shown over the page until it is closed or another
  *  replaces it: a refusal can come seconds after its click, and the phone has no status bar. */
-export const refusal = atom<{ title: string; code: string; message: string } | null>(null);
+export const refusal = atom<{ title: string; code: string; message: string; next: string[] } | null>(null);
 
 export const usePaperService = () => useAtom(paperService);
 /** The page has a paper daemon behind it: its server has a daemon, answering or not. */
@@ -56,7 +56,8 @@ function say(text: string, failed = false): void {
 }
 function refuse(title: string, error: unknown): void {
   if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
-  refusal.set(error instanceof ApiError ? { title, code: error.code, message: error.message } : { title, code: "PAPER_FAILED", message: String(error) });
+  refusal.set(error instanceof ApiError ? { title, code: error.code, message: error.message, next: error.next }
+    : { title, code: "PAPER_FAILED", message: String(error), next: [] });
 }
 const add = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set, item]);
 const drop = <T,>(set: ReadonlySet<T>, item: T) => new Set([...set].filter((x) => x !== item));

@@ -9,6 +9,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
 import { Skeleton } from "../../ui/Missing";
+import { NextSteps } from "../../ui/NextSteps";
 import { HeldLine } from "../../ui/PhoneParts";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
@@ -75,6 +76,7 @@ function StartDialog({ candidate }: { candidate: string }) {
         {refused ? <>
           <p className="font-medium text-fg">{refused.title}</p>
           <p className="text-fg-muted">{refused.message}</p>
+          <NextSteps steps={refused.next} />
           <p className="font-mono text-small text-fg-faint">{refused.code}</p>
         </> : <p className="text-fg-muted">{noRoom}.</p>}
       </div>}

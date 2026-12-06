@@ -3,10 +3,13 @@
 
 export class ApiError extends Error {
   readonly code: string;
+  /** What the refusal says to do next (`next_actions`), none when it names none. */
+  readonly next: string[];
 
-  constructor(code: string, message: string) {
+  constructor(code: string, message: string, next: string[] = []) {
     super(message);
     this.code = code;
+    this.next = next;
   }
 }
 
@@ -50,6 +53,10 @@ export async function pageFetch(url: string, init: RequestInit = {}): Promise<Re
   return response;
 }
 
+/** A refusal's `next_actions` as the page shows them: its strings, none when it names none. */
+const steps = (found: unknown): string[] =>
+  Array.isArray(found) ? found.filter((step): step is string => typeof step === "string") : [];
+
 /** One JSON request to the service `name` (AGENT, PAPER) under `url`; throws its refusal as an ApiError, `name`_UNAVAILABLE
  *  when nothing answered and `name`_FAILED when the answer is not JSON. `signIn`, when given, is what a 401 says. */
 export async function serviceApi<T>(name: string, url: string, init: { method?: string; body?: unknown } = {}, signIn?: string): Promise<T> {
@@ -66,7 +73,7 @@ export async function serviceApi<T>(name: string, url: string, init: { method?: 
   if (signIn && response.status === 401) throw new ApiError("AUTH_REQUIRED", signIn);
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => ({ code: `${name}_FAILED`, message: `${response.status} ${response.statusText}` }));
-  if (!response.ok) throw new ApiError(body.code ?? `${name}_FAILED`, body.message ?? "");
+  if (!response.ok) throw new ApiError(body.code ?? `${name}_FAILED`, body.message ?? "", steps(body.next_actions));
   return body as T;
 }
 
@@ -85,8 +92,7 @@ export async function getJson<T>(url: string): Promise<{ kind: "ready"; body: T 
     const body = await response.json().catch(() => null) as (T & { code?: string; message?: string; next_actions?: unknown }) | null;
     if (response.ok && body) return { kind: "ready", body };
     if (body?.code && !SERVED.has(body.code)) {
-      const next = Array.isArray(body.next_actions) ? body.next_actions.filter((step): step is string => typeof step === "string") : [];
-      return { kind: "refused", code: body.code, message: body.message ?? "", next };
+      return { kind: "refused", code: body.code, message: body.message ?? "", next: steps(body.next_actions) };
     }
     if (body?.code === "NOT_FOUND") return { kind: "absent", message: `${body.message} is not served by this IDE` };
     return { kind: "absent", message: body?.message ?? (response.ok ? "the answer is not JSON" : `HTTP ${response.status}`) };

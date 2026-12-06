@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { fixed, symbolOf, type Precision } from "../../lib/paperApi";
 import { marketThrough, MISSING, plural } from "../../lib/format";
 import { Skeleton, TableSkeleton } from "../../ui/Missing";
+import { NextSteps } from "../../ui/NextSteps";
 import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
 import { FormButton } from "../../ui/chat/Field";
@@ -100,7 +101,7 @@ function Row({ g, row, i, only, p }: { g: Group; row: OrderRow; i: number; only:
 function Prompt({ children, action, label, extra }: { children: ReactNode; action?: () => void; label?: string; extra?: ReactNode }) {
   return (
     <div className="flex h-full min-h-24 flex-col items-center justify-center gap-3 px-3 text-center text-dense text-fg-muted">
-      <p className="max-w-[52ch] text-pretty">{children}</p>
+      <div className="max-w-[52ch] text-pretty">{children}</div>
       {(action || extra) && <div className="flex flex-wrap items-center justify-center gap-2">
         {action && <FormButton primary icon="run" onClick={action}>{label}</FormButton>}
         {extra}
@@ -136,6 +137,7 @@ export function Compare({ r, paperId, only, digits }: {
     return <Prompt action={() => void compare(paperId)} label="Try again"
       extra={uncovered && <TextButton size="form" onClick={() => void compare(paperId, true)}>Compare now on Binance REST</TextButton>}>
       <span className={uncovered ? "" : "text-fail-fg"}>{uncovered ? "The market does not hold this run's minutes yet. " : `${r.error?.code ?? "Failed"}: `}</span>{r.error?.message}
+      <NextSteps steps={r.error?.next_actions} className="mt-2 text-left" />
     </Prompt>;
   }
   const { groups, inputs, replay } = r.result;
