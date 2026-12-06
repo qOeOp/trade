@@ -44,7 +44,7 @@ from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, runs
-from paper.journal import Journal, Resume, batch, readings, resume_point, resumed, sent_chunks
+from paper.journal import Journal, NotThePage, Resume, batch, readings, resume_point, resumed, sent_chunks
 from replay import comparison
 from runtime import container
 
@@ -637,20 +637,32 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                             resumed(following(*start[:2]), resume, start[2]), instrument)
             return reached[0], reached[1]
 
-        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, seen: int | None) -> None:
+        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, resume: Resume | None,
+                   seen: int | None) -> None:
             """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614):
-            the first batch in parts, unannounced whatever the page holds (its capture has no marks to check the page's
-            journal from but its end, #4659), or with `seen` the lines after the first `seen` a running stream sent;
-            its failures and readings, then the end."""
+            the first batch, less what the page holds, announced, when its journal is this one (resumed(): its capture
+            has no marks to check that from but its end, and a comment each block ends the read once the page has gone,
+            #4659), else whole in parts; or with `seen` the lines after the first `seen` a running stream sent; its
+            failures and readings, then the end."""
             journal = [Journal()]
 
-            def chunks():
+            def chunks(beat: bool = False):
                 journal[0] = Journal()
                 for block in run_journal.sealed_blocks(files):
                     lines = run_journal.journal_lines(block)[0]
                     journal[0].add(lines)
+                    if beat:
+                        self.wfile.write(b": reading\n\n")
+                        self.wfile.flush()
                     yield lines
-            if seen is None:
+            if seen is None and resume is not None:
+                try:
+                    kept, found = batch((line for chunk in resumed(chunks(True), resume) for line in chunk), instrument)
+                    self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
+                    self.send_batch(kept, found, instrument, True)
+                except NotThePage:
+                    self.send_parts(chunks(), instrument)
+            elif seen is None:
                 self.send_parts(chunks(), instrument)
             else:
                 rest: list[dict] = []
@@ -671,9 +683,9 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             `closes`, in one part or several, are sent), `state` (state.json as it is replaced), `failures` (the
             strategy's runtime failure records as the runner rewrites them, or the sealed capture's), `readings`
             (readings(), as they change, with the equity path's new points only: equity_tail()) and `end` (the seal)
-            once the run is sealed. With `resume` a running run's first `lines` and `closes` leave out what the page
-            holds (resumed()), announced by `resumed` (the resume's `lines` and `bars`); a journal the page's does not
-            match, and a sealed run's, stream whole, unannounced."""
+            once the run is sealed. With `resume` the first `lines` and `closes` leave out what the page holds
+            (resumed()), announced by `resumed` (the resume's `lines` and `bars`); a journal the page's does not match
+            streams whole, unannounced."""
             with db.connect(daemon.profile, "reader") as conn:
                 row = records.read_paper_run(conn, paper_id)
                 sealed = records.seal_of(conn, paper_id)
@@ -684,7 +696,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             self.end_headers()
             try:
                 if sealed is not None:
-                    self.sealed(row, instrument, files, sealed, None)
+                    self.sealed(row, instrument, files, sealed, resume, None)
                     return
                 directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
                 # `seen`: the journal lines read so far, the sealed capture's journal goes on from there
@@ -724,7 +736,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     if listed is not None and listed["state"] == "sealed":
                         # The run's directory may be gone before its last lines were read: they, its failures
                         # and readings come from the capture, then the end.
-                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], seen)
+                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], None, seen)
                         return
                     current = (listed or {}).get("readings")
                     if current is not None and _changed(current) != shown:  # a new minute, bar or fill

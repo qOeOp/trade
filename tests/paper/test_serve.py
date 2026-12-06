@@ -665,6 +665,16 @@ def long_journal(minutes: int) -> list[dict]:
         line("bar", START + at * MINUTE + 1, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + at * MINUTE - 10**6)))]
 
 
+def settled(read: list) -> None:
+    """Wait until `read` stops growing: a stream's reads have ended."""
+    seen = -1
+    for _ in range(50):
+        time.sleep(0.2)
+        if len(read) == seen:
+            return
+        seen = len(read)
+
+
 def pool_journal(minutes: int) -> list[dict]:
     """`long_journal()` and an ETHUSDT kline event and bar a minute, the bars no stream of BTCUSDT sends."""
     eth = "ETHUSDT-PERP.BINANCE"
@@ -761,10 +771,12 @@ class ResumeTests(unittest.TestCase):
     def test_a_page_whose_journal_differs_is_not_resumed(self):
         whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
         for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
-            with self.subTest(resume=resume):
+            with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
                 self.assertFalse(paper_journal.holds(whole, resume))
+                list(resumed(whole, resume))
         # The page's times are doubles: 256 ns off is still its journal.
         self.assertTrue(paper_journal.holds(whole, serve.Resume(3, last - 256, 0)))
+        self.assertTrue(resumed(whole, serve.Resume(3, last - 256, 0)))
 
     def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
         """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
@@ -1033,13 +1045,29 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual(events(response)[0], "resumed")
                 self.assertEqual(events(response)[0], "lines")
                 response.close()
-                seen = -1
-                for _ in range(50):  # until the reads stop
-                    time.sleep(0.2)
-                    if len(read) == seen:
-                        break
-                    seen = len(read)
+                settled(read)
         self.assertLess(len(read), total / 2, f"{len(read)} of {total} blocks read after the page had gone")
+        # A sealed run's switch is resumed once its whole capture is read: a comment each block meanwhile.
+        plain = "".join(json.dumps(item) + "\n" for item in whole).encode()
+        files = {"seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)}
+        with db.connect(self.profile, "writer") as writer:
+            records.seal_paper_run(writer, self.row["paper_id"], files)
+        read.clear()
+        sealed_blocks = run_journal.sealed_blocks
+
+        def slow_sealed(found):
+            for block in sealed_blocks(found):
+                read.append(len(block))
+                time.sleep(0.02)
+                yield block
+        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 1024), \
+                mock.patch.object(run_journal, "sealed_blocks", slow_sealed):
+            total = len(list(sealed_blocks(files)))
+            response = self.stream(query)
+            self.assertEqual(response.fp.readline(), b": reading\n")
+            response.close()
+            settled(read)
+        self.assertLess(len(read), total / 2, f"{len(read)} of {total} sealed blocks read after the page had gone")
 
     def test_a_long_sealed_runs_stream_holds_one_block_of_its_capture_not_the_whole_journal(self):
         """#4614: a sealed run's stream parsed its whole capture into one list; a two-day pool run's (1.2M lines) took
@@ -1055,25 +1083,33 @@ class StreamTests(unittest.TestCase):
             records.seal_paper_run(writer, self.row["paper_id"], {
                 "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
         listed = [item for item in journal() if item["kind"] not in paper_journal.NOT_LISTED]
-        # #4659: a contract switch (a page holding every line, no bar of the contract) gets it whole too: in parts, so a
-        # page that has gone ends the read; the capture has no marks to check the page's journal from but its end.
-        for query in ("?symbol=C3USDT", f"?symbol=C3USDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"):
+        wanted = [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")]
+        # #4659: a contract switch (a page holding every line, no bar of the contract) is resumed once the whole capture
+        # is read (it has no marks to check the page's journal from but its end), a comment each block meanwhile, so a
+        # page that has gone ends the read.
+        switch = f"?symbol=C3USDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
+        for query in ("?symbol=C3USDT", switch):
             with self.subTest(query=query), mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), \
                     mock.patch.object(serve, "STREAM_SECONDS", 0):
                 tracemalloc.start()
                 try:
-                    response, found = self.stream(query), []
-                    while (event := events(response))[0] != "end":
-                        found.append(event)
+                    body = self.stream(query).read().decode()  # the stream ends after `end`
                     peak = tracemalloc.get_traced_memory()[1]
                 finally:
                     tracemalloc.stop()
+                found = [(kind[len("event: "):], json.loads(data[len("data: "):])) for kind, data in
+                         (part.split("\n")[:2] for part in body.split("\n\n") if part.startswith("event: "))]
                 self.assertLess(peak, len(plain) // 2, f"peak {peak} bytes streaming a {len(plain)}-byte journal")
-                sent = [item for kind, value in found if kind == "lines" for item in value]
-                self.assertEqual(sent, [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")])
-                self.assertGreater([kind for kind, _ in found].count("lines"), 4, "the first batch is sent as it is read")
-                self.assertEqual([kind for kind, _ in found][-3:], ["loaded", "failures", "readings"])
-                self.assertEqual(found[-1][1]["bars"], contracts * minutes + 1)
+                kinds = [kind for kind, _ in found]
+                self.assertEqual([item for kind, value in found if kind == "lines" for item in value],
+                                 [item for item in wanted if item["kind"] == "bar"] if query == switch else wanted)
+                if query == switch:
+                    self.assertEqual(found[0], ("resumed", {"lines": len(listed), "bars": 0}))
+                    self.assertGreater(body.count(": reading\n\n"), 4, "a comment each block of the capture read")
+                else:
+                    self.assertGreater(kinds.count("lines"), 4, "the first batch is sent as it is read")
+                self.assertEqual(kinds[-4:], ["loaded", "failures", "readings", "end"])
+                self.assertEqual(found[-2][1]["bars"], contracts * minutes + 1)
 
     def stream(self, query: str = "") -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)

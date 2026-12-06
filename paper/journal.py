@@ -59,11 +59,17 @@ class Resume:
     bars: int
 
 
+class NotThePage(Exception):
+    """A resumed stream's page holds another journal than this one (it holds more lines, or its last was written at
+    another time)."""
+
+
 def resumed(chunks: Iterable[list[dict]], resume: Resume, listed: int = 0) -> Iterator[list[dict]]:
     """Each of `chunks` less what `resume` says the page holds: the lines but bars after its first `resume.lines`, and
     the bars after `resume.bars`, in journal order, one list per chunk (an empty one included). `chunks` are the
-    journal, the page's (holds()), from a point before which `listed` lines but bars and no bar after `resume.bars`
-    were written (its start, or a mark of Journal: resume_point())."""
+    journal from a point before which `listed` lines but bars and no bar after `resume.bars` were written (its start,
+    or a mark of Journal: resume_point()). NotThePage, at any point of it, when the page's journal is not this one:
+    holds() checks that ahead where a mark lets it (a running run's journal)."""
     for chunk in chunks:
         kept: list[dict] = []
         for line in chunk:
@@ -74,7 +80,11 @@ def resumed(chunks: Iterable[list[dict]], resume: Resume, listed: int = 0) -> It
                 kept.append(line)
             elif line["kind"] not in NOT_LISTED:
                 listed += 1
+                if listed == resume.lines and abs(int(line.get("wall_ns") or 0) - resume.last) > PRECISION:
+                    raise NotThePage
         yield kept
+    if listed < resume.lines:
+        raise NotThePage
 
 
 def holds(lines: Iterable[dict], resume: Resume, listed: int = 0) -> bool:
