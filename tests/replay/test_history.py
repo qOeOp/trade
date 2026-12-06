@@ -4,7 +4,7 @@ the line-close requirement and the reading."""
 from __future__ import annotations
 
 import contextlib
-import inspect
+import json
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
@@ -20,6 +20,7 @@ from unittest.mock import patch
 from cli import research_commands
 from engine import audit
 from ledger import admin, execution, lines, strategies
+from market import lifecycle as market_lifecycle
 from registration import precheck
 from replay import entry, history, seams as replay_seams
 from report import graph, history as report_history, measures, runs, status
@@ -1028,40 +1029,59 @@ class ConcurrentHistoryTests(unittest.TestCase):
         """#4552 (「都授权」 2026-12-05): once two sources' runs of a segment fail on one lifecycle finding of one contract
         on the same export, a third participant is held there, reported with the reason and left without a run, so the
         line still does not close; a rerun of theirs that passes lifts the hold. A finding a strategy makes alone
-        (an order and its fill disagreeing) holds nothing."""
+        (an order and its fill disagreeing) holds nothing, nor does a position left open at a termination a notice
+        announced. Whether the export derived the termination is read from the export, not from the finding's words:
+        a runtime before #4569 writes none (#4666)."""
         self.assertLessEqual(history.INPUT_FINDINGS | history.TERMINATION_FINDINGS, set(audit.FINDINGS),
                              "each is a catalogued audit finding")
-        self.assertIn(history.DERIVED, inspect.getsource(audit.lifecycle_findings), "the audit's own words")
         self.assertEqual(history._signatures([{"code": "AUDIT_FINDINGS", "locator": "LIFECYCLE_COVERAGE_MISSING: the "
                                                                                      "summary counts 2 events"}]),
                          {("LIFECYCLE_COVERAGE_MISSING", None)}, "no contract where the finding names none")
-        open_position = ("POSITION_OPEN_AT_TERMINATION: BTCUSDT-PERP.BINANCE-E1 position P-1 (S-1, A-1) holds 1 "
-                         "before 2026-02-15 09:00:00 UTC ({})")
-        for finding, holds in ((open_position.format(history.DERIVED), True),
-                               (open_position.format("notice 0123abcd"), False),  # the strategies' own: not left
-                               ("ORDER_FILL_MISMATCH: O-1 fill F-1 differs", False)):
-            world = self.world(f"history-held-{len(finding)}", returns=([0.002, -0.001], [0.003, -0.001], [0.001, 0.0]))
+        contract = "AAAUSDT-PERP.BINANCE"
+        # As a runtime before #4569 writes it: no word of where the termination came from.
+        open_position = f"POSITION_OPEN_AT_TERMINATION: {contract} position P-1 (S-1, A-1) holds 1 before 2026-02-15T09:00:00+00:00"
+        # Ending after the market, so the stand-in replays read no event of it; the findings are the scenario's.
+        derived = market_lifecycle.derived_episode("AAAUSDT", contract, 1786752000 * 10**9)
+        noticed = {**derived, "sources": ["notice 0123abcd"]}
+        for case, (finding, episode, holds) in enumerate((
+                (open_position, derived, True),
+                (open_position + " (derived from the data end)", derived, True),  # as #4569 and later write it
+                (open_position, noticed, False),  # the strategies' own: not left
+                ("ORDER_FILL_MISMATCH: O-1 fill F-1 differs", derived, False))):
+            world = self.world(f"history-held-{case}", returns=([0.002, -0.001], [0.003, -0.001], [0.001, 0.0]))
+            export = world.market.export_catalogs
+
+            def ending(*args, _export=export, _episode=episode, **kwargs):
+                done = _export(*args, **kwargs)
+                receipt = done["receipts"].get("AAAUSDT")
+                if receipt is not None:
+                    receipt["pieces"][0]["episode"] = _episode
+                    (Path(done["root"]) / "AAAUSDT" / "export.json").write_text(json.dumps(receipt))
+                return done
+            self.enterContext(patch.object(world.market, "export_catalogs", ending))
             line = world.line["line"]
             world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "findings": [finding],
                               "audit_exit": 1}
             first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
             if not holds:
-                self.assertEqual((len(first["ran"]), first["held"]), (9, []))
+                self.assertEqual((len(first["ran"]), first["held"]), (9, []), case)
                 closed = lines.close_line(world.profile, line, b"summary", (date(2025, 11, 1), date(2026, 4, 1),
                                                                             MARKET_DAYS[2]))
                 self.assertEqual(closed["line"], line, "invalid runs of the strategies' own close the line as before")
                 continue
-            self.assertEqual(len(first["ran"]), 6, "two participants by three segments ran, all invalid")
+            self.assertEqual(len(first["ran"]), 6, f"two participants by three segments ran, all invalid ({case})")
             self.assertTrue(all(item["status"] == "invalid" for item in first["ran"]))
             self.assertEqual(len(first["held"]), 3, "the third is held on each segment")
             failed = {item["history_trial_id"] for item in first["ran"]}
             for item in first["held"]:
                 reason = item["held"]
                 self.assertEqual((reason["reason"], reason["finding"], reason["contract"]),
-                                 ("SHARED_INPUT_FAILURE", "POSITION_OPEN_AT_TERMINATION", "BTCUSDT-PERP.BINANCE-E1"))
+                                 ("SHARED_INPUT_FAILURE", "POSITION_OPEN_AT_TERMINATION", contract))
                 self.assertEqual(len(reason["history_trial_ids"]), 2)
                 self.assertLessEqual(set(reason["history_trial_ids"]), failed)
             self.assertEqual(len({item["source_sha256"] for item in first["held"]}), 1)
+            if case:
+                continue  # the hold's lifting is the same whatever words the finding has
             days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
             self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", days).code,
                              "HISTORY_INCOMPLETE", "a held pair has no run")
