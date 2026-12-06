@@ -13,8 +13,8 @@ import shutil
 import tempfile
 
 from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, RUNTIME_DEFAULT_HELP, RUNTIME_HELP,
-                        _count, _json_file, _new_temporary, _regular_file, _utc_time, command, market_day, one_of, option,
-                        refusal_json)
+                        _count, _json_file, _new_temporary, _regular_file, _utc_time, command, market_day, one_of,
+                        option, refusal_json)
 from cli.ledger_commands import ledger_export
 from cli.strategy_stub import STRATEGY_STUB, STUB_NAMES
 from ledger import db, evidence, judgments, lines, strategies
@@ -610,8 +610,7 @@ COMMANDS = [
         "own market day); REPRODUCTION_CONFIG_DIFFERS (the image gives a run another effective configuration); the "
         "replay refusals of a sealed run (the first in segment order; the segments already running still seal, and no "
         "other starts)"), LEDGER, MARKET,
-         option("--line", required=True, help="an open research line"),
-         market_day(default="the line's own market day"),
+         option("--line", required=True, help="an open research line"), market_day(default="the line's own market day"),
          option("--limit", type=_count, help="run at most this many segments"),
          epilog="Every candidate, a source with a passed research run on the line whose latest such run carries "
                 "economic evidence (the judgment `research status` reads), replays that run over each year before the "
