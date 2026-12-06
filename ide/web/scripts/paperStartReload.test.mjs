@@ -1,5 +1,7 @@
 // A start an earlier page sent without hearing its answer is asked of the daemon on the next load and never sent
-// again by itself: the daemon would resolve a resent start against the contracts and research of now.
+// again by itself: the daemon would resolve a resent start against the contracts and research of now. A start the
+// daemon accepts shows its run where the page is: a phone opens the run's own page (its Runs tab has no desktop Runs
+// page to show), the desktop picks the run and shows its Runs page.
 import assert from "node:assert/strict";
 import { createContext } from "node:vm";
 import { test } from "node:test";
@@ -16,8 +18,8 @@ function storage() {
 }
 
 const idle = async () => ({ runs: [], running: 0, memory: null, starting: [] });
-async function reload(sessionStorage, accepted, health = async () => ({}), runs = idle) {
-  const calls = [];
+async function reload(sessionStorage, accepted, health = async () => ({}), runs = idle, phone = false) {
+  const calls = [], shown = [];
   const paperApi = async (path, init = {}) => {
     calls.push(`${init.method ?? "GET"} ${path.split("?")[0]}`);
     if (path === "/health") return health();
@@ -31,13 +33,27 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
     "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
     "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },
-    "model/paperMemory": { full: () => null }, "state/phone": { phoneNow: () => false, openRun: () => {} },
-    "state/shell": { showRunsPage: () => {} }, "state/stage": { chooseRun: () => {}, pickWanted: () => {} },
+    "model/paperMemory": { full: () => null },
+    "state/phone": { phoneNow: () => phone, openRun: (r) => shown.push(["openRun", r.kind, r.id]) },
+    "state/shell": { showRunsPage: () => shown.push(["showRunsPage"]) },
+    "state/stage": { chooseRun: (r) => shown.push(["chooseRun", r.paper_id]), pickWanted: () => false },
     "state/session": { sessionRequired: atom(false) },
   } });
   const paper = await graph.namespace("state/paper.ts");
   const pending = graph.loaded("lib/pendingStarts.ts");
-  return { paper, pending, calls, tick: () => poller.read() };
+  return { paper, pending, calls, shown, tick: () => poller.read() };
+}
+
+const listed = async () => ({ runs: [{ paper_id: 7, candidate: "rsi@3", symbols: ["BTCUSDT"], state: "running" }], running: 1, memory: null, starting: [] });
+for (const [phone, where, expected] of [
+  [true, "a phone opens the started run's page", [["openRun", "paper", 7]]],
+  [false, "the desktop picks the started run and shows its Runs page", [["chooseRun", 7], ["showRunsPage"]]],
+]) {
+  test(where, async () => {
+    const { paper, shown } = await reload(storage(), false, async () => ({}), listed, phone);
+    assert.equal(await paper.startPaper("rsi@3", { symbols: ["BTCUSDT"] }), true);
+    assert.deepEqual(shown, expected);
+  });
 }
 
 test("an unanswered start is asked of the daemon on the next load, never posted again by itself", async () => {
