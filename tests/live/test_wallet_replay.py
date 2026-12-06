@@ -1,6 +1,7 @@
 """live.wallet_replay (user 2026-11-29, "Keep gates, add buttons"): the serving control's replays at a wallet, asked
 by the page and read by preparation. No Docker, no ledger: the replay and the sealed run it re-scales are stood in."""
 
+import json
 import threading
 import unittest
 from unittest.mock import patch
@@ -105,6 +106,42 @@ class WalletReplayTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
         self.assertIs(replayed.call_args.kwargs["research"], profile)
+
+    def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
+        from pathlib import Path
+        import subprocess
+        from cli import live_commands, main
+        from live import daily
+        config = configuration.Configuration(root=Path("/r"), socket=Path("/s"), research_ledger=Path("/l/research.json"),
+                                             runtime="image@sha256:" + "0" * 64, market_root=Path("/m"))
+        def finished(code, stdout="", stderr=""):
+            return subprocess.CompletedProcess(["docker"], code, stdout=stdout, stderr=stderr)
+        result = {"trial_id": 7, "starting_balance_usdt": "250.5", "status": "passed", "problems": []}
+        with patch.object(daily, "child", return_value=finished(0, json.dumps(result))) as child:
+            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, "250.5"), result)
+        prefix, argv = child.call_args.args
+        self.assertEqual(prefix, "trade-live-wallet")
+        args = main.build_parser().parse_args(argv)
+        self.assertIs(args.run, live_commands.live_wallet_replay)
+        self.assertEqual((args.root, args.research_ledger, args.market_root, args.research_at, args.trial_id,
+                          args.balance, args.runtime),
+                         (Path("/r"), Path("/l/research.json"), Path("/m"), "c" * 32, 7, "250.5", config.runtime))
+        with patch.object(daily, "child", return_value=finished(0, json.dumps({**result, "status": "invalid"}))):
+            self.assertEqual(wallet_replay.launch(config, "c" * 32, 7, "250.5")["status"], "invalid")
+        refusal = '{"code": "LIVE_CONFIG", "message": "bad balance"}'
+        for done, reason in ((None, "outside a container"),
+                             (finished(2, json.dumps(result), "trace\n" + refusal), "exited 2: LIVE_CONFIG: bad balance"),
+                             (finished(0, json.dumps({**result, "trial_id": 8})), "no result for its run"),
+                             (finished(0, json.dumps({**result, "status": "failed"})), "no result for its run"),
+                             (finished(0, json.dumps([result])), "no result for its run")):
+            with self.subTest(reason=reason), patch.object(daily, "child", return_value=done):
+                with self.assertRaises(RuntimeError) as caught:
+                    wallet_replay.launch(config, "c" * 32, 7, "250.5")
+                self.assertIn(reason, str(caught.exception))
+        with patch.object(daily, "child", side_effect=subprocess.TimeoutExpired("docker", 1)):
+            self.assertRaisesRegex(RuntimeError, "longer than 6 hours", wallet_replay.launch, config, "c" * 32, 7, "250.5")
+        with patch.object(daily, "child", return_value=finished(0, "not json")):
+            self.assertRaises(ValueError, wallet_replay.launch, config, "c" * 32, 7, "250.5")
 
     def test_preparation_reads_only_passed_replays_of_the_same_source_from_the_serving_control(self):
         answer = {"source_sha256": "a" * 64, "wallet_replays": [
