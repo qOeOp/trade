@@ -46,3 +46,12 @@ test("usd is compact in the largest unit, two places by default", () => {
   assert.equal(usd(999.5), "$999.5");
   assert.equal(usd(0), "$0");
 });
+
+test("usd moves up a unit when rounding reaches 1000 of the smaller one", () => {
+  assert.equal(usd(999_996_000), "$1B");
+  assert.equal(usd(999_960_000, 1), "$1B");
+  assert.equal(usd(999_999), "$1M");
+  assert.equal(usd(999.996), "$1K");
+  assert.equal(usd(999_500), "$999.5K");
+  assert.equal(usd(999.996e12), "$1000T");
+});
