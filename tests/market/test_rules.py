@@ -1,6 +1,6 @@
 """The market rules that need no market directory: sources against a stand-in exchange, stitching, gaps,
 derivation and its check, exact scaling, the universe rule, native names, episode pieces and the
-Catalog writers' refusals."""
+Catalog writers' refusals and the lifecycle manifest's rules."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from unittest import mock
 import numpy as np
 import pyarrow as pa
 
-from market import coverage, export, instrument, read, series, sources, store, universe
+from market import coverage, export, instrument, lifecycle, read, series, sources, store, universe
 from shared import clock
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, serving
 from tests.helpers import assert_refused, tempdir
@@ -580,3 +580,37 @@ class ReturnTests(unittest.TestCase):
         self.assertAlmostEqual(found["btc"][1], -0.1)
         self.assertAlmostEqual(found["basket"][0], (0.1 - 0.1) / 2)
         self.assertAlmostEqual(found["basket"][1], 0.5, msg="AAA stopped trading: it drops out after its last return")
+
+
+class LifecycleTests(unittest.TestCase):
+    """What lifecycle.validate_lifecycle refuses of a manifest's sources, instrument IDs and event clocks."""
+    DAY, AAA, BBB = "2025-03-01", "AAAUSDT-E1-PERP.BINANCE", "BBBUSDT-E1-PERP.BINANCE"
+    FILES = {"notice.txt": b"the exchange notice", "../notice.txt": b"the exchange notice"}
+
+    def status(self, action: str, at: int, instrument_id: str | None = None) -> dict:
+        return {"type": "InstrumentStatus", "instrument_id": instrument_id or self.AAA, "action": action, "ts_event": at,
+                "ts_init": at, "reason": "delisting", "trading_event": None, "is_trading": None, "is_quoting": None,
+                "is_short_sell_restricted": None}
+
+    def episode(self, symbol: str = "AAAUSDT", instrument_id: str | None = None, sources=("notice.txt",), events=()) -> dict:
+        return {"symbol": symbol, "instrument_id": instrument_id or self.AAA, "start_ns": 0, "sources": list(sources),
+                "events": list(events)}
+
+    def validate(self, *episodes: dict) -> dict:
+        manifest = {"format": lifecycle.FORMAT, "market_day": self.DAY, "episodes": list(episodes)}
+        return lifecycle.validate_lifecycle(manifest, self.DAY, self.FILES)
+
+    def test_a_manifest_that_keeps_every_rule_is_taken(self):
+        ended = self.episode(events=[self.status("PRE_CLOSE", 5), self.status("CLOSE", 10)])
+        other = self.episode("BBBUSDT", self.BBB)
+        self.assertEqual(self.validate(ended, other), {"AAAUSDT": [ended], "BBBUSDT": [other]})
+
+    def test_each_broken_rule_is_refused(self):
+        status, episode = self.status, self.episode
+        for name, episodes in (
+                ("a held source above the bundle", [episode(sources=["../notice.txt"])]),
+                ("a terminated instrument ID again", [episode(events=[status("CLOSE", 10)]), episode("BBBUSDT", self.AAA)]),
+                ("a decreasing clock", [episode(events=[status("PRE_CLOSE", 10), status("PRE_CLOSE", 5)])]),
+                ("an event after the termination", [episode(events=[status("CLOSE", 5), status("PRE_CLOSE", 10)])])):
+            with self.subTest(name):
+                assert_refused(self, "LIFECYCLE_INPUT", self.validate, *episodes)

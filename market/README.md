@@ -22,6 +22,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `quotes.py` | best bid/ask inferred from the stored aggTrades under `RULE`, the checks it applies (`derive`) and the quote import (`import_quotes`) |
 | `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, one file per contract month, several contracts of a month written at once |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
+| `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades, quotes by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
 
 ## The market directory
 

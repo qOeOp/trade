@@ -2,11 +2,11 @@
 
 The trade IDE: a local page onto the research. Its first view is the research graph.
 
-Draws one research line as a graph. Checking and layout use the standard library; building the page
-needs node and npm:
+Draws one research line as a graph. Layout and the service use the standard library, checking uses jsonschema;
+building the page needs node and npm:
 
 ```bash
-python3 ide/ide.py check GRAPH.json
+uv run --frozen python ide/ide.py check GRAPH.json
 uv run --frozen python ide/ide.py serve --ledger=PROFILE [--port=8765] [--agent=URL] [--paper=URL] [--overview=URL] [--market-import=FILE] [--dev-assets=URL]
 node ide/agent/src/main.ts --product=REPO --ledger=PROFILE [--market=PROFILE] --data=DIR [--host=127.0.0.1] [--port=8766]
 node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]

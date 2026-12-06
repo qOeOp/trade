@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -21,7 +22,7 @@ from market import coverage, export, files, follow, history, instrument, lifecyc
 from shared.errors import Refusal
 from registration import inputs
 from shared import clock
-from tests.market.directory import directory, forged, read as rows
+from tests.market.directory import directory, forged, read as rows, seed
 from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, serving, worker_pool
 from tests.helpers import assert_refused, refused, tempdir
 
@@ -1234,3 +1235,59 @@ class RecoveryTests(unittest.TestCase):
         for table in ("bar", "funding", "universe_month", "instrument"):
             with self.subTest(table=table):
                 self.assertTrue(rows(original, table).equals(rows(rebuilt, table)))
+
+
+def bars_of(times, high=None) -> dict:
+    """One contract's LAST and MARK bars at 100.10 over the given minutes; LAST's highs may differ."""
+    price = np.full(len(times), 10_010_000_000, dtype=np.int64)
+    columns = {"ts_open": times, "open": price, "high": price if high is None else high, "low": price, "close": price,
+               "volume": np.full(len(times), 10_000, dtype=np.int64)}
+    return {("BTCUSDT", "LAST"): columns, ("BTCUSDT", "MARK"): {**columns, "volume": np.zeros(len(times), np.int64)}}
+
+
+class EpisodeExportTests(unittest.TestCase):
+    """What an exported episode takes from its window: the funding files it needs, and the price grid in force."""
+    TERMS = {"size_increment": "0.001"}
+
+    def setUp(self):
+        self.profile = directory(self.addCleanup)
+        self.temp = tempdir(self.addCleanup)
+
+    def export(self, market_day: str, start_ms: int, end_ms: int, name: str) -> dict:
+        return export.export_episode({"profile": self.profile, "market_day": market_day, "symbol": "BTCUSDT",
+                                      "start_ns": start_ms * 10**6, "end_ns": end_ms * 10**6,
+                                      "path": str(Path(self.temp) / name), "include_quotes": False})
+
+    def test_a_window_reaching_a_month_without_its_funding_file_is_refused(self):
+        """Without the file the replay would settle no funding there and nothing else would notice."""
+        eve = day_ms(FEB) - DAY  # 2025-01-31
+        # January's settlements only: the import that would have written February's file is lost
+        market_day = seed(self.profile, month="2025-01", through="2025-02-02",
+                          terms=[("BTCUSDT", {"price_increment": "0.01", **self.TERMS})],
+                          bars=bars_of(eve + np.arange(2 * 1440, dtype=np.int64) * MINUTE),
+                          funding={"BTCUSDT": [(eve + EIGHT_HOURS * i, Decimal("0.0001")) for i in range(3)]},
+                          members=[(JAN, "BTCUSDT"), (FEB, "BTCUSDT")])
+        self.assertEqual(self.export(market_day, eve, day_ms(FEB), "feb")["pieces"][0]["counts"]["funding"], 3)
+        caught = refused(self.export, market_day, eve, day_ms(FEB) + DAY, "later")
+        self.assertEqual((caught.code, caught.missing), ("FUNDING_FILE_MISSING", ("funding/2025-02.parquet",)))
+
+    def test_windows_from_one_start_share_a_grid_and_one_after_the_last_off_tick_minute_trades_on_the_tick(self):
+        """The grid in force from the window's start at the market day, never a function of its end, as Paper and
+        Live trade: BTCUSDT's older history holds minutes off today's 0.10 tick."""
+        from nautilus_trader.persistence import ParquetDataCatalog
+        start = day_ms(JAN)
+        times = start + np.arange(2 * 1440, dtype=np.int64) * MINUTE
+        off = np.full(len(times), 10_010_000_000, dtype=np.int64)
+        off[1440 + 60] = 10_013_000_000  # 100.13 on the second day
+        market_day = seed(self.profile, month="2025-01", through="2025-02-01",
+                          terms=[("BTCUSDT", {"price_increment": "0.10", **self.TERMS})], bars=bars_of(times, off),
+                          funding={"BTCUSDT": [(start + EIGHT_HOURS * i, Decimal("0.0001")) for i in range(6)]},
+                          members=[(JAN, "BTCUSDT")])
+        found = {}
+        for name, first, last in (("first-day", start, start + DAY), ("both-days", start, start + 2 * DAY),
+                                  ("after-the-off-minute", start + DAY + 120 * MINUTE, start + 2 * DAY)):
+            piece, = self.export(market_day, first, last, name)["pieces"]
+            made, = ParquetDataCatalog(str(Path(self.temp) / name)).instruments()
+            found[name] = (piece["price_precision"], piece["price_precision_widened"], str(made.price_increment))
+        self.assertEqual(found, {"first-day": (2, True, "0.01"), "both-days": (2, True, "0.01"),
+                                 "after-the-off-minute": (2, False, "0.10")})

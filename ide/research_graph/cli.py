@@ -10,8 +10,6 @@ import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import contract
-
 
 def loopback(host: str | None) -> bool:
     """Whether a host name or address is this machine's loopback."""
@@ -52,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                                              "its modules come from it, with hot updates; serve must be on loopback too")
     args = parser.parse_args(argv)
     if args.command == "check":
+        from . import contract
         found = contract.check_graph(json.loads(Path(args.graph).read_text()))
         print("\n".join(found) if found else f"{args.graph}: {contract.GRAPH_FORMAT} ok")
         return 1 if found else 0
