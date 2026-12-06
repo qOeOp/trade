@@ -3,6 +3,7 @@ the readings a seal computes need, and those readings derived again only once it
 
 from __future__ import annotations
 
+from array import array
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 import json
@@ -36,13 +37,6 @@ def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
             if end:
                 offset += end
                 yield offset, data[:end]
-
-
-def read_chunks(path: Path, offset: int) -> Iterator[tuple[int, list[dict], int]]:
-    """blocks() parsed: each chunk's new offset, its lines and its unreadable count."""
-    for reached, data in blocks(path, offset):
-        lines, unreadable = run_journal.journal_lines(data)
-        yield reached, lines, unreadable
 
 
 NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
@@ -101,18 +95,43 @@ def holds(lines: Iterable[dict], resume: Resume, listed: int = 0) -> bool:
     return False
 
 
-def resume_point(path: Path, marks: list[tuple[int, int, int, int]], resume: Resume) -> tuple[int, int, int] | None:
-    """Where a resumed stream of the running journal at `path` starts reading: the last of its Journal's `marks` before
-    the page's last line with no bar after the page's bars before it, as (offset, lines, listed lines); None when the
-    page's journal is not this one. That is checked first, from the last mark before the page's last line (holds()),
-    so the stream sends its first batch in parts from the start (#4659): a page holding no bar of the contract it
-    switches to starts at the journal's start, while its last line is near the journal's end."""
-    offset, listed = next(((offset, listed) for offset, _, listed, _ in reversed(marks) if listed < resume.lines), (0, 0))
+def resume_point(path: Path, marks: list[tuple[int, int, int, int]], resume: Resume,
+                 bars_at: Iterable[int] | None = None) -> tuple[int, int, int, list[int]] | None:
+    """Where a resumed stream of the running journal at `path` starts reading, by its Journal's `marks`, as (offset,
+    lines, listed lines, bar offsets before it to read first); None when the page's journal is not this one. That is
+    checked first, from the last mark before the page's last line (holds()), so the stream sends its first batch in
+    parts from the start (#4659). The bars start at the last mark with no bar after the page's bars before it; a stream
+    of one contract (`bars_at`, its Journal.bars_at) reads those before the page's last mark by their offsets and the
+    rest from there (#4662), else it reads from that mark."""
+    lines = next(((offset, count, listed) for offset, count, listed, _ in reversed(marks) if listed < resume.lines),
+                 (0, 0, 0))
     # "" names no contract: every bar and kline event is dropped unparsed
-    if not holds((line for _, chunk, _ in sent_chunks(path, offset, "") for line in chunk), resume, listed):
+    if not holds((line for _, chunk, _ in sent_chunks(path, lines[0], "") for line in chunk), resume, lines[2]):
         return None
-    return next(((offset, count, listed) for offset, count, listed, newest in reversed(marks)
+    bars = next(((offset, count, listed) for offset, count, listed, newest in reversed(marks)
                  if listed < resume.lines and newest <= resume.bars + PRECISION), (0, 0, 0))
+    if bars_at is None:
+        return (*bars, [])
+    return (*lines, [offset for offset in bars_at if bars[0] <= offset < lines[0]])
+
+
+def bars_from(path: Path, offsets: Iterable[int], instrument: str | None, rest: Iterable[list[dict]]) -> Iterator[list[dict]]:
+    """The bar lines of `instrument` at `offsets` (Journal.bars_at) in the journal at `path`, about a CHUNK_BYTES span
+    of the journal at a time, then `rest`: a contract's bars without the rest of the journal they are spread across (#4662)."""
+    with path.open("rb") as stream:
+        kept: list[dict] = []
+        since = None
+        for offset in offsets:
+            if since is not None and offset - since >= CHUNK_BYTES:
+                yield kept
+                kept, since = [], None
+            since = offset if since is None else since
+            stream.seek(offset)
+            kept += (line for line in run_journal.journal_lines(stream.readline())[0]
+                     if line["kind"] == "bar" and line.get("instrument_id") == instrument)
+    if kept:
+        yield kept
+    yield from rest
 
 
 def _wanted(line: dict, instrument: str | None) -> bool:
@@ -144,7 +163,7 @@ BAR_CONTRACT = re.compile(rb'"instrument_id": "([^"\\]+)"')
 
 
 def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tuple[int, list[dict], int]]:
-    """read_chunks less what batch() of `instrument` drops anyway, dropped before it is parsed (#4609): kline events and
+    """blocks() parsed, less what batch() of `instrument` drops anyway, dropped before it is parsed (#4609): kline events and
     other contracts' bars, and for no contract each bar as the contract, time and close batch() takes of it. Each
     chunk's new offset, its lines (in journal order) and how many journal lines it read, those dropped included."""
     wanted = None if instrument is None else b'"instrument_id": ' + json.dumps(instrument).encode()
@@ -209,9 +228,19 @@ class Journal:
     # About every CHUNK_BYTES: (offset, count, listed, the newest bar's ts_event) there: where a resumed stream starts
     # reading rather than at the journal's start (paper.serve, Daemon.resume_point; #4194)
     marks: list[tuple[int, int, int, int]] = field(default_factory=list)
+    # contract -> the offsets of its bar lines: a stream of the contract reads its bars by them (bars_from, #4662), 8
+    # bytes a bar (6 MB for a 209-contract pool's 775k bars, where the bars' lines are 300 MB of the journal)
+    bars_at: dict[str, array] = field(default_factory=dict)
 
     def read(self, path: Path) -> None:
-        for offset, lines, unreadable in read_chunks(path, self.offset):
+        for offset, data in blocks(path, self.offset):
+            at = data.find(BAR_KIND)
+            while at >= 0:  # a bar line's start and its contract, found without splitting the block's lines
+                start, end = data.rfind(b"\n", 0, at) + 1, data.find(b"\n", at)
+                if contract := BAR_CONTRACT.search(data, start, end):
+                    self.bars_at.setdefault(contract[1].decode(), array("q")).append(self.offset + start)
+                at = data.find(BAR_KIND, end)
+            lines, unreadable = run_journal.journal_lines(data)
             self.offset = offset
             self.unreadable += unreadable
             self.count += len(lines)
@@ -219,6 +248,10 @@ class Journal:
             self.add(lines)
             if offset - (self.marks[-1][0] if self.marks else 0) >= CHUNK_BYTES:
                 self.marks.append((offset, self.count, self.listed, self.last_bar_ns or 0))
+
+    def points(self, instrument: str | None) -> tuple[list[tuple[int, int, int, int]], tuple[int, ...] | None]:
+        """Copies of the marks and, for a stream of one contract, its bars' offsets: where its resume reads (resume_point)."""
+        return list(self.marks), tuple(self.bars_at.get(instrument, ())) if instrument else None
 
     def add(self, lines: list[dict]) -> None:
         """Take in journal lines read after those already taken: the one way a running and a sealed run's lines
