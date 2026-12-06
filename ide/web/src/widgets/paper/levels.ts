@@ -95,7 +95,7 @@ export class Levels extends Primitive {
     // price's tag staying where it is; only a pane with no room for them all leaves some past it.
     const top = Math.min(INSET + CHIP_H / 2, at[0] ?? 0), bottom = Math.max(foot - INSET - CHIP_H / 2, at[last1] ?? 0);
     for (let i = 0; i < anchor; i++) placed[i]!.y = Math.max(placed[i]!.y, i === 0 ? top : placed[i - 1]!.y + PITCH);
-    for (let i = last1; i > (fixed ? anchor : -1); i--) placed[i]!.y = Math.min(placed[i]!.y, i === last1 ? bottom : placed[i + 1]!.y - PITCH - room(i + 1));
+    for (let i = last1; i > (fixed ? anchor : -1); i--) placed[i]!.y = Math.min(placed[i]!.y, i === last1 ? bottom : placed[i + 1]!.y - PITCH);
     if (fixed) { up(); down(); }
     return placed;
   }
