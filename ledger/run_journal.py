@@ -161,31 +161,45 @@ def signed_quantity(event: dict) -> Decimal:
     return _decimal(event.get("signed_qty")) or Decimal(0)
 
 
-def held_at(lines: Iterable[dict], due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
-    """The positions (position ID -> signed quantity) each contract held at each settlement in `due` (contract ->
-    settlement times). A replay settles once the bars closing before a settlement and every fill they caused are
-    applied, and before the bar closing after it; so are the position events journaled before that contract's first
-    bar stamped after the settlement."""
-    pending = {iid: sorted(times) for iid, times in due.items()}
-    open_: dict[str, dict[str, Decimal]] = {iid: {} for iid in pending}
-    found: dict[tuple[str, int], dict[str, Decimal]] = {}
-    for line in lines:
+class Positions:
+    """Each contract's position events, each with the latest bar close the contract had journaled before it: what
+    held_at reads for any settlement times, so a seal learns them after its one pass (the settlements Binance
+    published are asked once the pass has said which contracts held a position)."""
+
+    def __init__(self) -> None:
+        self._close: dict[str | None, int] = {}
+        self._events: dict[str | None, list[tuple[int | None, str, Decimal | None]]] = {}
+
+    def see(self, line: dict) -> None:
         iid = line.get("instrument_id")
-        if iid not in pending:
-            continue
         if line["kind"] == "bar":
-            while pending[iid] and pending[iid][0] < (line.get("ts_event") or 0):
-                found[(iid, pending[iid].pop(0))] = dict(open_[iid])
+            close = line.get("ts_event") or 0
+            if iid not in self._close or close > self._close[iid]:
+                self._close[iid] = close
         elif line["kind"] == "position" and line.get("position_id"):
             quantity = signed_quantity(line)
-            if line.get("type") == "PositionClosed" or not quantity:
-                open_[iid].pop(line["position_id"], None)
-            else:
-                open_[iid][line["position_id"]] = quantity
-    for iid, times in pending.items():
-        for at in times:
-            found[(iid, at)] = dict(open_[iid])
-    return found
+            self._events.setdefault(iid, []).append((self._close.get(iid), line["position_id"],
+                                                     None if line.get("type") == "PositionClosed" or not quantity
+                                                     else quantity))
+
+    def held_at(self, due: dict[str, list[int]]) -> dict[tuple[str, int], dict[str, Decimal]]:
+        """The positions (position ID -> signed quantity) each contract held at each settlement in `due` (contract ->
+        settlement times). A replay settles once the bars closing before a settlement and every fill they caused are
+        applied, and before the bar closing after it; so are the position events journaled before that contract's
+        first bar stamped after the settlement: the first that takes its latest close past the settlement."""
+        found: dict[tuple[str, int], dict[str, Decimal]] = {}
+        for iid, times in due.items():
+            events, applied, open_ = self._events.get(iid, []), 0, dict[str, Decimal]()
+            for at in sorted(times):
+                while applied < len(events) and ((close := events[applied][0]) is None or close <= at):
+                    _, position, quantity = events[applied]
+                    if quantity is None:
+                        open_.pop(position, None)
+                    else:
+                        open_[position] = quantity
+                    applied += 1
+                found[(iid, at)] = dict(open_)
+        return found
 
 
 def settle(positions: dict[str, Decimal], rate: Decimal, mark: Decimal) -> Decimal:
@@ -196,7 +210,7 @@ def settle(positions: dict[str, Decimal], rate: Decimal, mark: Decimal) -> Decim
                 for quantity in positions.values()), Decimal(0))
 
 
-def settlements(lines: Iterable[dict],
+def settlements(lines: Lines,
                 published: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] | None = None) -> list[dict]:
     """Each settlement's funding by time: {instrument_id, settlement_ns, rate, mark, positions, funding}, funding None
     when positions were held and the rate or MARK is unknown. Sandbox
@@ -204,13 +218,10 @@ def settlements(lines: Iterable[dict],
     of the same journal would make. `published` gives each contract's settlements as the exchange published them
     (published_settlements: the rate, and the MARK a replay settles at), which a seal uses; without it they are the
     journal's estimate of a running run: the rate and latest MARK the stream gave right after each settlement."""
+    read = Reading.of(lines)
     if published is None:
-        published = {}
-        for line in lines:
-            if line["kind"] == "funding_settlement" and line.get("settlement_ns"):
-                published.setdefault(line["instrument_id"], []).append(
-                    (line["settlement_ns"], _decimal(line.get("stream_rate")), _decimal(line.get("mark"))))
-    held = held_at(lines, {iid: [at for at, _, _ in rows] for iid, rows in published.items()})
+        published = read.streamed
+    held = read.positions.held_at({iid: [at for at, _, _ in rows] for iid, rows in published.items()})
     found = []
     for iid, rows in published.items():
         for at, rate, mark in rows:
@@ -223,7 +234,7 @@ def settlements(lines: Iterable[dict],
     return sorted(found, key=lambda item: (item["settlement_ns"], item["instrument_id"]))
 
 
-def published_settlements(lines: Iterable[dict], stopped_ns: int | None,
+def published_settlements(lines: Lines, stopped_ns: int | None,
                           ) -> dict[str, list[tuple[int, Decimal | None, Decimal | None]]]:
     """The settlements Binance published for each contract the run held a position on, from its input start to its
     stop: (settlement_ns, rate, mark), the mark the close of the last MARK minute ending at or before the settlement,
@@ -231,14 +242,14 @@ def published_settlements(lines: Iterable[dict], stopped_ns: int | None,
     imports (market.rest_funding); a mark is read only where a position was held. A source that does not answer
     refuses the seal, which the next round retries."""
     from market import sources
-    started = next((line for line in lines if line["kind"] == "started"), None)
-    held = {line["instrument_id"] for line in lines if line["kind"] == "position" and line.get("instrument_id")}
+    read = Reading.of(lines)
+    started, held = read.started, read.held
     if not held or started is None or not isinstance(started.get("input_start_ns"), int) or not stopped_ns:
         return {}
     start_ms, end_ms = started["input_start_ns"] // 10**6, stopped_ns // 10**6 + 1
     rates = {iid: [(at * 10**6, Decimal(rate)) for at, rate in sources.rest_funding(symbol_of(iid), start_ms, end_ms)]
              for iid in sorted(held)}
-    positions = held_at(lines, {iid: [at for at, _ in rows] for iid, rows in rates.items()})
+    positions = read.positions.held_at({iid: [at for at, _ in rows] for iid, rows in rates.items()})
     found: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
     for iid, rows in rates.items():
         for at, rate in rows:
@@ -252,16 +263,12 @@ def published_settlements(lines: Iterable[dict], stopped_ns: int | None,
     return found
 
 
-def equity_path(lines: Iterable[dict], settled: list[dict] | None = None,
+def equity_path(lines: Lines, settled: list[dict] | None = None,
                 ) -> tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]]:
     """The account's equity at each journalled minute (balance, open profit and the funding Sandbox does not
     settle: `settled`, settlements(lines) when not given) and each settlement's funding cash flow, by time."""
-    points = []
-    for line in sorted((line for line in lines if line["kind"] == "snapshot"), key=lambda line: line.get("minute_ns") or 0):
-        balance, unrealized = _decimal(line.get("balance_total")), _decimal(line.get("unrealized_pnl"))
-        if balance is not None and unrealized is not None:
-            points.append((line.get("minute_ns") or 0, balance + unrealized))
-    return with_funding(points, settlements(lines) if settled is None else settled)
+    read = Reading.of(lines)
+    return with_funding(sorted(read.points, key=lambda point: point[0]), settlements(read) if settled is None else settled)
 
 
 def with_funding(points: list[tuple[int, Decimal]], settled: list[dict],
@@ -284,7 +291,7 @@ def _ceil_minute(ns: int) -> int:
     return -(-ns // MINUTE_NS) * MINUTE_NS
 
 
-def audit_inputs(row: dict, inputs: Path, lines: Iterable[dict], summary: dict) -> tuple[dict, dict]:
+def audit_inputs(row: dict, inputs: Path, lines: Lines, summary: dict) -> tuple[dict, dict]:
     """(summary.json, input-coverage.json) for engine.audit over a run's native reports, in a replay's shape. The
     window runs from the input start (a recovery keeps its run's, so the first started line holds it) to the minute
     after the last stop was asked (the stop's own cancels are no gap), every instance trading from it. Entry membership
@@ -295,25 +302,9 @@ def audit_inputs(row: dict, inputs: Path, lines: Iterable[dict], summary: dict) 
     reports (both from the one native event stream)."""
     from engine.config import utc_text
     from engine.load import COVERAGE_FORMAT, strategy_id
-    started: dict | None = None
-    asked: int | None = None
-    members: list[dict] = []
-    closed: list[dict] = []
-    ended: dict = {}
-    last_bar: dict[str, int] = {}
-    for line in lines:  # one pass over the journal (a seal's is read again from its file on each pass: JournalFile)
-        if line["kind"] == "started" and started is None:
-            started = line
-        elif line["kind"] == "stop_requested":
-            asked = line["wall_ns"] if asked is None else max(asked, line["wall_ns"])
-        elif line["kind"] == "membership" and line.get("member") is True:
-            members.append(line)
-        elif line["kind"] == "position" and line.get("type") == "PositionClosed":
-            closed.append(line)
-        elif line["kind"] == "order" and line.get("type") in ("OrderDenied", "OrderRejected"):
-            ended[line.get("client_order_id")] = line.get("type")
-        elif line["kind"] == "bar" and isinstance(line.get("ts_event"), int):
-            last_bar[line["instrument_id"]] = max(line["ts_event"], last_bar.get(line["instrument_id"], 0))
+    read = Reading.of(lines)
+    started, asked, members, closed, ended, last_bar = (read.started, read.asked, read.members, read.closed, read.ended,
+                                                        read.last_bar)
     if started is None:
         raise ValueError("the journal has no started line: audit() audits none")
     start = started["input_start_ns"]
@@ -353,7 +344,7 @@ def audit_inputs(row: dict, inputs: Path, lines: Iterable[dict], summary: dict) 
     return audited, coverage
 
 
-def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) -> dict | None:
+def audit(row: dict, output: Path, lines: Lines, summary: dict | None) -> dict | None:
     """engine.audit over the native reports the runner left in ``<output>/reports/`` (engine.paper.write_native_reports),
     the replay's audit, with its inputs from audit_inputs (on a live clock: engine.live_fill_changes):
     {passed, findings, scope, fill_account_lag_ns_max, the longest a fill's account update followed it, venue_cancels
@@ -366,14 +357,14 @@ def audit(row: dict, output: Path, lines: Iterable[dict], summary: dict | None) 
     reports = output / "reports"
     if summary is None:
         return None
-    start = next((line.get("input_start_ns") for line in lines if line["kind"] == "started"), None)
+    read = Reading.of(lines)
+    start = read.started.get("input_start_ns") if read.started is not None else None
     if not (reports / "orders.csv").is_file() or not isinstance(start, int):
         return {"passed": None, "findings": [], "scope": "the runner left no native reports or no input start"}
-    asked = max((line["wall_ns"] for line in lines if line["kind"] == "stop_requested"), default=None)
-    if not due_bars(lines, asked or summary["stopped_ns"])[1] and \
-            not any(line["kind"] == "bar" and (line.get("ts_event") or 0) > start for line in lines):
+    if not _due(read.started, read.asked or summary["stopped_ns"])[1] and \
+            not (read.latest_close is not None and read.latest_close > start):
         return {"passed": None, "findings": [], "scope": "the run stopped before any bar was due or taken"}
-    audited, coverage = audit_inputs(row, output.parent / "inputs", lines, summary)
+    audited, coverage = audit_inputs(row, output.parent / "inputs", read, summary)
     with tempfile.TemporaryDirectory(prefix="paper-audit-") as name:
         run = Path(name) / "reports"
         shutil.copytree(reports, run)
@@ -392,52 +383,80 @@ def killed(asked: bool, summary: dict | None, exit_code: int | None, oom_killed:
     return exit_code == KILLED_EXIT and summary is None and not oom_killed and not asked
 
 
-def late_bars(lines: Iterable[dict]) -> int:
+def late_bars(lines: Lines) -> int:
     """The bars the run received more than LATE_NS after Binance sent their close (its first kline_event: the `late`
     of engine.kline_events.received). A bar is matched only to its own close's events, so the closes are matched a few
     UTC days at a time, at most LATE_CLOSES of them per pass over the journal: a seal never holds the run's closes."""
-    per_day = Counter(line["ts_event"] // DAY_NS for line in lines
-                      if line["kind"] == "bar" and isinstance(line.get("ts_event"), int))
-    days: set[int] = set()
-    late = closes = 0
-    for day in sorted(per_day):
-        if days and closes + per_day[day] > LATE_CLOSES:
-            late += _late_bars_closing(lines, days)
-            days, closes = set(), 0
-        days.add(day)
-        closes += per_day[day]
-    return late + (_late_bars_closing(lines, days) if days else 0)
-
-
-def _late_bars_closing(lines: Iterable[dict], days: set[int]) -> int:
-    """late_bars of the bars closing on `days`, in one pass: each close's first kline_event time, and the receipts of
-    the bars journaled before it."""
-    names: dict[str, str] = {}  # one string per contract, not one per line
-    sent: dict[tuple[str, int], int] = {}
-    waiting: dict[tuple[str, int], list[int]] = {}
+    read = Reading.of(lines)
+    chunks = _late_chunks(read.closes_per_day)
+    if len(chunks) == 1 and read.late is not None:
+        return read.late.count()
     late = 0
-    for line in lines:
+    for days in chunks:
+        matched = _LateBars(days)
+        for line in read.lines:
+            matched.see(line)
+        late += matched.count()
+    return late
+
+
+def _late_chunks(per_day: Counter) -> list[set[int]]:
+    """The UTC days whose closes late_bars matches together, at most LATE_CLOSES bar lines a chunk (a day with more is
+    one chunk of its own), from the bar lines closing on each day."""
+    chunks: list[set[int]] = []
+    closes = 0
+    for day in sorted(per_day):
+        if not chunks or closes + per_day[day] > LATE_CLOSES:
+            chunks.append(set())
+            closes = 0
+        chunks[-1].add(day)
+        closes += per_day[day]
+    return chunks
+
+
+class _LateBars:
+    """late_bars of the bars closing on `days` (on any day for None): each close's first kline_event time, and the
+    receipts of the bars journaled before it."""
+
+    def __init__(self, days: set[int] | None) -> None:
+        self.days = days
+        self.bars = 0  # the bar lines taken
+        self._names: dict[str, str] = {}  # one string per contract, not one per line
+        self._sent: dict[tuple[str, int], int] = {}
+        self._waiting: dict[tuple[str, int], list[int]] = {}
+        self._late = 0
+
+    def see(self, line: dict) -> None:
         close = line.get("ts_event")
-        if line["kind"] not in ("bar", "kline_event") or not isinstance(close, int) or close // DAY_NS not in days:
-            continue
+        if line["kind"] not in ("bar", "kline_event") or not isinstance(close, int) or \
+                self.days is not None and close // DAY_NS not in self.days:
+            return
         iid = str(line.get("instrument_id"))
-        key = (names.setdefault(iid, iid), close)
+        key = (self._names.setdefault(iid, iid), close)
         if line["kind"] == "kline_event":
-            if isinstance(line.get("event_ns"), int) and key not in sent:
-                sent[key] = line["event_ns"]
-        elif isinstance(line.get("ts_init"), int):
-            if key in sent:
-                late += line["ts_init"] - sent[key] > LATE_NS
+            if isinstance(line.get("event_ns"), int) and key not in self._sent:
+                self._sent[key] = line["event_ns"]
+            return
+        self.bars += 1
+        if isinstance(line.get("ts_init"), int):
+            if key in self._sent:
+                self._late += line["ts_init"] - self._sent[key] > LATE_NS
             else:
-                waiting.setdefault(key, []).append(line["ts_init"])
-    return late + sum(receipt - sent[key] > LATE_NS for key, receipts in waiting.items() if key in sent
-                      for receipt in receipts)
+                self._waiting.setdefault(key, []).append(line["ts_init"])
+
+    def count(self) -> int:
+        return self._late + sum(receipt - self._sent[key] > LATE_NS for key, receipts in self._waiting.items()
+                                if key in self._sent for receipt in receipts)
 
 
 def due_bars(lines: Iterable[dict], stopped_ns: int | None) -> tuple[list[str], int, int]:
     """(the run's contracts, the one-minute bars due for each, the last due close): every close after T (the started
     line's input start) that Binance would have sent more than engine.kline_events.LATE_NS before the stop."""
-    started = next((line for line in lines if line["kind"] == "started"), None)
+    return _due(next((line for line in lines if line["kind"] == "started"), None), stopped_ns)
+
+
+def _due(started: dict | None, stopped_ns: int | None) -> tuple[list[str], int, int]:
+    """due_bars from the journal's first started line."""
     if started is None or not isinstance(started.get("input_start_ns"), int) or not stopped_ns:
         return [], 0, 0
     start = started["input_start_ns"]
@@ -446,25 +465,136 @@ def due_bars(lines: Iterable[dict], stopped_ns: int | None) -> tuple[list[str], 
     return [instrument_id(symbol) for symbol in started.get("symbols") or ()], due, start + due * MINUTE_NS - MILLISECOND_NS
 
 
-def missing_bars(lines: Iterable[dict], stopped_ns: int | None) -> int:
+def missing_bars(lines: Lines, stopped_ns: int | None) -> int:
     """The bars due for each of the run's contracts (due_bars) less the distinct closes the journal took: a feed that
     comes up late, drops before the stop or never answers counts, as does one down across a recovery. A due close
     taken is a byte per contract and minute, not a set of the run's closes."""
-    contracts, due, last = due_bars(lines, stopped_ns)
-    first = last - due * MINUTE_NS
-    taken = {iid: bytearray(due) for iid in contracts}
-    off_grid: dict[str, set[int]] = {}
-    for line in lines:
+    read = Reading.of(lines, stopped_ns)
+    if read.missing is not None and read.stopped_ns == stopped_ns:
+        return read.missing.count()
+    missing = _MissingBars(*_due(read.started, stopped_ns))
+    for line in read.lines if missing.contracts and missing.due else ():
+        missing.see(line)
+    return missing.count()
+
+
+class _MissingBars:
+    """missing_bars of the due bars (due_bars), from the bar lines."""
+
+    def __init__(self, contracts: list[str], due: int, last: int) -> None:
+        self.contracts, self.due, self.last, self.first = contracts, due, last, last - due * MINUTE_NS
+        self._taken = {iid: bytearray(due) for iid in contracts}
+        self._off_grid: dict[str, set[int]] = {}
+
+    def see(self, line: dict) -> None:
         close, iid = line.get("ts_event"), str(line.get("instrument_id"))
-        if line["kind"] == "bar" and isinstance(close, int) and first < close <= last and iid in taken:
-            if (close - first) % MINUTE_NS:
-                off_grid.setdefault(iid, set()).add(close)
+        if line["kind"] == "bar" and isinstance(close, int) and self.first < close <= self.last and iid in self._taken:
+            if (close - self.first) % MINUTE_NS:
+                self._off_grid.setdefault(iid, set()).add(close)
             else:
-                taken[iid][(close - first) // MINUTE_NS - 1] = 1
-    return sum(due - taken[iid].count(1) - len(off_grid.get(iid, ())) for iid in contracts)
+                self._taken[iid][(close - self.first) // MINUTE_NS - 1] = 1
+
+    def count(self) -> int:
+        return sum(self.due - self._taken[iid].count(1) - len(self._off_grid.get(iid, ())) for iid in self.contracts)
 
 
-def readings(row: dict, lines: Iterable[dict], unreadable: int, summary: dict | None, exit_code: int | None,
+class Reading:
+    """What a seal reads from a run's journal, taken in one pass over its lines (see): held, never the journal. The
+    readings that depend on the pass's own end read the lines again (`lines`, a JournalFile for a seal) only when the
+    pass could not take them: the late bars when their closes are more than LATE_CLOSES bar lines, the missing bars
+    when the stop was not known before the pass (`stopped_ns`) or a bar came before the started line."""
+
+    def __init__(self, lines: Iterable[dict], stopped_ns: int | None = None) -> None:
+        self.lines, self.stopped_ns = lines, stopped_ns
+        self.first: dict | None = None
+        self.last: dict | None = None
+        self.started: dict | None = None  # the first started line
+        self.kinds: Counter = Counter()
+        self.orders: Counter = Counter()  # order lines by type
+        self.refused: list[str] = []
+        self.stop_file = False  # whether a stop was asked through the STOP file
+        self.asked: int | None = None  # when the last stop was asked
+        self.members: list[dict] = []  # membership lines with the contract a member
+        self.closed: list[dict] = []  # PositionClosed lines
+        self.ended: dict = {}  # client order ID -> OrderDenied or OrderRejected
+        self.last_bar: dict[str, int] = {}  # contract -> its latest bar close
+        self.latest_close: int | None = None  # of any bar
+        self.held: set[str] = set()  # the contracts of the position lines
+        self.points: list[tuple[int, Decimal]] = []  # each snapshot's minute and equity without funding, journal order
+        # contract -> (settlement_ns, rate, mark) as the stream gave them right after each settlement
+        self.streamed: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
+        self.positions = Positions()
+        self.closes_per_day: Counter = Counter()
+        self.late: _LateBars | None = _LateBars(None)  # None once its closes are more than LATE_CLOSES bar lines
+        self.missing: _MissingBars | None = None
+
+    @classmethod
+    def of(cls, lines: Lines, stopped_ns: int | None = None) -> Reading:
+        """The reading of `lines`, or `lines` when already one."""
+        if isinstance(lines, Reading):
+            return lines
+        read = cls(lines, stopped_ns)
+        for line in lines:
+            read.see(line)
+        return read
+
+    def see(self, line: dict) -> None:
+        kind = line["kind"]
+        if self.first is None:
+            self.first = line
+        self.last = line
+        self.kinds[kind] += 1
+        self.positions.see(line)
+        if self.late is not None:
+            self.late.see(line)
+            if self.late.bars > LATE_CLOSES:
+                self.late = None
+        if self.missing is not None:
+            self.missing.see(line)
+        if kind == "bar":
+            close = line.get("ts_event")
+            if isinstance(close, int):
+                self.closes_per_day[close // DAY_NS] += 1
+                self.last_bar[line["instrument_id"]] = max(close, self.last_bar.get(line["instrument_id"], 0))
+            if self.latest_close is None or (close or 0) > self.latest_close:
+                self.latest_close = close or 0
+        elif kind == "started":
+            if self.started is None:
+                self.started = line
+                if self.stopped_ns and not self.kinds["bar"]:  # every bar the missing bars read is still to come
+                    self.missing = _MissingBars(*_due(line, self.stopped_ns))
+        elif kind == "stop_requested":
+            self.stop_file = self.stop_file or line.get("reason") == "STOP_FILE"
+            self.asked = line["wall_ns"] if self.asked is None else max(self.asked, line["wall_ns"])
+        elif kind == "refusal":
+            self.refused.append(f"REFUSED:{line.get('code')}")
+        elif kind == "order":
+            self.orders[line.get("type")] += 1
+            if line.get("type") in ("OrderDenied", "OrderRejected"):
+                self.ended[line.get("client_order_id")] = line.get("type")
+        elif kind == "position":
+            if line.get("instrument_id"):
+                self.held.add(line["instrument_id"])
+            if line.get("type") == "PositionClosed":
+                self.closed.append(line)
+        elif kind == "membership":
+            if line.get("member") is True:
+                self.members.append(line)
+        elif kind == "snapshot":
+            balance, unrealized = _decimal(line.get("balance_total")), _decimal(line.get("unrealized_pnl"))
+            if balance is not None and unrealized is not None:
+                self.points.append((line.get("minute_ns") or 0, balance + unrealized))
+        elif kind == "funding_settlement":
+            if line.get("settlement_ns"):
+                self.streamed.setdefault(line["instrument_id"], []).append(
+                    (line["settlement_ns"], _decimal(line.get("stream_rate")), _decimal(line.get("mark"))))
+
+
+# A journal's lines, or what one pass over them read (a seal's).
+type Lines = Iterable[dict] | Reading
+
+
+def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exit_code: int | None,
              egress: bytes | None, start_failed: bool = False, oom_killed: bool = False, failures: int = 0,
              path_and_funding: tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]] | None = None,
              audited: dict | None = None) -> dict:
@@ -474,27 +604,9 @@ def readings(row: dict, lines: Iterable[dict], unreadable: int, summary: dict | 
     with the settlements to account (a seal's are the published ones), else the journal's estimate; `audited` is
     audit()'s result: findings add AUDIT_FINDINGS, reports it could not audit AUDIT_NOT_RUN."""
     reasons: list[str] = ["START_FAILED"] if start_failed else []
-    # One pass over the journal (a seal's is read again from its file on each pass: JournalFile).
-    first = last = started = None
-    kinds: Counter = Counter()
-    orders: Counter = Counter()
-    refused: list[str] = []
-    asked, closed = False, 0
-    for line in lines:
-        if first is None:
-            first = line
-        last = line
-        kinds[line["kind"]] += 1
-        if line["kind"] == "stop_requested" and line.get("reason") == "STOP_FILE":
-            asked = True
-        elif line["kind"] == "refusal":
-            refused.append(f"REFUSED:{line.get('code')}")
-        elif line["kind"] == "started" and started is None:
-            started = line
-        elif line["kind"] == "order":
-            orders[line.get("type")] += 1
-        elif line["kind"] == "position" and line.get("type") == "PositionClosed":
-            closed += 1
+    read = Reading.of(lines, (summary or {}).get("stopped_ns"))
+    first, last, started, kinds, orders = read.first, read.last, read.started, read.kinds, read.orders
+    refused, asked, closed = read.refused, read.stop_file, len(read.closed)
     ended_by_kill = killed(asked, summary, exit_code, oom_killed)
     if first is None:
         reasons.append("JOURNAL_MISSING")
@@ -534,7 +646,7 @@ def readings(row: dict, lines: Iterable[dict], unreadable: int, summary: dict | 
 
     starting = _decimal(((summary or {}).get("account") or {}).get("starting_balance_usdt")) or Decimal(
         ACCOUNT_CONTRACT["starting_balance_usdt"])
-    path, funding_by_ns = equity_path(lines) if path_and_funding is None else path_and_funding
+    path, funding_by_ns = equity_path(read) if path_and_funding is None else path_and_funding
     funding_total = sum((flow for _, flow in funding_by_ns if flow is not None), Decimal(0))
     unknown = sum(flow is None for _, flow in funding_by_ns)
     final = None
@@ -572,8 +684,8 @@ def readings(row: dict, lines: Iterable[dict], unreadable: int, summary: dict | 
         "orders_rejected_or_denied": orders.get("OrderRejected", 0) + orders.get("OrderDenied", 0),
         "positions_closed": closed,
         "bars": kinds.get("bar", 0),
-        "missing_bars": missing_bars(lines, (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None)),
-        "late_bars": late_bars(lines), "protection_gaps": kinds.get("protection_gap", 0),
+        "missing_bars": missing_bars(read, (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None)),
+        "late_bars": late_bars(read), "protection_gaps": kinds.get("protection_gap", 0),
         "socket_events": kinds.get("socket", 0), "egress_denied": denied, "unreadable_journal_lines": unreadable,
         "audit": audited,
         "limitations": ["Sandbox settles no funding: equity adds each settlement Binance published, at its rate and "
@@ -608,23 +720,24 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
     # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks.
     whole = _Gzip() if (output / "recovery").is_dir() else None
     days: dict[str, _Gzip] = {}
-    unreadable, last_ns = 0, None
-    for block in journal_blocks(journal):
-        if whole is not None:
-            whole.add(block)
-        found, cut = journal_lines(block)
-        unreadable += cut
-        last_ns = found[-1]["wall_ns"] if found else last_ns
-        if whole is None:
-            for line in found:
-                days.setdefault(metrics.utc_day(line["wall_ns"]), _Gzip()).add(
-                    json.dumps(line, sort_keys=True).encode() + b"\n")
-    lines = JournalFile(journal)
     summary_bytes = _read(output / "summary.json")
     try:
         summary = json.loads(summary_bytes) if summary_bytes else None
     except ValueError:
         summary = None
+    # The one pass over the journal: the readings it cannot take read the file again (Reading).
+    read = Reading(JournalFile(journal), (summary or {}).get("stopped_ns"))
+    unreadable = 0
+    for block in journal_blocks(journal):
+        if whole is not None:
+            whole.add(block)
+        found, cut = journal_lines(block)
+        unreadable += cut
+        for line in found:
+            read.see(line)
+            if whole is None:
+                day = metrics.utc_day(line["wall_ns"])
+                (days.get(day) or days.setdefault(day, _Gzip())).add(json.dumps(line, sort_keys=True).encode() + b"\n")
     egress = _read(egress_log)
     files: dict[str, bytes] = {}
     if whole is not None:
@@ -656,9 +769,9 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         for path in sorted(reports.iterdir()):
             if path.is_file() and not path.is_symlink():
                 files[f"reports/{path.name}"] = path.read_bytes()
-    stopped = (summary or {}).get("stopped_ns") or last_ns
-    path_and_funding = equity_path(lines, settlements(lines, published_settlements(lines, stopped)))
-    seal = readings(row, lines, unreadable, summary, exit_code, egress, start_failed, oom_killed,
-                    len((failures or b"").splitlines()), path_and_funding, audited=audit(row, output, lines, summary))
+    stopped = (summary or {}).get("stopped_ns") or (read.last["wall_ns"] if read.last else None)
+    path_and_funding = equity_path(read, settlements(read, published_settlements(read, stopped)))
+    seal = readings(row, read, unreadable, summary, exit_code, egress, start_failed, oom_killed,
+                    len((failures or b"").splitlines()), path_and_funding, audited=audit(row, output, read, summary))
     files["seal.json"] = json.dumps(seal, indent=2, sort_keys=True).encode()
     return files

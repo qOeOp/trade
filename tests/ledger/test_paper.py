@@ -124,7 +124,7 @@ class ReadingTests(unittest.TestCase):
                       signed_qty="4.9999999998", quantity="5", side="LONG"),
                  line("position", at + MINUTE, type="PositionClosed", instrument_id=iid, position_id="P-2",
                       signed_qty="0")]
-        held = run_journal.held_at(lines, {iid: [at, at + 2 * MINUTE]})
+        held = run_journal.Reading.of(lines).positions.held_at({iid: [at, at + 2 * MINUTE]})
         self.assertEqual(held[(iid, at)], {"P-1": Decimal(2), "P-2": Decimal(-1)})
         self.assertEqual(held[(iid, at + 2 * MINUTE)], {"P-1": Decimal(5)})
         found = run_journal.settlements(lines, {iid: [(at, Decimal("0.0001"), Decimal("100.123456789")),
@@ -307,9 +307,11 @@ class ReadingTests(unittest.TestCase):
             (out / "events.jsonl").write_text("".join(json.dumps(item) + "\n" for item in lines) + '{"kind": "bar", "wa',
                                               encoding="utf-8")
             (out / "summary.json").write_text(json.dumps(summary()), encoding="utf-8")
-            first = run_journal.capture(ROW, out, egress, b"log", 0)
+            with mock.patch.object(run_journal, "journal_blocks", wraps=run_journal.journal_blocks) as read:
+                first = run_journal.capture(ROW, out, egress, b"log", 0)
             again = run_journal.capture(ROW, out, egress, b"log", 0)
         self.assertEqual(first, again)
+        self.assertEqual(read.call_count, 1, "#4734: one pass over the journal takes every reading of the seal")
         self.assertEqual(sorted(first), ["events/2026-10-25.jsonl.gz", "events/2026-10-26.jsonl.gz", "runner.log",
                                          "seal.json", "summary.json"])
         kept = [json.loads(raw) for name in sorted(first) if name.startswith("events/")
