@@ -624,7 +624,7 @@ class ValidationTests(unittest.TestCase):
         registered = self.register("insecure-witness", window_start=later, window_end=later + timedelta(days=1),
                                    tsa_url="http://timestamp.example.invalid")
         self.assertEqual((registered["witness"]["status"], registered["witness"]["stamped_at"]), ("failed", None))
-        self.assertIn("https", registered["witness"]["error"])
+        self.assertEqual(registered["witness"]["error"], "USAGE_ERROR")
         self.assertEqual(self.world.service.sql(self.world.profile, "SELECT COUNT(*) FROM validation_registration "
                                                                     "WHERE registration_id = %s",
                                                 (registered["registration_id"],)), [(1,)])
