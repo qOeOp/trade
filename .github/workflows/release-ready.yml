@@ -29,7 +29,7 @@ on:
   # (deploy/release.py choose, ensure) then holds instead of switching to, or
   # finishing a switch to, a commit that is no longer the channel's newest decision.
   workflow_run:  # zizmor: ignore[dangerous-triggers]
-    workflows: [quality, ide-web, ide-image, runtime-image, remote-paper-auth]  # docs-pages is not part of a release
+    workflows: [quality, ide-web, ide-image, runtime-image, remote-paper-auth, CodeQL]  # docs-pages is not part of a release
     types: [in_progress, completed]
     branches: [main]
   # Third-party checks can finish after the last workflow; check_suite has recursion suppression.
