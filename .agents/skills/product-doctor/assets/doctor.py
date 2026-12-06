@@ -428,8 +428,9 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
     found, named = [], []
     for issue in issues:
         said = SOURCE.search(issue.get("body") or "")
-        named.append((issue["createdAt"][:10], *(said.groups() if said else (None, None))))
-        for block in re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL):
+        blocks = re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL)
+        named += [(issue["createdAt"][:10], *(said.groups() if said else (None, None)))] if said or not blocks else []  # a record is none
+        for block in blocks:
             with suppress(ValueError):
                 coverage = json.loads(block)
                 if isinstance(coverage, dict):
@@ -653,12 +654,12 @@ def scan(args: argparse.Namespace) -> None:
 
 
 def net(args: argparse.Namespace) -> None:
-    """A change's lines since it left its base, product code and tests apart; `grows` when product code does."""
+    """A change's lines since it left its base, product code (skill text too) and tests apart; `grows` when it does."""
     base, rev = commit(args.base), commit(args.tree)
     found = {"product": [0, 0], "tests": [0, 0], "other": [0, 0]}
     for added, removed, path in numstat(git("diff", "--numstat", "-z", "--no-renames", f"{base}...{rev}")):
-        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT) or path.endswith(".md")
-                else "product")
+        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT)
+                or path.endswith(".md") and not path.startswith(".agents/skills/") else "product")
         found[kind][0] += added
         found[kind][1] += removed
     keep(args.directory, {"kind": "net", "tree": rev, "base": base, "grows": found["product"][0] > found["product"][1],
@@ -743,12 +744,12 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 units.append((language, f"{path}:{first}-{end}", end - first + 1,
                               set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24]),
                               set(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(text.splitlines()[first - 1:end]))) - KEYWORDS))
-        values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
+        values: list[str] = []  # three or more literals, no option, in a row or compared in one Python function: one enumeration
         for match in [*TOKEN.finditer(text), None]:
             if match and match[1]:
                 values.append(match[1][1:-1])
             elif not (match and values and (match[4] in tuple(",|([{") or match[3] in ("case", "or"))):
-                if len(set(values)) >= 3:
+                if len(set(values)) >= 3 and not any(re.fullmatch(r"-[A-Za-z]|--[a-z][\w-]*", value) for value in values):
                     enumerated[language, frozenset(values)].add(f"{path}:{text.count(chr(10), 0, match.start() if match else len(text)) + 1}")
                 values = []
         with suppress(SyntaxError):
@@ -1329,7 +1330,8 @@ def report(args: argparse.Namespace) -> None:
         "tree": rev, "doctor": doctor, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
         "examined": sorted(key for key, entries in table.items() if any(said in ("examined", "failed") for _, said in entries)),
         "reached": sorted(reached(found)),
-        "shown": sorted([row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens"))
+        "shown": sorted([[row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens")]
+                        + [[row["item"], row["subject"]] for row in found if row.get("verdict") == "regressed"])
     }) + "\n```")
 
 

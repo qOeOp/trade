@@ -166,6 +166,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "regressed")
         self.call("recheck", later, "--tree", later)
         self.assertEqual(doctor.rows(self.evidence)[-1]["verdict"], "no test")
+        record = self.call("report", "--tree", later).split("```doctor-coverage\n")[1].split("\n```")[0]
+        self.assertEqual(json.loads(record)["shown"], [["fixed", self.fixed[:9]]], "a regressed repair is a shown claim")
 
     def test_a_repair_whose_reverted_tree_cannot_import_or_whose_tests_skip_is_undecided(self):
         repaired = self.commit({"shop/tax.py": "def rate(): return 1\n", "tests/test_tax.py":
@@ -277,6 +279,7 @@ class DoctorTests(unittest.TestCase):
             {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
+            {"createdAt": today, "body": "# An audit\n```doctor-coverage\n{}\n```"},  # a record, no finding
             {"createdAt": "2026-12-01T10:00:00Z", "body": f"```doctor-coverage\n{json.dumps(later)}\n```"},
             {"createdAt": "2026-12-01T09:00:00Z", "body": self.call("report", "--tree", "HEAD")}]))
         gh = self.home / "bin" / "gh"
@@ -292,7 +295,7 @@ class DoctorTests(unittest.TestCase):
         found = scan()
         gh.write_text("#!/bin/sh\necho 'no network' >&2\nexit 1\n")
         unread = scan()
-        self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01"])
+        self.assertEqual(found.get("records"), ["2026-12-01", "2026-12-01", today[:10]])
         shop = found["objects"]["shop"]
         self.assertEqual(shop.get("audits"), {"Correctness": "2026-12-01"})
         self.assertEqual(shop.get("never_ran"), ["tax.py"])
@@ -301,7 +304,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
         self.assertEqual(found["sources"]["items"], {"journey": 1})
-        self.assertGreaterEqual(found["sources"]["unread"], 1)
+        self.assertEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])
 
@@ -547,13 +550,14 @@ class DoctorTests(unittest.TestCase):
 
     def test_net_lines_count_the_change_alone_with_product_and_tests_apart(self):
         grown = self.commit({"shop/price.py": "def total(n):\n    return n * 2\n", "notes.md": "a\nb\n",
+                             ".agents/skills/s/SKILL.md": "a\n",  # a skill's text is product code
                              "shop/price.test.mjs": "x\n", "shop/price_test.go": "x\n"})
         self.git("checkout", "-q", "-b", "later", self.fixed)
         self.commit({"shop/price.py": "", "shop/more.py": "x = 1\n"})  # the base moved on after the change left it
         self.call("net", "later", "--tree", grown)
         row = doctor.rows(self.evidence)[-1]
         self.assertEqual((row["grows"], row["product"], row["tests"]["net"], row["other"]["net"]),
-                         (True, {"added": 2, "removed": 1, "net": 1}, 2, 2))
+                         (True, {"added": 3, "removed": 1, "net": 2}, 2, 2))
         self.call("net", self.broken, "--tree", self.fixed)
         self.assertEqual((doctor.rows(self.evidence)[-1]["grows"], doctor.rows(self.evidence)[-1]["tests"]["net"]),
                          (False, 7))
@@ -573,7 +577,10 @@ class DoctorTests(unittest.TestCase):
                          f'  KEY_{n}: "{name} {n}",\n' for n in range(30)) + "};\n" for name in ("f", "g")},
                      "shop/h.ts": "export const H = (c) => ({\n" + "".join(f"  key{n}: c.v{n},\n" for n in range(30)) + "});\n", "shop/app/x/layout.tsx": "export const dynamicParams = false;\n",
                      "shop/k.py": retry.format("tally").replace("total", "amount").replace("value", "weight").replace("kind", "sort").replace("'k", "'q"),
-                     "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n",
+                     "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n"
+                                  "LISTED = run(['git', 'ls-tree', '-r'])\n",  # a command line, twice
+                     "shop/j.py": "LISTING = run(['git', 'ls-tree', '-r'])\nBOUNDS = ('nan', 'inf', '-inf')\n",
+                     "shop/l.py": "BOUNDS = ('nan', 'inf', '-inf')  # a dash is no option\n",
                      "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n"
                                   "def size():\n    return 3\nAREA = (2\n        * size())  # a wrapped line, no comment\n",
                      "shop/p.py": typed.format("kind"), "shop/q.py": typed.format("segment"),
@@ -589,7 +596,7 @@ class DoctorTests(unittest.TestCase):
                          "`key: value` rows are data; a typed function is not")
         self.assertEqual([sorted(row["where"]) for row in found["similar"]], [["shop/a.py:1-21", "shop/b.py:1-21"], ["shop/p.py:1-10", "shop/q.py:1-10"]],
                          "a body shaped alike under other names is a copy, not a similar definition")
-        self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
+        self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"], ["shop/j.py:2", "shop/l.py:1"]])
 
     def test_a_repair_of_javascript_is_rechecked_by_its_node_tests(self):
         test = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
