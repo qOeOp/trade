@@ -64,26 +64,57 @@ class NotThePage(Exception):
     another time)."""
 
 
-def resumed(lines: Iterable[dict], resume: Resume, listed: int = 0) -> Iterator[dict]:
-    """`lines` less what `resume` says the page holds: the lines but bars after its first `resume.lines`, and the bars
-    after `resume.bars`, in journal order. `lines` is the journal from a point before which `listed` lines but bars and
-    no bar after `resume.bars` were written (its start, or a mark of Journal). NotThePage, at any point of it, when
-    the page's journal is not this one."""
+def resumed(chunks: Iterable[list[dict]], resume: Resume, listed: int = 0) -> Iterator[list[dict]]:
+    """Each of `chunks` less what `resume` says the page holds: the lines but bars after its first `resume.lines`, and
+    the bars after `resume.bars`, in journal order, one list per chunk (an empty one included). `chunks` are the
+    journal from a point before which `listed` lines but bars and no bar after `resume.bars` were written (its start,
+    or a mark of Journal). NotThePage, at any point of it, when the page's journal is not this one (holds())."""
     after = not resume.lines
-    for line in lines:
-        if line["kind"] == "bar":
-            if int(line.get("ts_event") or 0) > resume.bars + PRECISION:
-                yield line
-        elif after:
-            yield line
-        elif line["kind"] not in NOT_LISTED:
-            listed += 1
-            if listed == resume.lines:
-                if abs(int(line.get("wall_ns") or 0) - resume.last) > PRECISION:
-                    raise NotThePage
-                after = True
+    for chunk in chunks:
+        kept: list[dict] = []
+        for line in chunk:
+            if line["kind"] == "bar":
+                if int(line.get("ts_event") or 0) > resume.bars + PRECISION:
+                    kept.append(line)
+            elif after:
+                kept.append(line)
+            elif line["kind"] not in NOT_LISTED:
+                listed += 1
+                if listed == resume.lines:
+                    if abs(int(line.get("wall_ns") or 0) - resume.last) > PRECISION:
+                        raise NotThePage
+                    after = True
+        yield kept
     if not after:
         raise NotThePage
+
+
+def holds(lines: Iterable[dict], resume: Resume, listed: int = 0) -> bool:
+    """Whether the page's journal is this one: its line `resume.lines` but bars is here, written at `resume.last`.
+    `lines` are the journal from a point before which `listed` lines but bars were written; it is read only up to
+    that line, so a check from a point just before it reads a chunk or so, however long the journal (#4659)."""
+    if not resume.lines:
+        return True
+    for line in lines:
+        if line["kind"] not in NOT_LISTED:
+            listed += 1
+            if listed == resume.lines:
+                return abs(int(line.get("wall_ns") or 0) - resume.last) <= PRECISION
+    return False
+
+
+def resume_point(path: Path, marks: list[tuple[int, int, int, int]], resume: Resume) -> tuple[int, int, int] | None:
+    """Where a resumed stream of the running journal at `path` starts reading: the last of its Journal's `marks` before
+    the page's last line with no bar after the page's bars before it, as (offset, lines, listed lines); None when the
+    page's journal is not this one. That is checked first, from the last mark before the page's last line (holds()),
+    so the stream sends its first batch in parts from the start (#4659): a page holding no bar of the contract it
+    switches to starts at the journal's start, while its last line is near the journal's end."""
+    offset, listed = next(((offset, listed) for offset, _, listed, _ in reversed(marks) if listed < resume.lines), (0, 0))
+    # "" names no contract: every bar and kline event is dropped unparsed
+    if not holds((line for _, chunk, _ in sent_chunks(path, offset, "") for line in chunk), resume, listed):
+        return None
+    return next(((offset, count, listed) for offset, count, listed, newest in reversed(marks)
+                 if listed < resume.lines and newest <= resume.bars + PRECISION), (0, 0, 0))
 
 
 def _wanted(line: dict, instrument: str | None) -> bool:

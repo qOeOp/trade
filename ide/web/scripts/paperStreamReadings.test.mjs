@@ -55,3 +55,31 @@ test("a live frame keeps the lines it adds nothing to, and the bars likewise", a
   assert.equal(third.bars, second.bars);
   assert.equal(third.lines.length, 2);
 });
+
+test("a contract switch's resumed first batch in parts adds each part to the lines the page holds", async () => {
+  // paper/serve.py sends a resumed stream's first batch a read at a time (#4659): `resumed`, `lines` parts, `loaded`.
+  const opened = [];
+  class EventSource {
+    constructor(url) { this.url = url; this.listeners = {}; opened.push(this); }
+    addEventListener(name, f) { this.listeners[name] = f; }
+    close() {}
+    send(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
+  }
+  const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
+  const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource }), packages: [],
+    stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() }, "lib/paperApi": { streamUrl: () => "/stream" } } });
+  const bar = (symbol, t) => ({ kind: "bar", wall_ns: t, ts_event: t, instrument_id: `${symbol}-PERP.BINANCE` });
+  follow(1, "BTCUSDT");
+  opened[0].send("lines", [{ kind: "started", wall_ns: 1 }, bar("BTCUSDT", 2), { kind: "socket", wall_ns: 3, state: "up" }]);
+  opened[0].send("loaded", {});
+  follow(1, "ETHUSDT");
+  const events = opened[1];
+  events.send("resumed", { lines: 2, bars: 0 });
+  events.send("lines", [bar("ETHUSDT", 2)]);
+  assert.equal(useStream().loaded, true, "the run's lines were loaded before the switch");
+  events.send("lines", [bar("ETHUSDT", 4), { kind: "socket", wall_ns: 5, state: "down" }]);
+  events.send("lines", []);
+  events.send("loaded", {});
+  assert.deepEqual(plain(useStream().bars.map((b) => b.ts_event)), [2, 4]);
+  assert.deepEqual(plain(useStream().lines.map((l) => l.wall_ns)), [1, 3, 5]);
+});

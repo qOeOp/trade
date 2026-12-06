@@ -283,7 +283,7 @@ class JournalTests(unittest.TestCase):
                          (2, 2))
         self.assertEqual([item["kind"] for item in lines if paper_journal._wanted(item, iid)], ["started", "bar", "bar", "bar", "bar"])
         # A page holding the one listed line and the bars resumes with nothing new.
-        self.assertEqual([item for item in serve.resumed(lines, serve.Resume(1, START, closes[3]))
+        self.assertEqual([item for item in resumed(lines, serve.Resume(1, START, closes[3]))
                           if paper_journal._wanted(item, iid)], [])
 
     def test_bars_the_runner_took_late_count_apart_from_the_late_bars(self):
@@ -733,25 +733,30 @@ class CompareOutputTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z"])
 
 
+def resumed(lines: list[dict], resume: serve.Resume, listed: int = 0) -> list[dict]:
+    """serve.resumed of `lines` as one chunk, flattened."""
+    return [item for chunk in serve.resumed([lines], resume, listed) for item in chunk]
+
+
 class ResumeTests(unittest.TestCase):
     def test_a_resume_leaves_out_the_lines_and_bars_the_page_holds(self):
         whole = journal()
         held = [item for item in whole if item["kind"] != "bar"][:3]
         resume = serve.Resume(3, held[-1]["wall_ns"], START + MINUTE - 10**6)
-        rest = list(serve.resumed(whole, resume))
+        rest = list(resumed(whole, resume))
         after = whole.index(held[-1])
         self.assertEqual(rest, [item for at, item in enumerate(whole)
                                 if (item["ts_event"] > resume.bars if item["kind"] == "bar" else at > after)])
         self.assertLess(len(rest), len(whole))
-        self.assertEqual([item["kind"] for item in serve.resumed(whole, serve.Resume(0, 0, 0))], [item["kind"] for item in whole])
+        self.assertEqual([item["kind"] for item in resumed(whole, serve.Resume(0, 0, 0))], [item["kind"] for item in whole])
 
     def test_a_page_whose_journal_differs_is_not_resumed(self):
         whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
         for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
             with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
-                list(serve.resumed(whole, resume))
+                list(resumed(whole, resume))
         # The page's times are doubles: 256 ns off is still its journal.
-        self.assertTrue(list(serve.resumed(whole, serve.Resume(3, last - 256, 0))))
+        self.assertTrue(list(resumed(whole, serve.Resume(3, last - 256, 0))))
 
     def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
         """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
@@ -764,12 +769,15 @@ class ResumeTests(unittest.TestCase):
             listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
             for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0)):
                 resume = serve.Resume(held, listed[held - 1]["wall_ns"], bars)
+                offset, count, before = paper_journal.resume_point(path, followed.marks, resume) or (-1, -1, -1)
+                self.assertEqual(list(resumed(whole[count:], resume, before)), list(resumed(whole, resume)))
+                self.assertIsNone(paper_journal.resume_point(path, followed.marks, serve.Resume(held, resume.last + 5_000, bars)))
                 for offset, count, before, newest in followed.marks:
-                    if before < resume.lines and newest <= resume.bars + serve.PRECISION:
+                    if before < resume.lines and newest <= resume.bars + paper_journal.PRECISION:
                         with self.subTest(held=held, offset=offset):
                             self.assertEqual(whole[count:], read_lines(path, offset)[1])
-                            self.assertEqual(list(serve.resumed(whole[count:], resume, before)),
-                                             list(serve.resumed(whole, resume)))
+                            self.assertEqual(list(resumed(whole[count:], resume, before)),
+                                             list(resumed(whole, resume)))
 
 
     def test_lines_dropped_unparsed_are_those_the_batch_drops(self):
@@ -985,6 +993,74 @@ class StreamTests(unittest.TestCase):
         self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
         self.assertLess(max(map(len, parts)), len(sent) / 4)
         self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
+
+    def switched(self) -> tuple[list[dict], int, str]:
+        """A long pool-like journal with ETHUSDT bars throughout, and the query of a page that holds every line of it
+        but no ETHUSDT bar: a switch to that contract (bars=0)."""
+        eth = "ETHUSDT-PERP.BINANCE"
+        whole = [*long_journal(60), *(item for at in range(3, 60) for item in (
+            line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
+            line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
+        write(self.out / "events.jsonl", whole)
+        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+        return whole, len(listed), f"?symbol=ETHUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
+
+    def test_a_contract_switch_sends_its_first_batch_in_parts(self):
+        """#4659: a page switching to a contract it holds no bar of resumes from the journal's start; the stream sent
+        nothing until it had read the whole journal (12 s on a 209-contract pool run), then one batch."""
+        whole, held, query = self.switched()
+        eth = [item for item in whole if item["kind"] == "bar" and item["instrument_id"] == "ETHUSDT-PERP.BINANCE"]
+        with mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), mock.patch.object(serve, "STREAM_SECONDS", 0):
+            self.daemon.runs()  # the daemon follows the running journal
+            response = self.stream(query)
+            self.assertEqual(events(response), ("resumed", {"lines": held, "bars": 0}))
+            parts = []
+            while (found := events(response))[0] == "lines":
+                parts.append(found[1])
+        self.assertEqual(found, ("loaded", {}))
+        self.assertEqual([item for part in parts for item in part], eth, "the contract's bars and no line the page holds")
+        self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
+
+    def test_a_page_holding_another_journal_gets_this_one_whole_unannounced(self):
+        """#4659: whether the page's journal is this one is checked before the first batch, which then cannot be taken
+        back: a page holding more lines, or its last written at another time, is sent the journal whole."""
+        whole, held, query = self.switched()
+        sent = [item for item in whole if paper_journal._wanted(item, "ETHUSDT-PERP.BINANCE")]
+        for wrong in (query.replace(f"lines={held}", f"lines={held + 1}"), query.replace("&last=", "&last=9")):
+            with self.subTest(query=wrong), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024):
+                self.daemon.runs()
+                response, parts = self.stream(wrong), []
+                while (found := events(response))[0] == "lines":
+                    parts.append(found[1])
+                self.assertEqual(found, ("loaded", {}))
+                self.assertEqual([item for part in parts for item in part], sent)
+
+    def test_a_contract_switch_stops_reading_once_the_page_has_gone(self):
+        """#4659: a resumed stream's read went on to the journal's end after the page had closed it; a page switching
+        through contracts piled such reads up."""
+        query = self.switched()[2]
+        read, blocks = [], paper_journal.blocks
+
+        def slow(path, offset):
+            for block in blocks(path, offset):
+                read.append(block[0])
+                time.sleep(0.02)
+                yield block
+        with mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), mock.patch.object(serve, "STREAM_SECONDS", 0):
+            self.daemon.runs()
+            total = len(list(blocks(self.out / "events.jsonl", 0)))
+            with mock.patch.object(paper_journal, "blocks", slow):
+                response = self.stream(query)
+                self.assertEqual(events(response)[0], "resumed")
+                self.assertEqual(events(response)[0], "lines")
+                response.close()
+                seen = -1
+                for _ in range(50):  # until the reads stop
+                    time.sleep(0.2)
+                    if len(read) == seen:
+                        break
+                    seen = len(read)
+        self.assertLess(len(read), total / 2, f"{len(read)} of {total} blocks read after the page had gone")
 
     def test_a_long_sealed_runs_stream_holds_one_block_of_its_capture_not_the_whole_journal(self):
         """#4614: a sealed run's stream parsed its whole capture into one list; a two-day pool run's (1.2M lines) took
