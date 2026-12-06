@@ -204,11 +204,14 @@ test('readiness jobs are excluded and a partial rerun can reuse its latest teste
   f.runs.find((item) => item.name === 'ide-image').run_attempt = 3;
   await f.go(); assert.deepEqual(f.records, [admitted]);
   // The release run deciding about the commit it started on (release.cjs) leaves out only its own check suite.
-  const g = fixture();
-  g.checks.push({ name: 'release', app: { slug: 'github-actions' }, check_suite: { id: 60 }, status: 'in_progress', conclusion: null });
-  const decide = (own) => publish.assess({ github: g.github, repo: g.context.repo, readArchive: (bytes) => JSON.parse(bytes), own }, B);
-  assert.deepEqual([(await decide(60)).image, (await decide(61)).image, (await decide()).image], [digest, null, null]);
-  await g.go(); assert.deepEqual(g.records, [withheld], 'main-ready withholds while the release run is going');
+  // Also when the commit built its own runtime.
+  for (const own of [false, true]) {
+    const g = fixture(); if (own) { g.setInput(B, 'engine/run.py', '# new native runtime\n'); g.addRuntime(B, 3); }
+    g.checks.push({ name: 'release', app: { slug: 'github-actions' }, check_suite: { id: 60 }, status: 'in_progress', conclusion: null });
+    const decide = (suite) => publish.assess({ github: g.github, repo: g.context.repo, readArchive: (bytes) => JSON.parse(bytes), own: suite }, B);
+    assert.deepEqual([(await decide(60)).image, (await decide(61)).image, (await decide()).image], [digest, null, null], `${own}`);
+    await g.go(); assert.deepEqual(g.records, [withheld], 'main-ready withholds while the release run is going');
+  }
 });
 
 test('a non-null retained runtime never admits new or changed engine inputs', async () => {

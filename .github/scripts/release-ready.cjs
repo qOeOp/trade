@@ -114,7 +114,7 @@ function runtimeInputs(github, repo) {
   };
 }
 
-async function matchingRuntime(github, repo, sha, readArchive, inputs) {
+async function matchingRuntime(github, repo, sha, readArchive, inputs, own) {
   const expected = await inputs(sha);
   if (!expected.dockerfileSha) throw Error('Runtime Dockerfile is missing or invalid');
   const expectedProjection = await expected.project();
@@ -128,7 +128,7 @@ async function matchingRuntime(github, repo, sha, readArchive, inputs) {
     const values = await pushRuns(github, repo, run.head_sha);
     const latest = values.find((item) => item.name === 'runtime-image');
     if (!latest || latest.id !== run.id || latest.run_attempt !== run.run_attempt
-        || !await green(github, repo, run.head_sha, values)) continue;
+        || !await green(github, repo, run.head_sha, values, own)) continue;
     const candidate = await inputs(run.head_sha);
     // The Dockerfile itself participates in every projection. A different blob cannot
     // match, even if its historical syntax is outside the current parser contract.
@@ -208,7 +208,7 @@ async function assess({ github, repo, readArchive, inputs, own }, sha, previousR
     if (recorded) return recorded;
     const image = await testedArtifact(github, repo, built, 'web-image', sha, readArchive);
     if (!IMAGE.test(image.image) || !SERVICE.test(image.service)) throw Error('Native service/IDE artifact identity is invalid');
-    record.runtime = await matchingRuntime(github, repo, sha, readArchive, inputs);
+    record.runtime = await matchingRuntime(github, repo, sha, readArchive, inputs, own);
     if (record.runtime) {
       record.image = image.image; record.service = image.service;
     }
