@@ -351,6 +351,9 @@ class CommandTests(unittest.TestCase):
         self.refused("USAGE_ERROR", "judgment", "add", *ledger, "--kind", "interpretation", "--line", line["line"],
                      "--based-on", head, "--body", self.write("empty-subject.md", "x"),
                      "--subject", "role=about,candidate=")
+        self.refused("USAGE_ERROR", "judgment", "add", *ledger, "--kind", "interpretation", "--line", line["line"],
+                     "--based-on", head, "--body", self.write("superscript-subject.md", "x"),
+                     "--subject", "role=about,trial=\u00b2")
         state = self.ok("research", "state", *ledger, "--history")
         self.assertEqual(state["judgment_history"]["entries"][0]["judgment_id"], judged["judgment_id"])
         older = self.ok("research", "state", *ledger, "--history-before", str(judged["judgment_id"]))

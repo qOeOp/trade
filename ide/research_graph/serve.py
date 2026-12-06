@@ -1057,7 +1057,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
         def trial(self, query: dict[str, str]) -> None:
             """A trial's report at a full ledger commit (immutable, so kept), or the product's refusal."""
             trial_id, at = query.get("trial_id", ""), query.get("at", "")
-            if not trial_id.isdigit() or not COMMIT.fullmatch(at):
+            if not (trial_id.isascii() and trial_id.isdigit()) or not COMMIT.fullmatch(at):
                 self.json(400, _failure("BAD_REQUEST", "give trial_id and at, a full ledger commit"))
                 return
             self.kept("trial", int(trial_id), at)
@@ -1065,7 +1065,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
         def comparison(self, query: dict[str, str]) -> None:
             """A version's comparison at a full ledger commit (immutable, so kept), or the product's refusal."""
             registration, trial_id, at = query.get("registration", ""), query.get("trial_id", ""), query.get("at", "")
-            if not registration.isdigit() or not trial_id.isdigit() or not COMMIT.fullmatch(at):
+            if not all(text.isascii() and text.isdigit() for text in (registration, trial_id)) or not COMMIT.fullmatch(at):
                 self.json(400, _failure("BAD_REQUEST", "give registration, trial_id and at, a full ledger commit"))
                 return
             self.kept("comparison", int(registration), int(trial_id), at)

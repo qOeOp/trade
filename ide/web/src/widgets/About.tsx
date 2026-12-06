@@ -55,7 +55,7 @@ function Services() {
       <Row name="Market page"><Fault tone={market === "offline" ? "fail" : null}>{NAMES[market]}</Fault></Row>
       <Row name="Market import">
         {said ? <Fault tone={said.tone}>{said.text.replace(/^Market: /, "")}</Fault>
-          : imports.kind === "unavailable" ? <Fault tone="fail">{imports.error.code}</Fault>
+          : imports.kind === "unavailable" ? <Fault tone="fail">{imports.error.code}{imports.error.message && ` · ${imports.error.message}`}</Fault>
             : imports.kind === "absent" ? NAMES.absent : NAMES.checking}
       </Row>
     </>

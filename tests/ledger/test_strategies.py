@@ -66,7 +66,7 @@ class FakeConnection:
 
 class ReadCandidateShapeTests(unittest.TestCase):
     def test_references_and_corrupt_rows_are_refused(self):
-        for ref in ("x", "x@0", "x@-1", "x@01", "@1", None):
+        for ref in ("x", "x@0", "x@-1", "x@01", "x@\u00b2", "@1", None):
             with self.subTest(ref=ref):
                 caught = refused(strategies.read_candidate, FakeConnection(None), ref)
             self.assertEqual(caught.code, "BAD_REF")

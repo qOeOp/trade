@@ -28,7 +28,7 @@ def admitted(request_line: str, allowed: frozenset = ALLOWED["live"]) -> tuple[s
     if len(parts) != 3 or parts[0] != "CONNECT" or not parts[2].startswith("HTTP/1."):
         return None
     host, _, port = parts[1].rpartition(":")
-    if not port.isdigit():
+    if not (port.isascii() and port.isdigit()):
         return None
     target = (host.lower(), int(port))
     return target if target in allowed else None

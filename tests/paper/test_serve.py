@@ -604,7 +604,9 @@ class RestartTests(unittest.TestCase):
                  gap("P-1", 30), gap("P-2", 31),
                  {"kind": "position", "wall_ns": 40, "position_id": "P-2", "type": "PositionClosed"},
                  {"kind": "position", "wall_ns": 41, "position_id": "P-1", "type": "PositionChanged",
-                  "side": "LONG", "quantity": "0.5"}]
+                  "side": "LONG", "quantity": "0.5"},
+                 gap("P-3", 42), {"kind": "position", "wall_ns": 43, "position_id": "P-3", "type": "PositionChanged",
+                                  "side": "FLAT", "quantity": "0"}]
         for declared, since, named in ((False, 20, ["P-1"]), (True, None, [])):
             daemon = self.daemon(Path("/nonexistent"))
             daemon.stopping, daemon.starting, daemon.journals, daemon.listed = set(), set(), {}, None
@@ -800,6 +802,10 @@ class ResumeTests(unittest.TestCase):
                             self.assertEqual(whole[count:], read_lines(path, offset)[1])
                             self.assertEqual(list(resumed(whole[count:], resume, before)),
                                              list(resumed(whole, resume)))
+            # A page holding nothing resumes before the run wrote its journal: nothing to read yet, no error.
+            missing, empty = Path(root, "none.jsonl"), serve.Resume(0, 0, 0)
+            start = paper_journal.resume_point(missing, [], empty, [])
+            self.assertEqual(list(paper_journal.bars_from(missing, start[3], iid, [])), [])
 
 
     def test_lines_dropped_unparsed_are_those_the_batch_drops(self):

@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels the older run. On main every commit keeps its own run:
+# a cancelled run marks that merged commit red although nothing failed.
+concurrency:
+  group: remote-paper-auth-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -83,6 +89,7 @@ jobs:
           docker run --rm --network none --read-only --cap-drop ALL --cap-add DAC_OVERRIDE \
             --security-opt no-new-privileges --mount type=bind,src="$fixture",dst=/fixture,readonly \
             --entrypoint node "$image" -e 'const fs=require("node:fs");if(fs.readFileSync("/fixture/reader.json","utf8")!=="fixture")throw Error("read failed");try{fs.writeFileSync("/fixture/reader.json","changed");throw Error("write admitted")}catch(e){if(e.code!=="EROFS")throw e}'
+      # `caddy fmt` fails on a Caddyfile it would rewrite: the proxy warns of one at every start.
       - name: Validate the exact pinned HTTPS proxy configuration without network access
         run: |
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
@@ -90,7 +97,7 @@ jobs:
             --env TRADE_DOMAIN=www.vibe-trading.info \
             --mount type=bind,src="$PWD/deploy/remote/Caddyfile",dst=/etc/caddy/Caddyfile,readonly \
             caddy:2.11.9-alpine@sha256:71d41fe4b1ae92a058abc87afe614178b996d8a6b96d0f4c71ae30606e5927e3 \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            sh -c 'caddy fmt /etc/caddy/Caddyfile >/dev/null && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile'
 
   gate:
     name: remote-paper-auth-gate

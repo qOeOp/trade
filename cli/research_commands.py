@@ -206,7 +206,7 @@ def _subject(text: str) -> dict:
     for key, target in (("candidate", "candidate"), ("trial", "trial_id"), ("registration", "registration_id")):
         if key in found:
             value = found.pop(key)
-            if target != "candidate" and not value.isdigit():
+            if target != "candidate" and not (value.isascii() and value.isdigit()):
                 raise refuse("USAGE_ERROR", f"--subject {key}={value!r} is not an ID")
             subject[target] = int(value) if target != "candidate" else value
     if found:
