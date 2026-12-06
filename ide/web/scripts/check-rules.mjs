@@ -141,5 +141,44 @@ for (const [i, theme] of ["light", "dark"].entries()) {
   if (got.join() !== VALIDATED[theme].join()) failures.push(`theme/tokens.css  ${theme} data roles ${got.join(",")} differ from the validated ${VALIDATED[theme].join(",")}: revalidate and update both`);
 }
 
+// Text tokens hold 4.5:1 (WCAG AA) on the surfaces they are drawn on, computed from tokens.css: the root block's
+// declarations, each theme's side of light-dark(), translucent fills painted over the surface under them.
+const ROOT = tokens.match(/^:root \{([\s\S]*?)^\}/m)[1];
+const decl = Object.fromEntries([...ROOT.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/--([\w-]+):\s*([^;]*);/g)].map((m) => [m[1], m[2].trim()]));
+const theme = (v, dark) => {
+  const m = v.match(/^light-dark\((.*)\)$/); if (!m) return v;
+  let depth = 0; const at = [...m[1]].findIndex((c) => (depth += c === "(" ? 1 : c === ")" ? -1 : 0, c === "," && depth === 0));
+  return (dark ? m[1].slice(at + 1) : m[1].slice(0, at)).trim();
+};
+const value = (name, dark) => {
+  if (!(name in decl)) throw new Error(`check-rules: tokens.css declares no --${name}`);
+  return theme(decl[name], dark).replace(/var\(--([\w-]+)\)/g, (_, n) => value(n, dark));
+};
+const srgb = (x) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
+// A colour as [r, g, b, alpha], gamma-encoded sRGB 0–1.
+const parse = (c) => {
+  let m = c.match(/^#([0-9a-f]{6})$/i);
+  if (m) return [...m[1].match(/../g).map((h) => parseInt(h, 16) / 255), 1];
+  m = c.match(/^rgb\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/);
+  if (m) return [+m[1] / 255, +m[2] / 255, +m[3] / 255, m[4] ? +m[4] : 1];
+  m = c.match(/^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)$/);
+  if (!m) throw new Error(`contrast check cannot read ${c}`);
+  const [L, C, H] = [+m[1], +m[2], (+m[3] * Math.PI) / 180], a = C * Math.cos(H), b = C * Math.sin(H);
+  const [l, mm, s] = [L + 0.3963377774 * a + 0.2158037573 * b, L - 0.1055613458 * a - 0.0638541728 * b, L - 0.0894841775 * a - 1.291485548 * b].map((x) => x ** 3);
+  return [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s].map((x) => srgb(Math.min(1, Math.max(0, x)))).concat(m[4] ? +m[4] : 1);
+};
+// A surface: tokens painted bottom first, each translucent one over what is under it.
+const paint = (layers, dark) => layers.map((t) => parse(value(t, dark))).reduce((under, [r, g, b, a]) => [r, g, b].map((x, i) => x * a + under[i] * (1 - a)));
+const luminance = (c) => c.slice(0, 3).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
+const ratio = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const SURFACES = { frame: ["frame"], island: ["island"], "island-alt": ["island-alt"], popup: ["popup"], "selection over island": ["island", "selection"],
+  "selection over popup": ["popup", "selection-popup"], "inactive selection": ["selection-inactive"] };
+const TEXT = { fg: Object.keys(SURFACES), "fg-muted": Object.keys(SURFACES), "fg-faint": Object.keys(SURFACES), link: ["frame", "island", "island-alt", "popup"] };
+for (const dark of [false, true]) for (const [text, on] of Object.entries(TEXT)) for (const s of on) {
+  const r = ratio(paint([text], dark), paint(SURFACES[s], dark));
+  if (r < 4.5) failures.push(`theme/tokens.css  ${dark ? "dark" : "light"} --${text} on ${s} is ${r.toFixed(2)}:1 (at least 4.5:1)`);
+}
+
 if (failures.length) { console.error(`check-rules: ${failures.length} failure(s)\n  ${failures.join("\n  ")}`); process.exit(1); }
 console.log(`check-rules: ${code.length} source files pass`);
