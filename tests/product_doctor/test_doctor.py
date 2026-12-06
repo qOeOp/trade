@@ -142,13 +142,21 @@ class DoctorTests(unittest.TestCase):
         stopped.wait(timeout=30)
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)  # a stopped probe leaves no worktree
         self.git("config", "--unset", "core.hooksPath")
-        (self.home / "nap.py").write_text("import time\ndef probe(): time.sleep(5)\n")
+        # Waited on by a file its probe writes in the tree, not by `git worktree list`, which a concurrent removal of
+        # the last worktree fails; the probe holds its tree until released, so the kill always finds one.
+        inside, released = self.home / "inside", self.home / "released"
+        (self.home / "nap.py").write_text(
+            f"import time\nfrom pathlib import Path\ndef probe():\n    Path({str(inside)!r}).touch()\n"
+            f"    end = time.monotonic() + 60\n"
+            f"    while not Path({str(released)!r}).exists() and time.monotonic() < end: time.sleep(0.05)\n")
         killed = subprocess.Popen([sys.executable, SPEC.origin, "probe", str(self.evidence), "k", self.home / "nap.py",
                                    "--tree", self.broken])
-        while len(self.git("worktree", "list").splitlines()) == 1:
+        while not inside.exists() and killed.poll() is None:
             time.sleep(0.05)
         killed.kill()  # no stop it can answer
         killed.wait()
+        released.touch()  # the probe's own child outlives its doctor
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 2)  # the tree it left
         busy = self.home / f"doctor-tree-{os.getpid()}-x" / "tree"  # a running doctor's
         self.git("worktree", "add", "-q", "--detach", str(busy), self.broken)
         self.probed(text, "--tree", self.broken)
