@@ -86,7 +86,7 @@ def check_header(source: bytes) -> None:
 
 def parse_ref(ref) -> tuple[str, int]:
     strategy_id, _, revision = ref.partition("@") if isinstance(ref, str) else ("", "", "")
-    if not ID.fullmatch(strategy_id) or not revision.isdigit() or int(revision) < 1 or revision != str(int(revision)):
+    if not ID.fullmatch(strategy_id) or not (revision.isascii() and revision.isdigit()) or int(revision) < 1 or revision != str(int(revision)):
         raise refuse("BAD_REF", f"a candidate reference is strategy_id@N with N >= 1, got {ref!r}",
                      expected="strategy_id@revision")
     return strategy_id, int(revision)
