@@ -49,10 +49,10 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const note = [!testing || trial === null ? null : said, paper].filter(Boolean).join(" · ") || null;
   // The shown run's stretch, read once it holds equity or its stream has sent its first batch.
   const shown = !testing && run ? stretches.find((x) => x.chain.some((r) => r.paper_id === run.paper_id)) : undefined;
-  // A contract whose stream has not answered yet (another contract of the run picked: its lines and readings carry
-  // over, its bars come with the stream's first batch, which a long journal sends only after reading it whole) is
-  // being read: it is not waiting for its first bar (#4654).
-  const asking = ours && !s?.bars.length && (s?.symbol !== symbol || s.link === "connecting");
+  // A contract whose own stream has not sent its first batch whole (another contract of the run picked: its lines and
+  // readings carry over, its bars come with that batch, which a long journal sends only after reading it whole) is
+  // being read, not waiting for its first bar, and never drawn in part (#4654).
+  const asking = ours && (s?.symbol !== symbol || !s.answered);
   const reading = !testing && run && (!shown || (!shown.piece.readings?.equity.length && !s?.loaded)) ? "Reading the paper runs…"
     : asking ? `Reading the ${symbol} bars…`
     : testing && trial !== null && backtest?.kind === "reading" ? backtestNote(backtest, trial) : daily?.kind === "reading" ? barsNote(daily) : null;

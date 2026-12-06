@@ -46,7 +46,8 @@ function hooks() {
   };
 }
 
-async function page() {
+// `earlier`: run 1's bars of a contract it traded.
+async function page(earlier = () => []) {
   const opened = [];
   class EventSource {
     constructor(url) { this.url = url; this.listeners = {}; this.closed = false; opened.push(this); }
@@ -68,9 +69,15 @@ async function page() {
   const { useRunDriver, useRunData } = await load("state/runData.ts");
   const drive = () => h.render(() => { useRunDriver(); return useRunData(); });
   // Each stream the page opened and has not been answered yet gets `events` as the daemon sends them.
+  // Run 1's streams (sealed: read whole at once), with its bars of the contract each asks for.
+  const answerRun1 = () => { for (const e of opened.filter((e) => !e.answered && e.url.includes("runs/1/"))) {
+    const sealed = structuredClone(sealedRun1);
+    sealed[0][1].push(...earlier(new URL(e.url, "http://page").searchParams.get("symbol")));
+    answer((url) => url === e.url, sealed);
+  } };
   const answer = (pick, events) => { for (const e of opened.filter((e) => !e.closed && !e.answered && pick(e.url))) {
     e.answered = true; e.onopen?.(); for (const [name, data] of structuredClone(events)) { e.send(name, data); drive(); } } };
-  return { drive, answer, tab };
+  return { drive, answer, answerRun1, tab, opened };
 }
 
 const empty = () => null;
@@ -87,30 +94,58 @@ async function chart(data) {
     stretches: data.stretches, targets: { limit: null, annual: null }, trial: null, backtest: null, testing: false, paper: null }));
 }
 
+// What the page shows right after picking CYBERUSDT, its own stream not answered yet.
+async function picked(p) {
+  p.drive();
+  p.answerRun1();
+  p.answer((url) => url.includes("runs/2/"), whole("APEUSDT"));
+  assert.match(await chart(p.drive()), /60 APEUSDT bars drawn/);
+  p.tab.set("CYBERUSDT");
+  p.drive();
+  p.answerRun1();
+  return p.drive();
+}
+const resumedStream = (url) => url.includes("runs/2/stream?symbol=CYBERUSDT&lines=");
+
 test("#4654: another contract of a chained run reads its bars until its stream answers, then draws them", async () => {
-  const { drive, answer, tab } = await page();
-  drive();
-  answer((url) => url.includes("runs/1/"), sealedRun1);
-  answer((url) => url.includes("runs/2/"), whole("APEUSDT"));
-  assert.match(await chart(drive()), /60 APEUSDT bars drawn/);
-  tab.set("CYBERUSDT");
-  drive();
-  answer((url) => url.includes("runs/1/"), sealedRun1);  // the earlier run's stream of the contract: sealed, read at once
-  const asked = drive();
+  const p = await page();
+  const asked = await picked(p);
   assert.equal(asked.s.symbol, "CYBERUSDT");
   assert.ok(asked.s.readings && asked.s.lines.some((l) => l.kind === "restart"), "the run's readings carry over and its chain is joined");
   const said = await chart(asked);
   assert.doesNotMatch(said, /bars drawn/, "no empty candle chart (\"Waiting for the first CYBERUSDT bar\") while its bars are read");
   assert.match(said, /Reading the CYBERUSDT bars/);
   // The daemon answers the resumed stream once it has read the journal whole: what came since, the contract's bars, loaded.
-  answer((url) => url.includes("runs/2/stream?symbol=CYBERUSDT&lines="), [["resumed", { lines: 2, bars: 0 }], ["lines", bars("CYBERUSDT")], ["loaded", {}], ["state", held]]);
-  assert.match(await chart(drive()), /60 CYBERUSDT bars drawn/);
+  p.answer(resumedStream, [["resumed", { lines: 2, bars: 0 }], ["lines", bars("CYBERUSDT")], ["loaded", {}], ["state", held]]);
+  assert.match(await chart(p.drive()), /60 CYBERUSDT bars drawn/);
+});
+
+test("#4654: an earlier run's bars of the contract are not drawn alone while the run's own are read", async () => {
+  const p = await page((symbol) => (symbol === "CYBERUSDT" ? bars("CYBERUSDT").map((b) => ({ ...b, wall_ns: b.wall_ns - 200 * MIN, ts_event: b.ts_event - 200 * MIN })).slice(0, 5) : []));
+  assert.match(await chart(await picked(p)), /Reading the CYBERUSDT bars/);
+  p.answer(resumedStream, [["resumed", { lines: 2, bars: 0 }], ["lines", bars("CYBERUSDT")], ["loaded", {}]]);
+  assert.match(await chart(p.drive()), /65 CYBERUSDT bars drawn/);
+});
+
+test("#4654: a stream lost before it answered, or re-read whole in parts, is still being read", async () => {
+  const p = await page();
+  await picked(p);
+  const stream = p.opened.find((e) => resumedStream(e.url));
+  stream.onerror();
+  assert.match(await chart(p.drive()), /Reading the CYBERUSDT bars/, "lost before its first batch");
+  // The reconnect finds another journal than the page's (NotThePage): the whole of it again, in parts.
+  stream.onopen();
+  stream.send("lines", others.slice(0, 1));
+  assert.match(await chart(p.drive()), /Reading the CYBERUSDT bars/, "one part of the first batch");
+  stream.send("lines", [...bars("CYBERUSDT"), others[1]]);
+  stream.send("loaded", {});
+  assert.match(await chart(p.drive()), /60 CYBERUSDT bars drawn/);
 });
 
 test("#4654: a contract whose stream answered with no bar of it says it waits for its first bar", async () => {
-  const { drive, answer } = await page();
-  drive();
-  answer((url) => url.includes("runs/1/"), sealedRun1);
-  answer((url) => url.includes("runs/2/"), whole("BTCUSDT"));  // the run has bars, none of APEUSDT
-  assert.match(await chart(drive()), /0 APEUSDT bars drawn/);
+  const p = await page();
+  p.drive();
+  p.answerRun1();
+  p.answer((url) => url.includes("runs/2/"), whole("BTCUSDT"));  // the run has bars, none of APEUSDT
+  assert.match(await chart(p.drive()), /0 APEUSDT bars drawn/);
 });
