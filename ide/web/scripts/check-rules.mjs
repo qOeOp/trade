@@ -172,6 +172,8 @@ const parse = (c) => {
 const paint = (layers, dark) => layers.map((t) => parse(value(t, dark))).reduce((under, [r, g, b, a]) => [r, g, b].map((x, i) => x * a + under[i] * (1 - a)));
 const luminance = (c) => c.slice(0, 3).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
 const ratio = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+// A highlighted row over a popup is painted with --selection-popup only through base.css's .bg-popup rule.
+if (!/\.bg-popup \{ --selection: var\(--selection-popup\); \}/.test(BASE?.text ?? "")) failures.push("theme/base.css  no .bg-popup rule selecting with --selection-popup");
 const SURFACES = { frame: ["frame"], island: ["island"], "island-alt": ["island-alt"], popup: ["popup"], "selection over island": ["island", "selection"],
   "selection over popup": ["popup", "selection-popup"], "inactive selection": ["selection-inactive"] };
 const TEXT = { fg: Object.keys(SURFACES), "fg-muted": Object.keys(SURFACES), "fg-faint": Object.keys(SURFACES), link: ["frame", "island", "island-alt", "popup"] };
