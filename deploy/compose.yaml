@@ -118,11 +118,10 @@ services:
   market-import:
     <<: *product
     # A cap so an import cannot take the memory of ledger, paper and the Web; over it the import is killed and
-    # restarts, and redoes the month it was writing. Sized from the code, not measured at its peak (it used about
-    # 0.45 GiB in the sizes table of README.md here): a contract's month of quotes is derived in this process holding
-    # the whole stored aggTrades files it reads (the month's and the eve's, a few hundred MB each for BTCUSDT) plus
-    # one decoded day and its states; aggTrades go one worker process per contract, each streaming 100,000-row
-    # batches into a 1,000,000-row row group.
+    # restarts, and redoes the month it was writing. Its heaviest step measured: a contract's month of quotes, derived
+    # in this process one stored row group at a time, peaked at 0.93 GB resident for BTCUSDT 2021-06 (103M trades;
+    # 3.35 GB when the month's file was mapped and each day held whole); aggTrades go one worker process per contract,
+    # each streaming 100,000-row batches into a 1,000,000-row row group.
     mem_limit: ${TRADE_MARKET_IMPORT_MEMORY:-3g}
     memswap_limit: ${TRADE_MARKET_IMPORT_MEMORY:-3g}
     # TRADE_MARKET_ARGS in .env is this deployment's range, split by the shell (deploy/README.md); unset,

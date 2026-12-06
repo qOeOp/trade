@@ -11,7 +11,6 @@ import tempfile
 import tracemalloc
 import unittest
 from unittest.mock import patch
-import weakref
 
 import numpy as np
 import pyarrow as pa
@@ -41,10 +40,13 @@ def table(rows: list[tuple]) -> pa.Table:
                      "transact_time": pa.array([r[2] for r in rows], pa.int64()), "is_buyer_maker": [r[3] for r in rows]})
 
 
-def derived(*args) -> tuple[list[tuple], dict]:
-    """quotes.derive with its rows as (agg_trade_id, ts, bid, ask) tuples."""
-    rows, readings = quotes.derive(*args)
-    return list(zip(*(column.to_pylist() for column in rows.columns), strict=True)), readings
+def derived(day: pa.Table, tick: Decimal, state: quotes.State, label: str, size: int | None = None
+            ) -> tuple[list[tuple], dict]:
+    """quotes.derive of `day` read `size` rows a batch, with its rows as (agg_trade_id, ts, bid, ask) tuples."""
+    readings: dict = {}
+    rows = [row for batch in quotes.derive(day.to_batches(size), tick, state, label, readings)
+            for row in zip(*(column.to_pylist() for column in batch.columns), strict=True)]
+    return rows, readings
 
 
 class RuleTests(unittest.TestCase):
@@ -68,7 +70,7 @@ class RuleTests(unittest.TestCase):
         crossing = table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False), (3, "100.05", 1_002, True)])
         rows, _ = derived(crossing.slice(0, 2), Decimal("0.000000001"), quotes.State(), "t")
         self.assertEqual(len(rows), 1)  # an increment finer than the stored scale is refused only where it pushes
-        self.assertEqual(refused(quotes.derive, crossing, Decimal("0.000000001"), quotes.State(), "t",
+        self.assertEqual(refused(derived, crossing, Decimal("0.000000001"), quotes.State(), "t",
                                  error=Refusal).code, "SCALE_LOSS")
 
     def test_the_state_continues_across_days_and_a_sequence_gap_or_time_reversal_refuses(self):
@@ -76,10 +78,19 @@ class RuleTests(unittest.TestCase):
         derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False)]), Decimal("0.01"), state, "day 1")
         rows, _ = derived(table([(3, "100.01", 90_000_000, False)]), Decimal("0.01"), state, "day 2")
         self.assertEqual(rows, [])  # the same ask again: no change, nothing emitted
-        self.assertEqual(refused(quotes.derive, table([(5, "100.00", 100_000_000, True)]), Decimal("0.01"), state,
+        self.assertEqual(refused(derived, table([(5, "100.00", 100_000_000, True)]), Decimal("0.01"), state,
                                  "day 3", error=Refusal).code, "SEQUENCE_GAP")
-        self.assertEqual(refused(quotes.derive, table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False)]),
+        self.assertEqual(refused(derived, table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False)]),
                                  Decimal("0.01"), quotes.State(), "t", error=Refusal).code, "SOURCE_SHAPE")
+        # Read whole or batch by batch, a gap refuses before a time reversal and is named where it is within the day.
+        both = table([(1, "100.00", 2_000, True), (2, "100.01", 1_000, False), (3, "100.02", 3_000, True),
+                      (5, "100.03", 4_000, False)])
+        for size in (None, 2, 1):
+            caught = refused(derived, both, Decimal("0.01"), quotes.State(), "t", size)
+            self.assertEqual((caught.code, "after agg_trade_id 3 comes 5" in str(caught)), ("SEQUENCE_GAP", True))
+        caught = refused(derived, table([(9, "100.00", 1_000, True), (11, "100.01", 2_000, False)]), Decimal("0.01"),
+                         state, "day 4", 1)
+        self.assertIn("after agg_trade_id 9 comes 11", str(caught))
 
     def test_a_repeated_id_feeds_a_later_distinct_trade_and_any_other_repeat_refuses(self):
         state = quotes.State()
@@ -92,10 +103,10 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rows, [(2, 90_000_000, scaled("99.99"), scaled("100.01"))])  # continues across days
         for second in [(1, "100.00", 1_000, True, 1), (1, "100.02", 1_000, False, 3), (1, "100.02", 1_200, False, 1)]:
             with self.subTest(second=second):
-                caught = refused(quotes.derive, table([(1, "100.00", 1_000, True, 1), second]), Decimal("0.01"),
+                caught = refused(derived, table([(1, "100.00", 1_000, True, 1), second]), Decimal("0.01"),
                                  quotes.State(), "t")
             self.assertEqual(caught.code, "SEQUENCE_GAP")
-        caught = refused(quotes.derive, table([(2, "100.01", 90_000_000, False, 4)]), Decimal("0.01"), state, "day 3")
+        caught = refused(derived, table([(2, "100.01", 90_000_000, False, 4)]), Decimal("0.01"), state, "day 3")
         self.assertEqual(caught.code, "SEQUENCE_GAP")  # the carried raw trade id does not advance
 
     def test_random_days_keep_the_rule_and_split_anywhere_derive_the_same(self):
@@ -134,9 +145,10 @@ class RuleTests(unittest.TestCase):
             second, _ = derived(day.slice(cut), tick, parted, "t") if cut < len(trades) else ([], {})
             self.assertEqual((first + second, parted), (rows, whole))
 
-    def test_a_day_is_derived_in_bounded_memory(self):
-        """A trade's state change costs a few int64s, not Python ints and tuples (over 200 bytes a trade), and the
-        rows are the same across the derivation's chunk boundaries."""
+    def test_a_day_is_derived_in_memory_bounded_by_its_batch(self):
+        """A trade's state change costs a few int64s, not Python ints and tuples (over 200 bytes a trade), and a day read
+        batch by batch holds one batch's states (a BTCUSDT day held whole took the import past its 3 GB): the rows are
+        the same across batch and chunk boundaries."""
         count = 400_000
         draw = np.random.default_rng(20261205)
         makers = draw.random(count) < 0.5
@@ -144,18 +156,20 @@ class RuleTests(unittest.TestCase):
         ids = np.arange(1, count + 1, dtype=np.int64)
         day = pa.table({"agg_trade_id": ids, "price": prices.astype(np.int64), "first_trade_id": ids,
                         "last_trade_id": ids, "transact_time": ids * 100, "is_buyer_maker": makers})
+        readings: dict = {}
         gc.collect()
         tracemalloc.start()
         try:
-            rows, readings = quotes.derive(day, Decimal("0.1"), quotes.State(), "t")
+            for _ in quotes.derive(day.to_batches(20_000), Decimal("0.1"), quotes.State(), "t", readings):
+                pass
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
-        self.assertLess(peak / count, 80)
+        self.assertLess(peak / count, 20)
         self.assertGreater(readings["quote_changes"], count // 2)
+        whole = derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t")
         with patch.object(quotes, "CHUNK", 7):
-            small, _ = derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t")
-        self.assertEqual(small, derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t")[0])
+            self.assertEqual(derived(day.slice(0, 5_000), Decimal("0.1"), quotes.State(), "t", 333), whole)
 
     def test_a_chunk_boundary_never_splits_one_millisecond(self):
         """Several states in one millisecond (a trade burst) straddling the writer's chunk size land in one catalog
@@ -317,37 +331,16 @@ class EveTests(unittest.TestCase):
         them, else from the archive, the same bytes either way."""
         cache = tempdir(self.addCleanup, prefix="market-cache-")
         made = {}
-        buffers: dict[str, weakref.ref] = {}
-        alive: list[str] = []
-        file_bytes, derive = files.file_bytes, quotes.derive
-
-        def mapped(market, entry):
-            found = file_bytes(market, entry)
-            buffers[entry.relative] = weakref.ref(found)
-            return found
-
-        def deriving(table, tick, state, label):
-            if label >= "BTCUSDT 2025-02":
-                gc.collect()
-                alive.extend(relative for relative, ref in buffers.items()
-                             if relative.startswith("agg_trade/2025-01/") and ref() is not None)
-            return derive(table, tick, state, label)
-
         with serving(exchange(gap=False)):
             for months in ((JAN, FEB), (FEB,)):
                 profile = directory(self.addCleanup)
                 store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda _: None)
                 for month in months:
                     aggtrades.import_month(profile, month, cache, ["BTCUSDT"], log=lambda _: None)
-                with (patch.object(sources, "fetch_archive", wraps=sources.fetch_archive) as fetched,
-                      patch.object(files, "file_bytes", side_effect=mapped),
-                      patch.object(quotes, "derive", side_effect=deriving)):
+                with patch.object(sources, "fetch_archive", wraps=sources.fetch_archive) as fetched:
                     found = quotes.import_quotes(profile, FEB, cache, ["BTCUSDT"], log=lambda _: None)
                 held = Path(profile["root"]) / "quote" / "2025-02" / "BTCUSDT.parquet"
                 made[months] = (held.read_bytes(), found["per_symbol"]["BTCUSDT"]["eve"], fetched.call_count)
         self.assertEqual(made[(JAN, FEB)][1:], (True, 0))  # January's file: no archive read
-        # January's file is read for its last day only: let go before February's days are derived.
-        self.assertIn("agg_trade/2025-01/BTCUSDT.parquet", buffers)
-        self.assertEqual(alive, [])
         self.assertEqual(made[(FEB,)][1:], (True, 1))  # the eve's archive
         self.assertEqual(made[(JAN, FEB)][0], made[(FEB,)][0])
