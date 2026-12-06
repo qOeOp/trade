@@ -32,6 +32,12 @@ async function product(github, repo, merged) {
   throw Error(`No main commit at or before ${merged} built the product images`);
 }
 
+// Whether a check of `sha` other than this run's own (check suite `own`) has not completed.
+async function pending(github, repo, sha, own) {
+  const checks = await github.paginate(github.rest.checks.listForRef, { ...repo, ref: sha, filter: 'latest', per_page: 100 });
+  return checks.some((check) => check.status !== 'completed' && check.check_suite?.id !== own);
+}
+
 // main-ready's last decision about `sha`: 'admitted', 'withheld', 'passed' (the channel moved past it without admitting
 // it: main-ready rechecks only its newest source, so a withheld commit it moved past stays withheld) or null (none yet). Records are read newest first until one is about an earlier commit; records made after `before`
 // are left out.
@@ -68,10 +74,11 @@ module.exports = async function release({ github, context, core, version, merged
   if (carried !== version) throw Error(`${sha}, the newest commit that built the product, carries ${carried}, not ${version}`);
   // This run's own check lands on the commit it was started on, and release-ready admits a commit only when every
   // check of it passed: while it runs, main-ready withholds that commit. When that commit is the one to release, the
-  // decision that counts is the last one made before this run started; release-ready admits the version once this
-  // run has ended.
-  const before = sha === context.sha
-    ? Date.parse((await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data.run_started_at) : null;
+  // decision that counts is the last one made before this run started, and deciding here leaves this run's own check
+  // out (it cannot end before this decision); release-ready admits the version once this run has ended.
+  const self = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data;
+  const before = sha === context.sha ? Date.parse(self.run_started_at) : null;
+  const own = sha === context.sha ? self.check_suite_id : undefined;
   core.info(`Releasing v${version} on ${sha}, once ${STAGING} admits it`);
   for (;;) {
     const state = await staged(github, repo, sha, before);
@@ -81,8 +88,9 @@ module.exports = async function release({ github, context, core, version, merged
     if (failed.length) throw Error(`${STAGING} cannot admit ${sha}: ${failed.map((run) => `${run.name} ${run.conclusion}`).join(', ')}`);
     if (runs.every((run) => run.status === 'completed')) {
       // A late check (sbom) wakes no main-ready decision: decide here as it would, from the same checks and artifacts.
-      if ((await assess({ github, repo }, sha))?.image) break;
-      if (state === 'passed') throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
+      if ((await assess({ github, repo, own }, sha))?.image) break;
+      // A late check still going (sbom, started by runtime-image's completion) may yet admit it.
+      if (state === 'passed' && !await pending(github, repo, sha, own)) throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
         + 'it either; release it by hand once they do');
     }
     await wait(`${STAGING} to admit ${sha}`);

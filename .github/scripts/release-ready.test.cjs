@@ -480,3 +480,13 @@ test('a version on a commit that built no image fails the run and names the admi
   // Before the commit's push runs start, the run only waits.
   const early = docsOnly(); early.runs = []; await early.go(); assert.deepEqual(early.deployed, []);
 });
+
+test('the release run deciding about its own commit leaves out only its own check suite (release.cjs)', async () => {
+  const f = fixture();
+  f.checks.push({ name: 'release', app: { slug: 'github-actions' }, check_suite: { id: 60 }, status: 'in_progress', conclusion: null });
+  const decide = (own) => publish.assess({ github: f.github, repo: f.context.repo, readArchive: (bytes) => JSON.parse(bytes), own }, B);
+  assert.equal((await decide(60)).image, admitted.image);
+  assert.equal((await decide(61)).image, null);
+  assert.equal((await decide(undefined)).image, null);
+  await f.go(); assert.deepEqual(f.records, [withheld], 'main-ready still withholds while the release run is going');
+});
