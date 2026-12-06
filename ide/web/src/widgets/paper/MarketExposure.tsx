@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { MISSING, pct, signedPct } from "../../lib/format";
+import { change, MISSING, pct, signedPct } from "../../lib/format";
 import { fixed, signed } from "../../lib/paperApi";
 import type { MarketExposure as ExposureRow, PeriodBreakdown } from "../../model/backtest";
 import { pnlClass } from "../../theme/roles";
@@ -15,8 +15,7 @@ function Head({ tip, right = false, children }: { tip?: string; right?: boolean;
   return tip ? <Tip content={tip}>{label}</Tip> : label;
 }
 
-const dailyAlpha = (alpha: number | null) =>
-  alpha === null ? MISSING : `${alpha > 0 ? "+" : alpha < 0 ? "−" : ""}${Math.abs(alpha * 100).toFixed(3)}%/d`;
+const dailyAlpha = (alpha: number | null) => (alpha === null ? MISSING : `${change(alpha * 100, 3)}/d`);
 
 /** One benchmark's return split bar: when Alpha and Beta share the same sign, a stacked proportional bar;
  *  when they pull in opposite directions, a zero-centred bar showing Beta vs Alpha around 0. Alpha is drawn

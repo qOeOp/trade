@@ -269,6 +269,9 @@ test("backtest market_exposure and period slices parse and render Alpha vs Beta 
     closedYears: [{ year: "2025", closed: 3, price: 0.3, fees: 1, funding: 0 }, { year: "2026", closed: 2, price: -40, fees: 1, funding: 0 }] } }));
   assert.match(small, /text-fg-muted">0</, "a close-year price P&L that reads 0 takes the zero's colour (#3945)");
   assert.match(small, /text-pnl-down">−40</);
+  const flat = renderToStaticMarkup(createElement(PeriodsAndRegimes, { p: { ...parsed.periods,
+    regimes: parsed.periods.regimes.map((g) => ({ ...g, dailyReturn: 1e-7 })) } }));
+  assert.match(flat, /text-fg-muted">0\.000%\/d</, "a daily return that rounds to zero prints unsigned, in the zero's colour");
   assert.match(periodsHtml, /Notional \(up \/ down mo\)/);
   assert.match(periodsHtml, /Scale \(level \/ timing\)/);
 });
