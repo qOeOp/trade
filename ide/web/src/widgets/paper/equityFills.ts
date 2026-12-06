@@ -6,8 +6,8 @@
 // below, over the band; on request, beneath them all, an equal-weight buy and hold of the run's contracts as a
 // fine line over an area that fades from it to nothing at the plot's foot, and a backtest's equal-weight basket
 // (the market's, as the report reads it) as a fine line alone. All of it inside the plot (equityZones.ts).
-import type { AutoscaleInfo, IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, Logical, LogicalRange,
-  SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { AutoscaleInfo, IPrimitivePaneView, Logical, LogicalRange } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import type { Reading } from "../../model/equityReadings";
 import type { EquityPoint } from "./equityLayers";
 import { perColumn } from "./equityPlace";
@@ -16,14 +16,10 @@ import { inPlot, toEdges, type Plot } from "./equityZones";
 export type FillsLook = { up: string; down: string; costs: string; rim: string };
 /** The buy and hold's line and its area's colour at the line (`#rrggbbaa`). */
 export type HoldLook = { line: string; area: string };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 type Range = AutoscaleInfo["priceRange"];
 const HOLD_BAND = 0.28;  // the most a coarser outer band for the buy and hold adds above or below equity's own span
 
-export class EquityFills implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
-  private redraw: (() => void) | null = null;
+export class EquityFills extends Primitive {
   private points: readonly EquityPoint[] = [];
   private balances: (number | null)[] = [];
   private befores: (number | null)[] = [];
@@ -34,7 +30,7 @@ export class EquityFills implements ISeriesPrimitive<Time> {
   private basket: string | null = null;
 
   /** `plot`: where they are drawn (equityZones.ts). */
-  constructor(private readonly plot: () => Plot) {}
+  constructor(private readonly plot: () => Plot) { super(); }
 
   /** The points, their readings, the colours and, when they are drawn, the buy and hold's and the basket's line. */
   set(points: readonly EquityPoint[], readings: ReadonlyMap<number, Reading>, look: FillsLook, hold: HoldLook | null, basket: string | null): void {
@@ -70,13 +66,11 @@ export class EquityFills implements ISeriesPrimitive<Time> {
     return { minValue: loEq - botRoom, maxValue: hiEq + topRoom };
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
   paneViews(): readonly IPrimitivePaneView[] {
-    return [{ zOrder: () => "bottom", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((s) => {
+    return [paneView("bottom", (s) => {
       const { context: c, bitmapSize: { width }, verticalPixelRatio: vr } = s;
       inPlot(c, this.plot(), width, vr, () => { this.holding(s); this.draw(s); });
-    }) }) }];
+    })];
   }
 
   /** Where the points in view fall (four a pixel column at most), in device px. */

@@ -8,7 +8,8 @@ import type { TimeZone } from "../../lib/time";
 // edge, until the next name comes within GAP px of it, which wins. A name is written whole or not at all:
 // none runs past the pane's right edge, and of two closer than GAP the shown stretch's stays, else the
 // later. A name can be clicked (`at`).
-import type { IChartApi, IPrimitivePaneView, ISeriesPrimitive, ISeriesPrimitiveAxisView, SeriesAttachedParameter, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, ISeriesPrimitiveAxisView } from "lightweight-charts";
+import { paneView, Primitive } from "./primitive";
 import { dayMonth } from "./chartTheme";
 
 export type Caption = { label: string; selected: boolean; from: number };
@@ -21,11 +22,9 @@ export const BELOW = ROW + 4 + 8;  // px: what hangs from the pane's top starts 
 const PAD = 6, GAP = 16;          // px: a name's distance from the rule before it (and the pane's right edge); the least room before the next name
 const DASH = 3, CUT = 4;          // px: the rule's dashes and the gaps between them; the gap the drawdown dots leave for it
 
-export class StretchCaptions implements ISeriesPrimitive<Time> {
+export class StretchCaptions extends Primitive {
   private zone: TimeZone = "UTC";
   setTimeZone(zone: TimeZone): void { this.zone = zone; this.redraw?.(); }
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
   private captions: readonly Caption[] = [];
   private look: CaptionLook | null = null;
   private probe: CanvasRenderingContext2D | null = null;
@@ -34,7 +33,7 @@ export class StretchCaptions implements ISeriesPrimitive<Time> {
    *  starts `top` px down the pane; `seam` places the rule before a stretch starting at a time (px), and the
    *  drawdown dots take `band` of the pane's height under the names (none on a candle chart). */
   constructor(private readonly xOf: (t: number) => number | null, private readonly top = TOP,
-              private readonly seam: (t: number) => number | null = xOf, private readonly band = 0) {}
+              private readonly seam: (t: number) => number | null = xOf, private readonly band = 0) { super(); }
 
   set(captions: readonly Caption[], look: CaptionLook): void { Object.assign(this, { captions, look }); this.redraw?.(); }
 
@@ -44,11 +43,9 @@ export class StretchCaptions implements ISeriesPrimitive<Time> {
     return this.placed().find((p) => x >= p.x - 2 && x <= p.x + p.w + 2)?.k ?? null;
   }
 
-  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, redraw: null }); }
 
   paneViews(): readonly IPrimitivePaneView[] {
-    return [{ zOrder: () => "bottom", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(({ context: c, bitmapSize: { width, height }, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+    return [paneView("bottom", ({ context: c, bitmapSize: { width, height }, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       const look = this.look;
       if (!look) return;
       const line = Math.max(1, Math.floor(hr)), dash = Math.round(DASH * vr), cut = Math.round(CUT * hr), dots = Math.round(BELOW * vr + height * this.band);
@@ -59,7 +56,7 @@ export class StretchCaptions implements ISeriesPrimitive<Time> {
         c.fillStyle = look.seam;
         for (let y = Math.round(this.top * vr); y < height; y += 2 * dash) c.fillRect(x, y, line, dash);
       }
-    }) }) }, { zOrder: () => "top", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(({ context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+    }), paneView("top", ({ context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       const look = this.look;
       if (!look) return;
       c.save();
@@ -72,7 +69,7 @@ export class StretchCaptions implements ISeriesPrimitive<Time> {
         c.fillText(text, x, y);
       }
       c.restore();
-    }) }) }];
+    })];
   }
 
   timeAxisViews(): readonly ISeriesPrimitiveAxisView[] {

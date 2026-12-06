@@ -12,8 +12,8 @@
 // several stretches (equityStretches.ts) the floor is drawn along each, but the drawdowns and the tags are
 // the shown stretch's alone. A tag that would cover the chart's own (the start's, the last value's) moves a
 // tag's height off it. The floor, the drawdowns and their depths are drawn inside the plot.
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView, Logical,
-  SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, ISeriesPrimitiveAxisView, Logical } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import type { EquityPoint } from "./equityLayers";
 import { perColumn, valueAt, xAt } from "./equityPlace";
 import { focused } from "./equityStretches";
@@ -24,7 +24,6 @@ import { ROW } from "./stretchCaptions";
 type NotesLook = { floor: string; floorTag: string; floorText: string; bracket: string; drop: string; dropWash: string;
   pace: string; paceTag: string; paceText: string; island: string; font: string };
 export type Episode = { from: number; to: number; peak: number; trough: number; depth: number };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 type Tag = { y: number; text: string; name: string; back: string; color: string; nameColor: string; nameY?: number };
 
 const DEEPEST = 3, SHALLOW = 0.002;  // the deepest drawdowns marked, none shallower than this
@@ -42,15 +41,12 @@ function deepest(minutes: readonly EquityPoint[]): Episode[] {
   return found.filter((e) => e.depth >= SHALLOW).sort((a, b) => b.depth - a.depth).slice(0, DEEPEST);
 }
 
-export class EquityNotes implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
-  private redraw: (() => void) | null = null; private points: readonly EquityPoint[] = []; private limit: number | null = null;
+export class EquityNotes extends Primitive { private points: readonly EquityPoint[] = []; private limit: number | null = null;
   private drops: readonly Episode[] = []; private look: NotesLook | null = null;
   private format: (n: number) => string = String; private start = 0; private shown: number | null = null;
 
   /** `plot`: where the floor and the drawdowns are drawn (equityZones.ts). */
-  constructor(private readonly plot: () => Plot) {}
+  constructor(private readonly plot: () => Plot) { super(); }
 
   /** The points drawn and every minute, the drawdown limit, the colours, the value format, the starting
    *  balance (whose tag the chart draws), the shown stretch (null: every point is its) and its drawdowns
@@ -61,12 +57,8 @@ export class EquityNotes implements ISeriesPrimitive<Time> {
     this.redraw?.();
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
   paneViews(): readonly IPrimitivePaneView[] {
-    const view = (zOrder: "normal" | "top", draw: (s: Scope) => void): IPrimitivePaneView =>
-      ({ zOrder: () => zOrder, renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(draw) }) });
-    return [view("normal", (s) => inPlot(s.context, this.plot(), s.bitmapSize.width, s.verticalPixelRatio, () => this.under(s))), view("top", (s) => this.over(s))];
+    return [paneView("normal", (s) => inPlot(s.context, this.plot(), s.bitmapSize.width, s.verticalPixelRatio, () => this.under(s))), paneView("top", (s) => this.over(s))];
   }
 
   /** Where the tags sit, so the value ticks can give way to them. */

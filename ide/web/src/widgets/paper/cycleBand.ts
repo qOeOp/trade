@@ -5,7 +5,8 @@ import type { TimeZone } from "../../lib/time";
 // result's colour (faint), its result written on it where it fits. The ledger stores no prices or sizes for
 // a cycle, so nothing is drawn on the candles, and the crosshair draws no price line in the strip. Under
 // the pointer the cycle's side, result, times, fees, funding and how it was closed.
-import type { IChartApi, IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, Logical } from "lightweight-charts";
+import { paneView, Primitive } from "./primitive";
 import { fixed, signed } from "../../lib/paperApi";
 import { lastAtOrBefore } from "../../lib/search";
 import type { Cycle } from "../../model/backtest";
@@ -20,19 +21,15 @@ type Placed = { c: Cycle; l: number; r: number };
 
 const PAD = 4;  // px: the band's inset from the strip's top and foot
 
-export class CycleBand implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class CycleBand extends Primitive {
   private cycles: readonly Cycle[] = [];
   private look: CycleLook | null = null;
   private inStrip = false;
 
   /** `times()` the chart's places on its time scale (s), blanks included. */
-  constructor(private readonly times: () => readonly number[]) {}
+  constructor(private readonly times: () => readonly number[]) { super(); }
 
   set(cycles: readonly Cycle[], look: CycleLook): void { Object.assign(this, { cycles, look }); this.redraw?.(); }
-  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, redraw: null }); }
 
   /** Whether pane height `y` (px) is in the strip, where no price is: the crosshair's price line and label
    *  are hidden while it is. */
@@ -58,7 +55,7 @@ export class CycleBand implements ISeriesPrimitive<Time> {
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
-    return [{ zOrder: () => "top", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(({ context: c, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+    return [paneView("top", ({ context: c, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       const look = this.look;
       if (!look || !this.cycles.length) return;
       const foot = bitmapSize.height / vr, top = Math.round((foot - STRIP + PAD) * vr), h = Math.round((STRIP - 2 * PAD) * vr);
@@ -73,7 +70,7 @@ export class CycleBand implements ISeriesPrimitive<Time> {
         if (c.measureText(text).width + 8 * hr <= x1 - x0) { c.fillStyle = up ? look.upText : look.downText; c.fillText(text, (x0 + x1) / 2, top + h / 2 + 1); }
       }
       c.restore();
-    }) }) }];
+    })];
   }
 
   /** Each cycle from the left of the candle it opened in to the right of the one it closed in (px), in view. */
