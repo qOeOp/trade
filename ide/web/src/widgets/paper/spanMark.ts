@@ -2,11 +2,11 @@
 // primitive: a band across the pane's height in the selection colour, with fine edges in the focus blue, under
 // everything else the series draws. `x` places a moment (seconds) on the time scale, at its point's or
 // candle's left edge (`end` false) or right edge (`end` true), null off the data.
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, Time } from "lightweight-charts";
+import type { IChartApi, IPrimitivePaneView, Logical } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import { lastAtOrBefore } from "../../lib/search";
 import { spacing } from "./viewAnchor";
 
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 export type SpanLook = { fill: string; edge: string };
 
 /** On a time scale of `times()` (s, one a slot, oldest first): the left edge of the slot holding `t`, or its right edge (`end`). */
@@ -22,13 +22,11 @@ export function around(times: readonly number[], from: number, to: number, least
   return { from: times[Math.max(0, i - pad)]!, to: times[Math.min(times.length - 1, j + pad)]! };
 }
 
-export class SpanMark implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class SpanMark extends Primitive {
   private span: { from: number; to: number } | null = null;
   private look: SpanLook | null = null;
 
-  constructor(private readonly x: (chart: IChartApi, t: number, end: boolean) => number | null) {}
+  constructor(private readonly x: (chart: IChartApi, t: number, end: boolean) => number | null) { super(); }
 
   /** The span in seconds, or null for none. */
   set(span: { from: number; to: number } | null, look: SpanLook): void {
@@ -36,11 +34,9 @@ export class SpanMark implements ISeriesPrimitive<Time> {
     this.redraw?.();
   }
 
-  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, redraw: null }); }
 
   paneViews(): readonly IPrimitivePaneView[] {
-    return [{ zOrder: () => "bottom", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((s) => this.draw(s)) }) }];
+    return [paneView("bottom", (s) => this.draw(s))];
   }
 
   private draw({ context: c, bitmapSize, horizontalPixelRatio: hr }: Scope): void {

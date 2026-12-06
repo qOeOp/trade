@@ -16,7 +16,8 @@ import type { Restart } from "../../model/paper";
 import { downsOf, downTags, drawDown, tagged, widened, type Down, type DownLook } from "./downLook";
 import { xAt } from "./equityPlace";
 import { inPlot, toEdges, type Plot } from "./equityZones";
-import type { IChartApi, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, LogicalRange, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, LogicalRange } from "lightweight-charts";
+import { paneView, Primitive } from "./primitive";
 
 /** A point a minute (or a step), or a backtest's a day (`day`); `down` across a chain's offline stretch
  *  (downLook.ts); `stretch` the index of the stretch it belongs to (equityStretches.ts); `cut` where a
@@ -34,10 +35,7 @@ const BLUR = 10, DROP = 6;  // px: the line's shadow's blur and how far down it 
 export const HALO = { above: 4, below: 6 };
 const HELD_GAP = 6, CROWDED = 48;  // px: held stretches nearer than this count as one (no flat shading between); at most one stretch this wide a share
 
-export class EquityLayers implements ISeriesPrimitive<Time> {
-  private series: ISeriesApi<SeriesType> | null = null;
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class EquityLayers extends Primitive {
   private points: readonly EquityPoint[] = [];
   private cuts: number[] = [];  // the points' indexes that are `cut`
   private bars: readonly DayBar[] = [];
@@ -53,7 +51,7 @@ export class EquityLayers implements ISeriesPrimitive<Time> {
   private captions = false;
 
   /** `plot`: where the priced layers are drawn, `foot` the exposure's height in view and `head` where the dots start (px, equityZones.ts). */
-  constructor(private readonly plot: () => Plot, private readonly foot: () => number, private readonly head: () => number) {}
+  constructor(private readonly plot: () => Plot, private readonly foot: () => number, private readonly head: () => number) { super(); }
 
   /** The points and the shown stretch's days, the day picked (its start, in seconds), the balance equity
    *  is measured against where it has no pace, the worst drawdown (from every minute), where the shown
@@ -90,11 +88,9 @@ export class EquityLayers implements ISeriesPrimitive<Time> {
     this.redraw?.();
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
   paneViews(): readonly IPrimitivePaneView[] {
     const view = (zOrder: "bottom" | "normal" | "top", paint: (f: Frame) => void): IPrimitivePaneView =>
-      ({ zOrder: () => zOrder, renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((scope) => { const f = this.chart && this.look ? frameOf(scope, this.chart, this.points) : null; if (f) paint(f); }) }) });
+      paneView(zOrder, (scope) => { const f = this.chart && this.look ? frameOf(scope, this.chart, this.points) : null; if (f) paint(f); });
     return [view("bottom", (f) => this.under(f)), view("normal", (f) => { this.line(f); this.offline(f); })];
   }
 

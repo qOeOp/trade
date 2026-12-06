@@ -3,8 +3,8 @@
 // when it lost (arrowMark.ts), clear of the line across its width, so it sits off the leg that led there; one nearer the last drawn than an arrow's width is left out, and all of them
 // while they are no further apart than SPARSE px on average. Each arrow is a hover target (`close:<id>`,
 // its trade's id) a click on which picks its trade in the trades list.
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, PrimitiveHoveredItem,
-  SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, PrimitiveHoveredItem } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import { arrowAt, drawArrow } from "./arrowMark";
 import type { EquityPoint } from "./equityLayers";
 import { lineReach, valueAt, xAt } from "./equityPlace";
@@ -13,14 +13,10 @@ import type { Rect } from "./tradeMarks";
 
 export type Close = { id: string; time: number; pnl: number };
 type ClosesLook = { up: string; down: string; halo: string };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 
 const OFF = 3, SPARSE = 16;  // px: an arrow's tip off the line, the least average spacing the arrows show at
 
-export class EquityCloses implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private series: ISeriesApi<SeriesType> | null = null;
-  private redraw: (() => void) | null = null;
+export class EquityCloses extends Primitive {
   private points: readonly EquityPoint[] = [];
   private closes: readonly Close[] = [];
   private look: ClosesLook | null = null;
@@ -31,13 +27,11 @@ export class EquityCloses implements ISeriesPrimitive<Time> {
     this.redraw?.();
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
   /** `plot`: where the arrows are drawn (equityZones.ts); one that is not wholly inside it is left out. */
-  constructor(private readonly plot: () => Plot) {}
+  constructor(private readonly plot: () => Plot) { super(); }
 
   paneViews(): readonly IPrimitivePaneView[] {
-    return [{ zOrder: () => "top", renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace((s) => this.draw(s)) }) }];
+    return [paneView("top", (s) => this.draw(s))];
   }
 
   hitTest(x: number, y: number): PrimitiveHoveredItem | null {

@@ -12,15 +12,14 @@
 // exit edge (the open position's at the axis, clear of the newest candles), at the first of a few places
 // that runs into no arrow, no other tag and no level's chip (`avoid`). An arrow is a hover target (its
 // fill's id).
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, PrimitiveHoveredItem,
-  SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, PrimitiveHoveredItem, Time } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import { ARROW, arrowAt, drawArrow, SMALL } from "./arrowMark";
 import { signed } from "../../lib/paperApi";
 import type { Arrow, TradeBox } from "./tradeBoxes";
 import { spacing } from "./viewAnchor";
 
 type MarksLook = { up: string; down: string; upText: string; downText: string; buy: string; sell: string; halo: string; font: string };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 export type Rect = { x: number; y: number; w: number; h: number };
 
 const TAG_H = 16, TAG_PAD = 5, TAG_GAP = 3;        // px: a result tag's height, padding and distance from its box
@@ -30,29 +29,22 @@ const OPEN_H = 3;                                  // px: the open position's bo
 const MEET = 1.5;                                  // px: two boxes meeting on a candle stop this far either side of its middle
 const INSET = 1;                                   // px: a box's sides inside its candles' edges, so boxes on neighbouring candles part
 
-export class TradeMarks implements ISeriesPrimitive<Time> {
-  private series: ISeriesApi<SeriesType> | null = null;
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class TradeMarks extends Primitive {
   private boxes: readonly TradeBox[] = [];
   private arrows: readonly Arrow[] = [];
   private look: MarksLook | null = null;
   private hits: (Rect & { id: string })[] = [];
 
   /** `avoid` gives the places (px) the result tags keep clear of besides the arrows: the levels' chips. */
-  constructor(private readonly avoid: () => readonly Rect[] = () => []) {}
+  constructor(private readonly avoid: () => readonly Rect[] = () => []) { super(); }
 
   set(boxes: readonly TradeBox[], arrows: readonly Arrow[], look: MarksLook): void {
     Object.assign(this, { boxes, arrows, look });
     this.redraw?.();
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
   paneViews(): readonly IPrimitivePaneView[] {
-    const view = (zOrder: "bottom" | "top", draw: (s: Scope) => void): IPrimitivePaneView =>
-      ({ zOrder: () => zOrder, renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(draw) }) });
-    return [view("bottom", (s) => this.under(s)), view("top", (s) => this.over(s))];
+    return [paneView("bottom", (s) => this.under(s)), paneView("top", (s) => this.over(s))];
   }
 
   hitTest(x: number, y: number): PrimitiveHoveredItem | null {

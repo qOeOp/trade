@@ -10,13 +10,13 @@
 // by the pane's left edge is moved inside it. Each mark is a hover target (`event:<i>`, its first flag). A
 // stretch a chain of runs was offline (downLook.ts) is drawn as a gap's band is, with its tag on the time
 // axis, and is a hover target too (`offline:<i>`).
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, PrimitiveHoveredItem, SeriesAttachedParameter, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, PrimitiveHoveredItem, Time } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 import { ordered, type Flag, type Gap } from "./candleEvents";
 import { downTags, drawDown, tagged, type Down, type DownLook } from "./downLook";
 import { spacing } from "./viewAnchor";
 
 export type FlagsLook = { restart: DownLook; warn: string; warnTag: string; text: string; hatch: string; wash: string; font: string };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 type Pill = { x: number; w: number; letters: string; warn: boolean; lines: Flag["lines"]; first: number; xs: number[]; warns: number[] };
 
 export const STRIP = 18;                    // px: the strip along the foot the flags sit in, under the volume
@@ -25,9 +25,7 @@ const TICK = { w: 2, h: 6, hit: 8 };        // px: a routine event's tick, and h
 const HATCH = 6;                            // px between hatching lines
 const TOP = 0.1;                            // of the pane: where the candles' scale starts (candleSeries.ts's top margin)
 
-export class EventFlags implements ISeriesPrimitive<Time> {
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class EventFlags extends Primitive {
   private flags: readonly Flag[] = [];
   private gaps: readonly Gap[] = [];
   private downs: readonly Down[] = [];
@@ -49,12 +47,8 @@ export class EventFlags implements ISeriesPrimitive<Time> {
   /** The strip's middle (px from the pane's top). */
   middle(): number { return this.foot - STRIP / 2; }
 
-  attached({ chart, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, redraw: null }); }
   paneViews(): readonly IPrimitivePaneView[] {
-    const view = (zOrder: "bottom" | "top", draw: (s: Scope) => void): IPrimitivePaneView =>
-      ({ zOrder: () => zOrder, renderer: () => ({ draw: (target) => target.useBitmapCoordinateSpace(draw) }) });
-    return [view("bottom", (s) => this.bands(s)), view("top", (s) => this.marks(s))];
+    return [paneView("bottom", (s) => this.bands(s)), paneView("top", (s) => this.marks(s))];
   }
 
   hitTest(x: number, y: number): PrimitiveHoveredItem | null {

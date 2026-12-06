@@ -13,8 +13,8 @@
 // chart snaps it). While the run is live the last price's tag has a second one just under it, in the same
 // colours, as TradingView's countdown: the time left in the candle forming now.
 import type { Rect } from "./tradeMarks";
-import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, ISeriesPrimitiveAxisView,
-  SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
+import type { IPrimitivePaneView, ISeriesPrimitiveAxisView } from "lightweight-charts";
+import { paneView, Primitive, type Scope } from "./primitive";
 
 export type Part = { text: string; color: string };
 export type Level = {
@@ -27,17 +27,12 @@ export type Level = {
   /** The last price's tag colours while it is pinned at an edge, a tint unlike a solid tag on the scale. */
   edge?: { tag: string; tagText: string };
 };
-type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
-type Scope = Parameters<Parameters<Target["useBitmapCoordinateSpace"]>[0]>[0];
 type Placed = { level: Level; y: number; edge: "top" | "bottom" | null; anchor: boolean };
 const CHIP_H = 17, PITCH = 20;  // px: a chip's height (an axis tag's at the chart's 12px); the least distance between two middles
 const TAG_HALF = CHIP_H / 2, FOOT = 4;  // px: half an axis tag's height; a pinned tag's least distance from the pane's foot
 const INSET = 10, LEFT = 0, PAD = 7, GAP = 8;  // px: a pinned chip's distance from the pane's top or foot; a chip's from its left edge
 
-export class Levels implements ISeriesPrimitive<Time> {
-  private series: ISeriesApi<SeriesType> | null = null;
-  private chart: IChartApi | null = null;
-  private redraw: (() => void) | null = null;
+export class Levels extends Primitive {
   private levels: readonly Level[] = [];
   private style = { island: "", font: "" };
   private last: Level | null = null;
@@ -68,9 +63,7 @@ export class Levels implements ISeriesPrimitive<Time> {
     this.redraw?.();
   }
 
-  attached({ chart, series, requestUpdate }: SeriesAttachedParameter<Time>): void { Object.assign(this, { chart, series, redraw: requestUpdate }); }
-  detached(): void { Object.assign(this, { chart: null, series: null, redraw: null }); }
-  paneViews(): readonly IPrimitivePaneView[] { return [{ zOrder: () => "top", renderer: () => ({ draw: (target: Target) => this.draw(target) }) }]; }
+  paneViews(): readonly IPrimitivePaneView[] { return [paneView("top", (scope) => this.draw(scope))]; }
 
   /** Each level's place, top to bottom (the last price's marked as the anchor): on its price, or pinned
    *  at the top or the bottom edge, then stacked a pitch apart away from the last price. */
@@ -126,13 +119,11 @@ export class Levels implements ISeriesPrimitive<Time> {
     });
   }
 
-  private draw(target: Target): void {
-    target.useBitmapCoordinateSpace((scope) => {
-      scope.context.font = this.style.font.replace(/(\d+)px/, (_, n: string) => `${Number(n) * scope.verticalPixelRatio}px`);
-      scope.context.textBaseline = "middle";
-      this.drawn = [];
-      for (const { level, y, edge, anchor } of this.placed()) if (!anchor) this.chip(scope, level, edge, y);
-    });
+  private draw(scope: Scope): void {
+    scope.context.font = this.style.font.replace(/(\d+)px/, (_, n: string) => `${Number(n) * scope.verticalPixelRatio}px`);
+    scope.context.textBaseline = "middle";
+    this.drawn = [];
+    for (const { level, y, edge, anchor } of this.placed()) if (!anchor) this.chip(scope, level, edge, y);
   }
 
   private chip({ context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr }: Scope, level: Level, edge: Placed["edge"], y: number): void {
