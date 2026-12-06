@@ -9,13 +9,12 @@ import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
 import { Skeleton } from "../../ui/Missing";
-import { NextSteps } from "../../ui/NextSteps";
 import { HeldLine } from "../../ui/PhoneParts";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
  *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
- *  the paper memory has no room, and a refused start is said here, where the modal lets it be read, not over the page. */
+ *  the paper memory has no room, and a paper refusal is said here, where the modal lets it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
@@ -24,6 +23,10 @@ function StartDialog({ candidate }: { candidate: string }) {
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof refusal.get>>(null);
   const noRoom = full(usePaperRuns());
+  // A paper refusal, this start's or another action's, is taken off the page while the dialog is open: there the
+  // modal would cover it until the dialog closes.
+  const arrived = useAtom(refusal);
+  useEffect(() => { if (arrived) { setRefused(arrived); refusal.set(null); } }, [arrived]);
   useEffect(() => {
     startDefaults(candidate).then(({ symbols: found, outside, account }) => {
       setAccount(account);
@@ -40,13 +43,9 @@ function StartDialog({ candidate }: { candidate: string }) {
   const start = async () => {
     setBusy(true);
     setRefused(null);
-    const before = refusal.get();
     const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols });
     setBusy(false);
-    if (started) return startDialog.set(null);
-    // This start's refusal, taken off the page: there the modal would cover it until the dialog closes.
-    const now = refusal.get();
-    if (now && now !== before) { setRefused(now); refusal.set(null); }
+    if (started) startDialog.set(null);
   };
   return (
     <Dialog.Content className={PANEL} onOpenAutoFocus={(e) => { if (phoneNow()) e.preventDefault(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && !busy) void start(); }}>
@@ -76,7 +75,6 @@ function StartDialog({ candidate }: { candidate: string }) {
         {refused ? <>
           <p className="font-medium text-fg">{refused.title}</p>
           <p className="text-fg-muted">{refused.message}</p>
-          <NextSteps steps={refused.next} />
           <p className="font-mono text-small text-fg-faint">{refused.code}</p>
         </> : <p className="text-fg-muted">{noRoom}.</p>}
       </div>}
