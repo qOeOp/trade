@@ -128,3 +128,20 @@ v0.6.10 的两个包共做了 44 处文本替换：论文与视频证据包 13 �
 - 不为打包另写一套技能，也不在产品里为某个市场加分支。
 - 不改 `deploy` 的分层。
 - 不新增存储字段。
+
+## 实验分支记录（2026-12-06）
+
+所有者要求（原话）：「这个工作在隔离的分支做 不要影响到未来的发版和主代码 因为这个任务可能是破坏性的 未来不一定会采纳」。
+实现只在 `experiment/package-decoupling`，不开进 main 的 PR。
+
+第一版按上文新增 `trade-environment` 技能，技能里写「见 trade-environment」。所有者认为太重：「一件事还得两个地方读再拼起来
+总感觉不是最好的方案」，只想调整原有技能的文本组织。第一版留作本地引用 `refs/archive/experiment-package-decoupling-v1`。
+第二版不新增技能、不跳转：
+
+- `trade` 是真命令（pyproject 的 `[project.scripts]`）：检出里 `uv run --frozen trade`，`--help` 和拒绝信息都打印 `trade`；
+  发布包里是 `uv run "$TRADE"`，由 research-start 的一段条件句说明，不需要 `TRADE_RELEASE_LAUNCHER`。
+- 只在检出或部署里成立的步骤写成条件句（「In a checkout」「a deployment's」「outside the product's repository」），
+  两种环境下都成立，打包不改字。
+- 研究相关的用户保留事项移到 `research-start/references/authority.md`，`CLAUDE.md` 用 `@` 导入，AGENTS.md 指向它。
+- 发布包带上产品根的 README、技能引用的 README 和 `CHANGELOG.md`；打包工具留在仓库外，替换表为空。
+- `/tmp` 保留；readiness.md 里「Paper and Live receive no PRE_CLOSE yet」的出处是 #4093，技能正文不再写编号。
