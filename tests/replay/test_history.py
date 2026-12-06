@@ -1070,6 +1070,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(history._signatures([{"code": "AUDIT_FINDINGS", "locator": "LIFECYCLE_COVERAGE_MISSING: the "
                                                                                      "summary counts 2 events"}]),
                          {("LIFECYCLE_COVERAGE_MISSING", None)}, "no contract where the finding names none")
+        self.assertEqual(history._signatures([{"code": "RUNNER_REFUSED", "locator": "LIFECYCLE_COVERAGE_MISSING: the "
+                                                                                    "summary counts 2 events"}]),
+                         set(), "only an audit finding is one")
         contract = "AAAUSDT-PERP.BINANCE"
         # As a runtime before #4569 writes it: no word of where the termination came from.
         open_position = f"POSITION_OPEN_AT_TERMINATION: {contract} position P-1 (S-1, A-1) holds 1 before 2026-02-15T09:00:00+00:00"
