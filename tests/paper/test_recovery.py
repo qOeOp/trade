@@ -39,9 +39,11 @@ class ResumePolicyTests(unittest.TestCase):
         checkpoint.dirty(self.root / "out")
         checkpoint.publish(self.root / "out", recovery.identity(self.row, b'{"membership":{}}'), rdb)
         self.profile = SimpleNamespace(service_root=self.root, database="test")
+        self.conn = mock.Mock()
+        self.conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else []
         @contextmanager
         def connection(*args, **kwargs):
-            yield mock.Mock()
+            yield self.conn  # one that grants the lifecycle lock: resume is called as the CLI calls it
         patches = [mock.patch.object(db, "connect", connection),
                    mock.patch.object(records, "read_paper_run", return_value=self.row),
                    mock.patch.object(records, "seal_of", return_value=None),
@@ -61,8 +63,7 @@ class ResumePolicyTests(unittest.TestCase):
         self.docker = self.started[-1]
 
     def resume(self):
-        # Policy tests isolate the lifecycle body. A separate real-Dolt test verifies the decorator lock.
-        return runs.resume.__wrapped__(self.profile, {"name": "market"}, 8)
+        return runs.resume(self.profile, {"name": "market"}, 8)
 
     def refused(self):
         caught = refused(self.resume)
@@ -77,6 +78,20 @@ class ResumePolicyTests(unittest.TestCase):
                          [("start", runs.names(self.profile, 8)["egress"]),
                           ("start", runs.names(self.profile, 8)["runner"])])
         self.assertEqual([item["action"] for item in runs.launches(self.root / "out/launches.jsonl")], ["resume"])
+        self.assertEqual([call.args[0].split("(")[0] for call in self.conn.rows.call_args_list],
+                         ["SELECT GET_LOCK", "SELECT RELEASE_LOCK"])
+
+    def test_a_checkpoint_bound_to_another_declaration_refuses(self):
+        """bind and resume read one identity of the declaration: a checkpoint another run bound is not this run's."""
+        rdb = self.root / "cache.rdb"
+        rdb.write_bytes(b"isolated policy fixture; native decoding is verified by the runtime")
+        checkpoint.publish(self.root / "out", recovery.identity({**self.row, "op_id": "start:9"},
+                                                                b'{"membership":{}}'), rdb)
+        self.refused()
+        recovery.bind(self.row, self.root)
+        bound = json.loads((self.root / "inputs/recovery.json").read_bytes())["identity"]
+        checkpoint.publish(self.root / "out", bound, rdb)
+        self.assertEqual(self.resume()["state"], "resuming")
 
     def test_already_running_is_idempotent(self):
         self.started[5].return_value = True
