@@ -454,6 +454,39 @@ class Attribution(unittest.TestCase):
         self.assertEqual((group["stage"], group["funding"]), ("funding", {"run": "-0.01", "replay": "-0.02"}))
 
 
+class ReplayFunding(unittest.TestCase):
+    """The replay's side of the funding stage: what its positions.csv rows list as FUNDING adjustments."""
+
+    def funding(self, rows: dict[str, list[dict] | str]) -> dict[str, Decimal]:
+        with tempfile.TemporaryDirectory() as tmp:
+            lines = ["position_id,adjustments"] + [
+                f'{position},"{adjustments if isinstance(adjustments, str) else repr(adjustments)}"'
+                for position, adjustments in rows.items()]
+            (Path(tmp) / "positions.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return comparison.replay_funding(Path(tmp))
+
+    def test_a_positions_funding_adjustments_sum_with_their_signs_and_nothing_else_counts(self):
+        # Paid while long, received after the flip to short; the commission is not funding.
+        flipped = [{"adjustment_type": "FUNDING", "pnl_change": "-0.0125 USDT"},
+                   {"adjustment_type": "COMMISSION", "pnl_change": "-0.50 USDT"},
+                   {"adjustment_type": "FUNDING", "pnl_change": "0.0300 USDT"}]
+        self.assertEqual(self.funding({"P1": flipped, "P2": [{"adjustment_type": "FUNDING", "pnl_change": "0.01"}]}),
+                         {"P1": Decimal("0.0175"), "P2": Decimal("0.01")})
+
+    def test_a_funding_adjustment_without_an_amount_counts_as_zero(self):
+        missing = [{"adjustment_type": "FUNDING", "pnl_change": None},
+                   {"adjustment_type": "FUNDING", "pnl_change": "-0.02 USDT"}]
+        self.assertEqual(self.funding({"P1": missing, "P2": [{"adjustment_type": "FUNDING"}]}),
+                         {"P1": Decimal("-0.02"), "P2": Decimal(0)})
+
+    def test_no_position_or_no_funding_has_no_entry(self):
+        self.assertEqual(self.funding({"P1": [], "P2": "", "P3": [{"adjustment_type": "COMMISSION",
+                                                                   "pnl_change": "-0.5 USDT"}]}), {})
+        self.assertEqual(comparison.replay_funding(None), {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(comparison.replay_funding(Path(tmp)), {})
+
+
 class Warmup(unittest.TestCase):
     def test_the_archives_minutes_aggregate_to_the_warm_up_the_run_received(self):
         hour = 60 * MINUTE
