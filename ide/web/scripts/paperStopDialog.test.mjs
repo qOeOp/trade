@@ -19,7 +19,7 @@ async function dialog(clicked, listed, doomed = null) {
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
     "state/phone": { phoneNow: () => false },
-    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed },
+    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, full: () => null, refusal: { get: () => null, set() {} },
       usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
       deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {}, useStarting: () => false },
     "icons/Icon": { Icon: () => null },

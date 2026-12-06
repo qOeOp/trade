@@ -4,7 +4,7 @@ import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
-import { deleteDialog, deletePaper, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
+import { deleteDialog, deletePaper, full, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
 import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
@@ -13,13 +13,20 @@ import { HeldLine } from "../../ui/PhoneParts";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
- *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. */
+ *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
+ *  the paper memory has no room, and a paper refusal is said here, where the modal lets it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), elsewhere = useStarting(candidate) && !busy;
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
+  const [refused, setRefused] = useState<ReturnType<typeof refusal.get>>(null);
+  const noRoom = full(usePaperRuns());
+  // A paper refusal, this start's or another action's, is taken off the page while the dialog is open: there the
+  // modal would cover it until the dialog closes.
+  const arrived = useAtom(refusal);
+  useEffect(() => { if (arrived) { setRefused(arrived); refusal.set(null); } }, [arrived]);
   useEffect(() => {
     startDefaults(candidate).then(({ symbols: found, outside, account }) => {
       setAccount(account);
@@ -32,9 +39,10 @@ function StartDialog({ candidate }: { candidate: string }) {
   }, [candidate]);
   const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);
   const bad = symbols.filter((s) => !CONTRACT.test(s));
-  const ready = pool || (symbols.length > 0 && bad.length === 0);
+  const ready = !noRoom && (pool || (symbols.length > 0 && bad.length === 0));
   const start = async () => {
     setBusy(true);
+    setRefused(null);
     const started = await startPaper(candidate, pool ? { universe: "pool" } : { symbols });
     setBusy(false);
     if (started) startDialog.set(null);
@@ -63,6 +71,13 @@ function StartDialog({ candidate }: { candidate: string }) {
           : note ? "The replay default" : <Skeleton className="w-48" />}</dd>
         <dt className="text-fg-faint">Data</dt><dd>Binance public data, no credential</dd>
       </dl>
+      {(refused || noRoom) && <div role="alert" className="space-y-1 border-l-2 border-fail pl-2 wrap-anywhere">
+        {refused ? <>
+          <p className="font-medium text-fg">{refused.title}</p>
+          <p className="text-fg-muted">{refused.message}</p>
+          <p className="font-mono text-small text-fg-faint">{refused.code}</p>
+        </> : <p className="text-fg-muted">{noRoom}.</p>}
+      </div>}
       <div className="flex justify-end gap-2 pt-1">
         <Dialog.Close asChild><FormButton>Cancel</FormButton></Dialog.Close>
         <FormButton primary icon="run" disabled={!ready || busy || elsewhere} onClick={() => void start()}>{busy || elsewhere ? "Starting…" : "Start"}</FormButton>
