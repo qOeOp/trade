@@ -8,6 +8,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./fetching.ts";
 import { MAX_MINUTES, type Minute } from "./minutes.ts";
+import { num } from "./num.ts";
 import type { CoinDetail, NewsItem, Snapshot } from "./store.ts";
 
 export type Reads = { snapshot(): Snapshot; coin(symbol: string): CoinDetail | null; news(): NewsItem[] };
@@ -34,8 +35,8 @@ export function app(hosts: ReadonlySet<string>, reads: Reads, minutes: Minutes) 
       return coin ? send(200, coin) : send(404, { code: "UNKNOWN_SYMBOL", message: `no contract ${symbol}` });
     }
     if (path === "/api/overview/minutes") {
-      const q = url.searchParams, symbol = q.get("symbol") ?? "", from = Number(q.get("from")), to = Number(q.get("to"));
-      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to - from > MAX_MINUTES * 60_000)
+      const q = url.searchParams, symbol = q.get("symbol") ?? "", from = num(q.get("from")), to = num(q.get("to"));
+      if (from === null || to === null || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to - from > MAX_MINUTES * 60_000)
         return send(400, { code: "BAD_REQUEST", message: `from and to are ms, to after from, at most ${MAX_MINUTES} minutes apart` });
       if (!reads.coin(symbol)) return send(404, { code: "UNKNOWN_SYMBOL", message: `no contract ${symbol}` });
       // Read first, answer after: a failure while answering is not Binance's and must not answer twice.

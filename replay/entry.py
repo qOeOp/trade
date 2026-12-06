@@ -114,9 +114,9 @@ def _write_json(path: Path, value) -> None:
 
 
 def _read_json(path: Path):
-    try:
-        return json.loads(path.read_bytes().decode("utf-8")) if path.is_file() and not path.is_symlink() else None
-    except (OSError, UnicodeDecodeError, ValueError):
+    try:  # a UnicodeDecodeError is a ValueError
+        return None if (raw := paths.read_regular(path)) is None else json.loads(raw)
+    except ValueError:
         return None
 
 

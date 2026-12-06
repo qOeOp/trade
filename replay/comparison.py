@@ -83,6 +83,7 @@ METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes
 # A contract's bar evidence kinds, each counted as `<kind>_bars` in this order (the summary's). Each is a list or dict of
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
 BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
+METRIC_KINDS = ("missing", "late", "differing")
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
@@ -360,7 +361,8 @@ def _alone(group: Mapping, sides: tuple[str, ...]) -> bool:
 
 # Inputs
 
-DIGEST = ("bars", "first_ts_event", "last_ts_event", "sha256")
+SPAN = ("bars", "first_ts_event", "last_ts_event")
+DIGEST = (*SPAN, "sha256")
 
 
 def run_record(market: Iterable[Mapping], **run) -> dict:
@@ -499,7 +501,7 @@ def warmup(received: Mapping[str, Mapping[str, Mapping]], archived: Mapping[str,
         for period, got in periods.items():
             expected = (archived.get(symbol) or {}).get(period)
             found[period] = {"run": dict(got), "archive": expected, "same": expected is not None and all(
-                got.get(key) == expected.get(key) for key in ("bars", "first_ts_event", "last_ts_event"))
+                got.get(key) == expected.get(key) for key in SPAN)
                 and got.get("sha256") in expected.get("sha256s", ())}
         reach = max(((got.get("bars") or 0) * PERIODS[period] * MINUTE_NS if period in PERIODS else
                      (got.get("last_ts_event") or 0) - (got.get("first_ts_event") or 0) + FUNDING_INTERVAL_NS
@@ -623,7 +625,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         evidence |= {"missing_metrics": len(_within(rows["missing"], since, last)),
                      "late_metrics": len(_within(rows["late"], since, last)),
                      "differing_metrics": len(_within(rows["differing"], since, last))}
-        listed = [at for item in (inputs, rows) for kind in ("missing", "late", "differing")
+        listed = [at for item in (inputs, rows) for kind in METRIC_KINDS
                   for at in _within(item[kind], since, last)]
         evidence["first"] = utc_text(min(listed)) if listed else None
         warm = warmed.get(symbol)
@@ -696,7 +698,7 @@ def _bar_counts(item: Mapping) -> dict[str, int]:
 def _listed_metrics(item: Mapping) -> dict:
     """A contract's metrics comparison as comparison.json lists it: complete counts, the first LISTED of each kind."""
     return {"archive": item["archive"], "live": item["live"],
-            **{f"{kind}_metrics": len(item[kind]) for kind in ("missing", "late", "differing", "live_only")},
+            **{f"{kind}_metrics": len(item[kind]) for kind in (*METRIC_KINDS, "live_only")},
             **{kind: [utc_text(at) for at in item[kind][:LISTED]] for kind in ("missing", "late", "live_only")},
             "differing": [{"at": utc_text(at), "fields": fields} for at, fields in list(item["differing"].items())[:LISTED]]}
 
@@ -746,7 +748,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     summary: dict = {"run_orders": len(run_orders), "run_fills": sum(bool(item["filled"]) for item in run_orders),
                **{f"{kind}_bars": sum(item[f"{kind}_bars"] for item in counts.values()) for kind in BAR_KINDS},
                **{f"{kind}_metrics": sum(len(item[kind]) for item in metered.values())
-                  for kind in ("missing", "late", "differing")},
+                  for kind in METRIC_KINDS},
                "warmup_differs": sum(not item["same"] for item in warmed.values()),
                "terms_differ": sum(bool(item["differs"] or item["fees"]) for item in contract.values())}
     compared = None

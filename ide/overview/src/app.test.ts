@@ -72,7 +72,7 @@ test("a listed contract's minutes come page by page from Binance, an ended windo
     await call(`/api/overview/minutes?symbol=BTCUSDT&from=${3900 * MIN}&to=${4000 * MIN}`);
     assert.equal(asked.length, 4, "a window still running is read each time");
     assert.equal((await call(`/api/overview/minutes?symbol=NOPE&from=0&to=${MIN}`)).status, 404);
-    for (const q of ["from=5&to=5", "from=x&to=60000", `from=0&to=${3 * 24 * 60 * MIN + 1}`])
+    for (const q of ["from=5&to=5", "from=x&to=60000", "to=60000", "from=&to=60000", `from=0&to=${3 * 24 * 60 * MIN + 1}`])
       assert.equal((await call(`/api/overview/minutes?symbol=BTCUSDT&${q}`)).status, 400, q);
   }, minutes);
   await serving(async (call) => {
