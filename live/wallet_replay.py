@@ -28,7 +28,7 @@ import threading
 
 from engine.live_errors import LiveRefusal
 from ledger import db
-from live import configuration, daily, reconcile, state
+from live import admission, configuration, daily, reconcile, state
 from shared.errors import Refusal
 
 TMP = "wallet-replay-tmp"
@@ -59,21 +59,11 @@ def base(reader: db.ReadConnection, source_sha256: str, symbols: list[str], leve
     rows = reader.dicts("SELECT t.trial_id, t.trade_end FROM trial t JOIN run r ON r.trial_id = t.trial_id "
                         "WHERE t.source_sha256 = %s AND t.execution = 'bars' AND r.status = 'passed' "
                         "ORDER BY t.trade_end DESC, t.trial_id DESC", (source_sha256,))
-    instruments: dict[int, set] = {}
-    for trial_id, symbol in reader.rows("SELECT i.trial_id, i.symbol FROM trial_instrument i "
-                                        "JOIN trial t ON t.trial_id = i.trial_id WHERE t.source_sha256 = %s",
-                                        (source_sha256,)):
-        instruments.setdefault(trial_id, set()).add(symbol)
+    instruments = admission.instruments(reader, source_sha256)
     exact = [row["trial_id"] for row in rows if instruments.get(row["trial_id"]) == set(symbols)]
     captures = execution.read_captures(reader, exact, listing=True)
     for trial_id in exact:
-        capture = captures.get(trial_id)
-        if not isinstance(capture, dict):  # an unreadable capture (a Refusal) re-scales nothing
-            continue
-        try:
-            traded = capture["input_coverage"]["effective_config"]["account"]["default_leverage"]
-        except (KeyError, TypeError):
-            continue
+        traded = admission.leverage(captures.get(trial_id))
         if traded == leverage:
             return trial_id
     return None

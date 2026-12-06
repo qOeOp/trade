@@ -9,7 +9,7 @@ import re
 
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
-from live import runs, state
+from live import release, runs, state
 
 
 def _unavailable():
@@ -71,7 +71,6 @@ def require_clear(root: Path) -> None:
             # without an inverted wait between independently held account locks.
             with state.existing(owner, blocking=False):
                 _verified(owner, run_id, role, found)
-                from live import release
                 if release.idle_locked(owner) != "idle" or not _exited(found):
                     raise _unavailable()
     except (LiveRefusal, OSError, ValueError, KeyError, TypeError, AttributeError):

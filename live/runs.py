@@ -336,11 +336,7 @@ def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, 
         rows = reader.dicts("SELECT t.trial_id, t.purpose, t.execution, t.image_ref, t.starting_balance, t.trade_start, "
                             "t.trade_end, r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
                             "WHERE t.source_sha256 = %s ORDER BY t.trial_id", (source_sha256,))
-        instruments: dict[int, set] = {}
-        for trial_id, symbol in reader.rows("SELECT i.trial_id, i.symbol FROM trial_instrument i "
-                                            "JOIN trial t ON t.trial_id = i.trial_id WHERE t.source_sha256 = %s",
-                                            (source_sha256,)):
-            instruments.setdefault(trial_id, set()).add(symbol)
+        instruments = admission.instruments(reader, source_sha256)
         seen = [(row["trade_start"], row["trade_end"]) for row in rows if row["purpose"] == "research"]
         backing = []
         for row in rows:
@@ -367,9 +363,8 @@ def _evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, 
 
     result = []
     for row, images in backing:
-        try:  # an unreadable capture (a Refusal) or a configuration without a leverage backs nothing
-            traded = captures[row["trial_id"]]["input_coverage"]["effective_config"]["account"]["default_leverage"]
-        except (KeyError, TypeError):
+        traded = admission.leverage(captures.get(row["trial_id"]))
+        if traded is None:  # an unreadable capture or a configuration without a leverage backs nothing
             continue
         matching = next((ref for ref in dict.fromkeys(images) if same_code(ref)), None)
         if matching is not None and leverage == traded:

@@ -5,6 +5,7 @@ No environment/CLI override and no fallback from a release to a standalone root.
 an authentic original snapshot; only new effects require current write authority.
 """
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,7 @@ import stat
 from typing import ClassVar
 
 from deploy import live_configuration as installed, release_host
-from live import configuration, release, state
+from live import configuration, inventory, release, state
 
 STATE = Path("/var/lib/trade-release")
 
@@ -37,19 +38,45 @@ def path(binding: release.Binding) -> Path:
     return STATE / "live" / binding.web_name.removeprefix(release_host.WEB) / "configuration.json"
 
 
+@dataclass(frozen=True)
 class _Scope:
+    """A snapshot read once (`original`) with its root and lock identities: retained reads need them unchanged, a new
+    effect also needs this scope's own admission and, outside maintenance, a clear container inventory."""
+
     config: configuration.Configuration
+    original: dict
+    root_identity: tuple[int, int]
+    lock_identity: tuple[int, int]
     demo_only: ClassVar[bool] = False
 
     @property
     def root(self) -> Path:
         return self.config.root
 
-    def retained(self) -> None:
+    def _snapshot(self) -> dict:
         raise NotImplementedError
 
+    def _admit(self, *, maintenance: bool) -> None:
+        """This scope's own admission of a new effect beyond its retained snapshot."""
+
+    def retained(self) -> None:
+        """Original snapshot, directory and lock, without requiring current write ownership."""
+        try:
+            if self._snapshot() != self.original or _identity(self.root) != (self.root_identity, self.lock_identity):
+                raise unavailable()
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            raise unavailable() from None
+
     def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
-        raise NotImplementedError
+        self.retained()
+        if root != self.root:
+            raise unavailable()
+        try:
+            self._admit(maintenance=maintenance)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+            raise unavailable() from None
+        if not maintenance:
+            inventory.require_clear(root)
 
     @contextmanager
     def serialized(self, root: Path):
@@ -69,32 +96,12 @@ class _Scope:
 @dataclass(frozen=True)
 class Authority(_Scope):
     binding: release.Binding
-    config: configuration.Configuration
-    original: dict
-    root_identity: tuple[int, int]
-    lock_identity: tuple[int, int]
 
-    def retained(self) -> None:
-        """Original snapshot, directory and lock, without requiring current write ownership."""
-        try:
-            file = path(self.binding)
-            value = installed.snapshot(file, file.parent / "socket/control.sock")
-            if value != self.original or _identity(self.root) != (self.root_identity, self.lock_identity):
-                raise unavailable()
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-            raise unavailable() from None
+    def _snapshot(self) -> dict:
+        return _release_snapshot(self.binding)
 
-    def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
-        self.retained()
-        try:
-            if root != self.root:
-                raise unavailable()
-            release.admission_locked(self.binding, maintenance=maintenance)
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-            raise unavailable() from None
-        if not maintenance:
-            from live.inventory import require_clear
-            require_clear(root)
+    def _admit(self, *, maintenance: bool) -> None:
+        release.admission_locked(self.binding, maintenance=maintenance)
 
 
 @dataclass(frozen=True)
@@ -105,39 +112,33 @@ class Local(_Scope):
     its lock unchanged and the container inventory clear."""
 
     file: Path
-    config: configuration.Configuration
-    original: dict
-    root_identity: tuple[int, int]
-    lock_identity: tuple[int, int]
     demo_only: ClassVar[bool] = True
 
-    def retained(self) -> None:
-        try:
-            if (installed.local_snapshot(self.file) != self.original
-                    or _identity(self.root) != (self.root_identity, self.lock_identity)):
-                raise unavailable()
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-            raise unavailable() from None
+    def _snapshot(self) -> dict:
+        return installed.local_snapshot(self.file)
 
-    def admit_locked(self, root: Path, *, maintenance: bool = False) -> None:
-        self.retained()
-        if root != self.root:
+
+def _release_snapshot(binding: release.Binding) -> dict:
+    file = path(binding)
+    return installed.snapshot(file, file.parent / "socket/control.sock")
+
+
+def _load(read: Callable[[], dict], config: configuration.Configuration | None) -> tuple[
+        configuration.Configuration, dict, tuple[int, int], tuple[int, int]]:
+    """A scope's fields from the snapshot `read` returns, read once; it must equal `config` when one is given."""
+    try:
+        value = read()
+        found = configuration.parse(value)
+        if config is not None and found != config:
             raise unavailable()
-        if not maintenance:
-            from live.inventory import require_clear
-            require_clear(root)
+        return found, value, *_identity(found.root)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+        raise unavailable() from None
 
 
 def local(file: Path, config: configuration.Configuration | None) -> Local:
     """The Demo-only snapshot `file`, read once; it must equal `config` when one is given."""
-    try:
-        value = installed.local_snapshot(file)
-        found = configuration.parse(value)
-        if config is not None and found != config:
-            raise unavailable()
-        return Local(file, found, value, *_identity(found.root))
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-        raise unavailable() from None
+    return Local(*_load(lambda: installed.local_snapshot(file), config), file)
 
 
 def retained(config: configuration.Configuration | None,
@@ -152,15 +153,7 @@ def retained(config: configuration.Configuration | None,
 
 
 def _installed(config: configuration.Configuration | None, binding: release.Binding) -> Authority:
-    try:
-        file = path(binding)
-        value = installed.snapshot(file, file.parent / "socket/control.sock")
-        found = configuration.parse(value)
-        if config is not None and found != config:
-            raise unavailable()
-        return Authority(binding, found, value, *_identity(found.root))
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-        raise unavailable() from None
+    return Authority(*_load(lambda: _release_snapshot(binding), config), binding)
 
 
 def from_file(file: Path, binding: release.Binding | None) -> Authority | Local:

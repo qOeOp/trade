@@ -24,6 +24,27 @@ def replay_code(image_ref: str, runner_args: list[str]) -> dict | None:
     return {name: found[name] for name in REPLAY_CODE}
 
 
+def instruments(reader: db.ReadConnection, source_sha256: str) -> dict[int, set[str]]:
+    """Each trial of this source's set of instrument symbols."""
+    found: dict[int, set[str]] = {}
+    for trial_id, symbol in reader.rows("SELECT i.trial_id, i.symbol FROM trial_instrument i "
+                                        "JOIN trial t ON t.trial_id = i.trial_id WHERE t.source_sha256 = %s",
+                                        (source_sha256,)):
+        found.setdefault(trial_id, set()).add(symbol)
+    return found
+
+
+def leverage(capture: object) -> object | None:
+    """The leverage a run's capture (ledger.execution.read_captures) traded at, its effective configuration's; None for
+    an unreadable capture (a Refusal) or a configuration without one."""
+    if not isinstance(capture, dict):
+        return None
+    try:
+        return capture["input_coverage"]["effective_config"]["account"]["default_leverage"]
+    except (KeyError, TypeError):
+        return None
+
+
 def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> None:
     """Live runs only a candidate its line's closing history test decided meets the targets, read at research_at
     with the test planned on the market directory `market_root` (report.history.require_unfalsified, the check
