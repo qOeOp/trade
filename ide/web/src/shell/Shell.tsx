@@ -8,6 +8,7 @@ import { useOverviewService } from "../state/market";
 import { usePaperPanel } from "../state/paper";
 import { PaperDialogs } from "../widgets/paper/PaperDialogs";
 import { setSideSize, SIDES, useShell, type Side } from "../state/shell";
+import { useTheme } from "../state/theme";
 import { AgentRuntime } from "./agent/AgentRuntime";
 import { CommandPalette } from "./CommandPalette";
 import { commands } from "./commands";
@@ -40,7 +41,8 @@ export function Shell() {
   const overview = useOverviewService(), market = overview === "present" || overview === "offline";
   const { open, size, page, split } = useShell();
   const windows = useMemo(() => toolWindows(view.widgets, agent, market, page, split), [view.widgets, agent, market, page, split]);
-  const actions = useMemo(() => commands(windows, market), [windows, market]);
+  const theme = useTheme();
+  const actions = useMemo(() => commands(windows, market, theme), [windows, market, theme]);
   useEffect(() => bind(actions.flatMap((a) => (a.binding ? [{ keys: a.binding, run: a.run, whileTyping: a.whileTyping }] : []))), [actions]);
   const shown = (side: Side) => windows.find((w) => w.side === side && w.id === open[side]);
   const left = shown("left"), right = shown("right"), lower = shown("split"), bottom = shown("bottom");
