@@ -45,12 +45,12 @@ def _build_identity(identity: dict) -> dict:
 
 def _require_ci_build(identity: dict, inspection: dict) -> str:
     from runtime import image
-    return image.require_ci_build(_build_identity(identity), inspection, research=True)  # a bundle skips history
+    return image.require_ci_build(_build_identity(identity), inspection)
 
 
 def _require_main_build(identity: dict, inspection: dict) -> str:
     from runtime import image
-    return image.require_main_build(_build_identity(identity), inspection, research=True)  # validation, reproduce
+    return image.require_main_build(_build_identity(identity), inspection)
 
 
 def _checkout() -> Path:

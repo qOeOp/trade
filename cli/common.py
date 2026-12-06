@@ -183,7 +183,7 @@ def _count(text: str) -> int:
 
 CANDIDATE_HELP = "candidate as ID@N (strategy ID and revision)"
 RUNTIME_HELP = "runtime image tag or digest; a tag resolves to its digest"
-RUNTIME_DEFAULT_HELP = RUNTIME_HELP + " (default: the main tag; in a release bundle, its stated image)"
+RUNTIME_DEFAULT_HELP = RUNTIME_HELP + " (default: the main tag)"
 EXECUTION_DEFAULT_HELP = RUNTIME_HELP + " (default: the exec-main tag, the execution image Paper and Live run)"
 RUNNER_USAGE = ("-- --start T [--trade-start T] --end T (--symbols SYMBOL ... | --universe pool) [the other runner "
                 "arguments --help lists]")

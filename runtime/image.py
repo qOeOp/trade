@@ -23,7 +23,6 @@ import tempfile
 import time
 
 from engine.config import config_sha256, dependency_lock_sha256
-from shared import release
 from shared.refusals import refuse
 from runtime import container
 from runtime.identity import LAYOUT, REVISION, validate_identity
@@ -117,14 +116,8 @@ def _pull(reference: str) -> None:
 
 
 def resolve(reference: str | None = None) -> dict:
-    """Pin a tag or digest reference (default: the main tag; in a release bundle, the replay image it states) to its
-    single manifest digest and read the identity from the image."""
-    if not reference and release.commit(CHECKOUT) is not None:
-        reference = release.runtime()
-        if reference is None or not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", reference):
-            raise refuse("RUNTIME_UNAVAILABLE", f"the release bundle states no replay image digest in {release.RUNTIME}"
-                                                f" ({reference!r}); pass --runtime or rerun the release script",
-                         missing=(release.RUNTIME,))
+    """Pin a tag or digest reference (default: the main tag) to its single manifest digest and read
+    the identity from the image."""
     reference = reference or CURRENT
     if not isinstance(reference, str) or not reference.strip():
         raise refuse("RUNTIME_UNAVAILABLE", "the runtime reference is empty", missing=("runtime",))
@@ -282,26 +275,25 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
         raise refuse(code, "the revision has no unique valid literal RUNTIME_SOURCE_PATHS declaration") from exc
 
 
-def require_ci_build(identity: dict, inspection: dict, research: bool = False) -> str:
+def require_ci_build(identity: dict, inspection: dict) -> str:
     """Research (explore, precheck): a CI image of this repository from any branch, that is an image of the
     product registry whose runner, auditor, fingerprint and lock bytes are those of its build revision in
-    origin's history; returns the build revision. `research` (research, validation and reproduction only) skips
-    the history part in a release bundle (shared.release)."""
-    return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False, research=research)
+    origin's history; returns the build revision."""
+    return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False)
 
 
-def require_main_build(identity: dict, inspection: dict, research: bool = False) -> str:
+def require_main_build(identity: dict, inspection: dict) -> str:
     """Out-of-sample validation, reproduction and Live: require_ci_build's check, of a commit on main; returns the
-    build revision. Live never passes `research`: its check reads origin's history in a release bundle too."""
-    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True, research=research)
+    build revision."""
+    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True)
 
 
 def _expected(inspection: dict, required, code: str) -> dict:
     """The source, audit and lock digests the inspection reports, which must cover exactly the `required` source
-    paths (None: the layout the image declares, which inspect_runtime checked)."""
+    paths."""
     try:
         hashes = inspection["source_files_sha256"]
-        if not isinstance(hashes, dict) or not hashes or (required is not None and set(hashes) != set(required)):
+        if not isinstance(hashes, dict) or set(hashes) != set(required):
             raise ValueError("source layout differs from the trusted revision")
         expected = dict(hashes)
         expected[LAYOUT["audit_path"]] = inspection["audit_source_sha256"]
@@ -314,7 +306,7 @@ def _expected(inspection: dict, required, code: str) -> dict:
     return expected
 
 
-def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, research: bool) -> str:
+def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -> str:
     identity = validate_identity(identity)
     if repository(identity["image_ref"]) != REPOSITORY:
         raise refuse(code, f"{identity['image_ref']} is not in {REPOSITORY}, where this repository's CI pushes "
@@ -323,9 +315,6 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, r
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
-    if research and release.commit(CHECKOUT) is not None:  # a bundle's research reads no history (its layout)
-        _expected(inspection, None, code)
-        return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
         if on_main and not _holds(where, "main", "merge-base", "--is-ancestor", revision, main):
