@@ -135,26 +135,30 @@ class GateTests(unittest.TestCase):
                              ("PAPER_RECOVERY_UNAVAILABLE", 409)):
             with self.subTest(code):
                 self.daemon.start.side_effect = Refusal(code, "4 paper runs are running; stop one first",
-                                                       write_status="not_written")
+                                                       write_status="not_written",
+                                                       next_actions=("Stop one with `paper stop --paper-id N`.",))
                 with mock.patch("sys.stderr", new_callable=io.StringIO) as logged:
                     answer = request(self.port, "POST", "/api/paper/runs", b'{"candidate": "a@1"}', **json_body)
                 self.assertEqual(answer, (status, {"code": code, "message": "4 paper runs are running; stop one first",
-                                                   "missing": [], "write_status": "not_written"}))
+                                                   "missing": [], "write_status": "not_written",
+                                                   "next_actions": ["Stop one with `paper stop --paper-id N`."]}))
                 self.assertIn(f"{status} {code}: 4 paper runs are running", logged.getvalue())
 
     def test_a_start_that_failed_after_its_declaration_says_what_it_wrote(self):
         """The command line's refusal reaches the page whole, past a line a launcher printed before it: PAPER_START_FAILED
-        was written and names its capture."""
+        was written, names its capture and says what to do next."""
         daemon = new_daemon()
         printed = Refusal("PAPER_START_FAILED", "paper run 7 did not start and was sealed with START_FAILED",
-                          missing=("paper-7-capture",), write_status="written").as_dict()
+                          missing=("paper-7-capture",), write_status="written").as_dict() \
+            | {"next_actions": ["Read the error, repair the runtime or Docker, then start a new run."]}
         warning = "warning: `VIRTUAL_ENV=/opt/venv` does not match the project environment path `.venv`\n"
         done = subprocess.CompletedProcess([], 1, stdout="", stderr=warning + json.dumps(printed, indent=2) + "\n")
         with mock.patch.object(serve.subprocess, "run", return_value=done):
             caught = refused(daemon.cli, "start", "--candidate", "a@1", error=serve.Failure)
         self.assertEqual((caught.status, caught.body), (409, {
             "code": "PAPER_START_FAILED", "message": "paper run 7 did not start and was sealed with START_FAILED",
-            "missing": ["paper-7-capture"], "write_status": "written"}))
+            "missing": ["paper-7-capture"], "write_status": "written",
+            "next_actions": ["Read the error, repair the runtime or Docker, then start a new run."]}))
 
     def test_a_resumed_stream_names_all_three_parameters_as_integers(self):
         for query in ("lines=3", "lines=3&last=1&bars=x", "lines=-1&last=1&bars=0"):

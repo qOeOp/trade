@@ -81,7 +81,7 @@ class Failure(Exception):
         status = 400 if code in ("USAGE_ERROR", "ARGV_INVALID") \
             else 503 if code in ("LEDGER_UNAVAILABLE", "RUNTIME_UNAVAILABLE") else 500 if code == "PAPER_FAILED" else 409
         failure = cls(status, code, found.get("message", ""))
-        failure.body |= {key: found[key] for key in ("missing", "write_status") if key in found}
+        failure.body |= {key: found[key] for key in ("missing", "write_status", "next_actions") if key in found}
         return failure
 
 
@@ -558,7 +558,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             except Failure as exc:
                 self.refuse(exc)
             except Refusal as exc:
-                self.refuse(Failure.refused(exc.as_dict()))
+                self.refuse(Failure.refused(exc.as_dict() | {"next_actions": list(exc.next_actions)}))
 
         def do_POST(self) -> None:
             if not self.admitted():
@@ -590,7 +590,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             except Failure as exc:
                 self.refuse(exc)
             except Refusal as exc:
-                self.refuse(Failure.refused(exc.as_dict()))
+                self.refuse(Failure.refused(exc.as_dict() | {"next_actions": list(exc.next_actions)}))
 
         def send_event(self, kind: str, value) -> None:
             self.wfile.write(f"event: {kind}\ndata: {json.dumps(value, default=str)}\n\n".encode())

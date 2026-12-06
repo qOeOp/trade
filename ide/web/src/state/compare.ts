@@ -66,7 +66,8 @@ type Result = {
 };
 export type Comparison = {
   paper_id: number; state: "none" | "comparing" | "failed" | "done";
-  error?: { code: string; message: string }; result?: Result;
+  /** `next_actions`: what the refusal says to do next. */
+  error?: { code: string; message: string; next_actions?: string[] }; result?: Result;
 };
 
 const comparison = atom<Comparison | null>(null);
@@ -74,7 +75,8 @@ export const useComparison = () => useAtom(comparison);
 
 let followed: number | null = null, poll: Poll | null = null;
 const failed = (paperId: number, error: unknown): Comparison => ({ paper_id: paperId, state: "failed",
-  error: error instanceof ApiError ? { code: error.code, message: error.message } : { code: "PAPER_FAILED", message: String(error) } });
+  error: error instanceof ApiError ? { code: error.code, message: error.message, next_actions: error.next }
+    : { code: "PAPER_FAILED", message: String(error) } });
 
 /** Follows the latest comparison of `paperId` (null, or a run not sealed yet: none). */
 export function followComparison(paperId: number | null): void {
