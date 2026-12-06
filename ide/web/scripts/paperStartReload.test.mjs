@@ -29,7 +29,7 @@ async function reload(sessionStorage, accepted, health = async () => ({}), runs 
   };
   const poller = {};
   const context = createContext({ window: { sessionStorage, setTimeout: () => 0 }, crypto: { randomUUID: () => `${Math.random()}` } });
-  const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage"], packages: [], stubs: {
+  const graph = loader({ context, sources: ["state/paper", "lib/pendingStarts", "lib/storage", "lib/presence"], packages: [], stubs: {
     "lib/transport": { ApiError, NoAnswer, errorText: String }, "state/atom": { atom, useAtom: (a) => a.get() },
     "lib/paperApi": { paperApi }, "lib/shared": { shared: (_, next) => next },
     "lib/polled": { polled: (read) => { poller.read = read; const first = read(); return { read: () => first, stop() {} }; } }, "model/chain": { ACTIVE: new Set() },

@@ -5,6 +5,7 @@ import { ApiError, NoAnswer, errorText } from "../lib/transport";
 import { paperApi, type Listing, type PaperRun } from "../lib/paperApi";
 import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
+import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
 import { full as fullMemory } from "../model/paperMemory";
 import { atom, useAtom } from "./atom";
@@ -18,11 +19,10 @@ const POLL_MS = 3000, PHONE_POLL_MS = 15_000;
 // A failure stays longer: a start can fail minutes after its click, when nobody watches the bar.
 const NOTICE_MS = 6000, FAILED_MS = 30_000;
 
-/** Whether the page's server has a paper daemon (`--paper`): "absent" when it answers 404 for one, as for
- *  any service it was not given; with one, "present" while it answers and "offline" while it does not (or cannot read
- *  its runs: its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down instead of vanishing.
- *  While the page's own server does not answer at all, the page cannot tell, and it stays as it was ("checking" before any answer). */
-export const paperService = atom<"checking" | "absent" | "offline" | "present">("checking");
+/** Whether the page's server has a paper daemon (`--paper`, lib/presence.ts); "offline" also while it cannot read its
+ *  runs (its database or Docker not answering), asked again every few seconds, so the Runs page says the daemon is down
+ *  instead of vanishing. */
+export const paperService = atom<Presence>("checking");
 export const paperRuns = atom<Listing | null>(null);
 /** Versions being started from this page, each with when its start was asked (ms): the server answers only
  *  once it has the runtime image (a pull when the host lacks it) and the run's containers are up. */
@@ -98,9 +98,8 @@ async function poll(): Promise<void> {
     await paperApi("/health");
   } catch (error) {
     if (error instanceof ApiError && error.code === "AUTH_REQUIRED") sessionRequired.set(true);
-    if (error instanceof NoAnswer) return;
-    paperService.set(error instanceof ApiError && error.code === "NOT_FOUND" ? "absent" : "offline");
-    return;
+    const status = error instanceof NoAnswer ? null : error instanceof ApiError && error.code === "NOT_FOUND" ? 404 : 0;
+    return void paperService.set(presence(paperService.get(), status, false));
   }
   if (!await refreshRuns()) return;
   paperService.set("present");

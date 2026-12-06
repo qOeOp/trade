@@ -8,7 +8,7 @@ const atom = (value) => { const ls = new Set(); return { get: () => value, set: 
 /** state/market.ts with the page's requests answered by `answer(path)` (a Response, or a throw for no answer). */
 async function market(answer) {
   const poller = { next: null };
-  const graph = loader({ sources: ["state/market"], packages: [], stubs: {
+  const graph = loader({ sources: ["state/market", "lib/presence"], packages: [], stubs: {
     "lib/shared": { shared: (_, next) => next }, "lib/transport": { pageFetch: async (path) => answer(path) },
     "lib/polled": { polled: (read) => { poller.next = read; const first = read(); return { read: () => first, stop() {} }; } },
     "state/atom": { atom, useAtom: (a) => a.get() }, "state/shell": { shell: atom({ page: "runs" }) },
