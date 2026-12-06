@@ -49,7 +49,12 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
   const note = [!testing || trial === null ? null : said, paper].filter(Boolean).join(" · ") || null;
   // The shown run's stretch, read once it holds equity or its stream has sent its first batch.
   const shown = !testing && run ? stretches.find((x) => x.chain.some((r) => r.paper_id === run.paper_id)) : undefined;
+  // A contract whose own stream has not sent its first batch whole (another contract of the run picked: its lines and
+  // readings carry over, its bars come with that batch, which a long journal sends only after reading it whole) is
+  // being read, not waiting for its first bar, and never drawn in part (#4654).
+  const asking = ours && (s?.symbol !== symbol || !s.answered);
   const reading = !testing && run && (!shown || (!shown.piece.readings?.equity.length && !s?.loaded)) ? "Reading the paper runs…"
+    : asking ? `Reading the ${symbol} bars…`
     : testing && trial !== null && backtest?.kind === "reading" ? backtestNote(backtest, trial) : daily?.kind === "reading" ? barsNote(daily) : null;
   // The backtest's buy and hold: the closes of the contracts its cycles traded, read while its equity is shown.
   const contracts = useMemo(() => [...new Set(drawn?.cycles.map((c) => c.symbol))].sort(), [drawn]);

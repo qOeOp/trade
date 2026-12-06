@@ -17,6 +17,9 @@ export type Stream = {
   /** Whether the run's first batch of lines has arrived, all its parts: before it nothing is known of the run, after it
    *  what the stream has not sent (readings of a run that has written none) is missing, not being read. */
   loaded: boolean;
+  /** Whether this stream has sent its own first batch, all its parts: `loaded`, the lines and the readings carry over
+   *  from another contract's stream of the run, while this contract's bars come only with that batch. */
+  answered: boolean;
 };
 const stream = atom<Stream | null>(null);
 export const useStream = () => useAtom(stream);
@@ -94,7 +97,7 @@ export function follow(paperId: number | null, symbol: string | null): void {
   const upTo = symbol ? (bars.length ? Number(bars.at(-1)!.ts_event) : 0) : lasts.length ? Math.min(...lasts) : 0;
   stream.set({ paperId, symbol, lines, bars, closes: held, state: kept?.state ?? null,
                readings: kept?.readings ?? null, seal: kept?.seal ?? null, failures: kept?.failures ?? [], link: "connecting",
-               loaded: kept?.loaded ?? false });
+               loaded: kept?.loaded ?? false, answered: false });
   const events = new EventSource(streamUrl(paperId, symbol, lines.length ? { lines: lines.length, last: lines.at(-1)!.wall_ns, bars: upTo } : null));
   source = events;
   let first = true, firstCloses = true, from: { lines: number; bars: number } | null = null;
@@ -126,7 +129,7 @@ export function follow(paperId: number | null, symbol: string | null): void {
     firstCloses = false;
   });
   // A first batch may come in parts (paper/serve.py first()): the run is loaded once all of them are here.
-  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true })));
+  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true, answered: true })));
   events.addEventListener("state", (event) => update((s) => ({ ...s, state: JSON.parse((event as MessageEvent).data) })));
   events.addEventListener("failures", (event) => update((s) => ({ ...s, failures: JSON.parse((event as MessageEvent).data) })));
   // A stream's readings carry the equity path from `equity_from` on (paper/serve.py equity_tail): the rest is kept.
