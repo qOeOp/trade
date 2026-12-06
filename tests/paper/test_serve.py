@@ -47,6 +47,16 @@ def read_lines(path: Path, offset: int) -> tuple[int, list[dict]]:
     return chunks[-1][0] if chunks else offset, [item for _, data in chunks for item in run_journal.journal_lines(data)[0]]
 
 
+def new_daemon(**replaced) -> serve.Daemon:
+    """A Daemon from its own constructor on an isolated profile, so it holds every attribute, then what a test replaces."""
+    with mock.patch.object(serve.db, "profile",
+                           return_value=SimpleNamespace(service_root=Path("/isolated"), database="test", name="research")):
+        daemon = serve.Daemon(None, None, Path("."))
+    for name, value in replaced.items():
+        setattr(daemon, name, value)
+    return daemon
+
+
 def server(daemon) -> tuple[serve.Server, int]:
     found = serve.Server(("127.0.0.1", 0), serve.handler(daemon, frozenset({HOST})))
     threading.Thread(target=found.serve_forever, args=(0.01,), daemon=True).start()
@@ -135,8 +145,7 @@ class GateTests(unittest.TestCase):
     def test_a_start_that_failed_after_its_declaration_says_what_it_wrote(self):
         """The command line's refusal reaches the page whole, past a line a launcher printed before it: PAPER_START_FAILED
         was written and names its capture."""
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.ledger, daemon.product = None, Path(".")
+        daemon = new_daemon()
         printed = Refusal("PAPER_START_FAILED", "paper run 7 did not start and was sealed with START_FAILED",
                           missing=("paper-7-capture",), write_status="written").as_dict()
         warning = "warning: `VIRTUAL_ENV=/opt/venv` does not match the project environment path `.venv`\n"
@@ -173,7 +182,7 @@ class GateTests(unittest.TestCase):
         self.daemon.delete.assert_called_once_with(3)
 
     def test_a_start_names_a_candidate_and_binance_symbols(self):
-        daemon = serve.Daemon.__new__(serve.Daemon)
+        daemon = new_daemon(research="r", cli=mock.Mock())
         for body in ({}, {"candidate": "a@1", "symbols": ["btc usdt"]}, {"candidate": "a@1", "symbols": []},
                      {"candidate": "a@1", "universe": "all"},
                      {"candidate": "a@1", "symbols": ["BTCUSDT"], "universe": "pool"}):
@@ -181,8 +190,6 @@ class GateTests(unittest.TestCase):
                 caught = refused(daemon.start, body, error=serve.Failure)
             self.assertEqual(caught.body["code"], "USAGE_ERROR")
         # A non-ASCII coin is a contract as replay takes it (market.sources.SYMBOL): it reaches `paper start`.
-        daemon.lock, daemon.starting, daemon.market, daemon.runtime, daemon.research = threading.Lock(), set(), None, None, "r"
-        daemon.cli = mock.Mock()
         daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
         daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r")
 
@@ -413,18 +420,9 @@ class RestartTests(unittest.TestCase):
         self.addCleanup(killed.stop)
 
     def daemon(self, root):
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.profile, daemon.stopping = SimpleNamespace(database="paper"), {5}
-        daemon.release_route = daemon.release_name = None
-        daemon.market = None
-        daemon.recovery_failures = {}
-        daemon.runs = mock.Mock(return_value={"runs": [
+        return new_daemon(profile=SimpleNamespace(database="paper"), stopping={5}, runs=mock.Mock(return_value={"runs": [
             {"paper_id": i, "state": "sealed" if i == 4 else "running" if i == 6 else "ended"}
-            for i in range(1, 7)]})
-        daemon.cli = mock.Mock()
-        daemon.start = mock.Mock()
-        daemon.write_months = mock.Mock()
-        return daemon
+            for i in range(1, 7)]}), cli=mock.Mock(), start=mock.Mock(), write_months=mock.Mock())
 
     def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
         """A pause is SIGTERM/SIGINT that left a clean checkpoint, unless Docker killed the runner at its memory limit. A source without PAPER_RECOVERY cancels its orders
@@ -699,11 +697,7 @@ class CompareOutputTests(unittest.TestCase):
     """The temporary directory is a host directory that outlives the daemon: only the output read is kept."""
 
     def daemon(self, root):
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.profile, daemon.market = SimpleNamespace(database="paper"), None
-        daemon.lock, daemon.comparing, daemon.journals, daemon.stopping = threading.Lock(), {}, {}, set()
-        daemon.compare_root = lambda: root
-        return daemon
+        return new_daemon(profile=SimpleNamespace(database="paper"), compare_root=lambda: root)
 
     def compare(self, daemon, stamp, fails=None):
         def cli(*args, **kwargs):

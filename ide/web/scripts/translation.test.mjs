@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+import { createContext } from "node:vm";
+import { namespace } from "./load.mjs";
 
-const source = (path) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: false },
-}).outputText;
-
-function client() {
+async function client() {
   const workers = [];
   class Worker {
     messages = [];
@@ -18,18 +13,17 @@ function client() {
     terminate() { this.terminated = true; }
     reply(data) { this.onmessage?.({ data }); }
   }
-  const exports = {};
-  runInNewContext(source("../src/lib/translation.ts"), {
-    exports, require: () => ({ default: Worker }),
+  const { translateToChinese } = await namespace("lib/translation.ts", {
+    stubs: { "lib/translation.worker?worker&inline": { default: Worker } }, sources: [], packages: [],
   });
-  const run = (text, controller) => exports.translateToChinese([text], () => {}, controller.signal);
+  const run = (text, controller) => translateToChinese([text], () => {}, controller.signal);
   return { run, workers };
 }
 
 const result = (worker, id, text) => worker.reply({ id, kind: "result", result: { texts: [text], elapsedMs: 1 } });
 
 test("cancelling one card group leaves another queued translation intact", async () => {
-  const { run, workers } = client();
+  const { run, workers } = await client();
   const a = new AbortController(), b = new AbortController();
   const first = run("Change", a), second = run("Conclusion", b);
   assert.equal(workers.length, 1);
@@ -49,7 +43,7 @@ test("cancelling one card group leaves another queued translation intact", async
 });
 
 test("cancelling the last request stops its worker and a retry creates a fresh worker", async () => {
-  const { run, workers } = client();
+  const { run, workers } = await client();
   const controller = new AbortController();
   const pending = run("Change", controller);
   const cancelled = assert.rejects(pending, /翻译已取消/);
@@ -64,7 +58,7 @@ test("cancelling the last request stops its worker and a retry creates a fresh w
 });
 
 test("a worker failure rejects all waiting groups and permits a fresh retry", async () => {
-  const { run, workers } = client();
+  const { run, workers } = await client();
   const first = run("Change", new AbortController()), second = run("Conclusion", new AbortController());
   const failed = Promise.all([assert.rejects(first, /无法运行/), assert.rejects(second, /无法运行/)]);
   workers[0].onerror();
@@ -75,13 +69,14 @@ test("a worker failure rejects all waiting groups and permits a fresh retry", as
   assert.deepEqual((await retry).texts, ["结论"]);
 });
 
-test("long prose chunks preserve word order and numeric identifiers within the input budget", () => {
-  const context = { exports: {}, self: {}, Intl, require: () => ({}) };
-  runInNewContext(source("../src/lib/translation.worker.ts"), context);
+test("long prose chunks preserve word order and numeric identifiers within the input budget", async () => {
+  const { chunks } = await namespace("lib/translation.worker.ts", {
+    context: createContext({ self: {} }), sources: ["lib/translationCache"], packages: [],
+  });
   const tokenizer = { encode: (text) => text.trim().split(/\s+/) };
   const text = Array.from({ length: 120 }, (_, i) => `Keep EMA10/20 and 40000 USDT in sentence ${i}.`).join(" ");
-  const chunks = context.chunks(text, { tokenizer });
-  assert.ok(chunks.length > 1);
-  assert.equal(chunks.join(" "), text);
-  assert.ok(chunks.every((chunk) => tokenizer.encode(chunk).length <= 384));
+  const pieces = chunks(text, { tokenizer });
+  assert.ok(pieces.length > 1);
+  assert.equal(pieces.join(" "), text);
+  assert.ok(pieces.every((chunk) => tokenizer.encode(chunk).length <= 384));
 });
