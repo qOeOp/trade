@@ -3,9 +3,9 @@
 Each earlier version line's ledger is the branch of that line's name (`v0.<minor>`, from 1.0
 `v<major>`) of the repository `ledger service status` gives as `remote`. Read each in a scratch
 clone under /tmp (`dolt clone --branch v0.5 --depth 1 REMOTE /tmp/gen-v0.5`) with SELECTs only,
-through `dolt sql -q` (`dolt log` and other read commands wait in a pager): it informs hypotheses
-and is never a record, figure or source of this ledger. Read no more than below, and replay,
-recompute or `research history` nothing of it.
+through `dolt sql -q` (`dolt log` and `dolt reflog` wait in a pager): it informs hypotheses and is
+never a record, figure or source of this ledger. Read no more than below, and replay, recompute or
+`research history` nothing of it.
 
 - **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
   old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
