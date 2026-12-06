@@ -45,18 +45,21 @@ function Offline() {
  *  the Trades window describe the stage shown. */
 export function RunsPage() {
   const service = usePaperService();
-  const { version, trial, run, stage, liveRun } = useShown(), backtest = useBacktest();
+  const { version, trial, run: listed, stage, liveRun } = useShown(), backtest = useBacktest();
   const data = useRunData(), tab = useAtom(paperTab);
   const targets = useTargets(), versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
 
   const card = { version, targets, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
   if (stage === "live") return <Crashed name="Live" reset={[version, liveRun?.id]}><LiveRunCanvas /></Crashed>;
-  if (service === "offline") return <Offline />;
+  // A backtest is read from the ledger, so it is drawn while Paper does not answer, without the run's last facts.
+  const offline = service === "offline";
+  if (offline && stage !== "backtest") return <Offline />;
+  const run = offline ? null : listed;
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
-    const paper = service === "absent" ? "Paper runs are not served by this IDE" : null;
+    const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
     if (version === null) return <Empty>{[versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show", paper].filter(Boolean).join(" · ")}</Empty>;
-    const stages = <RunStages backtest={trial !== null} paper={run !== null} />;
+    const stages = <RunStages backtest={trial !== null} paper={listed !== null} />;
     if (run) return <Empty busy stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.
     if (!trial) return <Empty busy={service === "checking"} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;

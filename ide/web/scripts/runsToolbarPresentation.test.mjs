@@ -147,30 +147,49 @@ test("Live's toolbar action opens Settings and never dispatches a trading comman
   assert.deepEqual(opened, ["credentials"]);
 });
 
-test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
-  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }];
+// The Runs page over its real source; `fixture` holds what the stubbed state answers, changed before each draw.
+const runsPageGraph = async (fixture) => {
   const pageGraph = loader({ stubs: {
-    "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items } : undefined) },
-    "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
-    "state/paper": { usePaperService: () => "present" },
+    "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items: fixture.items } : undefined) },
+    "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => fixture.backtest },
+    "state/paper": { usePaperService: () => fixture.service },
     "state/atom": { useAtom: () => null },
     "state/runData": { useRunData: () => null },
     "state/stage": { paperTab: {} },
-    "state/shown": { useShown: () => page, useTargets: () => ({}) },
+    "state/shown": { useShown: () => fixture.page, useTargets: () => ({}) },
     "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) },
-    "widgets/paper/ChartCard": { ChartCard: () => createElement("p", null, "chart") },
+    "widgets/paper/ChartCard": { ChartCard: ({ run, paper }) => createElement("p", { "data-run": run?.paper_id ?? "none", "data-paper": paper ?? "" }, "chart") },
     "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
     "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
   }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton"] });
   const { RunsPage } = await pageGraph.namespace("widgets/paper/RunsPage.tsx");
-  const draw = (shown) => { page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
+  return (shown) => { fixture.page = { stage: "backtest", run: null, trial: null, ...shown }; return renderToStaticMarkup(createElement(RunsPage)); };
+};
+
+test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
+  const fixture = { backtest: { kind: "reading" }, items: [{ id: "v@1" }], service: "present" };
+  const draw = await runsPageGraph(fixture);
   assert.match(draw({ version: "v@1", trial: { trial_id: 3 } }), /data-stages="true false"[^]*Reading the backtest/, "while the backtest is read");
   assert.match(draw({ version: "v@1" }), /data-stages="false false"[^]*Nothing to draw/, "with no chart to draw");
   assert.match(draw({ version: "v@1", run: paperRun, stage: "paper" }), /data-stages="false true"[^]*Reading the paper runs/);
   assert.doesNotMatch(draw({ version: null }), /data-stages/, "no version, no stages");
   assert.match(draw({ version: null }), /Pick a version in the lineage/);
-  items = [];
+  fixture.items = [];
   assert.match(draw({ version: null }), /No versions to show/, "no lineage to pick from on a view without versions");
+});
+
+test("with Paper not answering, the Runs page still draws a version's ledger backtest and its Paper stage says so", async () => {
+  const fixture = { backtest: { kind: "ready", b: { starting: 10000, cycles: [] } }, items: [{ id: "v@1" }], service: "offline" };
+  const draw = await runsPageGraph(fixture);
+  const trial = { trial_id: 3 };
+  for (const run of [null, paperRun]) {
+    const html = draw({ version: "v@1", trial, run });
+    assert.match(html, /data-run="none" data-paper="Paper not answering"/, "the backtest is drawn without the Paper run's last facts");
+    assert.doesNotMatch(html, /The Paper daemon/);
+  }
+  fixture.backtest = { kind: "reading" };
+  assert.match(draw({ version: "v@1", trial, run: paperRun }), /data-stages="true true"[^]*Reading the backtest · Paper not answering/);
+  assert.match(draw({ version: "v@1", trial, run: paperRun, stage: "paper" }), /Paper not answering[^]*The Paper daemon/);
 });
 
 test("the Trades window says why there is no paper run except beside the Runs page, which says it", async () => {
