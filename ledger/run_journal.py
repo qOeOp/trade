@@ -391,7 +391,13 @@ def late_bars(lines: Lines) -> int:
     chunks = _late_chunks(read.closes_per_day)
     if len(chunks) == 1 and read.late is not None:
         return read.late.count()
-    return sum(_late_bars_closing(read.lines, days) for days in chunks)
+    late = 0
+    for days in chunks:
+        matched = _LateBars(days)
+        for line in read.lines:
+            matched.see(line)
+        late += matched.count()
+    return late
 
 
 def _late_chunks(per_day: Counter) -> list[set[int]]:
@@ -406,14 +412,6 @@ def _late_chunks(per_day: Counter) -> list[set[int]]:
         chunks[-1].add(day)
         closes += per_day[day]
     return chunks
-
-
-def _late_bars_closing(lines: Iterable[dict], days: set[int]) -> int:
-    """late_bars of the bars closing on `days`, in one pass."""
-    late = _LateBars(days)
-    for line in lines:
-        late.see(line)
-    return late.count()
 
 
 class _LateBars:
