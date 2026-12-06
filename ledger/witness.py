@@ -149,7 +149,8 @@ def _stored(conn: db.LedgerConnection, commit: str) -> dict | None:
 def _authorities(tsa_url: str | None) -> tuple[str, ...]:
     urls = (tsa_url,) if tsa_url else TSA_URLS
     if not all(url.startswith("https://") or url == DIGICERT_HTTP for url in urls):
-        raise ValueError(f"the timestamp authority endpoint must be https or {DIGICERT_HTTP}")
+        raise refuse("USAGE_ERROR", f"the timestamp authority endpoint must be https or {DIGICERT_HTTP}",
+                     missing=("--tsa-url",))
     return urls
 
 
