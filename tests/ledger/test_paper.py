@@ -151,6 +151,31 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(run_journal.published_settlements(lines[:4], START + 4 * MINUTE), {})
         funding.assert_not_called()  # a run that held nothing asks the exchange nothing
 
+    def test_a_seal_reads_its_journal_file_once(self):
+        """#4734: a seal that read the journal again for each reading held the Paper lifecycle lock for minutes on a
+        long pool run's journal; one pass takes the settlements, the equity, the audit's inputs and the bar counts."""
+        at_ms = (START + 2 * MINUTE) // 10**6
+        lines = [line("started", START, source_sha256=SOURCE, input_start_ns=START, symbols=["BTCUSDT"]),
+                 *journal()[1:], line("stop_requested", START + 3 * MINUTE, reason="STOP_FILE")]
+        marks = [[at_ms - 60_000, "0", "0", "0", "99000", "0", at_ms - 1, "0"]]
+        row = {**ROW, "symbols": ["BTCUSDT"], "market_day": "2026-10-24", "config": {"leverage": "3", "fees": {}}}
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root, "out")
+            (out / "reports").mkdir(parents=True)
+            (out / "reports" / "orders.csv").write_text("")
+            Path(root, "inputs").mkdir()
+            Path(root, "inputs", "universe.json").write_text(json.dumps({"membership": {"BTCUSDT": [[START, START + DAY]]}}))
+            (out / "events.jsonl").write_text("".join(json.dumps(item) + "\n" for item in lines), encoding="utf-8")
+            (out / "summary.json").write_text(json.dumps(summary()), encoding="utf-8")
+            with mock.patch("market.sources.rest_funding", return_value=[(at_ms, "0.0002")]), \
+                    mock.patch("market.sources.rest_klines", return_value=marks), \
+                    mock.patch("engine.audit.audit", return_value={"passed": True, "findings": [], "scope": "x"}) as native, \
+                    mock.patch.object(run_journal, "journal_blocks", wraps=run_journal.journal_blocks) as read:
+                seal = json.loads(run_journal.capture(row, out, Path(root, "egress.log"), None, 0)["seal.json"])
+        self.assertEqual((seal["funding_usdt"], seal["missing_bars"], seal["audit"]["passed"], native.call_count),
+                         ("-0.19800000", 2, True, 1))
+        self.assertEqual(read.call_count, 1, "the seal reads its journal once")
+
     def test_a_drop_below_the_peak_is_the_drawdown(self):
         lines = journal()[:5] + [snapshot(START + MINUTE, "100000", "1000"), snapshot(START + 2 * MINUTE, "100000", "-100")]
         found = run_journal.readings(ROW, lines, 0, summary(balance_total="100000 USDT", positions_at_stop=[]), 0, None)
