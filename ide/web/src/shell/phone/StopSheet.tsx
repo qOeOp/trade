@@ -29,16 +29,13 @@ function steps(run: LiveRun, outcome: string | undefined, { held, entries, statu
 }
 
 /** The sheet Request stop… opens: what stopping does now, held for 1.5 s to send; then where the stop is. Each opening
- *  starts at the question again (after a refusal the operator holds again), and a sent stop follows only a request
- *  newer than the hold, never an earlier attempt's. */
+ *  starts at the question again, so a refused stop can be held again; a stop Live has recorded is not asked again. */
 export function StopSheet({ run, open, onClose }: { run: LiveRun; open: boolean; onClose: () => void }) {
-  const { view, actions } = useLiveTrading(), action = useLiveAction();
-  // The request ids already known when the stop was held; null until then.
-  const [before, setBefore] = useState<ReadonlySet<string> | null>(null), [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) { setWasOpen(open); if (open) setBefore(null); }
-  const sent = before !== null, snap = liveSnapshot(run, useSnapshot()?.coins);
-  const request = [...view.requests].reverse().find((r) => r.action === "stop" && r.target.run_id === run.id && !before?.has(r.request_id));
-  const send = () => { setBefore(new Set(view.requests.map((r) => r.request_id))); void action.submit(() => actions.stop?.(run.id)); };
+  const { view, actions } = useLiveTrading(), action = useLiveAction(), [sent, setSent] = useState(false), [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) { setWasOpen(open); if (open) setSent(false); }
+  const snap = liveSnapshot(run, useSnapshot()?.coins);
+  const request = [...view.requests].reverse().find((r) => r.action === "stop" && r.target.run_id === run.id);
+  const send = () => { setSent(true); void action.submit(() => actions.stop?.(run.id)); };
   return (
     <Sheet open={open} onClose={onClose} title={sent ? "Stopping the Live run" : "Stop this Live run?"}>
       <div className="space-y-3 px-4 pb-4">
@@ -60,7 +57,7 @@ export function StopSheet({ run, open, onClose }: { run: LiveRun; open: boolean;
           <FormButton className="w-full" onClick={onClose}>Close</FormButton>
         </> : <>
           <StopEffects phone snap={snap} />
-          <HoldButton onHeld={send} disabled={!actions.stop || run.ended || action.busy}>Hold to stop</HoldButton>
+          <HoldButton onHeld={send} disabled={!actions.stop || run.ended || run.stopRequested || action.busy}>Hold to stop</HoldButton>
           <FormButton className="w-full" onClick={onClose}>Cancel</FormButton>
         </>}
       </div>

@@ -1,5 +1,5 @@
 // The phone's Stop sheet starts over each time it opens: after a refused stop, Request stop… again offers Hold to stop,
-// and the new attempt follows only the request it sends, not the refusal before it.
+// and a stop Live has recorded is not asked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loader } from "./load.mjs";
@@ -29,7 +29,7 @@ const find = (node, type) => {
 const text = (node) => !node || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node)
   : Array.isArray(node) ? node.map(text).join("") : text(node.props?.children);
 
-async function sheet(view) {
+async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
   const { useState, render } = hooks(), sent = [];
   const Sheet = () => null, HoldButton = () => null;
   const { StopSheet } = await loader({ stubs: {
@@ -38,10 +38,12 @@ async function sheet(view) {
     "widgets/live/LiveActionState": { useLiveAction: () => ({ busy: false, failed: false, submit: (f) => f() }), LiveActionFailure: () => null },
     "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null }, "lib/paperApi": { fixed: String },
     "model/runSnapshot": { liveSnapshot: () => ({ held: [], entries: [], status: { word: "Running" } }) },
-    "state/liveTrading": { useLiveTrading: () => ({ view, actions: { stop: (id) => sent.push(id) } }) },
+    "state/liveTrading": { useLiveTrading: () => ({ view, actions: { stop: (id) => {
+      // As the client does, the new request is published as sending before the call returns.
+      sent.push(id); view.requests = [...view.requests, stop(`q${view.requests.length + 1}`, "sending")];
+    } } }) },
     "state/market": { useSnapshot: () => null }, "shell/phone/RunCards": { Version: ({ name }) => name },
   } }).namespace("shell/phone/StopSheet.tsx");
-  const run = { id: "r1", candidate: "a@1", ended: false };
   const show = (open) => { const { props } = render(StopSheet, { run, open, onClose() {} }); return { title: props.title, hold: find(props.children, HoldButton), text: text(props.children) }; };
   return { show, sent };
 }
@@ -60,12 +62,10 @@ test("after a refused stop, opening the sheet again offers Hold to stop", async 
   assert.ok(again.hold, "Hold to stop is offered again");
 });
 
-test("a new attempt follows its own request, not the refusal before it", async () => {
-  const view = { requests: [stop("q1", "refused")] }, { show } = await sheet(view);
+test("a stop Live has recorded is not offered again when the sheet reopens", async () => {
+  const run = { id: "r1", candidate: "a@1", ended: false, stopRequested: false }, { show } = await sheet({ requests: [] }, run);
   show(true).hold.props.onHeld();
-  const pending = show(true).text;
-  assert.match(pending, /Stop requested/);
-  assert.doesNotMatch(pending, /refused/);
-  view.requests = [stop("q1", "refused"), stop("q2", "effect_recorded")];
-  assert.match(show(true).text, /Stop requested/);
+  show(false);
+  run.stopRequested = true;
+  assert.equal(show(true).hold.props.disabled, true);
 });
