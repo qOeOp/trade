@@ -96,6 +96,9 @@ class AdmissionTests(unittest.TestCase):
         lacking = self.refused(smallest, 0, release_host.RELEASE_MEMORY_MIB + smallest - 1)
         self.assertTrue(lacking.endswith("stopping runs cannot free that much: free host memory"), lacking)
         self.assertNotIn("fewer contracts", lacking)
+        # the listing names the cause admit refuses the smallest run with (#4636: reserved beyond the budget, host short)
+        self.assertIsNone(self.state(1024, None)["full"])
+        self.assertTrue(self.refused(smallest, 3200, 1000).endswith(self.state(3200, 1000)["full"]))
         with mock.patch.object(runs, "limits", return_value=0), \
                 mock.patch.object(runs, "_host_available", return_value=None):
             runs.admit(768, RUNNING)

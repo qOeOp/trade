@@ -54,9 +54,9 @@ export type PaperRun = {
   held_since?: number | null;
   unprotected?: { position_id: string; instrument_id: string | null; since_ns: number | null }[];
 };
-/** The ledger's paper memory in MiB (paper/runs.py memory_state): the budget, what running runs reserve, the
- *  host's available memory (null where unread), what a new run may reserve and the least one needs. */
-export type PaperMemory = { budget: number; reserved: number; host_available: number | null; headroom: number; free: number; smallest: number };
+/** The ledger's paper memory (paper/runs.py memory_state): why not even the smallest run fits and what frees room,
+ *  as the server's admission says it, or null when one does. */
+export type PaperMemory = { full: string | null };
 export type Listing = { runs: PaperRun[]; running: number; memory: PaperMemory; starting: string[] };
 
 /** One journal line (engine/paper.py): its kind, wall clock and the kind's own fields. */

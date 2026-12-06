@@ -7,7 +7,6 @@ import { shared } from "../lib/shared";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
 import { ACTIVE } from "../model/chain";
-import { full as fullMemory } from "../model/paperMemory";
 import { atom, useAtom } from "./atom";
 import { openRun, phoneNow } from "./phone";
 import { showRunsPage } from "./shell";
@@ -128,8 +127,9 @@ async function checkStart(p: PendingStart): Promise<void> { // an unanswered sta
 export const activeRun = (listing: Listing | null, candidate: string) =>
   listing?.runs.find((r) => r.candidate === candidate && ACTIVE.has(r.state));
 
-/** Why another run does not fit the paper memory as the listing last said (model/paperMemory.ts), and what to do; or null. */
-export const full = (listing: Listing | null) => fullMemory(listing?.memory);
+/** Why another run does not fit the paper memory as the listing last said, and what frees room, as the server's
+ *  admission refuses it (paper/runs.py memory_state); or null. */
+export const full = (listing: Listing | null) => listing?.memory?.full ? `No room for another paper run: ${listing.memory.full}` : null;
 
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
  *  Runs page then shows it, or on a phone the run's page. */
@@ -145,7 +145,7 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
     type Started = { paper_id: number; symbols: string[] };
     const prior = await paperApi<{ run: Started | null }>(`/starts?op_id=${encodeURIComponent(pending.op_id)}`);
     // A start this page asked for before may have been accepted already; a new one is not sent while nothing fits.
-    const limit = prior.run ? null : fullMemory(paperRuns.get()?.memory);
+    const limit = prior.run ? null : full(paperRuns.get());
     if (limit) throw new ApiError("PAPER_MEMORY_FULL", `${limit}. Then start this again.`);
     const run = prior.run ?? await paperApi<Started>("/runs", { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
     confirmStart(pending.op_id);

@@ -146,7 +146,7 @@ COMMANDS = [
         "nothing",
         "runs [{paper_id, op_id, candidate, source_sha256, symbols, state (running, ended, unsealed or sealed), "
         "containers, created_at, image_ref, market_day, config, status, reasons, total_return, max_drawdown, seal}], "
-        "running, memory {budget, reserved, host_available, headroom, free, smallest}",
+        "running, memory {budget, reserved, host_available, headroom, free, smallest, full (why not even the smallest run fits, or null)}",
         "RUNTIME_UNAVAILABLE (docker did not answer)"), PAPER),
     command(paper_compare, "paper", "compare", "replay a sealed paper run on the archive and compare it group by group",
          (
