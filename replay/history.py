@@ -43,9 +43,11 @@ import json
 import math
 import re
 import subprocess
+from pathlib import Path
 import threading
 
 from ledger import db, execution, lines, metrics, strategies, trials
+from market import lifecycle
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, seams
 from report import history as report_history, measures
@@ -240,32 +242,48 @@ INPUT_FINDINGS = frozenset({
     "DATA_ENDS_WITHOUT_TERMINATION", "LIFECYCLE_COVERAGE_MISSING", "LIFECYCLE_COVERAGE_MISMATCH",
     "LIFECYCLE_BUNDLE_MISSING", "LIFECYCLE_COUNT_MISMATCH", "LIFECYCLE_EVENT_INVALID", "LIFECYCLE_DUPLICATE_EVENT"})
 # Findings of a position or order a strategy left open at a termination, or an order after one: the inputs' only when
-# no notice announced it, so the replay derived it from where the data ends (engine.audit.lifecycle_findings says so in
-# the finding as DERIVED); before a noticed one the strategy should have left.
+# no notice announced it, so the export derived it from where the data ends (_derived); before a noticed one the
+# strategy should have left.
 TERMINATION_FINDINGS = frozenset({"POSITION_OPEN_AT_TERMINATION", "ORDER_OPEN_AT_TERMINATION", "LATE_ORDER_EVENT"})
-DERIVED = "derived from the data end"
 # The findings whose detail starts with the contract they are about.
 NAMES_CONTRACT = TERMINATION_FINDINGS | {"DATA_ENDS_WITHOUT_TERMINATION"}
 
 
 def _signatures(reasons) -> set[tuple[str, str | None]]:
-    """(finding code, contract or None) of each audit finding among a run's failure reasons the inputs made:
-    INPUT_FINDINGS, or TERMINATION_FINDINGS on a termination DERIVED from the data end. The sealed finding is
-    "<code>: <detail>" (engine.audit.finding), its detail starting with the contract for NAMES_CONTRACT."""
+    """(finding code, contract or None) of each audit finding among a run's failure reasons the inputs may have made:
+    INPUT_FINDINGS and TERMINATION_FINDINGS, the latter the inputs' only on a contract _derived holds. The sealed
+    finding is "<code>: <detail>" (engine.audit.finding), its detail starting with the contract for NAMES_CONTRACT."""
     found = set()
     for item in reasons or ():
         locator = item.get("locator") if isinstance(item, dict) and item.get("code") == "AUDIT_FINDINGS" else None
         if isinstance(locator, str) and ": " in locator:
             code, detail = locator.split(": ", 1)
-            if code in INPUT_FINDINGS or (code in TERMINATION_FINDINGS and DERIVED in detail):
+            if code in INPUT_FINDINGS or code in TERMINATION_FINDINGS:
                 found.add((code, (detail.split() or [""])[0].rstrip(":") if code in NAMES_CONTRACT else None))
     return found
+
+
+def _derived(exported: dict) -> frozenset[str]:
+    """The contracts of an export (registration.inputs.market_inputs) whose termination no notice announced: a piece
+    whose lifecycle episode cites no source (market.derived_episode) and ends. Read from the export's receipts, which
+    its export_sha256 covers (registration.inputs.export_fingerprint), not from the audit's words, which runtimes
+    before #4569 do not write (#4666)."""
+    found = set()
+    for symbol in exported["symbols"]:
+        receipt = json.loads((Path(exported["root"]) / symbol / registration_inputs.RECEIPT).read_text(encoding="utf-8"))
+        for piece in receipt.get("pieces") or ():
+            episode = piece.get("episode") if isinstance(piece, dict) else None
+            if (isinstance(episode, dict) and episode.get("sources") == []
+                    and lifecycle.termination(episode) is not None):
+                found.add(str(piece.get("instrument_id")))
+    return frozenset(found)
 
 
 class _Holds:
     """What the line's history runs show of each export (#4552, 「都授权」 2026-12-05): a segment's export holds
     when the latest history runs of two sources on it (the same export_sha256) are invalid on the same finding the
-    inputs made (_signatures) of the same contract; a participant with no failing run there is then held on it, not replayed, since
+    inputs made (_signatures, a termination finding only on a contract the export derived: _derived) of the same
+    contract; a participant with no failing run there is then held on it, not replayed, since
     its run would meet the inputs every participant shares. A source's later run on the export replaces what its
     earlier one showed, so a rerun that passes there lifts the hold, and another export (another market day or
     exporter) is never held by this one."""
@@ -282,10 +300,12 @@ class _Holds:
         with self.lock:
             self.seen.setdefault(export, {})[source] = (trial_id, signatures)
 
-    def held(self, export: str, source: str) -> dict | None:
-        """Why `source` is held on `export`, None when it is not."""
+    def held(self, export: str, source: str, derived: frozenset[str]) -> dict | None:
+        """Why `source` is held on `export`, whose derived terminations are `derived` (_derived), None when it is not."""
         with self.lock:
-            runs = dict(self.seen.get(export, {}))
+            runs = {other: (trial_id, {(code, contract) for code, contract in signatures
+                                       if code not in TERMINATION_FINDINGS or contract in derived})
+                    for other, (trial_id, signatures) in self.seen.get(export, {}).items()}
         if source in runs and runs[source][1]:
             return None  # its own run failed there: it reruns (or not) as any invalid segment does
         found: dict[tuple, dict[str, int]] = {}
@@ -353,7 +373,7 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
-        held = holds.held(export, item["source_sha256"])
+        held = holds.held(export, item["source_sha256"], _derived(exported))
         if held is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "held": held}
