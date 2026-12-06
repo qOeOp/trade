@@ -125,6 +125,41 @@ class EpisodeTests(unittest.TestCase):
                           for item in trading["manifest"]["episodes"]][1:],
                          [("AERGOUSDT-E2-PERP.BINANCE", ms("2025-04-16 11:00"), ["binance-" + "i" * 32 + ".json"])])
 
+    def test_a_settlement_after_the_data_end_keeps_its_notice_and_closes_at_the_data_end(self):
+        """#4677: AERGOUSDT's 2026-07-24 notice settles at 06:30, but the stored trades end at 00:00; the notice gives
+        the PRE_CLOSE and the CLOSE stays at the data end. Every neighbouring case stays uncovered."""
+        launch = notice("i", "2025-04-16 07:47", "Binance Futures Will Launch USDⓈ-Margined AERGOUSDT Perpetual Contract",
+                        "Binance Futures will launch the following perpetual contract as below: 2025-04-16 11:00 (UTC): "
+                        "AERGOUSDT Perpetual Contract with up to 15x leverage.")
+        delist = notice("j", "2026-07-21 14:15", "Binance Futures Will Delist USDⓈ-M AERGOUSDT Perpetual Contract",
+                        "Binance Futures will close all positions and conduct an automatic settlement the following "
+                        "perpetual contract(s) as below: 2026-07-24 06:30 (UTC): USDⓈ-M AERGOUSDT Perpetual Contract. "
+                        "Users are not allowed to open new non-reduce only orders as below: 2026-07-24 06:00 (UTC): "
+                        "USDⓈ-M AERGOUSDT Perpetual Contract.")
+        first, end = (ms("2025-03-01 09:01"), ms("2025-04-16 11:00")), ms("2026-07-24 00:00")
+        found = self.build({"AERGOUSDT": [first, (end, None)]}, launch, delist)
+        (episode,) = found["manifest"]["episodes"]
+        self.assertEqual((episode["instrument_id"], episode["start_ns"] // 10**6, episode["sources"],
+                          [(e["action"], e["ts_event"] // 10**6, e["reason"]) for e in episode["events"]]),
+                         ("AERGOUSDT-E2-PERP.BINANCE", ms("2025-04-16 11:00"),
+                          ["binance-" + "i" * 32 + ".json", "binance-" + "j" * 32 + ".json"],
+                          [("PRE_CLOSE", ms("2026-07-21 14:15"), "delisting announced"),
+                           ("CLOSE", end, "data end before the delisting settlement")]))
+        self.assertEqual([item["reason"][:22] for item in found["uncovered"]["AERGOUSDT"]], ["no notice states a set"])
+        self.assertEqual(len(json.loads(found["files"]["binance-" + "j" * 32 + ".json"])["excerpts"]), 2)
+        lifecycle.validate_lifecycle(found["manifest"], "2025-03-01", found["files"])
+        # unchanged: trades after the stop, a clock over a day after it, a notice published after it, a notice
+        # stating a clock before the stop too (another contract's settlement, as RAYUSDT's above)
+        before = notice("k", "2026-07-21 14:15", delist.title, delist.text + " At 2026-07-23 "
+                        "09:00 (UTC) Binance Futures will settle another contract.")
+        for halts, read in (([first, (end, ms("2026-08-10 00:00"))], (launch, delist)),
+                            ([first, (end - 2 * 86_400_000, None)], (launch, delist)),
+                            ([first, (end, None)], (launch, notice("k", "2026-07-24 01:00", delist.title, delist.text))),
+                            ([first, (end, None)], (launch, before))):
+            again = self.build({"AERGOUSDT": halts}, *read)
+            self.assertEqual(again["manifest"], None, halts)
+            self.assertIn("no notice states a set", [item["reason"][:22] for item in again["uncovered"]["AERGOUSDT"]],
+                          halts)
 
 if __name__ == "__main__":
     unittest.main()
