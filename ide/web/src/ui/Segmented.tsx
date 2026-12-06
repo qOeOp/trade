@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { roving } from "./roving";
 
 const LOOKS = {
   // A segmented control in a form, as macOS picks one of a few: the options sit in a recessed track on the frame
@@ -13,16 +14,17 @@ const LOOKS = {
     "bg-selection text-fg", "text-fg-muted hover:bg-hover hover:text-fg"],
 } as const;
 
-/** One of a few options, picked as a radio group, in one of `LOOKS`. */
+/** One of a few options, picked as a radio group (the arrow keys move the choice, roving.ts), in one of `LOOKS`. */
 export function Segmented<T extends string>({ items, value, onChange, label, look = "segmented" }: {
   items: readonly { id: T; label: ReactNode; count?: number }[]; value: T; onChange: (id: T) => void; label: string;
   look?: keyof typeof LOOKS;
 }) {
   const [group, item, on, off] = LOOKS[look];
+  const keys = roving({ items, value, onChange, role: "radio" });
   return (
-    <div role="radiogroup" aria-label={label} className={group}>
-      {items.map((one) => (
-        <button key={one.id} type="button" role="radio" aria-checked={one.id === value} onClick={() => onChange(one.id)}
+    <div role="radiogroup" aria-label={label} onKeyDown={keys.onKeyDown} className={group}>
+      {items.map((one, i) => (
+        <button key={one.id} type="button" role="radio" aria-checked={one.id === value} tabIndex={keys.tabIndex(i)} onClick={() => onChange(one.id)}
                 className={`${item} ${one.id === value ? on : off}`}>
           {one.label}{one.count !== undefined && <span className="text-fg-faint">{one.count}</span>}
         </button>
