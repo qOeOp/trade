@@ -122,8 +122,8 @@ test("Details use the run-bound credential relation and exact decimal text", () 
   assert.match(html, /1970-01-01 00:00:01 UTC/);
   assert.match(html, /Key local copy<\/dt><dd[^>]*>Unavailable/);
   assert.doesNotMatch(html, /selected-but-unbound/);
-  assert.match(details({ ...blank, runs: [run], credentials: { live: [selected], demo: [] } }), /Bound key<\/dt><dd[^>]*><span class="text-fg-ghost">-</);
-  assert.match(render("LiveFacts", { title: "Native completion", facts: run.execution }), /Admission<\/dt><dd[^>]*><span class="text-fg-ghost">-</);
+  assert.match(details({ ...blank, runs: [run], credentials: { live: [selected], demo: [] } }), new RegExp(`Bound key</dt><dd[^>]*>${toned("-", "text-fg-ghost")}`));
+  assert.match(render("LiveFacts", { title: "Native completion", facts: run.execution }), new RegExp(`Admission</dt><dd[^>]*>${toned("-", "text-fg-ghost")}`));
   assert.match(render("LiveFacts", { title: "Account observation", facts: [] }), /No observation received/);
 });
 
@@ -271,12 +271,12 @@ test("a shown Live run lists what its native events leave held and working, and 
     const entry = row("OrderAccepted", T, { client_order_id: "E-2", order_side: "SELL", order_type: "LIMIT", price: "76000.0", quantity: "0.001" });
     canvasRun = { ...canvasRun, orders: [entry] };
     const bare = render("LiveRunCanvas", {});
-    assert.match(bare, /SL <\/span><span class="text-misses-fg">No stop<\/span>/, "a running position without a stop is flagged before any check");
+    assert.match(bare, new RegExp(`SL </span>${toned("No stop", "text-misses-fg")}`), "a running position without a stop is flagged before any check");
     assert.match(bare, /Open orders.*BTCUSDT limit.*Sell.*0\.001 @ 76,000/s);
     canvasRun = { ...canvasRun, heldAlert: { word: "No stop", tone: "fail", body: "", gaps: [{ symbol: "BTCUSDT", side: "SHORT", position: "0.002", stops: "0" }] } };
-    assert.match(render("LiveRunCanvas", {}), /SL <\/span><span class="text-fail-fg">No stop<\/span>/, "in the failure hue once the check found it");
+    assert.match(render("LiveRunCanvas", {}), new RegExp(`SL </span>${toned("No stop", "text-fail-fg")}`), "in the failure hue once the check found it");
     canvasRun = { ...canvasRun, heldAlert: undefined, running: false, ended: false, hostState: "unresolved" };
-    assert.match(render("LiveRunCanvas", {}), /SL <\/span><span class="text-fg-faint">-<\/span>/, "a run no longer running shows no flag");
+    assert.match(render("LiveRunCanvas", {}), new RegExp(`SL </span>${toned("-", "text-fg-faint")}`), "a run no longer running shows no flag");
     canvasRun = { ...canvasRun, ended: true, hostState: "venue_flat" };
     assert.match(render("LiveRunCanvas", {}), /Positions.*None open/s, "an ended run is flat at Binance, whatever its records last say");
     canvasRun = { ...run, running: true, hostState: "running", orders: [], positions: [] };
