@@ -10,12 +10,6 @@ const MINUTE = 60 * 1000;
 const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
   (await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` })).data.status);
 
-async function pushRuns(github, repo, sha) {
-  const runs = await github.paginate(github.rest.actions.listWorkflowRunsForRepo, { ...repo, head_sha: sha, event: 'push', per_page: 100 });
-  return runs.filter((run) => run.event === 'push' && run.head_branch === 'main' && run.head_sha === sha
-    && run.head_repository?.full_name?.toLowerCase() === 'qoeop/trade');
-}
-
 // The newest main commit at or before `merged` that built the product images. A commit that changes only documentation
 // builds none (CHANGELOG.md), so a version raised earlier is released on the newest commit that did.
 async function product(github, repo, merged) {
@@ -32,22 +26,27 @@ async function product(github, repo, merged) {
   throw Error(`No main commit at or before ${merged} built the product images`);
 }
 
-// main-ready's last decision about `sha`: 'admitted', 'withheld', 'passed' (the channel moved past it without admitting
-// it: main-ready rechecks only its newest source, so a withheld commit it moved past stays withheld) or null (none yet). Records are read newest first until one is about an earlier commit; records made after `before`
-// are left out.
-async function staged(github, repo, sha, before) {
+// Whether every push run (each workflow's latest) and every check of `sha` has ended, but this run's own (check suite
+// `own`).
+async function ended(github, repo, sha, own) {
+  if (!(await ready.pushRuns(github, repo, sha)).every((run) => run.status === 'completed')) return false;
+  const checks = await github.paginate(github.rest.checks.listForRef, { ...repo, ref: sha, filter: 'latest', per_page: 100 });
+  return checks.every((check) => check.status === 'completed' || check.check_suite?.id === own);
+}
+
+// Whether main-ready's last decision about `sha` admitted it. Records are read newest first until one is about an
+// earlier commit; records made after `before` are left out.
+async function admitted(github, repo, sha, before) {
   const commits = (await github.rest.repos.listCommits({ ...repo, sha: STAGING, per_page: 30 })).data;
-  let passed = false;
   for (const commit of commits) {
     if (before && Date.parse(commit.commit.committer.date) > before) continue;
     const file = await github.rest.repos.getContent({ ...repo, path: 'release.json', ref: commit.sha });
     const record = JSON.parse(Buffer.from(file.data.content, 'base64').toString('utf8'));
     if (!SHA.test(record.revision)) throw Error(`Invalid ${STAGING} record`);
-    if (record.revision === sha) return record.image ? 'admitted' : passed ? 'passed' : 'withheld';
+    if (record.revision === sha) return Boolean(record.image);
     if (!await atOrAfter(github, repo, sha, record.revision)) break;
-    passed = true;
   }
-  return passed ? 'passed' : null;
+  return false;
 }
 
 module.exports = async function release({ github, context, core, version, merged, notes,
@@ -61,29 +60,25 @@ module.exports = async function release({ github, context, core, version, merged
     await sleep(MINUTE);
   };
   // quality runs on every main push: once it exists, so do the commit's other push runs.
-  while (!(await pushRuns(github, repo, merged)).some((run) => run.name === 'quality')) await wait(`the push runs of ${merged}`);
+  while (!(await ready.pushRuns(github, repo, merged)).some((run) => run.name === 'quality')) await wait(`the push runs of ${merged}`);
   const sha = await product(github, repo, merged);
   const file = await github.rest.repos.getContent({ ...repo, path: 'pyproject.toml', ref: sha });
   const carried = /^version = "([^"]+)"$/m.exec(Buffer.from(file.data.content, 'base64').toString('utf8'))?.[1];
   if (carried !== version) throw Error(`${sha}, the newest commit that built the product, carries ${carried}, not ${version}`);
   // This run's own check lands on the commit it was started on, and release-ready admits a commit only when every
   // check of it passed: while it runs, main-ready withholds that commit. When that commit is the one to release, the
-  // decision that counts is the last one made before this run started; release-ready admits the version once this
-  // run has ended.
-  const before = sha === context.sha
-    ? Date.parse((await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data.run_started_at) : null;
+  // decision that counts is the last one made before this run started, and deciding here leaves this run's own check
+  // out (it cannot end before this decision); release-ready admits the version once this run has ended.
+  const self = (await github.rest.actions.getWorkflowRun({ ...repo, run_id: context.runId })).data;
+  const before = sha === context.sha ? Date.parse(self.run_started_at) : null;
+  const own = sha === context.sha ? self.check_suite_id : undefined;
   core.info(`Releasing v${version} on ${sha}, once ${STAGING} admits it`);
-  for (;;) {
-    const state = await staged(github, repo, sha, before);
-    if (state === 'admitted') break;
-    const runs = await pushRuns(github, repo, sha);
-    const failed = runs.filter((run) => run.status === 'completed' && run.conclusion !== 'success');
-    if (failed.length) throw Error(`${STAGING} cannot admit ${sha}: ${failed.map((run) => `${run.name} ${run.conclusion}`).join(', ')}`);
-    if (runs.every((run) => run.status === 'completed')) {
-      // A late check (sbom) wakes no main-ready decision: decide here as it would, from the same checks and artifacts.
-      if ((await assess({ github, repo }, sha))?.image) break;
-      if (state === 'passed') throw Error(`${STAGING} moved past ${sha} without admitting it, and its checks and tested artifacts do not admit `
-        + 'it either; release it by hand once they do');
+  // main-ready decides only when a main build or the schedule wakes it, so a late check (sbom) or a newer main commit
+  // can leave it without a decision to admit: once every check of the commit has ended, decide here as it would.
+  while (!await admitted(github, repo, sha, before)) {
+    if (await ended(github, repo, sha, own)) {
+      if ((await assess({ github, repo, own }, sha))?.image) break;
+      throw Error(`${sha}'s checks and tested artifacts do not admit it to ${STAGING}; release it by hand once they do`);
     }
     await wait(`${STAGING} to admit ${sha}`);
   }

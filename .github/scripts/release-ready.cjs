@@ -54,10 +54,12 @@ async function pushRuns(github, repo, sha) {
   return [...latest.values()];
 }
 
-async function green(github, repo, sha, runs) {
+// `own`: the check suite of the release run deciding here (release.cjs), whose own check cannot wait for itself.
+async function green(github, repo, sha, runs, own) {
   // The documentation site is not part of the release: neither its push run nor that run's jobs decide eligibility.
   const docs = new Set(runs.filter((run) => outside.has(run.name) && Number.isInteger(run.check_suite_id))
     .map((run) => run.check_suite_id));
+  if (Number.isInteger(own)) docs.add(own);
   const values = runs.filter((run) => !outside.has(run.name));
   if (!values.some((run) => run.name === 'quality')
       || !values.every((run) => run.status === 'completed' && run.conclusion === 'success')) return false;
@@ -112,7 +114,7 @@ function runtimeInputs(github, repo) {
   };
 }
 
-async function matchingRuntime(github, repo, sha, readArchive, inputs) {
+async function matchingRuntime(github, repo, sha, readArchive, inputs, own) {
   const expected = await inputs(sha);
   if (!expected.dockerfileSha) throw Error('Runtime Dockerfile is missing or invalid');
   const expectedProjection = await expected.project();
@@ -126,7 +128,7 @@ async function matchingRuntime(github, repo, sha, readArchive, inputs) {
     const values = await pushRuns(github, repo, run.head_sha);
     const latest = values.find((item) => item.name === 'runtime-image');
     if (!latest || latest.id !== run.id || latest.run_attempt !== run.run_attempt
-        || !await green(github, repo, run.head_sha, values)) continue;
+        || !await green(github, repo, run.head_sha, values, own)) continue;
     const candidate = await inputs(run.head_sha);
     // The Dockerfile itself participates in every projection. A different blob cannot
     // match, even if its historical syntax is outside the current parser contract.
@@ -193,12 +195,12 @@ async function staged(github, repo, sha, built) {
 }
 
 // The record of one main commit, or null when that commit built no product image.
-async function assess({ github, repo, readArchive, inputs }, sha, previousRecord, recordedOnStaging = false) {
+async function assess({ github, repo, readArchive, inputs, own }, sha, previousRecord, recordedOnStaging = false) {
   const values = await pushRuns(github, repo, sha);
   const built = values.find((run) => run.name === 'ide-image');
   if (!built) return null; // A documentation-only main commit has no new product image to release.
   const record = { revision: sha, image: null, service: null, runtime: null };
-  if (await green(github, repo, sha, values)) {
+  if (await green(github, repo, sha, values, own)) {
     // A channel record keeps the tested digests it admitted: artifacts expire after 30 days, the records do not.
     if (previousRecord?.revision === sha && previousRecord.image) return previousRecord;
     // A version's commit main-ready admitted from its artifacts while they lasted, however long before the tag.
@@ -206,7 +208,7 @@ async function assess({ github, repo, readArchive, inputs }, sha, previousRecord
     if (recorded) return recorded;
     const image = await testedArtifact(github, repo, built, 'web-image', sha, readArchive);
     if (!IMAGE.test(image.image) || !SERVICE.test(image.service)) throw Error('Native service/IDE artifact identity is invalid');
-    record.runtime = await matchingRuntime(github, repo, sha, readArchive, inputs);
+    record.runtime = await matchingRuntime(github, repo, sha, readArchive, inputs, own);
     if (record.runtime) {
       record.image = image.image; record.service = image.service;
     }
@@ -308,9 +310,10 @@ async function production(job, trigger) {
   }
 }
 
-// The decision main-ready would make about one main commit (release.cjs, once its push runs have ended).
-const decide = ({ github, repo, readArchive = archive }, sha) =>
-  assess({ github, repo, readArchive, inputs: runtimeInputs(github, repo) }, sha, null);
+// The decision main-ready would make about one main commit (release.cjs, once its push runs have ended), leaving out
+// the deciding release run's own check suite `own`.
+const decide = ({ github, repo, readArchive = archive, own }, sha) =>
+  assess({ github, repo, readArchive, inputs: runtimeInputs(github, repo), own }, sha, null);
 
 module.exports = async function publish({ github, context, core, readArchive = archive }) {
   const repo = context.repo;
@@ -335,3 +338,4 @@ module.exports = async function publish({ github, context, core, readArchive = a
   if (errors.length) throw errors[0];
 };
 module.exports.assess = decide;
+module.exports.pushRuns = pushRuns;
