@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 import tempfile
@@ -12,8 +15,8 @@ from unittest import mock
 
 from deploy import release_host
 from ledger import db, strategies
-from paper import runs
-from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
+from paper import recovery, runs
+from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
 from tests.helpers import refused
@@ -40,6 +43,110 @@ class DockerClientTests(unittest.TestCase):
         with mock.patch("paper.runs.subprocess.run", side_effect=FileNotFoundError("docker")):
             caught = refused(runs._docker, "ps")
         self.assertEqual(caught.code, "RUNTIME_UNAVAILABLE")
+
+
+class FakeDocker:
+    """A `docker` executable first on PATH: it records each argv as a JSON line and answers by its first matching
+    reply (an argv prefix to an exit code and stdout), exit 0 and no output otherwise. paper.runs calls it as it calls
+    the real client, so the argv it builds and its reading of the answers are what a test sees."""
+
+    def __init__(self, test: unittest.TestCase, replies: list[tuple[list[str], int, str]]):
+        folder = tempfile.TemporaryDirectory()
+        test.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.log = root / "calls.jsonl"
+        (root / "replies.json").write_text(json.dumps(replies))
+        (root / "docker.py").write_text(f"""import json, sys
+argv = sys.argv[1:]
+with open({str(self.log)!r}, "a") as log:
+    log.write(json.dumps(argv) + "\\n")
+for prefix, code, out in json.load(open({str(root / "replies.json")!r})):
+    if argv[:len(prefix)] == prefix:
+        sys.stdout.write(out)
+        sys.exit(code)
+""")
+        script = root / "docker"  # a shell shebang: an interpreter path may pass the kernel's shebang length
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{root / "docker.py"}" "$@"\n')
+        script.chmod(0o755)
+        environment = mock.patch.dict("os.environ", {"PATH": f"{root}{os.pathsep}{os.environ['PATH']}"})
+        environment.start()
+        test.addCleanup(environment.stop)
+        # A Docker variable the host does not set: the client's environment carries only those it does.
+        for name in ("DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"):
+            os.environ.pop(name, None)
+
+    def calls(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+def locked_connection(test: unittest.TestCase) -> mock.Mock:
+    """db.connect patched to one connection that grants the lifecycle lock, so a test calls the decorated operation."""
+    conn = mock.Mock()
+    conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else []
+
+    @contextlib.contextmanager
+    def connect(*args, **kwargs):
+        yield conn
+
+    patch = mock.patch.object(db, "connect", connect)
+    patch.start()
+    test.addCleanup(patch.stop)
+    return conn
+
+
+class DockerArgvTests(unittest.TestCase):
+    """paper.runs' own Docker calls against a fake client (#4639): the argv it builds and how it reads the answers."""
+
+    def setUp(self):
+        self.profile = SimpleNamespace(database="paper", service_root=Path("/nonexistent"))
+        self.named = runs.names(self.profile, 7)
+
+    def test_a_container_reads_as_running_only_when_docker_knows_it_and_says_true(self):
+        docker = FakeDocker(self, [(["inspect", "--format", "{{.State.Running}}", "up"], 0, "true\n"),
+                                   (["inspect", "--format", "{{.State.Running}}", "down"], 0, "false\n"),
+                                   (["inspect"], 1, "true\n")])
+        self.assertEqual([runs._running(name) for name in ("up", "down", "unknown")], [True, False, False])
+        self.assertEqual(docker.calls(), [["inspect", "--format", "{{.State.Running}}", name]
+                                          for name in ("up", "down", "unknown")])
+
+    def test_stop_waits_for_the_running_runner_then_answers_the_seal(self):
+        docker = FakeDocker(self, [(["inspect", "--format", "{{.State.Running}}"], 0, "true\n")])
+        conn = locked_connection(self)
+        with tempfile.TemporaryDirectory() as name, \
+                mock.patch.object(runs.records, "read_paper_run", return_value={"paper_id": 7}), \
+                mock.patch.object(runs, "run_dir", return_value=Path(name)), \
+                mock.patch.object(runs, "seal", return_value={"paper_id": 7, "state": "sealed"}) as seal:
+            (Path(name) / "out").mkdir()
+            found = runs.stop(self.profile, 7)
+            self.assertTrue((Path(name) / "out" / "STOP").exists())
+        self.assertEqual(found, {"paper_id": 7, "state": "sealed"})
+        seal.assert_called_once_with(self.profile, 7)
+        self.assertEqual(docker.calls(), [["inspect", "--format", "{{.State.Running}}", self.named["runner"]],
+                                          ["wait", self.named["runner"]]])
+        self.assertIn(mock.call("SELECT GET_LOCK(%s, %s)", ("paper/paper-lifecycle", recovery.WAIT_SECONDS)),
+                      conn.rows.call_args_list)
+
+    def test_a_run_starts_its_network_egress_and_runner_with_docker_run(self):
+        docker = FakeDocker(self, [(["inspect", "--format", "{{.State.Running}}"], 0, "true\n")])
+        row = {"paper_id": 7, "source_sha256": "s" * 64, "symbols": ["BTCUSDT"],
+               "config": {"fees": {"maker": "0.0002", "taker": "0.0005"}, "leverage": "3"}}
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(runs, "EGRESS_START_SECONDS", 0):
+            for child in ("egress", "inputs", "out"):
+                (Path(name) / child).mkdir()
+            self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None),
+                             self.named)
+        calls = docker.calls()
+        self.assertEqual([call[:2] for call in calls], [["network", "create"], ["run", "--detach"],
+                                                        ["network", "connect"], ["inspect", "--format"],
+                                                        ["run", "--detach"]])
+        egress, runner = calls[1], calls[4]
+        self.assertEqual((egress[egress.index("--name") + 1], runner[runner.index("--name") + 1]),
+                         (self.named["egress"], self.named["runner"]))
+        self.assertEqual((egress[egress.index("--network") + 1], runner[runner.index("--network") + 1]),
+                         (self.named["network"], self.named["network"]))
+        self.assertEqual(runner[runner.index("--memory") + 1], "576m")
+        self.assertIn(IDENTITY["image_ref"], runner)
+        self.assertEqual(runner[runner.index("--proxy-url") + 1], f"http://{self.named['egress']}:{runs.EGRESS_PORT}")
 
 
 # BTCUSDT a member at any time
