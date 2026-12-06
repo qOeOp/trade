@@ -504,16 +504,18 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                         break
                     for future in wait(running, return_when=FIRST_COMPLETED).done:
                         index, error = running.pop(future), future.exception()
-                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']}: "
-                                  + _outcome(future) + f" ({len(running)} running, {len(queue)} queued)")
                         # Killed at a limit below the stage limit: replayed again at once at the whole limit (the
                         # killed attempt has no run, so a later call would not see it as invalid).
                         if (isinstance(error, Refusal) and error.code == "STAGE_MEMORY_LIMIT"
                                 and needs[index] < container.STAGE_MEMORY_BYTES):
                             needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
                             queue.insert(0, index)
+                            outcome = "killed below the stage limit, queued again at the whole limit"
                         else:
                             exports.done(planned[index])
+                            outcome = _outcome(future)
+                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']}: {outcome} "
+                                  f"({len(running)} running, {len(queue)} queued)")
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise
