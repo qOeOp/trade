@@ -1,5 +1,5 @@
 // The phone's Stop sheet starts over each time it opens: after a refused stop, Request stop… again offers Hold to stop,
-// one still on its way shows its progress, and a stop Live has recorded is not asked again.
+// one on its way or without a reply shows its progress, and a stop Live has recorded is not asked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loader } from "./load.mjs";
@@ -68,6 +68,16 @@ test("a stop still on its way shows its progress when the sheet reopens", async 
   action.busy = true;
   show(false);
   assert.equal(show(true).title, "Stopping the Live run");
+});
+
+test("a stop without a reply keeps Send again when the sheet reopens", async () => {
+  const view = { requests: [] }, { show } = await sheet(view);
+  show(true).hold.props.onHeld();
+  view.requests = [stop("q1", "no_reply")];
+  show(false);
+  const again = show(true);
+  assert.equal(again.title, "Stopping the Live run");
+  assert.match(again.text, /No reply received/);
 });
 
 test("a stop Live has recorded is not offered again", async () => {
