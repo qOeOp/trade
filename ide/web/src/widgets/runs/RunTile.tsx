@@ -8,7 +8,7 @@ import { unresumable } from "../../model/recovery";
 import { LAG_MS, waitingText, waitingUntil } from "../../model/observation";
 import { copyText } from "../../lib/clipboard";
 import { locate, openSource } from "../../state/editors";
-import { activeRun, deleteDialog, deleting, full, startDialog, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useStarting, useStopping } from "../../state/paper";
+import { activeRun, deleteDialog, deleting, startDialog, startPaper, stopDialog, usePaperRuns, resumePaper, resuming, useLifecycleBusy, useStartBlocked, useStarting, useStopping } from "../../state/paper";
 import { usePhone } from "../../state/phone";
 import { useAtom } from "../../state/atom";
 import type { DataRole } from "../../theme/roles";
@@ -52,27 +52,28 @@ export function Ended({ run, errors }: { run: PaperRun; errors?: ReactNode }) {
  *  same contracts again: in the accent when the new run will continue the run's chain (model/chain.ts), as
  *  it does unless the run is invalid or a later run of them stands between, Continue, or Start for a run
  *  that never started; else Run again; while that start is in flight, a turning Starting…; off, saying which,
- *  while another run of the version is not sealed (one per version). An ended run's Resume is off, saying
- *  why, when resuming can only be refused (model/recovery.ts). Each says what it does beside its icon
- *  (ActionGroup). */
+ *  while another run of the version is not sealed (one per version) or a start could only be refused
+ *  (useStartBlocked). An ended run's Resume is off, saying why, when resuming can only be refused (model/recovery.ts)
+ *  or another lifecycle operation holds the lock. Each says what it does beside its icon (ActionGroup). */
 export function RunButton({ run }: { run: PaperRun }) {
-  const listing = usePaperRuns(), runs = listing?.runs ?? [], go = continuable(run, runs), limit = full(listing);
+  const listing = usePaperRuns(), runs = listing?.runs ?? [], go = continuable(run, runs), limit = useStartBlocked(run.candidate ?? "");
   const busy = useAtom(resuming).has(run.paper_id), pending = useStarting(run.candidate ?? "");
   const other = run.candidate === null ? undefined : activeRun(listing, run.candidate), refused = unresumable(run), halting = useStopping(run);
+  const locked = useLifecycleBusy("Resume", { run: run.paper_id }), held = refused ? null : locked;
   if (!ACTIVE.has(run.state)) return (
-    <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined}
+    <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined || limit !== null}
                   tone={pending || go || limit ? undefined : "meets"}
                   className={`${limit ? "text-fg-muted" : go ? "text-primary" : "text-fg"} disabled:cursor-progress`}
                   hint={pending ? undefined : other ? `Run ${other.paper_id} of this version is running; stop it first` : limit ?? undefined}
-                  onClick={(e) => { e.stopPropagation(); if (!other) void startPaper(run.candidate ?? "", { symbols: run.symbols }); }}>
+                  onClick={(e) => { e.stopPropagation(); if (!other && !limit) void startPaper(run.candidate ?? "", { symbols: run.symbols }); }}>
       {pending ? "Starting…" : ending(run).kind === "unstarted" ? "Start" : "Run again"}
     </ActionButton>
   );
   return (
     <>
-      {(run.state === "ended" || run.state === "unsealed") && <ActionButton icon="run" disabled={busy} aria-disabled={refused}
-        className={refused ? "text-fg" : "text-primary"} hint={refused ? `Cannot resume: ${run.recovery?.message}. Stop and seal keeps its evidence` : undefined}
-        onClick={(e) => { e.stopPropagation(); if (!refused) void resumePaper(run); }}>{busy ? "Resuming…" : "Resume"}</ActionButton>}
+      {(run.state === "ended" || run.state === "unsealed") && <ActionButton icon="run" disabled={busy} aria-disabled={refused || held !== null}
+        className={refused || held ? "text-fg" : "text-primary"} hint={refused ? `Cannot resume: ${run.recovery?.message}. Stop and seal keeps its evidence` : held ?? undefined}
+        onClick={(e) => { e.stopPropagation(); if (!refused && !held) void resumePaper(run); }}>{busy ? "Resuming…" : "Resume"}</ActionButton>}
       <ActionButton icon={halting ? "loading" : "stop"} spinning={halting} tone={halting ? undefined : "fail"} className="text-fg disabled:cursor-progress"
                     disabled={halting} hint={halting ? undefined : "Stop the run and seal its evidence"}
                     onClick={(e) => { e.stopPropagation(); if (!halting) stopDialog.set(run); }}>{halting ? "Stopping…" : "Stop"}</ActionButton>
@@ -83,7 +84,7 @@ export function RunButton({ run }: { run: PaperRun }) {
 /** The ▶ Run paper… for a version with no paper run: a click asks first, showing the contracts (its last
  *  research replay's to start with). */
 export function StartButton({ candidate }: { candidate: string }) {
-  const busy = useStarting(candidate), limit = full(usePaperRuns());
+  const busy = useStarting(candidate), limit = useStartBlocked(candidate);
   return (
     <ActionButton icon={busy ? "loading" : "run"} spinning={busy} tone={busy || limit ? undefined : "meets"} disabled={busy} className={`${limit ? "text-fg-muted" : "text-fg"} disabled:cursor-progress`}
                   hint={limit ?? undefined}
@@ -94,28 +95,30 @@ export function StartButton({ candidate }: { candidate: string }) {
 }
 
 /** The Delete beside the ■ or ▶ that asks to delete the run shown; a run still running or not yet sealed
- *  has to be stopped first, so it is off until then, aria-disabled rather than disabled so that its tooltip
- *  still says why. */
+ *  has to be stopped first, so it is off until then, and while another lifecycle operation holds the lock;
+ *  aria-disabled rather than disabled so that its tooltip still says why. */
 export function DeleteButton({ run }: { run: PaperRun }) {
-  const busy = useAtom(deleting).has(run.paper_id), sealed = run.state === "sealed", off = !sealed || busy;
+  const busy = useAtom(deleting).has(run.paper_id), sealed = run.state === "sealed", held = useLifecycleBusy("Delete", { run: run.paper_id });
+  const off = !sealed || busy || held !== null;
   return (
-    <ActionButton icon="delete" className="text-fg" aria-disabled={off} hint={sealed ? "Delete this run…" : "Stop and seal the run first"}
+    <ActionButton icon="delete" className="text-fg" aria-disabled={off} hint={!sealed ? "Stop and seal the run first" : held ?? "Delete this run…"}
                   onClick={(e) => { e.stopPropagation(); if (!off) deleteDialog.set(run); }}>{busy ? "Deleting…" : "Delete"}</ActionButton>
   );
 }
 
-/** A run's actions on right-click: stop, find its version in the graph, open its source, copy its id. */
+/** A run's actions on right-click: stop, find its version in the graph, open its source, copy its id. Resume and
+ *  Delete are off while another lifecycle operation holds the lock, as on the tile. */
 export function RunMenu({ run, children }: { run: PaperRun; children: ReactNode }) {
-  const id = run.candidate ?? "", halting = useStopping(run);
+  const id = run.candidate ?? "", halting = useStopping(run), held = useLifecycleBusy("Resume", { run: run.paper_id }) !== null;
   if (usePhone()) return children;  // a phone reads: starting, stopping and deleting wait for Desktop layout
   return (
     <Menu title={`${id} · run ${run.paper_id}`} items={<>
       {ACTIVE.has(run.state) && <MenuItem icon="stop" label={halting ? "Stopping…" : "Stop and seal…"} disabled={halting} run={() => stopDialog.set(run)} />}
-      {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" run={() => void resumePaper(run)} />}
+      {(run.state === "ended" || run.state === "unsealed") && !unresumable(run) && <MenuItem icon="run" label="Resume this run" disabled={held} run={() => void resumePaper(run)} />}
       <MenuItem icon="locate" label="Locate version in graph" run={() => locate(id)} />
       <MenuItem icon="file.python" label="Open source" run={() => openSource(id)} />
       <MenuItem icon="copy" label="Copy run id" run={() => void copyText(String(run.paper_id))} />
-      {run.state === "sealed" && <><MenuSeparator /><MenuItem icon="delete" label="Delete run…" run={() => deleteDialog.set(run)} /></>}
+      {run.state === "sealed" && <><MenuSeparator /><MenuItem icon="delete" label="Delete run…" disabled={held} run={() => deleteDialog.set(run)} /></>}
     </>}>{children}</Menu>
   );
 }

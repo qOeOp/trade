@@ -4,7 +4,7 @@ import { versionHref } from "../../lib/lines";
 import { useView } from "../../model/view";
 import { locate, openSource } from "../../state/editors";
 import { select } from "../../state/selection";
-import { activeRun, full, startDialog, stopDialog, usePaperRuns, usePaperService, useStarting, useStopping } from "../../state/paper";
+import { activeRun, startDialog, stopDialog, usePaperRuns, usePaperService, useStarting, useStopping } from "../../state/paper";
 import { showRunsPage, showToolWindow } from "../../state/shell";
 import { Menu, MenuItem, MenuSeparator } from "../../ui/ContextMenu";
 
@@ -13,7 +13,7 @@ export function VersionMenu({ id, children }: { id: string; children: ReactNode 
   const { line } = useView();
   const paper = usePaperService() === "present";
   const listing = usePaperRuns(), run = activeRun(listing, id), pending = useStarting(id), halting = useStopping(run);
-  const taken = full(listing) ? " · memory full" : "";
+  const taken = listing?.memory?.full ? " · memory full" : "";
   return (
     <Menu title={id} items={<>
       <MenuItem icon="locate" label="Locate in graph" run={() => locate(id)} />
