@@ -18,7 +18,7 @@ from engine import live_commands as commands, live_connection
 from engine.live_commands import PendingEntry
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_session import Session
-from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache
+from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
 from engine.load import LoadedStrategy, load_strategy, read_universe
 from engine.membership import MONTHS, Membership, month_end_ns, opening
 
@@ -38,6 +38,7 @@ class LiveClock(strategy_runtime.GuardedClock):
 class _LiveConfigured(history.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
     config: Any
     _runner_orders_allowed: Any  # engine.order_rules.OrderRules, after this class in the source's bases
+    _runner_submit_held: Any
     _source_constructor_args: tuple[tuple, dict]
     _runner_reads_funding: bool
 
@@ -89,7 +90,8 @@ class _LiveConfigured(history.Warming, metrics.Feed, delisting.Follows, unsent.W
             commands.require_order_identity(self._live, order, strategy_ids(self._live.manifest)[symbol])
             position = self._live_owned_position(position_id)
             return super().submit_order(order, position_id=position.id, client_id=client_id, params=params)
-        pending = PendingEntry(order, super().submit_order, client_id, self._live.deciding)
+        pending = PendingEntry(order, functools.partial(self._runner_submit_held, strategy_ns(self)), client_id,
+                               self._live.deciding)  # rule 5's lead counts from this submit, as in Paper (#4681)
         try:
             if self._live.denying:  # not a new decision, even with entries open (engine.live_connection.deny)
                 raise Refusal("LIVE_CONNECTION_UNVERIFIED", "an entry submitted from within a denial's callbacks is refused")

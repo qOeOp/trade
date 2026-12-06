@@ -7,6 +7,8 @@ It is ordinary source text, loaded and checked by the product like any reviewed 
   4  enter long with a GTD limit whose expiry has a fraction of a second (Live cannot send it)
   5  enter long with a GTD STOP_MARKET entry (Live cannot send it)
   6  submit command 2's entry and cancel it in the same callback
+  7  enter long with a resting GTD limit buy 1% below the close, expiring on the first whole second at least 605
+     seconds after the source's clock
 Every closed kline (with the cached instrument's price increment), order event and denial is printed to standard output as `probe <kind> <detail>` for the test to read.
 """
 
@@ -30,12 +32,16 @@ class Probe(Strategy):
         close = bar.close.as_decimal()
         instrument = self.cache.instrument(self.iid)
         print(f"probe bar {bar.ts_event} {code} {close} {instrument.price_increment}", flush=True)
-        if code in (2, 4, 6):
+        if code in (2, 4, 6, 7):
             expire = {}
             if code == 4:
                 expire = dict(time_in_force=TimeInForce.GTD, expire_time=bar.ts_event + 900 * 10**9 + 500_000_000)
+            elif code == 7:
+                expire = dict(time_in_force=TimeInForce.GTD,
+                              expire_time=-(-(self.clock.timestamp_ns() + 605 * 10**9) // 10**9) * 10**9)
+            price = Decimal("0.99") if code == 7 else Decimal("1.001")
             order = self.order_factory.limit(self.iid, OrderSide.BUY, Quantity.from_str("0.002"),
-                                             Price.from_str(str((close * Decimal("1.001")).quantize(Decimal("0.1")))),
+                                             Price.from_str(str((close * price).quantize(Decimal("0.1")))),
                                              **expire)
             self.submit_order(order)
             if code == 6:
