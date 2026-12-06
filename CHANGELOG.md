@@ -46,6 +46,25 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.13 (2026-12-06)
+
+- The IDE's ⌘K palette finds the Market snapshot's contracts by symbol, base or coin name once something is typed,
+  above the versions, and picking one opens its details on the Market page, reopening Details if it was closed
+  (#4295). The palette reads only the snapshot the page already holds: before the Market page has read one, it
+  lists no contracts.
+- The IDE keeps drawing when one region's render throws. Each tool window, each editor page (lineage, source,
+  Market, Runs, History) and the Live run canvas says in its own place that it stopped drawing, with the error and a
+  Retry, and draws again when it shows another view, version, run or symbol; the rest of the window keeps working.
+  Before, any such error replaced the whole page with the crash screen (#4291).
+- `line history` now holds a segment on a position or order left open at a termination the export derived, whatever
+  runtime replayed the failing runs. The hold used to look for "derived from the data end" in the audit finding,
+  which runtimes built before #4569 do not write, so segments replayed on such a pinned image never held. Whether a
+  termination is derived is now read from the export's receipts, which its `export_sha256` covers. A termination a
+  notice announced still never holds (#4666).
+- `line select --help` counts C, the coverage that sets a line's development period, before Q (the last quarter end
+  the holdout ends at) in its returns and `LINE_HISTORY_SHORT` text too, as its closing paragraph and the code do. "Before
+  it" read as before the holdout, which gave BTCUSDT 6 quarters instead of the 12 `line select` writes.
+
 ## 0.6.12 (2026-12-06)
 
 - Breaking: `paper start` stores how it chose its contracts (`scope`: `symbols` for `--symbols`, `pool` for
