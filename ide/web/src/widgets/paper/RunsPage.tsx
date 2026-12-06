@@ -15,8 +15,9 @@ import { RunStages } from "../runs/RunStages";
 
 // The page's one line when there is no chart to draw, or a chart skeleton while it is being read. With a version
 // selected its stage tabs head it where the chart's sit, so Live can be chosen before a chart is read, or without one.
-function Empty({ children, busy = false, stages = null }: { children: string; busy?: boolean; stages?: ReactNode }) {
-  const body = busy ? <ChartSkeleton note={children} /> : <div className="grid h-full place-items-center"><p className="text-dense text-fg-faint">{children}</p></div>;
+function Empty({ children, busy = false, stages = null }: { children: ReactNode; busy?: boolean; stages?: ReactNode }) {
+  const said = typeof children === "string" ? children : null;
+  const body = busy ? <ChartSkeleton note={said} /> : <div className="grid h-full place-items-center">{said === null ? children : <p className="text-dense text-fg-faint">{said}</p>}</div>;
   if (!stages) return busy ? <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island px-3 py-2">{body}</section> : body;
   return <section aria-label="Chart" className="flex h-full min-h-0 min-w-0 flex-col rounded-island bg-island">
     <div className="flex min-h-(--header-h) shrink-0 items-center px-3 py-1"><span className="-ml-2">{stages}</span></div>
@@ -28,11 +29,9 @@ function Empty({ children, busy = false, stages = null }: { children: string; bu
  *  and nothing is asked of the user, who may have no shell on the machine; the deployment restarts it. */
 function Offline() {
   return (
-    <div className="grid h-full place-items-center p-6">
-      <div className="max-w-md text-center text-dense">
-        <p className="font-semibold text-fg">Paper not answering</p>
-        <p className="mt-2 text-balance text-fg-muted">The Paper daemon, its database or Docker does not answer, so the runs' states are not known now. A run that ends meanwhile is sealed once they answer, and this page reconnects on its own.</p>
-      </div>
+    <div className="max-w-md p-6 text-center text-dense">
+      <p className="font-semibold text-fg">Paper not answering</p>
+      <p className="mt-2 text-balance text-fg-muted">The Paper daemon, its database or Docker does not answer, so the runs' states are not known now. A run that ends meanwhile is sealed once they answer, and this page reconnects on its own.</p>
     </div>
   );
 }
@@ -51,22 +50,21 @@ export function RunsPage() {
 
   const card = { version, targets, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
   if (stage === "live") return <Crashed name="Live" reset={[version, liveRun?.id]}><LiveRunCanvas /></Crashed>;
-  // A backtest is read from the ledger, so it is drawn while Paper does not answer, without the run's last facts.
-  const offline = service === "offline";
-  if (offline && stage !== "backtest") return <Offline />;
-  const run = offline ? null : listed;
+  // The stage tabs stay while Paper does not answer: a backtest is read from the ledger, without the run's last facts.
+  const offline = service === "offline", run = offline ? null : listed;
+  const stages = version === null ? null : <RunStages backtest={trial !== null} paper={listed !== null} />;
+  if (offline && stage !== "backtest") return <Empty stages={stages}><Offline /></Empty>;
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
     const paper = service === "absent" ? "Paper runs are not served by this IDE" : offline ? "Paper not answering" : null;
     if (version === null) return <Empty>{[versions ? "Pick a version in the lineage, or a run in the toolbar" : "No versions to show", paper].filter(Boolean).join(" · ")}</Empty>;
-    const stages = <RunStages backtest={trial !== null} paper={listed !== null} />;
     if (run) return <Empty busy stages={stages}>Reading the paper runs…</Empty>;
     // A version with no paper run says nothing of it: the toolbar's ▶ already offers one.
     if (!trial) return <Empty busy={service === "checking"} stages={stages}>{service === "checking" ? "Reading the paper runs…" : paper ?? "Nothing to draw: no research run and no paper run"}</Empty>;
     if (backtest?.kind !== "ready" || backtest.b.starting === null) return <Empty busy={backtest?.kind === "reading"} stages={stages}>{[backtestNote(backtest, trial.trial_id), paper].filter(Boolean).join(" · ")}</Empty>;
     return (
       <div className="@container/page grid h-full min-h-0">
-        <ChartCard {...card} run={null} view={backtest.b.cycles.some((c) => c.symbol === tab) ? tab! : "equity"} s={null} a={null} fills={[]} stretches={[]} paper={paper} />
+        <ChartCard {...card} run={listed} view={backtest.b.cycles.some((c) => c.symbol === tab) ? tab! : "equity"} s={null} a={null} fills={[]} stretches={[]} paper={paper} />
       </div>
     );
   }
