@@ -43,6 +43,7 @@ import json
 import math
 import re
 import subprocess
+import sys
 from pathlib import Path
 import threading
 
@@ -415,6 +416,21 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
 
 
+def _progress(line: str) -> None:
+    """A progress line of `line history` on stderr, flushed: its JSON result alone goes to stdout."""
+    print(f"line history: {line}", file=sys.stderr, flush=True)
+
+
+def _outcome(future: Future) -> str:
+    """What an ended segment attempt gave, for its progress line."""
+    error = future.exception()
+    if error is not None:
+        return f"failed ({error.code})" if isinstance(error, Refusal) else f"failed ({type(error).__name__})"
+    result = future.result()
+    return ("held" if "held" in result else "skipped" if "skipped" in result
+            else f"{result['status']} as {result['history_trial_id']}")
+
+
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
                 memory: Callable[[], tuple[int, int]] | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
@@ -458,6 +474,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
             "ORDER BY t.trial_id", (record["line_id"],)))
     ran = []
     if chosen:
+        _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay")
         total, held = (memory or engine_memory)()
         room, stages = total - held - MARGIN, _Stages(seams.current.run)
         slots: list[Future | None] = [None] * len(chosen)  # each segment's latest attempt
@@ -482,6 +499,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
                                               planned[index], exports, holds, stages, needs[index])
                         slots[index], running[attempt] = attempt, index
+                        _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}")
                     if not running:
                         break
                     for future in wait(running, return_when=FIRST_COMPLETED).done:
@@ -492,8 +510,12 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                                 and needs[index] < container.STAGE_MEMORY_BYTES):
                             needs[index], slots[index] = container.STAGE_MEMORY_BYTES, None
                             queue.insert(0, index)
+                            outcome = "killed below the stage limit, queued again at the whole limit"
                         else:
                             exports.done(planned[index])
+                            outcome = _outcome(future)
+                        _progress(f"ended {chosen[index]['label']} of {chosen[index]['trial_id']}: {outcome} "
+                                  f"({len(running)} running, {len(queue)} queued)")
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise
