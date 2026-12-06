@@ -98,7 +98,7 @@ has one `trial_id`; its sealed run uses that same primary key. Commands and regi
 market directory (`market/README.md`), independent of the ledger's versions. Paper's runs are not research:
 they live in a separate `paper` database (`ledger/paper.sql`) that is never published.
 
-Creating or switching the active ledger or market needs the user's authority ([`AGENTS.md`](AGENTS.md) owns
+Creating or switching the active ledger or market needs the user's authority ([`authority.md`](.agents/skills/research-start/references/authority.md) owns
 that list). A new ledger does not erase previous research exposure or transfer
 an old line's qualification; continuing across ledgers needs an explicit handoff before research resumes.
 The command below is for a fresh installation:

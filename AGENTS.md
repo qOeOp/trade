@@ -9,7 +9,8 @@ The research-chain site (sources in `docs/rd/`, published at https://qoeop.githu
 The user's reserved actions for research (real orders, destructive writes, the active ledger or
 market, weakening checks or changing the two research targets, credentials, host configuration) and
 where research data goes are in `.agents/skills/research-start/references/authority.md`, which
-`CLAUDE.md` imports; read it at the start of every session. The engineering items below add to it.
+`CLAUDE.md` imports; read it at the start of every session. `trade`, which skills, `--help` and refusals
+name, is `uv run --frozen python -m cli.main` in this checkout. The engineering items below add to it.
 Stop and ask before any of these:
 
 - Changing the project's fonts. PP Supply Mono is the default for Latin text and numbers in the
@@ -34,8 +35,7 @@ Stop and ask before any of these:
 - Weakening a check covers code, tests, configuration and skills. (Fixing verified defects, adding missing validation/refusal guards, and scheduled full-auto
   product-doctor runs outside the remaining irreversible redlines above do not require per-issue
   authority.)
-- Starting, stopping or restarting Docker Desktop or a deployment's own services (the `trade-ide`
-  compose services, the remote host's) or terminating any host process.
+- A deployment's own services (authority.md) are the `trade-ide` compose services and the remote host's.
 - Adding a stored field (a ledger or record column, table or stored value): ask for each field after
   the review and record that Code or Agent requires.
 - Tagging a release (`vX.Y.Z`): only a tag on a checked `main` commit reaches the remote host, and

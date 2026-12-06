@@ -7,7 +7,7 @@ result) and its evidence pack (out/evidence/: the market rows its source receive
 journal format (engine.realtime.MarketRows), and the native reports of its last process). The replay runs that source on the run's image over the minutes the
 source received, warmed at the same T, on the run's contracts at its leverage, starting from the USDT wallet the
 run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
-records never leave the private root (AGENTS.md).
+records never leave the private root (.agents/skills/research-start/references/authority.md).
 
 A run that restarts trades in segments: each trading start (a process that warmed its source; one that held an
 inherited position did not) rebuilds the source from its own T. A segment is compared on its own: its warm-up's T,

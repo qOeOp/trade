@@ -51,7 +51,7 @@ class CommandLineCallTests(unittest.TestCase):
         noun, verb = call.split()
         other = sorted(o for o in self.tree[noun][verb] if o.startswith("--") and o != "--help" and o not in need)[0]
         given = sorted(need)[0]
-        for span in (f"{call} {other} VALUE", f"python -m cli.main {call}", f"uv run --frozen trade {call}"):
+        for span in (f"{call} {other} VALUE", f"python -m cli.main {call}", f"trade {call}"):
             with self.subTest(span=span):
                 self.assertIn(f"requires {' or '.join(sorted(need))}",
                               names.check_call(span, self.tree, self.runners, self.runner_options, self.required) or "")

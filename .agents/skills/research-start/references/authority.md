@@ -21,6 +21,8 @@ user's own message grants one, and each covers only what it names.
   `research-sources` names. Read one named value inside the command that uses it (research-sources'
   `key`), never source or print the file that holds them, never echo, log or store a value. Never read `dolt/service.json` under a data directory (passwords) or fetch
   a running IDE's home page (paper token).
+- Starting, stopping or restarting Docker Desktop or a deployment's own services, or terminating any
+  host process.
 - Changing host configuration: Docker or system settings, credential helpers, the network path,
   installing or upgrading host tools or plugins.
 
