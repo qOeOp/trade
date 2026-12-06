@@ -8,8 +8,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./fetching.ts";
 import { MAX_MINUTES, type Minute } from "./minutes.ts";
-import { num } from "./num.ts";
 import type { CoinDetail, NewsItem, Snapshot } from "./store.ts";
+
+/** A query value of decimal digits only, as a number; anything else (missing, empty, blank, signed) is null. */
+const ms = (v: string | null) => v !== null && /^\d+$/.test(v) ? Number(v) : null;
 
 export type Reads = { snapshot(): Snapshot; coin(symbol: string): CoinDetail | null; news(): NewsItem[] };
 export type Minutes = { read(symbol: string, from: number, to: number): Promise<Minute[]> };
@@ -35,8 +37,8 @@ export function app(hosts: ReadonlySet<string>, reads: Reads, minutes: Minutes) 
       return coin ? send(200, coin) : send(404, { code: "UNKNOWN_SYMBOL", message: `no contract ${symbol}` });
     }
     if (path === "/api/overview/minutes") {
-      const q = url.searchParams, symbol = q.get("symbol") ?? "", from = num(q.get("from")), to = num(q.get("to"));
-      if (from === null || to === null || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to - from > MAX_MINUTES * 60_000)
+      const q = url.searchParams, symbol = q.get("symbol") ?? "", from = ms(q.get("from")), to = ms(q.get("to"));
+      if (from === null || to === null || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from || to - from > MAX_MINUTES * 60_000)
         return send(400, { code: "BAD_REQUEST", message: `from and to are ms, to after from, at most ${MAX_MINUTES} minutes apart` });
       if (!reads.coin(symbol)) return send(404, { code: "UNKNOWN_SYMBOL", message: `no contract ${symbol}` });
       // Read first, answer after: a failure while answering is not Binance's and must not answer twice.

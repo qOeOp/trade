@@ -114,8 +114,8 @@ def _write_json(path: Path, value) -> None:
 
 
 def _read_json(path: Path):
-    try:  # a UnicodeDecodeError is a ValueError
-        return None if (raw := paths.read_regular(path)) is None else json.loads(raw)
+    try:  # strict UTF-8, no BOM: a UnicodeDecodeError is a ValueError
+        return None if (raw := paths.read_regular(path)) is None else json.loads(raw.decode("utf-8"))
     except ValueError:
         return None
 
