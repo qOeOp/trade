@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const release = require('./release.cjs');
 // Commits in main order: A before B before C (the fake compare orders them by name).
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
-const run = (name, sha, fields = {}) => ({ name, event: 'push', head_branch: 'main', head_sha: sha,
+const run = (name, sha, fields = {}) => ({ name, id: 1, workflow_id: name, event: 'push', head_branch: 'main', head_sha: sha,
   head_repository: { full_name: 'qOeOp/trade' }, status: 'completed', conclusion: 'success', ...fields });
 const encode = (value) => ({ data: { content: Buffer.from(value).toString('base64') } });
 
@@ -50,10 +50,10 @@ function fixture() {
 }
 
 test('the merged bump is released once main-ready admits it, and release-ready is dispatched', async () => {
-  const f = fixture(); f.staged = [];
+  const f = fixture(); f.staged = []; f.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
   f.onSleep = (g) => { if (g.sleeps === 2) g.staged = [{ revision: B, image: null }]; if (g.sleeps === 3) g.staged = [{ revision: B, image: 'ide' }]; };
   await f.go();
-  assert.equal(f.sleeps, 3);
+  assert.deepEqual([f.sleeps, f.assessed], [3, []]);
   assert.deepEqual(f.releases.map(({ tag_name, target_commitish, name, body }) => [tag_name, target_commitish, name, body]),
     [['v0.5.0', B, 'v0.5.0', '- An entry.\n']]);
   assert.deepEqual(f.dispatches, ['release-ready.yml']);
@@ -73,14 +73,17 @@ test('nothing is released while the merge has no push runs, nor when the product
   for (const h of [f, g]) assert.deepEqual([h.releases, h.dispatches], [[], []]);
 });
 
-test('a failed run, or main-ready passing the commit by, ends the wait without a release', async () => {
+test('a commit whose checks have all ended and do not admit it ends the wait without a release', async () => {
   const f = fixture(); f.staged = [{ revision: B, image: null }]; f.runs[B].push(run('ide-web', B, { conclusion: 'failure' }));
-  await assert.rejects(f.go(), /main-ready cannot admit .*: ide-web failure/);
+  await assert.rejects(f.go(), /checks and tested artifacts do not admit it/);
   const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: A, image: 'ide' }];
-  await assert.rejects(g.go(), /moved past .* without admitting it/);
-  const h = fixture(); h.staged = [{ revision: A, image: 'ide' }];
+  await assert.rejects(g.go(), /checks and tested artifacts do not admit it/);
+  // A late check (sbom, started once runtime-image ends) keeps the wait, also once main-ready moved past the commit.
+  const h = fixture(); h.staged = [{ revision: C, image: 'ide' }, { revision: A, image: 'ide' }];
+  h.checks[B] = [{ name: 'sbom', status: 'in_progress', check_suite: { id: 5 } }];
   await assert.rejects(h.go(), /Gave up after 180 minutes waiting for main-ready/);
-  for (const k of [f, g, h]) assert.deepEqual(k.releases, []);
+  for (const k of [f, g, h]) assert.deepEqual([k.releases, k.dispatches], [[], []]);
+  assert.deepEqual([f.assessed, g.assessed, h.assessed], [[[B, undefined]], [[B, undefined]], []]);
 });
 
 test('on the commit this run started on, main-ready withholding it while the run is going does not count', async () => {
@@ -88,47 +91,33 @@ test('on the commit this run started on, main-ready withholding it while the run
   await f.go(B, B);
   assert.equal(f.releases[0].target_commitish, B); assert.equal(f.sleeps, 0);
   const g = fixture(); g.staged = [{ revision: B, image: null, at: '2026-11-22T10:15:00Z' }, { revision: B, image: 'ide' }];
-  await assert.rejects(g.go(B, A), /Gave up/);
+  await assert.rejects(g.go(B, A), /do not admit/);
+  // Deciding here leaves out this run's own check, which cannot end first, and only on the commit it started on.
+  const h = fixture(); h.staged = []; h.admits = true;
+  h.checks[B] = [{ name: 'release', status: 'in_progress', check_suite: { id: 9 } }];
+  await h.go(B, B);
+  assert.deepEqual([h.assessed, h.releases[0].target_commitish], [[[B, 9]], B]);
+  const k = fixture(); k.staged = []; k.admits = true; k.checks[B] = h.checks[B];
+  await assert.rejects(k.go(B, A), /Gave up/);
 });
 
-test('a commit main-ready withheld and then moved past is decided here, once its push runs have ended', async () => {
+test('a commit main-ready withheld and then moved past is decided here, once its push runs and checks have ended', async () => {
   const f = fixture(); f.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; f.admits = true;
   await f.go();
   assert.deepEqual([f.assessed, f.releases[0].target_commitish, f.sleeps], [[[B, undefined]], B, 0]);
   const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }];
-  await assert.rejects(g.go(), /moved past .* without admitting it, and its checks and tested artifacts do not admit/);
+  await assert.rejects(g.go(), /checks and tested artifacts do not admit it/);
   const h = fixture(); h.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; h.admits = true;
   h.runs[B].push(run('runtime-image', B, { status: 'in_progress', conclusion: null }));
   h.onSleep = (k) => { if (k.sleeps === 2) k.runs[B].pop(); };
   await h.go();
   assert.deepEqual([h.assessed.map(([sha]) => sha), h.sleeps], [[B], 2], 'never decided while a push run is still going');
-  const k = fixture(); k.staged = [{ revision: B, image: null }]; k.onSleep = (m) => { m.admits = m.sleeps === 2; };
-  await k.go().catch((error) => assert.fail(`a withheld newest source its checks admit is released here: ${error}`));
-  assert.deepEqual([g.releases, k.assessed.map(([sha]) => sha), k.releases[0].target_commitish], [[], [B, B, B], B]);
-});
-
-test('a commit main-ready moved past is not given up while a late check of it (sbom) is still going', async () => {
-  const f = fixture(); f.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }];
-  f.checks[B] = [{ name: 'sbom', status: 'in_progress', check_suite: { id: 5 } }];
-  f.onSleep = (g) => { if (g.sleeps === 2) { g.checks[B][0].status = 'completed'; g.admits = true; } };
-  await f.go();
-  assert.deepEqual([f.assessed.length, f.sleeps, f.releases[0].target_commitish], [3, 2, B]);
-  const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }];
-  g.checks[B] = [{ name: 'sbom', status: 'in_progress', check_suite: { id: 5 } }];
-  g.onSleep = (h) => { if (h.sleeps === 1) h.checks[B][0].status = 'completed'; };
-  await assert.rejects(g.go(), /moved past .* without admitting it/);
-  assert.deepEqual([g.sleeps, g.releases], [1, []]);
-});
-
-test('on the commit this run started on, the decision here leaves out only this run\'s own check', async () => {
-  const f = fixture(); f.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; f.admits = true;
-  f.checks[B] = [{ name: 'release', status: 'in_progress', check_suite: { id: 9 } }];
-  await f.go(B, B);
-  assert.deepEqual([f.assessed, f.releases[0].target_commitish], [[[B, 9]], B]);
-  const g = fixture(); g.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }];
-  g.checks[B] = [{ name: 'release', status: 'in_progress', check_suite: { id: 9 } }];
-  await assert.rejects(g.go(B, B), /moved past .* without admitting it/, 'its own check is not a late check to wait for');
-  const h = fixture(); h.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; h.admits = true;
-  await h.go(B, A);
-  assert.deepEqual(h.assessed, [[B, undefined]], 'another commit\'s decision leaves no check out');
+  // The decision is release-ready's: a failed docs-pages run, or a failed run a later run of its workflow superseded,
+  // does not end the wait.
+  const k = fixture(); k.staged = [{ revision: C, image: 'ide' }, { revision: B, image: null }]; k.admits = true;
+  k.runs[B].push(run('docs-pages', B, { conclusion: 'failure' }), run('quality', B, { id: 0, conclusion: 'failure' }));
+  k.checks[B] = [{ name: 'sbom', status: 'in_progress', check_suite: { id: 5 } }];
+  k.onSleep = (m) => { if (m.sleeps === 2) m.checks[B][0].status = 'completed'; };
+  await k.go();
+  assert.deepEqual([g.releases, k.assessed, k.sleeps, k.releases[0].target_commitish], [[], [[B, undefined]], 2, B]);
 });

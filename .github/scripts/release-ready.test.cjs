@@ -203,6 +203,12 @@ test('readiness jobs are excluded and a partial rerun can reuse its latest teste
   const f = fixture(); f.checks.push({ name: 'release-ready', app: { slug: 'github-actions' }, status: 'in_progress' });
   f.runs.find((item) => item.name === 'ide-image').run_attempt = 3;
   await f.go(); assert.deepEqual(f.records, [admitted]);
+  // The release run deciding about the commit it started on (release.cjs) leaves out only its own check suite.
+  const g = fixture();
+  g.checks.push({ name: 'release', app: { slug: 'github-actions' }, check_suite: { id: 60 }, status: 'in_progress', conclusion: null });
+  const decide = (own) => publish.assess({ github: g.github, repo: g.context.repo, readArchive: (bytes) => JSON.parse(bytes), own }, B);
+  assert.deepEqual([(await decide(60)).image, (await decide(61)).image, (await decide()).image], [digest, null, null]);
+  await g.go(); assert.deepEqual(g.records, [withheld], 'main-ready withholds while the release run is going');
 });
 
 test('a non-null retained runtime never admits new or changed engine inputs', async () => {
@@ -479,14 +485,4 @@ test('a version on a commit that built no image fails the run and names the admi
   await assert.rejects(g.go(), /Release v0.2.0 on the newest commit main-ready admitted before it/);
   // Before the commit's push runs start, the run only waits.
   const early = docsOnly(); early.runs = []; await early.go(); assert.deepEqual(early.deployed, []);
-});
-
-test('the release run deciding about its own commit leaves out only its own check suite (release.cjs)', async () => {
-  const f = fixture();
-  f.checks.push({ name: 'release', app: { slug: 'github-actions' }, check_suite: { id: 60 }, status: 'in_progress', conclusion: null });
-  const decide = (own) => publish.assess({ github: f.github, repo: f.context.repo, readArchive: (bytes) => JSON.parse(bytes), own }, B);
-  assert.equal((await decide(60)).image, admitted.image);
-  assert.equal((await decide(61)).image, null);
-  assert.equal((await decide(undefined)).image, null);
-  await f.go(); assert.deepEqual(f.records, [withheld], 'main-ready still withholds while the release run is going');
 });

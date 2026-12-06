@@ -338,3 +338,4 @@ module.exports = async function publish({ github, context, core, readArchive = a
   if (errors.length) throw errors[0];
 };
 module.exports.assess = decide;
+module.exports.pushRuns = pushRuns;
