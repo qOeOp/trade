@@ -5,7 +5,7 @@
 import { SECTORS } from "./universe.ts";
 
 type Table = readonly (readonly [string, readonly string[]])[];
-export const SUBSECTORS: Readonly<Record<string, Table>> = {
+const SUBSECTORS: Readonly<Record<string, Table>> = {
   DeFi: [["Perpetuals", ["decentralized-perpetuals"]], ["Derivatives", ["decentralized-derivatives", "synthetic"]],
          ["DEX", ["decentralized-exchange"]], ["Lending", ["lending-borrowing"]],
          ["Liquid staking", ["liquid-staking", "liquid-staking-governance-tokens", "liquid-restaking-governance-token", "restaking"]],
@@ -26,7 +26,7 @@ export const CATEGORIES = [...new Set(Object.values(SUBSECTORS).flatMap((t) => t
 
 /** A sector splits once it holds this many coins; a smaller sub-sector folds into the rest. */
 const MIN_SECTOR = 25, MIN_SUBSECTOR = 2;
-export const rest = (sector: string) => (sector === "Other" ? "Unsorted" : `Other ${sector}`);
+const rest = (sector: string) => (sector === "Other" ? "Unsorted" : `Other ${sector}`);
 
 export type Place = { sector: string; subsector: string | null };
 

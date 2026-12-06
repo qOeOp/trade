@@ -77,3 +77,18 @@ test("Binance Square, Bybit and OKX headlines whose link is not http(s) are left
   ]);
   assert.equal(kept.length, 0);
 });
+
+test("every source leaves out a headline with an empty title or no readable time", () => {
+  const link = "https://x.test/a", rss = (title: string, at: string) => `<rss><item><title>${title}</title><link>${link}</link><pubDate>${at}</pubDate></item></rss>`;
+  const parsed = (title: string, ok: boolean) => [
+    ...feed(rss(title, ok ? "Mon, 02 Nov 2026 06:46:41 +0000" : "not a date"), "X"),
+    ...square({ data: { vos: [{ date: ok ? 1700000000 : "soon", title, webLink: link, tradingPairs: [{ code: "BTCUSDT" }] }] } }),
+    ...binanceAnnouncements({ data: { catalogs: [{ articles: [{ releaseDate: ok ? 1700000000000 : null, title, code: "c" }] }] } }),
+    ...bybitAnnouncements({ result: { list: [{ publishTime: ok ? 1700000000000 : "", title, url: link }] } }),
+    ...okxAnnouncements({ data: [{ details: [{ pTime: ok ? "1700000000000" : "x", title, url: link }] }] }),
+    ...bithumbNotices([{ published_at: ok ? "2026-10-31 07:30:00" : "", title: `${title} (BLUR)`.trim(), pc_url: link }]),
+  ].map((h) => h.source);
+  assert.deepEqual(parsed("Listing", true), ["X", "Binance Square", "Binance", "Bybit", "OKX", "Bithumb"]);
+  assert.deepEqual(parsed("Listing", false), []);
+  assert.deepEqual(parsed("", true), ["Bithumb"]);  // Bithumb's title still names the coin
+});
