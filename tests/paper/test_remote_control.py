@@ -14,12 +14,11 @@ from ledger import db, paper as records
 from paper import runs, serve
 from tests.paper.test_serve import request, server
 from shared.errors import Refusal
-from shared.refusals import refuse
 from tests.helpers import refused
 
 OP = "paper-web:12345678-1234-4234-8234-123456789abc"
 ROW = {"paper_id": 8, "op_id": OP, "symbols": ["BTCUSDT"], "image_ref": "original@sha256:" + "a" * 64,
-       "config": {"candidate": "a@1", "leverage": "3"}, "market_day": date(2026, 11, 27),
+       "config": {"candidate": "a@1", "leverage": "3", "scope": "symbols"}, "market_day": date(2026, 11, 27),
        "created_at": datetime(2026, 11, 28, 9, 30)}
 
 
@@ -48,60 +47,26 @@ class StartIdentityTests(unittest.TestCase):
                                      research=mock.Mock(), leverage=leverage)
                 self.assertEqual(caught.code, "OP_ID_CONFLICT")
 
-    def test_a_pool_retry_replays_only_a_start_that_chose_that_pool(self):
-        # Nothing stored says a start took the pool; its contracts are compared with the pool its own market day held
-        # at its declaration, so reusing a --symbols start's operation for the pool is a conflict (#3667). The pool is
-        # chosen before the declaration is stamped, so one chosen across a month boundary still replays, and a market
-        # that no longer resolves the run's market day cannot tell and replays as before.
-        declared = 1795858200 * 10**9  # ROW's created_at
-        gone = refuse("MARKET_DAY_UNRESOLVED", "rebuilt")
-
-        def month(pool, before=None):
-            def chose(market, day, symbols, at, until):
-                self.assertEqual((market, day, symbols, until), ({}, "2026-11-27", None, at + runs.INPUT_START_WITHIN_NS))
-                if at == declared:
-                    return day, {}, pool
-                self.assertEqual(at, declared - runs.DECLARATION_GAP_NS)
-                if isinstance(before, Exception):
-                    raise before
-                return day, {}, before or pool
-            return chose
-
-        for name, chose, replayed in (("same pool", month(["BTCUSDT"]), True),
-                                      ("another scope", month(["BTCUSDT", "ETHUSDT"]), False),
-                                      ("chosen before the month turned", month(["ETHUSDT"], ["BTCUSDT"]), True),
-                                      ("market day gone", mock.Mock(side_effect=gone), True)):
-            with self.subTest(name), mock.patch.object(db, "connect", connection), \
-                    mock.patch.object(records, "paper_start_of", return_value=ROW), \
-                    mock.patch.object(runs, "selection", side_effect=chose):
+    def test_a_retry_replays_only_a_start_that_chose_its_contracts_the_same_way(self):
+        # The start stores how it chose its contracts (#4637): a retry naming them, taking the pool or taking the last
+        # research replay's replays only a start declared the same way, even when the contracts would be equal; a
+        # start declared before the scope was stored conflicts.
+        for stored, symbols, pool, replayed in (("symbols", ["BTCUSDT"], False, True),
+                                                ("pool", None, True, True), ("last", None, False, True),
+                                                ("symbols", None, True, False), ("symbols", None, False, False),
+                                                ("pool", ["BTCUSDT"], False, False), ("pool", None, False, False),
+                                                ("last", None, True, False), (None, None, True, False)):
+            config = {"candidate": "a@1", "leverage": "3", **({} if stored is None else {"scope": stored})}
+            with self.subTest(stored=stored, symbols=symbols, pool=pool), mock.patch.object(db, "connect", connection), \
+                    mock.patch.object(records, "paper_start_of", return_value={**ROW, "config": config}):
                 profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-                start = (runs.start.__wrapped__, profile, {}, None, "a@1", None, None)
+                start = (runs.start.__wrapped__, profile, {}, None, "a@1", symbols, None)
                 if replayed:
-                    found = start[0](*start[1:], op_id=OP, research=mock.Mock(), pool=True)
+                    found = start[0](*start[1:], op_id=OP, research=mock.Mock(), pool=pool)
                     self.assertEqual(found["write_status"], "replayed")
                 else:
-                    caught = refused(*start, op_id=OP, research=mock.Mock(), pool=True)
+                    caught = refused(*start, op_id=OP, research=mock.Mock(), pool=pool)
                     self.assertEqual(caught.code, "OP_ID_CONFLICT")
-
-    def test_a_default_retry_replays_a_start_a_research_replay_of_its_source_chose(self):
-        # A start naming no contracts replays a run whose contracts a research replay of its source gave (a later
-        # replay changing the default, or one the host's copy had not yet seen, does not matter); an operation first
-        # used for other contracts conflicts, and a ledger holding no such replay cannot tell.
-        for name, replays, replayed in (("the default then", [["BTCUSDT"], ["SOLUSDT"]], True),
-                                        ("other contracts", [["ETHUSDT"]], False), ("no replay", [], True)):
-            def ran(_source, source_sha256, replays=replays):
-                self.assertEqual(source_sha256, "s" * 64)
-                return replays
-            with self.subTest(name), mock.patch.object(db, "connect", connection), \
-                    mock.patch.object(db, "read_as_of", connection), \
-                    mock.patch.object(records, "paper_start_of", return_value={**ROW, "source_sha256": "s" * 64}), \
-                    mock.patch.object(records, "research_symbols", side_effect=ran):
-                profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-                start = (runs.start.__wrapped__, profile, {}, None, "a@1", None, None)
-                if replayed:
-                    self.assertEqual(start[0](*start[1:], op_id=OP, research=mock.Mock())["paper_id"], 8)
-                else:
-                    self.assertEqual(refused(*start, op_id=OP, research=mock.Mock()).code, "OP_ID_CONFLICT")
 
     def test_the_page_and_the_command_line_decide_a_retry_alike(self):
         """The page's start decided a retry itself and replayed a start declared at another leverage that `paper start`

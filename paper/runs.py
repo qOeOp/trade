@@ -37,8 +37,6 @@ import uuid
 from deploy.release_host import RELEASE_MEMORY_MIB
 from engine.config import ACCOUNT_CONTRACT, Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, run_journal, strategies
-from shared import clock
-from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.refusals import refuse
 from runtime import container, image
@@ -382,38 +380,6 @@ def _collect(profile: db.LedgerProfile, paper_id: int) -> None:
     shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
 
 
-# A start chooses its contracts on the host clock before the ledger stamps its declaration (after the source copy and
-# admission, seconds later): contracts its scope gave up to this long before created_at are still its own.
-DECLARATION_GAP_NS = 3600 * 10**9
-
-
-def scope_retry(prior: dict, contracts) -> bool:
-    """Whether a start naming no contracts may replay the start declared as `prior`: nothing stored says how a start
-    chose them, so they must be among those its scope could give at its declaration, `contracts(at)` (the pool its
-    market day held, or any research replay's: two hosts' clocks cannot order those). A scope with no answer cannot tell,
-    and the retry replays."""
-    moment, known = clock.moment_ns(prior["created_at"]), False
-    for at in (moment, moment - DECLARATION_GAP_NS):
-        try:
-            chosen = contracts(at)
-            if prior["symbols"] in chosen:
-                return True
-            known = known or bool(chosen)
-        except Refusal as exc:
-            known = known or exc.code == "UNIVERSE_EMPTY"
-    return not known
-
-
-def retry_of(prior: dict, market: dict | None, research: db.LedgerProfile) -> bool:
-    """scope_retry for the declared start `prior`: of the pool of `market`, else of the default, a research replay of
-    its source on the research ledger `research`."""
-    if market is not None:
-        return scope_retry(prior, lambda at: [selection(market, str(prior["market_day"]), None, at,
-                                                        at + INPUT_START_WITHIN_NS)[2]])
-    with db.read_as_of(research) as source:
-        return scope_retry(prior, lambda _: records.research_symbols(source, prior["source_sha256"]))
-
-
 @serialized
 def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: str, symbols: list[str] | None,
           runtime: str | None, duration_seconds: int | None = None,
@@ -429,14 +395,14 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         raise refuse("USAGE_ERROR", str(exc)) from exc
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
+    scope = "symbols" if symbols is not None else "pool" if pool else "last"  # how the start chooses its contracts
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
         if prior is not None:
             if (prior["config"].get("candidate") != candidate or prior["config"]["leverage"] != leverage
-                    or (symbols != prior["symbols"] if symbols is not None
-                        else not retry_of(prior, market if pool else None, research))):
+                    or prior["config"].get("scope") != scope or (symbols is not None and symbols != prior["symbols"])):
                 raise refuse("OP_ID_CONFLICT",
-                             "this start operation already names another candidate, leverage or contracts")
+                             "this start operation already names another candidate, leverage, contracts or way of choosing them")
             return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
                     "symbols": prior["symbols"], "image_ref": prior["image_ref"],
                     "write_status": "replayed", "directory": str(run_dir(profile, prior["paper_id"]))}
@@ -474,7 +440,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": membership["universe_rule"], "memory": memory, "duration_seconds": duration_seconds,
-              "candidate": candidate, "leverage": leverage}
+              "candidate": candidate, "leverage": leverage, "scope": scope}
     with db.connect(profile, "writer") as conn:
         row = records.open_paper_run(conn, found["source_sha256"], identity["image_ref"], chosen, market_day, config,
                                      op_id or f"paper-start:{uuid.uuid4().hex}")
