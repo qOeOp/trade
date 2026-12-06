@@ -665,6 +665,14 @@ def long_journal(minutes: int) -> list[dict]:
         line("bar", START + at * MINUTE + 1, instrument_id="BTCUSDT-PERP.BINANCE", ts_event=START + at * MINUTE - 10**6)))]
 
 
+def pool_journal(minutes: int) -> list[dict]:
+    """`long_journal()` and an ETHUSDT kline event and bar a minute, the bars no stream of BTCUSDT sends."""
+    eth = "ETHUSDT-PERP.BINANCE"
+    return [*long_journal(minutes), *(item for at in range(3, minutes) for item in (
+        line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
+        line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
+
+
 def events(response) -> tuple[str, object]:
     kind = data = None
     while True:
@@ -968,68 +976,48 @@ class StreamTests(unittest.TestCase):
 
     def test_a_long_journals_first_batch_comes_in_parts_parsing_only_what_it_sends(self):
         """#4609: the first batch parsed every journal line, the ~200-contract pool's bars and kline events included, and
-        sent nothing before it had read the whole journal: a two-day pool run's stream sent no event for a minute."""
-        eth = "ETHUSDT-PERP.BINANCE"
-        whole = [*long_journal(40), *(item for at in range(3, 40) for item in (
-            line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
-            line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
+        sent nothing before it had read the whole journal: a two-day pool run's stream sent no event for a minute.
+        #4659: so did a contract switch, resumed from the journal's start (the page holds no bar of the contract): 12 s
+        on a 209-contract pool run."""
+        whole = pool_journal(60)
         write(self.out / "events.jsonl", whole)
         sent = [item for item in whole if paper_journal._wanted(item, "BTCUSDT-PERP.BINANCE")]
-        parse, parsed = run_journal.journal_lines, []
-
-        def counted(data):
-            found = parse(data)
-            parsed.extend(found[0])
-            return found
-        with mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), mock.patch.object(serve, "STREAM_SECONDS", 0):
-            self.daemon.runs()  # the daemon follows the running journal, every line parsed
-            with mock.patch.object(run_journal, "journal_lines", counted):
-                response = self.stream("?symbol=BTCUSDT")
-                parts = []
-                while (found := events(response))[0] == "lines":
-                    parts.append(found[1])
-        self.assertEqual(found, ("loaded", {}), "the page counts the run loaded once every part is sent")
-        self.assertEqual([item for part in parts for item in part], sent)
-        self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
-        self.assertLess(max(map(len, parts)), len(sent) / 4)
-        self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
-
-    def switched(self) -> tuple[list[dict], int, str]:
-        """A long pool-like journal with ETHUSDT bars throughout, and the query of a page that holds every line of it
-        but no ETHUSDT bar: a switch to that contract (bars=0)."""
-        eth = "ETHUSDT-PERP.BINANCE"
-        whole = [*long_journal(60), *(item for at in range(3, 60) for item in (
-            line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
-            line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
-        write(self.out / "events.jsonl", whole)
         listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-        return whole, len(listed), f"?symbol=ETHUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
-
-    def test_a_contract_switch_sends_its_first_batch_in_parts(self):
-        """#4659: a page switching to a contract it holds no bar of resumes from the journal's start; the stream sent
-        nothing until it had read the whole journal (12 s on a 209-contract pool run), then one batch."""
-        whole, held, query = self.switched()
-        eth = [item for item in whole if item["kind"] == "bar" and item["instrument_id"] == "ETHUSDT-PERP.BINANCE"]
+        switch = f"?symbol=BTCUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
+        parse = run_journal.journal_lines
         # A page holding another journal (one more line, or its last written at another time) gets this one whole.
-        sent = [item for item in whole if paper_journal._wanted(item, "ETHUSDT-PERP.BINANCE")]
-        for asked, expected in ((query, eth), (query.replace(f"lines={held}", f"lines={held + 1}"), sent),
-                                (query.replace("&last=", "&last=9"), sent)):
-            with self.subTest(query=asked), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), \
+        for query, expected in (("?symbol=BTCUSDT", sent), (switch, [item for item in sent if item["kind"] == "bar"]),
+                                (switch.replace(f"lines={len(listed)}", f"lines={len(listed) + 1}"), sent),
+                                (switch.replace("&last=", "&last=9"), sent)):
+            parsed: list[dict] = []
+
+            def counted(data):
+                found = parse(data)
+                parsed.extend(found[0])
+                return found
+            with self.subTest(query=query), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), \
                     mock.patch.object(serve, "STREAM_SECONDS", 0):
-                self.daemon.runs()  # the daemon follows the running journal
-                response, parts = self.stream(asked), []
-                if expected is eth:
-                    self.assertEqual(events(response), ("resumed", {"lines": held, "bars": 0}))
-                while (found := events(response))[0] == "lines":
-                    parts.append(found[1])
-                self.assertEqual(found, ("loaded", {}))
+                self.daemon.runs()  # the daemon follows the running journal, every line parsed
+                with mock.patch.object(run_journal, "journal_lines", counted):
+                    response, parts = self.stream(query), []
+                    if query == switch:
+                        self.assertEqual(events(response), ("resumed", {"lines": len(listed), "bars": 0}))
+                    while (found := events(response))[0] == "lines":
+                        parts.append(found[1])
+                self.assertEqual(found, ("loaded", {}), "the page counts the run loaded once every part is sent")
                 self.assertEqual([item for part in parts for item in part], expected)
                 self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
+                self.assertLess(max(map(len, parts)), len(sent) / 4)
+                if query == "?symbol=BTCUSDT":
+                    self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
 
     def test_a_contract_switch_stops_reading_once_the_page_has_gone(self):
         """#4659: a resumed stream's read went on to the journal's end after the page had closed it; a page switching
         through contracts piled such reads up."""
-        query = self.switched()[2]
+        whole = pool_journal(60)
+        write(self.out / "events.jsonl", whole)
+        listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
+        query = f"?symbol=ETHUSDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
         read, blocks = [], paper_journal.blocks
 
         def slow(path, offset):

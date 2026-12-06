@@ -101,11 +101,24 @@ export function follow(paperId: number | null, symbol: string | null): void {
   const events = new EventSource(streamUrl(paperId, symbol, lines.length ? { lines: lines.length, last: lines.at(-1)!.wall_ns, bars: upTo } : null));
   source = events;
   let first = true, firstCloses = true, from: { lines: number; bars: number } | null = null;
+  // An unannounced first batch (the whole journal again: a sealed run, or another journal than the page's) for a page
+  // that holds the run: its parts are kept here and replace what the page holds once all are here, so what is shown
+  // never shrinks to a first part meanwhile (#4659). A page holding nothing shows each part as it comes (#4609).
+  let pending: { lines: JournalLine[]; bars: JournalLine[]; closes: Closes } | null = null;
   const update = (f: (s: Stream) => Stream) => { const s = stream.get(); if (s && source === events) stream.set(f(s)); };
   events.addEventListener("resumed", (event) => { from = JSON.parse((event as MessageEvent).data); });
   events.addEventListener("lines", (event) => {
     const lines = JSON.parse((event as MessageEvent).data) as JournalLine[];
     const bars = lines.filter((l) => l.kind === "bar"), rest = lines.filter((l) => l.kind !== "bar");
+    const held = first && !from ? stream.get() : null;
+    if (held && (held.lines.length || held.bars.length || Object.keys(held.closes).length)) pending = { lines: [], bars: [], closes: {} };
+    if (pending) {
+      pending.lines = pending.lines.concat(rest);
+      pending.bars = pending.bars.concat(bars);
+      first = false;
+      update((s) => (s.link === "open" ? s : { ...s, link: "open" }));
+      return;
+    }
     // The first batch is what came since, when resumed; else the whole journal again, which replaces what
     // an earlier stream of the run gave. A later batch that adds nothing to either keeps it as it was, so what
     // is derived from it once per list (trades) is not derived again.
@@ -120,6 +133,11 @@ export function follow(paperId: number | null, symbol: string | null): void {
   });
   events.addEventListener("closes", (event) => {
     const found = JSON.parse((event as MessageEvent).data) as Closes;
+    if (pending) {
+      for (const [k, pairs] of Object.entries(found)) pending.closes[k] = (pending.closes[k] ?? []).concat(pairs);
+      firstCloses = false;
+      return;
+    }
     // Like the lines, the first batch is every close so far, or those since when resumed.
     update((s) => {
       const closes = firstCloses && !from ? found : closesAfter(s.closes, found);
@@ -129,7 +147,18 @@ export function follow(paperId: number | null, symbol: string | null): void {
     firstCloses = false;
   });
   // A first batch may come in parts (paper/serve.py first()): the run is loaded once all of them are here.
-  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true, answered: true })));
+  events.addEventListener("loaded", () => {
+    const whole = pending;
+    pending = null;
+    update((s) => {
+      if (!whole) return { ...s, loaded: true, answered: true };
+      const next = { ...s, link: "open" as const, lines: again(s.lines, whole.lines), bars: again(s.bars, whole.bars),
+                     closes: symbol ? s.closes : whole.closes, loaded: true, answered: true };
+      if (symbol) cached.bars.set(symbol, next.bars);
+      else cached.closes = next.closes;
+      return next;
+    });
+  });
   events.addEventListener("state", (event) => update((s) => ({ ...s, state: JSON.parse((event as MessageEvent).data) })));
   events.addEventListener("failures", (event) => update((s) => ({ ...s, failures: JSON.parse((event as MessageEvent).data) })));
   // A stream's readings carry the equity path from `equity_from` on (paper/serve.py equity_tail): the rest is kept.
@@ -142,6 +171,6 @@ export function follow(paperId: number | null, symbol: string | null): void {
     events.close();
   });
   // A reconnected stream starts again: resumed from what the page held when it first asked, or whole.
-  events.onopen = () => { first = firstCloses = true; from = null; };
+  events.onopen = () => { first = firstCloses = true; from = null; pending = null; };
   events.onerror = () => update((s) => ({ ...s, link: "lost" }));
 }
