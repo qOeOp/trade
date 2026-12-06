@@ -100,8 +100,8 @@ class LayoutTests(unittest.TestCase):
     def test_a_version_meets_the_targets_only_within_the_drawdown_target(self):
         targets = GRAPH["line"]["targets"]
         marks = {drawdown: layout.status({"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": drawdown}]},
-                                         targets) for drawdown in (0.1, 0.25, None)}
-        self.assertEqual(marks, {0.1: "meets_targets", 0.25: "below_targets", None: "below_targets"})
+                                         targets) for drawdown in (0.1, 0.15, 0.25, None)}
+        self.assertEqual(marks, {0.1: "meets_targets", 0.15: "meets_targets", 0.25: "below_targets", None: "below_targets"})
 
     def test_a_recommendation_that_lost_its_evidence_is_shown_apart_from_its_eligibility(self):
         graph = copy.deepcopy(GRAPH)
