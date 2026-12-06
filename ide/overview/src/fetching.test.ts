@@ -29,6 +29,24 @@ test("a host with a weight cap waits for the next minute once the weight it repo
   assert.ok(await timed(under) < 40);
 });
 
+test("a response's weight header counts only when present: one without it keeps the weight reached", async () => {
+  const now = 59_950;  // 50 ms before the minute turns
+  const answers = [new Response("{}", { headers: { "x-mbx-used-weight-1m": "600" } }), new Response("{}"), new Response("{}")];
+  const host = new Host("https://fapi.example", async () => answers.shift()!, () => now, 600);
+  await host.json("/first");
+  await host.json("/no-header");
+  const t = performance.now();
+  await host.json("/third");
+  assert.ok(performance.now() - t >= 40, "still at the cap: the request waits for the next minute");
+});
+
+test("an answer other than 2xx is refused with its status, never read as data", async () => {
+  const host = new Host("https://api.example", async () => new Response("{\"error\":\"down\"}", { status: 503 }), () => 0);
+  await assert.rejects(host.json("/v1/x?symbol=BTC"), (e) => e instanceof HttpError && e.message === "https://api.example/v1/x answered 503");
+  await assert.rejects(host.text("/rss"), (e) => e instanceof HttpError && /answered 503/.test(e.message));
+  assert.equal(host.wait(), 0, "only a 429 or 418 pauses the host");
+});
+
 test("a query is posted as JSON; without one the request is a plain GET", async () => {
   const sent: RequestInit[] = [];
   const host = new Host("https://api.example", async (_url, init) => { sent.push(init); return new Response("{}"); }, () => 0);
