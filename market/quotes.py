@@ -47,8 +47,9 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
            readings: dict) -> Iterator[pa.RecordBatch]:
     """The best bid/ask states of one day's aggTrades (agg_trade rows, batch by batch): (agg_trade_id, ts, bid, ask)
     rows at every change, a batch of them per batch read, continuing `state` (updated in place once the day is read);
-    `readings` gets the day's. Refuses a sequence gap, a time reversal, a non-positive price, or a price increment
-    finer than the stored scale where a stale side is pushed: once the day is read, the first of these in that order
+    `readings` gets the day's. Refuses a sequence gap, a time reversal, a non-positive price, or, where a stale side
+    is pushed, a price increment finer than the stored scale or one that would push the bid to zero or below (never
+    clamped): once the day is read, the first of these in that order
     (a day held whole once took more than the import's memory, so it is read batch by batch and the refusal waits)."""
     if not isinstance(tick, Decimal) or tick <= 0:
         raise refuse("SOURCE_SHAPE", f"{label}: price increment {tick} is not positive", missing=(label,))
@@ -112,6 +113,11 @@ def derive(day: Iterable[pa.RecordBatch], tick: Decimal, state: State, label: st
                         faults[3] = refuse("SCALE_LOSS",
                                            f"{label}: price increment {tick} has more than {files.TRADE_SCALE} "
                                            "decimals", missing=(label,))
+                        break
+                    if not maker and ask <= step:
+                        faults[3] = refuse("INCREMENT_TOO_COARSE",
+                                           f"{label}: a stale bid would be pushed to {ask - step}, one price "
+                                           f"increment {tick} below the ask {ask}", missing=(label,))
                         break
                     adjustments += 1
                     if maker:
