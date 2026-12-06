@@ -30,6 +30,8 @@ body {
 @layer base { :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; } }
 
 /* Selection follows IntelliJ: the active island's selection is the brand fill, others are muted. */
+/* A popup (a menu, a picker, a dialog) selects with its own fill, so its secondary text holds 4.5:1 (tokens.css). */
+.bg-popup { --selection: var(--selection-popup); }
 [data-selected] { background: var(--selection-inactive); }
 [data-island-active] [data-selected] { background: var(--selection); }
 /* A row's trailing control pinned to a scrolled panel's right edge (the ▶ of a version) covers the

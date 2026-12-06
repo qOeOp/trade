@@ -27,6 +27,9 @@
   --pressed: light-dark(oklch(0.22 var(--n-c) var(--n-h) / 0.11), oklch(0.9 var(--n-c) var(--n-h) / 0.14));
   --row-hover: light-dark(oklch(0.22 var(--n-c) var(--n-h) / 0.035), oklch(0.9 var(--n-c) var(--n-h) / 0.05));
   --selection: light-dark(rgb(60 90 150 / 0.14), rgb(120 148 200 / 0.22));
+  /* Over the dark popup (lighter than the island) the translucent selection leaves secondary text under 4.5:1,
+     so anything painted with the popup surface selects with a deeper blue of the same hue (base.css) */
+  --selection-popup: light-dark(var(--selection), rgb(50 90 180 / 0.25));
   --selection-inactive: light-dark(oklch(0.925 var(--n-c) var(--n-h)), oklch(0.335 var(--n-c) var(--n-h)));
   --line: light-dark(oklch(0.925 var(--n-c) var(--n-h)), oklch(0.29 var(--n-c) var(--n-h)));
   --line-strong: light-dark(oklch(0.87 var(--n-c) var(--n-h)), oklch(0.36 var(--n-c) var(--n-h)));
@@ -38,8 +41,9 @@
   --fg-ghost: light-dark(oklch(0.74 var(--n-c) var(--n-h)), oklch(0.42 var(--n-c) var(--n-h)));
   --icon: light-dark(oklch(0.53 var(--n-c) var(--n-h)), oklch(0.86 var(--n-c) var(--n-h)));
   --focus: #3574F0;
-  /* Text actions: IntelliJ's link blue, the dark one lighter so it holds 4.5:1 on the dark island */
-  --link: light-dark(#306DE6, #548AF7);
+  /* Text actions: IntelliJ's link blue, a step darker in light and lighter in dark so it holds 4.5:1 on the
+     frame (4.56:1 and 4.59:1), the darkest surface it is drawn on in light and the lightest in dark */
+  --link: light-dark(#2B63D1, #5A8FF8);
   /* IntelliJ's default button: the focus blue a step darker, so its white label holds 4.5:1 (4.71:1), darker
      again on hover and press; disabled, a pale blue. */
   --primary: #306DE6;

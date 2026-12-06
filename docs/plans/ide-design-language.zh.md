@@ -24,7 +24,7 @@
 
 | 方面 | 现在的规范 | 怎么强制 |
 |---|---|---|
-| 颜色 | oklch 角色 token；`light-dark()` 同时给亮暗两色；数据四色（recommended、meets、misses、fail）是逐主题验证过的固定值（色觉区分、正常视觉下限、在 frame、island、island-alt、popup 上都 ≥3:1），用于标记；四色作 11–12 px 文字时各用自己的 `--*-fg`（亮色更深、暗色更浅，在 frame、island、island-alt、popup 四个表面及 island、island-alt、popup 上的选中行都至少 4.5:1），标记仍用验证过的四色 | `tokens.css` 以外不许写颜色字面量，`roles.ts` 以外不许写 `var(--…)`；数据四色改动要重新验证 |
+| 颜色 | oklch 角色 token；`light-dark()` 同时给亮暗两色；数据四色（recommended、meets、misses、fail）是逐主题验证过的固定值（色觉区分、正常视觉下限、在 frame、island、island-alt、popup 上都 ≥3:1），用于标记；四色作 11–12 px 文字时各用自己的 `--*-fg`（亮色更深、暗色更浅，在 frame、island、island-alt、popup 四个表面及 island、island-alt、popup 上的选中行都至少 4.5:1），标记仍用验证过的四色；选中色是半透明的石板蓝，弹层（菜单、选择器、对话框）上的高亮行在暗色下特意用同色相、更深更饱和的蓝（`--selection-popup`），因为暗色弹层比岛亮，原选中色会让次要文字低于 4.5:1；正文、次要文字和链接在各自所在表面上的对比度由 `scripts/check-rules.mjs` 从 `tokens.css` 算出并检查 | `tokens.css` 以外不许写颜色字面量，`roles.ts` 以外不许写 `var(--…)`；数据四色改动要重新验证 |
 | 字号 | 6 档：value 15、h1 18、h2 16、ui 13、dense 12、small 11（badge 11）；手机各大一档 | `.tsx` 里不许 `text-[…]`；`.css` 不查，`base.css` 有 `font-size: 11px`，`code.css` 有 `font-size: 12px` |
 | 圆角 | 5 档：island 10、popup 8、card 6、control 4、badge 3，外加 full | 不许 `rounded-[…]` |
 | 阴影 | popup 用 `--shadow-near` 与 `--shadow-far` 两层 | 颜色规则间接覆盖 |
@@ -170,7 +170,7 @@ Live 那一行的 40/44 的来源：
 | 正文里的一个独立操作（某一节的主要按钮、空状态的入口） | `FormButton` | 同表单 |
 
 - 有边框的按钮在头部和信息行里显得粗重；手机上 `--form-h` 是 44px，更明显。
-- 文字按钮一律是蓝字（`--link`：浅色 `#306DE6`，深色 `#548AF7`，都过 4.5:1），不加下划线，和同字号的正文分开；只有带状态含义的颜色（例如 misses 色的异常数）覆盖它。列表里的选项（菜单的一行）不是文字按钮，保持正文色。
+- 文字按钮一律是蓝字（`--link`：浅色 `#2B63D1`，深色 `#5A8FF8`，在框架、岛和弹层上都过 4.5:1），不加下划线，和同字号的正文分开；只有带状态含义的颜色（例如 misses 色的异常数）覆盖它。列表里的选项（菜单的一行）不是文字按钮，保持正文色。
 - 同一个操作只放在一处：工具栏已经有的（例如 Review run…），画布里不再放。
 - 这一条目前没有写进 `check-rules`：位置不能从类名判断，靠评审。
 

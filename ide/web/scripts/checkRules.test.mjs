@@ -58,3 +58,18 @@ test("the font rule leaves the body's family, inherit and a numeric weight alone
   rmSync(root, { recursive: true, force: true });
   assert.doesNotMatch(out, /font/i);
 });
+
+test("the contrast rule refuses a text token under 4.5:1 on its surface", () => {
+  const cases = [
+    [(r) => edit(r, "src/theme/tokens.css", "--link: light-dark(#2B63D1,", "--link: light-dark(#306DE6,"), /light --link on frame is 3\.89:1/],
+    [(r) => edit(r, "src/theme/tokens.css", "rgb(50 90 180 / 0.25)", "rgb(120 148 200 / 0.22)"), /dark --fg-faint on selection over popup is 3\.90:1/],
+    [(r) => edit(r, "src/theme/tokens.css", "--selection-popup:", "--selection-other:"), /declares no --selection-popup/],
+    [(r) => edit(r, "src/theme/base.css", ".bg-popup { --selection: var(--selection-popup); }", ""), /no \.bg-popup rule selecting with --selection-popup/],
+  ];
+  const root = mkdtempSync(join(tmpdir(), "check-rules-contrast-"));
+  try {
+    for (const [change, refusal] of cases) assert.match(check(root, change), refusal);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
