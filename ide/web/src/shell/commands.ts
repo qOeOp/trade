@@ -1,5 +1,5 @@
 // Everything the user can do by name: the palette lists these and the keyboard binds them.
-import { cycleTheme, theme, THEME_LABEL } from "../state/theme";
+import { cycleTheme, THEME_LABEL, type ThemeChoice } from "../state/theme";
 import { requestFocus } from "../state/linking";
 import { showLineage } from "../state/editors";
 import { activeIsland, hideSide, paletteOpen, shell, showHistoryPage, showLivePage, showMarketPage, showRunsPage, SIDES, toggleSide, toggleSplit, toggleToolWindow, type Side } from "../state/shell";
@@ -8,8 +8,9 @@ import { openLiveCredentials, openLiveLaunch } from "../state/liveWorkspace";
 
 export type Action = { id: string; label: string; keys?: string; binding?: string; whileTyping?: boolean; run: () => void };
 
-/** `market`: the page's server has market data, so the Market page can open. */
-export function commands(windows: readonly ToolWindow[], market: boolean): Action[] {
+/** `market`: the page's server has market data, so the Market page can open. `theme`: the current choice, which the
+ *  theme command names, so the caller rebuilds the list when it changes. */
+export function commands(windows: readonly ToolWindow[], market: boolean, theme: ThemeChoice): Action[] {
   return [
     { id: "palette", label: "Go to a version or run a command", keys: "⌘K", binding: "$mod+KeyK", whileTyping: true, run: () => paletteOpen.set(!paletteOpen.get()) },
     // From anywhere, without tabbing through every island first.
@@ -36,6 +37,6 @@ export function commands(windows: readonly ToolWindow[], market: boolean): Actio
       const side = activeIsland.get() as Side;
       if (SIDES.includes(side)) { hideSide(side); activeIsland.set("editor"); }
     } },
-    { id: "theme", label: `Switch theme (now: ${THEME_LABEL[theme.get()]})`, run: cycleTheme },
+    { id: "theme", label: `Switch theme (now: ${THEME_LABEL[theme]})`, run: cycleTheme },
   ];
 }
