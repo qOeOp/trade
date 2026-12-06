@@ -362,8 +362,8 @@ def main(argv: list[str] | None = None) -> int:
     findings = rule_one(files) + rule_three(docs)
     if args.base:
         findings += rule_two(git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip(), git("rev-parse", "HEAD").strip())
-    print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package docs checked"
-          + ("" if args.base else " (rule 1 only)"))
+    print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package and governance docs "
+          f"checked" + ("" if args.base else " (rules 1 and 3 only)"))
     return 1 if findings else 0
 
 
