@@ -4,15 +4,15 @@
 // of the run's worst drawdown, the deepest any entry takes, and 1%, which a short run's small dip never makes look like a crash); at the bottom each day's return as a slim bar on a baseline, the picked or hovered day
 // stronger, while three days or more are in view. All drawn in device pixels with snapped edges, from
 // the visible points thinned to each pixel column's first, lowest, highest and last (frameOf).
-import type { IChartApi, IPrimitivePaneRenderer, Logical, LogicalRange } from "lightweight-charts";
+import type { IChartApi, Logical, LogicalRange } from "lightweight-charts";
 import { DAY_S } from "../../lib/time";
 import type { Leaning } from "../../model/held";
 import type { EquityLook, EquityPoint } from "./equityLayers";
 import { perColumn, xAt } from "./equityPlace";
+import type { Scope } from "./primitive";
 
 export type Frame = { c: CanvasRenderingContext2D; hr: number; vr: number; w: number; h: number; keep: number[]; xs: Map<number, number>; x: (t: number) => number };
 export type DayBar = { from: number; ret: number };
-type Scope = Parameters<Parameters<Parameters<IPrimitivePaneRenderer["draw"]>[0]["useBitmapCoordinateSpace"]>[0]>[0];
 
 export const CEILING = 0.12;  // the drawdown band, as a share of the pane's height
 const BARS = 0.08;       // the tallest day's bar, as a share of the pane's height
