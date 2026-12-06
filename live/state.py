@@ -16,6 +16,7 @@ from engine.live_errors import LiveRefusal
 
 
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")
+MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live --mode)
 
 
 def fail(code: str, message: str):
@@ -125,9 +126,14 @@ def read(path: Path) -> dict:
 
 
 def append(path: Path, event: str, run_id: str, **details) -> None:
+    append_row(path, {"event": event, "run_id": run_id, "observed_ns": time.time_ns(), **details})
+
+
+def append_row(path: Path, row: dict) -> None:
+    """`row` appended to the private journal `path` and durable (its file and directory synced) before returning."""
     descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "ab") as stream:
-        stream.write(encode({"event": event, "run_id": run_id, "observed_ns": time.time_ns(), **details}))
+        stream.write(encode(row))
         stream.flush()
         os.fsync(stream.fileno())
     fsync_parent(path)

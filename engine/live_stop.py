@@ -6,6 +6,10 @@ PASSING = frozenset({"interrupted", "rewarming"})
 # The reasons a run stops for without having failed; any other fails it (engine.live_session, engine.live_brake,
 # engine.live_source), also when a later start finishes the stop.
 UNFAILED = frozenset({"requested", "duration", "drawdown", "source_shutdown"})
+# The runner's events after which the run is over; a run whose latest start ended in none of them (interrupted, held
+# until flat, or killed without a word), with no stop asked for and whose runner did not end by itself in failure,
+# starts again as itself, keeping its slot, positions and exchange stops.
+ENDED_EVENTS = frozenset({"clean_stop", "reconciled_flat", "venue_flat", "reconcile_stopped", "unresolved"})
 
 
 def begun_stop(rows: list[dict]) -> str | None:

@@ -109,7 +109,7 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
         expected_mounts = {"/reports": (str((directory / "egress").resolve()), True)}
         expected_command = ["-m", "engine.egress", *egress_argv(manifest)]
     else:
-        if role != "runner" or mode not in ("preflight", "run", "reconcile") or not credentials_path:
+        if role != "runner" or mode not in state.MODES or not credentials_path:
             raise state.fail("LIVE_IDENTITY_CHANGED", "the retained launch lacks its complete execution binding")
         expected_mounts = {"/inputs": (str((directory / "inputs").resolve()), False),
                            "/reports": (str((directory / "out").resolve()), True),

@@ -20,7 +20,7 @@ from typing import Any
 
 from engine.config import Refusal as EngineRefusal
 from engine.live_errors import LiveRefusal
-from engine.live_stop import begun_stop, first_stop
+from engine.live_stop import ENDED_EVENTS, begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
 from ledger import db, strategies
 from shared.errors import Refusal
@@ -39,10 +39,6 @@ UNRESOLVED_NOTE = ("Exposure may remain at Binance and nothing will close it: fo
                    "live/README.md now (live stop, close and cancel at Binance, then Reconcile account on the "
                    "Live page).")
 REPEATABLE = {"preflight_complete", "preflight_failed"}  # no slot and no order: this run may still start
-# The runner's events that end a run (engine.live.ENDED_EVENTS). An armed run whose latest start ended in none of them,
-# with no stop asked for, and whose runner did not end by itself in failure, was interrupted: it keeps its slot,
-# positions and exchange stops, and starts again as itself.
-RUN_ENDED = frozenset({"clean_stop", "reconciled_flat", "venue_flat", "reconcile_stopped", "unresolved"})
 # The runner's own exit statuses for a failure (1) and a refusal (2), engine.live.main. A start that ended so decided
 # to end, even where it could write no ending event (a refusal before its journal, a failed write); a killed runner
 # (137 and other signal statuses) and one that gives the start back (3) did not.
@@ -124,7 +120,7 @@ def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> b
         return False
     if actual is not None and actual["State"].get("ExitCode") in FAILED_EXITS:
         return False
-    return not any(row.get("event") in RUN_ENDED for row in _since(directory, launch))
+    return not any(row.get("event") in ENDED_EVENTS for row in _since(directory, launch))
 
 
 def _since(directory: Path, launch: dict) -> list[dict]:
@@ -575,7 +571,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     """Start the run's runner once. `launch_requested` (with `request_id`) is durable before `docker run`, so the same
     request never starts a second one (sent_locked). While the latest launch's container cannot be found and was not
     recycled, nothing new is launched: it may still be alive."""
-    if mode not in ("preflight", "run", "reconcile"):
+    if mode not in state.MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     directory, manifest = read_manifest(root, run_id)
     if mode == "run" and not manifest["evidence"]:
