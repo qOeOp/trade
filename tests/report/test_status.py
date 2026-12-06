@@ -245,6 +245,9 @@ class MultipleTestingTests(unittest.TestCase):
         self.assertAlmostEqual(correlation.effective_trials(found, 10), 5.8)
         self.assertIsNone(correlation.mean_correlation([x, w]), "no pair with two common days")
         self.assertIsNone(correlation.mean_correlation([x, {1: 0.0, 2: 0.0, 3: 0.0}]), "a constant side has no correlation")
+        flat = {day: 0.1 for day in range(30)}  # centring 0.1 leaves a residue, not exact zeros (#4686)
+        self.assertIsNone(correlation.mean_correlation([flat, dict(flat)]), "two constant non-zero sides")
+        self.assertIsNone(correlation.mean_correlation([flat, {day: float(day % 7) for day in range(30)}]))
 
     def test_effective_trials_stay_between_one_and_the_trial_count(self):
         self.assertEqual(correlation.effective_trials(1.0, 30), 1.0, "perfectly correlated trials are one")

@@ -297,7 +297,7 @@ def deflated_sharpe(returns: Sequence[float], trials: float | None, variance: fl
     values = np.asarray(returns, dtype=float)
     centred = values - values.mean()
     spread = float(np.sqrt((centred @ centred) / len(values)))
-    serial = serial_factor(values.tolist()) if spread else None
+    serial = serial_factor(values.tolist()) if spread and values.min() != values.max() else None  # centring leaves residue
     if serial is None:
         return None
     return deflated_sharpe_of(float(values.mean()) / statistics.stdev(values.tolist()),
