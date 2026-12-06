@@ -3,7 +3,8 @@ import { Command } from "cmdk";
 import { ACTIVE } from "../model/chain";
 import type { LineageWidget } from "../model/types";
 import { useAtom } from "../state/atom";
-import { showVersion } from "../state/navigate";
+import { useSnapshot } from "../state/market";
+import { showCoin, showVersion } from "../state/navigate";
 import { useSelection } from "../state/selection";
 import { paletteOpen } from "../state/shell";
 import { isStopping, startDialog, starting, stopDialog, stopping, usePaperRuns, usePaperService } from "../state/paper";
@@ -17,7 +18,10 @@ import { returnFocus } from "./returnFocus";
 const ITEM = "flex cursor-pointer items-center gap-3 rounded-control px-2 py-1";
 const versionValue = (n: LineageWidget["nodes"][number]) => `${n.id} ${n.trials.join(" ")} ${n.change ?? ""}`;
 
-/** ⌘K: jump to any version by name or by what it changed, or run a command. "Run paper…" opens a second
+/** ⌘K: jump to any version by name or by what it changed, to a contract of the Market snapshot already read
+ *  (by symbol, base or coin name; none while no snapshot is read), or run a command. Contracts show once
+ *  something is typed, above the versions: cmdk keeps its groups in order (it sorts only within one), and a
+ *  version's long text matches almost any query loosely. "Run paper…" opens a second
  *  page, as cmdk's nested pages: the versions not running paper to pick from, the selected one first;
  *  Backspace on an empty query goes back. */
 export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; actions: readonly Action[] }) {
@@ -25,6 +29,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
   const [page, setPage] = useState<"paper" | null>(null), [query, setQuery] = useState("");
   useEffect(() => { if (!open) { setPage(null); setQuery(""); } }, [open]);
   useEffect(() => returnFocus(paletteOpen), []);
+  const coins = useSnapshot()?.coins ?? [];
   const nodes = useMemo(() => [...(lineage?.nodes ?? [])].sort((a, b) => (b.x ?? -1) - (a.x ?? -1)), [lineage]);
   const close = (run: () => void) => () => { paletteOpen.set(false); run(); };
   const paper = usePaperService() === "present";
@@ -38,7 +43,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
     <Command.Dialog open={open} onOpenChange={paletteOpen.set} label="Go to a version or run a command" onKeyDown={back}
                     overlayClassName={SCRIM}
                     contentClassName="fixed left-1/2 top-[14%] z-50 w-[640px] max-w-[calc(100vw-32px)] -translate-x-1/2 overflow-hidden rounded-popup border border-popup-border bg-popup shadow-popup">
-      <Command.Input value={query} onValueChange={setQuery} placeholder={page ? "Run paper on which version…" : "Version, change or command…"} autoFocus
+      <Command.Input value={query} onValueChange={setQuery} placeholder={page ? "Run paper on which version…" : coins.length ? "Version, contract or command…" : "Version, change or command…"} autoFocus
                      className="w-full border-b border-line bg-transparent px-3 py-2 text-ui outline-none" />
       <Command.List className="max-h-96 overflow-auto p-1 text-dense">
         {page === "paper" ? (<>
@@ -52,7 +57,7 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
             ))}
           </Command.Group>
         </>) : (<>
-        <Command.Empty className="px-3 py-6 text-center text-fg-faint">No matching version or command</Command.Empty>
+        <Command.Empty className="px-3 py-6 text-center text-fg-faint">No matching {coins.length ? "version, contract" : "version"} or command</Command.Empty>
         <Command.Group heading="Commands">
           {actions.filter((a) => a.id !== "palette").map((a) => (
             <Command.Item key={a.id} onSelect={close(a.run)} className="flex cursor-pointer items-center rounded-control px-2 py-1.5 text-fg-muted">
@@ -72,6 +77,17 @@ export function CommandPalette({ lineage, actions }: { lineage?: LineageWidget; 
                 Run paper…<span className="ml-auto text-small text-fg-faint">{plural(idle.length, "version")} not running</span>
               </Command.Item>
             )}
+          </Command.Group>
+        )}
+        {query && coins.length > 0 && (
+          <Command.Group heading={`Contracts · ${coins.length}`}>
+            {coins.map((c) => (
+              <Command.Item key={c.symbol} value={`${c.symbol} ${c.base} ${c.name}`} onSelect={close(() => showCoin(c.symbol))} className={ITEM}>
+                <span className="shrink-0">{c.base}</span>
+                <span className="min-w-0 flex-1 truncate text-small text-fg-faint">{c.name}</span>
+                <span className="shrink-0 text-small text-fg-faint">{c.symbol}</span>
+              </Command.Item>
+            ))}
           </Command.Group>
         )}
         <Command.Group heading={`Versions · ${nodes.length}`}>
