@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 from engine.config import utc_text
-from replay import comparison, rerun
+from replay import comparison, equity, rerun
 
 
 MINUTE = comparison.MINUTE_NS
@@ -452,6 +452,57 @@ class Attribution(unittest.TestCase):
             group = compared(bracket("p", close_of(1), close_of(1), "P"), bracket("r", close_of(1), close_of(1), "R"),
                              settlements=settlements)["groups"][0]
         self.assertEqual((group["stage"], group["funding"]), ("funding", {"run": "-0.01", "replay": "-0.02"}))
+
+
+class ReplayFunding(unittest.TestCase):
+    """The replay's side of the funding stage: what its positions.csv rows list as FUNDING adjustments."""
+
+    def funding(self, rows: dict[str, list[dict] | str]) -> dict[str, Decimal]:
+        with tempfile.TemporaryDirectory() as tmp:
+            lines = ["position_id,adjustments"] + [
+                f'{position},"{adjustments if isinstance(adjustments, str) else repr(adjustments)}"'
+                for position, adjustments in rows.items()]
+            (Path(tmp) / "positions.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return comparison.replay_funding(Path(tmp))
+
+    def test_a_positions_funding_adjustments_sum_with_their_signs_and_nothing_else_counts(self):
+        # Paid while long, received after the flip to short; the commission is not funding.
+        flipped = [{"adjustment_type": "FUNDING", "pnl_change": "-0.0125 USDT"},
+                   {"adjustment_type": "COMMISSION", "pnl_change": "-0.50 USDT"},
+                   {"adjustment_type": "FUNDING", "pnl_change": "0.0300 USDT"}]
+        self.assertEqual(self.funding({"P1": flipped, "P2": [{"adjustment_type": "FUNDING", "pnl_change": "0.01"}]}),
+                         {"P1": Decimal("0.0175"), "P2": Decimal("0.01")})
+
+    def test_a_funding_adjustment_without_an_amount_counts_as_zero(self):
+        missing = [{"adjustment_type": "FUNDING", "pnl_change": None},
+                   {"adjustment_type": "FUNDING", "pnl_change": "-0.02 USDT"}]
+        self.assertEqual(self.funding({"P1": missing, "P2": [{"adjustment_type": "FUNDING"}]}),
+                         {"P1": Decimal("-0.02"), "P2": Decimal(0)})
+
+    def test_no_position_or_no_funding_has_no_entry(self):
+        self.assertEqual(self.funding({"P1": [], "P2": "", "P3": [{"adjustment_type": "COMMISSION",
+                                                                   "pnl_change": "-0.5 USDT"}]}), {})
+        self.assertEqual(comparison.replay_funding(None), {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(comparison.replay_funding(Path(tmp)), {})
+
+
+class EquityOrdersDiffer(unittest.TestCase):
+    """An equity difference follows a differing group only by a fill either side counted in the minute by then."""
+
+    def cause(self, run_fill: int | None, replay_fill: int | None) -> str:
+        sides = {side: {"order": f"{side}-E", "fill": None if at is None else {"ts_ns": at}}
+                 for side, at in (("run", run_fill), ("replay", replay_fill))}
+        compared = [{"class": "differs", "orders": [sides]}]
+        return equity.equity_differences([(START, Decimal(101))], {START: Decimal(100)}, compared, {})[0]["cause"]
+
+    def test_a_fill_by_either_sides_cut_and_none_after_it(self):
+        run_cut, replay_cut = START + MINUTE, START + MINUTE - 10**6  # the minute's end; its bar's close
+        self.assertEqual(self.cause(run_cut, None), "orders_differ")
+        self.assertEqual(self.cause(None, replay_cut), "orders_differ")
+        self.assertEqual(self.cause(run_cut + 1, replay_cut + 1), "unexplained")
+        self.assertEqual(self.cause(None, replay_cut + 1), "unexplained")
+        self.assertEqual(self.cause(None, None), "unexplained")
 
 
 class Warmup(unittest.TestCase):
