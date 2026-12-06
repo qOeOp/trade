@@ -24,7 +24,7 @@ const { namespace } = loader({ stubs: {
   react, cmdk: { Command: new Proxy(empty, { get: () => empty }) },
   "state/atom": { atom: atomOf, useAtom: (a) => a.get() },
   "state/shell": { paletteOpen, activeIsland: atomOf("editor") },
-  "state/navigate": { showVersion() {} }, "state/selection": { useSelection: () => null },
+  "state/navigate": { showVersion() {}, showCoin() {} }, "state/market": { useSnapshot: () => null }, "state/selection": { useSelection: () => null },
   "state/paper": { isStopping: () => false, startDialog: {}, starting: atomOf(new Map()), stopDialog: {}, stopping: atomOf(new Set()),
     usePaperRuns: () => null, usePaperService: () => "absent" },
   "widgets/VersionLine": { VersionLine: empty }, "ui/PanelHeader": { PanelHeader: empty }, "ui/ScrollArea": { ScrollArea: empty },

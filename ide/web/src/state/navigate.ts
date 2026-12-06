@@ -1,8 +1,10 @@
 // Going from one page to another to show something: a version link (an Agent answer, the command palette)
-// shows the version on the canvas, from any page; a replay picked in Details shows its backtest on the Runs page.
+// shows the version on the canvas, from any page; a replay picked in Details shows its backtest on the Runs page;
+// a contract picked in the command palette shows its details on the Market page.
 import { showLineage } from "./editors";
+import { marketCoin } from "./market";
 import { select } from "./selection";
-import { shell, showRunsPage } from "./shell";
+import { shell, showMarketPage, showRunsPage } from "./shell";
 import { chooseTrial } from "./stage";
 
 /** Selects `id` and brings it into view on the canvas, leaving the Market, Runs or History page for it. */
@@ -15,4 +17,10 @@ export function showVersion(id: string): void {
 export function showTrial(trial: number): void {
   chooseTrial(trial);
   showRunsPage();
+}
+
+/** Shows contract `symbol`'s details on the Market page. */
+export function showCoin(symbol: string): void {
+  marketCoin.set(symbol);
+  showMarketPage();
 }
