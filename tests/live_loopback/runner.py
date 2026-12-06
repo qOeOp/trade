@@ -1,8 +1,8 @@
 """The product's Live runner (engine.live.main) with the Binance origins of one environment pointed at the loopback fake
 venue.
 
-`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] -- <engine.live
-arguments>`
+`python -m tests.live_loopback.runner --http ORIGIN --ws ORIGIN --environment ENV [--memory-cache] [--spend PATH] --
+<engine.live arguments>`
 
 Only destinations change, and only ENV's: Nautilus's Binance data and execution clients built for ENV's native
 environment get the fake's `base_url_http` and `base_url_ws`, and ENV's hosts in engine.live_venue.VENUES (the account
@@ -10,7 +10,9 @@ reader, the klines and funding reads, the kline side connection) the fake's orig
 environment's hosts all point at a closed port, so a run that reached for them could not work. The metrics reads
 (production's REST host in either environment, engine.metrics) get the fake's origin too. `--memory-cache` stands in for the runtime image's Redis child where the
 host has none: Nautilus keeps its cache in memory and the health probe always passes, so a test with it says nothing
-about persistence. Orders, fills, reconciliation, risk and every product check run unchanged.
+about persistence. `--spend PATH`: once PATH exists, the process spends a warm-up's half of Binance's minute
+(engine.rest_pace) on klines reads it never sends, then writes PATH.spent. Orders, fills, reconciliation, risk and every
+product check run unchanged.
 """
 
 from __future__ import annotations
@@ -20,8 +22,11 @@ if __name__ == "__main__":
     block()  # as engine.live does, before Nautilus starts any thread
 
 import argparse
+from pathlib import Path
 import socket
 import sys
+import threading
+import time
 import traceback
 from unittest import mock
 
@@ -97,17 +102,30 @@ def patches(http: str, ws: str, environment: str, memory_cache: bool) -> list:
     return found
 
 
+def spend_when(path: Path, http: str) -> None:
+    """Spend a warm-up's 1 200 of the minute once `path` exists, as engine.klines counts its reads (weight 10 each)."""
+    from engine import rest_pace
+    while not path.exists():
+        time.sleep(0.2)
+    for _ in range(rest_pace.WEIGHT_PER_MINUTE // 10):
+        rest_pace.take(f"{http}/fapi/v1/klines?symbol=SPENTUSDT&interval=1m&limit=1500")
+    path.with_name(path.name + ".spent").touch()
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--http", required=True)
     parser.add_argument("--ws", required=True)
     parser.add_argument("--environment", required=True)
     parser.add_argument("--memory-cache", action="store_true")
+    parser.add_argument("--spend", type=Path)
     parser.add_argument("rest", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     socket.setdefaulttimeout(None)
     from engine import live
     applied = patches(args.http, args.ws, args.environment, args.memory_cache)
+    if args.spend is not None:
+        threading.Thread(target=spend_when, args=(args.spend, args.http), name="loopback-spend", daemon=True).start()
     for patch in applied:
         patch.start()
     execute = live.execute

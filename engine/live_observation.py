@@ -9,11 +9,24 @@ from nautilus_trader.trading import Strategy
 from engine.live_errors import LiveRefusal as Refusal
 
 
-@dataclass(frozen=True)
+# engine.rest_pace's window: the longest an observation waits for room in Binance's minute before its first read.
+PACE_SECONDS = 60
+
+
+@dataclass
 class AccountObservation:
+    """An observation answers within 30 s of its first read (`begun`), which waits until Binance's minute has room for
+    all its reads, at most PACE_SECONDS after it was asked (`asked`): the wait for room is no read (#4713; the owner,
+    2026-12-07)."""
     purpose: str
-    deadline: float
     result: Future
+    asked: float
+    begun: float | None = None  # set by the worker, once; read by the Observer
+
+    @property
+    def deadline(self) -> float:
+        begun = self.begun
+        return (self.asked + PACE_SECONDS if begun is None else begun) + 30
 
 
 CLOCKED = frozenset({"entry", "compare"})
@@ -28,6 +41,8 @@ def observe_account(session, purpose: str) -> AccountObservation:
         if not future.set_running_or_notify_cancel():
             return
         try:
+            reader.wait_room(symbols, fees=purpose == "connected", clock=purpose in CLOCKED, wallet=purpose == "brake")
+            observation.begun = time.monotonic()
             # An entry's read and the connection's comparison also bound the clock (design §3.9, require_clock).
             clock = reader.clock() if purpose in CLOCKED else None
             snapshot = reader.wallet() if purpose == "brake" else reader.snapshot(symbols, fees=purpose == "connected")
@@ -38,7 +53,7 @@ def observe_account(session, purpose: str) -> AccountObservation:
         else:
             future.set_result(snapshot)
 
-    observation = AccountObservation(purpose, time.monotonic() + 30, future)
+    observation = AccountObservation(purpose, future, time.monotonic())
     # The worker holds no Session, strategy, order or native object: only the reader and the symbols. A late HTTP
     # response cannot re-arm the run, and shutdown never joins this read-only task.
     threading.Thread(target=read, name="live-account-observation", daemon=True).start()
@@ -72,7 +87,8 @@ def observed_account(session, purpose: str, observation: AccountObservation | No
     if observation is None or observation.purpose != purpose:
         raise Refusal("LIVE_CONNECTION_UNVERIFIED", "the account observation does not match this operation")
     if time.monotonic() > observation.deadline:
-        raise Refusal("LIVE_OBSERVATION_STALE", "the account observation did not complete within 30 seconds")
+        raise Refusal("LIVE_OBSERVATION_STALE", "the account observation did not complete within 30 seconds of its "
+                                                "first read")
     if not observation.result.done():
         return None
     return observation.result.result()

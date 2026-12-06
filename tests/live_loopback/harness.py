@@ -129,7 +129,8 @@ class Loopback:
         """`file_size_limit`: RLIMIT_FSIZE for the runner, a full disk for every file it writes (Python ignores
         SIGXFSZ, so a write past it fails with EFBIG)."""
         command = [sys.executable, "-m", "tests.live_loopback.runner", "--http", self.venue.http_origin,
-                   "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []), "--",
+                   "--ws", self.venue.ws_origin, "--environment", self.environment, *(["--memory-cache"] if MEMORY_CACHE else []),
+                   "--spend", str(self.root / "spend"), "--",
                    "--manifest", str(self.root / "manifest.json"), "--credentials-file",
                    str(self.credentials_file), "--output", str(self.output), "--mode", mode]
         environment = {key: value for key, value in os.environ.items()
@@ -144,6 +145,11 @@ class Loopback:
 
         self.process = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=self.stdout,
                                         stderr=subprocess.STDOUT, text=True, preexec_fn=limit)
+
+    def spend_warm_up(self) -> None:
+        """Have the runner spend a warm-up's half of Binance's minute now (runner --spend); returns once it has."""
+        (self.root / "spend").touch()
+        self.wait(lambda: (self.root / "spend.spent").exists(), timeout=90, what="the warm-up's weight spent")
 
     def stop(self) -> None:
         """What `live stop` asks: the STOP file, which the runner observes."""

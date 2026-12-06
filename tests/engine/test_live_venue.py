@@ -79,15 +79,16 @@ def two_contracts():
 ERROR_ANSWER = {"code": -1003, "msg": "Too many requests."}
 
 
-def answering_200(server_time=None, exchange_info=None) -> BinanceReadOnly:
+def answering_200(server_time=None, exchange_info=None, **wrong) -> BinanceReadOnly:
     """The real read-only client over a venue that answers every GET with HTTP 200 and fixture()'s account, except
-    for the answers given here: the venue's time, or its instrument list."""
+    for the answers given here: the venue's time, its instrument list, or its `settings` or `marks`."""
     snapshot, _ = fixture()
     details = snapshot["symbols"]["BTCUSDT"]
     answers = {"/fapi/v2/account": snapshot["account"], "/fapi/v1/accountConfig": snapshot["config"],
                "/fapi/v3/positionRisk": [], "/fapi/v1/openOrders": [], "/fapi/v1/openAlgoOrders": [],
                "/fapi/v1/exchangeInfo": exchange_info or {"symbols": [{"symbol": "BTCUSDT", **details["instrument"]}]},
-               "/fapi/v1/symbolConfig": details["config"], "/fapi/v1/premiumIndex": details["mark"],
+               "/fapi/v1/symbolConfig": wrong.get("settings", details["config"]),
+               "/fapi/v1/premiumIndex": wrong.get("marks", [{"symbol": "BTCUSDT", **details["mark"]}]),
                "/fapi/v1/commissionRate": {}}
 
     def respond(request, timeout):
@@ -149,6 +150,8 @@ class LiveClockTest(unittest.TestCase):
             "a signed request's timestamp": lambda wrong: answering_200(server_time=wrong).get("/fapi/v2/account"),
             "the clock": lambda wrong: answering_200(server_time=wrong).clock(),
             "the instrument list": lambda wrong: answering_200(exchange_info=wrong).snapshot(["BTCUSDT"]),
+            "the contracts' settings": lambda wrong: answering_200(settings=wrong).snapshot(["BTCUSDT"]),
+            "the marks": lambda wrong: answering_200(marks=wrong).snapshot(["BTCUSDT"]),
         }
         for name, read in reads.items():
             for wrong in (ERROR_ANSWER, ["unexpected"], {"symbols": [{"pair": "BTCUSDT"}]}, {"symbols": [None]}):
@@ -479,7 +482,7 @@ class ReadOnlyVenueTest(unittest.TestCase):
                      "/fapi/v3/positionRisk": [], "/fapi/v1/openOrders": [],
                      "/fapi/v1/openAlgoOrders": [],
                      "/fapi/v1/exchangeInfo": {"symbols": [{"symbol": "BTCUSDT"}]},
-                     "/fapi/v1/symbolConfig": [], "/fapi/v1/premiumIndex": {},
+                     "/fapi/v1/symbolConfig": [], "/fapi/v1/premiumIndex": [{"symbol": "BTCUSDT"}],
                      "/fapi/v1/commissionRate": {}}
         with patch.object(client, "get", side_effect=lambda path, **_: responses[path]) as get:
             snapshot = client.snapshot(["BTCUSDT"])
@@ -507,9 +510,10 @@ class ReadOnlyVenueTest(unittest.TestCase):
 
 
 class ReadWeightTest(unittest.TestCase):
-    """Account reads weigh what Binance counts (#4225) and wait for its 2 400 a minute, beside the warm-up's half."""
+    """Account reads weigh what Binance counts (#4225) and wait for its 2 400 a minute, beside the warm-up's half; an
+    observation weighs the same for any number of contracts, so pacing never holds it past its 30 s (#4682)."""
 
-    SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT"]
+    SYMBOLS = [f"C{number}USDT" for number in range(100)]
 
     def setUp(self):
         rest_pace.clear()
@@ -530,44 +534,77 @@ class ReadWeightTest(unittest.TestCase):
         answers = {"/fapi/v2/account": snapshot["account"], "/fapi/v1/accountConfig": snapshot["config"],
                    "/fapi/v3/positionRisk": [], "/fapi/v1/openOrders": [], "/fapi/v1/openAlgoOrders": [],
                    "/fapi/v1/exchangeInfo": {"symbols": [{"symbol": name} for name in self.SYMBOLS]},
-                   "/fapi/v1/symbolConfig": details["config"], "/fapi/v1/premiumIndex": details["mark"],
+                   "/fapi/v1/symbolConfig": [{**details["config"][0], "symbol": name} for name in self.SYMBOLS],
+                   "/fapi/v1/premiumIndex": [{**details["mark"], "symbol": name} for name in self.SYMBOLS],
                    "/fapi/v1/commissionRate": {"makerCommissionRate": "0.0002", "takerCommissionRate": "0.0005"},
                    BinanceReadOnly.TIME: {"serverTime": 1}}
-        # Binance's published weights, independent of engine.rest_pace's table
-        weights = {"/fapi/v2/account": 5, "/fapi/v1/accountConfig": 5, "/fapi/v3/positionRisk": 5,
-                   "/fapi/v1/symbolConfig": 5, "/fapi/v1/commissionRate": 20, "/fapi/v1/openOrders": 40,
-                   "/fapi/v1/openAlgoOrders": 40, "/fapi/v1/premiumIndex": 1}
+        # Binance's published weights (with a symbol, without one), independent of engine.rest_pace's table
+        weights = {"/fapi/v2/account": (5, 5), "/fapi/v1/accountConfig": (5, 5), "/fapi/v3/positionRisk": (5, 5),
+                   "/fapi/v1/symbolConfig": (5, 5), "/fapi/v1/commissionRate": (20, 20),
+                   "/fapi/v1/openOrders": (1, 40), "/fapi/v1/openAlgoOrders": (1, 40), "/fapi/v1/premiumIndex": (1, 10)}
 
         def respond(request, timeout):
             parts = urllib.parse.urlsplit(request.full_url)
-            self.sent.append((self.now, parts.path, weights.get(parts.path, 1)))
+            weight = weights.get(parts.path, (1, 1))[0 if "symbol" in urllib.parse.parse_qs(parts.query) else 1]
+            self.sent.append((self.now, parts.path, weight))
             return io.BytesIO(json.dumps(answers[parts.path]).encode())
 
         client = BinanceReadOnly(Credentials("test-key", "test-secret"))
         client.opener = SimpleNamespace(open=respond)
         return client
 
-    def test_entry_reads_stay_within_half_the_minutes_weight_and_each_answers_together(self):
-        client = self.client()
-        for _ in range(20):  # a burst of entries, each with its own account read
+    def warm_up(self):
+        """The warm-up's klines spend their half of the minute."""
+        for _ in range(rest_pace.WEIGHT_PER_MINUTE // 2):
+            rest_pace.take("https://fapi.binance.com/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=499")
+
+    def observe(self, client, symbols, **options) -> dict:
+        """One observation's snapshot: its reads answer together and begin within its 30 s."""
+        first, asked = len(self.sent), self.now
+        snapshot = client.snapshot(symbols, **options)
+        self.assertEqual(len({at for at, _, _ in self.sent[first:]}), 1)
+        self.assertLess(self.sent[first][0] - asked, 30)
+        return snapshot
+
+    def test_an_observation_weighs_the_same_for_one_contract_or_a_hundred(self):
+        for symbols in (self.SYMBOLS[:1], self.SYMBOLS):
+            rest_pace.clear()
             first = len(self.sent)
-            snapshot = client.snapshot(self.SYMBOLS)
-            self.assertNotIn("commission", snapshot["symbols"]["BTCUSDT"])
-            # one observation's reads are answered together: pacing waits before the first, never between them
-            self.assertEqual(len({at for at, _, _ in self.sent[first:]}), 1)
+            snapshot = self.client().snapshot(symbols)
+            self.assertEqual(sorted(snapshot["symbols"]), sorted(symbols))
+            self.assertEqual(snapshot["symbols"][symbols[-1]]["config"][0]["symbol"], symbols[-1])
+            self.assertEqual(snapshot["symbols"][symbols[-1]]["mark"]["symbol"], symbols[-1])
+            self.assertEqual(sum(weight for _, _, weight in self.sent[first:]), 117)
+
+    def test_twelve_entries_on_fifteen_contracts_answer_at_once_and_a_longer_burst_is_spread(self):
+        client = self.client()
+        symbols = self.SYMBOLS[:15]
+        for _ in range(12):  # twelve entries on one bar close (#4682), each with its own account read, unpaced
+            self.assertNotIn("commission", self.observe(client, symbols)["symbols"][symbols[0]])
+        self.assertEqual(self.now, 0)
+        for _ in range(30):  # past 2 400 a minute the reads wait (their 30 s counts the wait: #4682's leftover case)
+            client.snapshot(symbols)
         heaviest = max(sum(weight for at, _, weight in self.sent if begin <= at < begin + 60)
                        for begin, _, _ in self.sent)
         self.assertLessEqual(heaviest, 2400)  # Binance's, per IP
         self.assertGreaterEqual(self.now, 60)  # the burst was spread, not sent at once
         self.assertNotIn("/fapi/v1/commissionRate", [path for _, path, _ in self.sent])
 
-    def test_a_starts_read_records_each_contracts_commission_unheld_by_a_warm_up(self):
-        for _ in range(rest_pace.WEIGHT_PER_MINUTE // 2):  # the warm-up's klines spent their half of the minute
-            rest_pace.take("https://fapi.binance.com/fapi/v1/klines?symbol=AAAUSDT&interval=1m&limit=499")
-        snapshot = self.client().snapshot(self.SYMBOLS, fees=True)
-        self.assertEqual(snapshot["symbols"]["DOGEUSDT"]["commission"]["takerCommissionRate"], "0.0005")
-        self.assertEqual(sum(weight for _, _, weight in self.sent), 101 + 28 * len(self.SYMBOLS))
-        self.assertEqual({at for at, _, _ in self.sent}, {0.0})
+    def test_a_process_reads_each_commission_once_before_its_starts_account_and_records_it_again(self):
+        client = self.client()
+        snapshot = client.snapshot(self.SYMBOLS, fees=True)  # the start's read: no warm-up yet, no 30 s on its rates
+        self.assertEqual(snapshot["symbols"]["C99USDT"]["commission"]["takerCommissionRate"], "0.0005")
+        paths = [path for _, path, _ in self.sent]
+        self.assertEqual(paths.count("/fapi/v1/commissionRate"), len(self.SYMBOLS))
+        # every rate before the account read whose time the 30 s count from (observed_ns)
+        self.assertLess(max(i for i, path in enumerate(paths) if path == "/fapi/v1/commissionRate"),
+                        paths.index("/fapi/v2/account"))
+        self.now += 60
+        self.warm_up()
+        first = len(self.sent)
+        connected = self.observe(client, self.SYMBOLS, fees=True)  # the connected start's, beside a whole warm-up
+        self.assertEqual(connected["symbols"]["C0USDT"]["commission"], snapshot["symbols"]["C0USDT"]["commission"])
+        self.assertEqual(sum(weight for _, _, weight in self.sent[first:]), 117)
 
 
 class ReadRetryTest(unittest.TestCase):

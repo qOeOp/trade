@@ -39,6 +39,9 @@ class FixtureReader:
     def clock(self):
         return venue_clock()
 
+    def wait_room(self, symbols, **_):
+        pass
+
     def snapshot(self, symbols, fees=False):
         self.calls.append(tuple(symbols))
         return {

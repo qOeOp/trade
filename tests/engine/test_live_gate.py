@@ -935,7 +935,7 @@ class GateTests(unittest.TestCase):
             pending = self.pending(time.time_ns())
             session.pending_entries.append(pending)
             read: Future = Future()
-            session.account_observation = live_observation.AccountObservation("entry", time.monotonic() + 30, read)
+            session.account_observation = live_observation.AccountObservation("entry", read, time.monotonic(), time.monotonic())
             return session, pending, read
 
         # The entry's own read and, with that read still under way, a comparison find ETHUSDT TRADING again.
