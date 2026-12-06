@@ -34,6 +34,7 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 | 日志 `metrics` 行（`wall_ns`、`instrument_id`、`ts_event`、持仓量与三个多空比，不存 `ts_init`） | `paper compare` → `replay.comparison.compare_metrics`：缺失、数值不同、迟到 | Feed 实际交给源的行与时刻 | REST 只留 30 天且给最终值；只存摘要定位不到行 | 2026-11-15 用户授权加这个字段，并要求 Paper 与 Live 同样比较（记录里没有原话） |
 | 日志 `metrics_unsubscribed` 行（`wall_ns`、`instrument_id`） | 同上，按退订切分跟随区间 | 源何时不再要 metrics | 不记就把退订后的档案行全算成缺失；截在最后收到的一行会藏住真缺的尾部 | 同上 |
 | 日志 `late_aggregate` 行（`wall_ns` 收到时刻、`bar_type`、`ts_event`），只在源收到的聚合时间 K 线比它的桶末晚 60 秒以上时写；与 Live 同一函数写出（`engine.realtime.MarketRows`） | `paper compare` → `replay.comparison.attribute`：差异原因 `late_aggregate`，按合约在 (since, last] 计数；IDE 比较视图 | 主机休眠或 VM 挂起后 rc7 的聚合定时器错位，源按过时的桶做决策；这时一分钟线仍准时 | 一分钟线和档案都看不出聚合 K 线何时送到源；桶末与迟到时长由三列读时推出（`engine.history.bucket_end`），不存；不存价格 | 2026-11-21 用户「批准」，回答“批准新存 late_aggregate 这种行（三列），并给对照加 late_aggregate 原因吗？”（C-142） |
+| `paper_run.config.scope`（`symbols`、`pool`、`last`：启动是按 `--symbols` 点名、取池，还是取候选最后一次研究回放的合约） | `paper start` 的 `op_id` 重试比较：范围不同即 `OP_ID_CONFLICT`，`symbols` 还要合约相同（网页 `paper-web:` 断网重发、命令行 `--op-id`） | 用户这次启动选的合约取法 | 存下的合约、市场日、`universe_rule`、`inputs/universe.json` 与 `op_id` 都只记结果不记取法；合约同时等于池和最后回放时三种启动写出同一行；事后按两个时钟时刻重建池、读当前研究回放是猜测（市场日解析不了、新一代账本、后加的回放都会判不了或判错）；二值“是否点名”分不开池与默认。不加列，存在已有的 `config` JSON 里，`PAPER_SCHEMA_VERSION` 不变 | 2026-12-06 独立子代理审阅（结论：不可派生）；用户「授权 #4637」（#4637） |
 
 ## Live 证据包
 

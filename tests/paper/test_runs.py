@@ -322,8 +322,8 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
     def test_a_start_in_a_months_last_minutes_is_judged_at_the_runners_input_start(self):
         """#4115: the runner takes its input start up to INPUT_START_WITHIN_NS after the start's clock reading. In a
         month's last minutes a named contract the universe holds only until the month's end is refused before the copy;
-        the pool is the members held through that bound, whether next month's pool grows or shrinks, and a retry of
-        the declared pool start replays it (scope_retry rebuilds it the same way)."""
+        the pool is the members held through that bound, whether next month's pool grows or shrinks, and
+        the declaration stores which of the two the start chose (#4637)."""
         nov, dec, jan = (clock.moment_ns(datetime(year, month, 1, tzinfo=UTC)) for year, month in
                          ((2026, 11), (2026, 12), (2027, 1)))
         last, noon = dec - 40 * 10**9, dec - 12 * 3600 * 10**9  # 2026-11-30 23:59:20 and 12:00
@@ -341,11 +341,8 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 except RuntimeError:
                     found = None
                 self.assertEqual(found if found else declare.call_args.args[3], expected)
-        prior = {"market_day": "c" * 32, "created_at": datetime.fromtimestamp((last + 5 * 10**9) / 10**9, UTC),
-                 "symbols": ["BTCUSDT"]}
-        with mock.patch("market.universe.membership_path", return_value=universe), \
-                mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32):
-            self.assertTrue(runs.retry_of(prior, {}, self.research), "the declared pool start replays")
+                if not found:
+                    self.assertEqual(declare.call_args.args[5]["scope"], "symbols" if symbols else "pool")
 
     def test_an_admitted_start_copies_the_source_once(self):
         """The control: the same start, admitted, reaches the copy (and stops at the declaration the test stubs)."""
