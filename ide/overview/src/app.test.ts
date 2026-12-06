@@ -91,8 +91,8 @@ test("minutes: a short or empty page ends the window; at most 32 ended windows a
   assert.equal(asked.length, 2, "one request each");
   asked.length = 0;
   for (let i = 0; i < 33; i++) await minutes.read("BTCUSDT", i * MIN, (i + 1) * MIN);
-  await minutes.read("BTCUSDT", 32 * MIN, 33 * MIN);
-  assert.equal(asked.length, 33, "the newest is still kept");
+  await minutes.read("BTCUSDT", MIN, 2 * MIN);
+  assert.equal(asked.length, 33, "the 32 newest are still kept");
   await minutes.read("BTCUSDT", 0, MIN);
   assert.equal(asked.length, 34, "the oldest was dropped");
 });
