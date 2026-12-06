@@ -13,10 +13,6 @@ dependencies = [
   "pymysql==1.1.2",
 ]
 
-# The command skills write: `uv run --frozen trade <noun> <verb>` in a checkout (`python -m cli.main` is the same).
-[project.scripts]
-trade = "cli.main:main"
-
 # Static checks and tests (quality CI); the images install with --no-dev and do not carry them.
 [dependency-groups]
 dev = [

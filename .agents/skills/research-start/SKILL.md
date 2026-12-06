@@ -5,8 +5,8 @@ description: Starts or resumes strategy research and has the user choose its res
 
 # Research start
 
-Commands are the product CLI, `trade <noun> <verb>` (see `research-round`): `uv run --frozen trade`
-in a checkout of the product's repository. A release of the product ships this skill's `scripts/trade.py`
+Commands are the product CLI, `trade <noun> <verb>` (see `research-round`): `uv run --frozen python -m
+cli.main` in a checkout of the product's repository. A release of the product ships this skill's `scripts/trade.py`
 instead (write it out unchanged first when the skill's files are not on disk): there `trade` is
 `uv run "$TRADE"`, TRADE its path. It needs uv, Docker and Dolt 2.7.2 (`RESEARCH_DOLT_BINARY` or on
 `PATH`), unpacks the product root (its README, `CHANGELOG.md` and the documents skills cite) under
