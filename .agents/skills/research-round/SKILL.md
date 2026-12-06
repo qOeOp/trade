@@ -7,14 +7,14 @@ description: Advances strategy research on a user-selected research line through
 
 Work within the line selected through `research-start`: its starting candidate, development window
 and market day. Choose hypotheses, parents, controls and priorities within that scope. Follow
-AGENTS.md's authority boundaries; stop and explain before a listed action. Position size, per-plan
+the user's reserved actions in research-start's [authority.md](../research-start/references/authority.md); stop and explain before one. Position size, per-plan
 risk and notional limits are your design variables, set in strategy source; changing them needs no
 authority. A sizing value you proposed stays your design variable when the user picks or repeats it,
 never a user constraint.
 
 ## Research loop
 
-Commands run as `uv run --frozen python -m cli.main <noun> <verb> ...`. Each command's `--help`
+Commands run as `trade <noun> <verb> ...` (research-start says what `trade` runs). Each command's `--help`
 states its arguments, what it writes and what it returns.
 Resolve refusals through their `next_actions`, never bypass them. Repair a fixable refusal once,
 as a new revision; the same refusal on that experiment again drops it with a priority judgment
@@ -29,9 +29,9 @@ search for it.
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
 defect, pass the observed behavior and conflicting product contract to `product-doctor` for focused
-diagnosis; attribution may remain unresolved. File a confirmed one as an `agent-finding` issue
-(product-doctor's record.md, Issues) and keep researching on what still works; fix it in the session
-only when it blocks the line's next step.
+diagnosis (without it, to the user); attribution may remain unresolved. Keep researching on what
+still works. In the product's repository, file a confirmed one as an `agent-finding` issue
+(product-doctor's record.md, Issues); fix it in the session only when it blocks the line's next step.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
 liquidation use not yet validated, load `research-start` through the host's skill invocation tool

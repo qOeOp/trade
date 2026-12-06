@@ -10,7 +10,7 @@ Failed prechecks and invalid, failed or unfinished executions receive repair evi
 the original and the remedy, not performance interpretation or negative direction evidence; their
 trials still count. Publish repaired source, precheck and review again, then register anew with
 retry_of only if a registration was consumed. Root repair before its first report follows
-template.md. A retry a product defect blocks waits for its fix on main.
+template.md. A retry a product defect blocks waits for its fix (on main, or in a later release).
 
 ## Causal comparability
 

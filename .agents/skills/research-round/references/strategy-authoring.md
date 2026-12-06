@@ -27,7 +27,7 @@ header template, the entry class, the two hooks and a sizing helper.
   each finding's line) anything reaching past what the engine delivers.
   `self.cache` is read-only: a write fails the run (`CACHE_WRITE`).
 - The runner allocates and configures the strategy
-  ([Native strategy allocation](../../../../engine/README.md#native-strategy-allocation)): `__init__`
+  (`engine/README.md`, Native strategy allocation): `__init__`
   calls `super().__init__()`; never define `__new__` or `on_stop`, nor name `StrategyConfig`.
 - The replay creates one entry-class instance per instrument; all share one fixed-capital Nautilus
   `MARGIN` account (`ACCOUNT_CONTRACT` in `engine/config.py`).
@@ -229,8 +229,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
 ## Verify Nautilus behaviour
 
 Verify uncertain order or event behaviour with a small native probe before relying on it: a script
-in a temporary directory, run on the host with `uv run --frozen --project REPO python
-/tmp/RUNDIR/probe.py` (it imports `engine` and `market`), building a
+in a temporary directory, run on the host with `uv run --frozen --project ROOT python
+/tmp/RUNDIR/probe.py` (it imports `engine` and `market`; ROOT is the product root, research-start), building a
 `BacktestEngine(BacktestEngineConfig())` with one `Strategy()`, an instrument and bars.
 
 ## Publish and precheck

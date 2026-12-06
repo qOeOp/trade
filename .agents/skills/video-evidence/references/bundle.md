@@ -2,7 +2,7 @@
 
 `assets/check_bundle.py` recomputes a video evidence bundle's bindings from its bytes, prints JSON and exits
 1 when any check fails. It writes nothing, needs only Python 3 and `ffmpeg`/`ffprobe`, imports
-nothing from this repository and bounds every subprocess with a timeout. It is the trust boundary of
+nothing beyond Python's standard library and bounds every subprocess with a timeout. It is the trust boundary of
 this skill: the Agent that builds a
 bundle never certifies its own hashes, timestamps, durations, ASR input or citations.
 

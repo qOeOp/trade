@@ -6,50 +6,36 @@ The research-chain site (sources in `docs/rd/`, published at https://qoeop.githu
 
 ## Needs the user's explicit authority
 
+The user's reserved actions for research (real orders, destructive writes, the active ledger or
+market, weakening checks or changing the two research targets, credentials, host configuration) and
+where research data goes are in `.agents/skills/research-start/references/authority.md`, which
+`CLAUDE.md` imports; read it at the start of every session. The engineering items below add to it.
 Stop and ask before any of these:
 
 - Changing the project's fonts. PP Supply Mono is the default for Latin text and numbers in the
   IDE and research-chain site. Keep the existing font assets, family order, and glyph fallbacks.
   Do not replace, remove, or override them, even for a redesign, refactor, or licensing fix,
   without the user's explicit approval for that font change. Report any issue to the user first.
-- Real orders. Live trading on the real Binance account is a product feature the user operates:
-  the user saves the credential and starts each run from the Live page (`live serve` control,
-  `engine.live` runner). An Agent builds and changes Live code but never starts a `live` run, places,
-  changes or cancels a real order, reads or saves an exchange credential, or changes account
-  settings; each real-account trial needs its own scope from the user, who starts it. An Agent may
+- Live trials. The user starts each run from the Live page (`live serve` control, `engine.live`
+  runner); an Agent builds and changes Live code, and each real-account trial needs its own scope
+  from the user, who starts it. An Agent may
   run Live trials on Binance Demo Trading (the `demo` environment, `live/README.md` "Demo") with the
   Demo key the product loads from the main checkout's `.env` (`python3 -m deploy.live_demo up`, a
   workstation control that admits only `demo`); the Agent never reads, prints or stores the value;
   a demo comparison is never evidence that Live and the replay agree. Faults and long runs are tested offline against the
   loopback venue (`tests/live_loopback/`), not on an account. Paper
-  (`engine.paper`: Binance public data, Nautilus Sandbox fills, no credential) needs no authority,
-  and research never uses a credential.
-- Destructive writes: resetting or clearing the Dolt ledger; rewriting or deleting published
-  records or stored runs, old sealed artifacts, database backups, retained runtime images, canonical
-  Catalog inputs or historical receipts.
-- Creating or switching the active ledger or market directory: `ledger init --kind active`,
-  `market init --kind active`, or changing which profile is the active one. Isolated and temporary
-  databases need none. One exception: for a version of a new line (a new minor version before 1.0, a new major
+  (`engine.paper`: Binance public data, Nautilus Sandbox fills, no credential) needs no authority.
+- The active ledger has one exception: for a version of a new line (a new minor version before 1.0, a new major
   one from 1.0), the owner starting the `release` workflow with it is the authority for the cutover
   `deploy/update.sh` and the release host's tick then perform: archive the old ledger and start the line's new one
   as the active ledger; the workstation's new ledger rewrites DoltHub `main` (a force push) only after `main` is
   pushed to the old line's archive branch and that branch's head is verified (`docs/plans/data-generation-in-release-20261123.zh.md`,
   `docs/plans/main-is-the-ledger-in-use-20261123.zh.md`).
-- Weakening (relaxing) an existing refusal or audit check in code, tests, configuration or a
-  skill, or changing either of the user's two research targets (maximum drawdown and minimum annual
-  return), including to get past a failing check. Win rate is a report dimension, not a target.
-  (Fixing verified defects, adding missing validation/refusal guards, and scheduled full-auto
+- Weakening a check covers code, tests, configuration and skills. (Fixing verified defects, adding missing validation/refusal guards, and scheduled full-auto
   product-doctor runs outside the remaining irreversible redlines above do not require per-issue
   authority.)
 - Starting, stopping or restarting Docker Desktop or a deployment's own services (the `trade-ide`
-  compose services, the remote host's), terminating any host process, or changing host
-  configuration: Docker or system settings, credential helpers, the network path, installing or
-  upgrading host tools or plugins.
-- Reading any credential (browser cookies included) other than the research data keys
-  `research-sources` names. Those sit in the main checkout's `.env` beside exchange credentials:
-  read one named value inside the command that uses it, never source or print the file, never
-  echo, log or store a value. Never read `dolt/service.json` under a data directory (passwords) or
-  fetch a running IDE's home page (paper token).
+  compose services, the remote host's) or terminating any host process.
 - Adding a stored field (a ledger or record column, table or stored value): ask for each field after
   the review and record that Code or Agent requires.
 - Tagging a release (`vX.Y.Z`): only a tag on a checked `main` commit reaches the remote host, and
@@ -58,9 +44,6 @@ Stop and ask before any of these:
 Ask in plain terms: name the kind of change (product code and its PR, ledger records, a stored
 field, configuration), what is refused now and what the change will allow, and any way to reach
 the goal without it.
-
-Tests, demos and engineering trials of product code write only to an isolated Dolt database
-(`ledger temp`), never the active ledger: publication is append-only.
 
 ## Code or Agent
 
@@ -76,18 +59,8 @@ Tests, demos and engineering trials of product code write only to an isolated Do
 
 ## Where things go
 
-- Persistent research data lives only in the Dolt ledger (with its `dolt_backup` copy and its public
-  DoltHub copy) and, for market data, the market directory (no copy: it is recomputed from Binance's
-  public archives when lost). The ledger is public, and both hold only what a replay cannot give
-  back (`docs/rd/design-ledger.zh.mdx` lists the kinds); of a third-party video, only its identity,
-  hashes and quoted excerpts. Store each fact once and never what stored data derives. Everything
-  else (drafts, exploratory scripts, replay outputs and native reports, media, derived reports) is a
-  working copy in `/tmp`.
-- Execution records are not research data: the remote host's `paper` database and Live's private
-  root never reach the ledger, DoltHub or Git.
-- Write to the ledger only through the command line `python -m cli.main` (its `replay` commands
-  included), never with direct SQL or another account. No strategy bodies or experiment receipts
-  in Git.
+- Research data: authority.md; `docs/rd/design-ledger.zh.mdx` lists the kinds the ledger holds.
+  Execution records are the remote host's `paper` database and Live's private root.
 - Product and workbench findings: `docs/plans/`. Skills: `.agents/skills/` only (`.claude/skills` is
   a symlink to it), holding runtime content only; evals and how to change a skill: `.agents/README.md`.
 

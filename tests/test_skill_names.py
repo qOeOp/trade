@@ -41,7 +41,8 @@ class CommandLineCallTests(unittest.TestCase):
                              (f"{self.runner} --no-such-option", "has no --no-such-option"),
                              (f"{self.runner} -- --market-root /tmp/m", "has no --market-root"),
                              (f"{self.plain} -- --start T", "takes no runner arguments"),
-                             ("python -m cli.main nosuchnoun verb", "no command")):
+                             ("python -m cli.main nosuchnoun verb", "no command"),
+                             ("trade nosuchnoun verb", "no command")):
             with self.subTest(span=span):
                 self.assertIn(reason, self.check(span) or "")
 
@@ -50,7 +51,7 @@ class CommandLineCallTests(unittest.TestCase):
         noun, verb = call.split()
         other = sorted(o for o in self.tree[noun][verb] if o.startswith("--") and o != "--help" and o not in need)[0]
         given = sorted(need)[0]
-        for span in (f"{call} {other} VALUE", f"python -m cli.main {call}"):
+        for span in (f"{call} {other} VALUE", f"python -m cli.main {call}", f"uv run --frozen trade {call}"):
             with self.subTest(span=span):
                 self.assertIn(f"requires {' or '.join(sorted(need))}",
                               names.check_call(span, self.tree, self.runners, self.runner_options, self.required) or "")

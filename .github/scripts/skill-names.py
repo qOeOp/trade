@@ -2,7 +2,7 @@
 (docs/plans/skill-continuous-audit.zh.md).
 
 Rule 1, on the checked-out tree: a command-line call written in a skill (a code span, or a fenced line starting
-`python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; a
+`trade` or `python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; a
 relative link or references/, templates/ or assets/ path in a skill names a file.
 Rule 2, with --base: no name that skill or eval text cites stops occurring in the repository's other files
 between the base commit and HEAD (a rename or removal that leaves the skills behind); names of the external host
@@ -27,7 +27,7 @@ import sys
 
 SKILLS = ".agents/skills/"
 EVALS = ".agents/evals/"
-PREFIX = re.compile(r"^(?:uv run (?:--frozen )?)?python3? -m cli\.main(?:\s+|$)")
+PREFIX = re.compile(r"^(?:uv run (?:--frozen )?)?(?:trade|python3? -m cli\.main)(?:\s+|$)")
 VERB = re.compile(r"[a-z][a-z-]+")
 SPAN = re.compile(r"`([^`]+)`")
 LINK = re.compile(r"\]\(([\w./#~:-]+)\)")
@@ -154,7 +154,7 @@ def check_path(target: str, source: Path) -> str | None:
 
 
 def fenced_calls(text: str) -> Iterator[tuple[int, str]]:
-    """(line, call) of each `python -m cli.main` call inside fenced blocks, its backslash-continued lines joined."""
+    """(line, call) of each `trade` or `python -m cli.main` call inside fenced blocks, its backslash-continued lines joined."""
     for match in re.finditer(r"```.*?```", text, flags=re.S):
         first = text.count("\n", 0, match.start()) + 1
         rows = match.group(0).split("\n")[1:-1]

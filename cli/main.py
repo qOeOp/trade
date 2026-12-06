@@ -1,7 +1,9 @@
 """The product command line (`cli.main`): noun verb subcommands that print JSON; each command's
 --help states its contract.
 
-    uv run --frozen python -m cli.main <noun> <verb> [options] [-- runner arguments]
+    trade <noun> <verb> [options] [-- runner arguments]
+
+(`uv run --frozen trade` from a checkout, the same as `python -m cli.main`.)
 
 A ledger is named by `--ledger`: a profile file path, or a profile name in the ledger profile
 directory (`TRADE_LEDGER_HOME`, default ~/.local/share/trade/ledgers); without it, the active
@@ -46,7 +48,7 @@ def _contract(reads: str, writes: str, returns: str, refuses: str) -> str:
 
 
 def build_parser() -> Parser:
-    parser = Parser(prog="python -m cli.main", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = Parser(prog="trade", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"trade-research {product_version()}")
     nouns = parser.add_subparsers(dest="noun", required=True, parser_class=Parser)
     verbs = {noun: nouns.add_parser(noun, help=text, description=text).add_subparsers(

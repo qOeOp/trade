@@ -1,6 +1,6 @@
 ---
 name: research-sources
-description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, and before using external data in research.
+description: Searches and reads sources outside the product - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, and before using external data in research.
 ---
 
 # Research sources
@@ -11,15 +11,16 @@ limits and known failures: [papers.md](references/papers.md) for papers,
 
 ## Keys
 
-AGENTS.md says who reads keys and how. This skill uses `OPENALEX_API_KEY`,
-`SEMANTIC_SCHOLAR_API_KEY`, `FRED_API_KEY`, `COINALYZE_API_KEY`, `CRYPTOHFTDATA_API_KEY` and the
-contact address `RESEARCH_CONTACT_EMAIL` (sent only to Crossref; it stays out of Git, as the
-repository is public) from the main checkout's `.env`. Send a key in a header wherever the API accepts one. Run from inside the repository
-checkout; a helper file may define `key`, never hold a value.
+This skill uses `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY`, `FRED_API_KEY`,
+`COINALYZE_API_KEY`, `CRYPTOHFTDATA_API_KEY` and the contact address `RESEARCH_CONTACT_EMAIL` (sent
+only to Crossref; never in Git), each read by `key` inside the command that uses it, from the
+environment, else from the `.env` of the product's main checkout. Never source or print that file,
+echo, log or store a value. Send a key in a header wherever the API accepts one; a helper file may
+define `key`, never hold a value.
 
 ```bash
-ENV="$(git rev-parse --path-format=absolute --git-common-dir)/../.env"
-key() { for n; do sed -n "s/^${n}=//p" "$ENV" | tr -d '"'; done; }
+key() { for n; do printenv "$n" || sed -n "s/^${n}=//p" \
+  "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/../.env" 2>/dev/null | tr -d '"'; done; }
 curl -sS -H "Authorization: Bearer $(key OPENALEX_API_KEY)" \
   "https://api.openalex.org/works?filter=title_and_abstract.search:%22momentum%20crash%22&select=doi,display_name,publication_year&per-page=20" \
   | jq -c '.meta.count, (.results[] | [.publication_year, .display_name, .doi])'
@@ -41,7 +42,7 @@ Without a key, call each source keyless where it allows that (the references say
 | Secondary accounts of a method | Web search, only after the indexes; step 4 |
 | Economic, rate and liquidity series | FRED, with the vintage known at the date being studied |
 | Positioning in regulated crypto futures | CFTC Commitments of Traders |
-| Liquidations, open interest or funding of crypto venues the market lacks | Coinalyze (aggregates), CryptoHFTData (events): analysis in `/tmp` only, never a replay input; data.md says what may be kept |
+| Liquidations, open interest or funding of crypto venues the market lacks | Coinalyze (aggregates), CryptoHFTData (events): analysis in `/tmp` only, never a backtest input; data.md says what may be kept |
 
 ## Search
 
@@ -50,7 +51,7 @@ Without a key, call each source keyless where it allows that (the references say
    Crossref and Semantic Scholar; they rank differently.
 2. Log every query: index, query text, filters, hit count, query date, how far you
    read (record only, abstract or full text) and any access limit (no key, 401/403, exhausted
-   quota). The log is a file stored with the source bundle. Report absence only as "not found by
+   quota). The log is a file kept with the sources it found (in research, their evidence bundle). Report absence only as "not found by
    these queries", with the queries and dates; an access failure or an unreadable full text is a
    search limitation, never absence of prior work. Web searches go in the same log.
 3. Merge results into works, keeping every source and ID a record came from. One work can carry
@@ -79,9 +80,9 @@ Without a key, call each source keyless where it allows that (the references say
 6. A window that a paper already studied for that mechanism is
    development data, never out-of-sample.
 7. A source counts only as mechanism support in the research priority, never in an
-   audit, eligibility or a test result; test its effect under `research-round`. A direction without papers is still explored at a low
+   audit, eligibility or a test result; test its effect in a registered test (`research-round`, where installed). A direction without papers is still explored at a low
    priority: no ranking by citations, no citation threshold, no closing a direction for want of a
    source. Record each source's version or retrieval date; only a version visible before the
-   registration is prior support. Material found after the replay goes into a new dated evidence
-   bundle; the original registration and its classification stay unchanged.
+   test was registered is prior support. Material found after the test goes into a new dated record;
+   the original registration and its classification stay unchanged.
 8. Cite papers by DOI or arXiv ID.

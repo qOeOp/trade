@@ -68,13 +68,13 @@ not a substitute for the disposition.
   official Binance delisting or relaunch notice (any site may help find a code; the product reads only
   Binance's). Add each as `--notice-code`, check again, then run it without `--check`. The product
   sets every clock; one still uncovered keeps the clock its data end gives. Paper and Live receive no
-  PRE_CLOSE yet (#4093).
+  PRE_CLOSE yet.
 - For a source that reads open interest or long/short ratios (`--metrics`), also read
   `coverage[].metrics`: a month of the trading window with no file refuses the replay
   (`METRICS_MISSING`) and is a missing month in the disposition above. Missing days and rows and empty
   ratios are input facts. Report them by contract and month beside the ratio the source reads; months where that
   ratio is mostly empty are a gap on an input value the strategy reads (part 4 above).
-- `deploy/compose.yaml`'s `market-import` service imports without asking; the user
+- A deployment's `market-import` service (`deploy/compose.yaml`) imports without asking; the user
   authorized it. It keeps bars through the last closed day, and for its contracts the metrics daily
   and the aggTrades and quotes of each closed month; its status file's `kinds` names them (`bars`'s
   `scope`, each other kind by contract). For what it keeps, never offer a manual import: read its
@@ -85,8 +85,8 @@ not a substitute for the disposition.
   range, you import yourself through `market import`, `market import-trades` then `market import-quotes`
   (quotes, inferred from the month's stored aggTrades, for a month whose bars the market holds) or
   `market import-metrics`: at once for what the line already uses, a new
-  contract or kind only with a chosen line's start. Check free memory and disk first, and run them in
-  that container (`docker exec NAME python -m cli.main
+  contract or kind only with a chosen line's start. Check free memory and disk first, and where that service runs, run them in
+  its container (`docker exec NAME python -m cli.main
   market ... --market /run/trade/market-import.json`: the import lock holds only there), except
   bars in a month the market holds: `MONTH_EXISTS` whichever `--symbols`, and no command adds
   them, so name the contracts `market coverage` holds.

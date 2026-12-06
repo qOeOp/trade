@@ -65,7 +65,7 @@ class UsageRefusalTests(unittest.TestCase):
     def test_the_refusal_carries_the_commands_usage_and_options(self):
         refusal = self.refused("research", "state", "--bogus")
         self.assertEqual(refusal["message"], "unrecognized arguments: --bogus")
-        self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main research state "))
+        self.assertTrue(refusal["expected"].startswith("usage: trade research state "))
         self.assertIn("--history-before HISTORY_BEFORE", refusal["expected"])
         self.assertNotIn("reads ", refusal["expected"])  # the contract stays in --help
         refusal = self.refused("hypothesis", "compare", "--registration", "1")
@@ -73,7 +73,7 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertIn("--trial-id TRIAL_ID", refusal["expected"])
         refusal = self.refused("candidate", "list", "--", "--start", "x")
         self.assertEqual(refusal["message"], "candidate list takes no runner arguments after --")
-        self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main candidate list "))
+        self.assertTrue(refusal["expected"].startswith("usage: trade candidate list "))
 
     def test_a_usage_error_a_handler_raises_carries_the_commands_options_too(self):
         err = io.StringIO()
@@ -88,7 +88,7 @@ class UsageRefusalTests(unittest.TestCase):
         refusal = json.loads(err.getvalue())
         self.assertEqual((refusal["code"], refusal["message"], refusal["missing"]),
                          ("USAGE_ERROR", "needs --ledger", ["--ledger"]))
-        self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main ledger export "))
+        self.assertTrue(refusal["expected"].startswith("usage: trade ledger export "))
 
     def test_runner_arguments_without_the_separator_are_named(self):
         refusal = self.refused("replay", "precheck", "--candidate", "s@1", "--market-day", "head", "--output", "/tmp/o",

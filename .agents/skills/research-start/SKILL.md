@@ -1,18 +1,25 @@
 ---
 name: research-start
-description: Starts or resumes strategy research in this repository and has the user choose its research line. Use at the start of every research session or after an interruption, whenever the user asks to start, restart or change research direction or to end a line, when a line cannot continue, and when checking coverage gaps or whether low-activity inferred quotes support a selected contract, period and liquidation scenario.
+description: Starts or resumes strategy research and has the user choose its research line. Use at the start of every research session or after an interruption, whenever the user asks to start, restart or change research direction or to end a line, when a line cannot continue, and when checking coverage gaps or whether low-activity inferred quotes support a selected contract, period and liquidation scenario.
 ---
 
 # Research start
 
-Commands are the product CLI (`uv run --frozen python -m cli.main <noun> <verb>`, see `research-round`).
+Commands are the product CLI, `trade <noun> <verb>` (see `research-round`): `uv run --frozen trade`
+in a checkout of the product's repository. A release of the product ships this skill's `scripts/trade.py`
+instead (write it out unchanged first when the skill's files are not on disk): there `trade` is
+`uv run "$TRADE"`, TRADE its path. It needs uv, Docker and Dolt 2.7.2 (`RESEARCH_DOLT_BINARY` or on
+`PATH`), unpacks the product root (its README, `CHANGELOG.md` and the documents skills cite) under
+`${TRADE_RESEARCH_CACHE:-$HOME/.cache/trade-research}/<version>` on its first run, and runs without Git:
+`registration add` and research `replay run` record the release's commit, and a replay given no
+`--runtime` uses the release's image.
 A research line is a starting candidate and a pinned market day the user selected (`line
 select`); its development period follows from the date and the start's contracts, never a choice
 (`line select --help`). Everything inside it follows `research-round`.
 
 ## Read the ledger first
 
-- Research runs in a worktree of its own, detached at `origin/main` (`git worktree add --detach
+- In a checkout, research runs in a worktree of its own, detached at `origin/main` (`git worktree add --detach
   /tmp/research-<session id> origin/main`, every command run from it), so other sessions' work in
   the main checkout cannot block it; profiles, `.env` and outputs resolve as from the main checkout.
   Read skill files from this worktree, not through the Skill tool, which loads the main checkout's.
@@ -42,7 +49,7 @@ select`); its development period follows from the date and the start's contracts
   Handoff files and session memory are not records; a conclusion they hold that the ledger does
   not is not used.
 - `LEDGER_UNKNOWN` with no profile to read is a new installation, with nothing to continue. Send the
-  user to the README's "Start here" and tell them a published ledger makes strategy source and results
+  user to the README's "Start here" (at the product root) and tell them a published ledger makes strategy source and results
   public for good; creating the active ledger or market is theirs. With a deployment running, its
   profiles are in `$TRADE_DATA/ledgers`, so set `TRADE_LEDGER_HOME` to that directory; if none is
   there yet, the user finishes its first start on the IDE page. Offer no line until a read succeeds.
@@ -155,7 +162,7 @@ kept only as evidence or split into changes of this line's source; the user choo
 - An active Goal continues a turn that ends with a question without waiting for the user. Under it,
   only an authority item, a scope choice readiness.md calls for or a line not left to you blocks
   the line; a due change of approach or import is yours, said in one line. A pending question blocks only the work that depends
-  on it. A host outage (Docker, the ledger service, the market-import container): read its state
+  on it. A host outage (Docker, the ledger service, a deployment's market-import container): read its state
   (`ledger service status`, `docker ps -a --filter name=trade-ide`) and tell the user once; an
   exited service was stopped on purpose, and the user runs `docker compose ... start SERVICE` from
   the main checkout, never `up`. Wait with the host's wait tool, backing off to every 30 minutes for at most 6 hours, writing nothing;
