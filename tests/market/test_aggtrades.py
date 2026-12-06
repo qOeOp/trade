@@ -136,7 +136,7 @@ class CodecTests(unittest.TestCase):
                 caught = refused(pulled, archive(temp, '2025-01-01', [], text=text), trades.State())
                 self.assertEqual(caught.code, 'SOURCE_SHAPE')
 
-    def test_gap_duplicate_time_reversal_and_wrong_day_across_batches_or_days_refuse(self):
+    def test_gap_duplicate_time_reversal_wrong_day_and_no_trades_refuse(self):
         with tempfile.TemporaryDirectory() as temp:
             for identities, times, code in [((1, 2, 4), (10, 11, 12), 'SEQUENCE_GAP'),
                                             ((1, 2, 2), (10, 11, 12), 'SEQUENCE_GAP'),
@@ -151,6 +151,8 @@ class CodecTests(unittest.TestCase):
             caught = refused(pulled, path, trades.State(5, START - 1))
             self.assertEqual(caught.code, 'SEQUENCE_GAP')
             self.assertIn('after agg_trade_id 5 comes 7', caught.message)
+            caught = refused(pulled, archive(temp, '2025-01-01', []), trades.State())
+            self.assertEqual((caught.code, caught.message), ('SOURCE_SHAPE', 'BTCUSDT 2025-01-01: the archive holds no trades'))
 
     def test_repeated_id_imports_a_later_distinct_trade_and_refuses_any_other_repeat(self):
         with tempfile.TemporaryDirectory() as temp:

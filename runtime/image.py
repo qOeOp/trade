@@ -22,7 +22,7 @@ import subprocess
 import tempfile
 import time
 
-from engine.config import config_sha256, dependency_lock_sha256
+from engine.config import ROOT as CHECKOUT, config_sha256, dependency_lock_sha256
 from shared.refusals import refuse
 from runtime import container
 from runtime.identity import LAYOUT, REVISION, validate_identity
@@ -36,7 +36,6 @@ CURRENT = REPOSITORY + ":main"
 EXECUTION = REPOSITORY + ":exec-main"
 REVISION_LABEL = "org.opencontainers.image.revision"
 CONTRACT_LABEL = "trade.runtime.contract"
-CHECKOUT = Path(__file__).resolve().parents[1]
 PROBE_FIELDS = ("runtime_contract", "engine_version", "python_version", "dependency_lock_sha256",
                 "source_files_sha256", "effective_config", "effective_config_sha256",
                 "audit_source_sha256")
