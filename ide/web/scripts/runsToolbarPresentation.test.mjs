@@ -148,17 +148,17 @@ test("Live's toolbar action opens Settings and never dispatches a trading comman
 });
 
 test("the Runs page heads a selected version's unread or missing chart with its stage tabs, so Live is one click away", async () => {
-  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }];
+  let page, backtest = { kind: "reading" }, items = [{ id: "v@1" }], service = "present";
   const pageGraph = loader({ stubs: {
     "model/view": { useWidget: (type) => (type === "candidate-detail" ? { items } : undefined) },
     "state/backtest": { backtestNote: () => "Reading the backtest", useBacktest: () => backtest },
-    "state/paper": { usePaperService: () => "present" },
+    "state/paper": { usePaperService: () => service },
     "state/atom": { useAtom: () => null },
     "state/runData": { useRunData: () => null },
     "state/stage": { paperTab: {} },
     "state/shown": { useShown: () => page, useTargets: () => ({}) },
     "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) },
-    "widgets/paper/ChartCard": { ChartCard: () => createElement("p", null, "chart") },
+    "widgets/paper/ChartCard": { ChartCard: ({ run, paper }) => createElement("p", { "data-run": run?.paper_id, "data-paper": paper }, "chart") },
     "widgets/live/LiveRunCanvas": { LiveRunCanvas: empty },
     "widgets/runs/RunStages": { RunStages: ({ backtest: b, paper: p }) => createElement("nav", { "data-stages": `${b} ${p}` }) },
   }, sources: ["widgets/paper/RunsPage", "ui/Crashed", "ui/TextButton"] });
@@ -171,6 +171,13 @@ test("the Runs page heads a selected version's unread or missing chart with its 
   assert.match(draw({ version: null }), /Pick a version in the lineage/);
   items = [];
   assert.match(draw({ version: null }), /No versions to show/, "no lineage to pick from on a view without versions");
+  // Paper not answering: a version's ledger backtest is still drawn, and its Paper stage says why it draws nothing.
+  service = "offline";
+  assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun, stage: "paper" }), /data-stages="true true"[^]*Paper not answering[^]*The Paper daemon/);
+  assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun }), /data-stages="true true"[^]*Reading the backtest · Paper not answering/);
+  backtest = { kind: "ready", b: { starting: 10000, cycles: [] } };
+  assert.match(draw({ version: "v@1", trial: { trial_id: 3 }, run: paperRun }), /data-run="777" data-paper="Paper not answering">chart/);
+  assert.match(draw({ version: null, run: paperRun, stage: "paper" }), /^<div[^]*Paper not answering[^]*The Paper daemon/);
 });
 
 test("the Trades window says why there is no paper run except beside the Runs page, which says it", async () => {
