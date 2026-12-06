@@ -25,12 +25,13 @@ from registration import precheck
 from replay import entry, history, seams as replay_seams
 from report import graph, history as report_history, measures, runs, status
 from runtime.container import STAGE_MEMORY_BYTES
-from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP
+from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
 from tests.registration.test_register import second_line
 from tests.ledger.dolt import market as line_market, source
 from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
+from shared.errors import Refusal
 from tests.helpers import refused, tempdir
 
 
@@ -850,6 +851,38 @@ class HistoryRunTests(unittest.TestCase):
             self.assertNotIn("forward", [item["segment"] for item in ran["ran"]])
             closed = research_commands.line_close(world.profile, line, b"summary", world.market)
         self.assertFalse(closed["replayed"])
+
+    def test_a_later_market_day_loads_its_bundle_only_when_it_extends_the_run_s(self):
+        """#4676 (owner 2026-12-06: "Authorize both"): notices recorded after a line's market day reach its closing
+        test. At a later market day whose lifecycle bundle cites every notice of the run's recorded one, each segment
+        loads that bundle and its history trial records it; a later bundle dropping one of them does not extend it, so
+        the run's own is loaded and refused LIFECYCLE_INPUT at that day, as before."""
+        world, dropped, newest = self.world, "2026-07-01", "2026-08-01"
+        world.market = YearsMarket({day: months_rows(YEARS_MONTHS) for day in (MARKET_DAY, dropped, newest)})
+        a = "a" * 32
+        for day, codes in ((MARKET_DAY, [a]), (dropped, ["b" * 32]), (newest, [a, "b" * 32])):
+            product_bundle(world.conn, f"lifecycle-{day}", {
+                "lifecycle.json": json.dumps({"market_day": day, "episodes": {}}).encode(),
+                **{f"binance-{code}.json": code.encode() for code in codes}}, kind="lifecycle")
+        argv = [*RUNNER_ARGV, "--lifecycle-bundle", f"lifecycle-{MARKET_DAY}"]
+        published = world.publish("kept", parent=None)
+        precheck_id = world.open_precheck(published["source"], {"lifecycle_bundle": f"lifecycle-{MARKET_DAY}"})
+        capture(world.conn, precheck_id, published["source"])
+        review = precheck.record_review(world.profile, world.review_body(precheck_id), "reviewer-b")["review_id"]
+        registration = world.register(world.body([published["candidate"]], {published["candidate"]: review}),
+                                      runner_argv=argv)["registration_id"]
+        entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, argv, registration=registration)
+        line = world.line["line"]
+        with patch.object(replay_world, "inspect_stand_in", windowed):
+            caught = refused(history.run_history, world.profile, world.market, dropped, line)
+            self.assertEqual((caught.code, list(caught.missing)), ("LIFECYCLE_INPUT", [f"lifecycle-{MARKET_DAY}"]))
+            try:
+                ran = history.run_history(world.profile, world.market, newest, line)
+            except Refusal as exc:
+                self.fail(f"a later bundle extending the run's is refused: {exc}")
+        self.assertTrue(ran["ran"])
+        self.assertEqual({(str(row["market_day"]), row["lifecycle_bundle"]) for row in world.conn.dicts(
+            "SELECT market_day, lifecycle_bundle FROM trial WHERE purpose = 'history'")}, {(newest, f"lifecycle-{newest}")})
 
     def test_a_source_without_economic_evidence_is_no_candidate(self):
         """20261114-13: the test's candidates are the participants whose research run carries economic evidence, as
