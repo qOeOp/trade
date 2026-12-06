@@ -3,7 +3,7 @@
 
     trade <noun> <verb> [options] [-- runner arguments]
 
-(`uv run --frozen python -m cli.main` from a checkout.)
+(`uv run --frozen trade` from a checkout, the same as `python -m cli.main`.)
 
 A ledger is named by `--ledger`: a profile file path, or a profile name in the ledger profile
 directory (`TRADE_LEDGER_HOME`, default ~/.local/share/trade/ledgers); without it, the active

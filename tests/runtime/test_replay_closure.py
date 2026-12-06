@@ -107,7 +107,8 @@ class ReplayClosureTests(unittest.TestCase):
         # version or build backend changed (replay-changed.py): tool configuration (ruff.toml, mypy.ini) stays out.
         tables = {line.strip("[] ") for line in (ROOT / "pyproject.toml").read_text().splitlines()
                   if line.startswith("[")}
-        self.assertEqual(tables, {"project", "dependency-groups", "build-system", "tool.uv.build-backend"})
+        self.assertEqual(tables, {"project", "project.scripts", "dependency-groups", "build-system",
+                                  "tool.uv.build-backend"})
 
     def test_the_execution_image_repeats_the_replay_image_steps_before_its_own(self):
         replay = [line for line in instructions(REPLAY_DOCKERFILE) if not line.startswith(("LABEL", "CMD"))]

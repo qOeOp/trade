@@ -6,7 +6,8 @@ read from its label: a replay input changed since that build, or no such build c
 with the image, not with the previous push, means a cancelled or failed run leaves the next one to build, so `main`
 never stays behind the replay inputs on main. Any other event builds.
 A difference only in what the image copies but never reads selects no build, since a new digest would leave every
-passed run behind the image: `pyproject.toml`'s `project.version`, `build-system` and `tool.uv.build-backend`, which
+passed run behind the image: `pyproject.toml`'s `project.version`, `project.scripts`, `build-system` and
+`tool.uv.build-backend`, which
 an install with `--no-install-project` never reads, nor its `dependency-groups`, which `--no-dev` never installs; and in
 `uv.lock` whatever `dependency_lock_sha256` (engine/config.py runtime_lock) leaves out: the project's own version, so
 a release changes no replay identity, and the dev group and what only it reaches. Any other `uv.lock` difference
@@ -103,9 +104,10 @@ def _show(revision: str, name: str) -> str:
 
 
 def _replayed(text: str) -> dict:
-    """`pyproject.toml` parsed, without its project version, build backend or dependency groups."""
+    """`pyproject.toml` parsed, without its project version and scripts, build backend or dependency groups."""
     data = tomllib.loads(text)
     data["project"].pop("version", None)
+    data["project"].pop("scripts", None)
     data.pop("build-system", None)
     data.pop("dependency-groups", None)
     data.get("tool", {}).get("uv", {}).pop("build-backend", None)

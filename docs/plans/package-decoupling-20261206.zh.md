@@ -138,7 +138,7 @@ v0.6.10 的两个包共做了 44 处文本替换：论文与视频证据包 13 �
 总感觉不是最好的方案」，只想调整原有技能的文本组织。第一版留作本地引用 `refs/archive/experiment-package-decoupling-v1`。
 第二版不新增技能、不跳转：
 
-- `--help` 和拒绝信息打印 `trade`；检出里它是 `uv run --frozen python -m cli.main`（不加 pyproject 的命令入口：pyproject 是回放镜像的输入，`tests/runtime/test_replay_closure.py` 只允许项目与依赖）；
+- `trade` 是 pyproject 的 `[project.scripts]` 命令，检出里 `uv run --frozen trade`，`--help` 和拒绝信息都打印 `trade`。`tests/runtime/test_replay_closure.py` 原本只允许 pyproject 有项目与依赖，所有者授权放宽（原话：「我愿意放宽 多一个 [project.scripts] 表」）；镜像以 `--no-install-project` 安装、不读这张表，所以 `replay-changed.py` 不因它重建回放镜像；
   发布包里是 `uv run "$TRADE"`，由 research-start 的一段条件句说明，不需要 `TRADE_RELEASE_LAUNCHER`。
 - 只在检出或部署里成立的步骤写成条件句（「In a checkout」「a deployment's」「outside the product's repository」），
   两种环境下都成立，打包不改字。

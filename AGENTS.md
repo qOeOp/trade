@@ -10,7 +10,7 @@ The user's reserved actions for research (real orders, destructive writes, the a
 market, weakening checks or changing the two research targets, credentials, host configuration) and
 where research data goes are in `.agents/skills/research-start/references/authority.md`, which
 `CLAUDE.md` imports; read it at the start of every session. `trade`, which skills, `--help` and refusals
-name, is `uv run --frozen python -m cli.main` in this checkout. The engineering items below add to it.
+name, is `uv run --frozen trade` in this checkout (the same as `python -m cli.main`). The engineering items below add to it.
 Stop and ask before any of these:
 
 - Changing the project's fonts. PP Supply Mono is the default for Latin text and numbers in the

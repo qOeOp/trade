@@ -357,7 +357,7 @@ strings, is the same in every process that runs a replay.
   workflow) differs from the commit the last main build (`main-built`) was built from, and `main` moves only to a
   later build of a different image. A Paper, Live or tooling change, or a build that produced the same image, leaves
   `main` on its digest, and earlier runs stay comparable. CI scripts and tool configuration are not replay inputs:
-  ruff and mypy read `ruff.toml` and `mypy.ini`, and `pyproject.toml` holds only the project and its dependencies.
+  ruff and mypy read `ruff.toml` and `mypy.ini`, and `pyproject.toml` holds only the project, its `trade` command and its dependencies.
   `dependency_lock_sha256` (`config.py` `runtime_lock`) hashes only what `uv sync --no-dev` installs from `uv.lock`:
   the packages the project's runtime dependencies reach, without the project's own version. A ruff, mypy or type-stub
   pin, or a release (which bumps only the project's own version, in `pyproject.toml` and in `uv.lock`'s editable
