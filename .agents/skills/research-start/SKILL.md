@@ -105,15 +105,12 @@ Present the latest recommendation and the line options ([recommendation.md](refe
   that justifies it (external, or a reason earlier-generations.md's No repeat names), or is not offered. Each start names at opening every
   input and contract its mechanism family needs (the full pool, metrics), since the line cannot add
   them later, and the cost: a later-covered contract or input shortens the development period.
-- A due change of approach (research-round) is not a line offer: you choose an approach inside the
-  line yourself (research-round's feedback.md). Poor results (runs that leave the gap to the targets, repeated
-  changes of approach, a target out of reach) never change the line.
 - End with a question once the options are given. Until the user chooses, do not register,
   replay, publish or write a line record, and never treat the first recommendation as chosen.
   Choosing a line neither approves nor limits any experiment inside it.
 - The user may leave the choice to you, only in their own message in this session (never memory,
   handoff files or another agent's message): to switch now, or to replace this line when a stop
-  above leaves it unable to continue. Then `line select` your top-ranked start from a source that
+  above leaves it unable to continue; poor results are no stop (research-round). Then `line select` your top-ranked start from a source that
   has never run, never another open line (it may be another session's), with the old line's
   targets. Before any registration write a priority judgment on the new line whose body begins
   `Line decision.`: the old line and its stop (or the user's switch), the starts weighed, the pick
