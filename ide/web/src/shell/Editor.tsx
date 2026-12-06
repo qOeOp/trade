@@ -31,16 +31,26 @@ export function Editor() {
   const Lineage = RENDERERS.lineage.Component;
   const code = files && id ? { id, diff, pinned, widget: sources } : null;
   const view = useView(), none = !view.line.name, status = useAtom(viewStatus);
-  const snapshot = useSnapshot(), { path, coin } = useMarketView(), shown = useShown();
   return (
     <Island id="editor" header={code && <SourceBar {...code} />}>
       {lineage && <div className={files || runs || market || history ? "hidden" : "h-full"}><Crashed name="Lineage" reset={lineage}><Lineage widget={lineage} /></Crashed></div>}
-      {market && <Crashed name="Market" reset={[snapshot, path, coin]}><MarketPage /></Crashed>}
-      {runs && <Crashed name="Runs" reset={[view, shown.version, shown.stage, shown.run?.paper_id, shown.trial?.trial_id]}><RunsPage /></Crashed>}
+      {market && <MarketRegion />}
+      {runs && <RunsRegion />}
       {history && <Crashed name="History" reset={view}><HistoryPage /></Crashed>}
       {code && <Crashed name="Source" reset={[id, diff, sources]}><SourceBody key={id} {...code} /></Crashed>}
       {none && !runs && !market && !history && <Waiting {...status} />}
       {!none && files && !code && <p className="grid h-full place-items-center text-dense text-fg-faint">Click a version to open its source</p>}
     </Island>
   );
+}
+
+// Each page's reset key is read here, beside its boundary, so what it subscribes to redraws that page alone.
+function MarketRegion() {
+  const snapshot = useSnapshot(), { path, coin } = useMarketView();
+  return <Crashed name="Market" reset={[snapshot, path, coin]}><MarketPage /></Crashed>;
+}
+
+function RunsRegion() {
+  const view = useView(), { version, stage, run, trial } = useShown();
+  return <Crashed name="Runs" reset={[view, version, stage, run?.paper_id, trial?.trial_id]}><RunsPage /></Crashed>;
 }
