@@ -37,9 +37,8 @@ import uuid
 from deploy.release_host import RELEASE_MEMORY_MIB
 from engine.config import ACCOUNT_CONTRACT, Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, run_journal, strategies
-from shared.errors import Refusal
 from shared.files import atomic_write
-from shared.refusals import refuse
+from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
 from market.universe import selection
