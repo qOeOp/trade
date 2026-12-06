@@ -46,8 +46,8 @@ import subprocess
 from pathlib import Path
 import threading
 
-from ledger import db, execution, lines, metrics, strategies, trials
-from market import lifecycle
+from ledger import db, evidence, execution, lines, metrics, strategies, trials
+from market import lifecycle, notices
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, seams
 from report import history as report_history, measures
@@ -186,17 +186,40 @@ def _export_key(window: dict, selection, lifecycle_bundle: str | None, flags: di
     return json.dumps([span, selection, lifecycle_bundle, flags], sort_keys=True)
 
 
-def _planned_key(conn: db.LedgerConnection, item: dict) -> str | None:
-    """The export key `item` (of lines.history_plan) will have, read from its research run's coverage receipt (the
-    input identity's selection and lifecycle bundle, execution.recorded_inputs' flags); None when it is unreadable,
-    so the segment exports alone and refuses as it would have."""
+def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str) -> str | None:
+    """The lifecycle bundle a segment at `market_day` loads for a run that recorded `recorded`: lifecycle-<market_day>
+    when that day is later than the recorded bundle's and its bundle extends the recorded one, directly or through
+    the bundles between (it holds every notice the recorded one cites: `market lifecycle` carries the notices of the
+    bundle before it forward), so notices recorded after a line's day reach its closing test (#4676, owner
+    2026-12-06: "Authorize both"); otherwise the recorded one, which registration.inputs.load_lifecycle refuses at
+    another day than its own."""
+    later = f"lifecycle-{market_day}"
+    if recorded is None or not re.fullmatch(r"lifecycle-\d{4}-\d{2}-\d{2}", recorded):
+        return recorded
+    try:
+        if date.fromisoformat(recorded.removeprefix("lifecycle-")) >= date.fromisoformat(market_day):
+            return recorded
+    except ValueError:
+        return recorded
+    cited, held = evidence.bundle_digests(conn, recorded), evidence.bundle_digests(conn, later)
+    if cited is None or held is None:
+        return recorded
+    return later if {name for name in cited if notices.FILE.fullmatch(name)} <= held.keys() else recorded
+
+
+def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str) -> str | None:
+    """The export key `item` (of lines.history_plan) will have at `market_day`, read from its research run's coverage
+    receipt (the input identity's selection, execution.recorded_inputs' flags, and the lifecycle bundle _lifecycle
+    loads for its recorded one); None when it is unreadable, so the segment exports alone and refuses as it would
+    have."""
     try:
         coverage = execution.recorded_coverage(conn, item["trial_id"])
         flags = execution.recorded_inputs(coverage)
     except Refusal:
         return None
     selection = flags.pop("selection")
-    return _export_key(item["window"], selection, coverage["input_identity"].get("lifecycle_bundle"), flags)
+    bundle = _lifecycle(conn, coverage["input_identity"].get("lifecycle_bundle"), market_day)
+    return _export_key(item["window"], selection, bundle, flags)
 
 
 class _Exports:
@@ -350,26 +373,30 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
              exports: _Exports, holds: _Holds, stages: _Stages, memory: int) -> dict:
     """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
     stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it,
-    unless `holds` holds it on that export (then `held` gives why)."""
+    unless `holds` holds it on that export (then `held` gives why). Its lifecycle bundle is the one _lifecycle loads
+    at `market_day`; the trial's input identity and runner arguments name that bundle."""
+    window = item["window"]
     with db.connect(ledger, "reader") as conn:
         stored = metrics.load_run(conn, item["trial_id"])
         revision = strategies.candidate_by_sha(conn, item["source_sha256"])
         replaced = None if item["done"] is None else conn.one(
             f"SELECT t.export_sha256, {db.TRIAL_IMAGE_DIGEST}, t.comparable_config_sha256, r.failure_reasons "
             "FROM trial t JOIN run r ON r.trial_id = t.trial_id WHERE t.trial_id = %s", (item["done"],))
-    window = item["window"]
-    recorded, runner_argv, flags = reproduce.stored_runner_argv(
-        stored, window["input_start"], window["trade_start"], window["trade_end"])
+        recorded, runner_argv, flags = reproduce.stored_runner_argv(
+            stored, window["input_start"], window["trade_start"], window["trade_end"])
+        bundle = _lifecycle(conn, recorded.get("lifecycle_bundle"), market_day)
+    if bundle is not None and bundle != recorded.get("lifecycle_bundle"):
+        runner_argv[runner_argv.index("--lifecycle-bundle") + 1] = bundle
     span = {"start": clock.moment_ns(window["input_start"]),
             "trade_start": clock.moment_ns(window["trade_start"]), "end": clock.moment_ns(window["trade_end"])}
     # The segment changes only the window: the image must give the run's configuration otherwise unchanged.
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
     selection = dict(recorded["selection"])
-    key = _export_key(window, selection, recorded.get("lifecycle_bundle"), flags)
+    key = _export_key(window, selection, bundle, flags)
     exported, own = None, False
     try:
         exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
-            market, market_day, span, dict(selection), recorded.get("lifecycle_bundle"), True, ledger, **flags))
+            market, market_day, span, dict(selection), bundle, True, ledger, **flags))
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
@@ -402,13 +429,15 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
-    a run bound to a lifecycle bundle replays only on that bundle's day). A market day `at` before the line's own is refused
+    a run bound to a lifecycle bundle replays on that bundle's day, or on a later day whose bundle extends it:
+    _lifecycle, #4676). A market day `at` before the line's own is refused
     (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises lets those running finish and starts
     no other; the first such error in that order is raised."""
     source = registration_seams.current.market(market)
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
-    # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which no other day loads.
+    # Without `at`, the line's own market day: its pool runs fix lifecycle-<that day>, which a later day loads only
+    # when its own bundle extends it (_lifecycle).
     market_day = source.resolve_day(at or str(record["market_day"]))
     first_day, latest = source.days(market_day)
     after_last = latest + timedelta(days=1)
@@ -427,7 +456,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                                     -(order[item["trial_id"]] or 0), item["trial_id"]))
         chosen = todo[:limit]
         needs = _needs(conn, chosen, covered["members"]) if chosen else []
-        planned = [_planned_key(conn, item) for item in chosen]
+        planned = [_planned_key(conn, item, market_day) for item in chosen]
         holds = _Holds(conn.dicts(
             "SELECT t.trial_id, t.source_sha256, t.export_sha256, r.status, r.failure_reasons FROM trial t "
             "LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "

@@ -258,8 +258,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "EXPORT_TIMEFRAME": ("Export the market inputs again with the product entry point.",),
     "EXPORT_CONTENT_INVALID": ("Export the market inputs again into a new directory.",),
     "LIFECYCLE_INPUT": ("Write the lifecycle bundle for this market day again with the market command; a stored run "
-                        "bound to another day's bundle replays only at that market day (`line history` without "
-                        "--market-day).",),
+                        "bound to another day's bundle replays at that market day (`line history` without "
+                        "--market-day), or at a later one whose bundle cites every notice of the run's.",),
     # Prechecks and source reviews (registration/precheck.py)
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
