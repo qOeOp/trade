@@ -3,7 +3,10 @@ import { useView, useWidget } from "../model/view";
 import { useAtom } from "../state/atom";
 import { viewStatus } from "../state/update";
 import { useOpenFile } from "../state/editors";
+import { useMarketView, useSnapshot } from "../state/market";
 import { useShell } from "../state/shell";
+import { useShown } from "../state/shown";
+import { Crashed } from "../ui/Crashed";
 import { Waiting } from "../ui/Waiting";
 import { RENDERERS } from "../widgets/registry";
 import { HistoryPage } from "../widgets/history/HistoryPage";
@@ -17,7 +20,8 @@ import { Island } from "./Island";
  *  lineage, with Sources the open file (a version's source, or its change from its parent) under a
  *  header naming it. A left tool window opened on another page leaves that page in place. The
  *  lineage stays mounted while another view shows, so its view is kept. Before there is a view, Versions and
- *  Sources have nothing to show, so the editor says why. */
+ *  Sources have nothing to show, so the editor says why. Each page draws inside its own Crashed, reset by
+ *  what it shows, so a page whose render throws says so in place and the tool windows keep working. */
 export function Editor() {
   const lineage = useWidget<LineageWidget>("lineage");
   const sources = useWidget<SourcesWidget>("sources");
@@ -26,16 +30,27 @@ export function Editor() {
   const files = page === "research" && last.left === "sources", runs = page === "runs", market = page === "market", history = page === "history";
   const Lineage = RENDERERS.lineage.Component;
   const code = files && id ? { id, diff, pinned, widget: sources } : null;
-  const none = !useView().line.name, status = useAtom(viewStatus);
+  const view = useView(), none = !view.line.name, status = useAtom(viewStatus);
   return (
     <Island id="editor" header={code && <SourceBar {...code} />}>
-      {lineage && <div className={files || runs || market || history ? "hidden" : "h-full"}><Lineage widget={lineage} /></div>}
-      {market && <MarketPage />}
-      {runs && <RunsPage />}
-      {history && <HistoryPage />}
-      {code && <SourceBody key={id} {...code} />}
+      {lineage && <div className={files || runs || market || history ? "hidden" : "h-full"}><Crashed name="Lineage" reset={lineage}><Lineage widget={lineage} /></Crashed></div>}
+      {market && <MarketRegion />}
+      {runs && <RunsRegion />}
+      {history && <Crashed name="History" reset={view}><HistoryPage /></Crashed>}
+      {code && <Crashed name="Source" reset={[id, diff, sources]}><SourceBody key={id} {...code} /></Crashed>}
       {none && !runs && !market && !history && <Waiting {...status} />}
       {!none && files && !code && <p className="grid h-full place-items-center text-dense text-fg-faint">Click a version to open its source</p>}
     </Island>
   );
+}
+
+// Each page's reset key is read here, beside its boundary, so what it subscribes to redraws that page alone.
+function MarketRegion() {
+  const snapshot = useSnapshot(), { path, coin } = useMarketView();
+  return <Crashed name="Market" reset={[snapshot, path, coin]}><MarketPage /></Crashed>;
+}
+
+function RunsRegion() {
+  const view = useView(), { version, stage, run, trial } = useShown();
+  return <Crashed name="Runs" reset={[view, version, stage, run?.paper_id, trial?.trial_id]}><RunsPage /></Crashed>;
 }

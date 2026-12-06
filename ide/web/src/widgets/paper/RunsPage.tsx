@@ -5,6 +5,7 @@ import { useAtom } from "../../state/atom";
 import { useRunData } from "../../state/runData";
 import { paperTab } from "../../state/stage";
 import { useShown, useTargets } from "../../state/shown";
+import { Crashed } from "../../ui/Crashed";
 import { ChartSkeleton } from "../../ui/Missing";
 import { ChartCard } from "./ChartCard";
 import { useWidget } from "../../model/view";
@@ -44,12 +45,12 @@ function Offline() {
  *  the Trades window describe the stage shown. */
 export function RunsPage() {
   const service = usePaperService();
-  const { version, trial, run, stage } = useShown(), backtest = useBacktest();
+  const { version, trial, run, stage, liveRun } = useShown(), backtest = useBacktest();
   const data = useRunData(), tab = useAtom(paperTab);
   const targets = useTargets(), versions = !!useWidget<DetailWidget>("candidate-detail")?.items.length;
 
   const card = { version, targets, trial: trial?.trial_id ?? null, backtest, testing: stage === "backtest" };
-  if (stage === "live") return <LiveRunCanvas />;
+  if (stage === "live") return <Crashed name="Live" reset={[version, liveRun?.id]}><LiveRunCanvas /></Crashed>;
   if (service === "offline") return <Offline />;
   if (!run || !data || data.run.paper_id !== run.paper_id) {
     // Said here only: the Trades window, on the same page, shows no paper run without saying why.
