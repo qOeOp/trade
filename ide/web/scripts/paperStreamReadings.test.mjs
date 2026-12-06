@@ -55,3 +55,53 @@ test("a live frame keeps the lines it adds nothing to, and the bars likewise", a
   assert.equal(third.bars, second.bars);
   assert.equal(third.lines.length, 2);
 });
+
+test("#4659: a first batch in parts never shrinks what the page holds before all of it is here", async () => {
+  // A sealed run's contract switch (paper/serve.py sealed()) sends the whole journal again in parts, unannounced; a
+  // running run's stream that reconnects sends what came since the page first asked, `resumed`, in parts.
+  const opened = [];
+  class EventSource {
+    constructor(url) { this.url = url; this.listeners = {}; opened.push(this); }
+    addEventListener(name, f) { this.listeners[name] = f; }
+    close() {}
+    send(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
+  }
+  const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
+  const { follow, useStream } = await namespace("state/paperStream.ts", { context: createContext({ EventSource }), packages: [],
+    stubs: { "model/paper": { CATEGORIES: [] }, "state/atom": { atom, persistedAtom: atom, useAtom: (a) => a.get() }, "lib/paperApi": { streamUrl: () => "/stream" } } });
+  const bar = (symbol, t) => ({ kind: "bar", wall_ns: t, ts_event: t, instrument_id: `${symbol}-PERP.BINANCE` });
+  const run = [{ kind: "started", wall_ns: 1 }, { kind: "order", wall_ns: 3 }, { kind: "fill", wall_ns: 5 }];
+  follow(1, "ETHUSDT");
+  opened[0].send("lines", [run[0], bar("ETHUSDT", 2), run[1], bar("ETHUSDT", 4), run[2]]);
+  opened[0].send("loaded", {});
+  follow(1, "BTCUSDT");
+  follow(1, "ETHUSDT");  // back: the page holds the run's lines and ETHUSDT's bars
+  const events = opened[2], held = useStream();
+  events.send("lines", [run[0], bar("ETHUSDT", 2)]);
+  events.send("lines", [run[1]]);
+  assert.equal(useStream().lines, held.lines, "a part does not replace the lines the page holds");
+  assert.equal(useStream().bars, held.bars);
+  assert.equal(useStream().answered, false);
+  events.send("lines", [bar("ETHUSDT", 4), run[2], { kind: "order", wall_ns: 7 }]);
+  events.send("loaded", {});
+  assert.deepEqual(plain(useStream().lines.map((l) => l.wall_ns)), [1, 3, 5, 7]);
+  assert.deepEqual(plain(useStream().bars.map((b) => b.ts_event)), [2, 4]);
+  assert.equal(useStream().answered, true);
+
+  follow(1, "BTCUSDT");  // a running run: the page asks for what came since it holds 4 lines and no BTCUSDT bar
+  const resumedStream = opened[3];
+  resumedStream.send("resumed", { lines: 4, bars: 0 });
+  resumedStream.send("lines", [bar("BTCUSDT", 2)]);
+  resumedStream.send("loaded", {});
+  resumedStream.send("lines", [bar("BTCUSDT", 8), { kind: "order", wall_ns: 9 }]);  // appended
+  const before = useStream();
+  resumedStream.onopen?.();  // it reconnects and asks again with what the page held when it first asked
+  resumedStream.send("resumed", { lines: 4, bars: 0 });
+  resumedStream.send("lines", [bar("BTCUSDT", 2)]);
+  assert.equal(useStream().lines, before.lines, "a part does not cut the lines back to what the page first held");
+  assert.equal(useStream().bars, before.bars);
+  resumedStream.send("lines", [bar("BTCUSDT", 8), { kind: "order", wall_ns: 9 }, { kind: "fill", wall_ns: 10 }]);
+  resumedStream.send("loaded", {});
+  assert.deepEqual(plain(useStream().lines.map((l) => l.wall_ns)), [1, 3, 5, 7, 9, 10]);
+  assert.deepEqual(plain(useStream().bars.map((b) => b.ts_event)), [2, 8]);
+});

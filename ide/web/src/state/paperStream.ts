@@ -100,19 +100,30 @@ export function follow(paperId: number | null, symbol: string | null): void {
                loaded: kept?.loaded ?? false, answered: false });
   const events = new EventSource(streamUrl(paperId, symbol, lines.length ? { lines: lines.length, last: lines.at(-1)!.wall_ns, bars: upTo } : null));
   source = events;
-  let first = true, firstCloses = true, from: { lines: number; bars: number } | null = null;
+  let first = true, from: { lines: number; bars: number } | null = null;
+  // A first batch for a page that holds the run (a contract switch, a reconnect), resumed or whole again (a sealed
+  // run, another journal than the page's): its parts are kept here and taken in once all are here, so what is shown
+  // never shrinks to a first part meanwhile (#4659). A page holding nothing shows each part as it comes (#4609).
+  let pending: { lines: JournalLine[]; bars: JournalLine[]; closes: Closes } | null = null;
   const update = (f: (s: Stream) => Stream) => { const s = stream.get(); if (s && source === events) stream.set(f(s)); };
   events.addEventListener("resumed", (event) => { from = JSON.parse((event as MessageEvent).data); });
   events.addEventListener("lines", (event) => {
     const lines = JSON.parse((event as MessageEvent).data) as JournalLine[];
     const bars = lines.filter((l) => l.kind === "bar"), rest = lines.filter((l) => l.kind !== "bar");
-    // The first batch is what came since, when resumed; else the whole journal again, which replaces what
-    // an earlier stream of the run gave. A later batch that adds nothing to either keeps it as it was, so what
-    // is derived from it once per list (trades) is not derived again.
+    const held = first ? stream.get() : null;
+    if (held && (held.lines.length || held.bars.length || Object.keys(held.closes).length)) pending = { lines: [], bars: [], closes: {} };
+    if (pending) {
+      pending.lines = pending.lines.concat(rest);
+      pending.bars = pending.bars.concat(bars);
+      first = false;
+      update((s) => (s.link === "open" ? s : { ...s, link: "open" }));
+      return;
+    }
+    // A part of the first batch of a page holding nothing, or what is appended: added to what the page holds. A batch
+    // that adds nothing to either keeps it as it was, so what is derived from it once per list (trades) is not again.
     update((s) => {
-      const next = { ...s, link: "open" as const,
-        lines: !first ? (rest.length ? [...s.lines, ...rest] : s.lines) : from ? linesAfter(s.lines, from.lines, rest) : again(s.lines, rest),
-        bars: !first ? (bars.length ? [...s.bars, ...bars] : s.bars) : from ? barsAfter(s.bars, from.bars, bars) : again(s.bars, bars) };
+      const next = { ...s, link: "open" as const, lines: rest.length ? [...s.lines, ...rest] : s.lines,
+                     bars: bars.length ? [...s.bars, ...bars] : s.bars };
       if (symbol) cached.bars.set(symbol, next.bars);
       return next;
     });
@@ -120,16 +131,32 @@ export function follow(paperId: number | null, symbol: string | null): void {
   });
   events.addEventListener("closes", (event) => {
     const found = JSON.parse((event as MessageEvent).data) as Closes;
-    // Like the lines, the first batch is every close so far, or those since when resumed.
+    if (pending) {
+      for (const [k, pairs] of Object.entries(found)) pending.closes[k] = (pending.closes[k] ?? []).concat(pairs);
+      return;
+    }
+    // Like the lines: added to the closes the page holds.
     update((s) => {
-      const closes = firstCloses && !from ? found : closesAfter(s.closes, found);
+      const closes = closesAfter(s.closes, found);
       if (!symbol) cached.closes = closes;
       return { ...s, closes };
     });
-    firstCloses = false;
   });
   // A first batch may come in parts (paper/serve.py first()): the run is loaded once all of them are here.
-  events.addEventListener("loaded", () => update((s) => ({ ...s, loaded: true, answered: true })));
+  events.addEventListener("loaded", () => {
+    const whole = pending;
+    pending = null;
+    update((s) => {
+      if (!whole) return { ...s, loaded: true, answered: true };
+      const next = { ...s, link: "open" as const, loaded: true, answered: true,
+                     lines: from ? linesAfter(s.lines, from.lines, whole.lines) : again(s.lines, whole.lines),
+                     bars: from ? barsAfter(s.bars, from.bars, whole.bars) : again(s.bars, whole.bars),
+                     closes: symbol ? s.closes : from ? closesAfter(s.closes, whole.closes) : whole.closes };
+      if (symbol) cached.bars.set(symbol, next.bars);
+      else cached.closes = next.closes;
+      return next;
+    });
+  });
   events.addEventListener("state", (event) => update((s) => ({ ...s, state: JSON.parse((event as MessageEvent).data) })));
   events.addEventListener("failures", (event) => update((s) => ({ ...s, failures: JSON.parse((event as MessageEvent).data) })));
   // A stream's readings carry the equity path from `equity_from` on (paper/serve.py equity_tail): the rest is kept.
@@ -142,6 +169,6 @@ export function follow(paperId: number | null, symbol: string | null): void {
     events.close();
   });
   // A reconnected stream starts again: resumed from what the page held when it first asked, or whole.
-  events.onopen = () => { first = firstCloses = true; from = null; };
+  events.onopen = () => { first = true; from = null; pending = null; };
   events.onerror = () => update((s) => ({ ...s, link: "lost" }));
 }
