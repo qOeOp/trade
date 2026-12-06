@@ -220,8 +220,8 @@ class RequestTests(unittest.TestCase):
         server = UnixServer(path, SocketHandler)
         self.addCleanup(server.server_close)
         threading.Thread(target=server.handle_request, daemon=True).start()
-        # Isolated, outside the checkout: any version's image runs it, whatever product code that image holds.
-        result = subprocess.run([sys.executable, "-I", "-c", live_demo.REQUEST, path, "POST", "/api/live/x"],
+        # No site-packages (the editable install's .pth), outside the checkout: it runs in any version's image.
+        result = subprocess.run([sys.executable, "-I", "-S", "-c", live_demo.REQUEST, path, "POST", "/api/live/x"],
                                 cwd=temporary.name, input=b'{"a": 1}', capture_output=True, check=True, timeout=60)
         self.assertEqual(json.loads(result.stdout), {"status": 201, "body": {"ok": True, "data": {
             "path": "/api/live/x", "body": {"a": 1}}}})
