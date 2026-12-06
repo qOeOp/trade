@@ -37,6 +37,7 @@ import uuid
 from deploy.release_host import RELEASE_MEMORY_MIB
 from engine.config import ACCOUNT_CONTRACT, Refusal as RuntimeRefusal, leverage_of
 from ledger import db, paper as records, run_journal, strategies
+from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.refusals import refuse
 from runtime import container, image
@@ -612,11 +613,11 @@ def stop(profile: db.LedgerProfile, paper_id: int) -> dict:
     named = names(profile, paper_id)
     if _running(named["runner"]):
         (run_dir(profile, paper_id) / "out" / "STOP").touch()
-        env = {name: os.environ[name] for name in container.DOCKER_ENV if name in os.environ}
         try:
-            subprocess.run(["docker", "wait", named["runner"]], capture_output=True, check=False,
-                           timeout=STOP_SECONDS, env=env)
-        except subprocess.TimeoutExpired:
+            _docker("wait", named["runner"], timeout=STOP_SECONDS)
+        except Refusal as exc:
+            if not isinstance(exc.__cause__, subprocess.TimeoutExpired):
+                raise
             _checked("stop", "--time", str(STOP_KILL_SECONDS), named["runner"],
                      timeout=STOP_KILL_SECONDS + DOCKER_SECONDS)
     return seal(profile, paper_id)

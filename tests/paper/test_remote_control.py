@@ -1,6 +1,5 @@
 """Remote controls retain run identity, bound log access, and preserve the existing HTTP boundary."""
 from contextlib import contextmanager
-import threading
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +11,7 @@ from cli import paper_commands
 from cli.main import build_parser
 from ledger import db, paper as records
 from paper import runs, serve
-from tests.paper.test_serve import request, server
+from tests.paper.test_serve import new_daemon, request, server
 from shared.errors import Refusal
 from tests.helpers import refused
 
@@ -71,17 +70,13 @@ class StartIdentityTests(unittest.TestCase):
     def test_the_page_and_the_command_line_decide_a_retry_alike(self):
         """The page's start decided a retry itself and replayed a start declared at another leverage that `paper start`
         conflicts (#3936); it forwards every start, and the command line decides."""
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.lock, daemon.starting, daemon.market, daemon.runtime, daemon.research = threading.Lock(), set(), None, None, "r"
-        daemon.profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-
         def cli(*argv):
             args = build_parser().parse_args(["paper", *argv])
             try:
                 return paper_commands.paper_start(args)
             except Refusal as exc:
                 raise serve.Failure.refused(exc.as_dict()) from exc
-        daemon.cli = cli
+        daemon = new_daemon(research="r", cli=cli)
         with mock.patch.object(runs, "start", runs.start.__wrapped__), \
                 mock.patch.object(db, "connect", connection), mock.patch.object(db, "profile"), \
                 mock.patch.object(paper_commands.profiles, "market", return_value={}), \
@@ -99,13 +94,8 @@ class StartIdentityTests(unittest.TestCase):
                     mock.patch("paper.recovery.operation", side_effect=AssertionError("waited for the lifecycle lock")):
                 self.assertEqual(runs.request_stop(profile, 8)["state"], "stopping")
             self.assertEqual((output / "STOP").read_bytes(), b"")
-            replacement = serve.Daemon.__new__(serve.Daemon)
-            replacement.profile = profile
-            replacement.stopping = set()
-            replacement.runs = mock.Mock(return_value={"runs": [{"paper_id": 8, "state": "running"}]})
-            replacement.stop = mock.Mock()
-            replacement.write_months = mock.Mock()
-            replacement.release_route = replacement.release_name = None
+            replacement = new_daemon(profile=profile, stop=mock.Mock(), write_months=mock.Mock(),
+                                     runs=mock.Mock(return_value={"runs": [{"paper_id": 8, "state": "running"}]}))
             replacement.seal_found()
             replacement.stop.assert_called_once_with(8)
 
@@ -136,9 +126,7 @@ class RemoteHttpTests(unittest.TestCase):
 
 class LogBoundaryTests(unittest.TestCase):
     def daemon(self):
-        daemon = serve.Daemon.__new__(serve.Daemon)
-        daemon.profile = SimpleNamespace(service_root=Path("/isolated"), database="test")
-        return daemon
+        return new_daemon(profile=SimpleNamespace(service_root=Path("/isolated"), database="test"))
 
     def test_no_path_or_container_name_is_accepted_from_the_page(self):
         with mock.patch.object(runs, "_docker") as docker:

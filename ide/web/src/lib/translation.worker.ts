@@ -30,7 +30,7 @@ const scheduled = new Set<number>();
 const send = (reply: TranslationReply) => self.postMessage(reply);
 
 /** Chunk long prose on sentence/word boundaries, leaving room for Chinese output. */
-function chunks(text: string, model: TextGenerationPipeline): string[] {
+export function chunks(text: string, model: TextGenerationPipeline): string[] {
   const result: string[] = [];
   let current = "";
   for (const { segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)) {

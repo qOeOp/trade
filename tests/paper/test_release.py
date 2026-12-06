@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deploy.paper_host import PAPER, route_config
-from paper import release, serve
-from tests.paper.test_serve import request, server
+from paper import release
+from tests.paper.test_serve import new_daemon, request, server
 from tests.ledger.dolt import BINARY, SKIP, Service
 
 
@@ -20,11 +20,8 @@ class ReleaseRoleTests(unittest.TestCase):
             path = Path(root) / "active.json"
             name = PAPER + "a" * 40
             path.write_text(json.dumps(route_config(PAPER + "b" * 40)))
-            daemon = serve.Daemon.__new__(serve.Daemon)
-            daemon.release_route, daemon.release_name = path, name
-            daemon.profile = SimpleNamespace(database="paper")
-            daemon.start = Mock(return_value={"paper_id": 9})
-            daemon.runs = Mock()
+            daemon = new_daemon(release_route=path, release_name=name, profile=SimpleNamespace(database="paper"),
+                                start=Mock(return_value={"paper_id": 9}), runs=Mock())
             http, port = server(daemon)
             self.addCleanup(http.server_close)
             self.addCleanup(http.shutdown)

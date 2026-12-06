@@ -8,6 +8,7 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -125,6 +126,22 @@ class DockerArgvTests(unittest.TestCase):
                                           ["wait", self.named["runner"]]])
         self.assertIn(mock.call("SELECT GET_LOCK(%s, %s)", ("paper/paper-lifecycle", recovery.WAIT_SECONDS)),
                       conn.rows.call_args_list)
+
+    def test_a_runner_still_up_after_the_stop_wait_is_stopped_with_a_kill_deadline(self):
+        def docker(argv, **kwargs):
+            if argv[1] == "wait":
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return subprocess.CompletedProcess(argv, 0, b"true\n", b"")
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(runs.subprocess, "run", side_effect=docker) as run, \
+                mock.patch.object(runs.records, "read_paper_run"), mock.patch.object(runs, "run_dir", return_value=Path(name)), \
+                mock.patch.object(runs, "seal", return_value={"state": "sealed"}):
+            locked_connection(self)
+            (Path(name) / "out").mkdir()
+            self.assertEqual(runs.stop(self.profile, 7), {"state": "sealed"})
+        self.assertEqual([(call.args[0][1:], call.kwargs["timeout"]) for call in run.call_args_list[1:]], [
+            (["wait", self.named["runner"]], runs.STOP_SECONDS),
+            (["stop", "--time", str(runs.STOP_KILL_SECONDS), self.named["runner"]],
+             runs.STOP_KILL_SECONDS + runs.DOCKER_SECONDS)])
 
     def test_a_run_starts_its_network_egress_and_runner_with_docker_run(self):
         docker = FakeDocker(self, [(["inspect", "--format", "{{.State.Running}}"], 0, "true\n")])

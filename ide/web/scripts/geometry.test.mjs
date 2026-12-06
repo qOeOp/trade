@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, panMs, positions, ROW, UNIT } from "../src/widgets/lineage/geometry.ts";
+import { namespace } from "./load.mjs";
+
+const { bounds, centredOn, elbowPath, home, MARK_CENTRE, NODE_HALF, panMs, positions, ROW, UNIT } = await namespace(
+  "widgets/lineage/geometry.ts", { sources: [], packages: [] });
 
 const line = (start = 216) => ({
   axis: { max: start + 8 },
