@@ -3,14 +3,15 @@
 
 Rule 1, on the checked-out tree: a command-line call written in a skill (a code span, or a fenced line starting
 `python -m cli.main`) resolves in `cli.main`'s parser and, when it passes a value, passes every required option; a
-relative link or references/, templates/ or assets/ path in a skill names a file.
+relative link or references/, templates/ or assets/ path in a skill names a file, and a link's #fragment a heading
+of the Markdown file it names.
 Rule 2, with --base: no name that skill or eval text cites stops occurring in the repository's other files
 between the base commit and HEAD (a rename or removal that leaves the skills behind); names of the external host
 transcript format (`EXTERNAL`) are not followed.
 Rule 3, on the checked-out tree: in the package READMEs, the governance docs (AGENTS.md, CONTRIBUTING.md, SECURITY.md,
-.agents/README.md) and docs/operator, a command-line call resolves as in rule 1,
-a repository path exists and an identifier names something the repository's code holds (0.5.0 re-judge A-81;
-docs/rd, the design site, is a specification and is not checked).
+.agents/README.md) and docs/operator, a command-line call and a relative link resolve as in rule 1, a repository path
+exists and an identifier names something the repository's code holds (0.5.0 re-judge A-81; docs/rd, the design site,
+is a specification and is not checked).
 
 Run from the repository root under the project environment: `uv run --frozen python .github/scripts/skill-names.py
 [--base COMMIT]`. Exit status 1 lists each finding as `path:line: name: reason`.
@@ -143,15 +144,39 @@ def check_call(span: str, tree: dict[str, dict[str, set[str]]], runners: set[str
     return None
 
 
+def anchors(text: str) -> set[str]:
+    """The fragments a Markdown file's headings answer to, as GitHub renders them: the heading text without its
+    markup, lowercased, punctuation dropped, spaces turned into hyphens, a repeat suffixed -1, -2; plus explicit
+    `<a id>`/`name` targets."""
+    found: set[str] = set(re.findall(r"<a\s+(?:id|name)=\"([^\"]+)\"", text))
+    seen: dict[str, int] = {}
+    for line in unfenced(text).splitlines():
+        heading = re.match(r" {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$", line)
+        if not heading:
+            continue
+        words = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading.group(1))
+        slug = re.sub(r"[^\w\- ]", "", re.sub(r"<[^>]+>", "", words).lower()).replace(" ", "-")
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        found.add(f"{slug}-{count}" if count else slug)
+    return found
+
+
 def check_path(target: str, source: Path) -> str | None:
-    """Why a relative path written in a skill names no file: relative to the file, or to its skill's directory."""
-    path = target.split("#")[0].rstrip("/")
-    if not path or re.match(r"[a-z]+:|/|~|\$", target) or "<" in path or "*" in path:
+    """Why a relative link or path written in a skill names no file, or no heading of a Markdown file: relative to
+    the file, or to its skill's directory."""
+    path, _, fragment = target.partition("#")
+    path = path.rstrip("/")
+    if re.match(r"[a-z]+:|/|~|\$", target) or "<" in path or "*" in path or not (path or fragment):
         return None
     skill = Path(*source.parts[:3])
-    if (source.parent / path).exists() or (skill / path).exists():
-        return None
-    return "no such file"
+    found = next((candidate for candidate in (source.parent / path, skill / path) if candidate.exists()), None) \
+        if path else source
+    if found is None:
+        return "no such file"
+    if fragment and found.suffix == ".md" and fragment not in anchors(found.read_text(encoding="utf-8")):
+        return f"no heading #{fragment}"
+    return None
 
 
 def fenced_calls(text: str) -> Iterator[tuple[int, str]]:
@@ -183,12 +208,15 @@ def rule_one(files: Iterable[Path]) -> list[str]:
                 reason = check_path(span, source)
             if reason:
                 findings.append(f"{source}:{line}: {span}: {reason}")
-        prose = SPAN.sub(blank, unfenced(text))
-        for match in LINK.finditer(prose):
-            reason = check_path(match.group(1), source)
-            if reason:
-                findings.append(f"{source}:{prose.count(chr(10), 0, match.start()) + 1}: {match.group(1)}: {reason}")
+        findings += links(source, text)
     return findings
+
+
+def links(source: Path, text: str) -> list[str]:
+    """Each relative Markdown link outside code that names no file or heading."""
+    prose = SPAN.sub(blank, unfenced(text))
+    return [f"{source}:{prose.count(chr(10), 0, match.start()) + 1}: {match.group(1)}: {reason}"
+            for match in LINK.finditer(prose) if (reason := check_path(match.group(1), source))]
 
 
 # Rule 2
@@ -350,6 +378,7 @@ def rule_three(files: Iterable[Path]) -> list[str]:
                     reason = repository.name_reason(name)
             if reason:
                 findings.append(f"{doc}:{line}: {span}: {reason}")
+        findings += links(doc, text)
     return findings
 
 
