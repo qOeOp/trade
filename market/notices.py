@@ -8,6 +8,10 @@ rules against the stored trades (`market.trade_halts`); whoever runs the command
 - A clock is a date and time the text marks UTC; in "D1 T1 and D2 T2 (UTC)" or "D1 T1, D2 T2, and D3 T3 (UTC)" each is UTC.
 - CLOSE of a halt: the one clock, stated by a delisting notice that names the contract and was published before
   it, that lies 0 to 10 minutes before the stored data stop. None or two different ones: the contract is uncovered.
+  Only when none does and the stop is the stored data end (no trade after it), delisting notices naming the contract,
+  published before the stop, whose every clock after their publication lies after the stop and up to a day after it
+  (the archive lacks the settlement day), give the halt its PRE_CLOSE (the first one's publication) and CLOSE at the
+  data end, the derived clock (#4677).
 - PRE_CLOSE: the publication time of the first notice of that delisting, from which traders know: the earliest
   notice published before CLOSE that is a delisting notice stating the CLOSE clock, or, published inside the episode
   under a title announcing a delisting or settlement, has a sentence naming the contract by its full symbol, saying it is settled or delisted and stating a later clock
@@ -47,6 +51,7 @@ CODE = re.compile(r"[0-9a-f]{32}")
 FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
 LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
+LATE_MS = 24 * 60 * 60_000  # a settlement after the stored data end lies at most this long after it
 MINUTE_MS = 60_000
 DELISTING = re.compile(r"delist|settle|terminat|remov|swap|migrat|merg|rebrand|redenominat|suspend", re.I)
 LAUNCH = re.compile(r"launch", re.I)
@@ -214,9 +219,20 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                               "settlement clock 0 to 10 minutes before the data stop")
             firsts: list[tuple[int, str]] = []
             earlier: dict[str, set[int]] = {}
+            # The stored data ends before the settlement: the last stop, with no clock before it but delisting notices
+            # published before it whose every later clock lies up to a day after it (the archive lacks that day).
+            late = {notice.code: {at for at in stating[notice.code] if 0 < at - stop <= LATE_MS} for notice in named
+                    if resume is None and close is None and why is not None and why.startswith("no notice")
+                    and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)
+                    and not any(notice.published_ms < at and not 0 < at - stop <= LATE_MS for at in stating[notice.code])}
+            late = {code: clocks for code, clocks in late.items() if clocks}
+            if late:
+                close, why, earlier = stop, None, late
             if close is not None and start is None:
                 close, why = None, "no notice states the launch clock that starts the span this halt ends"
-            if close is not None and start is not None:
+            if close is not None and start is not None and late:
+                firsts = sorted((notices[code].published_ms, code) for code in late)
+            elif close is not None and start is not None:
                 # The notices of this delisting: those stating the settlement clock, and earlier ones naming the
                 # contract itself that announced a clock it was postponed from (published inside the episode).
                 earlier = {notice.code: _settles(notice, symbol, notice.published_ms, close) for notice in named
@@ -226,8 +242,8 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                                 if notice.published_ms < close and (
                                     (close in stating[notice.code] and DELISTING.search(notice.title + " " + notice.text))
                                     or earlier.get(notice.code)))
-                if firsts[0][0] < start // 1_000_000:
-                    close, why = None, "the earliest notice stating the settlement clock precedes the relaunch"
+            if firsts and start is not None and firsts[0][0] < start // 1_000_000:
+                close, why = None, "the earliest notice stating the settlement clock precedes the relaunch"
             if close is None:
                 problems.append({"stop": _iso(stop), "resume": _iso(resume), "reason": why})
             else:
@@ -237,7 +253,9 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
                 built.append({"symbol": symbol, "instrument_id": instrument_id, "start_ns": start,
                               "events": [_status(instrument_id, "PRE_CLOSE", firsts[0][0] * 1_000_000,
                                                  "delisting announced"),
-                                         _status(instrument_id, "CLOSE", close * 1_000_000, "delisting settlement")],
+                                         _status(instrument_id, "CLOSE", close * 1_000_000,
+                                                 "data end before the delisting settlement" if late
+                                                 else "delisting settlement")],
                               "sources": [f"binance-{code}.json" for code in
                                           sorted({*start_sources, *(code for _, code in firsts)})]})
                 for code in start_sources:

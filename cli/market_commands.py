@@ -320,7 +320,8 @@ COMMANDS = [
          epilog="""The product, not the caller, sets every clock (market/notices.py): CLOSE is the one UTC clock a
 delisting notice naming the contract states 0 to 10 minutes before its stored data stop; PRE_CLOSE the publication
 of the first notice of that delisting (one stating that clock, or an earlier one settling the contract at a clock
-since postponed); a contract that traded again starts a new episode at the one launch
+since postponed); when the stored data ends (no trade after the stop) before a settlement the delisting notices state up
+to a day later, CLOSE is the data end and PRE_CLOSE the first such notice's publication; a contract that traded again starts a new episode at the one launch
 clock 0 to 10 minutes before its first traded minute. Each span of trading is listed when the notices give both its
 start and its end; a halt without such a clock is listed under uncovered and the spans it starts or ends are left out
 (the export derives them from the stored trades: a CLOSE at their data end). No settlement price is stated, so no
