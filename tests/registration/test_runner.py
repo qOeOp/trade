@@ -74,7 +74,8 @@ class RunnerTests(unittest.TestCase):
             ["--start", "a", "--symbols", "AAAUSDT", "BBBUSDT", "--leverage", "3", "--lifecycle-bundle=lifecycle-x",
              "--end", "b"], {"identity": {"market_day": "c" * 32}, "symbols": ["AAAUSDT"], "root": "/x",
                              "membership_file": "/x/membership.json"})
-        self.assertEqual(argv[:6], ["--start", "a", "--leverage", "3", "--end", "b"])
+        self.assertEqual(argv, ["--start", "a", "--leverage", "3", "--end", "b", "--market-root", runner.MARKET_ROOT,
+                                "--market-day", "c" * 32, "--universe", runner.MEMBERSHIP, "--symbols", "AAAUSDT"])
         self.assertEqual([read_only for _, _, read_only in mounts], [True, True], "a strategy never writes its inputs")
 
     def test_metrics_are_read_by_the_entry_and_passed_on_to_the_runner_outside_the_effective_configuration(self):

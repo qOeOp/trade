@@ -20,7 +20,7 @@ from unittest.mock import patch
 from engine import config as engine_config
 from registration import seams as registration_seams
 from replay import entry, seams
-from tests.registration.world import FakeMarket, World, inspect_stand_in, months_rows
+from tests.registration.world import FakeMarket, World, config, inspect_stand_in, months_rows
 from tests.ledger.dolt import IDENTITY, MARKET_DAY
 
 
@@ -167,6 +167,15 @@ def inspect(identity, runner_argv, inputs):
     """The stand-in probe, hashing its configuration as the image does (engine.config.config_sha256)."""
     found = inspect_stand_in(identity, runner_argv, inputs)
     return {**found, "effective_config_sha256": engine_config.config_sha256(found["effective_config"])}
+
+
+def windowed_stand_in(identity, runner_argv, inputs):
+    """The stand-in probe reporting the window the runner was given (the fixtures' reports January whatever ran, so
+    a history run over another window is invalid: COVERAGE_MISMATCH)."""
+    at = {name: runner_argv[runner_argv.index(name) + 1] for name in ("--start", "--trade-start", "--end")}
+    return {"runtime_contract": identity["runtime_contract"], "effective_config": config(
+        symbols=inputs["symbols"], root=str(inputs["root"]), start=at["--start"], trade_start=at["--trade-start"],
+        end=at["--end"])}
 
 
 def stand_in(mounts, module, argv, name, scenario: dict, fingerprint: dict | None) -> tuple[dict, list[str]]:

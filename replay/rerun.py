@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
-from replay.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, compare, text
+from replay.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
 from shared import paths
 from shared.refusals import refuse
 
@@ -88,7 +88,7 @@ def archive_warmup(market: dict, market_day: str, symbol: str, at: int, received
                                  Decimal(minutes[-1][5]), sum((Decimal(row[6]) for row in minutes), Decimal(0))))
         written = [digest([(row[0], *(_at(value, price) for value in row[1:5]), _at(row[5], size)) for row in rows])
                    for price in _places(terms["price_increment"]) for size in _places(terms["size_increment"])]
-        found[period] = {key: written[0][key] for key in ("bars", "first_ts_event", "last_ts_event")} | {
+        found[period] = {key: written[0][key] for key in SPAN} | {
             "sha256s": sorted({item["sha256"] for item in written})}
     return found
 
@@ -106,7 +106,7 @@ def archive_funding(market: dict, market_day: str, symbol: str, at: int, count: 
                   if row[0] * MILLISECOND_NS <= at][-count:]
     written = digest((update.ts_event, update.rate) for update in
                      (funding_update(instrument_id(symbol), at_ms * MILLISECOND_NS, rate) for at_ms, rate in stored))
-    return {key: written[key] for key in ("bars", "first_ts_event", "last_ts_event")} | {"sha256s": [written["sha256"]]}
+    return {key: written[key] for key in SPAN} | {"sha256s": [written["sha256"]]}
 
 
 def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int,

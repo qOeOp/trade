@@ -42,8 +42,8 @@ PRECHECK_COLUMNS = ("market_day", "lifecycle_bundle", "comparable_config_sha256"
 PRECHECK_MAX_DAYS = 7
 REVIEW_ID = ("the review_id `source review` returned for a precheck of this source on the registered image, not the "
              "precheck's trial_id")
-REVIEW_COLUMNS = ("review_id", "trial_id", "source_sha256", "verdict", "reviewer", "created_at",
-                  *(f"{item}_{part}" for item in ITEMS for part in ("status", "note")))
+REVIEW_HEADER = ("review_id", "trial_id", "source_sha256", "verdict", "reviewer", "created_at")
+REVIEW_COLUMNS = (*REVIEW_HEADER, *(f"{item}_{part}" for item in ITEMS for part in ("status", "note")))
 
 
 def digest_of(image_ref: object) -> str | None:
@@ -116,7 +116,7 @@ def sealed_no_result(conn: db.LedgerConnection, trial_id: int, source_sha256: st
 
 def _record(row: Mapping) -> dict:
     """A source_review row as a review record: its items as {status, note}, the image digest of its trial."""
-    record = {key: row[key] for key in ("review_id", "trial_id", "source_sha256", "verdict", "reviewer", "created_at")}
+    record = {key: row[key] for key in REVIEW_HEADER}
     record.update({item: {"status": row[f"{item}_status"], "note": row[f"{item}_note"]} for item in ITEMS})
     record["image_digest"] = row["image_digest"]
     return record

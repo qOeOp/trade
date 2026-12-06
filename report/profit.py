@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 
 from ledger import metrics, problems
+from registration.duties import PROFIT_BRIDGE
 
 
 def native_economics(capture: Mapping) -> Mapping | None:
@@ -73,7 +74,7 @@ def account_bridge(cycles: Sequence[Mapping], starting, final, audit: Mapping | 
     start, end = amount(starting), amount(final)
     if (start is None or end is None) and reason is None:
         reason = "ACCOUNT_UNKNOWN: the starting balance or final equity is not recorded"
-    values = dict.fromkeys(("price", "fee", "funding", "open_mark", "account"))
+    values = dict.fromkeys(PROFIT_BRIDGE)
     if reason is None:
         assert realized is not None and fees is not None and funding is not None and marks is not None
         assert start is not None and end is not None

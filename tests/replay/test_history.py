@@ -53,15 +53,6 @@ class YearsMarket(Market):
         return date(2023, 12, 1), date(2026, 7, 31)
 
 
-def windowed(identity, runner_argv, inputs):
-    """The stand-in probe reporting the window the runner was given (the fixtures' reports January whatever ran, so
-    a history run over another window is invalid: COVERAGE_MISMATCH)."""
-    at = {name: runner_argv[runner_argv.index(name) + 1] for name in ("--start", "--trade-start", "--end")}
-    return {"runtime_contract": identity["runtime_contract"], "effective_config": config(
-        symbols=inputs["symbols"], root=str(inputs["root"]), start=at["--start"], trade_start=at["--trade-start"],
-        end=at["--end"])}
-
-
 class SegmentTests(unittest.TestCase):
     def test_segments_are_the_veto_years_the_period_the_holdout_and_the_forward_part(self):
         found = lines.history_segments(date(2021, 10, 1), date(2024, 10, 1), date(2019, 9, 1), date(2026, 11, 11))
@@ -405,7 +396,7 @@ class HistoryRunTests(unittest.TestCase):
     def test_a_line_closes_only_after_every_segment_has_a_history_run(self):
         world = self.world
         line = world.line["line"]
-        self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))  # passed history runs
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))  # passed history runs
         registration, (ref,) = registered_grid(world, ["kept"])  # an open line takes a registration
         passed = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV,
                            registration=registration)
@@ -495,7 +486,7 @@ class HistoryRunTests(unittest.TestCase):
         every run it reads: the research run, each segment, and a control that did not pass."""
         world = self.world
         line = world.line["line"]
-        self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         research = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (research["trial_id"],))
@@ -598,7 +589,7 @@ class HistoryRunTests(unittest.TestCase):
         reproduce the research run, voiding the row's summary instead of naming the control missing."""
         world = self.world
         line = world.line["line"]
-        self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
 
@@ -640,7 +631,7 @@ class HistoryRunTests(unittest.TestCase):
             return [(item["segment"], item["status"]) for item in
                     history.run_history(world.profile, world.market, MARKET_DAY, line, limit=count)["ran"]]
 
-        with patch.object(replay_world, "inspect_stand_in", windowed):
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             self.assertEqual(replay(1), [("2023-01", "passed")])
             self.assertEqual(replay(1, audit_passed=False, audit_exit=1), [("2024-01", "invalid")])
             self.assertEqual(replay(1), [("2025-01", "passed")])
@@ -708,7 +699,7 @@ class HistoryRunTests(unittest.TestCase):
             return (row["summary"]["holdout"]["meets_targets"], row["summary"]["meets_targets"],
                     row["summary"]["missing"], caught.code, list(caught.missing))
 
-        with patch.object(replay_world, "inspect_stand_in", windowed):
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             self.assertEqual(replay("control", "holdout"), ["development", "holdout"])
             self.assertEqual(verdict(), (True, None, ["veto 2023-01", "veto 2024-01", "veto 2025-01"], "HISTORY_UNDECIDED",
                                          [f"{line}: veto 2023-01", f"{line}: veto 2024-01", f"{line}: veto 2025-01"]))
@@ -734,7 +725,7 @@ class HistoryRunTests(unittest.TestCase):
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, [*RUNNER_ARGV, "--metrics"],
                   registration=registration)
-        with patch.object(replay_world, "inspect_stand_in", windowed):
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             ran = history.run_history(world.profile, world.market, MARKET_DAY, line)
         self.assertEqual(sorted(item["segment"] for item in ran["ran"]), ["2025-01", "development", "holdout"])
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
@@ -811,7 +802,7 @@ class HistoryRunTests(unittest.TestCase):
         world.scenario = {"returns": [0.001]}  # about 44% a year with no drawdown
         self.assertEqual(refused(history.run_history, world.profile, world.market, early, line).code,
                          "HISTORY_MARKET_DAY_EARLY", "a market day before the line's own")
-        with patch.object(replay_world, "inspect_stand_in", windowed):
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             cut = history.run_history(world.profile, world.market, MARKET_DAY, line)
             self.assertIn("holdout", [item["segment"] for item in cut["ran"]])
             (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
@@ -840,7 +831,7 @@ class HistoryRunTests(unittest.TestCase):
         registration, (ref,) = registered_grid(world, ["kept"])
         entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         line = world.line["line"]
-        with patch.object(replay_world, "inspect_stand_in", windowed), \
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in), \
                 patch.object(lines, "holdout_end", lambda dev_end: date(2026, 3, 1)):
             ran = history.run_history(world.profile, world.market, None, line)
             self.assertEqual(ran["market_day"], MARKET_DAY)
@@ -869,7 +860,7 @@ class HistoryRunTests(unittest.TestCase):
                                       runner_argv=argv)["registration_id"]
         entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, argv, registration=registration)
         line = world.line["line"]
-        with patch.object(replay_world, "inspect_stand_in", windowed):
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
             caught = refused(history.run_history, world.profile, world.market, dropped, line)
             self.assertEqual((caught.code, list(caught.missing)), ("LIFECYCLE_INPUT", [f"lifecycle-{MARKET_DAY}"]))
             try:
@@ -943,7 +934,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001])):
         world = ReplayWorld(name)
         self.addCleanup(world.close)
-        self.enterContext(patch.object(replay_world, "inspect_stand_in", windowed))
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
             self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
         registration, refs = registered_grid(world, ["first", "second", "third"][:len(returns)])

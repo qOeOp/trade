@@ -16,13 +16,14 @@ from ledger.strategies import DUTIES, header_lines, name
 from shared.refusals import refuse
 
 
+# The profit bridge's measures, in the order report.profit gives them.
+PROFIT_BRIDGE = ("price", "fee", "funding", "open_mark", "account")
 # Slices in report order, each with its measures and the duties whose rule it can measure: every duty has
 # at least one. These links locate policies to investigate; they do not identify a cause or constrain the
 # choice of a hypothesis or of the measure a prediction names. Registration and both reports share the
 # measure catalogue.
 _SLICES = (
-    ("profit_bridge", "Profit bridge", ("B1", "E4", "G1", "H1", "H3"),
-     ("price", "fee", "funding", "open_mark", "account")),
+    ("profit_bridge", "Profit bridge", ("B1", "E4", "G1", "H1", "H3"), PROFIT_BRIDGE),
     ("capital_scaled", "Scale and position timing", ("A3", "B1", "E1", "E3", "E4", "F1", "F2", "G3", "H2"),
      ("mean_notional", "unit_return", "level_term", "timing_term", "up_month_notional", "down_month_notional",
       "return_over_drawdown")),

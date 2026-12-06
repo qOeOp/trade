@@ -11,7 +11,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-from engine import config as engine_config
 from ledger import execution, metrics, witness
 from registration import availability, register, seams as registration_seams, validation
 from replay import entry, reproduce
@@ -21,16 +20,8 @@ from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, source
 from tests.ledger.tsa import LocalAuthority
 from tests.registration.test_validation import GIT_ENV, checkout, decided
 from tests.registration.world import DESIGN, MONTHS, RUNNER_ARGV, months_rows
+from tests.replay import world as replay_world
 from tests.replay.world import ReplayWorld, inspect
-
-
-def probe(identity, runner_argv, inputs) -> dict:
-    """The stand-in probe with the replay's own window."""
-    found = inspect(identity, runner_argv, inputs)
-    window = {name: runner_argv[runner_argv.index(f"--{name.replace('_', '-')}") + 1]
-              for name in ("start", "trade_start", "end")}
-    config = {**found["effective_config"], **window}
-    return {**found, "effective_config": config, "effective_config_sha256": engine_config.config_sha256(config)}
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -48,7 +39,8 @@ class ValidationIngestTests(unittest.TestCase):
         cls.enterClassContext(patch.dict(os.environ, GIT_ENV))
         cls.enterClassContext(patch.object(witness, "_post", side_effect=authority.respond))
         cls.enterClassContext(patch.object(witness, "_roots", return_value=authority.roots))
-        cls.enterClassContext(registration_seams.use(checkout=lambda: product, inspect_runtime=probe,
+        cls.enterClassContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        cls.enterClassContext(registration_seams.use(checkout=lambda: product, inspect_runtime=inspect,
                                                      require_main_build=lambda identity, inspection: "a" * 40))
         review = world.prechecked(source("root"))  # the candidate's research run: the account terms to keep
         registered = world.register(world.body(["rsi@1"], {"rsi@1": review}))["registration_id"]

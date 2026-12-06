@@ -56,8 +56,7 @@ def _remove(name: str) -> bool:
     except (OSError, subprocess.TimeoutExpired):
         state = None
     with suppress(OSError, subprocess.TimeoutExpired):
-        subprocess.run(["docker", "rm", "--force", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       check=False, timeout=60)
+        _stop(name)
     return state is not None and state.returncode == 0 and state.stdout.strip() == "true"
 
 

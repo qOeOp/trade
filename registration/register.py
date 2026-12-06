@@ -40,6 +40,9 @@ DESIGN_MINIMA = {"block_days": 1, "resamples": 999, "inner_resamples": 99, "seed
 ALPHA_UPPER = 0.5  # uncalibrated example value
 TEXT_LIMIT = 8000  # uncalibrated example value
 GRID_LIMIT = 5
+# A registration's execution identity as research_registration stores it (image_digest is image_ref's).
+EXECUTION_COLUMNS = ("image_ref", "market_day", "universe_rule", "lifecycle_bundle", "export_sha256",
+                     "comparable_config_sha256")
 # Research trials on a line since its last recommendation that stop the next registration until a
 # review (a fixed circuit breaker, user decision 2026-10-21; an uncalibrated example value).
 REVIEW_EVERY = 5
@@ -317,8 +320,7 @@ def _runtime_transition(conn: db.LedgerConnection, plan: Mapping, execution: Map
     previous = prior["execution"]
     if not execution.get("image_digest") or execution["image_digest"] == previous["image_digest"]:
         return False
-    if not before_export and any(execution.get(key) != previous[key] for key in (
-            "comparable_config_sha256", "export_sha256", "market_day", "universe_rule", "lifecycle_bundle")):
+    if not before_export and any(execution.get(key) != previous[key] for key in EXECUTION_COLUMNS[1:]):
         return False
     if (plan["body"] != prior["body"] or plan["comparison"] != prior["comparison"]
             or sorted(point["candidate"] for point in plan["points"])
@@ -630,8 +632,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
                      "trade_start": trials.utc(parsed["window"]["trade_start"]),
                      "trade_end": trials.utc(parsed["window"]["end"]),
                      "symbols": sorted(set(inputs.get("symbols") or ()))}
-        stored = {key: execution[key] for key in ("image_ref", "market_day", "universe_rule", "lifecycle_bundle",
-                                                   "export_sha256", "comparable_config_sha256")}
+        stored = {key: execution[key] for key in EXECUTION_COLUMNS}
         payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
@@ -647,8 +648,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
             points = validate(c, plan, execution, binding=False, line=held)
             design_id = write_design(c, plan["comparison"])
             c.rows("INSERT INTO research_registration (line_id, retry_of, control_trial_id, comparison_design_id, "
-                   "image_ref, market_day, universe_rule, lifecycle_bundle, export_sha256, comparable_config_sha256, "
-                   "body, op_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                   f"{', '.join(EXECUTION_COLUMNS)}, body, op_id) VALUES ({', '.join(['%s'] * (len(EXECUTION_COLUMNS) + 6))})",
                    (held["line_id"], plan["retry_of"], plan["control_trial_id"], design_id, *stored.values(),
                     db.canonical_json(plan["body"]), op))
             (registration_id,), = c.rows("SELECT LAST_INSERT_ID()")
@@ -668,8 +668,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
 
 
 REGISTRATION_COLUMNS = ("registration_id", "line_id", "retry_of", "control_trial_id", "comparison_design_id",
-                        "image_ref", "market_day", "universe_rule", "lifecycle_bundle", "export_sha256",
-                        "comparable_config_sha256", "body", "created_at")
+                        *EXECUTION_COLUMNS, "body", "created_at")
 
 
 def read_design(conn: db.LedgerConnection, design_id: int) -> dict:
@@ -703,8 +702,7 @@ def load_registration(conn: db.LedgerConnection, registration_id) -> dict:
     return {"registration_id": registration_id, "line_id": row["line_id"], "retry_of": row["retry_of"],
             "control_trial_id": row["control_trial_id"],
             "comparison": read_design(conn, design_id) if design_id is not None else None,
-            "execution": {**{key: row[key] for key in ("image_ref", "market_day", "universe_rule", "lifecycle_bundle",
-                                                       "export_sha256", "comparable_config_sha256")},
+            "execution": {**{key: row[key] for key in EXECUTION_COLUMNS},
                           "image_digest": precheck.digest_of(row["image_ref"])},
             "body": db.json_column(row["body"]),
             "grid": [{"candidate": f"{point['strategy_id']}@{point['revision']}",
