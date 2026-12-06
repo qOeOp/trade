@@ -1,4 +1,4 @@
-"""Entry point: python3 ide/ide.py {check,serve} ... (standard library only)."""
+"""Entry point: python3 ide/ide.py {check,serve} ... (serve uses the standard library only; check needs jsonschema)."""
 import sys
 from pathlib import Path
 
