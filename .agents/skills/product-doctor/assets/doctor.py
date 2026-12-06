@@ -416,7 +416,7 @@ SOURCE = re.compile(r"^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
     """(day, coverage) of each earlier audit's record, oldest first, and (day, source, item) of each finding, none for
-    one whose body names them otherwise; or why they could not be read."""
+    one whose body names them otherwise (a record that names none is no finding); or why they could not be read."""
     try:
         done = subprocess.run(["gh", "issue", "list", "--label", "agent-finding", "--state", "all", "--author", "@me",
                                "--limit", "1000", "--json", "createdAt,body"], capture_output=True, text=True, timeout=60)
@@ -428,8 +428,10 @@ def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str |
     found, named = [], []
     for issue in issues:
         said = SOURCE.search(issue.get("body") or "")
-        named.append((issue["createdAt"][:10], *(said.groups() if said else (None, None))))
-        for block in re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL):
+        blocks = re.findall(r"```doctor-coverage\n(.*?)\n```", issue.get("body") or "", re.DOTALL)
+        if said or not blocks:
+            named.append((issue["createdAt"][:10], *(said.groups() if said else (None, None))))
+        for block in blocks:
             with suppress(ValueError):
                 coverage = json.loads(block)
                 if isinstance(coverage, dict):
@@ -653,12 +655,13 @@ def scan(args: argparse.Namespace) -> None:
 
 
 def net(args: argparse.Namespace) -> None:
-    """A change's lines since it left its base, product code and tests apart; `grows` when product code does."""
+    """A change's lines since it left its base, product code (a skill's text included) and tests apart; `grows` when
+    product code does."""
     base, rev = commit(args.base), commit(args.tree)
     found = {"product": [0, 0], "tests": [0, 0], "other": [0, 0]}
     for added, removed, path in numstat(git("diff", "--numstat", "-z", "--no-renames", f"{base}...{rev}")):
-        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT) or path.endswith(".md")
-                else "product")
+        kind = ("tests" if TEST.search(path) else "other" if path.startswith(NOT_PRODUCT)
+                or path.endswith(".md") and not path.startswith(".agents/skills/") else "product")
         found[kind][0] += added
         found[kind][1] += removed
     keep(args.directory, {"kind": "net", "tree": rev, "base": base, "grows": found["product"][0] > found["product"][1],
@@ -743,12 +746,14 @@ def mechanisms(files: dict[str, str]) -> dict[str, list[dict]]:
                 units.append((language, f"{path}:{first}-{end}", end - first + 1,
                               set(sorted({digest(kinds[at:at + 8]) for at in range(len(kinds) - 7)})[:24]),
                               set(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(text.splitlines()[first - 1:end]))) - KEYWORDS))
-        values: list[str] = []  # three or more literals in a row, or compared in one Python function: one enumeration
+        # Three or more literals in a row, or compared in one Python function: one enumeration; with an option among
+        # them, a command line.
+        values: list[str] = []
         for match in [*TOKEN.finditer(text), None]:
             if match and match[1]:
                 values.append(match[1][1:-1])
             elif not (match and values and (match[4] in tuple(",|([{") or match[3] in ("case", "or"))):
-                if len(set(values)) >= 3:
+                if len(set(values)) >= 3 and not any(re.match(r"--?[A-Za-z]", value) for value in values):
                     enumerated[language, frozenset(values)].add(f"{path}:{text.count(chr(10), 0, match.start() if match else len(text)) + 1}")
                 values = []
         with suppress(SyntaxError):
@@ -1324,12 +1329,14 @@ def report(args: argparse.Namespace) -> None:
           f"{list(verdicts.values()).count('overturned')}. "
           f"Shown by a refuter's own probe too: "
           f"{sum(verdicts[name] == 'shown' and reruns.get(name, {}).get('verdict') == 'shown' for name in latest)}.")
+    rechecked = {row["subject"]: row for row in found if row["kind"] == "recheck"}  # a repair's last recheck speaks
     # Kept verbatim in the record, from which a later `scan` reads what this audit reached.
     print("\n```doctor-coverage\n" + json.dumps({
         "tree": rev, "doctor": doctor, "objects": wanted, "missing": missing, "unexamined": [[row["item"], row["subject"]] for row in late],
         "examined": sorted(key for key, entries in table.items() if any(said in ("examined", "failed") for _, said in entries)),
         "reached": sorted(reached(found)),
-        "shown": sorted([row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens"))
+        "shown": sorted([[row["lens"], name] for name, row in latest.items() if verdicts[name] == "shown" and row.get("lens")]
+                        + [[row["item"], subject] for subject, row in rechecked.items() if row["verdict"] == "regressed"])
     }) + "\n```")
 
 
