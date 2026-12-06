@@ -623,6 +623,7 @@ class DeflatedSharpeTests(unittest.TestCase):
         self.assertIsNone(measures.deflated_sharpe([0.01, 0.02, 0.0], 10, None))
         self.assertIsNone(measures.deflated_sharpe([0.01, 0.02], 10, 0.01), "two days")
         self.assertIsNone(measures.deflated_sharpe([0.01] * 5, 10, 0.01), "a constant series")
+        self.assertIsNone(measures.deflated_sharpe([0.1] * 30, 10, 0.01), "a constant series centring leaves residue in")
 
 
 class RegimeTests(unittest.TestCase):
