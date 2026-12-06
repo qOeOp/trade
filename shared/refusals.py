@@ -410,6 +410,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SCALE_RANGE": ("Report the contract named; the scale is fixed.",),
     "SCALE_LOSS": ("Report the contract named; only a volume that is a binary-float rendering of a value at the "
                    "scale is rounded on import, and counted in rounded_volumes.",),
+    "INCREMENT_TOO_COARSE": ("Report the contract and day named; the quote rule pushes a stale bid one price "
+                             "increment below the ask, and the contract's price increment is not below that ask.",),
     "QUOTE_INEXACT": ("Report the contract named; the quote table and the instrument terms disagree.",),
     "TRADE_INEXACT": ("Report the contract named; the agg_trade table and the instrument terms disagree.",),
     "QUOTES_UNSORTED": ("Report the contract named; the exporter never reorders quotes.",),

@@ -72,6 +72,15 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)  # an increment finer than the stored scale is refused only where it pushes
         self.assertEqual(refused(derived, crossing, Decimal("0.000000001"), quotes.State(), "t",
                                  error=Refusal).code, "SCALE_LOSS")
+        # A buyer-taker cross at or below one increment cannot push the stale bid to a positive price: refused, not
+        # clamped; one increment higher it pushes as usual.
+        low = table([(1, "0.002", 1_000, True), (2, "0.001", 1_001, False)])
+        for size in (None, 1):
+            caught = refused(derived, low, Decimal("0.002"), quotes.State(), "t", size, error=Refusal)
+            self.assertEqual(caught.code, "INCREMENT_TOO_COARSE")
+        rows, _ = derived(table([(1, "0.005", 1_000, True), (2, "0.004", 1_001, False)]), Decimal("0.002"),
+                          quotes.State(), "t")
+        self.assertEqual([(r[2], r[3]) for r in rows], [(scaled("0.002"), scaled("0.004"))])
 
     def test_the_state_continues_across_days_and_a_sequence_gap_or_time_reversal_refuses(self):
         state = quotes.State()
