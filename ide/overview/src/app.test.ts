@@ -80,3 +80,19 @@ test("a listed contract's minutes come page by page from Binance, an ended windo
     assert.deepEqual([answer.status, (answer.json() as { code: string }).code], [502, "UPSTREAM"]);
   }, new Minutes(klines([], true)));
 });
+
+test("minutes: a short or empty page ends the window; at most 32 ended windows are kept, the oldest dropped first", async () => {
+  // Binance has this contract's minutes only before `last` (a delisting): a page past it comes back short or empty.
+  const last = 100 * MIN, asked: string[] = [], all = klines(asked);
+  const delisted = { json: async <T>(path: string): Promise<T> => ((await all.json<unknown[][]>(path)).filter((r) => Number(r[0]) < last) as T) };
+  const minutes = new Minutes(delisted, () => 10_000 * MIN);
+  assert.equal((await minutes.read("BTCUSDT", 40 * MIN, 400 * MIN)).length, 60);
+  assert.deepEqual(await minutes.read("BTCUSDT", 200 * MIN, 400 * MIN), []);
+  assert.equal(asked.length, 2, "one request each");
+  asked.length = 0;
+  for (let i = 0; i < 33; i++) await minutes.read("BTCUSDT", i * MIN, (i + 1) * MIN);
+  await minutes.read("BTCUSDT", MIN, 2 * MIN);
+  assert.equal(asked.length, 33, "the 32 newest are still kept");
+  await minutes.read("BTCUSDT", 0, MIN);
+  assert.equal(asked.length, 34, "the oldest was dropped");
+});
