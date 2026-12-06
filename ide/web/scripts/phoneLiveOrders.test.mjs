@@ -1,5 +1,7 @@
 // The phone's Live page shows a protective stop once, on its position (StopLine), as the desktop does
 // (widgets/live/LiveHoldings.tsx): Open orders lists only the orders that do not protect a held position.
+// Its head and the Runs tab's Live card mark a Demo run Demo, never Live, and show equity, return, last fill and the
+// held-check note (#4631).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -20,9 +22,9 @@ const run = (orders) => ({
 const STOP = row("OrderAccepted", T + 1000, { client_order_id: "S-1", order_side: "BUY", order_type: "STOP_MARKET", trigger_price: "75880.0", quantity: "0.002" });
 const ENTRY = row("OrderAccepted", T + 2000, { client_order_id: "E-2", order_side: "SELL", order_type: "LIMIT", price: "76000", quantity: "0.001" });
 
-async function page(r) {
+function load(r) {
   const view = { runs: [r], availability: "available", notify: null };
-  const { namespace } = loader({ stubs: {
+  return loader({ stubs: {
     "state/liveTrading": { useLiveTrading: () => ({ view, actions: {} }) },
     "state/market": { useSnapshot: () => ({ coins: [{ symbol: "BTCUSDT", price: 75000 }] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
@@ -30,14 +32,20 @@ async function page(r) {
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },
     "ui/hooks/useNow": { useNow: () => T },
     "icons/Icon": { Icon: () => null },
-    "shell/phone/PhoneTop": { PhoneTop: () => null },
+    "shell/phone/PhoneTop": { PhoneTop: ({ aside }) => createElement("header", null, aside) },
     "shell/phone/StopSheet": { StopSheet: () => null },
     "shell/phone/LossTrack": { LossTrack: () => null },
     "widgets/phone/EquityLine": { EquityLine: () => null },
     "ui/PhoneBar": { PhonePage: ({ children }) => createElement("div", null, children) },
-  } });
-  const { LivePage } = await namespace("shell/phone/LivePage.tsx");
+  } }).namespace;
+}
+async function page(r) {
+  const { LivePage } = await load(r)("shell/phone/LivePage.tsx");
   return renderToStaticMarkup(createElement(LivePage, { id: "r1" }));
+}
+async function card(r) {
+  const { LiveCard } = await load(r)("shell/phone/RunCards.tsx");
+  return renderToStaticMarkup(createElement(LiveCard, { run: r, now: T }));
 }
 const openOrders = (html) => html.slice(html.indexOf("Open orders"), html.indexOf("Facts"));
 
@@ -61,4 +69,28 @@ test("a position with two working stops shows both, not one", async () => {
   const html = await page(run([second, STOP]));
   assert.match(html, /2 stops 75,880 \/ 77,000 · nearest 1\.2% away/);
   assert.doesNotMatch(openOrders(html), /stop market/);
+});
+
+test("the head marks a Demo run Demo and a Live run Live, with equity, return, last fill and the held note", async () => {
+  const note = "BTCUSDT short has no protective stop at Binance";
+  const alerted = (environment) => ({ ...run([]), environment, heldAlert: { word: "Unprotected", tone: "fail", body: note, gaps: [], note } });
+  const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/[\s\u00a0]+/g, " ");
+  const badge = /title="Binance Demo Trading: not the real account"/;
+  for (const [environment, word] of [["demo", "Demo"], ["live", "Live"]]) {
+    const pageHtml = await page(alerted(environment)), cardHtml = await card(alerted(environment));
+    const pageHead = text(pageHtml.slice(0, pageHtml.indexOf("Position"))), cardText = text(cardHtml);
+    assert.match(pageHead, new RegExp(`^ ?${word} `), `page top bar says ${word}`);
+    assert.match(cardText, new RegExp(`${word} · BTCUSDT`), `card line says ${word}`);
+    assert.match(cardHtml, new RegExp(`aria-label="${word} run rsi@1"`), `card label says ${word}`);
+    for (const [where, html] of [["page", pageHtml.slice(0, pageHtml.indexOf("Position"))], ["card", cardHtml]]) {
+      if (environment === "demo") assert.match(html, badge, `${where}: a Demo run carries the Demo badge`);
+      else assert.doesNotMatch(text(html), /Demo/, `${where}: a Live run is not marked Demo`);
+    }
+    for (const [where, head] of [["page", pageHead], ["card", cardText]]) {
+      assert.match(head, /91 \.00 USDT/, `${where}: equity`);
+      assert.match(head, /\+1\.00 · \+1\.11%/, `${where}: return`);
+      assert.match(head, new RegExp(note), `${where}: held note`);
+      assert.match(head, /Last fill 00:10 UTC · Sell 0\.002 @ 74,652\.3/, `${where}: last fill`);
+    }
+  }
 });
