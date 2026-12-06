@@ -500,6 +500,9 @@ class WriterTests(unittest.TestCase):
         self.assertEqual((made.info, with_margins(made, ("0.2", "0.1")).info), ({"max_market_quantity": "120"},) * 2)
         made, _ = instrument.build_instrument("BTCUSDT", terms, 2, "BTCUSDT-PERP.BINANCE", on_grid=True)
         self.assertEqual(made.info, {})
+        # The exchange's order limits reach the instrument Nautilus checks every order against
+        self.assertEqual(tuple(map(str, (made.min_quantity, made.max_quantity, made.min_price, made.max_price,
+                                         made.min_notional))), ("0.001", "1000", "556.80", "4529764", "50.00000000 USDT"))
         assert_refused(self, "TERMS_INVALID", build, 2, max_market_quantity="0")
         assert_refused(self, "TERMS_INVALID", build, 2, max_market_quantity="0.0001")
 
