@@ -276,21 +276,28 @@ class Reconciliation(Asked):
                 "reasons": reasons}
 
 
-class _Connection(http.client.HTTPConnection):
-    def __init__(self, path: Path):
-        super().__init__("live-control", timeout=30)
+class UnixConnection(http.client.HTTPConnection):
+    """HTTP to the Live control's socket; deploy's in-container requests use it too (deploy.live_demo, live_host)."""
+
+    def __init__(self, path: Path, timeout: float = 30):
+        super().__init__("live-control", timeout=timeout)
         self._path = path
 
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(str(self._path))
+    def connect(self) -> None:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(self.timeout)
+            connection.connect(str(self._path))
+        except BaseException:
+            connection.close()
+            raise
+        self.sock = connection
 
 
 def get(config: configuration.Configuration, path: str) -> dict:
     """The serving control's answer to GET `path` (a ValueError for none; an OSError or HTTPException for a socket
     that does not answer)."""
-    connection = _Connection(config.socket)
+    connection = UnixConnection(config.socket)
     try:
         connection.request("GET", path)
         body = json.loads(connection.getresponse().read())

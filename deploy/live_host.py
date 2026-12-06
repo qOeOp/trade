@@ -235,7 +235,7 @@ class LiveHost:
         if not facts["running"]:
             raise RuntimeError("paired Live controller is not running")
         code = (
-            "import json,sys;from pathlib import Path;from ide.research_graph.live_proxy import UnixConnection;"
+            "import json,sys;from pathlib import Path;from live.reconcile import UnixConnection;"
             "c=UnixConnection(Path(sys.argv[1]));c.request('GET','/api/live',headers={'Host':'live-control'});"
             "r=c.getresponse();d=json.loads(r.read());assert r.status==200 and d['ok'] is True;"
             "assert isinstance(d['data']['runs'],list)"

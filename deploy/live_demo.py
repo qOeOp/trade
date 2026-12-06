@@ -30,9 +30,9 @@ from .update import NETWORK, Docker, read_env
 NAME = "trade-live-demo"
 NAMES = ("BINANCE_DEMO_API_KEY", "BINANCE_DEMO_API_SECRET")
 READY_SECONDS = 180
-# Run in the control's container: one request to its socket, the body from stdin (ide.research_graph.live_proxy).
-REQUEST = ("import json,sys;from pathlib import Path;from ide.research_graph.live_proxy import UnixConnection;"
-           "body=sys.stdin.buffer.read();c=UnixConnection(Path(sys.argv[1]));"
+# Run in the control's container: one request to its socket, the body from stdin (live.reconcile.UnixConnection).
+REQUEST = ("import json,sys;from pathlib import Path;from live.reconcile import UnixConnection;"
+           "body=sys.stdin.buffer.read();c=UnixConnection(Path(sys.argv[1]),900);"
            "c.request(sys.argv[2],sys.argv[3],body=body,headers={'Content-Type':'application/json'});"
            "r=c.getresponse();sys.stdout.write(json.dumps({'status':r.status,'body':json.loads(r.read())}))")
 

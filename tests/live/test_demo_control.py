@@ -2,10 +2,14 @@
 fake Docker only."""
 
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import socket
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -183,6 +187,46 @@ class LauncherTests(unittest.TestCase):
         busy = {"status": 409, "body": {"ok": False, "error": {"code": "LIVE_CREDENTIAL_BUSY"}}}
         docker = FakeDocker([busy])
         self.assertEqual(live_demo.save_key(docker, "n", self.file, listing, ("other-key", SECRET))["key"], "kept")
+
+
+class SocketHandler(BaseHTTPRequestHandler):
+    def address_string(self):
+        return "socket"
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        answer = json.dumps({"ok": True, "data": {"path": self.path, "body": json.loads(body)}}).encode()
+        self.send_response(201)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+
+class UnixServer(HTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        self.socket.bind(self.server_address)
+
+
+class RequestTests(unittest.TestCase):
+    def test_the_in_container_request_reaches_the_socket_through_live_alone(self):
+        temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
+        self.addCleanup(temporary.cleanup)
+        path = str(Path(temporary.name) / "control.sock")
+        server = UnixServer(path, SocketHandler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        # `-I` with the root alone on the path: what the snippet imports, not this process's modules.
+        result = subprocess.run([sys.executable, "-I", "-c", "import sys;sys.path.insert(0,sys.argv.pop(1));"
+                                 "sys.modules['ide']=None;exec(sys.argv.pop(1))",
+                                 str(Path(__file__).resolve().parents[2]), live_demo.REQUEST, path, "POST", "/api/live/x"],
+                                input=b'{"a": 1}', capture_output=True, check=True, timeout=60)
+        self.assertEqual(json.loads(result.stdout), {"status": 201, "body": {"ok": True, "data": {
+            "path": "/api/live/x", "body": {"a": 1}}}})
 
 
 class FakeVenue:
