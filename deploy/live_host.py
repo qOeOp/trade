@@ -14,7 +14,7 @@ import time
 
 from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
                            durable_json, revision, sync_directory, until_ready)
-from .live_configuration import CONTROL, HOST_FIELDS, READER, ROOT, absolute, read_object, snapshot
+from .live_configuration import CONTROL, HOST_FIELDS, SOCKET_CLIENT, READER, ROOT, absolute, read_object, snapshot
 
 
 LIVE = "trade-release-live-"
@@ -235,8 +235,7 @@ class LiveHost:
         if not facts["running"]:
             raise RuntimeError("paired Live controller is not running")
         code = (
-            "import json,sys;from pathlib import Path;from ide.research_graph.live_proxy import UnixConnection;"
-            "c=UnixConnection(Path(sys.argv[1]));c.request('GET','/api/live',headers={'Host':'live-control'});"
+            SOCKET_CLIENT + "c.request('GET','/api/live',headers={'Host':'live-control'});"
             "r=c.getresponse();d=json.loads(r.read());assert r.status==200 and d['ok'] is True;"
             "assert isinstance(d['data']['runs'],list)"
         )

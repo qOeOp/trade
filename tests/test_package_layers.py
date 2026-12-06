@@ -2,7 +2,8 @@
 or a higher one. deploy, the host controller on system Python, is the lowest and imports no product package; ide
 imports none and no product package imports it. Inside a package, modules form no new import cycle: the import
 edges that close a cycle today are listed in CYCLE_EDGES, and the list only shrinks. Imports inside functions and
-TYPE_CHECKING blocks count."""
+TYPE_CHECKING blocks count, and so does Python code held in a string (a `python -c` run in the product image): it may
+import any layer, since the image holds them all, but not an isolated package."""
 
 import ast
 from pathlib import Path
@@ -51,9 +52,27 @@ def imported_packages(path: Path):
             yield node.lineno, node.module.split(".")[0]
 
 
+def inline_imports(path: Path):
+    """(line, top-level package) of each absolute import in the Python code a string constant of the file holds."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), str(path))):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "import" in node.value:
+            try:
+                code = ast.parse(node.value)
+            except (SyntaxError, ValueError):
+                continue
+            for inner in ast.walk(code):
+                if isinstance(inner, ast.Import):
+                    yield from ((node.lineno, alias.name.split(".")[0]) for alias in inner.names)
+                elif isinstance(inner, ast.ImportFrom) and inner.level == 0 and inner.module:
+                    yield node.lineno, inner.module.split(".")[0]
+
+
 def violations() -> list[str]:
     found = []
     for package, path in product_files():
+        for line, target in inline_imports(path):
+            if target != package and target in ISOLATED:
+                found.append(f"{path.relative_to(ROOT)}:{line} runs code importing {target}")
         for line, target in imported_packages(path):
             if target == package or (target not in RANK and target not in ISOLATED):
                 continue
