@@ -579,7 +579,8 @@ class DoctorTests(unittest.TestCase):
                      "shop/k.py": retry.format("tally").replace("total", "amount").replace("value", "weight").replace("kind", "sort").replace("'k", "'q"),
                      "shop/d.py": "def kinds():\n    return ('bar', 'tick', 'volume')\n"
                                   "LISTED = run(['git', 'ls-tree', '-r'])\n",  # a command line, twice
-                     "shop/j.py": "LISTING = run(['git', 'ls-tree', '-r'])\n",
+                     "shop/j.py": "LISTING = run(['git', 'ls-tree', '-r'])\nBOUNDS = ('nan', 'inf', '-inf')\n",
+                     "shop/l.py": "BOUNDS = ('nan', 'inf', '-inf')  # a dash is no option\n",
                      "shop/e.py": "def outer():\n    def inner(k):\n        return k == 'a' or k == 'b' or k == 'c'\n"
                                   "def size():\n    return 3\nAREA = (2\n        * size())  # a wrapped line, no comment\n",
                      "shop/p.py": typed.format("kind"), "shop/q.py": typed.format("segment"),
@@ -595,7 +596,7 @@ class DoctorTests(unittest.TestCase):
                          "`key: value` rows are data; a typed function is not")
         self.assertEqual([sorted(row["where"]) for row in found["similar"]], [["shop/a.py:1-21", "shop/b.py:1-21"], ["shop/p.py:1-10", "shop/q.py:1-10"]],
                          "a body shaped alike under other names is a copy, not a similar definition")
-        self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"]])
+        self.assertEqual([row["where"] for row in found["enumerated"]], [["shop/b.py:22", "shop/d.py:2"], ["shop/j.py:2", "shop/l.py:1"]])
 
     def test_a_repair_of_javascript_is_rechecked_by_its_node_tests(self):
         test = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n'
