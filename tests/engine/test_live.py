@@ -1226,6 +1226,10 @@ class LiveTests(unittest.TestCase):
                         session.account_reader.snapshot.side_effect = [read]
                     live_observation.start_observation(session, "connected")
                     if read is overdue:
+                        for _ in range(200):  # its first read begins once its worker has room (none is counted here)
+                            if session.account_observation.begun is not None:
+                                break
+                            live.time.sleep(0.01)
                         with mock.patch.object(live_observation, "time", SimpleNamespace(
                                 monotonic=lambda: live.time.monotonic() + 31, time_ns=live.time.time_ns)):
                             live_lifecycle.Observer.observe(observer)

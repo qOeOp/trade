@@ -174,21 +174,32 @@ class BinanceReadOnly:
         return {"observed_ns": time.time_ns(), "credential_binding": self.credentials.binding,
                 "account": self.get("/fapi/v2/account")}
 
+    def weight(self, symbols: list[str], *, fees: bool = False, wallet: bool = False) -> int:
+        """Binance's weight of a snapshot's reads (of wallet()'s, with `wallet`); each signed read first reads the
+        venue's time (weight 1)."""
+        reads = [("/fapi/v2/account", False)]
+        if not wallet:
+            reads += [(path, False) for path in ("/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders",
+                                                 "/fapi/v1/openOrders", "/fapi/v3/positionRisk",
+                                                 "/fapi/v1/exchangeInfo", "/fapi/v1/symbolConfig",
+                                                 "/fapi/v1/premiumIndex")]
+            reads += [("/fapi/v1/commissionRate", True)] * sum(fees and symbol not in self.commission
+                                                               for symbol in symbols)
+        return sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads)
+
+    def wait_room(self, symbols: list[str], *, fees: bool = False, clock: bool = False, wallet: bool = False) -> None:
+        """Wait until Binance's minute has room for an observation's reads (engine.live_observation): a snapshot's, or
+        wallet()'s, and clock()'s three with `clock`. Its reads then wait no more."""
+        rest_pace.room(self.origin, self.weight(symbols, fees=fees, wallet=wallet) + 3 * clock)
+
     def snapshot(self, symbols: list[str], *, fees: bool = False) -> dict:
         """Actual account state and instrument filters, never simulated starting capital. Every contract's settings and
-        mark come in one read each, so an observation weighs the same (117) for one contract or hundreds and always
-        fits the half of Binance's minute a warm-up leaves (engine.rest_pace): pacing never holds it past its 30 s
-        (engine.live_observation, #4682). With `fees`, each contract's commission (weight 20 a contract, the only
-        per-contract read) too: read once a process, at its start's read (engine.live), and before that read's
-        account, so neither the start's nor a later observation's 30 s counts it; a start's observations record it
-        (live/compare.py), an entry's or a comparison's do not need it."""
+        mark come in one read each, so a snapshot weighs the same (117) for one contract or hundreds (#4682). With
+        `fees`, each contract's commission too (weight 20 a contract): read once a process, at its start's read
+        (engine.live), before that read's account (observed_ns); a start's observations record it (live/compare.py),
+        an entry's or a comparison's do not need it. The reads wait for room for all of them first, never between."""
         unread = [symbol for symbol in symbols if symbol not in self.commission] if fees else []
-        reads = [(path, False) for path in ("/fapi/v2/account", "/fapi/v1/accountConfig", "/fapi/v1/openAlgoOrders",
-                                            "/fapi/v1/openOrders", "/fapi/v3/positionRisk", "/fapi/v1/exchangeInfo",
-                                            "/fapi/v1/symbolConfig", "/fapi/v1/premiumIndex")]
-        reads += [("/fapi/v1/commissionRate", True)] * len(unread)
-        # each signed read first reads the venue's time (weight 1)
-        rest_pace.room(self.origin, sum(rest_pace.weight(path, symbol) + (path in self.PRIVATE) for path, symbol in reads))
+        rest_pace.room(self.origin, self.weight(symbols, fees=fees))
         for symbol in unread:
             self.commission[symbol] = self.get("/fapi/v1/commissionRate", symbol=symbol)
         snapshot = self.wallet()
