@@ -415,6 +415,7 @@ class CommandTests(unittest.TestCase):
         self.assertIsNotNone(witnessed, err)
         self.assertEqual((code, witnessed["checked"], len(witnessed["failed"])), (1, 1, 1))
         self.assertEqual(witnessed["failed"][0]["registration_ids"], [validation["registration_id"]])
+        self.refused("USAGE_ERROR", "ledger", "witness", *ledger, "--tsa-url", "http://timestamp.example.invalid")
         code, review, _ = self.call("ledger", "review", *ledger)
         self.assertIn("WITNESS_MISSING", {finding["code"] for finding in review["findings"]})  # the failed witness
         self.assertEqual(code, 1)

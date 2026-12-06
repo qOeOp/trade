@@ -148,8 +148,7 @@ class WitnessLedgerTests(unittest.TestCase):
         self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM witness WHERE commit_hash = %s",
                                           (commit,)), [(0,)])
         for url in ("http://timestamp.example.invalid", witness.DIGICERT_HTTP + ".example.invalid"):
-            with self.assertRaises(ValueError):
-                witness.witness(self.conn, commit, tsa_url=url)
+            self.assertEqual(refused(witness.witness, self.conn, commit, tsa_url=url).code, "USAGE_ERROR")
 
     def test_an_unreachable_default_authority_passes_to_the_next(self):
         commit = self.register("fallback")
@@ -210,8 +209,8 @@ class WitnessLedgerTests(unittest.TestCase):
         self.assertNotIn(first, [item["commit"] for item in synced["witnessed"]])
         self.assertGreaterEqual(synced["already"], 1)
         self.assertEqual(witness.sync_witness(self.conn)["witnessed"], [])
-        with self.assertRaises(ValueError):
-            witness.sync_witness(self.conn, "http://timestamp.example.invalid")
+        self.assertEqual(refused(witness.sync_witness, self.conn, "http://timestamp.example.invalid").code,
+                         "USAGE_ERROR")
 
     def ahead(self, commits: dict[str, timedelta]):
         """Patch the registration lookup so each named commit's created_at reads as its Dolt host ahead by that much."""
