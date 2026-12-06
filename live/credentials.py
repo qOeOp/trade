@@ -19,6 +19,7 @@ import stat
 import time
 
 from engine.live_errors import LiveRefusal
+from engine.live_stop import MODES
 from live import configuration, runs, state
 
 
@@ -100,13 +101,8 @@ def _current(rows: list[dict]) -> str | None:
 
 
 def _append(root: Path, environment: str, event: str, credential_ref: str) -> None:
-    path = _directory(root, environment) / "metadata.jsonl"
-    descriptor = os.open(path, os.O_CREAT | os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "ab") as stream:
-        stream.write(state.encode({"event": event, "credential_ref": credential_ref, "observed_ns": time.time_ns()}))
-        stream.flush()
-        os.fsync(stream.fileno())
-    state.fsync_parent(path)
+    state.append_row(_directory(root, environment) / "metadata.jsonl",
+                     {"event": event, "credential_ref": credential_ref, "observed_ns": time.time_ns()})
 
 
 UNRESOLVED = "an active or unresolved execution still requires its credentials"
@@ -301,7 +297,7 @@ def prepare_path_locked(root: Path, environment: str, expected_ref: str) -> Path
 
 
 def run_path_locked(root: Path, run_id: str, mode: str) -> Path:
-    if mode not in {"run", "preflight", "reconcile"}:
+    if mode not in MODES:
         raise state.fail("LIVE_MODE", "unknown Live operation")
     matches = [item for item in _runs(root) if item[0] == run_id]
     if len(matches) != 1:

@@ -17,7 +17,7 @@ from engine.live_errors import LiveRefusal as Refusal
 from engine.live_brake import Brake
 from engine import live_connection
 from engine.live_connection import Connection
-from engine.live_stop import UNFAILED
+from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
 from engine.live_commands import PendingEntry
 from engine.live_observation import AccountObservation
@@ -38,9 +38,6 @@ PROTECTION_NS = protection.ALLOWANCE_NS + protection.LIVE_DETECTION_NS
 SUBMISSION_QUERY_SECONDS = 10
 SUBMISSION_UNRESOLVED_SECONDS = 120
 MARK_SECONDS = 60  # With a position open and no mark for this long, the run stops (design §3.2.4).
-# The runner's events after which the run is over; a run whose latest start ended in none of them (interrupted,
-# held until flat, or killed without a word) starts again as itself.
-ENDED_EVENTS = frozenset({"clean_stop", "reconciled_flat", "venue_flat", "reconcile_stopped", "unresolved"})
 
 
 @dataclass
