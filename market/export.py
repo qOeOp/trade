@@ -463,7 +463,8 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
     """The long/short ratio `name` as Binance's REST shows the archive's `ratio` (None stays None): half-up to 4
     decimals, an account ratio as round(long) / round(short) with long = ratio / (1 + ratio) and short = 1 / (1 +
     ratio). The archive's position ratio has 6 decimals, so one at exactly half a unit of the 4th (about 1 in 90 rows)
-    is a tie REST may have resolved either way."""
+    is a tie REST may have resolved either way. An account ratio above 19999 rounds short to 0.0000, a quotient
+    REST cannot show: refused (SOURCE_SHAPE), never given a made-up value."""
     if ratio is None:
         return None
     if name not in ACCOUNT_RATIOS:
@@ -472,6 +473,9 @@ def shown_ratio(name: str, ratio: Decimal | None) -> Decimal | None:
         context.prec = 60
         long = (ratio / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
         short = (1 / (1 + ratio)).quantize(RATIO_PLACES, ROUND_HALF_UP)
+        if not short:
+            raise refuse("SOURCE_SHAPE", f"{name}: {ratio} leaves a short share of 0.0000, so REST shows no ratio",
+                         missing=(name,))
         return (long / short).quantize(RATIO_PLACES, ROUND_HALF_UP)
 
 

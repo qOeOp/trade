@@ -207,6 +207,14 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(export.shown_ratio(name, Decimal(stored)), Decimal(shown))
         self.assertIsNone(export.shown_ratio("count_long_short_ratio", None))
 
+    def test_an_account_ratio_whose_short_share_rounds_to_zero_is_refused(self):
+        """Above 19999 the short share is 0.0000 at 4 decimals: refused, not a DivisionByZero."""
+        from market import export
+        self.assertEqual(export.shown_ratio("count_long_short_ratio", Decimal("19999")), Decimal("10000.0000"))
+        for stored in ("19999.0000000000000001", "20000", "1E+21"):
+            self.assertEqual(refused(export.shown_ratio, "count_long_short_ratio", Decimal(stored)).code,
+                             "SOURCE_SHAPE")
+
     def test_later_import_appends_days_published_since_and_records_gaps_before_the_last(self):
         profile = self.market()
         early = [date(2025, 1, 1), date(2025, 1, 3)]  # the 2nd is never published; the 4th onward not yet
