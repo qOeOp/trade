@@ -138,6 +138,7 @@ class EpisodeTests(unittest.TestCase):
                         "USDⓈ-M AERGOUSDT Perpetual Contract.")
         first, end = (ms("2025-03-01 09:01"), ms("2025-04-16 11:00")), ms("2026-07-24 00:00")
         found = self.build({"AERGOUSDT": [first, (end, None)]}, launch, delist)
+        self.assertIsNotNone(found["manifest"], found["uncovered"])
         (episode,) = found["manifest"]["episodes"]
         self.assertEqual((episode["instrument_id"], episode["start_ns"] // 10**6, episode["sources"],
                           [(e["action"], e["ts_event"] // 10**6, e["reason"]) for e in episode["events"]]),
@@ -149,13 +150,15 @@ class EpisodeTests(unittest.TestCase):
         self.assertEqual(len(json.loads(found["files"]["binance-" + "j" * 32 + ".json"])["excerpts"]), 2)
         lifecycle.validate_lifecycle(found["manifest"], "2025-03-01", found["files"])
         # unchanged: trades after the stop, a clock over a day after it, a notice published after it, a notice
-        # stating a clock before the stop too (another contract's settlement, as RAYUSDT's above)
+        # stating a clock before the stop or over a day after it too (another contract's settlement, as RAYUSDT's)
         before = notice("k", "2026-07-21 14:15", delist.title, delist.text + " At 2026-07-23 "
                         "09:00 (UTC) Binance Futures will settle another contract.")
         for halts, read in (([first, (end, ms("2026-08-10 00:00"))], (launch, delist)),
                             ([first, (end - 2 * 86_400_000, None)], (launch, delist)),
                             ([first, (end, None)], (launch, notice("k", "2026-07-24 01:00", delist.title, delist.text))),
-                            ([first, (end, None)], (launch, before))):
+                            ([first, (end, None)], (launch, before)),
+                            ([first, (end, None)], (launch, notice("l", "2026-07-21 14:15", delist.title, delist.text
+                                                                   + " At 2026-07-30 09:00 (UTC) another contract.")))):
             again = self.build({"AERGOUSDT": halts}, *read)
             self.assertEqual(again["manifest"], None, halts)
             self.assertIn("no notice states a set", [item["reason"][:22] for item in again["uncovered"]["AERGOUSDT"]],

@@ -224,7 +224,7 @@ def notice_episodes(halts: Mapping[str, list[tuple[int, int | None]]], notices: 
             late = {notice.code: {at for at in stating[notice.code] if 0 < at - stop <= LATE_MS} for notice in named
                     if resume is None and close is None and why is not None and why.startswith("no notice")
                     and notice.published_ms < stop and DELISTING.search(notice.title + " " + notice.text)
-                    and not any(notice.published_ms < at <= stop for at in stating[notice.code])}
+                    and not any(notice.published_ms < at and not 0 < at - stop <= LATE_MS for at in stating[notice.code])}
             late = {code: clocks for code, clocks in late.items() if clocks}
             if late:
                 close, why, earlier = stop, None, late
