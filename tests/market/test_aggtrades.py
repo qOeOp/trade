@@ -105,7 +105,7 @@ class CodecTests(unittest.TestCase):
                                                    ('BTCUSDT', START + 30, 10, 10001000000, 10000001, 20, 20, False)])
                 self.assertEqual((state.last_id, state.last_time, state.last_trade), (10, START + 30, 20))
 
-    def test_any_other_spelling_reads_row_by_row_once_with_the_same_values(self):
+    def test_any_other_spelling_of_a_value_reads_the_same_values_without_reading_row_by_row(self):
         plain = source_rows(START, 7) + source_rows(START + 20, 9)
         expected = [('BTCUSDT', START + 10, 7, 10000000001, 12345678, 14, 15, True),
                     ('BTCUSDT', START + 10, 8, 10001000000, 10000001, 16, 16, False),
@@ -118,9 +118,16 @@ class CodecTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for name, price in spellings.items():
                 text = head + ''.join(lines[:3]) + ','.join([last[0], price, *last[2:]])
-                with self.subTest(spelling=name):
+                with self.subTest(spelling=name), \
+                        patch.object(trades, '_exact', side_effect=AssertionError('read row by row')):
                     self.assertEqual(sum(pulled(archive(temp, '2025-01-01', [], text=text), trades.State()), []),
                                      expected)
+            # A spelling `scaled` refuses is refused as the row-by-row read refuses it.
+            for price, code in (('1.0000000000001E+4', 'SCALE_LOSS'), ('1.0E+4.0', 'SOURCE_SHAPE')):
+                text = head + ''.join(lines[:3]) + ','.join([last[0], price, *last[2:]])
+                caught = refused(pulled, archive(temp, '2025-01-01', [], text=text), trades.State())
+                self.assertEqual(caught.code, code, price)
+                self.assertIn(price, caught.message)
             text = aggtrades_csv(plain).replace('true', 'True')
             self.assertEqual(sum(pulled(archive(temp, '2025-01-01', [], text=text), trades.State()), []),
                              [*expected[:3], (*expected[3][:3], 10001000000, *expected[3][4:])])

@@ -26,6 +26,7 @@ import pyarrow.csv as pacsv
 
 from market import files, sources, store
 from shared import clock
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -158,13 +159,20 @@ def _integers(column: pa.Array) -> np.ndarray:
 
 
 def _decimals(column: pa.Array) -> pa.Array:
-    """`scaled` of each value, all spelled as `DECIMAL`, none zero."""
+    """`scaled` of each value, none zero: column by column where spelled as `DECIMAL`, through `scaled` itself one
+    value at a time otherwise (Binance spells a quantity of 1e7 or more with an exponent, a few rows a day); a value
+    `scaled` refuses is _Irregular, so `_exact` raises that refusal at its row."""
     parts = pc.extract_regex(column, DECIMAL)
-    if parts.null_count:
-        raise _Irregular
     found = pc.cast(pc.binary_join_element_wise(parts.field("units"), pc.utf8_rpad(parts.field("fraction"),
                                                                                    files.TRADE_SCALE, "0"), ""),
                     pa.int64())
+    if parts.null_count:
+        other = parts.is_null()
+        try:
+            values = [scaled(text, "") for text in column.filter(other).to_pylist()]
+        except Refusal as exc:
+            raise _Irregular from exc
+        found = pc.replace_with_mask(found, other, pa.array(values, pa.int64()))
     if pc.min(found).as_py() < 1:
         raise _Irregular
     return found
