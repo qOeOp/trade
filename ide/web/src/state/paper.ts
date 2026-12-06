@@ -36,7 +36,7 @@ export const deleteDialog = atom<PaperRun | null>(null);
 export const notice = atom<{ text: string; failed: boolean; n: number } | null>(null);
 /** The last refused start, stop, resume or delete, shown over the page until it is closed or another
  *  replaces it: a refusal can come seconds after its click, and the phone has no status bar. */
-export const refusal = atom<{ title: string; code: string; message: string } | null>(null);
+export const refusal = atom<{ title: string; code: string; message: string; next?: string[] } | null>(null);
 
 export const usePaperService = () => useAtom(paperService);
 /** The page has a paper daemon behind it: its server has a daemon, answering or not. */

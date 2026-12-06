@@ -23,7 +23,7 @@ test("a second Cmd+Enter during a start sends nothing and keeps the dialog busy"
     "state/atom": { useAtom: (a) => a.value },
     "state/phone": { phoneNow: () => false },
     // As state/paper.ts answers: the in-flight candidate's second start is refused at once.
-    "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null },
+    "state/paper": { startDialog: { value: "rsi@3", set() {} }, stopDialog: { value: null }, deleteDialog: { value: null }, full: () => null, refusal: { get: () => null, set() {} },
       usePaperRuns: () => ({ runs: [], running: 0, memory: null, starting: [] }),
       deletePaper() {}, startDefaults: () => new Promise(() => {}), stopPaper() {}, useStarting: () => false,
       startPaper: (...args) => { starts.push(args); return starts.length > 1 ? Promise.resolve(false) : new Promise((resolve) => { settle = resolve; }); } },
