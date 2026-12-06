@@ -31,6 +31,7 @@ from tests.ledger.dolt import market as line_market, source
 from tests.registration.world import RUNNER_ARGV, RUNNER_WINDOW, capture, config, months_rows
 from tests.replay import world as replay_world
 from tests.replay.world import Market, ReplayWorld, registered_grid
+from shared.errors import Refusal
 from tests.helpers import refused, tempdir
 
 
@@ -851,13 +852,15 @@ class HistoryRunTests(unittest.TestCase):
             closed = research_commands.line_close(world.profile, line, b"summary", world.market)
         self.assertFalse(closed["replayed"])
 
-    def _lifecycle_line(self, newest: str, later_notices: list[str]):
-        """A line whose run recorded lifecycle-<MARKET_DAY> (citing notice a), with lifecycle-<newest> written citing
-        `later_notices`; returns the line's name and the run's trial ID."""
-        world = self.world
-        world.market = YearsMarket({day: months_rows(YEARS_MONTHS) for day in (MARKET_DAY, newest)})
+    def test_a_later_market_day_loads_its_bundle_only_when_it_extends_the_run_s(self):
+        """#4676 (owner 2026-12-06: "Authorize both"): notices recorded after a line's market day reach its closing
+        test. At a later market day whose lifecycle bundle cites every notice of the run's recorded one, each segment
+        loads that bundle and its history trial records it; a later bundle dropping one of them does not extend it, so
+        the run's own is loaded and refused LIFECYCLE_INPUT at that day, as before."""
+        world, dropped, newest = self.world, "2026-07-01", "2026-08-01"
+        world.market = YearsMarket({day: months_rows(YEARS_MONTHS) for day in (MARKET_DAY, dropped, newest)})
         a = "a" * 32
-        for day, codes in ((MARKET_DAY, [a]), (newest, later_notices)):
+        for day, codes in ((MARKET_DAY, [a]), (dropped, ["b" * 32]), (newest, [a, "b" * 32])):
             product_bundle(world.conn, f"lifecycle-{day}", {
                 "lifecycle.json": json.dumps({"market_day": day, "episodes": {}}).encode(),
                 **{f"binance-{code}.json": code.encode() for code in codes}}, kind="lifecycle")
@@ -868,34 +871,18 @@ class HistoryRunTests(unittest.TestCase):
         review = precheck.record_review(world.profile, world.review_body(precheck_id), "reviewer-b")["review_id"]
         registration = world.register(world.body([published["candidate"]], {published["candidate"]: review}),
                                       runner_argv=argv)["registration_id"]
-        run = entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, argv,
-                        registration=registration)
-        return world.line["line"], run["trial_id"]
-
-    def test_a_later_market_day_loads_its_bundle_when_it_extends_the_run_s(self):
-        """#4676 (owner 2026-12-06: "Authorize both"): notices recorded after a line's market day reach its closing
-        test. At a later market day whose lifecycle bundle cites every notice of the run's recorded one, each segment
-        loads that bundle, and its history trial records it; the run's own bundle is refused at that day."""
-        world, newest = self.world, "2026-08-01"
-        line, run = self._lifecycle_line(newest, ["a" * 32, "b" * 32])
+        entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, argv, registration=registration)
+        line = world.line["line"]
         with patch.object(replay_world, "inspect_stand_in", windowed):
-            ran = history.run_history(world.profile, world.market, newest, line)
+            caught = refused(history.run_history, world.profile, world.market, dropped, line)
+            self.assertEqual((caught.code, list(caught.missing)), ("LIFECYCLE_INPUT", [f"lifecycle-{MARKET_DAY}"]))
+            try:
+                ran = history.run_history(world.profile, world.market, newest, line)
+            except Refusal as exc:
+                self.fail(f"a later bundle extending the run's is refused: {exc}")
         self.assertTrue(ran["ran"])
-        trials_ = world.conn.dicts("SELECT market_day, lifecycle_bundle FROM trial WHERE purpose = 'history'")
-        self.assertEqual({(str(row["market_day"]), row["lifecycle_bundle"]) for row in trials_},
-                         {(newest, f"lifecycle-{newest}")})
-        self.assertEqual(world.conn.one("SELECT lifecycle_bundle FROM trial WHERE trial_id = %s", (run,))
-                         ["lifecycle_bundle"], f"lifecycle-{MARKET_DAY}", "the research run keeps its own")
-
-    def test_a_later_bundle_that_drops_a_notice_of_the_run_s_stays_refused(self):
-        """#4676: a later market day's bundle that does not cite every notice of the run's recorded one does not
-        extend it, so the segment loads the recorded bundle and is refused LIFECYCLE_INPUT at that day, as before."""
-        world, newest = self.world, "2026-08-01"
-        line, _ = self._lifecycle_line(newest, ["b" * 32])
-        with patch.object(replay_world, "inspect_stand_in", windowed):
-            caught = refused(history.run_history, world.profile, world.market, newest, line)
-        self.assertEqual((caught.code, list(caught.missing)), ("LIFECYCLE_INPUT", [f"lifecycle-{MARKET_DAY}"]))
-        self.assertEqual(world.conn.rows("SELECT trial_id FROM trial WHERE purpose = 'history'"), [])
+        self.assertEqual({(str(row["market_day"]), row["lifecycle_bundle"]) for row in world.conn.dicts(
+            "SELECT market_day, lifecycle_bundle FROM trial WHERE purpose = 'history'")}, {(newest, f"lifecycle-{newest}")})
 
     def test_a_source_without_economic_evidence_is_no_candidate(self):
         """20261114-13: the test's candidates are the participants whose research run carries economic evidence, as

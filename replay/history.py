@@ -193,13 +193,8 @@ def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str)
     bundle before it forward), so notices recorded after a line's day reach its closing test (#4676, owner
     2026-12-06: "Authorize both"); otherwise the recorded one, which registration.inputs.load_lifecycle refuses at
     another day than its own."""
-    later = f"lifecycle-{market_day}"
-    if recorded is None or not re.fullmatch(r"lifecycle-\d{4}-\d{2}-\d{2}", recorded):
-        return recorded
-    try:
-        if date.fromisoformat(recorded.removeprefix("lifecycle-")) >= date.fromisoformat(market_day):
-            return recorded
-    except ValueError:
+    later = f"lifecycle-{market_day}"  # dated names sort by date
+    if recorded is None or not re.fullmatch(r"lifecycle-\d{4}-\d{2}-\d{2}", recorded) or recorded >= later:
         return recorded
     cited, held = evidence.bundle_digests(conn, recorded), evidence.bundle_digests(conn, later)
     if cited is None or held is None:
