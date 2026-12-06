@@ -102,6 +102,25 @@ for (const f of all.filter((x) => x.rel.endsWith(".css") && x.rel !== "theme/tok
       for (const n of m[2].matchAll(/-?(\d+(?:\.\d+)?)(px|rem)/g)) if (!PX_STEPS.includes(pxOf(n[1], n[2]))) fail(f, `${m[1]} ${n[0]} off the design steps`, i + 1);
   });
 }
+// PP Supply Mono is the project's face (AGENTS.md: changing fonts needs the user): both family tokens put
+// "Supply" first, base.css declares its three weights from the files in fonts/, and no other code names a family.
+const FONTS = resolve(SRC, "../fonts");
+for (const token of ["--font-sans", "--font-mono"])
+  if (!new RegExp(`${token}:\\s*"Supply",`).test(TOKENS)) failures.push(`theme/tokens.css  ${token} does not start with "Supply" (PP Supply Mono)`);
+const BASE = all.find((f) => f.rel === "theme/base.css");
+for (const weight of ["Regular", "Medium", "Bold"]) {
+  const face = new RegExp(`@font-face \\{ font-family: "Supply";[^}]*url\\("\\.\\./\\.\\./fonts/Supply-${weight}\\.otf"\\)`);
+  if (!BASE || !face.test(BASE.text)) failures.push(`theme/base.css  no "Supply" @font-face from fonts/Supply-${weight}.otf`);
+  else if (!statSync(join(FONTS, `Supply-${weight}.otf`), { throwIfNoEntry: false })) failures.push(`fonts/Supply-${weight}.otf  missing`);
+}
+for (const f of all) {
+  const css = f.rel.endsWith(".css");
+  uncommented(f.text).split("\n").forEach((l, i) => {
+    if (css && f.rel !== "theme/base.css" && /(?<![\w-])font-family\s*:(?!\s*inherit\b)/.test(l)) fail(f, "font-family outside theme/base.css (use --font-sans or --font-mono)", i + 1);
+    // A canvas or chart takes the body's family (getComputedStyle(document.body).fontFamily); a literal one is refused.
+    if (!css && /\bfontFamily\s*[:=]\s*["'`]|(?<![\w-])font-(\[|\(|serif\b)/.test(l)) fail(f, "a font family outside the --font-sans and --font-mono tokens", i + 1);
+  });
+}
 const tokens = TOKENS;
 const HEX = "(#[0-9A-Fa-f]{6})";
 const data = ["recommended", "meets", "misses", "fail"].map((r) => {

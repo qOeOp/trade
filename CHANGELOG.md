@@ -41,7 +41,7 @@ one is [Rolling back](deploy/remote/README.md#rolling-back).
 
 ## Unreleased
 
-Each change not yet released is its own file in [`changelog.d/`](changelog.d/), so pull requests never edit the same
+Each change not yet released is its own file in `changelog.d/`, so pull requests never edit the same
 lines here. A pull request that changes behavior or an interface adds one file named after its branch
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
