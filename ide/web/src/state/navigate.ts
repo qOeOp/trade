@@ -4,7 +4,7 @@
 import { showLineage } from "./editors";
 import { marketCoin } from "./market";
 import { select } from "./selection";
-import { shell, showMarketPage, showRunsPage } from "./shell";
+import { shell, showMarketPage, showRunsPage, showToolWindow } from "./shell";
 import { chooseTrial } from "./stage";
 
 /** Selects `id` and brings it into view on the canvas, leaving the Market, Runs or History page for it. */
@@ -19,8 +19,9 @@ export function showTrial(trial: number): void {
   showRunsPage();
 }
 
-/** Shows contract `symbol`'s details on the Market page. */
+/** Shows contract `symbol`'s details on the Market page, opening Details if the user had closed it. */
 export function showCoin(symbol: string): void {
   marketCoin.set(symbol);
   showMarketPage();
+  showToolWindow("inspector", "right");
 }
