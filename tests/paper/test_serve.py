@@ -753,10 +753,10 @@ class ResumeTests(unittest.TestCase):
     def test_a_page_whose_journal_differs_is_not_resumed(self):
         whole, last = journal(), [item for item in journal() if item["kind"] != "bar"][2]["wall_ns"]
         for resume in (serve.Resume(99, last, 0), serve.Resume(3, last + 5_000, 0)):
-            with self.subTest(resume=resume), self.assertRaises(serve.NotThePage):
-                list(resumed(whole, resume))
+            with self.subTest(resume=resume):
+                self.assertFalse(paper_journal.holds(whole, resume))
         # The page's times are doubles: 256 ns off is still its journal.
-        self.assertTrue(list(resumed(whole, serve.Resume(3, last - 256, 0))))
+        self.assertTrue(paper_journal.holds(whole, serve.Resume(3, last - 256, 0)))
 
     def test_a_resume_from_a_mark_of_the_followed_journal_is_the_resume_from_its_start(self):
         """#4194: a resumed stream reads the journal from the followed journal's last mark the page holds, not whole."""
@@ -1010,30 +1010,21 @@ class StreamTests(unittest.TestCase):
         nothing until it had read the whole journal (12 s on a 209-contract pool run), then one batch."""
         whole, held, query = self.switched()
         eth = [item for item in whole if item["kind"] == "bar" and item["instrument_id"] == "ETHUSDT-PERP.BINANCE"]
-        with mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), mock.patch.object(serve, "STREAM_SECONDS", 0):
-            self.daemon.runs()  # the daemon follows the running journal
-            response = self.stream(query)
-            self.assertEqual(events(response), ("resumed", {"lines": held, "bars": 0}))
-            parts = []
-            while (found := events(response))[0] == "lines":
-                parts.append(found[1])
-        self.assertEqual(found, ("loaded", {}))
-        self.assertEqual([item for part in parts for item in part], eth, "the contract's bars and no line the page holds")
-        self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
-
-    def test_a_page_holding_another_journal_gets_this_one_whole_unannounced(self):
-        """#4659: whether the page's journal is this one is checked before the first batch, which then cannot be taken
-        back: a page holding more lines, or its last written at another time, is sent the journal whole."""
-        whole, held, query = self.switched()
+        # A page holding another journal (one more line, or its last written at another time) gets this one whole.
         sent = [item for item in whole if paper_journal._wanted(item, "ETHUSDT-PERP.BINANCE")]
-        for wrong in (query.replace(f"lines={held}", f"lines={held + 1}"), query.replace("&last=", "&last=9")):
-            with self.subTest(query=wrong), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024):
-                self.daemon.runs()
-                response, parts = self.stream(wrong), []
+        for asked, expected in ((query, eth), (query.replace(f"lines={held}", f"lines={held + 1}"), sent),
+                                (query.replace("&last=", "&last=9"), sent)):
+            with self.subTest(query=asked), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), \
+                    mock.patch.object(serve, "STREAM_SECONDS", 0):
+                self.daemon.runs()  # the daemon follows the running journal
+                response, parts = self.stream(asked), []
+                if expected is eth:
+                    self.assertEqual(events(response), ("resumed", {"lines": held, "bars": 0}))
                 while (found := events(response))[0] == "lines":
                     parts.append(found[1])
                 self.assertEqual(found, ("loaded", {}))
-                self.assertEqual([item for part in parts for item in part], sent)
+                self.assertEqual([item for part in parts for item in part], expected)
+                self.assertGreater(len(parts), 4, "the first batch is sent as it is read")
 
     def test_a_contract_switch_stops_reading_once_the_page_has_gone(self):
         """#4659: a resumed stream's read went on to the journal's end after the page had closed it; a page switching
@@ -1075,21 +1066,26 @@ class StreamTests(unittest.TestCase):
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
                 "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
-        with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), mock.patch.object(serve, "STREAM_SECONDS", 0):
-            tracemalloc.start()
-            try:
-                response, found = self.stream("?symbol=C3USDT"), []
-                while (event := events(response))[0] != "end":
-                    found.append(event)
-                peak = tracemalloc.get_traced_memory()[1]
-            finally:
-                tracemalloc.stop()
-        self.assertLess(peak, len(plain) // 2, f"peak {peak} bytes streaming a {len(plain)}-byte journal")
-        sent = [item for kind, value in found if kind == "lines" for item in value]
-        self.assertEqual(sent, [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")])
-        self.assertGreater([kind for kind, _ in found].count("lines"), 4, "the first batch is sent as it is read")
-        self.assertEqual([kind for kind, _ in found][-3:], ["loaded", "failures", "readings"])
-        self.assertEqual(found[-1][1]["bars"], contracts * minutes + 1)
+        listed = [item for item in journal() if item["kind"] not in paper_journal.NOT_LISTED]
+        # #4659: a contract switch (a page holding every line, no bar of the contract) gets it whole too: in parts, so a
+        # page that has gone ends the read; the capture has no marks to check the page's journal from but its end.
+        for query in ("?symbol=C3USDT", f"?symbol=C3USDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"):
+            with self.subTest(query=query), mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), \
+                    mock.patch.object(serve, "STREAM_SECONDS", 0):
+                tracemalloc.start()
+                try:
+                    response, found = self.stream(query), []
+                    while (event := events(response))[0] != "end":
+                        found.append(event)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, len(plain) // 2, f"peak {peak} bytes streaming a {len(plain)}-byte journal")
+                sent = [item for kind, value in found if kind == "lines" for item in value]
+                self.assertEqual(sent, [item for item in [*journal(), *bars] if paper_journal._wanted(item, "C3USDT-PERP.BINANCE")])
+                self.assertGreater([kind for kind, _ in found].count("lines"), 4, "the first batch is sent as it is read")
+                self.assertEqual([kind for kind, _ in found][-3:], ["loaded", "failures", "readings"])
+                self.assertEqual(found[-1][1]["bars"], contracts * minutes + 1)
 
     def stream(self, query: str = "") -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)

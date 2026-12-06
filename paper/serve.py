@@ -20,7 +20,7 @@ carries JSON, which a page elsewhere cannot send without a preflight this server
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from datetime import UTC
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -44,7 +44,7 @@ from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, runs
-from paper.journal import Journal, NotThePage, Resume, batch, readings, resume_point, resumed, sent_chunks
+from paper.journal import Journal, Resume, batch, readings, resume_point, resumed, sent_chunks
 from replay import comparison
 from runtime import container
 
@@ -604,20 +604,6 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             if last:
                 self.send_event("loaded", {})
 
-        def send_first(self, instrument: str | None, resume: Resume | None, listed: int,
-                       resumable: Iterable[list[dict]], whole: Callable[[], Iterable[list[dict]]]) -> None:
-            """The first batch: of `resumable` (chunks of the journal from a point before which `listed` lines but bars
-            were written) less what the page holds, announced, when its journal is this one (resumed()); else whole()'s."""
-            if resume is not None:
-                try:
-                    kept, found = batch((line for chunk in resumed(resumable, resume, listed) for line in chunk), instrument)
-                    self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
-                    self.send_batch(kept, found, instrument, True)
-                    return
-                except NotThePage:
-                    pass
-            self.send_parts(whole(), instrument)
-
         def send_parts(self, chunks: Iterable[list[dict]], instrument: str | None) -> None:
             """A first batch a STREAM_SECONDS' read of `chunks` at a time, the page adding each part to the first (#4609),
             and a read ends at the first part written after the page has gone (#4659)."""
@@ -651,11 +637,11 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                             resumed(following(*start[:2]), resume, start[2]), instrument)
             return reached[0], reached[1]
 
-        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, resume: Resume | None,
-                   seen: int | None) -> None:
+        def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, seen: int | None) -> None:
             """A sealed run's stream from its capture, decompressed and parsed a block at a time, never whole (#4614):
-            the first batch (send_first), or with `seen` the lines after the first `seen` a running stream sent; its
-            failures and readings, then the end."""
+            the first batch in parts, unannounced whatever the page holds (its capture has no marks to check the page's
+            journal from but its end, #4659), or with `seen` the lines after the first `seen` a running stream sent;
+            its failures and readings, then the end."""
             journal = [Journal()]
 
             def chunks():
@@ -665,7 +651,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     journal[0].add(lines)
                     yield lines
             if seen is None:
-                self.send_first(instrument, resume, 0, chunks(), chunks)
+                self.send_parts(chunks(), instrument)
             else:
                 rest: list[dict] = []
                 for lines in chunks():
@@ -685,9 +671,9 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             `closes`, in one part or several, are sent), `state` (state.json as it is replaced), `failures` (the
             strategy's runtime failure records as the runner rewrites them, or the sealed capture's), `readings`
             (readings(), as they change, with the equity path's new points only: equity_tail()) and `end` (the seal)
-            once the run is sealed. With `resume` the first `lines` and `closes` leave out what the page holds
-            (resumed()), announced by `resumed` (the resume's `lines` and `bars`); a journal the page's does not match
-            streams whole, unannounced."""
+            once the run is sealed. With `resume` a running run's first `lines` and `closes` leave out what the page
+            holds (resumed()), announced by `resumed` (the resume's `lines` and `bars`); a journal the page's does not
+            match, and a sealed run's, stream whole, unannounced."""
             with db.connect(daemon.profile, "reader") as conn:
                 row = records.read_paper_run(conn, paper_id)
                 sealed = records.seal_of(conn, paper_id)
@@ -698,7 +684,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             self.end_headers()
             try:
                 if sealed is not None:
-                    self.sealed(row, instrument, files, sealed, resume, None)
+                    self.sealed(row, instrument, files, sealed, None)
                     return
                 directory = runs.run_dir(daemon.profile, row["paper_id"]) / "out"
                 # `seen`: the journal lines read so far, the sealed capture's journal goes on from there
@@ -738,7 +724,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     if listed is not None and listed["state"] == "sealed":
                         # The run's directory may be gone before its last lines were read: they, its failures
                         # and readings come from the capture, then the end.
-                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], None, seen)
+                        self.sealed(row, instrument, daemon.files(paper_id, "events/", FAILURES), listed["seal"], seen)
                         return
                     current = (listed or {}).get("readings")
                     if current is not None and _changed(current) != shown:  # a new minute, bar or fill
