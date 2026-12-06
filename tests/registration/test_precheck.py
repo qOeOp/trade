@@ -247,8 +247,9 @@ class PrecheckTests(unittest.TestCase):
                 else:
                     self.assertEqual(refused(precheck.require_precheck, self.conn, passed, sha(data),
                                              self.identity()).code, code)
-                self.assertEqual(precheck.same_code(self.conn, sha(data), lambda: precheck.failed_code(self.conn)),
-                                 precheck.same_code(self.conn, sha(data)), "#4282: one read of the failed code for many")
+                digests = precheck.code_digests(self.conn, {sha(data), sha(failed["source"])})
+                self.assertEqual(digests[sha(data)] == digests[sha(failed["source"])], code is not None,
+                                 "#4756: one digest decides the same code for registration and availability")
         self.assertEqual(precheck.same_code(self.conn, sha(failed["source"].replace(
             b"TAG = 'reworded'", b"TAG = (  'reworded')") + b"\n# note\n")), [sha(failed["source"])])
 

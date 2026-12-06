@@ -19,7 +19,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 import copy
 import dataclasses
-import functools
 import hashlib
 import json
 import math
@@ -384,7 +383,7 @@ def _check_retry(conn: db.LedgerConnection, chain: list[dict], plan: Mapping, ex
 
 
 def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[dict], chain: list[dict],
-                    exclude: int | None, transitions: list[dict], trees: precheck.FailedCode) -> None:
+                    exclude: int | None, transitions: list[dict]) -> None:
     """A grid source has already run, and cannot be registered as new, when a trial sealed an economic
     result of it the researcher could read on a contract this registration trades (a trial with no recorded
     contract counts on every one). Not counted: (1) the earlier trials of the registration being
@@ -400,7 +399,7 @@ def _check_exposure(conn: db.LedgerConnection, execution: Mapping, points: list[
             review = {item["source_sha256"]: item["source_review_id"] for item in prior["grid"]}.get(source)
             if review is not None:
                 previous = {**prior["execution"], "symbols": execution["symbols"]}  # the same export content
-                cited.setdefault(precheck.require_precheck(conn, review, source, previous, trees), []).append(previous)
+                cited.setdefault(precheck.require_precheck(conn, review, source, previous), []).append(previous)
         uncounted, counted = [], []
         symbols = sorted(set(execution["symbols"]))
         on_contracts = (" AND (NOT EXISTS (SELECT 1 FROM trial_instrument i WHERE i.trial_id = t.trial_id) OR "
@@ -488,12 +487,12 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     chain = _retry_chain(conn, plan.get("retry_of"))
     _check_lineage(conn, plan, parent, execution, binding)
     _check_window(execution, line)
-    trees = functools.cache(functools.partial(precheck.failed_code, conn))  # one read for every grid source
+    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
     for point in points:
         point["review_id"] = review = _cited_review(plan, point)
-        point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution, trees)
+        point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution)
     transitions = _check_retry(conn, chain, {**plan, "points": points}, execution)
-    _check_exposure(conn, execution, points, chain, exclude, transitions, trees)
+    _check_exposure(conn, execution, points, chain, exclude, transitions)
     return points
 
 
