@@ -66,4 +66,4 @@ export const namespace = (path, options) => loader(options).namespace(path);
 
 // A span reading `text` whose class list holds each tone class, in any order beside any layout class.
 export const toned = (text, ...tones) =>
-  `<span class="${tones.map((t) => `(?=[^"]*(?<![^\\s"])${t.replace(/[.:/]/g, "\\$&")}(?![^\\s"]))`).join("")}[^"]*">${text}</span>`;
+  `<span class="${tones.map((t) => `(?=[^"]*(?<![^\\s"])${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![^\\s"]))`).join("")}[^"]*">${text}</span>`;
