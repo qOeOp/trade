@@ -128,9 +128,34 @@ async function checkStart(p: PendingStart): Promise<void> { // an unanswered sta
 export const activeRun = (listing: Listing | null, candidate: string) =>
   listing?.runs.find((r) => r.candidate === candidate && ACTIVE.has(r.state));
 
-/** Why another run does not fit the paper memory as the listing last said, and what frees room, as the server's
- *  admission refuses it (paper/runs.py memory_state); or null. */
-export const full = (listing: Listing | null) => listing?.memory?.full ? `No room for another paper run: ${listing.memory.full}` : null;
+/** Which other Paper lifecycle operation holds the one lock every start, stop, resume and delete takes
+ *  (paper/recovery.py), as the listing last said and this page's starts, stops and resumes in flight, and when
+ *  `action` (Start, Resume or Delete) opens again; or null. An operation meanwhile waits and is refused
+ *  PAPER_LIFECYCLE_BUSY. `own` is what the action is for and its own button already shows: a version's start, or a
+ *  run. A run ended and not yet sealed or resumed by the daemon counts (paper/serve.py tick), unless its recovery was
+ *  refused: that is retried only briefly each tick and waits on the user. */
+export function lifecycleBusy(listing: Listing | null, action: string, own: { candidate?: string; run?: number },
+                              { starts, stops, resumes }: Held = held()): string | null {
+  const other = [...listing?.starting ?? [], ...starts.keys()].find((c) => c !== own.candidate);
+  if (other) return `${other} is being started; ${action} opens once it runs`;
+  const run = listing?.runs.find((r) => r.paper_id !== own.run && (isStopping(r, stops) || resumes.has(r.paper_id) || (r.state === "ended" && !r.recovery)));
+  if (!run) return null;
+  const name = `Paper run ${run.paper_id} · ${run.candidate ?? "no candidate"}`;
+  return isStopping(run, stops) ? `${name} is stopping and sealing; ${action} opens once it is sealed`
+    : resumes.has(run.paper_id) ? `${name} is resuming; ${action} opens once it runs`
+    : `${name} has ended and is being sealed or resumed; ${action} opens once it is`;
+}
+
+/** Why a start of `candidate` now could only be refused: another run does not fit the paper memory, as the server's
+ *  admission refuses it (paper/runs.py memory_state), or another lifecycle operation holds the lock; or null. */
+export const startBlocked = (listing: Listing | null, candidate: string, now: Held = held()) =>
+  listing?.memory?.full ? `No room for another paper run: ${listing.memory.full}` : lifecycleBusy(listing, "Start", { candidate }, now);
+/** This page's starts, stops and resumes in flight: as they stand, or read in a render so that it follows them. */
+type Held = { starts: ReadonlyMap<string, number>; stops: ReadonlySet<number>; resumes: ReadonlySet<number> };
+const held = (): Held => ({ starts: starting.get(), stops: stopping.get(), resumes: resuming.get() });
+const useHeld = (): Held => ({ starts: useAtom(starting), stops: useAtom(stopping), resumes: useAtom(resuming) });
+export const useLifecycleBusy = (action: string, own: { candidate?: string; run?: number }) => lifecycleBusy(usePaperRuns(), action, own, useHeld());
+export const useStartBlocked = (candidate: string) => startBlocked(usePaperRuns(), candidate, useHeld());
 
 /** Starts a run of `candidate`: with the contracts of its last research replay, or the ones given; the
  *  Runs page then shows it, or on a phone the run's page. */
@@ -145,9 +170,9 @@ export async function startPaper(candidate: string, scope: Scope = {}): Promise<
   try {
     type Started = { paper_id: number; symbols: string[] };
     const prior = await paperApi<{ run: Started | null }>(`/starts?op_id=${encodeURIComponent(pending.op_id)}`);
-    // A start this page asked for before may have been accepted already; a new one is not sent while nothing fits.
-    const limit = prior.run ? null : full(paperRuns.get());
-    if (limit) throw new ApiError("PAPER_MEMORY_FULL", `${limit}. Then start this again.`);
+    // A start this page asked for before may have been accepted already; a new one is not sent while it could only be refused.
+    const listing = paperRuns.get(), limit = prior.run ? null : startBlocked(listing, candidate);
+    if (limit) throw new ApiError(listing?.memory?.full ? "PAPER_MEMORY_FULL" : "PAPER_LIFECYCLE_BUSY", `${limit}. Then start this again.`);
     const run = prior.run ?? await paperApi<Started>("/runs", { method: "POST", body: { candidate, ...scope, op_id: pending.op_id } });
     confirmStart(pending.op_id);
     const listed = run.symbols.length > 4 ? `${run.symbols.slice(0, 3).join(", ")} and ${run.symbols.length - 3} more` : run.symbols.join(", ");

@@ -88,3 +88,46 @@ test("the run's Stop says Stopping… and is off from the click, and while the l
   live.state = "stopping";
   assert.match(stop(), /<button[^>]*disabled=""[^>]*>.*Stopping…<\/button>/s);
 });
+
+test("while another lifecycle operation holds the lock, a tile's Run again is off saying why, and a start is refused at once", async () => {
+  const { paper, tile, asked } = await load();
+  const sealed = { ...run, paper_id: 3, state: "sealed", symbols: [], seal: { started_ns: 1 } };
+  const again = () => renderToStaticMarkup(createElement(tile.RunButton, { run: sealed }));
+  const listed = (runs, starting = []) => paper.paperRuns.set({ runs: [sealed, ...runs], running: 0, memory: null, starting });
+  listed([]);
+  assert.doesNotMatch(again(), /aria-disabled="true"/);
+  for (const [runs, starting, resumes, said] of [
+    [[{ ...run, state: "stopping", symbols: [] }], [], [], /^Paper run 7 · rsi@3 is stopping and sealing/],
+    [[{ ...run, state: "unsealed", symbols: [] }], [], [7], /^Paper run 7 · rsi@3 is resuming/],
+    [[], ["ema@2"], [], /^ema@2 is being started/]]) {
+    listed(runs, starting);
+    paper.resuming.set(new Set(resumes));
+    assert.match(again(), /aria-disabled="true"/);
+    assert.match(paper.startBlocked(paper.paperRuns.get(), "rsi@3"), said);
+  }
+  paper.resuming.set(new Set());
+  listed([]);
+  paper.starting.set(new Map([["ema@2", 0]]));  // this page's own start of another version
+  assert.match(paper.startBlocked(paper.paperRuns.get(), "rsi@3"), /^ema@2 is being started/);
+  assert.equal(paper.startBlocked(paper.paperRuns.get(), "ema@2"), null, "its own start is shown by its own button");
+  paper.starting.set(new Map());
+  listed([{ ...run, state: "stopping", symbols: [] }]);
+  // Resume and Delete take the same lock: off, saying which run holds it, but not for the run's own state.
+  const resumable = { ...run, paper_id: 5, state: "ended", symbols: [], recovery: null };
+  assert.match(renderToStaticMarkup(createElement(tile.RunButton, { run: resumable })), /aria-disabled="true"[^>]*>.*Resume/s);
+  assert.match(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: 5 }), /^Paper run 7 · rsi@3 is stopping and sealing; Resume opens once it is sealed/);
+  assert.match(renderToStaticMarkup(createElement(tile.DeleteButton, { run: sealed })), /aria-disabled="true"/);
+  assert.equal(paper.lifecycleBusy(paper.paperRuns.get(), "Resume", { run: 7 }), null, "a run is not held by itself");
+  const items = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(items) : [node, ...items(node.props?.children)];
+  const menu = (r) => Object.fromEntries(items(tile.RunMenu({ run: r, children: null }).props.items)
+    .filter((item) => item.props?.label).map((item) => [item.props.label, item.props.disabled === true]));
+  assert.equal(menu(resumable)["Resume this run"], true, "the right-click menu is off as the tile is");
+  assert.equal(menu(sealed)["Delete run…"], true);
+  // aria-disabled only greys a button: its click is what must send nothing.
+  const resume = items(tile.RunButton({ run: resumable })).find((node) => node.props?.children === "Resume");
+  resume.props.onClick({ stopPropagation() {} });
+  assert.equal(asked.filter(([path]) => path === "/runs/5/resume").length, 0, "the off Resume asks nothing");
+  assert.equal(await paper.startPaper("carry@39", { symbols: ["BTCUSDT"] }), false);
+  assert.equal(asked.filter(([path, method]) => path === "/runs" && method === "POST").length, 0, "no start waits on the lock");
+  assert.equal(paper.refusal.get().code, "PAPER_LIFECYCLE_BUSY");
+});

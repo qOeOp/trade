@@ -14,12 +14,12 @@ const run = (positions) => ({ paper_id: 41, candidate: "rsi@3", state: "running"
 const part = ({ children }) => createElement(Fragment, null, children);
 const parts = { Root: part, Portal: part, Overlay: () => null, Content: part, Title: part, Description: part, Close: part, Cancel: part, Action: part };
 
-async function dialog(clicked, listed, doomed = null) {
+async function dialog(clicked, listed, doomed = null, locked = null) {
   const { namespace } = loader({ stubs: {
     "radix-ui": { Dialog: parts, AlertDialog: parts },
     "state/atom": { useAtom: (a) => a.value },
     "state/phone": { phoneNow: () => false },
-    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, full: () => null, refusal: { get: () => null, set() {} },
+    "state/paper": { startDialog: { value: null }, stopDialog: { value: clicked }, deleteDialog: { value: doomed }, useStartBlocked: () => null, useLifecycleBusy: () => locked, refusal: { get: () => null, set() {} },
       usePaperRuns: () => ({ runs: listed, running: 1, memory: null, starting: [] }),
       deletePaper() {}, startDefaults() {}, startPaper() {}, stopPaper() {}, useStarting: () => false },
     "icons/Icon": { Icon: () => null },
@@ -54,4 +54,12 @@ test("deleting a sealed run names the Paper database, its history and backup, no
   assert.match(said, /Paper database/);
   assert.match(said, /backup/);
   assert.doesNotMatch(said, /DoltHub|public|ledger/i);
+});
+
+test("Delete waits while another lifecycle operation holds the lock, and says which", async () => {
+  const doomed = { paper_id: 41, candidate: "rsi@3", state: "sealed" };
+  assert.doesNotMatch(await dialog(null, [], doomed), /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Delete<\/button>/s);
+  const html = await dialog(null, [], doomed, "Paper run 7 · carry@39 is stopping and sealing; Delete opens once it is sealed");
+  assert.match(html, /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>).)*Delete<\/button>/s);
+  assert.match(html, /Paper run 7 · carry@39 is stopping and sealing; Delete opens once it is sealed\./);
 });

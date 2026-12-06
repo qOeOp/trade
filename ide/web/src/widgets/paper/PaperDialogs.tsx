@@ -4,7 +4,7 @@ import { CONTRACT } from "../../model/liveLaunchText";
 import { paperHeld } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
-import { deleteDialog, deletePaper, full, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, usePaperRuns, useStarting } from "../../state/paper";
+import { deleteDialog, deletePaper, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, useLifecycleBusy, usePaperRuns, useStartBlocked, useStarting } from "../../state/paper";
 import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
 import { PANEL, SCRIM } from "../../ui/dialog";
@@ -15,7 +15,8 @@ import { HeldLine } from "../../ui/PhoneParts";
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.
  *  A phone focuses nothing as it opens, so its keyboard comes up only for a tap on the contracts. Start waits while
- *  the paper memory has no room, and a paper refusal is said here, where the modal lets it be read, not over the page. */
+ *  a start could only be refused (state/paper.ts useStartBlocked), and a paper refusal is said here, where the modal lets
+ *  it be read, not over the page. */
 function StartDialog({ candidate }: { candidate: string }) {
   const [text, setText] = useState("");
   const [pool, setPool] = useState(false);
@@ -23,7 +24,7 @@ function StartDialog({ candidate }: { candidate: string }) {
   const [busy, setBusy] = useState(false), elsewhere = useStarting(candidate) && !busy;
   const [account, setAccount] = useState<StartDefaults["account"] | null>(null);
   const [refused, setRefused] = useState<ReturnType<typeof refusal.get>>(null);
-  const noRoom = full(usePaperRuns());
+  const blocked = useStartBlocked(candidate);
   // A paper refusal, this start's or another action's, is taken off the page while the dialog is open: there the
   // modal would cover it until the dialog closes.
   const arrived = useAtom(refusal);
@@ -40,7 +41,7 @@ function StartDialog({ candidate }: { candidate: string }) {
   }, [candidate]);
   const symbols = text.toUpperCase().split(/[\s,]+/).filter(Boolean);
   const bad = symbols.filter((s) => !CONTRACT.test(s));
-  const ready = !noRoom && (pool || (symbols.length > 0 && bad.length === 0));
+  const ready = !blocked && (pool || (symbols.length > 0 && bad.length === 0));
   const start = async () => {
     setBusy(true);
     setRefused(null);
@@ -72,13 +73,13 @@ function StartDialog({ candidate }: { candidate: string }) {
           : note ? "The replay default" : <Skeleton className="w-48" />}</dd>
         <dt className="text-fg-faint">Data</dt><dd>Binance public data, no credential</dd>
       </dl>
-      {(refused || noRoom) && <div role="alert" className="space-y-1 border-l-2 border-fail pl-2 wrap-anywhere">
+      {(refused || blocked) && <div role="alert" className="space-y-1 border-l-2 border-fail pl-2 wrap-anywhere">
         {refused ? <>
           <p className="font-medium text-fg">{refused.title}</p>
           <p className="text-fg-muted">{refused.message}</p>
           <NextSteps steps={refused.next} />
           <p className="font-mono text-small text-fg-faint">{refused.code}</p>
-        </> : <p className="text-fg-muted">{noRoom}.</p>}
+        </> : <p className="text-fg-muted">{blocked}.</p>}
       </div>}
       <div className="flex justify-end gap-2 pt-1">
         <Dialog.Close asChild><FormButton>Cancel</FormButton></Dialog.Close>
@@ -94,7 +95,7 @@ export function PaperDialogs() {
   const run = useAtom(stopDialog), listing = usePaperRuns();
   // What the run holds as the listing last says, not as it stood when the dialog opened.
   const held = run ? paperHeld(listing?.runs.find((r) => r.paper_id === run.paper_id) ?? run) : [];
-  const doomed = useAtom(deleteDialog);
+  const doomed = useAtom(deleteDialog), locked = useLifecycleBusy("Delete", { run: doomed?.paper_id });
   return (
     <>
       <Dialog.Root open={candidate !== null} onOpenChange={(open) => { if (!open) startDialog.set(null); }}>
@@ -138,10 +139,11 @@ export function PaperDialogs() {
               sealed results are removed from the Paper database and this panel; you can't undo this here. Earlier
               Paper database versions and its backup keep them.
             </AlertDialog.Description>
+            {locked && <p role="alert" className="border-l-2 border-fail pl-2 text-fg-muted wrap-anywhere">{locked}.</p>}
             <div className="flex justify-end gap-2 pt-1">
               <AlertDialog.Cancel asChild><FormButton>Cancel</FormButton></AlertDialog.Cancel>
               <AlertDialog.Action asChild>
-                <FormButton primary icon="delete" onClick={() => { if (doomed) void deletePaper(doomed); }}>Delete</FormButton>
+                <FormButton primary icon="delete" disabled={locked !== null} onClick={() => { if (doomed) void deletePaper(doomed); }}>Delete</FormButton>
               </AlertDialog.Action>
             </div>
           </AlertDialog.Content>
