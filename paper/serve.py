@@ -44,7 +44,7 @@ from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, runs
-from paper.journal import Journal, NotThePage, Resume, batch, readings, resume_point, resumed, sent_chunks
+from paper.journal import Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks
 from replay import comparison
 from runtime import container
 
@@ -620,10 +620,10 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
 
         def first(self, path: Path, paper_id: int, instrument: str | None, resume: Resume | None) -> tuple[int, int]:
             """Send a running run's first batch in parts, read a chunk at a time (sent_chunks) from where the page's resume
-            lets it start (resume_point, #4194), else from its start, unannounced; the offset and line count reached."""
+            lets it start (resume_point, #4194, #4662), else from its start, unannounced; the offset and line count reached."""
             with daemon.reading:  # one reader at a time moves the journals' offsets
-                marks = list(daemon.journal(paper_id).marks)
-            start = resume_point(path, marks, resume) if resume else None
+                marks, bars_at = daemon.journal(paper_id).points(instrument)
+            start = resume_point(path, marks, resume, bars_at) if resume else None
             reached = [0, 0]
 
             def following(at: int, count: int):
@@ -634,7 +634,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             if resume is not None and start is not None:
                 self.send_event("resumed", {"lines": resume.lines, "bars": resume.bars})
             self.send_parts(following(0, 0) if resume is None or start is None else
-                            resumed(following(*start[:2]), resume, start[2]), instrument)
+                            resumed(bars_from(path, start[3], instrument, following(*start[:2])), resume, start[2]), instrument)
             return reached[0], reached[1]
 
         def sealed(self, row: dict, instrument: str | None, files: dict[str, bytes], seal: dict, resume: Resume | None,

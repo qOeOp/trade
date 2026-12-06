@@ -43,8 +43,8 @@ FAILURE = {"format": "runtime-failure", "stage": "on_bar", "exception_type": "At
 
 def read_lines(path: Path, offset: int) -> tuple[int, list[dict]]:
     """The journal after `offset` read whole: the offset reached and the lines."""
-    chunks = list(paper_journal.read_chunks(path, offset))
-    return chunks[-1][0] if chunks else offset, [item for _, lines, _ in chunks for item in lines]
+    chunks = list(paper_journal.blocks(path, offset))
+    return chunks[-1][0] if chunks else offset, [item for _, data in chunks for item in run_journal.journal_lines(data)[0]]
 
 
 def server(daemon) -> tuple[serve.Server, int]:
@@ -787,10 +787,18 @@ class ResumeTests(unittest.TestCase):
             followed.read(path)
             self.assertGreater(len(followed.marks), 10)
             listed = [item for item in whole if item["kind"] not in paper_journal.NOT_LISTED]
-            for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0)):
+            for held, bars in ((len(listed) - 1, START + 38 * MINUTE), (len(listed) // 2, START + 10 * MINUTE), (5, 0),
+                               (len(listed) - 1, 0)):
                 resume = serve.Resume(held, listed[held - 1]["wall_ns"], bars)
-                offset, count, before = paper_journal.resume_point(path, followed.marks, resume) or (-1, -1, -1)
+                offset, count, before, _ = paper_journal.resume_point(path, followed.marks, resume) or (-1,) * 4
                 self.assertEqual(list(resumed(whole[count:], resume, before)), list(resumed(whole, resume)))
+                # #4662: a contract's bars before the page's last mark read by their offsets, the rest from that mark on
+                iid = "BTCUSDT-PERP.BINANCE"
+                at, lines, held_lines, indexed = paper_journal.resume_point(path, followed.marks, resume, followed.bars_at[iid])
+                self.assertLessEqual(offset, at)
+                found = [item for chunk in serve.resumed(paper_journal.bars_from(path, indexed, iid, [whole[lines:]]), resume,
+                                                         held_lines) for item in chunk]
+                self.assertEqual(sorted(found, key=whole.index), list(resumed(whole, resume)))
                 self.assertIsNone(paper_journal.resume_point(path, followed.marks, serve.Resume(held, resume.last + 5_000, bars)))
                 for offset, count, before, newest in followed.marks:
                     if before < resume.lines and newest <= resume.bars + paper_journal.PRECISION:
@@ -913,12 +921,12 @@ class StreamTests(unittest.TestCase):
             records.seal_paper_run(writer, self.row["paper_id"], {"seal.json": b'{"status": "complete"}'})
         listing = runs.listing
 
-        def listed_then_deleted(profile):
+        def held_linesthen_deleted(profile):
             found = listing(profile)
             records.delete_paper_run(profile, self.row["paper_id"])
             return found
 
-        with mock.patch.object(runs, "listing", side_effect=listed_then_deleted):
+        with mock.patch.object(runs, "listing", side_effect=held_linesthen_deleted):
             found = self.daemon.runs()
         self.assertEqual([(run["paper_id"], run["seal"]) for run in found["runs"]],
                          [(self.row["paper_id"], {"status": "complete"})])
@@ -990,7 +998,7 @@ class StreamTests(unittest.TestCase):
         """#4609: the first batch parsed every journal line, the ~200-contract pool's bars and kline events included, and
         sent nothing before it had read the whole journal: a two-day pool run's stream sent no event for a minute.
         #4659: so did a contract switch, resumed from the journal's start (the page holds no bar of the contract): 12 s
-        on a 209-contract pool run."""
+        on a 209-contract pool run. #4662: it reads that contract's bars by their offsets, not the whole journal."""
         whole = pool_journal(60)
         write(self.out / "events.jsonl", whole)
         sent = [item for item in whole if paper_journal._wanted(item, "BTCUSDT-PERP.BINANCE")]
@@ -1007,10 +1015,16 @@ class StreamTests(unittest.TestCase):
                 found = parse(data)
                 parsed.extend(found[0])
                 return found
+            read, blocks = [], paper_journal.blocks
+
+            def recorded(path, offset):
+                for block in blocks(path, offset):
+                    read.append(block[0])
+                    yield block
             with self.subTest(query=query), mock.patch.object(paper_journal, "CHUNK_BYTES", 1024), \
                     mock.patch.object(serve, "STREAM_SECONDS", 0):
                 self.daemon.runs()  # the daemon follows the running journal, every line parsed
-                with mock.patch.object(run_journal, "journal_lines", counted):
+                with mock.patch.object(run_journal, "journal_lines", counted), mock.patch.object(paper_journal, "blocks", recorded):
                     response, parts = self.stream(query), []
                     if query == switch:
                         self.assertEqual(events(response), ("resumed", {"lines": len(listed), "bars": 0}))
@@ -1022,6 +1036,9 @@ class StreamTests(unittest.TestCase):
                 self.assertLess(max(map(len, parts)), len(sent) / 4)
                 if query == "?symbol=BTCUSDT":
                     self.assertEqual(parsed, sent, "no other contract's bar, no kline event is parsed")
+                if query == switch:
+                    mark = max(at for at, _, held, _ in self.daemon.journals[self.row["paper_id"]].marks if held < len(listed))
+                    self.assertGreaterEqual(min(read), mark, "the switch reads the journal only from the page's last mark")
 
     def test_a_contract_switch_stops_reading_once_the_page_has_gone(self):
         """#4659: a resumed stream's read went on to the journal's end after the page had closed it; a page switching
