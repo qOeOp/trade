@@ -146,15 +146,20 @@ def _stored(conn: db.LedgerConnection, commit: str) -> dict | None:
     return conn.one("SELECT token FROM witness WHERE commit_hash = %s", (commit,))
 
 
+def _authorities(tsa_url: str | None) -> tuple[str, ...]:
+    urls = (tsa_url,) if tsa_url else TSA_URLS
+    if not all(url.startswith("https://") or url == DIGICERT_HTTP for url in urls):
+        raise ValueError(f"the timestamp authority endpoint must be https or {DIGICERT_HTTP}")
+    return urls
+
+
 def witness(conn: db.LedgerConnection, commit: str | None, tsa_url: str | None = None) -> dict:
     """Timestamp one validation registration commit and store the token; idempotent per commit.
 
     Without `tsa_url` the default authorities are asked in order and the first granted token is
     verified and kept; an unreachable or refusing authority passes to the next.
     """
-    urls = (tsa_url,) if tsa_url else TSA_URLS
-    if not all(url.startswith("https://") or url == DIGICERT_HTTP for url in urls):
-        raise ValueError(f"the timestamp authority endpoint must be https or {DIGICERT_HTTP}")
+    urls = _authorities(tsa_url)
     registered = None
     if isinstance(commit, str) and COMMIT.fullmatch(commit):
         registered = _registered(conn, commit)
@@ -240,6 +245,7 @@ def registration_stamps(conn: db.LedgerConnection,
 def sync_witness(conn: db.LedgerConnection, tsa_url: str | None = None) -> dict:
     """Timestamp the commit of every validation registration that has no token yet, oldest first; each
     witnessed or failed commit (a refused one with its refusal code) comes with the registration it added."""
+    _authorities(tsa_url)  # a disallowed endpoint is refused even when nothing is pending
     pending = conn.rows(
         "SELECT d.to_commit, d.to_registration_id FROM dolt_diff_validation_registration d WHERE d.diff_type = 'added' "
         "AND NOT EXISTS (SELECT 1 FROM witness w WHERE w.registration_id = d.to_registration_id) "
