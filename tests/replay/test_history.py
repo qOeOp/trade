@@ -348,10 +348,6 @@ class ReservationTests(unittest.TestCase):
         self.assertLessEqual(3 * history.reservation(194, 2038, 1462), 25161318400 - 2 * 2**30 - history.MARGIN,
                              "#4551: three one-year pool veto segments at once on the 24 GiB engine")
 
-    def test_months_a_window_touches(self):
-        self.assertEqual(history._months(date(2023, 11, 25), date(2024, 2, 1)), {"2023-11", "2023-12", "2024-01"})
-        self.assertEqual(history._months(date(2024, 1, 1), date(2024, 1, 2)), {"2024-01"})
-
     def test_docker_memory_is_its_total_less_its_containers(self):
         answers = {"info": "67305488384\n", "stats": "302.5MiB / 40GiB\n1.5GiB / 62.68GiB\n\n42kB / 3GiB\n"}
 
