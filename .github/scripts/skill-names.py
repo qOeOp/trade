@@ -155,6 +155,7 @@ def anchors(text: str) -> set[str]:
         if not heading:
             continue
         words = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", heading.group(1))
+        words = re.sub(r"(?<!\w)([*_]{1,3})(\S(?:.*?\S)?)\1(?!\w)", r"\2", words)  # emphasis, not snake_case
         slug = re.sub(r"[^\w\- ]", "", re.sub(r"<[^>]+>", "", words).lower()).replace(" ", "-")
         count = seen.get(slug, 0)
         seen[slug] = count + 1
