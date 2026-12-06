@@ -6,6 +6,12 @@ from pathlib import Path
 import re
 import stat
 
+
+# The head of `python -c` code run in a Live control's container: `c`, an HTTP connection to the socket at argv[1].
+# Standard library only, so it runs in any version's image (the release host checks the old Web's control, too).
+SOCKET_CLIENT = ("import http.client,json,socket,sys;s=socket.socket(socket.AF_UNIX);s.settimeout(900);"
+                 "s.connect(sys.argv[1]);c=http.client.HTTPConnection('live-control',timeout=900);c.sock=s;")
+
 # What every release host gives its controls: the custody root and research reader, both fixed under the release
 # state, and the market directory the Web reads. A snapshot adds the release's runtime digest and the control's socket.
 HOST_FIELDS = frozenset({"root", "research_ledger", "market_root"})

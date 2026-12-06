@@ -213,18 +213,16 @@ class UnixServer(HTTPServer):
 
 
 class RequestTests(unittest.TestCase):
-    def test_the_in_container_request_reaches_the_socket_through_live_alone(self):
+    def test_the_in_container_request_needs_only_the_standard_library(self):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         path = str(Path(temporary.name) / "control.sock")
         server = UnixServer(path, SocketHandler)
         self.addCleanup(server.server_close)
         threading.Thread(target=server.handle_request, daemon=True).start()
-        # `-I` with the root alone on the path: what the snippet imports, not this process's modules.
-        result = subprocess.run([sys.executable, "-I", "-c", "import sys;sys.path.insert(0,sys.argv.pop(1));"
-                                 "sys.modules['ide']=None;exec(sys.argv.pop(1))",
-                                 str(Path(__file__).resolve().parents[2]), live_demo.REQUEST, path, "POST", "/api/live/x"],
-                                input=b'{"a": 1}', capture_output=True, check=True, timeout=60)
+        # Isolated, outside the checkout: any version's image runs it, whatever product code that image holds.
+        result = subprocess.run([sys.executable, "-I", "-c", live_demo.REQUEST, path, "POST", "/api/live/x"],
+                                cwd=temporary.name, input=b'{"a": 1}', capture_output=True, check=True, timeout=60)
         self.assertEqual(json.loads(result.stdout), {"status": 201, "body": {"ok": True, "data": {
             "path": "/api/live/x", "body": {"a": 1}}}})
 
