@@ -559,12 +559,12 @@ COMMANDS = [
         "one research_line row named <slug> and, when given, the line's targets in the same commit; the same "
         "choice under that name again writes no line (created false)",
         "line, line_id, start, window {start, end} (the development period: the calendar quarters before the "
-        "holdout, the 8 quarters ending at the last quarter end before today that the market covers; C - 12 of them "
-        "but at least 4 and at most 12, C the quarters of the start's precheck instruments' coverage before it), market_day, "
+        "holdout, the 8 quarters ending at Q, the last quarter end before today that the market covers; C - 12 of them "
+        "but at least 4 and at most 12, C the complete quarters the start's precheck instruments are covered before Q), market_day, "
         "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
         "where the start's precheck data begins; a part year without a passed run blocks a passing verdict)",
         "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
-        "LINE_HISTORY_SHORT (those instruments have fewer than 12 quarters of coverage before it); "
+        "LINE_HISTORY_SHORT (those instruments have fewer than 12 complete quarters of coverage before Q); "
         "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_ENDED (the same choice as a closed line); LINE_SLUG_INVALID; "
         "TARGETS_INVALID"), LEDGER, MARKET,
          option("--start", required=True, help="start candidate as ID@N; a revision whose source review passed"),
