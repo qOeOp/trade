@@ -88,8 +88,9 @@ Tests, demos and engineering trials of product code write only to an isolated Do
 - Write to the ledger only through the command line `python -m cli.main` (its `replay` commands
   included), never with direct SQL or another account. No strategy bodies or experiment receipts
   in Git.
-- Product and workbench findings: `docs/plans/`. Skills: `.agents/skills/` only (`.claude/skills` is
-  a symlink to it), holding runtime content only; evals and how to change a skill: `.agents/README.md`.
+- Product and workbench findings: English `agent-finding` GitHub issues; designs, decisions and plans:
+  `docs/plans/`. Skills: `.agents/skills/` only (`.claude/skills` is a symlink to it), holding runtime
+  content only; evals and how to change a skill: `.agents/README.md`.
 
 ## Nautilus and parity
 
