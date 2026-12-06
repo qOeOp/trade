@@ -186,7 +186,7 @@ export function EquityChart({ line, remembers, replay = null, annual, limit = nu
                     reading={p ? readings.get(p.minute ?? p.time) ?? null : null} hold={holdable ? hold : null} onHold={() => holdShown.set({ ...holds, [kind]: !hold })}
                     basket={basketable ? basket : null} onBasket={() => basketShown.set(!basket)} basketNote={basketNote} holdNote={holdNote}
                     starting={starting} replayed={replayed} step={step} many={many && mine} ret={today?.ret} aside={aside} /></div>
-      <div className="relative min-h-0 flex-1 outline-none" tabIndex={0} onKeyDown={onKey}>
+      <div className="relative min-h-0 flex-1 -outline-offset-2" tabIndex={0} onKeyDown={onKey}>
         <div ref={host} className="h-full w-full" />
         {/* Over the chart's own layers (z-index 1), taking the pointer so an empty chart draws no crosshair. */}
         {!points.length && <p className="absolute inset-0 z-10 grid place-items-center text-dense text-fg-faint">{warmup === null ? "No equity yet: the run has not started" : `No equity yet: the run starts at ${dateTime(warmup, zone, "minute")}, after its warm-up`}</p>}

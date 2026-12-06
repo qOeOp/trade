@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { dotClass, type DataRole } from "../theme/roles";
+import { roving } from "./roving";
 import { Tip } from "./Tip";
 
 type Tab<T> = { id: T; label: ReactNode; dot?: DataRole; hint?: string; disabled?: boolean; after?: ReactNode };
@@ -7,24 +8,26 @@ type Tab<T> = { id: T; label: ReactNode; dot?: DataRole; hint?: string; disabled
 // The chosen tab's fill, the selection colour, around its label and anything held beside it; a capsule held
 // there takes the island's colour, so it stands out of the fill.
 const FILL = "rounded-control bg-selection [&_[data-chip]]:bg-island";
+// A full row scrolls sideways and so clips past its edges: a tab's focus ring sits inside the tab.
 
 /** Text tabs on the island, the open one filled with the selection colour, as a selected row is; a tab's
  *  dot says something is held there. A `disabled` tab keeps its place, greyed and doing nothing, its
  *  `hint` saying why; `after` sits beside the open tab's label, inside its fill, as a control of its own
- *  (not inside the tab). `compact` is the small segmented row of a toolbar. */
+ *  (not inside the tab). `compact` is the small segmented row of a toolbar. The arrow keys move between tabs (roving.ts). */
 export function Tabs<T extends string | null>({ items, value, onChange, label, compact = false }: {
   items: readonly Tab<T>[]; value: T; onChange: (id: T) => void; label: string; compact?: boolean;
 }) {
+  const keys = roving({ items, value, onChange, role: "tab" });
   return (
-    <div role="tablist" aria-label={label} data-compact={compact ? "" : undefined} className={`flex min-w-0 items-center ${compact ? "gap-0.5" : "gap-1 overflow-x-auto"}`}>
-      {items.map((tab) => {
+    <div role="tablist" aria-label={label} onKeyDown={keys.onKeyDown} data-compact={compact ? "" : undefined} className={`flex min-w-0 items-center ${compact ? "gap-0.5" : "gap-1 overflow-x-auto"}`}>
+      {items.map((tab, i) => {
         const on = tab.id === value, held = on && tab.after != null && !compact;
         const look = compact
           ? `rounded-badge px-1.5 py-0.5 text-small transition-colors hover:bg-hover ${on ? "bg-pressed text-fg" : "text-fg-faint"}`
-          : `relative flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2 transition-colors ${tab.disabled ? "cursor-default text-fg-ghost"
+          : `relative flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-control px-2 -outline-offset-2 transition-colors ${tab.disabled ? "cursor-default text-fg-ghost"
             : on ? `text-fg ${held ? "" : FILL}` : "text-fg-muted hover:bg-hover hover:text-fg"}`;
         const button = (
-          <button key={String(tab.id)} type="button" role="tab" aria-selected={on} aria-disabled={tab.disabled || undefined} tabIndex={tab.disabled ? -1 : undefined}
+          <button key={String(tab.id)} type="button" role="tab" aria-selected={on} aria-disabled={tab.disabled || undefined} tabIndex={keys.tabIndex(i)}
                   onClick={tab.disabled ? undefined : () => onChange(tab.id)} className={look}>
             {tab.label}
             {tab.dot && <span className={`size-1.5 rounded-full ${dotClass(tab.dot)}`} />}
