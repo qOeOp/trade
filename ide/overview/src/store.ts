@@ -10,7 +10,7 @@ import { place } from "./sectors.ts";
 import { SECTORS, type Contract } from "./universe.ts";
 import { coinKey, VENUES, type Market, type Venue } from "./venues.ts";
 
-export const KINDS = ["contracts", "quotes", "funding", "interest", "moves", "ratios", "ids", "caps", "members", "bybit", "okx", "bitget", "gate", "hyperliquid",
+const KINDS = ["contracts", "quotes", "funding", "interest", "moves", "ratios", "ids", "caps", "members", "bybit", "okx", "bitget", "gate", "hyperliquid",
                        "liquidations.binance", "liquidations.bybit", "liquidations.okx", "liquidations.gate",
                        "news.rss", "news.square", "announcements.binance", "announcements.bybit", "announcements.okx",
                        "announcements.bithumb", "global", "fearGreed", "stablecoins", "premium.coinbase", "premium.korea", "options", "dvol",
@@ -18,7 +18,7 @@ export const KINDS = ["contracts", "quotes", "funding", "interest", "moves", "ra
 export type Kind = (typeof KINDS)[number];
 export type Status = { updated: string | null; error: string | null };
 
-export type Coin = {
+type Coin = {
   symbol: string; base: string; name: string; sector: string; subsector: string | null;
   price: number; change24h: number; volume24h: number; funding: number | null; marketCap: number | null; fdv: number | null;
   change1h: number | null; change4h: number | null; change7d: number | null;

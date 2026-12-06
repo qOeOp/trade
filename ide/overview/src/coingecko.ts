@@ -5,7 +5,7 @@
 export type Cap = { name: string; marketCap: number | null; fdv: number | null };
 
 /** Contracts CoinGecko's tickers map to the wrong coin (measured 2026-11-02). */
-export const ID_FIXES: Record<string, string> = {
+const ID_FIXES: Record<string, string> = {
   "1000SHIBUSDT": "shiba-inu", "1000BONKUSDT": "bonk", "1000RATSUSDT": "rats", "1000SATSUSDT": "sats-ordinals",
 };
 /** Ids per `/coins/markets` request, its largest page. */
