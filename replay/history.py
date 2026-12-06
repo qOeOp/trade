@@ -107,15 +107,6 @@ def reservation(contracts: int, contract_months: int, fills: int) -> int:
     return min(container.STAGE_MEMORY_BYTES, HEADROOM * bound)
 
 
-def _months(start: date, end: date) -> set[str]:
-    """The YYYY-MM months [start, end) touches."""
-    months, at = set(), date(start.year, start.month, 1)
-    while at < end:
-        months.add(at.isoformat()[:7])
-        at = date(at.year + at.month // 12, at.month % 12 + 1, 1)
-    return months
-
-
 def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]]) -> list[int]:
     """Each item's reservation: the contracts its replay loads and their months in its window (the run's named
     contracts in each month, or the pool's members of each month its window touches) and the fills its research run
@@ -139,7 +130,8 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
         trial = stored["trial"]
         longer = (window["trade_end"] - window["input_start"]) / (trial["trade_end"] - trial["input_start"])
         symbols = given["selection"].get("symbols")
-        months = _months(window["input_start"].date(), window["trade_end"].date())
+        months = set(clock.month_names(clock.day_ms(window["input_start"].date()),
+                                       clock.day_ms(window["trade_end"].date())))
         held = ([(month, symbol) for month in months for symbol in symbols] if symbols is not None
                 else [(month, symbol) for month, symbol in members if month in months])
         needs.append(reservation(len({symbol for _, symbol in held}), len(held),
@@ -179,12 +171,16 @@ class _Stages:
                 seams.current.stop(name)
 
 
+def _span(window: dict) -> dict:
+    """A segment window as the nanosecond span registration.inputs.market_inputs takes."""
+    return {"start": clock.moment_ns(window["input_start"]), "trade_start": clock.moment_ns(window["trade_start"]),
+            "end": clock.moment_ns(window["trade_end"])}
+
+
 def _export_key(window: dict, selection, lifecycle_bundle: str | None, flags: dict) -> str:
     """The key of a segment's inputs: its window, selection, lifecycle bundle and include_* flags, the arguments of
     registration.inputs.market_inputs besides the market day every segment of a call shares."""
-    span = {"start": clock.moment_ns(window["input_start"]), "trade_start": clock.moment_ns(window["trade_start"]),
-            "end": clock.moment_ns(window["trade_end"])}
-    return json.dumps([span, selection, lifecycle_bundle, flags], sort_keys=True)
+    return json.dumps([_span(window), selection, lifecycle_bundle, flags], sort_keys=True)
 
 
 def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str) -> str | None:
@@ -383,8 +379,6 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         bundle = _lifecycle(conn, recorded.get("lifecycle_bundle"), market_day)
     if bundle is not None and bundle != recorded.get("lifecycle_bundle"):
         runner_argv[runner_argv.index("--lifecycle-bundle") + 1] = bundle
-    span = {"start": clock.moment_ns(window["input_start"]),
-            "trade_start": clock.moment_ns(window["trade_start"]), "end": clock.moment_ns(window["trade_end"])}
     # The segment changes only the window: the image must give the run's configuration otherwise unchanged.
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
     selection = dict(recorded["selection"])
@@ -392,7 +386,7 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     exported, own = None, False
     try:
         exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
-            market, market_day, span, dict(selection), bundle, True, ledger, **flags))
+            market, market_day, _span(window), dict(selection), bundle, True, ledger, **flags))
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
