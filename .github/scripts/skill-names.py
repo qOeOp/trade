@@ -7,7 +7,8 @@ relative link or references/, templates/ or assets/ path in a skill names a file
 Rule 2, with --base: no name that skill or eval text cites stops occurring in the repository's other files
 between the base commit and HEAD (a rename or removal that leaves the skills behind); names of the external host
 transcript format (`EXTERNAL`) are not followed.
-Rule 3, on the checked-out tree: in the package READMEs and docs/operator, a command-line call resolves as in rule 1,
+Rule 3, on the checked-out tree: in the package READMEs, the governance docs (AGENTS.md, CONTRIBUTING.md, SECURITY.md,
+.agents/README.md) and docs/operator, a command-line call resolves as in rule 1,
 a repository path exists and an identifier names something the repository's code holds (0.5.0 re-judge A-81;
 docs/rd, the design site, is a specification and is not checked).
 
@@ -259,10 +260,14 @@ DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 SNAKE = re.compile(r"[A-Za-z0-9]*_[A-Za-z0-9_]*")
 
 
+GOVERNANCE = ("AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", ".agents/README.md")
+
+
 def doc_files() -> list[Path]:
-    """The package READMEs and the operator guide (docs/rd, the design site, is a specification, not checked)."""
-    return sorted(Path(path) for path in git("ls-files", "-z", "--", "*README.md", "docs/operator/*.md").split("\0")
-                  if path and not path.startswith(".agents/"))
+    """The package READMEs, the governance docs and the operator guide (docs/rd, the design site, is a
+    specification, not checked)."""
+    return sorted(Path(path) for path in git("ls-files", "-z", "--", "*README.md", "docs/operator/*.md", *GOVERNANCE)
+                  .split("\0") if path and (path in GOVERNANCE or not path.startswith(".agents/")))
 
 
 class Repository:
@@ -357,8 +362,8 @@ def main(argv: list[str] | None = None) -> int:
     findings = rule_one(files) + rule_three(docs)
     if args.base:
         findings += rule_two(git("rev-parse", "--verify", f"{args.base}^{{commit}}").strip(), git("rev-parse", "HEAD").strip())
-    print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package docs checked"
-          + ("" if args.base else " (rule 1 only)"))
+    print("\n".join(findings) or f"skill names: {len(files)} skill files and {len(docs)} package and governance docs "
+          f"checked" + ("" if args.base else " (rules 1 and 3 only)"))
     return 1 if findings else 0
 
 

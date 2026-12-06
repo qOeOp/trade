@@ -168,3 +168,14 @@ class RepositoryTests(unittest.TestCase):
                          [["report/gone.py", "no such path"],
                           ["report.measures.gone_name", "report/measures.py has no gone_name"],
                           ["stale_name", "no such name"]])
+
+    def test_governance_docs_are_checked_like_package_docs(self):
+        self.commit({"report/measures.py": "def basket_path():\n    pass\n",
+                     **{doc: "Run `report/measures.py`.\n" for doc in names.GOVERNANCE}})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.commit({doc: "Run `report/gone.py`.\n" for doc in names.GOVERNANCE})
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(sorted(line.split(": ")[0].rsplit(":", 1)[0] for line in result.stdout.splitlines()),
+                         sorted(names.GOVERNANCE))

@@ -19,7 +19,7 @@ and indexed: leave out credentials, tokens and Live or Paper execution records.
 - Fill in [`.github/pull_request_template.md`](.github/pull_request_template.md). The title is
   `type(scope): description` with one lowercase scope; check it with
   `bash .github/scripts/validate-pr-title.sh "<title>"`. Report only checks you actually ran.
-- A change of behavior or interface adds one file under [`changelog.d/`](changelog.d/), named after the branch;
+- A change of behavior or interface adds one file under `changelog.d/`, named after the branch;
   never edit `CHANGELOG.md` ([how](CHANGELOG.md#unreleased)).
 - Skill text under `.agents/skills/` is product code: follow [`.agents/README.md`](.agents/README.md).
 - Merging is not releasing. Version tags (`vX.Y.Z`) are the owner's call, every time.

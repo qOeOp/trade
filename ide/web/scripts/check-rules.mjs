@@ -102,6 +102,34 @@ for (const f of all.filter((x) => x.rel.endsWith(".css") && x.rel !== "theme/tok
       for (const n of m[2].matchAll(/-?(\d+(?:\.\d+)?)(px|rem)/g)) if (!PX_STEPS.includes(pxOf(n[1], n[2]))) fail(f, `${m[1]} ${n[0]} off the design steps`, i + 1);
   });
 }
+// PP Supply Mono is the project's face (AGENTS.md: changing fonts needs the user): every family token puts
+// "Supply" first, base.css declares its three weights from the files in fonts/, and no other code names a family.
+const FONTS = resolve(SRC, "../fonts");
+const families = [...TOKENS.matchAll(/--(font-(?!weight-)[\w-]+):\s*([^;]*);/g)];
+for (const token of ["font-sans", "font-mono"])
+  if (!families.some((m) => m[1] === token)) failures.push(`theme/tokens.css  no --${token} token`);
+for (const [, token, value] of families)
+  if (!value.startsWith('"Supply",')) failures.push(`theme/tokens.css  --${token} does not start with "Supply" (PP Supply Mono)`);
+const BASE = all.find((f) => f.rel === "theme/base.css");
+for (const weight of ["Regular", "Medium", "Bold"]) {
+  const face = new RegExp(`@font-face \\{ font-family: "Supply";[^}]*url\\("\\.\\./\\.\\./fonts/Supply-${weight}\\.otf"\\)`);
+  if (!BASE || !face.test(BASE.text)) failures.push(`theme/base.css  no "Supply" @font-face from fonts/Supply-${weight}.otf`);
+  else if (!statSync(join(FONTS, `Supply-${weight}.otf`), { throwIfNoEntry: false })) failures.push(`fonts/Supply-${weight}.otf  missing`);
+}
+// A canvas or chart takes the body's family (`${getComputedStyle(document.body).fontFamily}`); a written one is refused,
+// as is an arbitrary font-[…]/font-(…) class other than a numeric weight.
+const LITERAL_FAMILY = /\bfontFamily\s*[:=]\s*["'`]|\bfont\s*[:=]\s*(["'`])(?:(?!\1).)*?\d(?:px|pt|r?em)(?:\/[\d.]+)?\s+(?!\$\{)\S|(?<![\w-])font-(?:\[(?!\d+\])|\(|serif\b)/;
+for (const f of all) {
+  const css = f.rel.endsWith(".css");
+  uncommented(f.text).split("\n").forEach((l, i) => {
+    if (css && f.rel !== "theme/base.css") {
+      if (/(?<![\w-])font-family\s*:(?!\s*inherit\b)/.test(l)) fail(f, "font-family outside theme/base.css (use --font-sans or --font-mono)", i + 1);
+      for (const m of l.matchAll(/(?<![\w-])font\s*:\s*([^;}]*)/g))
+        if (!/^inherit$|var\(--font-[\w-]+\)$/.test(m[1].trim())) fail(f, "font shorthand without a --font-* family", i + 1);
+    }
+    if (!css && LITERAL_FAMILY.test(l)) fail(f, "a font family outside the --font-* tokens", i + 1);
+  });
+}
 const tokens = TOKENS;
 const HEX = "(#[0-9A-Fa-f]{6})";
 const data = ["recommended", "meets", "misses", "fail"].map((r) => {
