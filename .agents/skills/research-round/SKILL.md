@@ -29,10 +29,10 @@ search for it.
 Own initial failure diagnosis from source, native evidence and pinned inputs/runtime. Handle
 ordinary strategy errors through [diagnosis.md](references/diagnosis.md). For a suspected product
 defect, pass the observed behavior and conflicting product contract to `product-doctor` for focused
-diagnosis (without it, to the user); attribution may remain unresolved. File a confirmed one as an
-`agent-finding` issue (product-doctor's record.md, Issues; outside the product's repository, tell the
-user) and keep researching on what still works; fix it in the session only when it blocks the line's
-next step.
+diagnosis; attribution may remain unresolved. File a confirmed one as an `agent-finding` issue
+(product-doctor's record.md, Issues) and keep researching on what still works; fix it in the session
+only when it blocks the line's next step. Where `product-doctor` is not installed, give the user the
+behavior and the contract instead.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
 liquidation use not yet validated, load `research-start` through the host's skill invocation tool
