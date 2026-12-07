@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 
-from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_source, live_venue
+from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_source
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
@@ -44,6 +44,11 @@ class Cache:
             return order_indexes(self.orders)[name]
         except KeyError:
             raise AttributeError(name) from None
+
+
+# How Binance holds the native client ID 6ba7b810-9dad-41d1-80b4-00c04fd430c8: rc7's adapter sends it encoded
+# (tests/live_loopback/test_unknown_submit.py decodes what the adapter really sends).
+ENCODED = "x-aHRE4BCj-U3H8pGALtjy3FZcL6z1EWU4"
 
 
 def order(venue_id, status=OrderStatus.ACCEPTED, strategy=None, closed=False, former=()):
@@ -118,7 +123,7 @@ class GateTests(unittest.TestCase):
                 ("being canceled", order("9", OrderStatus.PENDING_CANCEL), row, flying),
                 ("being updated", order("9", OrderStatus.PENDING_UPDATE), row, flying),
                 ("submitted, not yet acknowledged", entry,
-                 dict(row, clientOrderId=live_venue.wire_id(entry.client_order_id)),
+                 dict(row, clientOrderId=ENCODED),
                  {"in_flight": [entry.client_order_id]})):
             with self.subTest(name), mock.patch.object(live_connection.Strategy, "cancel_all_orders") as cancel_all, \
                     mock.patch("engine.live_venue.time.time_ns", return_value=self.snapshot["observed_ns"]):
@@ -163,7 +168,7 @@ class GateTests(unittest.TestCase):
             rejected = order(None, OrderStatus.REJECTED, closed=True)  # never acknowledged, judged rejected locally
             rejected.client_order_id = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
             live_connection.judge(self.session, Cache([], [rejected]), dict(self.snapshot, orders=[
-                {"symbol": SYMBOL, "orderId": 9, "clientOrderId": live_venue.wire_id(rejected.client_order_id)}]))
+                {"symbol": SYMBOL, "orderId": 9, "clientOrderId": ENCODED}]))
             self.assertEqual(cancel_all.call_count, 2)
 
     def pending(self, ts_init, gtd_seconds=None, bar_type=None):
@@ -305,6 +310,13 @@ class GateTests(unittest.TestCase):
         self.session.connection.observation = None
         live_connection.tick(self.session, observer, held + 601)
         self.assertEqual([row["event"] for row in self.events()].count("entries_held"), 1)
+        # The same socket's next long outage is a notice again (#4924).
+        with mock.patch.object(live_connection.time, "monotonic", return_value=2000.0):
+            self.socket(SocketState.DISCONNECTED, "user")
+        self.session.connection.observation = None
+        live_connection.tick(self.session, observer, 2061.0)
+        self.assertEqual([row["socket"] for row in self.events() if row["event"] == "connection_lost"],
+                         ["BINANCE user", "BINANCE user"])
 
     def test_a_contract_not_trading_is_read_every_minute_and_reopens_after_two_agreeing_reads(self):
         def read(status, observed_ns):
@@ -1085,9 +1097,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(live_connection.denied_entries(later), {"O-1"})
 
     def test_flat_with_reduce_only_orders_left_after_a_missing_bar_the_user_is_told_once_after_ten_minutes(self):
-        self.gap()
         stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)), is_reduce_only=True)
         start = 10**12
+        healthy = Cache(orders=[stop])
+        healthy.orders = mock.Mock(side_effect=healthy.orders)
+        live_connection.orphans(self.session, healthy, start)
+        healthy.orders.assert_not_called()  # a healthy periodic read builds no order history (#4925)
+        self.gap()
 
         def read(cache, seconds):
             with mock.patch.object(live_connection, "compare", return_value={}):

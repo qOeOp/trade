@@ -12,13 +12,13 @@ from nautilus_trader.trading import Strategy
 from engine import delisting, history, metrics, strategy as strategy_runtime, unsent, warmup_read
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
-from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file
+from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
 from engine.live_errors import LiveRefusal as Refusal
 from engine import live_commands as commands, live_connection
 from engine.live_records import contract, owned, strategy_ids
 from engine.live_session import PendingEntry, Session
 from engine.order_rules import CODE, MARKET_EXIT_DENIAL, OrderRules, denied_exiting, native_cache, strategy_ns
-from engine.load import LoadedStrategy, load_strategy, read_universe
+from engine.load import LoadedStrategy, load_strategy
 from engine.membership import MONTHS, Membership, month_end_ns, opening
 
 

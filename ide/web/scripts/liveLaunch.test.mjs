@@ -108,6 +108,13 @@ test("contracts are typed as words, default to the last research replay's, and i
   const fresh = source(null, { lastSymbols: null }), cols = columns(view(), null, { source: fresh });
   assert.equal(row(cols, "contracts").value, null);
   assert.match(row(cols, "contracts").reason, /No research replay of this candidate to take them from/);
+  // #4911: the contracts the current month's universe holds are offered, as Paper offers them, and the rest named
+  const less = row(columns(view(), null, { source: source(null, { lastSymbols: ["BTCUSDT", "ETHUSDT"], outside: ["ANTUSDT"] }) }), "contracts");
+  assert.equal(less.value, "BTCUSDT, ETHUSDT");
+  assert.match(less.reason, /1 of its last research replay's contracts are not in the current month's universe: ANTUSDT\./);
+  const gone = row(columns(view(), null, { source: source(null, { lastSymbols: [], outside: ["A1USDT", "A2USDT", "A3USDT", "A4USDT", "A5USDT"] }) }), "contracts");
+  assert.equal(gone.value, null);
+  assert.match(gone.reason, /A1USDT, A2USDT, A3USDT and 2 more\. Type others here/);
 });
 
 test("leverage is a whole number from 1 to 125, its default from the Live settings", () => {

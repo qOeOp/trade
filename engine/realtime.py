@@ -13,7 +13,7 @@ from nautilus_trader.adapters.binance import (
     BinanceProductType,
 )
 from nautilus_trader.common import Environment, LoggerConfig, LogLevel
-from nautilus_trader.live import LiveDataEngineConfig, LiveNode, LiveNodeConfig
+from nautilus_trader.live import LiveDataEngineConfig, LiveNode, LiveNodeBuilder, LiveNodeConfig
 from nautilus_trader.model import FundingRateUpdate, TraderId
 from nautilus_trader.persistence import DataCatalogConfig
 
@@ -31,13 +31,14 @@ def node_base(name: str, trader_id: str, environment: Environment, catalog: Path
         time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
         time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
         validate_data_sequence=account["validate_data_sequence"], time_bars_build_delay=history.BUILD_DELAY_US)
-    builder = LiveNode.builder(name, TraderId(trader_id), environment)
-    if catalog is not None:
-        builder = builder.from_config(name, LiveNodeConfig(environment=environment, trader_id=TraderId(trader_id),
-                                                           data_engine=data,
-                                                           catalogs=[DataCatalogConfig(path=str(catalog))]))
+    if catalog is None:
+        builder = LiveNode.builder(name, TraderId(trader_id), environment)
+        builder.with_data_engine_config(data)
+    else:  # the builder takes a Catalog only from a whole configuration
+        builder = LiveNodeBuilder.from_config(name, LiveNodeConfig(
+            environment=environment, trader_id=TraderId(trader_id), data_engine=data,
+            catalogs=[DataCatalogConfig(path=str(catalog))]))
     builder.with_logging(LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False))
-    builder.with_data_engine_config(data)
     builder.add_data_client(account["venue"], BinanceDataClientFactory(), BinanceDataClientConfig(
         product_type=BinanceProductType.USD_M, environment=binance, proxy_url=proxy_url,
         instrument_provider=BinanceInstrumentProviderConfig(load_all=False, load_ids=instrument_ids)))

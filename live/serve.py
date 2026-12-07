@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+from typing import Any
 import re
 import signal
 import socket
@@ -32,12 +33,17 @@ ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 # A candidate strategy_id/revision (configuration.CANDIDATE), and contracts as SYMBOL,SYMBOL… in the path's
 # percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded.
 CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]{0,8})"
-SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
+# As many as a preparation takes (configuration.symbols): a whole pool's are read too (#4911); http.server bounds the
+# request line at 64 KiB.
+SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+)*"
 # A run's chart: an environment, a contract (percent-encoded as SYMBOLS) and a window in ms (prices.minutes).
 MINUTES = r"/api/live/minutes/(live|demo)/([A-Za-z0-9%]+)/([0-9]{1,15})/([0-9]{1,15})"
 LEVERAGE = r"[1-9][0-9]{0,2}"  # a run's leverage as the page types it; control.evidence_view bounds it
 WALLET = r"[0-9]{1,13}(?:\.[0-9]{1,2})?"  # a wallet balance in USDT a replay starts from; wallet_replay.balance bounds it
 HISTORY = threading.Lock()  # one closing history test read at a time (do_GET)
+# How long a closing history test read waits for the one before it, and then runs, before the page is told Live could
+# not read it now (503; the page asks again): a read never holds the page, or the reads behind it, for ever (#4911).
+HISTORY_SECONDS = 60
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -66,23 +72,27 @@ def decode(data: bytes) -> dict:
 
 
 def command(config_file: Path, action: str, target: str | None, body: dict, *,
-            binding: release.Binding | None = None) -> tuple[int, dict]:
+            binding: release.Binding | None = None, timeout: float | None = None) -> tuple[int, dict]:
+    """The fixed CLI's answer to one web command; `timeout` (only for a read) kills a child that has not answered."""
     argv = [sys.executable, "-m", "cli.main", "live", "web-command", "--configuration", str(config_file),
             "--action", action]
     if target is not None:
         argv += ["--target", target]
     if binding is not None:
         argv += ["--release-state", str(binding.state), "--release-web", binding.web_name]
-    # No shell, no secret argv/env, and no timeout which would kill an accepted operation.
+    # No shell, no secret argv/env, and no timeout on an operation, which would kill one accepted.
     # Browser/proxy disconnects do not cancel this control command.
     try:
-        result = subprocess.run(argv, input=state.encode(body), capture_output=True, check=False)
+        bound: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
+        result = subprocess.run(argv, input=state.encode(body), capture_output=True, check=False, **bound)
         value = json.loads(result.stdout) if result.returncode == 0 else None
         if (not isinstance(value, dict) or type(value.get("status")) is not int
                 or not 200 <= value["status"] <= 599 or not isinstance(value.get("body"), dict)
                 or type(value["body"].get("ok")) is not bool):
             raise ValueError
         return value["status"], value["body"]
+    except subprocess.TimeoutExpired:  # a read only: the child is killed
+        return 503, control.error("LIVE_RECORD_UNAVAILABLE")
     except (OSError, ValueError):
         return 502, control.error("LIVE_RECORD_UNAVAILABLE", body.get("request_id"))
 
@@ -161,9 +171,15 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                 path = self.route()
                 if found := re.fullmatch(CANDIDATE + "/history", path):
                     # The closing history test runs in a child the kernel kills first, one at a time: its memory is
-                    # never the control's (#4840).
-                    with HISTORY:
-                        answered = command(config_file, "history", f"{found[1]}@{found[2]}", {}, binding=binding)
+                    # never the control's (#4840). Each wait is bounded (HISTORY_SECONDS).
+                    if not HISTORY.acquire(timeout=HISTORY_SECONDS):
+                        self.answer(503, control.error("LIVE_RECORD_UNAVAILABLE"))
+                        return
+                    try:
+                        answered = command(config_file, "history", f"{found[1]}@{found[2]}", {}, binding=binding,
+                                           timeout=HISTORY_SECONDS)
+                    finally:
+                        HISTORY.release()
                     self.answer(*answered)
                     return
                 result = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
@@ -171,7 +187,7 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                 self.answer(200, {"ok": True, "data": result})
             except Exception as exc:
                 code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
-                self.answer(404 if code == "LIVE_SOURCE_MISSING" else 503, control.error(code))
+                self.answer(control.read_status(code), control.error(code))
 
         def do_POST(self):
             try:

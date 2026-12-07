@@ -2,6 +2,7 @@
 // the model chosen for the next message (kept in browser storage), which pane the panel shows, and
 // the open thread's controls, registered by the chat runtime.
 import { agentApi, type Agent, type Provider } from "../lib/agentApi";
+import { executionPlane } from "../lib/plane";
 import { pageFetch } from "../lib/transport";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
@@ -44,8 +45,10 @@ export async function refreshAgents(): Promise<void> {
 }
 
 /** Asks the page's server for the chat service, and while it does not answer (a restart, a release switching over)
- *  again every 30 s while the page shows, so the Agent window comes back without a reload. Only a 404 says there is none. */
+ *  again every 30 s while the page shows, so the Agent window comes back without a reload. Only a 404 says there is none;
+ *  an execution-plane Web (lib/plane.ts) has none and is not asked (#4913). */
 export async function detectAgentService(): Promise<void> {
+  if (executionPlane()) return agentService.set("absent");
   const ask = async () => {
     const health = await pageFetch("/api/agent/health", { cache: "no-store" }).catch(() => null);
     const listed = !!health?.ok && await refreshAgents().then(() => true, () => false);

@@ -49,7 +49,7 @@ class ReplayEvidenceTests(LiveFixture):
     def prepare(self, run_id: str, evidence_code: dict = CODE, leverage: str = "3", **options) -> dict:
         """Preparation at the ledger's head; the execution image runs CODE, every replay image `evidence_code`."""
         described = lambda identity, _: CODE if identity["image_ref"] == IDENTITY["image_ref"] else evidence_code
-        with patch("engine.load.read_universe"), \
+        with patch("live.runs.read_universe"), \
                 patch.object(runs.image, "resolve",
                              side_effect=lambda ref: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=described), \
@@ -255,7 +255,9 @@ class CandidateReadTests(unittest.TestCase):
         world = World("live-candidate")
         self.addCleanup(world.close)
         data = source("root")
-        config = SimpleNamespace(research_ledger=None)
+        config = SimpleNamespace(research_ledger=None, market_root=Path("/unused-market"))
+        held = {"membership": {"AAAUSDT": [[0, 2**62]], "BBBUSDT": [[0, 2**62]]}}
+        self.enterContext(patch("market.universe.selection", return_value=("c", held, None)))
         registered = world.register(world.body(["rsi@1"], {"rsi@1": world.prechecked(data)}, comparison=None))
         trial_id = world.research_trial(registered["registration_id"], data)
         with patch.object(control, "_profile", return_value=world.profile):
@@ -265,7 +267,7 @@ class CandidateReadTests(unittest.TestCase):
             caught = refused(control.candidate, config, "rsi@99", error=LiveRefusal)
         self.assertEqual(found, {"candidate": "rsi@1", "research_at": db.head_commit(world.conn),
                                  "source_sha256": hashlib.sha256(data).hexdigest(),
-                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"]})
+                                 "entry_class": "Fixture", "last_symbols": ["AAAUSDT", "BBBUSDT"], "outside": []})
         self.assertEqual(caught.code, "LIVE_SOURCE_MISSING")
 
 

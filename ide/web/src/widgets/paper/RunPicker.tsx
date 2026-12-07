@@ -4,7 +4,7 @@ import type { KeyboardEvent } from "react";
 import type { PaperRun, RuntimeFailure } from "../../lib/paperApi";
 import { duration, plural } from "../../lib/format";
 import { waitingText, waitingUntil } from "../../model/observation";
-import { ACTIVE, chainOf, chainStart } from "../../model/chain";
+import { ACTIVE, chainOf } from "../../model/chain";
 import { contracts } from "../../model/stage";
 import { rowShows, strategyKey, strategyRows, strategyRuns } from "../../model/paperHistory";
 import { Ended, health } from "../runs/RunTile";
@@ -26,13 +26,14 @@ function Ago({ ns }: { ns: number }) {
   return <>{s < 90 ? `${s}s` : `${Math.round(s / 60)}m`}</>;
 }
 
-/** The shown run's state, in the toolbar after its readings: how long it has run (from its chain's first
- *  run, `chain`, oldest first) and when its last bar came, missing bars in amber and protection gaps in red; or how and when it ended. The
+/** The shown run's state, in the toolbar after its readings: how long it has run (from its own start, not its chain's
+ *  first run: the days between runs are no age of it, #4912) and when its last bar came, missing bars in amber and
+ *  protection gaps in red; or how and when it ended. The
  *  errors the strategy raised show in the warning tone, leading in the place of how long it has run or
  *  following how it ended, and open the Trades window's Exceptions. */
-export function RunHealth({ run, chain, now, failures }: { run: PaperRun; chain: readonly PaperRun[]; now: number; failures: readonly RuntimeFailure[] | null }) {
+export function RunHealth({ run, now, failures }: { run: PaperRun; now: number; failures: readonly RuntimeFailure[] | null }) {
   const zone = useTimeZone();
-  const state = health(run, now, zone), lastBar = run.readings?.last_bar_ns ?? null, started = chainStart(chain) ?? run.readings?.started_ns ?? null;
+  const state = health(run, now, zone), lastBar = run.readings?.last_bar_ns ?? null, started = run.readings?.started_ns ?? null;
   const missing = run.readings?.missing_bars ?? 0, unprotected = run.readings?.protection_gaps ?? 0;
   const sealed = run.state === "sealed", n = failures?.length ? raised(failures) : sealed ? 0 : run.readings?.exceptions ?? 0;
   const raisedLink = n > 0 && <TextButton className="-mx-1 text-misses-fg! underline underline-offset-3" onClick={() => tradesTab.set("exceptions")}>{exceptionsText(n, sealed)}</TextButton>;

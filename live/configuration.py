@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from engine.config import ACCOUNT_CONTRACT, SYMBOL, is_leverage
-from engine.live_brake import BRAKE_MAX
+from engine.live_stop import BRAKE_MAX
 from live import state
 
 

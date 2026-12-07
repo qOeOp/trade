@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--agent", help="URL of the chat service (ide/agent) that /api/agent/ requests go to")
     command.add_argument("--paper", help="URL of the paper daemon (python -m cli.main paper serve) that /api/paper/ "
                                          "requests go to")
-    command.add_argument("--research", help="internal research mirror controller for /api/research/sync")
+    command.add_argument("--research", help="internal research mirror controller (`ledger mirror`) whose head the page "
+                                            "follows, in place of a product read per poll")
     command.add_argument("--setup", help="URL of `ledger service run --setup`, for a deployment's first start")
     command.add_argument("--live-socket", type=Path, help="private Unix socket of the operator's Live controller")
     command.add_argument("--live-router", help="trusted login router's Docker DNS name for Live TCP-peer checks")

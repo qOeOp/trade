@@ -7,6 +7,8 @@ import http.client
 import json
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -19,6 +21,32 @@ from live import authority, configuration, control, runs, serve, state
 from shared.refusals import refuse
 from tests.live.authority_fixture import install, inject_cli
 from tests.live.test_runs import EVIDENCE
+
+
+class FootprintTests(unittest.TestCase):
+    def test_the_control_does_not_load_nautilus(self):
+        # The release host's long-lived `live serve`, as the Paper controller (#4902): its import, then preparing a
+        # launch up to the pinned image (runs.prepare_locked reads the universe file). A clean interpreter, since this
+        # suite imports Nautilus itself.
+        prepare = (
+            "import json, os, pathlib, tempfile; from live import runs\n"
+            "class Reached(Exception): pass\n"
+            "def reached(*_a, **_k): raise Reached\n"
+            "runs._credentials = lambda *_a, **_k: 'binding'\n"
+            "runs._candidate = lambda *_a, **_k: {'source_sha256': '0' * 64}\n"
+            "runs.image.resolve = reached\n"
+            "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
+            "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
+            "try: runs.prepare_locked(root, 'run', None, '0' * 32, 's@1', ['BTCUSDT'], universe, root / 'c', 'image', "
+            "environment='demo', drawdown_brake='0.1', duration_seconds=None, memory='1g', leverage='3', "
+            "market_root=root, credential_ref='c', request_id='r')\n"
+            "except Reached: pass\n"
+            "else: raise SystemExit('preparation did not reach the image')\n")
+        for script in ("import live.serve\n", "import live.serve\n" + prepare):
+            with self.subTest(prepare=script != "import live.serve\n"):
+                loaded = subprocess.run([sys.executable, "-B", "-c", script + "import sys; print('nautilus_trader' in sys.modules)"],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+                self.assertEqual(loaded, "False")
 
 
 class UnixClient(http.client.HTTPConnection):
@@ -145,7 +173,7 @@ class LiveWebControlTests(unittest.TestCase):
                                                     for symbol in symbols}}, symbols)))
         stack.enter_context(patch("registration.validation.candidate_registrations", return_value=[]))
         stack.enter_context(patch("engine.load.load_strategy"))
-        stack.enter_context(patch("engine.load.read_universe"))
+        stack.enter_context(patch("live.runs.read_universe"))
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
         stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
         stack.enter_context(patch.object(runs.image, "require_main_build"))
@@ -397,15 +425,25 @@ class LiveWebControlTests(unittest.TestCase):
         with ExitStack() as stack:
             self.fake_research(stack, self.origin(), {})
             last = stack.enter_context(patch.object(control.paper_records, "last_research_symbols",
-                                                    return_value={"trial_id": 4, "symbols": ["ETHUSDT"]}))
-            status, body = self.call("GET", "/api/live/candidates/example/2")
+                                                    return_value={"trial_id": 4, "symbols": ["ETHUSDT", "OLDUSDT"]}))
+            held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
+            # #4911: the page offers what the current month's universe holds, as Paper does (paper.runs.defaults)
+            with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "OLDUSDT"])) as universe:
+                status, body = self.call("GET", "/api/live/candidates/example/2")
             self.assertEqual(status, 200, body)
             self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
-                                            "source_sha256": self.origin()["source_sha256"],
-                                            "entry_class": "Example", "last_symbols": ["ETHUSDT"]})
+                                            "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
+                                            "last_symbols": ["ETHUSDT"], "outside": ["OLDUSDT"]})
             self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
+            self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
+                                                           ["ETHUSDT", "OLDUSDT"]))
+            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
+                status, body = self.call("GET", "/api/live/candidates/example/2")
+            self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"]),
+                             (200, ["ETHUSDT", "OLDUSDT"], None), "before the month's universe: all, and not read")
             last.return_value = None
-            self.assertIsNone(self.call("GET", "/api/live/candidates/example/2")[1]["data"]["last_symbols"])
+            self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
+                              for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
             self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
             status, body = self.call("GET", "/api/live/candidates/example/9")
             self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
@@ -422,6 +460,8 @@ class LiveWebControlTests(unittest.TestCase):
             self.read_candidate.side_effect = None
             status, body = self.call("GET", "/api/live/candidates/example/2/evidence/3/BTCUSDT")
             self.assertEqual(status, 503, "only the serving control reads evidence")
+            status, body = self.call("GET", "/api/live/candidates/example/2/nothing")
+            self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"), "#4911: a refusal is no 503")
             evidence = control.Evidence()
             with patch.object(evidence, "request", wraps=evidence.request) as asked, \
                     patch.object(control.reconcile.threading, "Thread") as thread:
@@ -438,6 +478,11 @@ class LiveWebControlTests(unittest.TestCase):
                 serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
                            "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", evidence=evidence)
             self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
+            # #4911: a whole pool's contracts are read, as a preparation takes them (the path admitted 100)
+            pool = [f"C{index}USDT" for index in range(209)]
+            with patch.object(evidence, "request", return_value={}) as asked:
+                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), evidence=evidence)
+            self.assertEqual(asked.call_args.args[1][2], tuple(pool))
 
     def test_the_history_test_is_read_in_a_child_process_not_the_control(self):
         # #4840: read in the control, the closing history test OOM-killed the 768 MiB Live container.
@@ -449,6 +494,18 @@ class LiveWebControlTests(unittest.TestCase):
         with patch.object(serve, "command", return_value=(200, {"ok": True, "data": {}})) as command:
             self.assertEqual(self.call("GET", "/api/live/candidates/example/2/history")[0], 200)
         self.assertEqual(command.call_args.args[1:3], ("history", "example@2"))
+        self.assertEqual(command.call_args.kwargs["timeout"], serve.HISTORY_SECONDS)
+
+    def test_a_history_read_that_does_not_answer_in_time_is_unavailable(self):
+        # #4911: a whole line's read ran unbounded under the lock and the page waited for ever.
+        with patch.object(serve.subprocess, "run", side_effect=serve.subprocess.TimeoutExpired("live", 1)):
+            status, body = self.call("GET", "/api/live/candidates/example/2/history")
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"), body)
+        self.assertFalse(serve.HISTORY.locked(), "the lock is released")
+        with patch.object(serve, "HISTORY_SECONDS", 0.05), patch.object(serve, "command") as command, serve.HISTORY:
+            status, body = self.call("GET", "/api/live/candidates/example/2/history")
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"), "waited no longer")
+        command.assert_not_called()
 
     def test_maintenance_inspects_existing_runs_without_relaunch_or_credentials(self):
         with state.serialized(self.root):

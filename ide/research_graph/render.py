@@ -45,8 +45,8 @@ def built_page() -> str:
     if not (PAGE.exists() and stamped(PAGE.parent / BUILT_FROM, source)):
         npm = shutil.which("npm")
         if npm is None:
-            raise RuntimeError(f"{PAGE} is missing or stale and npm is not on PATH; "
-                               f"build it with `npm ci && npm run build` in {WEB}")
+            raise RuntimeError(f"{PAGE} is missing or stale and npm is not on PATH; put npm on PATH and start serve "
+                               f"again: it installs and builds {WEB} and stamps the build it serves")
         lock = digest([WEB / "package-lock.json"])
         installed = WEB / "node_modules" / INSTALLED_FROM
         if not stamped(installed, lock):

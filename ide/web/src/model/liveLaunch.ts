@@ -26,8 +26,13 @@ const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =
 /** The value of each run setting as this page would prepare it. */
 export const launchValues = (view: LiveTradingView, edits: LaunchInput["edits"]): Record<string, string> =>
   Object.fromEntries(view.planFields.map((field) => [field.id, value(view, edits, field.id) ?? field.value]));
-/** The contracts as typed here, else the candidate's last research replay's; null while there are none. */
-const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) => edits.contracts ?? source?.lastSymbols?.join(", ") ?? null;
+/** The contracts as typed here, else those of the candidate's last research replay the current month's universe holds
+ *  (as Paper offers them); null while there are none. */
+const contractsText = (source: LiveSource | null, edits: LaunchInput["edits"]) =>
+  edits.contracts ?? (source?.lastSymbols?.length ? source.lastSymbols.join(", ") : null);
+/** The last research replay's contracts the current month's universe does not hold, as a clause; "" without any. */
+const outsideText = (outside: readonly string[] | null | undefined) => !outside?.length ? ""
+  : `${outside.length} of its last research replay's contracts are not in the current month's universe: ${outside.length > 4 ? `${outside.slice(0, 3).join(", ")} and ${outside.length - 3} more` : outside.join(", ")}.`;
 /** The contracts this page would prepare: distinct USDT perpetuals, or null when the text names none or a malformed one. */
 export const launchSymbols = (source: LiveSource | null, edits: LaunchInput["edits"]) => contractsOf(contractsText(source, edits));
 /** The leverage this page would prepare: a whole number from 1 to 125 (live/configuration.py), or null. */
@@ -62,8 +67,9 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
     { id: "contracts", label: "Contracts", value: contracts, text: true, source: edits.contracts === undefined && contracts !== null ? "Last research replay of this candidate" : "",
       editable: true, required: true, mark: symbols ? "pass" : "fail",
       reason: contracts !== null && !symbols ? "Binance USDT perpetuals such as BTCUSDT, separated by commas, each once."
-        : closed ?? (!symbols ? found ? "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
-        : symbols.length > 1 ? "One strategy instance on each contract." : null) },
+        : closed ?? (!symbols ? found ? found.outside?.length ? `${outsideText(found.outside)} Type others here, such as BTCUSDT, ETHUSDT.`
+          : "No research replay of this candidate to take them from. Type them here, such as BTCUSDT, ETHUSDT." : missing
+        : [symbols.length > 1 ? "One strategy instance on each contract." : "", edits.contracts === undefined ? outsideText(found?.outside) : ""].filter(Boolean).join(" ") || null) },
     { id: "leverage", label: "Leverage", value: leverage, unit: "×", source: `Default ${view.planFields.find((field) => field.id === "leverage")?.value ?? "3"}×`, editable: true,
       required: true, mark: leverageOk ? "pass" : "fail",
       reason: leverage === null ? closed ?? missing : !leverageOk ? "A whole number from 1 to 125."

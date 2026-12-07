@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import socket
 import subprocess
 import sys
 import tempfile
@@ -249,6 +250,36 @@ def check_replay_image(output: Path) -> None:
     print(f"Native {platform.machine()} replay image: closure only, protected-entry replay passed")
 
 
+def check_node_services(root: Path, scratch: Path) -> None:
+    """Start the IDE image's chat service and Market overview as its entrypoint does and wait until each listens: a
+    module that does not load would otherwise pass here and restart forever under the entrypoint's supervise loop."""
+    services = {
+        "chat": ([f"{root}/ide/agent/src/main.ts", f"--product={root}", "--ledger=research", "--market=market",
+                  f"--data={scratch}/agent", "--host=127.0.0.1", "--port=8766"], 8766),
+        "overview": ([f"{root}/ide/overview/src/main.ts", "--host=127.0.0.1", "--port=8768"], 8768),
+    }
+    for name, (args, port) in services.items():
+        process = subprocess.Popen(["node", *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                if process.poll() is not None:
+                    said = process.stderr.read() if process.stderr else ""
+                    raise AssertionError(f"the {name} service exited with {process.returncode}: {said}")
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise AssertionError(f"the {name} service did not listen on {port} within 30 s") from None
+                    time.sleep(0.2)
+        finally:
+            process.kill()
+            process.wait()
+            assert process.stderr is not None
+            process.stderr.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kind", choices=("replay", "runtime", "service", "ide"))
@@ -295,7 +326,8 @@ def main() -> None:
 
         assert built_page()
         assert subprocess.check_output(["node", "--version"], text=True).startswith("v24.")
-        print(f"Native {args.arch} IDE page and Node loaded")
+        check_node_services(Path("/opt/trade"), Path("/tmp"))
+        print(f"Native {args.arch} IDE page, Node and its two services loaded")
         return
     with service_test_imports(Path("/validation")) if args.kind == "service" else nullcontext():
         result = unittest.TextTestRunner(verbosity=2).run(suite)

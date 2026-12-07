@@ -298,13 +298,14 @@ def _prior_trials(conn: db.LedgerConnection, line_id: int, dev_end: datetime, en
 
 
 def candidates(conn: db.LedgerConnection, line_id: int, checker: Mapping | None = None,
-               records: list | None = None) -> tuple[list[dict], list[dict]]:
+               records: list | None = None, source: str | None = None) -> tuple[list[dict], list[dict]]:
     """A line's history participants (lines.history_participants) by the economic evidence of the research run each
     is replayed from, judged now as `research status` judges it (report.candidates.assess_runs): those with it, the
     candidates the test replays and judges, and those without, as {source_sha256, candidate (ID@N), run, reasons}.
     `checker` (availability.check_identity) and `records` (precheck.review_records) are what a caller reading
-    several lines reads once."""
-    participants = lines.history_participants(conn, line_id)
+    several lines reads once. With `source`, only that participant (each is judged on its own run alone)."""
+    participants = [item for item in lines.history_participants(conn, line_id)
+                    if source is None or item["source_sha256"] == source]
     assessed = report_candidates.assess_runs(
         conn, [item["trial_id"] for item in participants],
         availability.check_identity() if checker is None else checker,
@@ -328,12 +329,14 @@ def qualified(conn: db.LedgerConnection, line_id: int) -> list[dict]:
 
 
 def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict] | None, checker: Mapping,
-                 records: list, days: tuple[date, date, Mapping]) -> dict:
+                 records: list, days: tuple[date, date, Mapping], source: str | None = None) -> dict:
     """One line's closing history test: its candidates (candidates) with their history cells and summaries,
     ordered by development-period Sharpe, and the participants without economic evidence; the line's targets in
     force, its research trial count and the earlier searches of its holdout among `counted`
     (status.counted_trials' counted trials; None: not read, `holdout_prior_trials` None). `days` (market_days) are
-    the market days the test is planned on."""
+    the market days the test is planned on. With `source`, the test of that participant alone: its row's cells and
+    summary are the whole test's, since each participant's plan, segments, readings and control are its own; only the
+    `discount` then counts it alone (what decision reads, without loading every other participant's runs: #4911)."""
     record = lines.read_line(conn, line)
     dev_start, dev_end = lines.dev_window(record)
     held = datetime.combine(lines.holdout_end(dev_end.date()), time())
@@ -341,7 +344,7 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
     targets = line_targets.targets_for(conn, record["line_id"])
     found = lines.history_trials(conn, record["line_id"])
     rows: list[dict] = []
-    kept, without = candidates(conn, record["line_id"], checker, records)
+    kept, without = candidates(conn, record["line_id"], checker, records, source)
     planned: dict[str, list[str]] = {}
     uncovered: dict[str, list[str]] = {}
     for item in lines.history_plan(conn, record["line_id"], *days, kept):
@@ -436,15 +439,15 @@ def verdict(source_sha256: str, tested: list[dict]) -> dict:
 
 
 def tested_lines(conn: db.LedgerConnection, source_sha256: str, market) -> list[dict]:
-    """line_history of every line with a history trial of this source, read on `conn` with the test planned on
-    `market`'s days (market_days, read only when such a line exists)."""
+    """line_history of this source alone on every line with a history trial of it, read on `conn` with the test
+    planned on `market`'s days (market_days, read only when such a line exists): what decision reads of each."""
     named = [line_id for (line_id,) in conn.rows(
         "SELECT DISTINCT line_id FROM trial WHERE purpose = 'history' AND source_sha256 = %s ORDER BY line_id",
         (source_sha256,))]
     if not named:
         return []
     checker, records, days = availability.check_identity(), precheck.review_records(conn), market_days(market)
-    return [line_history(conn, line_id, None, checker, records, days) for line_id in named]
+    return [line_history(conn, line_id, None, checker, records, days, source_sha256) for line_id in named]
 
 
 def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -> dict:

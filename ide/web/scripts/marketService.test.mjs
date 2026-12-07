@@ -6,12 +6,13 @@ import { loader } from "./load.mjs";
 const atom = (value) => { const ls = new Set(); return { get: () => value, set: (n) => { value = n; ls.forEach((l) => l()); }, subscribe: (l) => (ls.add(l), () => ls.delete(l)) }; };
 
 /** state/market.ts with the page's requests answered by `answer(path)` (a Response, or a throw for no answer). */
-async function market(answer) {
+async function market(answer, execution = false) {
   const poller = { next: null };
   const graph = loader({ sources: ["state/market", "lib/presence"], packages: [], stubs: {
     "lib/shared": { shared: (_, next) => next }, "lib/transport": { pageFetch: async (path) => answer(path) },
     "lib/polled": { polled: (read) => { poller.next = read; const first = read(); return { read: () => first, stop() {} }; } },
     "state/atom": { atom, useAtom: (a) => a.get() }, "state/shell": { shell: atom({ page: "runs" }) },
+    "lib/plane": { executionPlane: () => execution },
   } });
   const m = await graph.namespace("state/market.ts");
   return { m, service: () => m.useOverviewService(), poll: () => poller.next() };
@@ -60,4 +61,12 @@ test("the phone opening while the first health read is out reads the snapshot at
   release();
   await detecting;
   assert.ok(asked.includes("/api/overview/snapshot"), asked.join(", "));
+});
+
+test("#4913: an execution-plane Web has no Market service and is not asked", async () => {
+  const asked = [];
+  const { m, service } = await market((path) => { asked.push(path); return new Response("", { status: 404 }); }, true);
+  await m.detectOverview();
+  assert.equal(service(), "absent");
+  assert.deepEqual(asked, []);
 });

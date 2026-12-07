@@ -425,7 +425,7 @@ checkpoint resume using the same run. Config validation alone is not an actual G
 ### Research mirror and Paper database
 
 The mirror's controller syncs the configured read-only research mirror from DoltHub at start and every
-60 s (this host's page has no **Sync DoltHub**: the workstation's has). DoltHub itself trails the writing ledger by up to its
+60 s; no page starts a sync. DoltHub itself trails the writing ledger by up to its
 service's 5-minute publish round, unless that host runs `ledger publish`. Fetch is validated at an immutable commit, then
 fast-forwarded; errors keep the previously displayed version and show in the sync status.
 No browser request can choose an origin or database. Paper captures the selected strategy's exact source
@@ -572,7 +572,7 @@ version's commit and `OLD` the previous one.
 5. Start the timer: `sudo systemctl start trade-release.timer`. The next tick, under the same control, prints
    `Restored Paper controller trade-release-paper-OLD`, `Rolling back uncommitted Web release NEW` (the code's word
    for any open journal), `Restored previous Web release trade-release-web-OLD` and `Recovered a pending release
-   transaction`; the one after prints `No newer successful main image; keeping trade-release-web-OLD`. Check the
+   transaction`; the one after prints `Nothing to release from deploy-ready (…); keeping trade-release-web-OLD`. Check the
    About dialog names `OLD`.
 
 If the recovery fails, both journals stay and every tick tries again, with a failure notice each time; read the
@@ -606,7 +606,7 @@ A Live contract outside `TRADE_MARKET_ARGS` is never covered, so its comparison 
 
 The host's Web serves the execution plane only (`ide.py serve --execution-plane`): Paper, Live, the line list and each
 line's recommendation. The research graph and every read behind it (`/api/view`, `/api/events`, `/api/history`,
-`/api/trial`, `/api/comparison`, `/api/state`, `/api/testing`, `/api/bars`, `/api/research/sync`) answer 409
+`/api/trial`, `/api/comparison`, `/api/state`, `/api/testing`, `/api/bars`) answer 409
 `RESEARCH_ON_WORKSTATION`; research is read in the workstation's IDE. The page opens on Runs, and its toolbar's
 **Version** lists each open line's versions, the recommended one first, for Run paper and Live's launch; a phone has no
 Research tab and picks the same way in Run paper…. Live's launch shows a recommended version's research reading from

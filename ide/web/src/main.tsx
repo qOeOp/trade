@@ -20,8 +20,9 @@ import { detectPaperService, paperRuns } from "./state/paper";
 import { showLiveRun } from "./state/liveWorkspace";
 import { showRunsPage } from "./state/shell";
 import { phoneNow } from "./state/phone";
-import { initSelection, missing, selection } from "./state/selection";
-import { choiceOf, choices as runChoices, restoreLiveRun, restoreStage, pickWanted } from "./state/stage";
+import { hasView, initSelection, isKnown, missing, selection } from "./state/selection";
+import { chooseRun, choiceOf, choices as runChoices, restoreLiveRun, restoreStage, pickWanted } from "./state/stage";
+import { ACTIVE } from "./model/chain";
 import { viewStatus, type Choice } from "./state/update";
 import "virtual:harmonyos-sans-sc.css";
 import "./index.css";
@@ -83,12 +84,23 @@ async function begin(): Promise<void> {
 
 /** An execution-plane Web (the release host) draws no research graph and has no first start: the page opens on Runs,
  *  its versions are the line index's (the toolbar's Version, a phone's Run paper…), and the editor says where research
- *  is read instead. The address's version is selected once the index holds it. */
+ *  is read instead. The address's version is selected once the index holds it; a desktop then opens the run the address
+ *  names (a phone's Copy link), else, with no version named, the newest paper run still going (#4913). */
 function serveExecution(): void {
   status(RESEARCH_ELSEWHERE);
   if (!phoneNow()) showRunsPage();
   const known = () => initSelection(new Set(researchLines.get().lines.flatMap((l) => l.candidates)), selection.get());
-  researchLines.subscribe(() => { if (researchLines.get().loaded) known(); });
+  let landed = phoneNow();
+  const land = () => {
+    const runs = paperRuns.get()?.runs ?? null;
+    if (landed || !hasView() || runs === null) return;
+    landed = true;
+    if (pickWanted(runs) || selection.get() !== null) return;
+    const going = runs.filter((r) => ACTIVE.has(r.state) && r.candidate !== null && isKnown(r.candidate)).sort((a, b) => b.paper_id - a.paper_id)[0];
+    if (going) chooseRun(going);
+  };
+  researchLines.subscribe(() => { if (researchLines.get().loaded) known(); land(); });
+  paperRuns.subscribe(land);
 }
 
 if (executionPlane()) serveExecution(); else void begin();

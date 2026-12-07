@@ -506,7 +506,8 @@ class Release:
         if target:
             self.apply(target)
         else:
-            print(f"No newer successful main image; keeping {active}", flush=True)
+            print(f"Nothing to release from deploy-ready (its newest version is running, withheld, "
+                  f"not ahead of it, or failed here before); keeping {active}", flush=True)
         if not target:  # a tick that released something leaves the services to the next one
             self.follow(active)
         self.prune(target)

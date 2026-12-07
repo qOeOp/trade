@@ -1014,7 +1014,6 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("--market-import=/run/trade/market-import/market-import/status.json", create)
         self.assertIn("--execution-plane", create, "the release host's Web serves no research graph")
         self.assertFalse(any(arg.startswith("--agent=") for arg in create), "the release host's Web reaches no Agent")
-        self.assertIn("--tmpfs=/data/agent:rw,nosuid,size=1048576", create, "no anonymous volume per Web (deploy/Dockerfile VOLUME)")
         self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
 
     def test_real_start_boundary_refuses_another_agent(self):

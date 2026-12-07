@@ -46,7 +46,8 @@ from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, memory, runs
-from paper.journal import Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks
+from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
+                           sealed_lines)
 from replay import comparison
 from runtime import container
 
@@ -57,6 +58,8 @@ LIST_SECONDS = 2.0  # how long a runs listing is reused
 SEAL_SECONDS = 15.0  # between looks for runs that ended on their own
 ORPHAN_SECONDS = 600  # a declared run with no containers this long after its start is sealed
 STREAM_SECONDS = 1.0
+# Sealed runs (a chain's earlier ones) whose readings a controller keeps: later streams parse only what they send
+SEALED_KEPT = 8  # #4910
 HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
@@ -194,6 +197,7 @@ class Daemon:
         self.journals: dict[int, Journal] = {}
         self.listed: tuple[float, dict] | None = None
         self.comparing: dict[int, dict] = {}
+        self.sealed_readings: dict[tuple[int, object], dict] = {}
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
         self.month_tries: dict[int, tuple[list[str], float]] = {}  # a run's months due at its last `paper months`, and when
@@ -641,13 +645,13 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             has no marks to check that from but its end, and a comment each block ends the read once the page has gone,
             #4659), else whole in parts; or with `seen` the lines after the first `seen` a running stream sent; its
             failures and readings, then the end."""
-            journal = [Journal()]
+            journal, key = [Journal()], (row["paper_id"], seal.get("stopped_ns"))
+            known = daemon.sealed_readings.get(key) if seen is None else None
 
             def chunks(beat: bool = False):
                 journal[0] = Journal()
                 for block in run_journal.sealed_blocks(files):
-                    lines = run_journal.journal_lines(block)[0]
-                    journal[0].add(lines)
+                    lines = sealed_lines(block, instrument, None if known else journal[0])
                     if beat:
                         self.wfile.write(b": reading\n\n")
                         self.wfile.flush()
@@ -669,8 +673,11 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                 self.send_batch(*batch(rest, instrument), instrument, False)
             failures = failure_records(files.get(FAILURES))
             self.send_event("failures", failures)
-            self.send_event("readings", equity_tail(None, readings(row, journal[0]) | {  # the seal paired every bar (#4614)
-                "exceptions": sum(item["count"] for item in failures), "late_bars": seal.get("late_bars", journal[0].late_bars)}))
+            if not known:  # the seal paired every bar (#4614); a few runs' readings are kept (#4910)
+                known = readings(row, journal[0]) | {"exceptions": sum(item["count"] for item in failures),
+                                                     "late_bars": seal.get("late_bars", journal[0].late_bars)}
+                daemon.sealed_readings = dict([*list(daemon.sealed_readings.items())[-(SEALED_KEPT - 1):], (key, known)])
+            self.send_event("readings", equity_tail(None, known))
             self.send_event("end", seal)
 
         def stream(self, paper_id: int, instrument: str | None, resume: Resume | None = None) -> None:

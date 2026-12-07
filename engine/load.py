@@ -469,28 +469,6 @@ def strategy_id(symbol: str, episode: int | None = None) -> str:
     return f"R1-{name}" + (f"_E{episode}" if episode is not None else "")
 
 
-def read_universe(universe_path: Path | None, symbols: list[str]) -> dict[str, tuple[tuple[int, int], ...]]:
-    """engine.read_universe: each contract's membership as [start_ns, end_ns) intervals (empty without a file)."""
-    if universe_path is None:
-        return {symbol: () for symbol in symbols}
-    try:
-        value = json.loads(read_regular_file(universe_path))
-        if not isinstance(value, dict) or not isinstance(value.get("membership"), dict):
-            raise ValueError("the file holds no membership object")
-        found = {}
-        for symbol in symbols:
-            intervals = value["membership"].get(symbol, [])
-            if not isinstance(intervals, list) or any(
-                    not isinstance(pair, list) or len(pair) != 2 or any(type(item) is not int for item in pair)
-                    for pair in intervals):
-                raise ValueError(f"the membership of {symbol} is not a list of integer pairs")
-            found[symbol] = tuple((a, b) for a, b in intervals)
-        return found
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise Refusal("UNIVERSE_FILE_INVALID", f"{universe_path}: {exc}") from exc
-
-
-
 def termination(episode: dict) -> int | None:
     """engine.termination: the earliest CLOSE status or InstrumentClose (delisting settlement) of an episode."""
     found = [int(event["ts_event"]) for event in episode.get("events") or ()

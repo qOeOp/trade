@@ -20,7 +20,6 @@ import { PaperStartStatus } from "../widgets/paper/PaperStartStatus";
 import { Tip } from "../ui/Tip";
 import { UpdateStatus } from "../widgets/UpdateStatus";
 import { PublicCopyStatus, ReleaseStatus } from "../widgets/About";
-import { ResearchSyncStatus } from "../widgets/ResearchSync";
 import { VersionLine } from "../widgets/VersionLine";
 
 /** Where the stage the Runs page shows comes from. */
@@ -84,7 +83,6 @@ export function StatusBar() {
         <PublicCopyStatus />
         <ReleaseStatus />
         <MarketImportStatus />
-        <ResearchSyncStatus />
         <UpdateStatus />
         {!live && !market && (hovered && hovered.length > 1 ? <span className="text-fg-muted">{plural(hovered.length, "version")}</span>
           : focus && <VersionLine node={focus} targets={lineage?.targets ?? null} />)}

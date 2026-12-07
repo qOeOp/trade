@@ -4,7 +4,7 @@
 # version's own control code and compose definition, copied out of its service image, do everything else.
 #
 #   install-release.sh          a new host, after the whole-project `up` of README.md: the first Paper controller,
-#                               Web and Agent, then the timer
+#                               Live and Web, then the timer
 #   install-release.sh control  with the timer stopped, after a version changed the launcher, the unit or the timer:
 #                               reinstalls them and the bootstrap copy
 set -eu

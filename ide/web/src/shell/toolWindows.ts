@@ -9,6 +9,7 @@ import { bottomToolOnPage, type ToolPage } from "../model/toolScope";
 import type { IconName } from "../icons/registry";
 import type { HeaderAction } from "../ui/PanelHeader";
 import { agentPane, chatControl } from "../state/agent";
+import { executionPlane } from "../lib/plane";
 import { locate } from "../state/editors";
 import { selection } from "../state/selection";
 import { hideSide, shell, toggleSplit, type Side } from "../state/shell";
@@ -47,7 +48,8 @@ const SPECS: readonly ToolWindow[] = [
   { id: "sources", side: "left", icon: "tool.sources", shortcut: alt(7), source: "sources", renderer: RENDERERS.sources,
     actions: () => treeActions(sourceTreeControl) },
   { id: "inspector", side: "right", icon: "tool.inspector", shortcut: alt(2), source: "candidate-detail", renderer: RENDERERS.detail,
-    actions: () => [{ id: "locate", icon: "locate", label: "Locate in graph", run: () => { const id = selection.get(); if (id) locate(id); } }, hide("right")] },
+    // An execution-plane Web draws no graph to locate in (lib/plane.ts).
+    actions: () => [...(executionPlane() ? [] : [{ id: "locate", icon: "locate" as const, label: "Locate in graph", run: () => { const id = selection.get(); if (id) locate(id); } }]), hide("right")] },
   { id: "progress", side: "bottom", icon: "tool.progress", shortcut: alt(3), source: "progress", renderer: RENDERERS.progress, actions: () => [hide("bottom")] },
   { id: "readings", side: "bottom", icon: "tool.readings", shortcut: alt(4), source: "scatter", renderer: RENDERERS.scatter, actions: () => [hide("bottom")] },
   { id: "table", side: "bottom", icon: "tool.table", shortcut: alt(5), source: "table", renderer: RENDERERS.table, tools: VersionTableTools,
