@@ -1301,7 +1301,7 @@ class ExecutionPlaneTests(unittest.TestCase):
         self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), execution=True))
 
     def test_research_reads_are_refused_and_lines_and_readings_answer(self):
-        for path in sorted(serve.RESEARCH_READS) + ["/api/view?line=line"]:
+        for path in sorted(serve.RESEARCH_READS | {"/api/market/local"}) + ["/api/view?line=line"]:
             with self.subTest(path=path):
                 answer = ask(self, self.server, "GET", path)
                 self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
