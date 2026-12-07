@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext } from "node:vm";
+import { storage } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const ok = (data, status = 200) => new Response(JSON.stringify({ ok: true, data }), { status, headers: { "content-type": "application/json" } });
@@ -14,7 +15,7 @@ async function harness(saved = new Map(), stateMode = false) {
     Headers, Response, console,
     crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`, getRandomValues: (bytes) => bytes.fill(3) },
     document: { querySelector: () => meta, hidden: false, addEventListener: () => {}, removeEventListener: () => {} },
-    window: { setTimeout: (callback) => timers.push(callback), clearTimeout: () => {}, sessionStorage: { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value), removeItem: (key) => saved.delete(key) } },
+    window: { setTimeout: (callback) => timers.push(callback), clearTimeout: () => {}, sessionStorage: storage(saved) },
     fetch: async (url, init) => { const call = { url, method: init.method, token: init.headers?.get?.("x-trade-paper-token"), body: init.body === undefined ? null : JSON.parse(init.body) }; calls.push(call); return handler(call); },
   });
   const graph = loader({ context });

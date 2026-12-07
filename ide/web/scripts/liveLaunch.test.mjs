@@ -1,7 +1,7 @@
 // The Live launch page: its rows (model/liveLaunch.ts) and its start, armed by one click and sent by a second.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import { hooks } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveSettings", "model/liveTrading", "model/liveWallet"], packages: [] });
@@ -299,15 +299,9 @@ test("targets are shown with their answer but never hold back the start; another
 
 // The page with deterministic hooks: no effects, its own state slots, every element it returns inspected as props.
 async function page(state) {
-  const slots = [];
-  let cursor = 0;
-  const hooks = { ...React,
-    useState(initial) { const at = cursor++; if (!(at in slots)) slots[at] = initial; return [slots[at], (value) => { slots[at] = typeof value === "function" ? value(slots[at]) : value; }]; },
-    useRef(initial) { const at = cursor++; if (!(at in slots)) slots[at] = { current: initial }; return slots[at]; },
-    useEffect() {},
-  };
+  const { react, render } = hooks();
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
-    react: hooks, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
+    react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
     "widgets/live/LiveNoReply": { LiveNoReply: () => null }, "widgets/live/LivePaperAction": { LivePaperAction: () => null },
     "state/paper": { usePaperRuns: () => null, activeRun: () => undefined },
     "state/liveRun": { useLaunchReading: () => ({ reading: null, targets: null }),
@@ -318,7 +312,7 @@ async function page(state) {
       useLiveDraft: () => state.draft, openLiveCredentials: () => {}, showLiveRun: (id) => state.shown.push(id),
       useLiveEnvironment: () => state.environment ?? "live", liveEnvironment: { set: (next) => { state.environment = next; } } },
   } });
-  return (props) => { cursor = 0; return exports.LiveLaunch(props); };
+  return (props) => render(exports.LiveLaunch, props);
 }
 const all = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(all) : [node, ...all(node.props?.children)];
 const named = (tree, name) => all(tree).find((node) => node.type?.name === name);

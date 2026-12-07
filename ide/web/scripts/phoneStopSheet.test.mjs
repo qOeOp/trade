@@ -2,38 +2,14 @@
 // one on its way or without a reply shows its progress, and a stop Live has recorded is not asked again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { find, hooks, text } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
-// A one-component hook runner: state slots kept by call order across renders, as React keeps them.
-function hooks() {
-  let slots = [], at = 0, dirty = false;
-  const useState = (initial) => {
-    const i = at++;
-    if (!(i in slots)) slots[i] = typeof initial === "function" ? initial() : initial;
-    return [slots[i], (next) => { slots[i] = typeof next === "function" ? next(slots[i]) : next; dirty = true; }];
-  };
-  const render = (component, props) => {
-    let tree;
-    do { dirty = false; at = 0; tree = component(props); } while (dirty);
-    return tree;
-  };
-  return { useState, render };
-}
-
-const find = (node, type) => {
-  if (!node || typeof node !== "object") return null;
-  if (Array.isArray(node)) { for (const n of node) { const hit = find(n, type); if (hit) return hit; } return null; }
-  if (node.type === type) return node;
-  return find(node.props?.children, type);
-};
-const text = (node) => !node || typeof node === "boolean" ? "" : typeof node !== "object" ? String(node)
-  : Array.isArray(node) ? node.map(text).join("") : text(node.props?.children);
-
 async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
-  const { useState, render } = hooks(), sent = [], action = { busy: false, failed: false, submit: (f) => f() };
+  const { react, settle } = hooks(), sent = [], action = { busy: false, failed: false, submit: (f) => f() };
   const Sheet = () => null, HoldButton = () => null;
   const { StopSheet } = await loader({ stubs: {
-    react: { useState },
+    react,
     "ui/Sheet": { Sheet }, "ui/HoldButton": { HoldButton }, "ui/chat/Field": { FormButton: () => null },
     "widgets/live/LiveActionState": { useLiveAction: () => action, LiveActionFailure: () => null },
     "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null }, "lib/paperApi": { fixed: String },
@@ -44,7 +20,7 @@ async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
     } } }) },
     "state/market": { useSnapshot: () => null }, "shell/phone/RunCards": { Version: ({ name }) => name },
   } }).namespace("shell/phone/StopSheet.tsx");
-  const show = (open) => { const { props } = render(StopSheet, { run, open, onClose() {} }); return { title: props.title, hold: find(props.children, HoldButton), text: text(props.children) }; };
+  const show = (open) => { const { props } = settle(StopSheet, { run, open, onClose() {} }); return { title: props.title, hold: find(props.children, HoldButton), text: text(props.children) }; };
   return { show, sent, action };
 }
 

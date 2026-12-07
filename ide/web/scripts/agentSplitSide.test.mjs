@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
+import { storage } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // The History page's Validate… opens the Agent; in split mode the Agent lives in the right side's lower slot, so it
 // must open there and leave Details above it (#4003). Shell.tsx shows a side's window only when that window's side
 // (toolWindows) is the side it is open on.
-const storage = new Map();
-globalThis.window = { location: { search: "" }, localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } };
+const kept = new Map();
+globalThis.window = { location: { search: "" }, localStorage: storage(kept) };
 const empty = () => null;
 const { namespace, loaded } = loader({ stubs: {
   react: { ...React, useState: (initial) => [initial, () => {}], useEffect() {} },
