@@ -74,9 +74,11 @@ PUBLISH_RETRY = 300  # seconds between checks that origin holds the ledger; the 
 
 
 def _launch(binary: str, service_root: Path, log) -> subprocess.Popen:
-    return subprocess.Popen([binary, "sql-server", "--config", str(service_root / "config.yaml")], cwd=service_root,
-                            env=server.dolt_env(service_root / "home"), stdin=subprocess.DEVNULL, stdout=log,
-                            stderr=log)
+    process = subprocess.Popen([binary, "sql-server", "--config", str(service_root / "config.yaml")], cwd=service_root,
+                               env=server.dolt_env(service_root / "home"), stdin=subprocess.DEVNULL, stdout=log,
+                               stderr=log)
+    server.watch(process.pid)
+    return process
 
 
 def _empty(directory: Path) -> bool:

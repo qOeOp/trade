@@ -347,7 +347,7 @@ COMMANDS = [
     command(_ledger_temp, "ledger", "temp", "an isolated temporary ledger under the temporary root", (
         "the temporary root",
         "a new directory (--root, default <tmp>/ledger-<hex>) holding a temporary ledger's profile file and its "
-        "running service, as ledger init",
+        "running service, as ledger init; the service runs until `ledger service stop --ledger <profile>`",
         "profile (pass it as --ledger to later commands), root, address, accounts, ledger_commit",
         "NOT_TEMPORARY_PATH (--root outside the temporary root); PATH_EXISTS; DOLT_BINARY; LEDGER_START"),
          option("--root", help="new directory under the temporary root (default: a fresh one)")),

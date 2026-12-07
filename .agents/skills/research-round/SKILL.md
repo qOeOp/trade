@@ -67,7 +67,8 @@ alters; while one never ran, activity is `unresolved` and the review `failed`. O
 active-ledger precheck of a source sealed a fill or a position on a contract the registration trades,
 its first registration can cite no other: before that single precheck, find the window where every
 such path runs by publishing and prechecking the source on a `ledger temp` ledger, reading which paths
-ran, never returns. A precheck that traded and left activity `unresolved` ends the revision: drop it
+ran, never returns. A `ledger temp` ledger's service runs until stopped: stop it (`ledger service stop --ledger
+<profile>`) once its probe is done. A precheck that traded and left activity `unresolved` ends the revision: drop it
 with a priority judgment (a root before its line: tell the user); neither precheck it again nor change
 a rule or constant to get a new source past the refusal. Only after a completed precheck that sealed
 no fill and no position does a later one, where the paths run and whose review passes, lift the
