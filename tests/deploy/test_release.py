@@ -28,200 +28,21 @@ from deploy.paper_host import route_config as paper_route
 from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, DockerFailure, KEPT_RELEASES, LEDGER, MARKET_IMPORT, WEB, Config,
                                  PROBE, DockerHost, HostCondition, ReaderFailure, Registry,
-                                 moment, revision, route_config, route_name)
-from tests.deploy.test_paper_release import Host as PaperStandIn
-
-# The keys of a `line list` entry DockerHost.lines reads besides `candidates` (graph.line_list), written out: the
-# release controller's tests run on the host's system Python, which cannot import the ledger.
-# tests/ledger/test_lines.py holds them within ledger.lines.LISTED.
-HOST_LINE_KEYS = ("name", "created_at")
-
-
-A, B, C, D = (letter * 40 for letter in "abcd")
-TARGET = {"revision": B, "image": "ghcr.io/qoeop/trade-ide@sha256:" + "e" * 64,
-          "service": "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64,
-          "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "e" * 64}
+                                 moment, route_config, route_name)
+from tests.deploy._fakes import A, B, C, D, HOST_LINE_KEYS, TARGET, Crash, IdleLive, WebHost, paper_release
 
 IMAGES = {**TARGET, "service": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64,
           "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "2" * 64}
 
 
-class Crash(BaseException):
-    pass
-
-
-def paper_release(web):
-    """The real Paper side of a release over a stand-in controller host that shares the Web's state directory
-    and reads the Web's route, as PaperHost does on the host."""
-    host = PaperStandIn(web.state)
-    host.web = web
-    return PaperRelease(host, Mock())
-
-
-class IdleLive:
-    """A Live control that is always idle; every release pairs one (tests/deploy/test_live_release.py covers it)."""
-
-    def __init__(self, host):
-        self.host = host
-
-    def current(self, owner):
-        return True
-
-    def prepare(self, owner, target):
-        pass
-
-    @contextmanager
-    def barrier(self, name, service=None, *, idle=False, wait_for_lock=False):
-        yield lambda: None
-
-    def create(self, *args):
-        pass
-
-    start = warm = health = restore = create
-
-    def socket(self, name):
-        return self.host.state / "live" / revision(name) / "socket"
-
-    def stop_others(self, kept):
-        pass
-
-    def runtimes(self):
-        return set()
-
-    def prune(self, kept):
-        pass
-
-
 BASE = "https://doltremoteapi.dolthub.com/owner/research"
-
-
-class Host:
-    route_config, route_name = staticmethod(route_config), staticmethod(route_name)  # DockerHost's
-
-    def __init__(self, state):
-        self.state = state
-        self.config = Config(state=state)  # names no TRADE_RESEARCH_ORIGIN: nothing to compare a version's line with
-        self.routes = state / DockerHost.ROUTES
-        self.disk = self.live = WEB + A
-        self.containers = {WEB + A: True, AGENT + D: True}
-        self.calls = []
-        self.readings = []  # each warm and health read: whether it read the Paper controller
-        self.fail = None
-        self.rollback_fails = False
-        self.protected_identity = {"paper-worker": {"id": "original", "started": "original"}}
-
-    def prepare(self):
-        pass
-
-    def checked(self, name, prefix=WEB):
-        revision(name, prefix)
-        return self.inspect(name)
-
-    def inspect(self, name):
-        return {
-            "running": self.containers[name],
-            "revision": name.rsplit("-", 1)[-1],
-            "image": TARGET["image"],
-        }
-
-    def exists(self, name):
-        return name in self.containers
-
-    def managed(self, prefix, running_only=False):
-        return [
-            name
-            for name, running in self.containers.items()
-            if name.startswith(prefix) and (running or not running_only)
-        ]
-
-    def agent(self):
-        names = [name for name, running in self.containers.items() if running and name.startswith(AGENT)]
-        if len(names) > 1:
-            raise AssertionError("two Agent writers")
-        return names[0] if names else None
-
-    def protected(self):
-        return json.loads(json.dumps(self.protected_identity))
-
-    def ensure_protected(self, before):
-        assert self.protected() == before
-
-    def memory_available(self):
-        return True
-
-    def disk_route(self):
-        return self.disk
-
-    def live_route(self):
-        return self.live
-
-    def pull(self, reference, pattern, sha=None):
-        if getattr(self, "on_pull", None):
-            self.on_pull()
-        return sha
-
-    def definition(self, service, sha):
-        return []
-
-    def create(self, name, image, agent=False, live_socket=None):
-        if self.containers.get(name):  # DockerHost.discard_failed removes only a stopped one of this revision
-            raise RuntimeError("retained identity is not reusable")
-        self.calls.append(("create", name))
-        self.containers[name] = False
-
-    def start(self, name):
-        self.calls.append(("start", name))
-        self.containers[name] = True
-        self.agent()  # assert the single-writer invariant at every process transition
-
-    def stop(self, name):
-        self.calls.append(("stop", name))
-        if name.startswith(AGENT):
-            assert (self.state / "transaction.json").exists(), "must journal before any Agent mutation"
-        self.containers[name] = False
-
-    def lines(self, name, paper=True):
-        return ["active-paper-line"] if paper else ["newest-line"]
-
-    def warm(self, name, protected, paper=True):
-        if getattr(self, "on_warm", None):
-            self.on_warm(name)
-        if self.fail == "warm" and name == WEB + B:
-            raise RuntimeError("bad candidate")
-        if self.fail == "protected" and name == WEB + B:
-            raise RuntimeError("protected identity changed")
-        self.readings.append(("warm", name, paper))
-        return self.lines(name, paper)
-
-    def health(self, name, lines, routed=False, paper=True):
-        self.readings.append(("health", name, tuple(lines), paper))
-
-    def auth_denied(self):
-        pass
-
-    def switch(self, name):
-        self.calls.append(("route", name))
-        if self.rollback_fails and name == WEB + A:
-            raise RuntimeError("router unavailable")
-        self.live = name
-        if self.fail == "crash" and name == WEB + B:
-            raise Crash()
-
-    def persist_route(self, name):
-        self.disk = name
-
-    def observe(self, name, lines, protected):
-        if getattr(self, "on_observe", None):
-            self.on_observe()
-        if self.fail == "observe":
-            raise RuntimeError("failed after switch")
 
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = Host(Path(temporary.name))
+        self.host = WebHost(Path(temporary.name))
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
 
@@ -351,7 +172,7 @@ class JointReleaseTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = Host(Path(temporary.name))
+        self.host = WebHost(Path(temporary.name))
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.paper = self.release.paper()
@@ -464,7 +285,7 @@ class GenerationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = Host(Path(temporary.name))
+        self.host = WebHost(Path(temporary.name))
         self.github = Mock()
         self.release = Release(self.host, self.github, live=IdleLive(self.host), paper=paper_release(self.host))
         self.controller = self.release.paper().host
@@ -608,7 +429,7 @@ class HostConditionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = Host(Path(temporary.name))
+        self.host = WebHost(Path(temporary.name))
         self.github = Mock()
         self.live = IdleLive(self.host)
         self.release = Release(self.host, self.github, live=self.live, paper=paper_release(self.host))
@@ -674,7 +495,7 @@ class InstallTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.host = Host(Path(temporary.name))
+        self.host = WebHost(Path(temporary.name))
         self.host.containers = {}
         self.github = Mock()
         self.github.approved.return_value = TARGET
@@ -1312,7 +1133,7 @@ def hours_after_web(hours):
             services.epoch(moment(WEB_CREATED)) + hours * 3600 + 0.1)
 
 
-class FollowHost(Host):
+class FollowHost(WebHost):
     """The settled host of version A: Web, Paper controller and the compose services the release may move."""
 
     def __init__(self, state):

@@ -16,8 +16,7 @@ from deploy.live_host import AccountLockBusy, AccountLockWaitExpired, LiveBusy
 from deploy.release import Release, failure_summary, report_failure
 from deploy.release_host import AGENT, WEB, Config, DockerHost, ReleaseRefusal
 from live import state
-from tests.deploy.test_live_release import PairHost, PairLive, PAIR, SERVICE
-from tests.deploy.test_release import A, B, C, D, paper_release
+from tests.deploy._fakes import A, B, C, D, PAIR, SERVICE, PairHost, PairLive, paper_release
 
 
 class Clock:

@@ -7,7 +7,7 @@ import unittest
 
 from ledger import db, lines, strategies, targets, trials
 from shared.refusals import refuse
-from tests.deploy import test_release
+from tests.deploy import _fakes
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, Service, binder, context, coverage, grid_point,
                                market, pinned, reviewed, sha, source, window)
 from tests.helpers import refused
@@ -92,7 +92,7 @@ class ResearchLineTests(unittest.TestCase):
         self.assertEqual(set(found["lines"][0]), {*lines.LISTED, "summary", "targets"})
         self.assertEqual(set(lines.list_lines(self.profile, every=True)["lines"][0]), {*lines.LISTED, "targets"},
                          "a closing summary is up to 32 KiB, so only with full")
-        self.assertLessEqual(set(test_release.HOST_LINE_KEYS), set(lines.LISTED), "deploy.release_host reads these keys")
+        self.assertLessEqual(set(_fakes.HOST_LINE_KEYS), set(lines.LISTED), "deploy.release_host reads these keys")
         self.assertEqual([item["targets"] for item in found["lines"]], [None, None])
         historical = lines.list_lines(self.profile, first_head)
         self.assertEqual([(item["name"], item["closed"]) for item in historical["lines"]], [(first["line"], False)])

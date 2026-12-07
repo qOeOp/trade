@@ -1,14 +1,14 @@
 """Fault injection uses stand-ins and temporary release state; no ledger or native run is modified."""
 
-from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock
 
-from deploy.paper_host import PAPER, PaperHost, route_config, route_name
+from deploy.paper_host import PAPER, PaperHost, route_config
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, WEB, Config, DockerFailure, HostCondition, ReaderFailure
+from deploy.release_host import LEDGER, WEB, Config, DockerFailure, ReaderFailure
+from tests.deploy._fakes import Crash, PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
 TARGET = {
@@ -18,132 +18,11 @@ TARGET = {
 }
 
 
-class Crash(BaseException):
-    pass
-
-
-class Host:
-    def __init__(self, root):
-        self.state = root
-        self.disk = self.live = route_config(PAPER + A)
-        self.running = {PAPER + A: True}
-        self.calls = []
-        self.locked = False
-        self.failure = None
-        self.web = Mock()
-        self.web.disk_route.return_value = WEB + A  # the Web release has not committed B
-        self.unread = {}  # PaperHost.generations: the databases the candidate's code does not read
-        self.restarts = {}  # Docker's restart-policy restarts of a controller since it was last started
-        self.down = {}  # controller: the failure its probe raises, never an answer
-        self.changed = False  # a protected container changed
-
-    def exists(self, name):
-        return name in self.running
-
-    def checked(self, name):
-        return self.inspect(name)
-
-    def inspect(self, name):
-        return {"running": self.running[name], "image": TARGET["service"], "restarts": self.restarts.get(name, 0)}
-
-    def stop_runs(self):
-        return []  # the routed controller holds no open run (deploy/generation.py Generation.sealing)
-
-    def disk_route(self):
-        return route_name(self.disk)
-
-    def live_route(self):
-        return route_name(self.live)
-
-    def memory_available(self):
-        return True
-
-    def generations(self, service):
-        return self.unread
-
-    def protected(self):
-        return {"native-runner": {"id": "same", "started": "same", "image": "original"}}
-
-    def ensure_protected(self, before):
-        assert before == self.protected()
-
-    def pull(self, *args):
-        return A
-
-    def known(self, names):
-        if self.disk_route() not in names or self.live_route() not in names:
-            raise RuntimeError("independent change")
-
-    def pending(self, candidate, previous):
-        self.known({candidate, previous})
-        if route_config(candidate) in (self.live, self.disk):
-            raise RuntimeError("independent unfreeze")
-
-    def phase(self, name, live_freeze, disk_freeze):
-        if self.live != route_config(name, live_freeze) or self.disk != route_config(name, disk_freeze):
-            raise RuntimeError("independent change during handoff")
-
-    def create_controller(self, name, *args):
-        self.running[name] = False
-
-    def start(self, name):
-        assert name.startswith(PAPER)
-        self.running[name] = True
-
-    def stop(self, name):
-        assert self.locked, "must drain acknowledged lifecycle operations before stopping the controller"
-        assert name.startswith(PAPER), "never stop a strategy"
-        self.calls.append(("stop", name))
-        self.running[name] = False
-
-    def warm_controller(self, name, protected):
-        if self.changed:
-            raise HostCondition("protected container changed during release: trade-ide-ledger-1",
-                                "protected container changed")
-        if self.failure == "warm" and name == PAPER + B:
-            raise RuntimeError("candidate never became ready")
-        if name in self.down:
-            raise self.down[name]
-
-    def switch(self, name, freeze=None):
-        self.live = route_config(name, freeze)
-        self.calls.append(("switch", name, freeze))
-        if self.failure == "crash" and name == PAPER + B:
-            raise Crash()
-
-    def persist_route(self, name, freeze=None):
-        self.disk = route_config(name, freeze)
-
-    def normalize(self):
-        self.known({self.disk_route()})
-        self.live = self.disk = route_config(self.disk_route())
-
-    def controller_health(self, name):
-        assert self.running[name]
-        if name in self.down:
-            raise self.down[name]
-
-    @contextmanager
-    def barrier(self, service):
-        self.locked = True
-
-        def held():
-            assert self.locked
-            self.calls.append(("held",))
-            if self.failure == "lock":
-                raise RuntimeError("lock lost")
-
-        try:
-            yield held
-        finally:
-            self.locked = False
-
-
 class PaperReleaseTests(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
         self.addCleanup(root.cleanup)
-        self.host = Host(Path(root.name))
+        self.host = PaperStandIn(Path(root.name))
         self.source = Mock()
         self.source.ancestor.return_value = True
         self.release = PaperRelease(self.host, self.source)
