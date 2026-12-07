@@ -31,7 +31,7 @@ function resolving(t: TestContext, ...addresses: string[]) {
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
 }
 
-test("a public name that resolves to a private address is never requested", async (t) => {
+test("a public name that resolves to a private address is refused before fetch", async (t) => {
   for (const local of ["10.0.0.5", "169.254.169.254", "::1"]) {
     resolving(t, "93.184.216.34", local);
     const sent = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
