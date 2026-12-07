@@ -641,7 +641,7 @@ class LiveCustodyTests(LiveFixture):
                   "source": b"class Original: pass\n", "source_sha256": hashlib.sha256(b"class Original: pass\n").hexdigest()}
         with patch.object(runs.db, "read_as_of") as read, \
                 patch.object(runs.strategies, "read_candidate", return_value=origin), \
-                patch("engine.load.read_universe"), \
+                patch("live.runs.read_universe"), \
                 patch.object(runs.image, "resolve", return_value=IDENTITY), \
                 patch.object(runs.image, "inspect_runtime", return_value={}), \
                 patch.object(runs.image, "require_main_build"):
@@ -682,7 +682,7 @@ class LiveCustodyTests(LiveFixture):
     def prepare_patches(self, stack, origin):
         """Research, image and universe reads are fake; returns the research reader's mock."""
         stack.enter_context(patch.object(runs.strategies, "read_candidate", return_value=origin))
-        stack.enter_context(patch("engine.load.read_universe"))
+        stack.enter_context(patch("live.runs.read_universe"))
         stack.enter_context(patch.object(runs.image, "resolve", return_value=IDENTITY))
         stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
         stack.enter_context(patch.object(runs.image, "require_main_build"))

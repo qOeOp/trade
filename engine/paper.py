@@ -111,8 +111,8 @@ from engine.signals import Signals
 from engine.cadence import Cadence
 from engine.realtime import node_base
 from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, leverage_of, runtime_source_metadata,
-                           utc_text)
-from engine.load import LoadedStrategy, diagnostics, load_strategy, read_universe, strategy_id, strategy_metadata
+                           read_universe, utc_text)
+from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
 from engine import membership as membership_months
 from engine import paper_journal
 from engine.paper_journal import Journal, STOP_REASON, disk, journal, pausing, record_kline_events, request_stop
