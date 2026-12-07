@@ -9,9 +9,11 @@ stopping everything."""
 
 from __future__ import annotations
 
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time as day_time, timedelta
 import json
+import multiprocessing
 from pathlib import Path
 import tempfile
 import time
@@ -595,6 +597,21 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
     return status
 
 
+def round_apart(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
+    """run_round in a process of its own that exits with the round, so what the round held (Arrow buffers, the heap its
+    imports grew, its worker pools) goes back to the host instead of staying with the loop that sleeps until the next
+    round: measured on the release host, 494 MiB resident sixteen hours after a 680-contract bar round, against 113 MiB
+    after the imports alone. The round's Memory comes back with its status. A killed round (over the container's
+    memory cap) raises BrokenProcessPool here, which ends follow() as the kill did when rounds ran in its process.
+    spawn, as market.export: Linux's default forkserver would stay with the loop."""
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+        return pool.submit(_round, profile, scope, cache, memory, now, log).result()
+
+
+def _round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> tuple[dict, Memory]:
+    return run_round(profile, scope, cache, memory, now, log), memory
+
+
 def write_status(path: Path, status: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(path, (json.dumps(status, separators=(",", ":"), ensure_ascii=False) + "\n").encode())
@@ -621,7 +638,8 @@ def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=p
            clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one JSON
     line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
-    marks the last status running (running_since), which the IDE shows. Stops last until the process restarts.
+    marks the last status running (running_since), which the IDE shows, and runs in a process of its own
+    (round_apart). Stops last until the process restarts.
     A restart keeps what _left() keeps of the last process's status, so a crash loop ages into check()'s stuck
     round instead of reading as a fresh first round for ever."""
     store._scope(scope.bar_symbols)
@@ -637,7 +655,7 @@ def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=p
             sleep(min(NAP, (until - now).total_seconds()))
         write_status(status_path, {**status, "at": status.get("at", now.isoformat()),
                                    "running_since": status.get("running_since", now.isoformat())})
-        status = run_round(profile, scope, cache, memory, now, log)
+        status, memory = round_apart(profile, scope, cache, memory, now, log)
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))
         done += 1

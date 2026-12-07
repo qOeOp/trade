@@ -538,7 +538,7 @@ class LoopTests(unittest.TestCase):
                 return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
 
             lines = []
-            with patch.object(follow, "run_round", side_effect=round_):
+            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given), given[3])):
                 last = follow.follow({}, scope(), Path(temp), path, report=lines.append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=2)
             self.assertEqual(json.loads(path.read_text()), last)
@@ -556,7 +556,7 @@ class LoopTests(unittest.TestCase):
 
         def restart(path: Path, start: datetime) -> None:
             clock = iter([start, start + timedelta(seconds=follow.START_DELAY)])
-            with patch.object(follow, "run_round", side_effect=Killed), self.assertRaises(Killed):
+            with patch.object(follow, "round_apart", side_effect=Killed), self.assertRaises(Killed):
                 follow.follow({}, scope(), path.parent, path, clock=lambda: next(clock), sleep=lambda _: None)
             written = (start + timedelta(seconds=follow.START_DELAY)).timestamp()
             os.utime(path, (written, written))
@@ -581,6 +581,16 @@ class LoopTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["running_since"],
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())
             self.assertEqual(follow.check(path, back + timedelta(hours=4), said.append), 0)
+
+    def test_a_round_apart_returns_the_status_and_memory_of_the_round_in_its_own_process(self):
+        memory = follow.Memory(skipped={("trades", "BTCUSDT"): [JAN]})
+        now = at(date(2025, 3, 2))
+        here = follow.run_round({}, scope(), Path("."), follow.Memory(skipped=dict(memory.skipped)), now, print)
+        status, kept = follow.round_apart({}, scope(), Path("."), memory, now, print)
+        self.assertEqual(status, here)  # a profile with no market directory: the round's refusal, from the child
+        self.assertEqual(status["kinds"]["trades"]["BTCUSDT"]["skipped"], ["2025-01"])
+        self.assertIsNot(kept, memory)
+        self.assertEqual(kept, memory)
 
     def test_an_empty_bar_list_is_refused_at_start(self):
         caught = refused(follow.follow, {}, scope(bar_symbols=[]), Path("."), Path("status.json"), rounds=1)

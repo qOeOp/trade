@@ -22,6 +22,13 @@ services:
              --controllers=/var/lib/trade-controllers]
     mem_limit: ${TRADE_LEDGER_MEMORY:-2g}
     memswap_limit: ${TRADE_LEDGER_MEMORY:-2g}
+    # Go's soft heap limit for the Dolt server (the launcher passes its environment on): without it the heap grows
+    # toward the cap and stays resident, 1.39 GiB on the release host for a 151 MiB database, memory Paper's admission
+    # counts as taken. Measured on a copy of this ledger under repeated full reads (Linux, this image): about 500 MiB
+    # stays live whatever the limit; the peak was 811 MiB without one, 720 MiB at 768MiB and 569 MiB at 512MiB, which
+    # leaves the live set no room. Keep it below TRADE_LEDGER_MEMORY.
+    environment:
+      GOMEMLIMIT: 768MiB
     command:
       - python
       - -m
