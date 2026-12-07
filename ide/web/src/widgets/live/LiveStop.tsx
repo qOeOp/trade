@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { fixed } from "../../lib/paperApi";
 import type { LiveRun, LiveTradingActions } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
-import { useSnapshot } from "../../state/market";
 import { FormButton } from "../../ui/chat/Field";
 import { useLiveAction } from "./LiveActionState";
 import { Side } from "../../ui/PhoneParts";
@@ -64,13 +63,12 @@ export function StopButtons({ stop }: { stop: StopRequest }) {
 
 /** While armed, what stopping the run does now, from its native events as they last stand. */
 export function StopPanel({ stop }: { stop: StopRequest }) {
-  const coins = useSnapshot()?.coins;
   if (!stop.armed || !stop.run) return null;
   // named: the launch page of another version can be drawn under it
   const title = `Stop ${stop.run.candidate}?`;
   return <section role="alert" aria-label={title} className="space-y-2 border-l-2 border-fail pl-2">
     <h3 className="text-dense font-semibold text-fail-fg">{title}</h3>
-    <StopEffects snap={liveSnapshot(stop.run, coins)} />
+    <StopEffects snap={liveSnapshot(stop.run)} />
     <p className="pb-2 text-small text-fg-muted">Confirm stop within {CONFIRM_MS / 1000} seconds sends it; otherwise nothing is sent.</p>
   </section>;
 }

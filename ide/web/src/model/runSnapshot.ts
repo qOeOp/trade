@@ -10,7 +10,6 @@ import { START } from "./chain";
 import { heldGap } from "./liveHeld";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";
 import type { LiveRun } from "./liveTrading";
-import type { Coin } from "./market";
 
 /** A held position; `stops` are the triggers of the working orders protecting it, nearest the mark first (none, or not known: empty). */
 export type Held = { key: string; symbol: string; long: boolean; qty: number; entry: number | null; mark: number | null; pnl: number | null; stops: number[] };
@@ -56,11 +55,11 @@ export function shownLeg(run: LiveRun, symbol: string): { held: Held; bare: bool
   return held ? { held, bare: !!bare } : null;
 }
 
-/** Positions marked at the overview's Binance price where they have no mark of their own: the mark and the
- *  unrealised P&L it gives. An estimate for a glance; the account of record is Binance. */
-export function marked(held: readonly Held[], coins: readonly Coin[] | undefined): Held[] {
+/** Positions marked at the run's own venue's mark price (`marks`, live/marks.py) where they have no mark of their own:
+ *  the mark and the unrealised P&L it gives. An estimate for a glance; the account of record is Binance. */
+export function marked(held: readonly Held[], marks: Readonly<Record<string, number>> | undefined): Held[] {
   return held.map((h) => {
-    const mark = h.mark ?? coins?.find((c) => c.symbol === h.symbol)?.price ?? null;
+    const mark = h.mark ?? marks?.[h.symbol] ?? null;
     return { ...h, mark, pnl: h.pnl ?? (mark === null || h.entry === null ? null : (mark - h.entry) * h.qty * (h.long ? 1 : -1)) };
   });
 }
@@ -89,13 +88,13 @@ export function liveWorking(run: LiveRun): Working[] {
   }]);
 }
 
-/** A Live run now: what it holds (marked at the overview's price, each with its stop), its working orders split into
+/** A Live run now: what it holds (marked at its venue's mark price, each with its stop), its working orders split into
  *  the stops protecting a position and the entries, its fills, money, state and when it was last observed. */
 export type LiveSnapshot = { held: Held[]; working: Working[]; stops: Working[]; entries: Working[]; fill: Fill | null; fills: number;
   money: Money | null; status: LiveStatus; observed: number | null };
-export function liveSnapshot(run: LiveRun, coins?: readonly Coin[]): LiveSnapshot {
+export function liveSnapshot(run: LiveRun): LiveSnapshot {
   const working = liveWorking(run), open = liveHeld(run), stops = working.filter((o) => protects(o, open));
-  const held = marked(open, coins).map((h) => ({ ...h, stops: stopsFor(h, stops) }));
+  const held = marked(open, run.marks).map((h) => ({ ...h, stops: stopsFor(h, stops) }));
   return { held, working, stops, entries: working.filter((o) => !stops.includes(o)), fill: lastFill(run),
     fills: (run.orders ?? []).filter((o) => o.event_type === "OrderFilled").length, money: liveMoney(run), status: liveStatus(run), observed: liveObserved(run) };
 }

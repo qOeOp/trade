@@ -40,7 +40,7 @@ export function openPath(path: Path): void {
   marketCoin.set(null);
 }
 
-/** Set while the phone shows: its runs' positions are marked at the snapshot's prices, on every tab. */
+/** Set while the phone shows: its Market tab draws the snapshot as soon as it is opened. */
 export const pricesWanted = atom(false);
 const onPage = () => shell.get().page === "market" || pricesWanted.get();
 

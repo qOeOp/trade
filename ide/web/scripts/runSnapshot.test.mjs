@@ -87,12 +87,12 @@ test("a paper run's card reads the listing: its held positions, its issues and i
   assert.deepEqual(paperEquity(sealed), { starting: 10000, equity: 9500, ret: -0.05, points: [] }, "a sealed run's listing has no readings: its seal's start");
 });
 
-test("a Live position is marked at the overview's price, its stop found on the other side and its distance from the mark", () => {
+test("a Live position is marked at its venue's mark price, its stop found on the other side and its distance from the mark", () => {
   const short = { key: "P", symbol: "BTCUSDT", long: false, qty: 0.002, entry: 74652.3, mark: null, pnl: null };
-  const [m] = marked([short], [{ symbol: "ETHUSDT", price: 2000 }, { symbol: "BTCUSDT", price: 73652.3 }]);
+  const [m] = marked([short], { ETHUSDT: 2000, BTCUSDT: 73652.3 });
   assert.equal(m.mark, 73652.3);
   assert.ok(Math.abs(m.pnl - 2) < 1e-9, "a short gains as the price falls");
-  assert.deepEqual(marked([short], undefined).map((h) => [h.mark, h.pnl]), [[null, null]], "no snapshot, no estimate");
+  assert.deepEqual(marked([short], undefined).map((h) => [h.mark, h.pnl]), [[null, null]], "no mark, no estimate");
   const stop = { key: "S", symbol: "BTCUSDT", buy: true, qty: 0.002, type: "stop market", trigger: 75880, price: null, reduceOnly: true };
   assert.equal(protects({ ...stop, buy: false }, [short]), false, "a sell stop does not protect a short");
   assert.equal(protects(stop, [short]), true);
@@ -101,7 +101,7 @@ test("a Live position is marked at the overview's price, its stop found on the o
 
 test("a Live run's snapshot gives each position the stop protecting it and keeps entries apart from stops", () => {
   const open = run({ orders: [...run().orders, row("OrderAccepted", T + 5000, { client_order_id: "E-3", order_side: "SELL", order_type: "LIMIT", price: "80000", quantity: "0.002" })] });
-  const s = liveSnapshot(open, [{ symbol: "BTCUSDT", price: 73652.3 }]);
+  const s = liveSnapshot({ ...open, marks: { BTCUSDT: 73652.3 } });
   assert.deepEqual(s.held.map((h) => [h.symbol, h.stops, h.mark]), [["BTCUSDT", [75880], 73652.3]]);
   assert.deepEqual([s.stops.map((o) => o.key), s.entries.map((o) => o.key), s.fills], [["S-1"], ["E-3"], 1]);
   assert.equal(s.money.stopsAt, 85, "the brake is the run's number, not a figure read back from its facts");
@@ -109,7 +109,7 @@ test("a Live run's snapshot gives each position the stop protecting it and keeps
 
 test("a position protected by two working stops keeps both triggers, nearest the mark first", () => {
   const two = run({ orders: [row("OrderAccepted", T + 5000, { client_order_id: "S-2", order_side: "BUY", order_type: "STOP_MARKET", trigger_price: "77000", quantity: "0.001" }), ...run().orders] });
-  const s = liveSnapshot(two, [{ symbol: "BTCUSDT", price: 73652.3 }]);
+  const s = liveSnapshot({ ...two, marks: { BTCUSDT: 73652.3 } });
   assert.deepEqual(s.held.map((h) => h.stops), [[75880, 77000]]);
   assert.deepEqual(s.stops.map((o) => o.key).sort(), ["S-1", "S-2"]);
 });

@@ -27,8 +27,9 @@ ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duratio
 # restart or a release's switch room to catch up.
 STALLED_NS = 1800 * 10**9
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
-# What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03).
-WEB_HEALTH = (("/api/overview/health", "The Market overview"), ("/api/agent/health", "The Agent"),
+# What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
+# Live control's listing carries the Live pages' mark prices (live/marks.py), in the Market overview's place.
+WEB_HEALTH = (("/api/live", "The Live control"), ("/api/agent/health", "The Agent"),
               ("/api/paper/health", "The Paper controller"))
 # What an unhealthy compose service's own health check says (deploy/compose.yaml).
 UNHEALTHY = {"ledger": "its check cannot read the research ledger",
@@ -38,7 +39,7 @@ UNHEALTHY = {"ledger": "its check cannot read the research ledger",
 class Notices:
     """Failures outside Live, sent to the chat the Live page bound (deploy/telegram.py): a release tick that failed;
     an admitted version that waits for the host (deploy/release.py Release.waits); a routed Web that does not
-    answer, or whose overview, Agent or Paper controller is not healthy behind it; a ledger or market-import
+    answer, or whose Live control, Agent or Paper controller is not healthy behind it; a ledger or market-import
     container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
     stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
     held with a position no working stop protects (paper.serve unprotected), or that ended by itself (a refusal, a
@@ -85,7 +86,7 @@ class Notices:
                 failing[f"web:{path}"] = (f"{name} does not answer healthy through the routed Web ({path}); its "
                                           "part of the IDE is unavailable.")
         if len(failing) == len(WEB_HEALTH):
-            failing = {"web:unreachable": "The routed Web does not answer on the host: its overview, Agent and "
+            failing = {"web:unreachable": "The routed Web does not answer on the host: its Live, Agent and "
                                           "Paper health probes all fail, so the IDE is unavailable. See docker ps "
                                           "and the active Web container's log."}
         self.observe("web", failing)

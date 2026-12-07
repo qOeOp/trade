@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
 from shared.http import send_json, trusted
-from live import authority, configuration, control, credentials, daily, notify, reconcile, release, runs, state
+from live import authority, configuration, control, credentials, daily, marks, notify, reconcile, release, runs, state
 from live import wallet_replay
 
 
@@ -103,11 +103,15 @@ def write_route(path: str) -> tuple[str, str | None]:
 
 def read(config: configuration.Configuration, path: str, *, binding: release.Binding | None = None,
          evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-         replays: wallet_replay.WalletReplays | None = None, start: bool = False) -> dict:
+         replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None,
+         start: bool = False) -> dict:
     """A GET's answer; `start` (a POST from the page, live_proxy's same-origin and token check) is the only way to the
-    `/wallet/<W>` path, which starts a replay at that wallet."""
+    `/wallet/<W>` path, which starts a replay at that wallet. The listing carries its running runs' mark prices, read
+    by the serving control (`prices`) in the background."""
     if path == "/api/live":
-        return control.listing(config, binding=binding)
+        result = control.listing(config, binding=binding)
+        result["marks"] = {} if prices is None else prices.view(marks.wanted(result))
+        return result
     match = re.fullmatch(CANDIDATE + r"(?:/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
                          + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
     if match and bool(match[8]) != start:
@@ -134,7 +138,7 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
 
 def handler(config_file: Path, config: configuration.Configuration, *, binding: release.Binding | None = None,
             evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-            replays: wallet_replay.WalletReplays | None = None):
+            replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None):
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status: int, value: dict):
             with suppress(OSError):
@@ -157,7 +161,7 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
                     self.answer(*answered)
                     return
                 result = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
-                              replays=replays)
+                              replays=replays, prices=prices)
                 self.answer(200, {"ok": True, "data": result})
             except Exception as exc:
                 code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
@@ -216,7 +220,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
 @contextmanager
 def listener(config: configuration.Configuration, config_file: Path, *, binding: release.Binding | None = None,
              evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-             replays: wallet_replay.WalletReplays | None = None):
+             replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None):
     directory = state.private_directory(config.socket.parent)
     # This empty process lease protects only this socket inode. Account operations still
     # use the original account.lock, never this lease or a second lifecycle mutex.
@@ -240,7 +244,7 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
                 raise configuration.fail()
             config.socket.unlink()
         server = Server(str(config.socket), handler(config_file, config, binding=binding, evidence=evidence,
-                                                    reconciliation=reconciliation, replays=replays))
+                                                    reconciliation=reconciliation, replays=replays, prices=prices))
         os.chmod(config.socket, 0o600)
         identity = config.socket.stat().st_ino
         try:
@@ -298,6 +302,14 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     # Asked by the page (a wallet to replay at) and by preparation (wallet_replay.ask); each replay in its own container.
     replays = wallet_replay.WalletReplays()
 
+    # Asked by the page's listing; read from Binance's public endpoint in its own thread while a page asks.
+    prices = marks.Marks()
+
+    def pricer():
+        while not done.is_set():
+            prices.refresh()
+            done.wait(marks.REFRESH_SECONDS)
+
     def reader():
         # Its own thread: reading replay evidence runs the execution image's probe, never delaying a request.
         while not done.is_set():
@@ -316,10 +328,11 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     previous = {}
     try:
         with listener(config, config_file, binding=binding, evidence=evidence,
-                      reconciliation=reconciliation, replays=replays) as server:
+                      reconciliation=reconciliation, replays=replays, prices=prices) as server:
             worker = threading.Thread(target=maintain)
             sender = threading.Thread(target=notifier)
             checker = threading.Thread(target=reader, daemon=True)
+            pricing = threading.Thread(target=pricer, daemon=True)
             # A daemon: a release that stops this control does not wait for a comparison, which holds its own lock.
             comparing = threading.Thread(target=comparer, daemon=True)
             stopping = threading.Event()
@@ -340,6 +353,7 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
             worker.start()
             sender.start()
             checker.start()
+            pricing.start()
             comparing.start()
             try:
                 server.serve_forever()

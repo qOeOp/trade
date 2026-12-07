@@ -102,8 +102,17 @@ function continuityOf(run: LiveRunDto, entries: LiveRun["entries"], compared: Li
     ...key?.event === "key_check_failed" ? [{ ...fact("API key", refusalText(key.code ?? undefined)), attention: true }] : []];
 }
 
+/** The run's contracts' marks at its own environment's venue, as numbers; none for a contract the control left out. */
+function marksOf(run: LiveRunDto, marks: LiveHomeDto["marks"]): Record<string, number> {
+  const found = run.config.environment ? marks?.[run.config.environment] ?? {} : {};
+  return Object.fromEntries((run.symbols ?? []).flatMap((symbol) => {
+    const mark = number(found[symbol]?.mark);
+    return mark === null ? [] : [[symbol, mark]];
+  }));
+}
+
 /** Preserve source distinctions and unknowns; no fill aggregation or account-state inference. */
-export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto): LiveRun {
+export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto, marks?: LiveHomeDto["marks"]): LiveRun {
   const candidate = run.candidate, account = run.account, entries = entriesOf(run), compared = comparedOf(run), open = !ENDED.has(run.host.state ?? "");
   return {
     environment: run.config.environment, id: run.run_id, candidate: candidate.strategy_id ? `${candidate.strategy_id}${candidate.revision === null ? "" : `@${candidate.revision}`}` : "Candidate unknown",
@@ -128,6 +137,7 @@ export function liveRunPresentation(run: LiveRunDto, review?: LiveRunDto): LiveR
     hostState: run.host.state, accountOwned: run.host.account_owned, heldNotice: open ? heldNotice(run.restarts ?? []) : null, heldAlert: open ? heldAlert(run.restarts ?? []) : null,
     entries, compared, continuity: run.host.mode === "run" ? continuityOf(run, entries, compared) : [],
     orders: run.orders, positions: run.positions, failures: run.failures, equity: equityOf(run), review: review?.review ?? null, reviewError: review?.review_error?.code ?? null,
+    marks: marksOf(run, marks),
   };
 }
 
@@ -148,7 +158,7 @@ export function liveHomePresentation(home: LiveHomeDto, reviews: ReadonlyMap<str
       { id: "duration_seconds", label: "Duration (seconds)", value: home.defaults.duration_seconds === null ? "" : String(home.defaults.duration_seconds) },
       { id: "leverage", label: "Leverage", value: home.defaults.leverage },
     ],
-    runs: home.runs.map((run) => liveRunPresentation(run, reviews.get(run.run_id))), requests: [],
+    runs: home.runs.map((run) => liveRunPresentation(run, reviews.get(run.run_id), home.marks)), requests: [],
     notify: { configured: home.notify.configured, lastSentNs: home.notify.last_sent_ns,
       lastError: home.notify.last_error ? { code: home.notify.last_error.code, atNs: home.notify.last_error.at_ns } : null, dropped: home.notify.dropped },
   };

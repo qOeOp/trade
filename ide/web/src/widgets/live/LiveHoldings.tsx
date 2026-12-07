@@ -5,7 +5,6 @@ import { fixed, signed } from "../../lib/paperApi";
 import { heldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot } from "../../model/runSnapshot";
-import { useSnapshot } from "../../state/market";
 import { pnlClass, textClass } from "../../theme/roles";
 
 const NOTE = "As the run's native events last say (the phone's run page reads the same). P&L is estimated at the "
@@ -16,7 +15,7 @@ const NOTE = "As the run's native events last say (the phone's run page reads th
  *  the stops at Binance found none) and an estimated P&L, then each other working order. */
 export function LiveHoldings({ run }: { run: LiveRun }) {
   // A protective stop is shown on its position; the rest are the orders still working.
-  const { held, entries: orders } = liveSnapshot(run, useSnapshot()?.coins);
+  const { held, entries: orders } = liveSnapshot(run);
   return <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-1 gap-y-1 text-small">
     <dt className="text-fg-faint">Positions</dt>
     <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
