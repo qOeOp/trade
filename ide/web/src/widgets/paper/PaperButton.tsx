@@ -4,9 +4,8 @@ import { useAtom } from "../../state/atom";
 import { activeRun, isStarting, startDialog, starting, stopDialog, usePaperRuns, usePaperService, useStartBlocked, useStopping } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
 import { waited } from "./PaperStartStatus";
-import { Spinner } from "../../ui/Spinner";
+import { Spinner, Pressable } from "../../ui/primitives";
 import { Tip } from "../../ui/Tip";
-import { Pressable } from "../../ui/Pressable";
 
 /** The ▶ after a version, as IntelliJ's run mark beside a line: a click asks to run it on paper, showing the
  *  contracts (its last research replay's to start with); on a running version it is a red ■, which asks to stop.

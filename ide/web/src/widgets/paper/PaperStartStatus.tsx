@@ -1,7 +1,7 @@
 import { useAtom } from "../../state/atom";
 import { starting } from "../../state/paper";
 import { useNow } from "../../ui/hooks/useNow";
-import { Spinner } from "../../ui/Spinner";
+import { Spinner } from "../../ui/primitives";
 import { Tip } from "../../ui/Tip";
 
 const WHY = "The server takes the runtime image (pulling it when this host does not have it yet, which can take minutes after a release), "

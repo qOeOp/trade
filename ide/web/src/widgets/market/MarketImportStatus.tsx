@@ -6,7 +6,7 @@ import { position, rows, summary, type Entry, type Refusal, type Reply, type Row
 import { readMarketImport, useMarketImport } from "../../state/marketImport";
 import { textClass } from "../../theme/roles";
 import { columns, DataTable } from "../../ui/DataTable";
-import { Spinner } from "../../ui/Spinner";
+import { Spinner } from "../../ui/primitives";
 import { PopoverWidget } from "../../ui/Dropdown";
 import { Tip } from "../../ui/Tip";
 

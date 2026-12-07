@@ -11,9 +11,8 @@ import { useMarketImport } from "../state/marketImport";
 import { usePaperService } from "../state/paper";
 import { dotClass } from "../theme/roles";
 import { FormButton } from "../ui/chat/Field";
-import { External } from "../ui/External";
+import { External, PANEL, SCRIM } from "../ui/primitives";
 import { Skeleton } from "../ui/Missing";
-import { PANEL, SCRIM } from "../ui/dialog";
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono">{children}</span>;
 const Code = ({ children }: { children: ReactNode }) => <code className="font-mono text-fg">{children}</code>;

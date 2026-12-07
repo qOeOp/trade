@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { Icon } from "../icons/Icon";
 import type { IconName } from "../icons/registry";
 import type { ColorRole } from "../theme/roles";
-import { Kbd } from "./Kbd";
+import { Kbd } from "./primitives";
 import { Tip } from "./Tip";
 
 type Props = { icon: IconName; label: string; keys?: string; active?: boolean; frame?: boolean; glyph?: 12 | 16 | 20; primary?: boolean; tone?: ColorRole; spinning?: boolean } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">;

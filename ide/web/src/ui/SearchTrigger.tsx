@@ -1,5 +1,5 @@
 import { Icon } from "../icons/Icon";
-import { Kbd } from "./Kbd";
+import { Kbd } from "./primitives";
 
 /** The toolbar's search box, which opens the command palette: a field's width, giving way when the row is short. */
 export function SearchTrigger({ onOpen, label }: { onOpen: () => void; label: string }) {

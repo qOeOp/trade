@@ -5,9 +5,8 @@ import { signedOut } from "../lib/transport";
 import { useAtom } from "../state/atom";
 import { paperService } from "../state/paper";
 import { FormButton, TextField } from "../ui/chat/Field";
-import { External } from "../ui/External";
+import { External, Pressable } from "../ui/primitives";
 import { Typing } from "../ui/Typing";
-import { Pressable } from "../ui/Pressable";
 
 const POLL_MS = 1000;
 const PAPER_GRACE_MS = 60_000;  // compose starts paper once ledger reports healthy, which takes a while
