@@ -22,15 +22,16 @@ from typing import Any
 import http.client
 import json
 from pathlib import Path
-import socket
 import subprocess
 import threading
 import time
 from urllib.parse import quote
 
+from deploy.release_host import printed_refusal
 from engine.live_errors import LiveRefusal
 from ledger import db
 from shared.errors import Refusal
+from shared.http import UnixConnection
 from live import admission, configuration, daily, runs, state
 
 
@@ -114,12 +115,7 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
 def failure(done: subprocess.CompletedProcess) -> str:
     """Why a child container (daily.child) ended without a result: the refusal cli.main printed last on its standard error
     ("CODE: message", at most 300 characters), else its exit status."""
-    text = (done.stderr or "").strip()
-    try:
-        refusal = json.loads(text[text.rfind("\n{") + 1:])
-    except ValueError:
-        refusal = None
-    if isinstance(refusal, dict) and isinstance(refusal.get("code"), str):
+    if refusal := printed_refusal(done.stderr or ""):
         return f"{refusal['code']}: {refusal.get('message')}"[:300]
     return f"the container exited with status {done.returncode}"
 
@@ -278,21 +274,10 @@ class Reconciliation(Asked):
                 "reasons": reasons}
 
 
-class _Connection(http.client.HTTPConnection):
-    def __init__(self, path: Path):
-        super().__init__("live-control", timeout=30)
-        self._path = path
-
-    def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(self.timeout)
-        self.sock.connect(str(self._path))
-
-
 def get(config: configuration.Configuration, path: str) -> dict:
     """The serving control's answer to GET `path` (a ValueError for none; an OSError or HTTPException for a socket
     that does not answer)."""
-    connection = _Connection(config.socket)
+    connection = UnixConnection(config.socket, 30)
     try:
         connection.request("GET", path)
         body = json.loads(connection.getresponse().read())

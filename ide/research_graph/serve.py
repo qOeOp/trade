@@ -70,7 +70,7 @@ from datetime import UTC, date, datetime, timedelta
 import gzip
 import hashlib
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import re
@@ -85,6 +85,8 @@ import time
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 import zlib
+
+from shared.http import Server, body_length
 
 from . import layout
 from .pinned import Pinned
@@ -147,8 +149,8 @@ def _stamped(view: dict, commit: str, same: dict) -> dict:
 
 def _refusal(stderr: str) -> dict | None:
     """The refusal a product command printed on stderr: one JSON object, the stream's last output, past any lines
-    written before it, such as a warning (deploy.release_host.printed_refusal, kept here as this module imports no product
-    package); None when stderr does not end in one, as after a crash."""
+    written before it, such as a warning (deploy.release_host.printed_refusal, kept here as the IDE imports no product
+    package but shared); None when stderr does not end in one, as after a crash."""
     text = stderr.rstrip()
     for start in reversed([match.start() for match in re.finditer(r"^\{", text, re.MULTILINE)]):
         try:
@@ -736,17 +738,6 @@ def _takes_gzip(accepted: str | None) -> bool:
     return False
 
 
-class Server(ThreadingHTTPServer):
-    """The research graph service's HTTP server: a client that goes away mid-request (a closed page or reset connection) is
-    not an error, so it prints no traceback."""
-
-    daemon_threads = True
-
-    def handle_error(self, request, client_address) -> None:
-        if not isinstance(sys.exc_info()[1], ConnectionError):
-            super().handle_error(request, client_address)
-
-
 def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: str | None = None,
             status: Path | None = None, overview: str | None = None,
             research: str | None = None, setup: str | None = None, *,
@@ -910,11 +901,11 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.refuse(403, _failure("FORBIDDEN", "actions come from the page itself"),
                             renew=self.headers.get("Sec-Fetch-Site") == "same-origin")
                 return
-            declared = (self.headers.get("Content-Length") or "").strip() or "0"  # int() takes "-1": read to the end
-            if not declared.isascii() or not declared.isdigit() or len(declared) > 18:
-                self.refuse(400, _failure("BAD_REQUEST", f"content length {declared!r}"))
+            try:
+                length = body_length(self)
+            except ValueError as exc:
+                self.refuse(400, _failure("BAD_REQUEST", str(exc)))
                 return
-            length = int(declared)
             if length > limit:
                 self.refuse(413, _failure("TOO_LARGE", f"{length} bytes"))
                 return

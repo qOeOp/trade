@@ -16,6 +16,8 @@ import socket
 from typing import Any
 from urllib.parse import urlsplit
 
+from shared.http import UnixConnection
+
 
 PREFIX = "/api/live"
 MAX_BODY = 64 * 1024
@@ -40,22 +42,6 @@ def router_peer(peer: str, router: str) -> bool:
         return bool(addresses) and _address(peer) in addresses
     except (OSError, ValueError):
         return False
-
-
-class UnixConnection(http.client.HTTPConnection):
-    def __init__(self, path: Path):
-        super().__init__("live-control", timeout=900)
-        self.path = path
-
-    def connect(self) -> None:
-        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            connection.settimeout(self.timeout)
-            connection.connect(str(self.path))
-        except BaseException:
-            connection.close()
-            raise
-        self.sock = connection
 
 
 def forward(handler: Any, path: Path | None, router: str | None, token: str, token_header: str) -> None:
@@ -101,7 +87,7 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
     if body is not None and len(body) != length:
         refuse(400, "LIVE_REQUEST", "The Live request body is incomplete.")
         return
-    upstream = UnixConnection(path)
+    upstream = UnixConnection(path, 900)
     try:
         upstream.request(handler.command, handler.path, body=body,
                          headers={"Host": "live-control", "Content-Type": "application/json"})

@@ -1,6 +1,7 @@
 """Product packages import only downward: a package imports packages of lower layers, never one of its own layer
-or a higher one. deploy, the host controller on system Python, is the lowest and imports no product package; ide
-imports none and no product package imports it. Inside a package, modules form no new import cycle: the import
+or a higher one. deploy, the host controller on system Python, is the lowest and imports no product package. ide
+stands apart: it imports only the packages ISOLATED names for it (shared, standard library only) and no product package
+imports it. Inside a package, modules form no new import cycle: the import
 edges that close a cycle today are listed in CYCLE_EDGES, and the list only shrinks. Imports inside functions and
 TYPE_CHECKING blocks count, and so does Python code held in a string (a `python -c` run in the product image): it may
 import any layer, since the image holds them all, but not an isolated package."""
@@ -24,7 +25,7 @@ LAYERS = (
     ("paper", "live"),
     ("cli",),
 )
-ISOLATED = ("ide",)
+ISOLATED = {"ide": ("shared",)}  # a package no product package imports, and the only packages it may import
 RANK = {package: rank for rank, layer in enumerate(LAYERS) for package in layer}
 SKIPPED = {"node_modules", ".venv", "__pycache__"}
 # Module imports that lie on an import cycle inside their package (measured 2026-11-21). Remove a line when its
@@ -74,11 +75,16 @@ def violations() -> list[str]:
             if target != package and target in ISOLATED:
                 found.append(f"{path.relative_to(ROOT)}:{line} runs code importing {target}")
         for line, target in imported_packages(path):
-            if target == package or (target not in RANK and target not in ISOLATED):
-                continue
-            if package in ISOLATED or target in ISOLATED or RANK[target] >= RANK[package]:
+            if target != package and (target in RANK or target in ISOLATED) and refused(package, target):
                 found.append(f"{path.relative_to(ROOT)}:{line} imports {target}")
     return found
+
+
+def refused(package: str, target: str) -> bool:
+    """Whether product package `package` may not import product package `target`."""
+    if package in ISOLATED:
+        return target not in ISOLATED[package]
+    return target in ISOLATED or RANK[target] >= RANK[package]
 
 
 def module_name(path: Path) -> str:
@@ -144,6 +150,13 @@ def cycle_edges(graph: dict[str, set[str]]) -> set[str]:
 class PackageLayerTests(unittest.TestCase):
     def test_packages_import_only_lower_layers(self):
         self.assertEqual(violations(), [], "move the code to the lower package, or the import to the higher one")
+
+    def test_ide_imports_only_shared_and_nothing_imports_ide(self):
+        self.assertFalse(refused("ide", "shared"))
+        for target in ("deploy", "engine", "ledger", "live", "paper", "cli"):
+            self.assertTrue(refused("ide", target), target)
+        for package in ("deploy", "shared", "live", "paper", "cli"):
+            self.assertTrue(refused(package, "ide"), package)
 
     def test_no_new_import_cycle_inside_a_package(self):
         found = cycle_edges(import_graph())

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
@@ -39,7 +39,7 @@ from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, instrument_id
 from ledger import db, paper as records, run_journal, server, strategies
 from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
-from shared.http import body_length, encode, send_json, trusted
+from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records
 from shared import profiles
@@ -492,17 +492,6 @@ def orphaned(run: dict, now: float) -> bool:
         return False
     created = run["created_at"]
     return now - (created if created.tzinfo else created.replace(tzinfo=UTC)).timestamp() > ORPHAN_SECONDS
-
-
-class Server(ThreadingHTTPServer):
-    """The paper daemon's HTTP server: a client that goes away mid-request (a closed page or reset connection) is
-    not an error, so it prints no traceback."""
-
-    daemon_threads = True
-
-    def handle_error(self, request, client_address) -> None:
-        if not isinstance(sys.exc_info()[1], ConnectionError):
-            super().handle_error(request, client_address)
 
 
 def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandler]:
