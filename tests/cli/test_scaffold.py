@@ -22,7 +22,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.trading import Strategy, StrategyConfig
 
-from cli import research_commands
+from cli import candidate_commands
 from engine import strategy as strategy_runtime
 from engine import run
 from engine.config import ACCOUNT_CONTRACT
@@ -40,7 +40,7 @@ TERMS = {"price_increment": "0.01", "size_increment": "0.001", "max_quantity": N
 class ScaffoldTests(unittest.TestCase):
     def setUp(self):
         root = tempdir(self.addCleanup, prefix="scaffold-")
-        made = research_commands.candidate_new(str(root / "work"), "fresh", "Fresh")
+        made = candidate_commands.candidate_new(str(root / "work"), "fresh", "Fresh")
         source = self.source = Path(made["output"]) / "strategy.py"
         self.loaded = load_strategy(source, "Fresh", hashlib.sha256(source.read_bytes()).hexdigest())
         self.engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.OFF,
@@ -62,7 +62,7 @@ class ScaffoldTests(unittest.TestCase):
         for name in ("class", "None", "lambda", "\uff43lass", "Not A Class",  # a keyword, a fullwidth "c"
                      "Position", "MINUTE_NS", "Strategy", "str"):  # a name the stub's own code reads
             with self.subTest(name=name):
-                caught = refused(research_commands.candidate_new, str(root / "w"), "fresh", name, error=Refusal)
+                caught = refused(candidate_commands.candidate_new, str(root / "w"), "fresh", name, error=Refusal)
                 self.assertEqual(caught.code, "ENTRY_CLASS_INVALID")
                 self.assertFalse((root / "w").exists())
 

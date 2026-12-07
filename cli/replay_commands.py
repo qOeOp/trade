@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OUTPUT, RUNTIME_DEFAULT_HELP, RUNTIME_HELP,
+from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OUTPUT, RUNTIME_DEFAULT_HELP, RUNTIME_HELP,
                         command, market_day, option, research_profile)
 from ledger import db
 from registration.precheck import PRECHECK_MAX_DAYS
@@ -137,7 +137,7 @@ COMMANDS = [
         "line opened today would get or inside an open line's holdout); LINE_HISTORY_SHORT (without --line: no line "
         "could open on the instruments); LINE_UNKNOWN, LINE_ENDED; "
         "OUT_OF_SAMPLE_RESERVED"),
-         LEDGER, MARKET, market_day(required=True), option("--candidate", required=True, help=CANDIDATE_HELP),
+         LEDGER, MARKET, market_day(required=True), CANDIDATE,
          RUNTIME,
          option("--line", help="the open research line whose development period the trading window lies in; without "
                                "it (a start candidate's precheck), the period a line opened today on its instruments "
@@ -171,7 +171,7 @@ COMMANDS = [
         "research run, its closing has begun: it has a history trial); "
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
-         option("--candidate", required=True, help=CANDIDATE_HELP),
+         CANDIDATE,
          option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
          option("--registration", type=int, help="research registration ID (or --validation)"),
          option("--validation", type=int, help="validation registration ID (or --registration)"),

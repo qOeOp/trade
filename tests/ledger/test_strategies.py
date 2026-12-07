@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from ledger import db, strategies
 from tests.ledger.dolt import BINARY, SKIP, SOURCE, Service, source
-from cli.research_commands import HEADER_TEMPLATE, TEMPLATES
+from cli.candidate_commands import HEADER_TEMPLATE, TEMPLATES
 from tests.helpers import refused
 
 

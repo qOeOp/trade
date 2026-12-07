@@ -189,6 +189,7 @@ def _count(text: str) -> int:
 
 
 CANDIDATE_HELP = "candidate as ID@N (strategy ID and revision)"
+CANDIDATE = option("--candidate", required=True, help=CANDIDATE_HELP)
 RUNTIME_HELP = "runtime image tag or digest; a tag resolves to its digest"
 RUNTIME_DEFAULT_HELP = RUNTIME_HELP + " (default: the main tag)"
 EXECUTION_DEFAULT_HELP = RUNTIME_HELP + " (default: the exec-main tag, the execution image Paper and Live run)"
