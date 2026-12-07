@@ -165,6 +165,7 @@ services:
       TRADE_LEDGER_HOME: /run/trade/paper-profiles
       TMPDIR: ${TRADE_DATA}/paper-tmp
       HOME: ${TRADE_DATA}/paper-tmp
+      MALLOC_ARENA_MAX: "2"  # deploy/paper_host.py MALLOC_ARENAS
       # Paper runs' memory budget; unset or empty keeps paper/runs.py's 3584m default.
       TRADE_PAPER_MEMORY: ${TRADE_PAPER_MEMORY:-}
     volumes:

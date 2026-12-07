@@ -51,6 +51,9 @@ PAPER = "trade-release-paper-"
 CONTROLLERS = "trade-ide_trade-paper-controller"
 # The databases a version reads on the host's ledger service, each by its profile in CONTROLLERS.
 DATABASES = ("research", "paper")
+# glibc arenas of the controller (compose.yaml's paper service alike): each request thread otherwise takes its own, up to
+# 8 per CPU, and keeps its peak; measured in the release image, a page's streams left 477 MiB instead of 134 (#4901).
+MALLOC_ARENAS = 2
 GENERATION = re.compile(r"[0-9]{1,4}\Z")
 
 
@@ -227,6 +230,8 @@ class PaperHost(DockerHost):
             f"TMPDIR={self.config.data / 'paper-tmp'}",
             "--env",
             f"HOME={self.config.data / 'paper-tmp'}",
+            "--env",
+            f"MALLOC_ARENA_MAX={MALLOC_ARENAS}",
             *(("--env", f"TRADE_PAPER_MEMORY={self.config.paper_memory}") if self.config.paper_memory else ()),
             "--mount",
             f"type=bind,src={market},dst=/run/trade/paper-market.json,readonly",

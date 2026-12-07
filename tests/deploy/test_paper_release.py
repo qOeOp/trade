@@ -220,3 +220,4 @@ class PaperReleaseTests(unittest.TestCase):
                 create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
                 env = [create[i + 1] for i, arg in enumerate(create) if arg == "--env"]
                 self.assertEqual([value for value in env if value.startswith("TRADE_PAPER_MEMORY=")], expected)
+                self.assertIn("MALLOC_ARENA_MAX=2", env)
