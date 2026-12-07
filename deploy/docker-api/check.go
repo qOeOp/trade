@@ -23,7 +23,7 @@ const (
 
 var (
 	version     = regexp.MustCompile(`^/v[0-9]+(\.[0-9]+)?(/|$)`)
-	readable    = regexp.MustCompile(`^/(_ping|version|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|logs)|networks|networks/[a-zA-Z0-9][a-zA-Z0-9_.-]*|images/[a-zA-Z0-9][a-zA-Z0-9._/:@-]*/json)$`)
+	readable    = regexp.MustCompile(`^/(_ping|version|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|logs|stats)|networks|networks/[a-zA-Z0-9][a-zA-Z0-9_.-]*|images/[a-zA-Z0-9][a-zA-Z0-9._/:@-]*/json)$`)
 	lifecycle   = regexp.MustCompile(`^/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(attach|wait|stop|kill)|networks/bridge/connect)$`)
 	starting    = regexp.MustCompile(`^/containers/([a-zA-Z0-9][a-zA-Z0-9_.-]*)/start$`)
 	removable   = regexp.MustCompile(`^/(containers|networks)/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)

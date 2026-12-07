@@ -234,6 +234,7 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 	allowed := [][2]string{
 		{"HEAD", "/_ping"}, {"GET", "/_ping"}, {"GET", "/v1.52/version"}, {"GET", "/v1.52/containers/json?all=1"},
 		{"GET", "/v1.52/containers/trade-paper-1-runner/json"}, {"GET", "/containers/abc/logs?tail=20"},
+		{"GET", "/v1.52/containers/trade-paper-1-runner/stats?stream=0&one-shot=1"},
 		{"POST", "/v1.52/containers/abc/wait?condition=removed"}, {"POST", "/containers/abc/stop?t=1"},
 		{"POST", "/containers/abc/kill"}, {"DELETE", "/v1.52/containers/abc?force=1"},
 		{"GET", "/v1.52/networks/trade-paper-1"}, {"DELETE", "/networks/trade-paper-1"},
@@ -250,6 +251,7 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 	refused := [][2]string{
 		{"POST", "/v1.52/containers/abc/exec"}, {"POST", "/exec/abc/start"}, {"POST", "/containers/abc/update"},
 		{"PUT", "/containers/abc/archive"}, {"GET", "/containers/abc/archive"}, {"POST", "/containers/abc/commit"},
+		{"POST", "/containers/abc/stats"},
 		{"POST", "/volumes/create"}, {"GET", "/volumes"}, {"POST", "/build"}, {"POST", "/commit"},
 		{"GET", "/secrets"}, {"POST", "/swarm/init"}, {"POST", "/plugins/pull"}, {"POST", "/system/prune"},
 		{"POST", "/images/abc/push"}, {"POST", "/images/abc/tag"}, {"DELETE", "/images/abc"},
