@@ -124,8 +124,8 @@ def pair_trades(control: list[dict], candidate: list[dict], window_end: int) -> 
     only_b = [j for j in range(len(candidate)) if j not in used_b]
     split_a = [i for i in only_a if touches(span_a[i], span_b, used_b, found[group_of(control[i])][1])]
     split_b = [j for j in only_b if touches(span_b[j], span_a, used_a, found[group_of(candidate[j])][0])]
-    removed = [control[i] for i in only_a if i not in split_a]
-    added = [candidate[j] for j in only_b if j not in split_b]
+    removed = [control[i] for i in sorted(set(only_a) - set(split_a))]
+    added = [candidate[j] for j in sorted(set(only_b) - set(split_b))]
     closed_pairs = [(net_a, net_b) for net_a, net_b in ((_net(control[i]), _net(candidate[j])) for i, j, _ in pairs)
                     if net_a is not None and net_b is not None]
     flips: dict[str, int] = defaultdict(int)

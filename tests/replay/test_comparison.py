@@ -177,6 +177,21 @@ class Pairing(unittest.TestCase):
         self.assertEqual([g["class"] for g in found["groups"]], ["run_only", "replay_only"])
 
 
+    def test_only_groups_of_one_contract_side_and_kind_pair(self):
+        """A group pairs only with one on its contract and side, and one with an entry only with one with an entry."""
+        def group(instrument: str, side: str, *, entry: bool = True) -> dict:
+            item = {"order": instrument + side, "init_ns": close_of(1), "type": "MARKET", "qty": Decimal(1),
+                    "price": None, "trigger": None}
+            return {"instrument": instrument, "side": side, "entry": item if entry else None,
+                    "exits": [] if entry else [item], "position": None}
+        btc, eth = "BTCUSDT-PERP.BINANCE", "ETHUSDT-PERP.BINANCE"
+        for mine, other in ((group(btc, "BUY"), group(eth, "BUY")), (group(btc, "BUY"), group(btc, "SELL")),
+                            (group(btc, "SELL"), group(btc, "SELL", entry=False))):
+            self.assertEqual(comparison.pair([mine], [other]), [(mine, None), (None, other)])
+        same = group(btc, "BUY"), group(btc, "BUY")
+        self.assertEqual(comparison.pair([same[0]], [same[1]]), [same])
+
+
 class Attribution(unittest.TestCase):
     def replay_only(self, **kwargs) -> dict:
         return compared([], bracket("r", close_of(5), close_of(5), "R"), **kwargs)["groups"][0]

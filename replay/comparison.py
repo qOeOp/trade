@@ -53,7 +53,7 @@ change the attribution or a look-ahead suspect (user 2026-11-14, 2026-11-18).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 import ast
 from bisect import bisect_left, bisect_right
 from decimal import Decimal
@@ -176,8 +176,9 @@ def groups(found: list[dict]) -> list[dict]:
             unplaced.append(item)
         else:
             group["exits"].append(item)
+    holders = _Opened(result)
     for item in unplaced:  # an exit that never filled: the position it could close when it was sent
-        group = _holder(result, item)
+        group = holders.holder(item)
         if group is None:
             group = {"instrument": item["instrument"], "side": _opposite(item["side"]), "entry": None,
                      "exits": [], "position": None}
@@ -196,22 +197,30 @@ def _sent(item: Mapping) -> tuple:
             item["trigger"] if item["trigger"] is not None else Decimal(-1), item["qty"] or Decimal(0), item["order"])
 
 
-def _holder(found: list[dict], exit_: Mapping) -> dict | None:
-    """The latest group opened on the exit's contract and opposite side, before it was sent, that still held its
-    quantity then."""
-    at = exit_["init_ns"] or 0
-    best = None
-    for group in found:
-        entry = group["entry"]
-        if (group["instrument"] != exit_["instrument"] or group["side"] == exit_["side"] or entry is None
-                or not entry["filled"] or entry["filled"]["ts_ns"] > at):
-            continue
-        closed = sum((item["filled"]["qty"] for item in group["exits"]
-                      if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
-        if entry["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)) and (
-                best is None or entry["filled"]["ts_ns"] >= best["entry"]["filled"]["ts_ns"]):
-            best = group
-    return best
+class _Opened:
+    """The groups with a filled entry, per contract and side, by fill time (then their place among the groups)."""
+
+    def __init__(self, found: list[dict]):
+        self.held: dict[tuple, list[tuple[int, int, dict]]] = {}
+        for place, group in enumerate(found):
+            entry = group["entry"]
+            if entry is not None and entry["filled"]:
+                self.held.setdefault((group["instrument"], group["side"]), []).append(
+                    (entry["filled"]["ts_ns"], place, group))
+        for held in self.held.values():
+            held.sort(key=lambda item: item[:2])
+
+    def holder(self, exit_: Mapping) -> dict | None:
+        """The latest group opened on the exit's contract and opposite side, before it was sent, that still held its
+        quantity then (of those filled at the same instant, the last among the groups)."""
+        at = exit_["init_ns"] or 0
+        held = self.held.get((exit_["instrument"], _opposite(exit_["side"])), [])
+        for _, _, group in reversed(held[:bisect_right(held, at, key=lambda item: item[0])]):
+            closed = sum((item["filled"]["qty"] for item in group["exits"]
+                          if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
+            if group["entry"]["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)):
+                return group
+        return None
 
 
 def _terms_of(order: Mapping | None) -> tuple:
@@ -553,8 +562,14 @@ def traded_terms(replay_terms: Mapping[str, Mapping], reports: Path | None) -> d
 
 # Attribution
 
-def _within(closes: Iterable[int], since: int, until: int) -> list[int]:
-    return [close for close in closes if since < close <= until]
+def _within(closes: Sequence[int], since: int, until: int) -> Sequence[int]:
+    """The sorted `closes` in (since, until]."""
+    return closes[bisect_right(closes, since):bisect_right(closes, until)]
+
+
+def _closes(values: Iterable[int]) -> Sequence[int]:
+    """The closes of a contract's inputs (a list, or a mapping by close), sorted, for _within."""
+    return values.closes if isinstance(values, Sent) else sorted(values)
 
 
 def _gated(group: Mapping, gate: Mapping) -> bool:
@@ -606,6 +621,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
+    sorted_closes: dict[tuple[str, bool], tuple[dict, dict]] = {}
     for group in compared:
         symbol = symbol_of(group["instrument"])
         first, last = _span(group)
@@ -621,19 +637,27 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         # concurrent position), shows nothing about the inputs this group's decision read.
         since = agreed.get(symbol, start)
         inputs = found.get(symbol) or empty
-        if held is not None and last >= held:
-            spans = (interrupted or {}).get(symbol, ())
-            inputs = {**inputs, "missing": [close for close in inputs["missing"]
-                                            if not any(lo <= close < hi for lo, hi in spans)]}
-        evidence: dict = {"missing_bars": len(_within(inputs["missing"], since, last)),
-                    "late_bars": len(_within(inputs["late"], since, last)),
-                    "late_aggregate_bars": len(_within((closed for closed, _, _ in inputs["late_aggregate"]), since, last)),
-                    "differing_bars": len(_within(inputs["differing"], since, last))}
         rows = (metered or {}).get(symbol) or empty
-        evidence |= {"missing_metrics": len(_within(rows["missing"], since, last)),
-                     "late_metrics": len(_within(rows["late"], since, last)),
-                     "differing_metrics": len(_within(rows["differing"], since, last))}
-        listed = [at for item in (inputs, rows) for kind in METRIC_KINDS
+        after = held is not None and last >= held
+        if (symbol, after) not in sorted_closes:  # each contract's closes sorted once, for _within
+            listed_in = inputs
+            if after:
+                spans = (interrupted or {}).get(symbol, ())
+                listed_in = {**inputs, "missing": [close for close in inputs["missing"]
+                                                   if not any(lo <= close < hi for lo, hi in spans)]}
+            sorted_closes[symbol, after] = (
+                {kind: _closes(listed_in[kind]) for kind in (*METRIC_KINDS, "unknown", "early", "sent", "side_down")}
+                | {"late_aggregate": sorted(closed for closed, _, _ in inputs["late_aggregate"])},
+                {kind: _closes(rows[kind]) for kind in METRIC_KINDS})
+        bars, metric_rows = sorted_closes[symbol, after]
+        evidence: dict = {"missing_bars": len(_within(bars["missing"], since, last)),
+                    "late_bars": len(_within(bars["late"], since, last)),
+                    "late_aggregate_bars": len(_within(bars["late_aggregate"], since, last)),
+                    "differing_bars": len(_within(bars["differing"], since, last))}
+        evidence |= {"missing_metrics": len(_within(metric_rows["missing"], since, last)),
+                     "late_metrics": len(_within(metric_rows["late"], since, last)),
+                     "differing_metrics": len(_within(metric_rows["differing"], since, last))}
+        listed = [at for item in (bars, metric_rows) for kind in METRIC_KINDS
                   for at in _within(item[kind], since, last)]
         evidence["first"] = utc_text(min(listed)) if listed else None
         warm = warmed.get(symbol)
@@ -651,11 +675,11 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                  "window_end": _alone(group, ("run_only", "replay_only")) and last >= end - MINUTE_NS, "entry_gate": _gated(group, gate or {}),
                  "held": held is not None and last >= held, "unbooked_funding": owed is not None}
         cause = next((name for name in CAUSES if known[name]), "unexplained")
-        early = [inputs["early"][close] for close in _within(inputs["early"], since, last)]
+        early = [inputs["early"][close] for close in _within(bars["early"], since, last)]
         evidence |= {"early_bars": len(early), "early_lead_ms": text(Decimal(max(early)) / MILLISECOND_NS) if early else None}
-        published = [inputs["sent"][close] for close in _within(inputs["sent"], since, last)]
-        down = [inputs["side_down"][close] for close in _within(inputs["side_down"], since, last)]
-        evidence |= {"unknown_bars": len(_within(inputs["unknown"], since, last)),
+        published = [inputs["sent"][close] for close in _within(bars["sent"], since, last)]
+        down = [inputs["side_down"][close] for close in _within(bars["side_down"], since, last)]
+        evidence |= {"unknown_bars": len(_within(bars["unknown"], since, last)),
                      "side_down_bars": len(down), "side_down_reasons": sorted(set(down)),
                      "published_late_bars": sum(delay > LATE_NS for delay in published),
                      "publication_delay_ms": text(Decimal(max(published)) / MILLISECOND_NS) if published else None}
