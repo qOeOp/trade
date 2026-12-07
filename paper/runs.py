@@ -50,8 +50,8 @@ from paper.recovery import bind, identity as recovery_identity, launched, operat
 
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
 # CPU the release host (Skylake vCPUs, single-threaded Python about 7 times slower than the Mac) finished none of 209
-# contracts (#4143), so a runner never gets less than RUNNER_CPUS. Where the host can be read it gets its share of the
-# host's cores less one for the services, among the Paper and Live runners running with it (runner_cpus).
+# contracts (#4143), so a runner gets at least RUNNER_CPUS (every core of a smaller host). Where the host can be read,
+# its share of the host's cores less one for the services, among the Paper and Live runners running with it.
 RUNNER_CPUS = "2"
 LIVE_LABEL = "trade.live"  # live/host.py LABEL: a Live run's runner and egress
 USAGE_SECONDS = 30  # how long a listing reuses the containers' memory use; a start reads it afresh
