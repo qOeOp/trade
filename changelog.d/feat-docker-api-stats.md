@@ -1,3 +1,3 @@
 - Deploy (change): the Paper controller's Docker API proxy (`docker-api`) also passes `GET /containers/<name>/stats`,
-  read-only, so the controller can read the memory containers use now. It is a step toward deriving Paper's admission
-  from the host instead of fixed sizes; nothing calls it until the pin in `deploy/compose.yaml` moves.
+  read-only (POST stays refused). The deployed proxy runs the digest pinned in `deploy/compose.yaml`; the pull request
+  that moves that pin also adds its one caller, Paper's admission reading the memory containers use now.
