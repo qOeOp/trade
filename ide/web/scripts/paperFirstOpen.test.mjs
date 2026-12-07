@@ -19,22 +19,23 @@ const earlier = { paperId: 1, lines: [{ kind: "started", wall_ns: T0, symbols: [
 // The shown run's stream as follow() starts it: nothing of the run read yet.
 const opening = { paperId: 2, symbol: null, lines: [], bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "connecting", loaded: false };
 
-async function driver(read = [earlier]) {
+async function driver(read = [earlier], tab = "equity", run = shownRun) {
   let stream = opening;
+  const followed = [], pieced = [];
   const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
   const { useRunDriver, useRunData } = await namespace("state/runData.ts", { stubs: {
     react: { useEffect: (f) => f(), useMemo: (f) => f() },
     "state/atom": { atom, useAtom: (a) => a.get() },
-    "state/shown": { useShown: () => ({ run: shownRun, chain: [earlierRun, shownRun], stage: "paper", version: null }) },
-    "state/stage": { paperTab: atom("equity") },
+    "state/shown": { useShown: () => ({ run, chain: [earlierRun, run], stage: "paper", version: null }) },
+    "state/stage": { paperTab: atom(tab) },
     "state/backtest": { useBacktest: () => null },
     "state/compare": { followComparison() {} },
     "state/paper": { usePaperRuns: () => null },
     // The earlier run is already read (kept from an earlier visit); the shown run's own read has not finished.
-    "state/paperChain": { useEarlier: () => read, usePieces: () => new Map(read ? [[1, earlier]] : []) },
-    "state/paperStream": { follow() {}, pickedDay: { set() {} }, useStream: () => stream },
+    "state/paperChain": { useEarlier: () => read, usePieces: (runs) => { pieced.push(runs.map((r) => r.paper_id)); return new Map(read ? [[1, earlier]] : []); } },
+    "state/paperStream": { follow: (id, symbol) => followed.push([id, symbol]), pickedDay: { set() {} }, useStream: () => stream },
   } });
-  return { drive: (s) => { stream = s; useRunDriver(); return useRunData(); } };
+  return { drive: (s) => { stream = s; useRunDriver(); return useRunData(); }, followed, pieced };
 }
 const shownStretch = (data) => data.stretches.find((x) => x.chain.some((r) => r.paper_id === shownRun.paper_id));
 
@@ -71,4 +72,13 @@ test("#4910: while the earlier run is still read the shown run's chart draws it 
   const data = drive(own);
   assert.deepEqual(shownStretch(data).piece.readings.equity.map(([t]) => t), [T0 + 50 * MIN, T0 + 51 * MIN]);
   assert.deepEqual(shownStretch(data).chain.map((r) => r.paper_id), [1, 2], "the stretch is still the chain's");
+});
+
+test("#4910: a run opens on the contract its listing says it holds, so no first-contract stream is opened to be dropped", async () => {
+  const held = { ...shownRun, symbols: ["BTCUSDT", "ETHUSDT"], readings: { ...shownRun.readings, held: { minute_ns: T0, orders: [],
+    positions: [{ position_id: "P", instrument_id: "ETHUSDT-PERP.BINANCE", signed_qty: "1", avg_px_open: "1", mark: null, unrealized_pnl: null, realized_pnl: "0" }] } } };
+  const { drive, followed, pieced } = await driver([earlier], null, held);
+  drive(opening);
+  assert.deepEqual(followed, [[2, "ETHUSDT"]]);
+  assert.ok(pieced.length && pieced.every((ids) => !ids.includes(2)), "the shown run is read by its own stream only");
 });

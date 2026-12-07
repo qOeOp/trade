@@ -9,3 +9,6 @@
   `/api/overview/health` 404s), shows no "Locate in graph", and says in Details that a version's research record is
   read in the workstation IDE. Its desktop opens the run the address names (a phone's Copy link), else the newest
   paper run still going, else asks for a version or run in the toolbar (#4913).
+- IDE (fix): a paper run opens on the contract its listing says it holds rather than its first one and then the held
+  one, and its own journal is read only by the stream the page follows, not a second time for the chart's stretches:
+  opening a continued pool run asked for 8 streams, 5 of them dropped at once; now one per run of its chain (#4910).

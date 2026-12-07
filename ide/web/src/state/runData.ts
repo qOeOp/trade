@@ -38,8 +38,10 @@ export function useRunDriver(): void {
   const tab = useAtom(paperTab);
   const b = useBacktest(), tested = b?.kind === "ready" && b.b.cycles.some((c) => c.symbol === tab);
   // The run's stream follows a contract of the run only: one the backtest alone traded has no paper bars.
-  // A paper run opens on a contract, the one it holds once its state says which, else its first.
-  const fallback = stage !== "backtest" && run?.symbols[0] ? run.symbols[0] : "equity";
+  // A paper run opens on a contract: the one the listing says it holds, else (once its state says which) the one it
+  // holds, else its first; so a page does not open its first contract's streams only to switch at once (#4910).
+  const listed = run?.readings?.held?.positions[0], fallback = stage !== "backtest" && run?.symbols[0]
+    ? (listed ? symbolOf(listed.instrument_id) : run.symbols[0]) : "equity";
   const view = tab === "equity" || (tab && tab !== "equity" && (stage === "backtest" ? tested : run?.symbols.includes(tab))) ? tab : fallback;
   const symbol = view !== "equity" && run?.symbols.includes(view) ? view : null, scope = view !== "equity" && tab === view ? view : null;
   useEffect(() => { follow(run?.paper_id ?? null, symbol); }, [run?.paper_id, symbol]);

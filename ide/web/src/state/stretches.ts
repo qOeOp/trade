@@ -17,7 +17,8 @@ export function useStretches(own: Piece | null, symbol: string | null): Stretch[
   const listing = usePaperRuns();
   const chains = useMemo(() => (version === null ? (chain.length ? [chain] : []) : chainsOf(version, listing?.runs ?? [])), [version, chain, listing]);
   const traded = useMemo(() => (symbol ? chains.filter((c) => c.at(-1)!.symbols.includes(symbol)) : chains), [chains, symbol]);
-  const pieces = usePieces(useMemo(() => traded.flat(), [traded]), symbol);
   const shown = chain.at(-1);
+  // The shown run comes from the stream the page follows (`own`), never read a second time (#4910).
+  const pieces = usePieces(useMemo(() => traded.flat().filter((r) => r.paper_id !== shown?.paper_id), [traded, shown]), symbol);
   return useMemo(() => stretchesOf(traded, pieces, own, shown, stage !== "backtest"), [traded, pieces, own, shown, stage]);
 }
