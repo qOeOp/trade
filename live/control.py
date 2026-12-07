@@ -148,8 +148,9 @@ def _head(config: configuration.Configuration, ref: str) -> dict:
 def candidate(config: configuration.Configuration, ref: str) -> dict:
     """The candidate `ref` at the research head (_head) and the contracts the page offers: those of its last research
     replay (ledger.paper.last_research_symbols) the market's current month holds (`last_symbols`), and the rest
-    (`outside`), as Paper offers them (paper.runs.defaults); both None without a research replay. LIVE_UNIVERSE when
-    the market has no universe for now, which a preparation refuses too (_universe)."""
+    (`outside`), as Paper offers them (paper.runs.defaults); both None without a research replay. Until the market holds
+    the current month's universe (a month's first hours), every contract is offered and `outside` is None: a preparation
+    then refuses LIVE_UNIVERSE (_universe), and the page's other rows are still read."""
     from market.universe import outside, selection
     head = _head(config, ref)
     with db.read_as_of(_profile(config), head["research_at"]) as reader:
@@ -159,8 +160,8 @@ def candidate(config: configuration.Configuration, ref: str) -> dict:
     now = time.time_ns()
     try:
         membership = selection({"root": str(config.market_root)}, None, last["symbols"], now)[1]["membership"]
-    except Refusal as exc:
-        raise state.fail("LIVE_UNIVERSE", f"the market gives these contracts no membership: {exc}") from None
+    except Refusal:
+        return {**head, "last_symbols": last["symbols"], "outside": None}
     absent = outside(membership, last["symbols"], now)
     return {**head, "last_symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}
 

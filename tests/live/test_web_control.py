@@ -409,9 +409,10 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
             self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
                                                            ["ETHUSDT", "OLDUSDT"]))
-            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_UNCOVERED", "no month")):
+            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_NOT_COVERING_WINDOW", "no month")):
                 status, body = self.call("GET", "/api/live/candidates/example/2")
-            self.assertEqual((status, body["error"]["code"]), (400, "LIVE_UNIVERSE"), "a refusal is said, not a 503")
+            self.assertEqual((status, body["data"]["last_symbols"], body["data"]["outside"]),
+                             (200, ["ETHUSDT", "OLDUSDT"], None), "before the month's universe: all, and not read")
             last.return_value = None
             self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
                               for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
