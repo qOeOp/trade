@@ -1,11 +1,14 @@
 // Where a provider request may go: only to a public host. A base URL that names this machine, a
 // private, link-local (cloud metadata) or reserved address, or a name only a local resolver knows
 // (a Compose service such as `paper` or `ledger`, `localhost`, `*.internal`) is refused when the
-// agent is saved, and every request checks the addresses its host resolves to again before it is
-// sent and follows no redirect. The three providers are hosted services, and inside the IDE
-// container 127.0.0.1 is the container itself, so no local model server is reachable this way.
+// agent is saved, and every request follows no redirect and connects only after the addresses its
+// host resolves to are checked again: the check is the connection's own lookup, so a resolver that
+// answers differently between check and connect (DNS rebinding) cannot slip a local address past
+// it. The three providers are hosted services, and inside the IDE container 127.0.0.1 is the
+// container itself, so no local model server is reachable this way.
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Agent, fetch as undiciFetch } from "undici";
 
 // Two lists: a BlockList checks an IPv4 address against its IPv6 rules too (as ::ffff:a.b.c.d).
 const blocked4 = new BlockList();
@@ -35,16 +38,32 @@ export function refusal(url: string): string | null {
   return null;
 }
 
-/** fetch for provider requests: refused unless every address the host resolves to is public; never follows a redirect. */
-export const providerFetch: typeof fetch = async (input, init) => {
-  const url = input instanceof Request ? input.url : String(input);
-  const reason = refusal(url);
-  if (reason) throw new Error(`a provider URL must name a public host: ${reason}`);
-  const host = bare(new URL(url).hostname);
-  if (!isIP(host)) {
-    const addresses = await lookup(host, { all: true });
+const PUBLIC_HOST = "a provider URL must name a public host";
+
+/** The lookup each provider connection makes: refused unless every address the host resolves to is public. */
+const checkedLookup: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { ...options, all: true }).then((addresses) => {
     const local = addresses.find((a) => blockedAddress(a.address));
-    if (local) throw new Error(`a provider URL must name a public host: ${host} resolves to ${local.address}`);
-  }
-  return fetch(input, { ...init, redirect: "error" });
+    if (local) return callback(new Error(`${PUBLIC_HOST}: ${hostname} resolves to ${local.address}`), "");
+    if (!addresses.length) return callback(new Error(`${hostname} resolves to no address`), "");
+    if (options.all) callback(null, addresses);
+    else callback(null, addresses[0].address, addresses[0].family);
+  }, (error: NodeJS.ErrnoException) => callback(error, ""));
 };
+
+const dispatcher = new Agent({ connect: { lookup: checkedLookup } });
+
+/** fetch for provider requests: connects only to public addresses and never follows a redirect. */
+export const providerFetch = (async (input, init) => {
+  if (input instanceof Request) throw new Error("a provider request takes a URL and init, not a Request");
+  const url = String(input);
+  const reason = refusal(url);
+  if (reason) throw new Error(`${PUBLIC_HOST}: ${reason}`);
+  try {
+    return await undiciFetch(url, { ...(init as object), redirect: "error", dispatcher });
+  } catch (error) {
+    // undici reports a refused connection as "fetch failed"; the refusal itself is its cause.
+    const cause = (error as Error).cause;
+    throw cause instanceof Error && cause.message.startsWith(PUBLIC_HOST) ? cause : error;
+  }
+}) as typeof fetch;
