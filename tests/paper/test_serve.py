@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -75,6 +76,15 @@ def request(port: int, method: str, path: str, body: bytes | None = None, **head
 def write(path: Path, lines: list[dict], tail: str = "") -> None:
     with path.open("a", encoding="utf-8") as stream:
         stream.write("".join(json.dumps(item) + "\n" for item in lines) + tail)
+
+
+class FootprintTests(unittest.TestCase):
+    def test_the_controller_does_not_load_nautilus(self):
+        # Its import alone held ~62 MiB of the idle controller on the release host; a clean interpreter,
+        # since this suite imports Nautilus itself.
+        loaded = subprocess.run([sys.executable, "-B", "-c", "import paper.serve, sys; print('nautilus_trader' in sys.modules)"],
+                                check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(loaded, "False")
 
 
 class GateTests(unittest.TestCase):
