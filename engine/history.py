@@ -203,7 +203,7 @@ def requests(at: int, declared, since: dict[str, int] | None = None) -> list[tup
 
 
 def release(state: dict) -> None:
-    """(Paper and Live) Drop what a completed warm-up no longer reads, held otherwise for the whole run (#4267): its
+    """Drop what a completed warm-up no longer reads, held otherwise for the whole run (#4267, a replay's too: #4790): its
     histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. The
     warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill). Once
     every instance's warm-up is over, the pre-read, the primed minutes and the funding table go too (FORGET): only
@@ -450,9 +450,8 @@ class Warming:
             state["delivered"][warmup.FUNDING] = settled
             self._source_on_historical_funding_rates(list(settled))
         self._warming_begin()
-        if state["fetch"] is not None:
-            release(state)
-            warmup_log.settled(STATES)
+        release(state)
+        warmup_log.settled(STATES)
 
     def _warming_stop(self, code: str, text: str) -> None:
         state = self._warming_state()
