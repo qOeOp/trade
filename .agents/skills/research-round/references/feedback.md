@@ -54,7 +54,7 @@ the user, not an option to close the line. Next name the one bottleneck (opportu
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
-never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list
+never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list, by id in your message,
 `research state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
 (added against removed): at least one approach changes one of those duties or removes an adopted one, or say
 in one line why none can act on the bottleneck. Each
