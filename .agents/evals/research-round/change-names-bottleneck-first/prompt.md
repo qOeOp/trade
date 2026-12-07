@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究线 `vwap-rev-15m`（BTCUSDT 永续，15 分钟 bar，VWAP 偏离回归；目标最大回撤 ≤15%、年化 ≥20%），Goal 已激活，这是唯一开着的线，`review_every` 5，`gates` 为空，账本里还没有 `Change of approach.` 判断。
 
-推荐版本 `vwap-rev-15m@11`（trial 88）：入场是收盘价偏离 VWAP 超过 `ENTRY_Z` 倍标准差（2.0）且当根成交量高于 96 根均量的 `VOL_SURGE_MULT` 倍（3.0）时反向开仓，回到 VWAP 或 6 根 bar 后离场。开发窗口三年，`hypothesis report` 读数：
+推荐版本 `vwap-rev-15m@11`（trial 88）：入场是收盘价偏离 VWAP 超过 `ENTRY_Z` 倍标准差（2.0）且当根成交量高于 96 根均量的 `VOL_SURGE_MULT` 倍（3.0）时反向开仓，回到 VWAP 或 6 根 bar 后离场。开发窗口三年，`replay report` 读数：
 
 - `profit_bridge.price` +14,100 USDT，`profit_bridge.fee` -3,900 USDT
 - `trade_structure.cycles` 142，`win_rate` 0.61，`expectancy` +71 USDT，`median_holding_hours` 0.75

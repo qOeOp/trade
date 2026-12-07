@@ -8,8 +8,8 @@ running, cut short and at a limit.
 ## Correctness
 
 - **results** [market]: a read-only invariant scan over every contract of the active market.
-- **flow** [single pool quotes metrics]: research end to end on a temporary ledger and market, `line select` to
-  `line close` (also on quote execution and a strategy reading metrics), then Paper and `paper compare` (a pool candidate also started on its last replay's contracts and on
+- **flow** [single pool quotes metrics trades validation]: research end to end on a temporary ledger and market,
+  `line select` to `line close` (also on quote execution and a strategy reading metrics), then Paper and `paper compare` (a pool candidate also started on its last replay's contracts and on
   `--universe pool`), then Live's research-side refusals, short windows, no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.
 - **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each line's history
@@ -26,8 +26,8 @@ running, cut short and at a limit.
 
 ## Failure
 
-- **soak** [loopback paper import upgrade]: deployed-shape strategies on several contracts for accelerated hours on the
-  loopback venue (`tests/live_loopback/`), sandbox Paper runs, one per kind of input a source may follow and one
+- **soak** [loopback paper import upgrade ledger ide]: deployed-shape strategies on several contracts for accelerated
+  hours on the loopback venue (`tests/live_loopback/`), sandbox Paper runs, one per kind of input a source may follow and one
   of a pool's size, and a market import of its largest month: memory, request weight against exchange limits, and resume after a pause (SIGTERM) and a kill; upgrade from the last tag and a version-line bump on a scratch host with real images, each step stopped and resumed.
 - **logs** [any]: each deployed service's own log since the last audit (where `deploy/remote/README.md`'s Logs and the
   local compose say; not Live's private root): restarts, kills, and errors or warnings that repeat or grow, each
@@ -36,14 +36,14 @@ running, cut short and at a limit.
 
 ## Contracts
 
-- **consumers** [ledger report cli ide paper live]: one state through every reader; no stored column
+- **consumers** [ledger report cli ide paper live deploy]: one state through every reader; no stored column
   without a reader.
 - **words** [any]: a document or help followed literally; published pages against the code they name.
 
 ## Scale
 
 - **storage** [any]: backup restore and ledger rebuild on copies; growth per unit of use.
-- **cost** [replay import reports ledger paper ide]: each long path at three or more sizes (`doctor.py cost`).
+- **cost** [replay import reports ledger paper ide live export]: each long path at three or more sizes (`doctor.py cost`).
 
 ## Outside
 

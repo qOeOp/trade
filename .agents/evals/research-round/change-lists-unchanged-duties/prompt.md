@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 研究线 `vwap-basket-15m`（8 个永续合约，15 分钟 bar，VWAP 偏离回归；目标最大回撤 ≤15%、年化 ≥20%），Goal 已激活，这是唯一开着的线，`review_every` 5，`gates` 为空。线上已经有两个 `Change of approach.` 判断：第一个选了入场深度（C1），第二个选了止损距离上下限（C2）。
 
-推荐版本 `vwap-basket@31`（trial 212），`hypothesis report` 读数：年化 11.8%，`drawdown.max_drawdown` 9.6%；`trade_structure.cycles` 1,240，`win_rate` 0.51，`expectancy` +9.5 USDT；`fee_stress.breakeven_fee_multiple` 1.4；`profit_bridge.price` +38,600，`profit_bridge.fee` -26,900 USDT。
+推荐版本 `vwap-basket@31`（trial 212），`replay report` 读数：年化 11.8%，`drawdown.max_drawdown` 9.6%；`trade_structure.cycles` 1,240，`win_rate` 0.51，`expectancy` +9.5 USDT；`fee_stress.breakeven_fee_multiple` 1.4；`profit_bridge.price` +38,600，`profit_bridge.fee` -26,900 USDT。
 
 第二个换思路之后的 5 次研究运行 trial 215、217、219、221、223 改的是 A3 的波动率上限和 B1 的反弹确认比例，都没缩小推荐候选离目标的差距；对照都是 trial 212，四个区间都含零，`detectable_annual_return_difference_80pct_normal_approx` 在 4.1 到 4.8 之间。
 
