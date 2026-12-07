@@ -569,7 +569,7 @@ version's commit and `OLD` the previous one.
 5. Start the timer: `sudo systemctl start trade-release.timer`. The next tick, under the same control, prints
    `Restored Paper controller trade-release-paper-OLD`, `Rolling back uncommitted Web release NEW` (the code's word
    for any open journal), `Restored previous Web release trade-release-web-OLD` and `Recovered a pending release
-   transaction`; the one after prints `No newer successful main image; keeping trade-release-web-OLD`. Check the
+   transaction`; the one after prints `Nothing to release from deploy-ready (…); keeping trade-release-web-OLD`. Check the
    About dialog names `OLD`.
 
 If the recovery fails, both journals stay and every tick tries again, with a failure notice each time; read the
