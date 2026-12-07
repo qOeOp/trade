@@ -370,6 +370,28 @@ class Compare(unittest.TestCase):
                          {"BTCUSDT": {"maker": "0.0002", "taker": "0.0005"},
                           "ETHUSDT": {"maker": "0.00018", "taker": "0.0005"}})
 
+    def test_the_funding_journal_holds_each_positions_latest_closes_as_the_whole_sorted_journal_does(self):
+        eth = "ETHUSDT-PERP.BINANCE"
+        position = lambda at, iid, kind, qty: {"event": "position", "observed_ns": at, "native": {
+            "type": kind, "instrument_id": iid, "position_id": iid, "side": "LONG", "quantity": qty, "signed_qty": 1.0}}
+        # The host's clock stepped back: a bar written after another carries an earlier wall_ns.
+        market = [bar_row(0), {**bar_row(5), "wall_ns": close_of(2)}, bar_row(3), {**bar_row(1), "instrument_id": eth},
+                  bar_row(7), {**bar_row(9), "instrument_id": eth}]
+        events = [position(close_of(3) + 3 * 10**8, BTC, "PositionOpened", "0.002"),
+                  position(close_of(1) + 3 * 10**8, eth, "PositionOpened", "0.01"),
+                  position(close_of(7) + 3 * 10**8, BTC, "PositionClosed", "0")]
+        whole = [{"kind": "started", "input_start_ns": START}] + [line for _, line in sorted(
+            [(row["wall_ns"], row) for row in market]
+            + [(row["observed_ns"], {**row["native"], "kind": "position"}) for row in events], key=lambda item: item[0])]
+        due = {BTC: [close_of(i) for i in range(10)], eth: [close_of(i) for i in range(10)]}
+        held = lambda lines: compare.run_journal.Reading.of(lines).positions.held_at(due)
+        lines = compare.journal({"market": market, "events": events}, START)
+        self.assertEqual(held(lines), held(whole))
+        # Of the bars it holds each contract's latest close before each position event, not every bar.
+        self.assertEqual([(line["instrument_id"], line["ts_event"]) for line in lines if line["kind"] == "bar"],
+                         [(BTC, close_of(0)), (eth, close_of(1)), (BTC, close_of(5)), (BTC, close_of(7)),
+                          (eth, close_of(9))])
+
     def test_the_measures_window_is_read_in_utc(self):
         self.assertEqual([compare.instant(text) for text in ("2026-11-11", "2026-11-11T00:01:00Z",
                                                              "2026-11-11T08:01:00+08:00")],
