@@ -109,7 +109,7 @@ def brief(item: str) -> str:
 def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | None = None,
             wanted: dict[str, dict] | None = None) -> dict[str, str]:
     """The routed version against its admitted record on a tick that released nothing (doctor 20261122-33): its Web,
-    Agent, Paper controller and Live control by revision label and image digest, the routes, and every running
+    Paper controller and Live control by revision label and image digest, that no Agent runs (the release host has none), the routes, and every running
     compose service by its version's definition (`follows`). One fact per version, so its notice is sent once: "vX.Y.Z
     live" with what stays for a return by hand, what this tick cleaned and the failed markers, or what differs; and
     one when the launcher or units installed outside the release's reach differ from the version's (`installed`).
@@ -131,14 +131,8 @@ def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | 
                           else None if route else "is not routed")
 
     release_container("Web", active, target["image"], host.live_route() == active)
-    agent = host.agent()
-    before = revision(agent, AGENT) if agent is not None else None
-    if before is None:
-        differs["Agent"] = "is not running"
-    elif before == sha:
-        release_container("Agent", agent, target["image"])
-    else:  # every version replaces the Agent (Release.apply)
-        differs["Agent"] = f"runs {before[:12]}, not this version's"
+    if (agent := host.agent()) is not None:  # an older version's, which this version's release stops (Release.apply)
+        differs["Agent"] = f"of {revision(agent, AGENT)[:12]} is running; this version runs none"
     controller = PAPER + sha
     release_container("Paper controller", controller, target["service"],
                       paper.disk_route() == controller and paper.live_route() == controller)

@@ -136,7 +136,7 @@ class WebHost:
     def definition(self, service, sha):
         return []
 
-    def create(self, name, image, agent=False, live_socket=None):
+    def create(self, name, image, live_socket=None):
         if self.containers.get(name):  # DockerHost.discard_failed removes only a stopped one of this revision
             raise RuntimeError("retained identity is not reusable")
         self.calls.append(("create", name))
@@ -330,8 +330,8 @@ class PairHost(WebHost):
         self.inspected = []
         self.inspect_failure = False
 
-    def create(self, name, image, agent=False, live_socket=None):
-        super().create(name, image, agent, live_socket)
+    def create(self, name, image, live_socket=None):
+        super().create(name, image, live_socket)
         if live_socket:
             self.socket_mounts[name] = live_socket
 

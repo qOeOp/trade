@@ -337,11 +337,11 @@ class Notices(unittest.TestCase):
 
 
     def test_a_routed_web_that_does_not_answer_is_one_notice_and_each_unhealthy_part_its_own(self):
-        agent = {**HEALTHY, "/api/agent/health": {"status": 502, "ok": True}}
-        self.tick(web=agent)
-        self.tick(web=agent)
-        self.assertEqual(self.call.texts(), ["The Agent does not answer healthy through the routed Web "
-                                             "(/api/agent/health); its part of the IDE is unavailable."])
+        paper = {**HEALTHY, "/api/paper/health": {"status": 502, "ok": True}}
+        self.tick(web=paper)
+        self.tick(web=paper)
+        self.assertEqual(self.call.texts(), ["The Paper controller does not answer healthy through the routed Web "
+                                             "(/api/paper/health); its part of the IDE is unavailable."])
         self.tick(web={**HEALTHY, "/api/live": {"status": 503}})
         self.assertIn("The Live control does not answer healthy", self.call.texts()[-1])
         self.tick(web={})  # nothing answers: the Web itself, not three parts

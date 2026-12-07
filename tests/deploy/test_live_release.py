@@ -471,7 +471,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "private release binding"):
             self.live.prepare(None, PAIR)
 
-    def test_web_mount_is_read_only_and_agent_cannot_receive_socket(self):
+    def test_web_mount_is_read_only(self):
         self.web.docker.reset_mock()
         self.web.create(WEB + B, TARGET["image"], live_socket=self.live.socket(WEB + B))
         command = self.web.docker.call_args_list[0].args
@@ -480,8 +480,6 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.assertIn("--live-router=ide-router", command)
         self.assertFalse(any(str(self.root) in arg for arg in command))
         self.assertFalse(any("docker.sock" in arg for arg in command))
-        with self.assertRaisesRegex(RuntimeError, "Agent"):
-            self.web.create(AGENT + B, TARGET["image"], agent=True, live_socket=self.live.socket(WEB + B))
 
     def test_stopping_the_other_controls_stops_each_verified_id_and_never_the_kept_one(self):
         self.web.managed = Mock(return_value=[LIVE + A, LIVE + B, LIVE + C])

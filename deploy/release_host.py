@@ -18,6 +18,8 @@ from .registry import Registry
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 WEB = "trade-release-web-"
+# The Agent container a version before the execution plane ran (docs/plans/remote-execution-plane-only-20261207.zh.md
+# S3): no version creates one now; a release stops the last one and only a rollback to that version starts it again.
 AGENT = "trade-release-agent-"
 # What compose (project `trade-ide`, deploy/compose.yaml and deploy/remote/) names: fixed, not settings.
 LEDGER = "trade-ide-ledger-1"
@@ -30,7 +32,6 @@ DOCKER_API_NETWORK = "trade-ide_docker-api"
 BACKEND = "trade-ide_default"
 FRONTEND = "trade-ide_frontend"
 READERS = "trade-ide_trade-ledger-readers"
-AGENTS = "trade-ide_trade-ide-agent"
 MARKET_STATUS = "trade-ide_trade-market-import"  # market-import's volume, its status file for the Web status bar
 WARM_SECONDS, PROBE_SECONDS = 1800, 5  # how long a candidate may take to warm, and the interval between probes
 # CD serves the author's own deployment only: the source, image names and digest patterns below are the
@@ -244,7 +245,6 @@ try:
   if path=="/api/lines": out={"status":r.status,"lines":len(d["lines"]) if isinstance(d.get("lines"),list) else None}
   elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")}} for x in d["runs"]]}
   elif path=="/api/about": l=d.get("ledger"); out={"status":r.status,"version":d.get("version"),"ledger":l and {k:l.get(k) for k in ("unpublished","behind_seconds","diverged")}}
-  elif path=="/api/agent/agents": out={"status":r.status,"valid":isinstance(d,list)}
   else: out={"status":r.status,"ok":d.get("ok",True)}
 except urllib.error.HTTPError as e:
  e.close(); out={"status":e.code}
@@ -439,6 +439,7 @@ class DockerHost:
         ]
 
     def agent(self) -> str | None:
+        """The running Agent container of a version before S3, or None (as on every host since)."""
         running = [name for name in self.managed(AGENT, running_only=True) if self.checked(name, AGENT)["running"]]
         if len(running) > 1:
             raise RuntimeError("multiple Agent writers; leave deployment unchanged")
@@ -539,21 +540,21 @@ class DockerHost:
             profiles / "market.json", {"name": "market", "holds": "market", "kind": None, "root": str(self.config.data / "market")}
         )
 
-    def create(self, name: str, image: str, agent: bool = False, live_socket: Path | None = None) -> None:
-        revision(name, AGENT if agent else WEB)
-        if agent and live_socket is not None:
-            raise RuntimeError("Agent containers cannot mount the Live control socket")
-        self.discard_failed(name, AGENT if agent else WEB)
+    def create(self, name: str, image: str, live_socket: Path | None = None) -> None:
+        """A release's Web. The release host runs no Agent: research and its chat stay on the workstation
+        (docs/plans/remote-execution-plane-only-20261207.zh.md)."""
+        revision(name, WEB)
+        self.discard_failed(name, WEB)
         # One old and one candidate Web process.
         args = [
             "create",
             "--name",
             name,
-            *contained("1024m" if agent else "1536m", "0.5" if agent else "1.5"),
+            *contained("1536m", "1.5"),
             "--network",
             BACKEND,
             *UNPRIVILEGED,
-            # Reader service.json is 0600 under the service UID; Agent data remains 0700 root.
+            # Reader service.json is 0600 under the service UID.
             # Retain the existing IDE DAC override; every research/market mount stays read-only.
             "--cap-add",
             "DAC_OVERRIDE",
@@ -573,41 +574,26 @@ class DockerHost:
             "--mount",
             f"type=bind,src={self.config.data / 'market'},dst={self.config.data / 'market'},readonly",
         ]
-        if agent:
-            args += [
-                "--network-alias=agent",
-                f"--mount=type=volume,src={AGENTS},dst=/data/agent",
-                "--entrypoint=node",
-                image,
-                "/opt/trade/ide/agent/src/main.ts",
-                "--product=/opt/trade",
-                "--ledger=research",
-                "--market=market",
-                "--data=/data/agent",
-                "--host=agent",
-                "--port=8766",
-            ]
-        else:
-            if live_socket is not None:
-                args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
-            args += [
-                "--tmpfs=/data/agent:rw,nosuid,size=1048576",
-                f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
-                image,
-                "--paper=http://paper-router:8767",
-                "--market-import=/run/trade/market-import/market-import/status.json",
-                "--research=http://ledger:8769",
-                "--agent=http://agent:8766",
-                f"--allow-host={self.config.domain}",
-                # Research is read in the workstation IDE: this Web refuses the graph and its reads, and serves Paper,
-                # Live and the version picker's line list (docs/plans/remote-execution-plane-only-20261207.zh.md).
-                "--execution-plane",
-            ]
-            if live_socket is not None:
-                args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
+        if live_socket is not None:
+            args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
+        args += [
+            # The image declares /data/agent a volume (the workstation's chat service); a tmpfs keeps Docker from
+            # creating an anonymous volume per Web that `docker rm` would leave behind.
+            "--tmpfs=/data/agent:rw,nosuid,size=1048576",
+            f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
+            image,
+            "--paper=http://paper-router:8767",
+            "--market-import=/run/trade/market-import/market-import/status.json",
+            "--research=http://ledger:8769",
+            f"--allow-host={self.config.domain}",
+            # Research is read in the workstation IDE: this Web refuses the graph and its reads, and serves Paper,
+            # Live and the version picker's line list (docs/plans/remote-execution-plane-only-20261207.zh.md).
+            "--execution-plane",
+        ]
+        if live_socket is not None:
+            args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
         self.docker(*args)
-        if not agent:
-            self.docker("network", "connect", FRONTEND, name)
+        self.docker("network", "connect", FRONTEND, name)
 
     def start(self, name: str) -> None:
         self.checked(name, AGENT if name.startswith(AGENT) else WEB)
@@ -656,16 +642,13 @@ class DockerHost:
         itself there, since the listing reads under that lock (live/state.py reading). `paper` False leaves out
         /api/paper/health: a routed Paper controller that cannot stay up on its own (PaperRelease.serving). /api/lines
         shows the Web reads the research mirror its version picker lists (it serves no research graph to warm)."""
-        self.agent()
         for path in [
             *(["/api/paper/health"] if paper else []),
-            "/api/agent/health",
-            "/api/agent/agents",
             "/api/lines",
             *(["/api/live"] if routed and live else []),
         ]:
             value = self.answer(name, path, routed)
-            if not (value["lines"] is not None if path == "/api/lines" else value.get("ok", value.get("valid", True))):
+            if not (value["lines"] is not None if path == "/api/lines" else value.get("ok", True)):
                 raise ReaderFailure("routed Web" if routed else "Web", path, "not ok")
 
     def warm(self, name: str, protected: dict, paper: bool = True) -> None:
@@ -706,7 +689,8 @@ class DockerHost:
 
     def auth_denied(self) -> None:
         opener = build_opener(ProxyHandler({}))
-        for path in ("/api/paper/health", "/api/agent/health", "/api/live"):
+        # Execution-plane paths only: an unauthenticated request never reaches Paper, the line list or Live.
+        for path in ("/api/paper/health", "/api/lines", "/api/live"):
             try:
                 with opener.open(Request(f"https://{self.config.domain}{path}"), timeout=15) as response:
                     status = response.status

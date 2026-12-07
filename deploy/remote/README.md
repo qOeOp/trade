@@ -8,15 +8,15 @@ and updates it by hand, or forks the repository and changes those names in the f
 
 ## How a version reaches the host
 
-The [continuous Web release plane](../../docs/plans/remote-continuous-delivery.zh.md) runs the Web, its
-single Agent writer, its Live control and the Paper controller, and publishes admitted versions without recreating Paper
+The [continuous Web release plane](../../docs/plans/remote-continuous-delivery.zh.md) runs the Web, its Live control and the Paper controller (no Agent: research and its chat
+stay on the workstation), and publishes admitted versions without recreating Paper
 runs or strategy containers; the long-lived compose services (the ledger mirror, market import, the Docker API proxy,
 the routers, OAuth2 Proxy and `edge`) follow each version's definition while no Paper operation is in progress and
 Live is idle ([Compose services](#compose-services)). A merge to `main` is not a release: only a version tag
 ([`CHANGELOG.md`](../../CHANGELOG.md)) moves this host, and each version is released by its own control code
 ([Release control code](#release-control-code)). Bootstrap the plane once on a new host with
 `sh deploy/remote/install-release.sh`, after the whole-project `up` below (step 6). It hands control to the newest
-admitted version, whose control creates the first Paper controller, Live control, Web and Agent, starts the internal Web and
+admitted version, whose control creates the first Paper controller, Live control and Web, starts the internal Web and
 Paper routers that OAuth2 Proxy forwards to, waits until the first release is ready behind the OAuth
 allowlist, then enables `trade-release.timer`. Web switches reload the internal proxy.
 
@@ -41,7 +41,7 @@ backs up completion events when third-party checks finish late. Candidates draw 
 must answer its line list (`/api/lines`, what its version picker lists) and its service health, then pass routed health, authentication, container-identity and data-progress checks.
 
 The [Paper release](../../docs/plans/paper-continuous-delivery.zh.md) publishes the admitted service and
-runtime digests inside the Web release of the same version: a version moves Web, Agent, Live control and the Paper
+runtime digests inside the Web release of the same version: a version moves Web, Live control and the Paper
 controller together, or none of them. After the Web candidate starts, it warms a read-only controller, pauses new
 writes while draining the existing lifecycle lock, then switches the Paper API, so the Web candidate warms and is
 observed against the Paper controller of its own version. Only new starts wait until the Web commits; the Paper
@@ -76,7 +76,7 @@ says the version waits and why, one Telegram notice says the same, and the next 
 pending at the start of a tick (an interrupted release) still marks its version. A pending transaction is recovered before
 any new selection. Paper keeps its own recovery journal beside the Web's (one `failed/` marker covers the
 version), with starts kept paused until commit so rollback never replaces a newly started account. Unknown independent routing/Agent changes stop automatic operations and preserve
-the journal for the operator. After a settled tick the two newest good containers of each kind (Web, Agent, Paper controller,
+the journal for the operator. After a settled tick the two newest good containers of each kind (Web, Paper controller,
 Live controller: the routed version and the previous one) and the newest failed one stay, older stopped ones are removed, and so are IDE and service images no container
 uses (and old docker-api images), since they can be pulled again by digest. A Live controller also stays while its Web
 remains, and its `live/<revision>/` directory goes with it. A runtime image goes when no container uses it, neither a
@@ -173,7 +173,7 @@ by what the env file changed since, until a version recreates it. A recreate is 
 seconds later. The release pulls and checks the service and docker-api digests before (this repository, amd64);
 compose pulls an image the definition pins by digest (Caddy, OAuth2 Proxy) when the host lacks it.
 
-What each one interrupts: the ledger, a short outage of ledger reads for the Web, Agent, Paper controller and Live
+What each one interrupts: the ledger, a short outage of ledger reads for the Web, Paper controller and Live
 control (the Paper database and the research mirror live in `$TRADE_DATA/dolt` and the `trade-dolt-data` volume and
 survive it); `docker-api`, the Paper controller's Docker calls (its run list, starts, stops, resumes and seals refuse
 with `RUNTIME_UNAVAILABLE` and its seal loop skips a round), while running runs go on, since their runner and egress
@@ -219,7 +219,7 @@ included. Each revision gets `live/<revision>/configuration.json` (a `live-contr
 it: the custody root, the research reader `/var/lib/trade-release/profiles/research.json` each tick writes, the
 market directory `$TRADE_DATA/market` mounted read-only for the contract terms, the admitted runtime and its socket)
 and `live/<revision>/socket/`. Web mounts only that socket directory read-only and keeps `--live-router=ide-router`;
-Agent, Paper and the browser never mount the custody root. The control mounts the custody root at the same path
+Paper and the browser never mount the custody root. The control mounts the custody root at the same path
 and the release state read-only. It runs as root with every capability dropped but `DAC_READ_SEARCH`, which reads
 the root-only (0700) release state and the private reader metadata: Docker gives a non-root `--user` none of the
 capabilities it adds. A run's runner and egress containers and the daily comparison run as the same user. The
@@ -271,15 +271,15 @@ explicit request recovery for an uncertain response instead of submitting anothe
 The release tick sends to the same chat, from the host, what fails outside Live: a tick that failed; an admitted
 version that waits before its new data generation ([above](#a-version-that-starts-a-new-data-generation)), and each
 Paper run its cutover ends; a routed Web
-that does not answer, or whose Live control, Agent or Paper controller health fails through the router; a
+that does not answer, or whose Live control or Paper controller health fails through the router; a
 `ledger` or `market-import` container that is unhealthy, whose last exit was out of memory, or that restarted (sent
 at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps, which stop both, until the tick that
 starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
 failed for 30 minutes or whose origin history changed elsewhere (read through the routed Web; not while the admitted
 version, of another line than the routed one, waits for its new data generation, for Live included, since `main` then
 holds the new line's ledger and the old line's mirror has no writes of its own to publish). On each tick that
-releases nothing it also compares the host with the routed version's admitted record: its Web, Agent, Paper
-controller and Live control by revision label, image digest and route, and each running compose service by that
+releases nothing it also compares the host with the routed version's admitted record: its Web, Paper
+controller and Live control by revision label, image digest and route, that no Agent runs, and each running compose service by that
 version's definition. One notice per version says `vX.Y.Z live: N/N services on <revision>` with the Web revisions
 kept for a return by hand, what that tick cleaned and the `failed/` markers, or names each part that differs. Each
 is sent once while it lasts and again only after it cleared; `/var/lib/trade-release/notices.json` records what was sent. It reads the token file under `LIVE_ROOT`;
@@ -354,9 +354,8 @@ not a tested capacity result; do not change an existing deployment's cap without
    separate, empty `paper` execution database (`ledger/paper.sql`); the Paper controller gets that database's
    accounts and the mirror's reader, never the service administrator. `TRADE_RESEARCH_ORIGIN` must name a research ledger already
    published from a workstation ([First start](../README.md#first-start)): the mirror fetches only its `main`, the
-   ledger in use. The mirror never publishes. The
-   Agent chat runs inside the IDE and is reached only through the same authenticated HTTPS entry. Its provider
-   settings and chats persist in the dedicated `trade-ide-agent` volume; configure a provider in the Agent panel.
+   ledger in use. The mirror never publishes. This host
+   runs no Agent chat; it is the workstation IDE's.
 5. Start the ledger, the Docker API proxy, OAuth2 Proxy and `edge`. Relative compose paths are resolved against
    `deploy/compose.yaml`, the first compose file. `up` waits until the mirror has fetched the research ledger.
 
@@ -448,7 +447,7 @@ word (AGENTS.md). A workstation without the alias cannot read this host: say so 
 unexamined) rather than guess an address.
 
 Every long-lived container on this host logs to the host journal through Docker's `journald` driver, tagged with
-its container name: the release's Web, Agent, Paper controller and Live control containers (`deploy/release_host.py`
+its container name: the release's Web, Paper controller and Live control containers (`deploy/release_host.py`
 `contained`), the compose services ledger, market-import and docker-api, and the routers, OAuth2 Proxy and Caddy
 (`compose.yaml`, `cd.compose.yaml`, `paper-cd.compose.yaml` here). So a container's log outlives the container: a
 release recreates and prunes containers, and the log of one removed is still there. `journalctl -t <container>` reads
@@ -490,7 +489,14 @@ keep the runtime image and controller they started with. The compose services fo
 version like any other ([Compose services](#compose-services)). 0.x keeps no compatibility between versions, so a revision
 may not read what a later one wrote; a revert that needs the ledger rewound is a destructive write for the user to decide.
 A target that failed stays in `/var/lib/trade-release/failed/` until a later version is routed, and the two newest
-good Web, Agent and controller containers stay on the host for inspection.
+good Web and controller containers stay on the host for inspection.
+
+Around the release that drops the Agent (the execution plane's S3): a release of a version before it that was
+interrupted after it started its new Agent leaves a journal whose `agent_before` is the old Agent. If a newer version's
+control recovers it, the recovery stops with "Agent has an independent change", since no version since starts an Agent
+and that new one is neither. With the timer [paused](#pausing-releases), stop that Agent
+(`docker stop --time 20 trade-release-agent-<the journal's candidate revision>`) and start the timer: the next tick
+rolls the release back and starts the old Agent again.
 
 ### Returning to the previous version by hand
 
@@ -499,7 +505,8 @@ admitted. The host keeps the previous version's containers (`KEPT_RELEASES`, `Re
 rolls a version back when it finds both journals open with the Web route on the candidate, the state of a crash
 just before the Web journal is removed (`Release._recover` after `PaperRelease.recover`; test
 `test_a_crash_before_the_web_journal_is_removed_rolls_both_back`). To return by hand, put the host in that state and
-let the next tick's recovery do the rest: it routes the previous Web, Agent, Live control and Paper controller back
+let the next tick's recovery do the rest: it routes the previous Web, Live control and Paper controller back (and
+starts the Agent of a version before the release host dropped it, when named)
 with its own health, authentication and lock checks, persists `router/active.json`, writes `failed/<revision>` so
 `GitSource.choose` never selects the version again, and stops the bad version's containers. Below, `NEW` is the bad
 version's commit and `OLD` the previous one.
@@ -520,8 +527,10 @@ version's commit and `OLD` the previous one.
    docker ps -a --filter name=trade-release-agent- --format '{{.CreatedAt}}  {{.Names}}' | sort -r
    ```
 
-   Every version replaces the Agent: `AGENT` is the newest Agent container other than `trade-release-agent-NEW` whose
-   revision has no failed marker.
+   No version since the execution plane's S3 runs an Agent here
+   ([plan](../../docs/plans/remote-execution-plane-only-20261207.zh.md)). Only when `OLD` is a version before it does
+   `AGENT` name one: the stopped `trade-release-agent-` container the release that left `OLD` stopped (the newest one
+   without a failed marker; it stays while `OLD`'s Web does). Otherwise leave `AGENT` out.
 4. As root, from the running control's code, freeze new Paper starts on `NEW`'s controller and write the two journals
    in the formats `PaperRelease.switch` and `Release.journal` write, after the checks `Release.journal` makes. Paper's
    journal goes first: alone, the next tick rolls Paper forward again, since the Web route already names `NEW`
@@ -529,11 +538,11 @@ version's commit and `OLD` the previous one.
 
    ```sh
    cd "$(readlink -f /var/lib/trade-release/control/current)"
-   python3 - NEW OLD AGENT <<'EOF'
+   python3 - NEW OLD [AGENT] <<'EOF'
    import fcntl, sys
    from deploy.paper_host import PAPER, PaperHost
    from deploy.release_host import AGENT, WEB, Config, DockerHost, durable_json
-   new, old, agent = sys.argv[1:4]
+   new, old, *agent = sys.argv[1:4]
    config = Config.installed()
    web, paper = DockerHost(config), PaperHost(config)
    with (config.state / "lock").open("a") as lock:
@@ -545,12 +554,14 @@ version's commit and `OLD` the previous one.
            raise SystemExit("the routes do not name NEW")
        web.checked(WEB + old)
        paper.checked(PAPER + old)
-       web.checked(agent, AGENT)
+       for name in agent:
+           web.checked(name, AGENT)
        paper.known({PAPER + new})
        paper.persist_route(PAPER + new, "starts")
        paper.switch(PAPER + new, "starts")
        durable_json(config.state / "paper-transaction.json", {"candidate": PAPER + new, "previous": PAPER + old})
-       durable_json(config.state / "transaction.json", {"candidate": WEB + new, "previous": WEB + old, "agent_before": agent})
+       durable_json(config.state / "transaction.json", {"candidate": WEB + new, "previous": WEB + old,
+                                                         **({"agent_before": agent[0]} if agent else {})})
    print("Journals written; start trade-release.timer")
    EOF
    ```
@@ -597,6 +608,11 @@ line's recommendation. The research graph and every read behind it (`/api/view`,
 **Version** lists each open line's versions, the recommended one first, for Run paper and Live's launch; a phone has no
 Research tab and picks the same way in Run paper…. Live's launch shows a recommended version's research reading from
 the line list, and none for another version.
+
+It runs no Agent either: no release creates one, and the Web has no `/api/agent/` (the page shows no Agent window). The
+release that moved a host off a version that ran one stopped that Agent and starts it again only when it rolls back;
+the stopped container goes when that version's Web does (`Release.prune`). Its chats and provider settings stay in the
+`trade-ide-agent` volume, which nothing here reads or removes.
 
 It also runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
 are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
@@ -765,5 +781,5 @@ operator's way out; it changes no code and no recovery rule.
    handoff removes the defective control's directory.
 
 Routes and containers stay as the defective control left them. If it failed from its first tick, it released nothing
-and the routed Web, Agent, Live control and Paper controller are still the previous version's; if it released its own
+and the routed Web, Live control and Paper controller are still the previous version's; if it released its own
 version first, the fixed version is released over that one as usual.
