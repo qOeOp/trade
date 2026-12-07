@@ -56,9 +56,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(self.release.transaction.exists())
         self.assertEqual(running, [True], "keep the previous Web alive during observation")
         self.assertFalse(self.host.containers[WEB + A], "stop the previous Web once the candidate committed")
-        self.assertEqual(self.host.agent(), AGENT + B)
+        self.assertIsNone(self.host.agent(), "the release host runs no Agent: the last one is stopped, none created")
+        self.assertNotIn(("create", AGENT + B), self.host.calls)
         self.assertEqual(self.host.protected(), before)
         self.assertTrue(all(name.startswith((WEB, AGENT)) for _, name in self.host.calls))
+        self.host.containers[WEB + A] = True  # the next version, on a host that runs no Agent, journals none
+        self.host.disk = self.host.live = WEB + A
+        self.release.journal(WEB + C, WEB + A, None)
+        self.assertEqual(json.loads(self.release.transaction.read_text()), {"candidate": WEB + C, "previous": WEB + A})
+        self.release.recover()
+        self.assertIsNone(self.host.agent(), "a rollback starts no Agent it did not stop")
 
     def test_failure_before_or_after_switch_restores_agent_and_web_and_blocks_retry(self):
         for failure in ("warm", "observe", "protected"):
@@ -137,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "independent change"):
             self.release.apply(TARGET)
         self.assertEqual(self.host.agent(), AGENT + C)
-        self.assertFalse(self.host.containers[AGENT + B])
+        self.assertNotIn(AGENT + B, self.host.containers)
         self.assertTrue(self.release.transaction.exists())
 
     def test_independent_routes_during_recovery_warmup_or_final_observation_are_preserved(self):
@@ -509,7 +516,7 @@ class InstallTests(unittest.TestCase):
         self.live.socket.side_effect = IdleLive(self.host).socket
         self.release = Release(self.host, self.github, live=self.live)
 
-    def test_a_new_host_gets_the_admitted_builds_controller_live_control_web_and_agent_with_routes(self):
+    def test_a_new_host_gets_the_admitted_builds_controller_live_control_and_web_with_routes(self):
         order = []
         self.paper.persist_route.side_effect = lambda name: order.append(("paper route", name))
         self.paper.create_controller.side_effect = lambda name, *args: order.append(("paper create", name))
@@ -518,9 +525,9 @@ class InstallTests(unittest.TestCase):
             getattr(self.live, step).side_effect = lambda *args, step=step: order.append((f"live {step}", *args))
         created = self.host.create
 
-        def create(name, image, agent=False, live_socket=None):
+        def create(name, image, live_socket=None):
             order.append(("create", name, live_socket))
-            created(name, image, agent, live_socket)
+            created(name, image, live_socket)
 
         self.host.create = create
         self.host.start = lambda name: order.append(("start", name)) or self.host.containers.update({name: True})
@@ -529,13 +536,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(order, [("live prepare", None, TARGET),  # creates the custody root
                                  ("paper route", PAPER + B), ("paper create", PAPER + B),
                                  ("live create", WEB + B, TARGET["service"]), ("create", WEB + B, socket),
-                                 ("create", AGENT + B, None), ("paper start", PAPER + B),
+                                 ("paper start", PAPER + B),
                                  ("live start", WEB + B), ("live warm", WEB + B),
-                                 ("start", WEB + B), ("start", AGENT + B)],
+                                 ("start", WEB + B)],
                          "the controller reads its own route to know it is active; the Web reaches a ready control")
         self.paper.create_controller.assert_called_once_with(PAPER + B, TARGET["service"], TARGET["runtime"])
         self.github.require_runtime.assert_called_once_with(B, B)
-        self.assertEqual(self.host.containers, {WEB + B: True, AGENT + B: True})
+        self.assertEqual(self.host.containers, {WEB + B: True}, "no Agent on the release host")
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_install_refuses_an_installed_host_or_an_unadmitted_build(self):
@@ -756,7 +763,7 @@ class PruneTests(unittest.TestCase):
             checked = Release(host, github, live=IdleLive(host))
             checked.prune()
             self.assertEqual(host.prune.call_args.args[4], frozenset(prefix + sha for sha in (B, D)
-                                                                     for prefix in (WEB, AGENT, PAPER, LIVE)))
+                                                                     for prefix in (WEB, PAPER, LIVE)))
             self.assertEqual(sorted(path.name for path in (root / "failed").iterdir()), [C, D],
                              "a newer failed version stays blocked; one whose container stays keeps its marker")
             self.assertEqual(checked.cleaned, [WEB + B, f"failed/{B}"])
@@ -775,8 +782,8 @@ class PruneTests(unittest.TestCase):
             host.managed.return_value = []
             Release(host, Mock(), live=IdleLive(host)).prune()
             paper.return_value.host.runtime.assert_called_once_with(PAPER + A)
-            self.assertEqual(host.prune.call_args.args[:2], ((WEB, AGENT, PAPER, LIVE), {WEB + A, PAPER + A}))
-            self.assertEqual(host.prune.call_args.args[2], {WEB + B, AGENT + B, PAPER + B, LIVE + B})
+            self.assertEqual(host.prune.call_args.args[:2], ((WEB, PAPER, LIVE), {WEB + A, PAPER + A}))
+            self.assertEqual(host.prune.call_args.args[2], {WEB + B, PAPER + B, LIVE + B})
             self.assertEqual(host.prune.call_args.args[3], {runtime}, "the Paper controller's runtime stays")
 
     def test_settled_tick_prunes_and_a_failure_changes_nothing(self):
@@ -787,7 +794,7 @@ class PruneTests(unittest.TestCase):
             paper.return_value.host.disk_route.return_value = PAPER + A
             release = Release(host, Mock(), live=IdleLive(host))
             release.prune()
-            host.prune.assert_called_once_with((WEB, AGENT, PAPER, LIVE), {WEB + A, PAPER + A}, set(), set(),
+            host.prune.assert_called_once_with((WEB, PAPER, LIVE), {WEB + A, PAPER + A}, set(), set(),
                                                frozenset(), frozenset())
             host.prune.side_effect = RuntimeError("docker rm failed")
             release.prune()
@@ -818,13 +825,20 @@ class PruneTests(unittest.TestCase):
             host = Mock(state=root)
             host.disk_route.return_value = WEB + B
             paper.return_value.host.disk_route.return_value = PAPER + A
-            host.managed.side_effect = lambda prefix: [WEB + B, WEB + C] if prefix == WEB else []
+            host.managed.side_effect = lambda prefix: ({WEB: [WEB + B, WEB + C], AGENT: [AGENT + C, AGENT + D, AGENT + B]}
+                                                        .get(prefix, []))
+            host.inspect.side_effect = lambda name: {"running": name == AGENT + B}
+            host.prune.return_value = []
             live = Mock()
             live.runtimes.return_value = {"ghcr.io/qoeop/trade-runtime@sha256:" + "f" * 64}
-            Release(host, Mock(), live=live).prune()
+            release = Release(host, Mock(), live=live)
+            release.prune()
             prefixes, active, failed, runtimes, *_ = host.prune.call_args.args
             self.assertEqual(runtimes, live.runtimes.return_value)
-            self.assertEqual(prefixes, (WEB, AGENT, PAPER, LIVE))
+            self.assertEqual(prefixes, (WEB, PAPER, LIVE))
+            # A stopped Agent of a version before S3 goes with its Web; one whose Web stays, or a running one, stays.
+            host.docker.assert_called_once_with("rm", AGENT + D)
+            self.assertIn(AGENT + D, release.cleaned)
             self.assertEqual(active, {WEB + B, PAPER + A, LIVE + B, LIVE + C})
             self.assertIn(LIVE + D, failed)
             live.prune.assert_called_once_with({B, C})
@@ -992,15 +1006,15 @@ class SelectionTests(unittest.TestCase):
         neither, so its status bar never showed whether the market lags."""
         host = DockerHost(Config())
         host.docker, host.discard_failed = Mock(return_value=""), Mock()
-        for name, agent in ((WEB + B, False), (AGENT + B, True)):
-            host.docker.reset_mock()
-            host.create(name, TARGET["image"], agent=agent)
-            create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
-            mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
-            self.assertEqual((mount in create, "--market-import=/run/trade/market-import/market-import/status.json"
-                              in create), (not agent, not agent))
-            self.assertEqual("--execution-plane" in create, not agent, "the release host's Web serves no research graph")
-            self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
+        host.create(WEB + B, TARGET["image"])
+        create = next(call.args for call in host.docker.call_args_list if call.args[0] == "create")
+        mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
+        self.assertIn(mount, create)
+        self.assertIn("--market-import=/run/trade/market-import/market-import/status.json", create)
+        self.assertIn("--execution-plane", create, "the release host's Web serves no research graph")
+        self.assertFalse(any(arg.startswith("--agent=") for arg in create), "the release host's Web reaches no Agent")
+        self.assertIn("--tmpfs=/data/agent:rw,nosuid,size=1048576", create, "no anonymous volume per Web (deploy/Dockerfile VOLUME)")
+        self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
 
     def test_real_start_boundary_refuses_another_agent(self):
         host = DockerHost(Config())
@@ -1023,12 +1037,11 @@ class SelectionTests(unittest.TestCase):
         """The release host's Web serves no research graph (--execution-plane): readiness shows it reads the research
         mirror the version picker lists, an empty ledger included, and an unreadable one refuses."""
         host = DockerHost(Config())
-        host.agent = Mock()
         answers = {"/api/lines": {"status": 200, "lines": 0}}
         host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
         host.health(WEB + B, routed=True, paper=False)
         asked = [call.args[1] for call in host.probe.call_args_list]
-        self.assertEqual(asked, ["/api/agent/health", "/api/agent/agents", "/api/lines", "/api/live"])
+        self.assertEqual(asked, ["/api/lines", "/api/live"], "no Agent to probe on the release host")
         self.assertFalse(any("/api/view" in path for path in asked))
         for refused in ({"status": 409}, {"status": 200, "lines": None}):
             answers["/api/lines"] = refused
@@ -1592,12 +1605,28 @@ class ReaderDiagnosisTests(unittest.TestCase):
 
     def test_a_routed_web_health_failure_names_the_reader_path_and_status(self):
         host = DockerHost(Config())
-        host.agent = Mock()
         host.probe = Mock(side_effect=lambda name, path, routed=False:
-                          {"status": 503} if path == "/api/agent/health" else {"status": 200, "ok": True})
+                          {"status": 503} if path == "/api/lines" else {"status": 200, "ok": True})
         with self.assertRaises(RuntimeError) as raised:
             host.health(WEB + A, routed=True)
-        self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/agent/health: HTTP 503")
+        self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/lines: HTTP 503")
+
+    def test_the_authentication_probe_reads_execution_plane_paths_and_refuses_one_that_answers(self):
+        """S3: the release host runs no Agent, so the public boundary is probed on Paper, the line list and Live,
+        each of which must answer 401 without a login."""
+        host = DockerHost(Config(domain="trade.example.com"))
+        asked, answers = [], {}
+
+        def opened(request, timeout):
+            asked.append(request.full_url)
+            raise HTTPError(request.full_url, answers.get(request.full_url, 401), "", {}, io.BytesIO())
+
+        with patch("deploy.release_host.build_opener", return_value=Mock(open=opened)):
+            host.auth_denied()
+            self.assertEqual(asked, [f"https://trade.example.com{path}" for path in ("/api/paper/health", "/api/lines", "/api/live")])
+            answers["https://trade.example.com/api/lines"] = 403
+            with self.assertRaisesRegex(RuntimeError, "authentication boundary"):
+                host.auth_denied()
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):
         controller = PaperHost(Config(state=Path(tempfile.mkdtemp())))
@@ -1801,7 +1830,7 @@ class SettledHost:
     def __init__(self, state: Path):
         image, service = TARGET["image"], TARGET["service"]
         self.state = state
-        self.containers = {WEB + A: [True, A, image], AGENT + A: [True, A, image], PAPER + A: [True, A, service],
+        self.containers = {WEB + A: [True, A, image], PAPER + A: [True, A, service],
                            LIVE + A: [True, A, service], WEB + D: [False, D, image], LIVE + D: [False, D, service]}
         self.services = {}
         for container in (LEDGER, MARKET_IMPORT, DOCKER_API, "trade-ide-edge-1"):
@@ -1824,8 +1853,8 @@ class SettledHost:
         return {"running": running, "revision": revision, "image": image}
 
     def agent(self):
-        [name] = [name for name, (running, _, _) in self.containers.items() if name.startswith(AGENT) and running]
-        return name
+        found = [name for name, (running, _, _) in self.containers.items() if name.startswith(AGENT) and running]
+        return found[0] if found else None
 
     def managed(self, prefix, running_only=False):
         return [name for name, (running, _, _) in self.containers.items()
@@ -1884,15 +1913,16 @@ class SettledTests(unittest.TestCase):
         (self.release.failed / C).write_text("")
         facts = self.settled([WEB + "0" * 40, "ghcr.io/qoeop/trade-service@sha256:" + "0" * 64])
         self.assertEqual(facts, {f"settled:{A}": (
-            f"v0.5.0 live: 8/8 services on {A[:12]} (Web, Agent, Paper controller, Live control, ledger, "
+            f"v0.5.0 live: 7/7 services on {A[:12]} (Web, Paper controller, Live control, ledger, "
             f"market-import, docker-api, edge). Kept for a return by hand: {D[:12]}. Cleaned this tick: "
             f"trade-release-web-{'0' * 12}, trade-service@{'0' * 12}. Failed markers: {C[:12]}.")})
         self.assertEqual(list(self.settled()), [f"settled:{A}"], "the same fact: sent once (deploy/notices.py)")
 
-    def test_an_agent_of_another_version_is_named(self):
-        del self.host.containers[AGENT + A]
-        self.host.containers[AGENT + D] = [True, D, "ghcr.io/qoeop/trade-ide@sha256:" + "d" * 64]
-        self.assertIn(f"Agent runs {D[:12]}, not this version's", self.settled()[f"settled:{A}:diverged"])
+    def test_a_running_agent_is_named_and_a_stopped_one_kept_for_a_return_is_not(self):
+        self.host.containers[AGENT + D] = [False, D, "ghcr.io/qoeop/trade-ide@sha256:" + "d" * 64]
+        self.assertIn(f"settled:{A}", self.settled(), "the release host runs no Agent: a stopped old one is no difference")
+        self.host.containers[AGENT + D][0] = True
+        self.assertIn(f"Agent of {D[:12]} is running; this version runs none", self.settled()[f"settled:{A}:diverged"])
 
     def test_each_part_off_the_version_is_named(self):
         cases = {
@@ -1901,7 +1931,6 @@ class SettledTests(unittest.TestCase):
             "Paper controller is not routed": lambda: setattr(self.paper.live_route, "return_value", PAPER + D),
             "Live control is stopped": lambda: self.host.containers[LIVE + A].__setitem__(0, False),
             "Live control is not routed": lambda: self.host.containers[LIVE + D].__setitem__(0, True),
-            f"Agent carries revision {D}": lambda: self.host.containers[AGENT + A].__setitem__(1, D),
             "edge differs from the version's definition":
                 lambda: self.host.services["trade-ide-edge-1"].__setitem__("hash", None),
             "ledger differs from the version's definition":
@@ -1914,7 +1943,7 @@ class SettledTests(unittest.TestCase):
                 [(key, text)] = self.settled().items()
                 self.assertEqual(key, f"settled:{A}:diverged")
                 self.assertIn(said, text)
-                self.assertIn("v0.5.0 is routed, but 1 of 8 services do not match its admitted record", text)
+                self.assertIn("v0.5.0 is routed, but 1 of 7 services do not match its admitted record", text)
 
     def test_a_launcher_or_unit_unlike_the_versions_copy_is_named_beside_the_live_notice(self):
         # Doctor 20261122-34: the release service cannot write /opt or /etc, and nothing said a version changed them.
@@ -1950,7 +1979,7 @@ class SettledTests(unittest.TestCase):
 
     def test_an_unread_version_names_the_revision_and_a_newer_admitted_version_says_nothing(self):
         self.host.about = {"status": 502}
-        self.assertIn(f"{A[:12]} live: 8/8 services on {A[:12]}", self.settled()[f"settled:{A}"])
+        self.assertIn(f"{A[:12]} live: 7/7 services on {A[:12]}", self.settled()[f"settled:{A}"])
         self.github.approved.return_value = TARGET  # B is on its way, or failed: its own notices say so
         self.assertEqual(self.settled(), {})
 
