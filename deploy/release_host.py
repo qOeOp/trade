@@ -572,9 +572,6 @@ class DockerHost:
         if live_socket is not None:
             args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]
         args += [
-            # The image declares /data/agent a volume (the workstation's chat service); a tmpfs keeps Docker from
-            # creating an anonymous volume per Web that `docker rm` would leave behind.
-            "--tmpfs=/data/agent:rw,nosuid,size=1048576",
             f"--mount=type=volume,src={MARKET_STATUS},dst=/run/trade/market-import,readonly",
             image,
             "--paper=http://paper-router:8767",

@@ -86,9 +86,9 @@ RUN python3 -c "import sys; sys.path.insert(0, 'ide'); from research_graph impor
 (r.PAGE.parent / r.BUILT_FROM).write_text(r.digest(r.sources()) + '\n'); r.built_page()"
 COPY deploy/entrypoint.sh /usr/local/bin/trade-ide-entrypoint
 
-# The profiles are compose configs here; the chat service's agents and threads live in /data/agent.
+# The profiles are compose configs here. The chat service's agents and threads live in /data/agent, the volume
+# the workstation's compose.yaml mounts there.
 ENV TRADE_LEDGER_HOME=/run/trade/ledgers
-VOLUME /data/agent
 EXPOSE 8765
 LABEL org.opencontainers.image.title="Trade IDE"
 ENTRYPOINT ["trade-ide-entrypoint"]
