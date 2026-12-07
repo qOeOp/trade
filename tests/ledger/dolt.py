@@ -1,7 +1,7 @@
 """Throwaway Dolt services for the ledger package's integration tests; never the active ledger.
 
 Tests find Dolt 2.7.2 through `RESEARCH_DOLT_BINARY` (or `dolt` on PATH) and skip without it.
-A `Service` lives under /tmp with its own profile directory (`TRADE_LEDGER_HOME`), holds one
+A `Service` lives in the test process's scratch directory (removed after the process even when killed) with its own profile directory (`TRADE_LEDGER_HOME`), holds one
 isolated database per `ledger()` call, and `close()` stops it and deletes everything.
 """
 
@@ -25,6 +25,7 @@ from engine.config import RUNTIME_CONTRACT
 from ledger import db, server
 from ledger.strategies import DUTIES
 from shared.errors import Refusal
+from tests.helpers import scratch
 
 
 def _binary() -> str | None:
@@ -130,7 +131,7 @@ class Service:
     """One throwaway Dolt service; each `ledger()` adds an isolated research (or, with `holds`, Paper) database."""
 
     def __init__(self):
-        self.root = Path(tempfile.mkdtemp(prefix="lg-", dir="/tmp"))
+        self.root = Path(tempfile.mkdtemp(prefix="lg-", dir=scratch()))
         self.home = self.root / "home"
         self.service_root = self.root / "s"
         self._environment = patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)})

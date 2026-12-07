@@ -31,7 +31,7 @@ import pymysql
 from ledger import admin, db, publish, server, service, strategies
 from shared import profiles
 from tests.ledger.dolt import BINARY, SERVICE_PORTS, SKIP, Service, service_port, source
-from tests.helpers import refused, tempdir
+from tests.helpers import refused, scratch, tempdir
 
 
 # A first start of line v9 in its own process, which kills itself at one point: argv is that point, then
@@ -81,7 +81,7 @@ class RunTests(unittest.TestCase):
         archived line's branch beside it."""
         cls.source = Service()
         try:
-            cls.remotes = Path(tempfile.mkdtemp(prefix="or-", dir="/tmp"))
+            cls.remotes = Path(tempfile.mkdtemp(prefix="or-", dir=scratch()))
             ledger = cls.source.ledger("research")
             strategies.publish_candidate(ledger, source("cloned"), "cloned", "Fixture", "published before the clone")
             cls.origin = (cls.remotes / "research").as_uri()
@@ -109,7 +109,7 @@ class RunTests(unittest.TestCase):
         shutil.rmtree(getattr(cls, "remotes", "/nonexistent"), ignore_errors=True)
 
     def setUp(self):
-        self.root = tempdir(self.addCleanup, prefix="sv-", dir="/tmp")
+        self.root = tempdir(self.addCleanup, prefix="sv-", dir=scratch())
         self.service_root, self.data, self.backups = self.root / "s", self.root / "data", self.root / "backups"
         self.credentials = self.root / "user" / ".dolt"
         (self.credentials / "creds").mkdir(parents=True)

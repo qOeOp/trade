@@ -537,7 +537,7 @@ print(service.ledger().service_root, service.root, flush=True)
 sys.stdin.read()
 """
 
-    def test_a_killed_test_process_takes_its_service_along(self):
+    def test_a_killed_test_process_takes_its_service_and_its_root_along(self):
         # The child is its own owner; server.OWNER spelled out, so a tree without it fails here rather than errs.
         environment = {key: value for key, value in os.environ.items() if key != "TRADE_LEDGER_SERVICE_OWNER"}
         with subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
@@ -554,6 +554,10 @@ sys.stdin.read()
         if server.server_pid(Path(service_root)):
             os.kill(pid, signal.SIGTERM)  # the server this test started, by its process ID
             self.fail(f"Dolt server {pid} outlived the killed process that started it")
+        deadline = time.monotonic() + 30
+        while Path(root).exists() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        self.assertFalse(Path(root).exists(), "the service root outlived the killed process that made it")
 
 
 class UnansweredServiceTests(unittest.TestCase):

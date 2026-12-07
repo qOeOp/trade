@@ -27,7 +27,7 @@ from shared.refusals import CATALOGUE
 from tests.market.directory import directory, seed
 from tests.ledger.dolt import BINARY, SKIP, duty_line
 from tests.registration.world import clean_checkout
-from tests.helpers import tempdir
+from tests.helpers import scratch, tempdir
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,13 +89,13 @@ def _fill_history(profile: dict) -> None:
 class CommandTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.home = Path(tempfile.mkdtemp(prefix="cli-profiles-", dir="/tmp"))  # the profile directory
+        cls.home = Path(tempfile.mkdtemp(prefix="cli-profiles-", dir=scratch()))  # the profile directory
         cls.addClassCleanup(shutil.rmtree, cls.home, True)
         active = {"name": "market", "holds": "market", "kind": "active",  # the default market of the commands below
                   "root": directory(cls.addClassCleanup)["root"]}
         profiles.private_write(cls.home / "market.json", active)
         _fill_market(active)
-        cls.tmp = tempdir(cls.addClassCleanup, prefix="cli-", dir="/tmp")
+        cls.tmp = tempdir(cls.addClassCleanup, prefix="cli-", dir=scratch())
         cls.checkout = clean_checkout(cls.tmp / "checkout")
         cls.env = {**os.environ, "TMPDIR": str(cls.tmp), "TRADE_LEDGER_HOME": str(cls.home),
                    "CLI_STANDIN_CHECKOUT": str(cls.checkout), "RESEARCH_DOLT_BINARY": BINARY}

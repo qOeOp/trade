@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import csv
 import math
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from collections.abc import Callable, Iterable, Mapping
@@ -35,6 +37,30 @@ def assert_refused(test: unittest.TestCase, code: str, call: Callable[..., Any],
     caught = refused(call, *args, **kwargs)
     test.assertEqual(caught.code, code, caught.message)
     return caught
+
+
+# $1 is the owner's process ID, $2 its scratch directory: once the owner is gone and no server whose server.pid lies
+# under the directory runs (each ends with its owner, ledger.server.OWNER), at most 60 s later, the directory goes.
+SCRATCH_REAP = """(while kill -0 "$1"; do sleep 1; done
+ for _ in $(seq 60); do
+   running=; for pid in $(find "$2" -name server.pid -exec cat {} + 2>/dev/null); do kill -0 "$pid" && running=1; done
+   [ -z "$running" ] && break; sleep 1
+ done
+ rm -rf "$2") </dev/null >/dev/null 2>&1 &
+"""
+_scratch: list[Path] = []
+
+
+def scratch() -> Path:
+    """This test process's directory under /tmp (short: a service's socket path must fit) for the roots of the Dolt
+    services it starts. A killed test process never reaches the cleanup that removes a root; a watchdog started with
+    the directory removes it once the process and its servers are gone (#4804)."""
+    if not _scratch:
+        _scratch.append(Path(tempfile.mkdtemp(prefix="tt-", dir="/tmp")))
+        subprocess.run(["/bin/sh", "-c", SCRATCH_REAP, "sh", str(os.getpid()), str(_scratch[0])],
+                       start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=30)
+    return _scratch[0]
 
 
 def tempdir(cleanup: Callable[..., Any], prefix: str | None = None, dir: str | None = None) -> Path:
