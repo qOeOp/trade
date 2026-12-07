@@ -54,7 +54,7 @@ the user, not an option to close the line. Next name the one bottleneck (opportu
 quality, costs, capital use or tail drawdown) and the report slice and measure that show it (such
 as `trade_structure.cycles` or `fee_stress.breakeven_fee_multiple`); when two fit, the first step
 tells them apart. Then weigh two or three approaches inside this line,
-never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list
+never one an earlier `Change of approach.` judgment chose unless you name it and the new evidence. First list, by id in your message,
 `research state`'s `iteration.untouched_duties` and `recommended_default_duties`, and give its `adopted_duties`
 (added against removed): at least one approach changes one of those duties or removes an adopted one, or say
 in one line why none can act on the bottleneck. Each
@@ -75,6 +75,6 @@ judgment whose body begins `Change of approach.`, names the bottleneck, ranks th
 choice, says who chose (`chosen by the Agent` or `chosen by the user`), names each counted run as a
 subject (`--subject trial=N`): that restarts the
 count (SKILL.md). An idea needing more contracts or inputs is a reading there, never an exit. Tell the user once, in that round's message and asking nothing: the reading above, the
-recommended version's readings ([review.md](review.md#readings)), the listed duties by id, the approaches, the one
+recommended version's readings ([review.md](review.md#readings)), the approaches, the one
 chosen and why, and the judgment. Then carry out its first experiment; an approach the user names
 later replaces yours.
