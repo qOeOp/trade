@@ -29,6 +29,7 @@ import pyarrow.compute as pc
 
 from market import files, instrument, series, sources, universe
 from market.sources import DAY, MINUTE
+from engine.config import SYMBOL
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -323,7 +324,7 @@ def _scope(symbols) -> list[str] | None:
     if symbols is None:
         return None
     if (not isinstance(symbols, (list, tuple)) or not symbols or len(set(symbols)) != len(symbols)
-            or any(not isinstance(item, str) or not sources.SYMBOL.fullmatch(item) for item in symbols)):
+            or any(not isinstance(item, str) or not SYMBOL.fullmatch(item) for item in symbols)):
         raise refuse("EMPTY_SYMBOLS",
                      "the engineering symbol allowlist is empty, repeats a contract or names a malformed one",
                      missing=("--symbols",))

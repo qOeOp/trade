@@ -1,5 +1,7 @@
 """The paper daemon (`paper serve`): one Paper database's runs over HTTP, for the trade IDE's Paper panel.
-Candidates and their last research replay are read on the research ledger (default: the active one).
+Candidates and their last research replay are read on the research ledger (default: the active one). The market is
+read only by command line children (`paper defaults`, `paper months`), so this long-lived process holds no market
+reader (pyarrow, numpy, pandas) and no Nautilus (#4901).
 
 It listens on loopback only, or inside a container on the container's own address, which only the
 compose network reaches (docs/plans/paper-compose-deployment.zh.md); the IDE service in front proxies
@@ -36,9 +38,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from deploy.release_host import printed_refusal
-from engine.config import ACCOUNT_CONTRACT, instrument_id
-from ledger import db, paper as records, run_journal, server, strategies
-from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
+from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
+from ledger import db, paper as records, run_journal, server
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records
@@ -58,6 +59,8 @@ ORPHAN_SECONDS = 600  # a declared run with no containers this long after its st
 STREAM_SECONDS = 1.0
 HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
+DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
+MONTHS_SECONDS = 300  # between `paper months` of the same months due that the market day does not hold yet
 COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
 # What a command line child gets of this process's environment: the docker client's and the product's own.
 CHILD_ENV = (*container.DOCKER_ENV, runs.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
@@ -191,6 +194,7 @@ class Daemon:
         self.comparing: dict[int, dict] = {}
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
+        self.month_tries: dict[int, tuple[list[str], float]] = {}  # a run's months due at its last `paper months`, and when
         self.release_route, self.release_name = release_route, release_name
 
     def active(self) -> bool:
@@ -414,13 +418,20 @@ class Daemon:
             self.recovery_failures[paper_id] = exc.body
 
     def write_months(self, run: dict) -> None:
-        """Give a running run each new month's membership file once the market holds that month (runs.write_months)."""
+        """Give a running run each new month's membership file once the market holds that month: `paper months` in a
+        child once the market directory has a month the run lacks (runs.months_due), again after MONTHS_SECONDS while
+        the latest market day does not hold it yet. The controller never loads the market's readers (#4901)."""
+        paper_id = run["paper_id"]
         try:
-            runs.write_months(profiles.market(self.market), runs.run_dir(self.profile, run["paper_id"]),
-                              list(run["symbols"]), f"{run['created_at']:%Y-%m}")
-            self.month_failures.pop(run["paper_id"], None)
-        except (Refusal, OSError, ValueError) as exc:
-            message = f"paper months {run['paper_id']}: {exc}"
+            due = runs.months_due(profiles.market(self.market), runs.run_dir(self.profile, paper_id),
+                                  f"{run['created_at']:%Y-%m}")
+            tried = self.month_tries.get(paper_id)
+            if due and (tried is None or tried[0] != due or time.monotonic() - tried[1] >= MONTHS_SECONDS):
+                self.month_tries[paper_id] = (due, time.monotonic())
+                self.cli("months", "--paper-id", str(paper_id), *self.market_args())
+            self.month_failures.pop(paper_id, None)
+        except (Failure, Refusal, OSError) as exc:
+            message = f"paper months {paper_id}: {exc.body if isinstance(exc, Failure) else exc}"
             if self.month_failures.get(run["paper_id"]) != message:
                 print(message, file=sys.stderr, flush=True)
             self.month_failures[run["paper_id"]] = message
@@ -428,15 +439,9 @@ class Daemon:
     # Reads
 
     def last_config(self, candidate: str) -> dict | None:
-        """The last research replay's contracts the current month's universe holds, and the rest (`outside`)."""
-        with db.read_as_of(self.research_profile) as conn:
-            last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
-        if last is None:
-            return None
-        now = time.time_ns()
-        absent = runs.outside(runs.selection(profiles.market(self.market), None, last["symbols"], now)[1]["membership"],
-                              last["symbols"], now)
-        return last | {"symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}
+        """runs.defaults, read by `paper defaults` in a child (the market's readers stay out of the controller)."""
+        return self.cli("defaults", "--candidate", candidate, "--research-ledger", self.research, *self.market_args(),
+                        timeout=DEFAULTS_SECONDS)["last"]
 
     def journal(self, paper_id: int) -> Journal:
         journal = self.journals.setdefault(paper_id, Journal())
