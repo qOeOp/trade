@@ -176,9 +176,12 @@ def groups(found: list[dict]) -> list[dict]:
             unplaced.append(item)
         else:
             group["exits"].append(item)
-    holders = _Opened(result)
+    held: dict[str, list[tuple[int, dict]]] = {}  # per contract, the groups with a filled entry by fill time, then place
+    filled = [group for group in result if group["entry"] and group["entry"]["filled"]]
+    for group in sorted(filled, key=lambda group: group["entry"]["filled"]["ts_ns"]):
+        held.setdefault(group["instrument"], []).append((group["entry"]["filled"]["ts_ns"], group))
     for item in unplaced:  # an exit that never filled: the position it could close when it was sent
-        group = holders.holder(item)
+        group = _holder(held.get(item["instrument"], []), item)
         if group is None:
             group = {"instrument": item["instrument"], "side": _opposite(item["side"]), "entry": None,
                      "exits": [], "position": None}
@@ -197,32 +200,16 @@ def _sent(item: Mapping) -> tuple:
             item["trigger"] if item["trigger"] is not None else Decimal(-1), item["qty"] or Decimal(0), item["order"])
 
 
-class _Opened:
-    """The groups with a filled entry, per contract, by fill time (then their place among the groups)."""
-
-    def __init__(self, found: list[dict]):
-        self.held: dict[str, list[tuple[int, int, dict]]] = {}
-        for place, group in enumerate(found):
-            entry = group["entry"]
-            if entry is not None and entry["filled"]:
-                self.held.setdefault(group["instrument"], []).append(
-                    (entry["filled"]["ts_ns"], place, group))
-        for held in self.held.values():
-            held.sort(key=lambda item: item[:2])
-
-    def holder(self, exit_: Mapping) -> dict | None:
-        """The latest group opened on the exit's contract and opposite side, before it was sent, that still held its
-        quantity then (of those filled at the same instant, the last among the groups)."""
-        at = exit_["init_ns"] or 0
-        held = self.held.get(exit_["instrument"], [])
-        for _, _, group in reversed(held[:bisect_right(held, at, key=lambda item: item[0])]):
-            if group["side"] == exit_["side"]:
-                continue
-            closed = sum((item["filled"]["qty"] for item in group["exits"]
-                          if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
-            if group["entry"]["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)):
-                return group
-        return None
+def _holder(held: list[tuple[int, dict]], exit_: Mapping) -> dict | None:
+    """The latest group opened on the exit's contract (`held`) and opposite side, before it was sent, that still held
+    its quantity then (of those filled at one instant, the last)."""
+    at = exit_["init_ns"] or 0
+    for _, group in reversed(held[:bisect_right(held, at, key=lambda item: item[0])]):
+        closed = sum((item["filled"]["qty"] for item in group["exits"]
+                      if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
+        if group["side"] != exit_["side"] and group["entry"]["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)):
+            return group
+    return None
 
 
 def _terms_of(order: Mapping | None) -> tuple:
@@ -569,11 +556,6 @@ def _within(closes: Sequence[int], since: int, until: int) -> Sequence[int]:
     return closes[bisect_right(closes, since):bisect_right(closes, until)]
 
 
-def _closes(values: Iterable[int]) -> Sequence[int]:
-    """The closes of a contract's inputs (a list, or a mapping by close), sorted, for _within."""
-    return values.closes if isinstance(values, Sent) else sorted(values)
-
-
 def _gated(group: Mapping, gate: Mapping) -> bool:
     """Live's entry gate (engine.live_connection) changed this group: its run entry was sent after a hold, withdrawn
     or denied at a closed gate, decided as the replay's and filled otherwise, or the replay alone decided an entry Live
@@ -623,7 +605,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     agreed: dict[str, int] = {}  # the decision of the contract's latest agreeing group
     parted: dict[str, int] = {}  # the contract's first difference since its previous agreeing group
     empty: dict = dict.fromkeys((*BAR_KINDS, "sent"), ())
-    sorted_closes: dict[tuple[str, bool], tuple[dict, dict]] = {}
+    sorted_closes: dict[tuple[str, bool], tuple[dict, ...]] = {}  # each contract's closes sorted once, for _within
     for group in compared:
         symbol = symbol_of(group["instrument"])
         first, last = _span(group)
@@ -641,24 +623,17 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
         inputs = found.get(symbol) or empty
         rows = (metered or {}).get(symbol) or empty
         after = held is not None and last >= held
-        if (symbol, after) not in sorted_closes:  # each contract's closes sorted once, for _within
-            listed_in = inputs
-            if after:
-                spans = (interrupted or {}).get(symbol, ())
-                listed_in = {**inputs, "missing": [close for close in inputs["missing"]
-                                                   if not any(lo <= close < hi for lo, hi in spans)]}
-            sorted_closes[symbol, after] = (
-                {kind: _closes(listed_in[kind]) for kind in (*METRIC_KINDS, "unknown", "early", "sent", "side_down")}
-                | {"late_aggregate": sorted(closed for closed, _, _ in inputs["late_aggregate"])},
-                {kind: _closes(rows[kind]) for kind in METRIC_KINDS})
+        if (symbol, after) not in sorted_closes:
+            spans = (interrupted or {}).get(symbol, ()) if after else ()
+            listed_in = {**inputs, "late_aggregate": [closed for closed, _, _ in inputs["late_aggregate"]],
+                         "missing": [close for close in inputs["missing"] if not any(lo <= close < hi for lo, hi in spans)]}
+            sorted_closes[symbol, after] = tuple(
+                {kind: item[kind].closes if isinstance(item[kind], Sent) else sorted(item[kind]) for kind in kinds}
+                for item, kinds in ((listed_in, ("missing", "late", "late_aggregate", "unknown", "side_down", "early", "differing", "sent")), (rows, METRIC_KINDS)))
         bars, metric_rows = sorted_closes[symbol, after]
-        evidence: dict = {"missing_bars": len(_within(bars["missing"], since, last)),
-                    "late_bars": len(_within(bars["late"], since, last)),
-                    "late_aggregate_bars": len(_within(bars["late_aggregate"], since, last)),
-                    "differing_bars": len(_within(bars["differing"], since, last))}
-        evidence |= {"missing_metrics": len(_within(metric_rows["missing"], since, last)),
-                     "late_metrics": len(_within(metric_rows["late"], since, last)),
-                     "differing_metrics": len(_within(metric_rows["differing"], since, last))}
+        evidence: dict = {f"{kind}_bars": len(_within(bars[kind], since, last))
+                          for kind in ("missing", "late", "late_aggregate", "differing")}
+        evidence |= {f"{kind}_metrics": len(_within(metric_rows[kind], since, last)) for kind in METRIC_KINDS}
         listed = [at for item in (bars, metric_rows) for kind in METRIC_KINDS
                   for at in _within(item[kind], since, last)]
         evidence["first"] = utc_text(min(listed)) if listed else None
