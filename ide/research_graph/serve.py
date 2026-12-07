@@ -26,7 +26,8 @@ Every other product read (a trial's report, a version's comparison, a line's sta
 bars, the market directory's contracts, read once per UTC day) is kept by what it was read for in one cache of at most `KEPT` bytes of JSON, least recently used dropped first,
 and the ledger's state `/api/about` gives (`ledger service status`) for the head for up to `STATUS_SECONDS`.
 A head whose history does not continue the one read before (the old head is not in its log: the ledger was replaced) drops every view, failure and read kept for the old history's commits.
-With --execution-plane (the release host) the graph and every read behind it answer RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
+With --execution-plane (the release host) the graph, every read behind it and `/api/market/local` answer
+RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
 
 With an agent URL (the trade IDE's chat service, `ide/agent`), requests under `/api/agent/`
 pass the same Host and cross-site checks and are then forwarded to it as they are, the answer
@@ -106,8 +107,10 @@ GZIP_FROM = 1024  # below this an answer gains little from compressing
 PAPER_TOKEN = "X-Trade-Paper-Token"
 OVERVIEW = "/api/overview/"
 SETUP = "/api/setup/"
-# What an execution-plane Web (the release host) refuses: the graph and every read behind it.
-RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars"})
+# What an execution-plane Web (the release host) refuses: the graph, every read behind it and the Market page's held
+# contracts; it mounts no market directory.
+RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars",
+                            "/api/market/local"})
 ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Paper and Live only; research is read in the workstation IDE"}
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 # What the product's reads other than graphs may keep in memory, as the JSON a page is sent, least recently used dropped first.

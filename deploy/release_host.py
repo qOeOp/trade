@@ -543,9 +543,6 @@ class DockerHost:
             profiles / "paper.json",
             {"name": "paper", "holds": "paper", "kind": None, "database": "paper", "service": "/run/trade/ledger-readers"},
         )
-        durable_json(
-            profiles / "market.json", {"name": "market", "holds": "market", "kind": None, "root": str(self.config.data / "market")}
-        )
 
     def create(self, name: str, image: str, live_socket: Path | None = None) -> None:
         """A release's Web. The release host runs no Agent: research and its chat stay on the workstation
@@ -562,7 +559,7 @@ class DockerHost:
             BACKEND,
             *UNPRIVILEGED,
             # Reader service.json is 0600 under the service UID.
-            # Retain the existing IDE DAC override; every research/market mount stays read-only.
+            # Retain the existing IDE DAC override; every research mount stays read-only.
             "--cap-add",
             "DAC_OVERRIDE",
             "--oom-score-adj",
@@ -573,8 +570,6 @@ class DockerHost:
             f"type=bind,src={self.state / 'profiles'},dst=/run/trade/ledgers,readonly",
             "--mount",
             f"type=volume,src={READERS},dst=/run/trade/ledger-readers,readonly",
-            "--mount",
-            f"type=bind,src={self.config.data / 'market'},dst={self.config.data / 'market'},readonly",
         ]
         if live_socket is not None:
             args += ["--mount", f"type=bind,src={live_socket},dst=/run/trade-live,readonly"]

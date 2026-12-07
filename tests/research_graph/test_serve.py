@@ -1292,7 +1292,7 @@ class SetupForwardTests(unittest.TestCase):
 
 
 class ExecutionPlaneTests(unittest.TestCase):
-    """The release host's Web (--execution-plane) refuses the research graph and its reads in words, draws nothing, and
+    """The release host's Web (--execution-plane) refuses the research graph, its reads and the market's held contracts in words, draws nothing, and
     still lists the lines and their recommendations for picking a version to run."""
 
     def setUp(self):
@@ -1301,7 +1301,7 @@ class ExecutionPlaneTests(unittest.TestCase):
         self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), execution=True))
 
     def test_research_reads_are_refused_and_lines_and_readings_answer(self):
-        for path in sorted(serve.RESEARCH_READS) + ["/api/view?line=line"]:
+        for path in sorted(serve.RESEARCH_READS | {"/api/market/local"}) + ["/api/view?line=line"]:
             with self.subTest(path=path):
                 answer = ask(self, self.server, "GET", path)
                 self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
