@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import urllib.error
 import urllib.parse
 
-from deploy import generation
+from deploy import generation, update
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
@@ -80,7 +80,7 @@ class PaperTests(unittest.TestCase):
             # Not a new data generation (no ledger yet): the runner refuses the update.
             with patch("deploy.update.services", return_value={}), \
                     patch("deploy.update.channel_source", return_value=(source, "deploy")), \
-                    patch("deploy.update.records", return_value=iter(())), \
+                    patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
                     patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
                     redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
                 main(["--env", str(env), "--arch", "arm64"], docker)
@@ -107,6 +107,33 @@ class PaperTests(unittest.TestCase):
             resolve.assert_not_called()
             self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
+
+    def test_another_versions_update_code_decides_its_move(self):
+        """#4936: the checkout's deploy/*.py decide a move only when they are the admitted version's own."""
+        code = Path(update.__file__).resolve().parent
+        files = {path.name: path.read_text() for path in code.glob("*.py")}
+        args = Mock(env=Path("deploy/.env"), channel="deploy", revision=ADMITTED, arch=None, check=True)
+        for changed in (False, True):
+            theirs = {**files, "update.py": files["update.py"] + "# newer\n"} if changed else files
+            source = Mock()
+            source.git.side_effect = lambda *argv, raw=False: (" ".join([*theirs, "compose.yaml"]) if argv[0] == "ls-tree"
+                                                                 else theirs[argv[1].rsplit("/", 1)[1]])
+            seen = {}
+
+            def run(command, cwd, env, check):
+                seen.update(command=command, env=env[update.HANDED],
+                            code={path.name: path.read_text() for path in (Path(cwd) / "deploy").iterdir()})
+                return Mock(returncode=4)
+
+            with self.subTest(changed=changed), patch("deploy.update.subprocess.run", run), redirect_stdout(io.StringIO()):
+                self.assertEqual(update.hand_off(source, "deploy-ready", args), 4 if changed else None)
+                if changed:
+                    self.assertEqual(seen["code"], theirs, "the version's own deploy/*.py, nothing else")
+                    self.assertEqual(seen["env"], ADMITTED)
+                    self.assertEqual(seen["command"][-5:], ["--channel", "deploy", "--revision", ADMITTED, "--check"])
+                    self.assertEqual(seen["command"][seen["command"].index("--env") + 1], str(Path("deploy/.env").resolve()))
+                else:
+                    self.assertEqual(seen, {})
 
     def test_the_controller_lists_its_open_runs_and_stops_each_through_its_own_route(self):
         listing = {"runs": [{"paper_id": 7, "candidate": "c7", "state": "running"},
@@ -619,7 +646,7 @@ class MainTests(unittest.TestCase):
                 patch("deploy.update.services", return_value={"ledger": {
                     "state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}}), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
-                patch("deploy.update.records", return_value=iter(())), \
+                patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
                 patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
                 patch("deploy.update.urllib.request.urlopen", hub), redirect_stdout(io.StringIO()):
             main(["--env", str(env), "--arch", "arm64"], docker)
