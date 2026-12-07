@@ -314,24 +314,20 @@ def _locked(cursor, profile: db.LedgerProfile, timed) -> None:
                      f"{PUBLISH_WAIT} s; nothing was published", missing=(serial,))
 
 
-def _timer(seconds: dict):
+def _session(profile: db.LedgerProfile, config: dict | None, step, tracked: bool = False) -> dict:
+    """Run `step(cursor, url, head, timed)` on an admin connection holding the database's publish lock, after the
+    remote, its host, `main`'s tracking (`tracked`) and the ledger's line are checked; `step` returns the result's
+    own fields. `seconds` of the result is the wall time of each stage (waiting for the lock, the pushes, the
+    fetches)."""
+    seconds = dict.fromkeys(("lock", "push", "fetch"), 0.0)
+
     def timed(stage: str, call, *args):
         start = time.monotonic()
         try:
             return call(*args)
         finally:
             seconds[stage] += time.monotonic() - start
-    return timed
 
-
-def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
-    """Push the branch and check by a fetch that the remote's head contains the local one read before the
-    push, holding the database's publish lock. `head` of the result is the remote's head after that check;
-    `seconds` is the wall time of each stage (waiting for the lock, the branch push, the fetches). The first
-    publication to a remote without `main` pushes the ledger's line tag first. `config` is the service's while a
-    first start has not written its service.json."""
-    seconds = dict.fromkeys(("lock", "push", "fetch"), 0.0)
-    timed = _timer(seconds)
     conn = server.admin(profile, config)
     try:
         with conn.cursor() as cursor:
@@ -340,35 +336,44 @@ def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
                 raise refuse("REMOTE_UNSET", f"{profile.database} has no {server.REMOTE} remote", missing=(server.REMOTE,))
             _allowed(profile, url)
             _locked(cursor, profile, timed)
-            if other := [branch for branch in _tracked(cursor) if branch != db.BRANCH]:
+            if tracked and (other := [branch for branch in _tracked(cursor) if branch != db.BRANCH]):
                 raise refuse("PUBLISH_FAILED", f"{profile.database} tracks {', '.join(other)} of {url}; this version "
                              f"publishes line {LINE} only as {db.BRANCH}, so nothing was published", missing=(url,))
             _own_line(cursor, profile)
-            head = _local_head(cursor)
-            before = _remote_head(cursor)
-            # A head another publish has pushed is confirmed by a fetch, and so is a remote never fetched yet.
-            published = timed("fetch", _fetch, cursor, url) if before in (head, None) else before
-            if published != head:
-                rejected = None
-                try:
-                    if published is None:
-                        timed("push", _push, cursor, profile, url, TAG)
-                    timed("push", _push, cursor, profile, url, PUSHED)
-                except Refusal as exc:
-                    if exc.code != "PUBLISH_REJECTED":
-                        raise
-                    rejected = exc
-                published = timed("fetch", _fetch, cursor, url)
-                if not _contains(cursor, published, head):
-                    if rejected is not None and published is not None and not _ancestor(cursor, published, head):
-                        raise rejected
-                    raise refuse("PUBLISH_FAILED", f"the head of {db.BRANCH} at {url} is {published or 'missing'}, "
-                                 f"which does not contain {head}", missing=(url,))
+            result = step(cursor, url, _local_head(cursor), timed)
     finally:
         conn.close()  # also releases the publish lock
-    return {"database": profile.database, "remote": url, "branch": db.BRANCH, "line": LINE, "head": published,
-            "previous_head": before,
+    return {"database": profile.database, "remote": url, "branch": db.BRANCH, "line": LINE, **result,
             "seconds": {stage: round(value, 3) for stage, value in seconds.items()}}
+
+
+def publish(profile: db.LedgerProfile, config: dict | None = None) -> dict:
+    """Push the branch and check by a fetch that the remote's head contains the local one read before the
+    push, holding the database's publish lock. `head` of the result is the remote's head after that check. The
+    first publication to a remote without `main` pushes the ledger's line tag first. `config` is the service's
+    while a first start has not written its service.json."""
+    def step(cursor, url: str, head: str, timed) -> dict:
+        before = _remote_head(cursor)
+        # A head another publish has pushed is confirmed by a fetch, and so is a remote never fetched yet.
+        published = timed("fetch", _fetch, cursor, url) if before in (head, None) else before
+        if published != head:
+            rejected = None
+            try:
+                if published is None:
+                    timed("push", _push, cursor, profile, url, TAG)
+                timed("push", _push, cursor, profile, url, PUSHED)
+            except Refusal as exc:
+                if exc.code != "PUBLISH_REJECTED":
+                    raise
+                rejected = exc
+            published = timed("fetch", _fetch, cursor, url)
+            if not _contains(cursor, published, head):
+                if rejected is not None and published is not None and not _ancestor(cursor, published, head):
+                    raise rejected
+                raise refuse("PUBLISH_FAILED", f"the head of {db.BRANCH} at {url} is {published or 'missing'}, "
+                             f"which does not contain {head}", missing=(url,))
+        return {"head": published, "previous_head": before}
+    return _session(profile, config, step, tracked=True)
 
 
 def replace(profile: db.LedgerProfile, config: dict | None = None) -> dict:
@@ -376,28 +381,15 @@ def replace(profile: db.LedgerProfile, config: dict | None = None) -> dict:
     pushed to that line's branch and checked: its line tag first, so `main` never holds it untagged, then `main`
     forced, then a fetch must show the local head. Only a new ledger's first start calls this (ledger/service.py),
     with the service's `config`: it has written no service.json yet."""
-    seconds = dict.fromkeys(("lock", "push", "fetch"), 0.0)
-    timed = _timer(seconds)
-    conn = server.admin(profile, config)
-    try:
-        with conn.cursor() as cursor:
-            url = server.origin(cursor)
-            if url is None:
-                raise refuse("REMOTE_UNSET", f"{profile.database} has no {server.REMOTE} remote", missing=(server.REMOTE,))
-            _allowed(profile, url)
-            _locked(cursor, profile, timed)
-            _own_line(cursor, profile)
-            head = _local_head(cursor)
-            timed("push", _push, cursor, profile, url, TAG)
-            timed("push", _push, cursor, profile, url, PUSHED, True)
-            published = timed("fetch", _fetch, cursor, url)
-            if published != head:
-                raise refuse("PUBLISH_FAILED", f"after replacing {db.BRANCH} at {url}, its head is "
-                             f"{published or 'missing'}, not {head}", missing=(url,))
-    finally:
-        conn.close()
-    return {"database": profile.database, "remote": url, "branch": db.BRANCH, "line": LINE, "head": published,
-            "replaced": True, "seconds": {stage: round(value, 3) for stage, value in seconds.items()}}
+    def step(cursor, url: str, head: str, timed) -> dict:
+        timed("push", _push, cursor, profile, url, TAG)
+        timed("push", _push, cursor, profile, url, PUSHED, True)
+        published = timed("fetch", _fetch, cursor, url)
+        if published != head:
+            raise refuse("PUBLISH_FAILED", f"after replacing {db.BRANCH} at {url}, its head is "
+                         f"{published or 'missing'}, not {head}", missing=(url,))
+        return {"head": published, "replaced": True}
+    return _session(profile, config, step)
 
 
 # The remote's main read into a scratch Dolt directory with the Dolt CLI: a new line's first start reads the main it
