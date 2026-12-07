@@ -1,1 +1,0 @@
-- The `release-ready` and `release` workflows retry a GitHub API request that fails with a transient server error.

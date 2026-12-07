@@ -46,6 +46,214 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.14 (2026-12-07)
+
+- Breaking: the release-bundle run mode of 0.6.10 is removed; the product runs only from its Git checkout. The upgrade
+  drops `TRADE_RELEASE_COMMIT` and `TRADE_RELEASE_RUNTIME`: a root without `.git` is refused `STALE_CHECKOUT` again
+  whatever they say, research and validation gates always check the checkout against `origin/main`, the default
+  runtime is always the main tag, and the research build checks always read origin's history.
+- `line history` prints flushed progress lines on stderr: the segments it will replay, and each segment's start and
+  end with its outcome and how many are running and queued; its JSON on stdout is unchanged (#4691).
+- CI's skill name check (`skill-names.py`) now refuses a relative Markdown link whose `#fragment` names no heading of
+  the file it points to, in skills and in the package and governance docs, whose relative links it now also checks
+  for a missing file.
+- IDE (fix): `ide.py serve` imports the graph contract (jsonschema) only for `ide.py check`, so serving keeps to the
+  standard library as documented.
+- The Live control's 10 s passes no longer grow with the runs it keeps: an ended run whose resources are removed is
+  read without asking Docker until its lifecycle journal gains a row, and its stop reason is read again only when its
+  journal grows (#4778). The Telegram notifier writes `notify/state.json` only when it changed, and a run that never
+  ends keeps only the sent keys of the fills among its latest 200 order rows (#4779). A Live runner's held and warm-up
+  timers and an entry's account comparison read the open-order indexes instead of building every order the run ever
+  sent (#4780). The Paper reconciliation probes each image's replay code once, whatever contracts are asked (#4781).
+- Paper (fix): a running checkpoint cut takes at most a tenth of the runner's loop (a cut that took d seconds waits
+  9d before the next; a cheap cut still comes every second, the pause's final cut is never put off); a data dispatch
+  reads only the sources that hold a callback; the stop and a recovery parse only the journal lines that can be
+  `resumed` or `bar` lines.
+- `paper compare` and `live compare` keep a run's bars and kline events in compressed pieces on disk and compare one
+  contract at a time, reading its archived minutes when they reach it: a 209-contract, three-day comparison peaked at
+  1083 MiB and now at 33 MiB, with the same comparison.json (#4783)
+- Sealing or deleting a Paper run keeps its directory, and says why, while Docker will not remove its network, so the
+  next round retries it instead of leaving a bridge network behind for good (#4788). A running run's readings read its
+  journal lines once and no longer count missing and late bars they then discard (#4786). `paper compare` and
+  `live paper-compare` read a sealed run's journal from its compressed files on each pass instead of holding it whole;
+  the comparison still holds the run's bars and kline events (#4783).
+- A Paper or Live seal reads the MARK minutes of a contract's held funding settlements in one request per 1500 minutes
+  instead of two per settlement (a kline read no longer asks for the empty page past its range), so a long
+  multi-contract seal holds the Paper lifecycle lock for less time, with the same settlements (#4787)
+- A replay seal reads its exposure report twice instead of five times and builds the equity path once instead of
+  twice, with the same report, daily and cycle rows (#4794)
+- `paper seal` and `paper stop` read the funding settlements Binance published for a run before they take the Paper
+  lifecycle lock, and the capture under the lock reuses those answers, so a long multi-contract seal no longer holds
+  the lock through its MARK requests; the sealed files are the same. `paper stop` writes the run's STOP file even when
+  its runner had already ended, so the run is not resumed between the stop and the seal (#4787)
+- A replay's capital observation finds the positions closed since the last label from those open at it, reading every
+  closed position ID only when a position opened and closed between two labels; it read them at every close, so its
+  time grew with the square of the run's positions (#4789). A replay's completed warm-up drops its histories and
+  settlements as Paper's and Live's do instead of holding them for the whole run (#4790), and the replay no longer
+  holds the history timestamps and funding settlements it planned with while it streams; `first_start` returns the
+  earliest minute when it qualifies without gathering every later candidate first (#4792).
+- Replay (fix): SIGTERM on `line history` now stops its running stages and removes its shared `/tmp` exports as
+  SIGINT does, and an interrupted runtime probe (`runtime-probe-*`, `runtime-layout-*`) is killed by name, not left
+  running (#4791).
+- Replay (fix): `line history` reads each research run's coverage receipt once, not twice per segment, and
+  `line close` / `line history` plan the test with one trial query and one coverage computation per distinct
+  selection and required data; the plan is unchanged (#4793).
+- On the phone, a second finger on the Live Stop hold button now cancels the hold, as the button says; before, the
+  1.5 s countdown kept running and could still stop the run (#4796).
+- A Dolt server that `ledger service run` or `ledger mirror` starts while `TRADE_LEDGER_SERVICE_OWNER` names a process
+  now stops once that process is gone, as one `ledger service start` starts already did (#4804); without it, as on
+  a host or under compose, nothing changes. `ledger temp`'s help says its service runs until `ledger service stop
+  --ledger <profile>`, and research-round says to stop a temporary ledger once its probe is done.
+- `market follow` runs each round in a process of its own that exits with the round, so the import service gives
+  the round's memory back while it waits for the next one (#4822).
+- The remote deployment's ledger runs its Dolt server with `GOMEMLIMIT=768MiB`, so it no longer keeps a heap near its
+  2 GiB cap for a ledger of a few hundred MiB (#4823).
+- Replay (fix): a replay builds aggregated time bars (`…-LAST-INTERNAL@1-MINUTE-EXTERNAL`) with Paper's and Live's
+  5 s build delay, so all three stamp such a bar at its bucket's end plus 5 s; a replay used to stamp it at the end,
+  and a source that took the bucket or day from `ts_event - 1` decided differently in Paper and Live. Its decisions on
+  those bars, and the orders they send, are now stamped 5 s later than in an earlier version's replay (#4825).
+- `live compare` and the daily Live comparison read the evidence pack's market rows from its file on each pass instead
+  of holding them, and keep of its bars for funding only each contract's latest close before each position event: a
+  60-contract, three-day pack peaked at 949 MiB and now at 192 MiB, with the same comparison.json (#4826)
+- The IDE agent's provider requests check the addresses a host resolves to in the connection's own lookup, so a
+  host whose DNS answers a public address to the check and a local one to the connection (DNS rebinding) no longer
+  reaches this machine (#4834).
+- The Live page's closing history test read (`GET /api/live/candidates/<id>/<rev>/history`) runs in a `live
+  web-command` child (action `history`) that marks itself first for the kernel's OOM killer, one at a time, instead
+  of in the `live serve` control: a heavy read no longer OOM-kills the 768 MiB Live controller and its maintenance,
+  notification and comparison threads (#4840).
+- Ledger (fix): an operation ID reused with another request is refused `OP_ID_CONFLICT` instead of replayed:
+  `paper start` now compares `--duration-seconds`, `candidate publish` the description and difference (a republish
+  of the same source with another description is now refused `SOURCE_EXISTS` rather than replayed), and
+  `market lifecycle` the bundle and its content.
+- Ledger (fix): `ledger init --service-root` takes an existing empty directory and refuses `PATH_EXISTS` for one
+  that holds files but no service, instead of crashing with `FileExistsError`.
+- Replay (fix): a run comparison finds the position an unfilled exit could close, and the bar inputs within each
+  differing group's span, by sorted lookups instead of a scan of every group and every bar; a candidate comparison
+  report's split or merged trades are set apart without a list scan. Outputs are unchanged.
+- The phone's Market tab, and the desktop's Market page opened during startup, read the snapshot at once instead of
+  showing empty tiles until the next half-minute poll (#4850).
+- The IDE's Run again, Continue, Resume, Open Recovery and Sign in with GitHub actions are drawn in the link blue,
+  which holds 4.5:1 on their surfaces in both themes, and `check-rules.mjs` refuses `text-primary` as a text colour (#4849).
+- The research-chain site's build refuses a change that leaves PP Supply Mono, as the IDE's checks do (#4853).
+- The `release-ready` and `release` workflows retry a GitHub API request that fails with a transient server error.
+- product-doctor's `doctor.py scan` now counts a finding's item when its `Source / lens` line names `ITEM/SCENARIO`, and
+  `lenses.md`'s full-audit scenarios also name trades, validation, ledger, ide, deploy, live and export paths.
+- Market (fix): `market init` refuses a `--root` that is, or lies under, a broken symbolic link or a file as
+  `MARKET_EXISTS` instead of crashing with an unhandled `FileExistsError` or `NotADirectoryError`.
+- `market lifecycle` keeps a delisting whose settlement falls after the stored data end. When no notice states a
+  clock 0 to 10 minutes before a contract's last stop (no trade after it), delisting notices naming the contract,
+  published before that stop, whose every clock after their publication lies after it and at most a day later, give
+  the span its PRE_CLOSE (the first one's publication) and a CLOSE at the data end, the clock the export derived
+  before, citing those notices. Before, such a span got only the derived CLOSE with no PRE_CLOSE, so a causal
+  strategy could not leave it (AERGOUSDT 2026-07-24: settled at 06:30, data ends at 00:00). A position or order still
+  open at the CLOSE stays invalid. Every other case is unchanged; bundles already written stay as they are (#4677).
+- The IDE's rule check refuses a font family token that does not start with PP Supply Mono, a missing Supply face
+  or font file, and a font family written anywhere else (a `font-family`, a `font` shorthand, a canvas font string,
+  a `font-[…]` class); the repository name check now also reads AGENTS.md, CONTRIBUTING.md, SECURITY.md and
+  `.agents/README.md`; CONTRIBUTING.md and CHANGELOG.md no longer link `changelog.d/`, which a release empties (#4704).
+- `line history --market-day` at a day later than the line's own loads `lifecycle-<that day>` for a run whose
+  recorded bundle it extends (it cites every notice of the recorded one), so notices recorded after the line's day
+  reach its closing test; the history trial's `lifecycle_bundle` and export name the bundle it loaded. A later day
+  whose bundle does not extend the run's is still refused `LIFECYCLE_INPUT` (#4676).
+- The quote import derives a contract's month one stored row group at a time instead of mapping the month's aggTrades
+  file and holding each day whole: BTCUSDT 2021-06 (103M trades) peaked at 0.93 GB resident instead of 3.35 GB, under
+  `market-import`'s 3 GB cap, with byte-identical quote files. A day's refusal is still the first of sequence gap,
+  time reversal, non-positive price and scale loss, whichever row group holds it (#4680).
+- Live's account observations weigh the same for any number of contracts: each reads every contract's settings
+  (`symbolConfig`) and mark (`premiumIndex`) in one request instead of one per contract, so an entry's, a comparison's
+  or a connected start's observation weighs 117 of Binance's 2 400 a minute. Each contract's commission rate is read
+  once a process, at its start's read and before that read's account, and later observations record it again (#4682).
+- An account observation's 30 s (`LIVE_OBSERVATION_STALE`) count from its first read: the wait for room in Binance's
+  minute before it, at most 60 s, no longer counts (the owner, 2026-12-07: "授权"). `require_account_mode`'s 30 s on
+  the observation's own age is unchanged. Before, a burst of entries in the minute a warm-up spent its half, or past
+  2 400 a minute, ended the run with `LIVE_OBSERVATION_STALE` (#4713).
+- A market export or archive rerun meeting a stored account long/short ratio above 19999, whose short share rounds to
+  0.0000 at the 4 decimals REST shows, refuses `SOURCE_SHAPE` instead of failing with an uncaught `DivisionByZero`;
+  every other ratio exports as before (#4684).
+- The quote import refuses a day with `INCREMENT_TOO_COARSE` when a buyer-taker trade crosses a stale bid at a price no
+  more than one price increment (the contract's newest), where the rule would have pushed the bid to zero or below; it
+  used to fail later as a generic `CHECK_FAILED` when the file was written, or carry the bad bid silently out of the
+  month before. No stored price is near this case, and every stored quote file derives byte-identically (#4685).
+- `research status` and `research history` no longer stop with a ZeroDivisionError when a run's daily returns are
+  constant and non-zero (such as 0.1 every day): its deflated Sharpe is `null`, as for any constant series. The mean
+  pairwise correlation behind `effective_trials` now leaves out a pair whose side is constant on their common days
+  (two equal constant series read as 1.0 before) (#4686).
+- A Paper start that needs more memory than both the `TRADE_PAPER_MEMORY` budget and the host's room now says to
+  raise `TRADE_PAPER_MEMORY` and free host memory, instead of only freeing host memory, after which the start was
+  still refused (#4687).
+- A refused Paper action in the IDE now shows the steps its refusal names (`next_actions`), commands set as code, under
+  its message: over the page, inside Run paper and in a failed comparison; the Paper service and the page had dropped
+  them, leaving only the code (#4688).
+- `line history --help` gives `--market-day`'s default as the line's own market day, as the command runs, instead of
+  the head (#4692).
+- The release workflow decides about a version's commit main-ready has not admitted once every push run and check of
+  that commit has ended, as main-ready would. It no longer gives up while a late check (the runtime image's `sbom`)
+  is still going after main-ready moved past the commit, nor on a failed `docs-pages` run or a failed run a later run
+  of its workflow superseded; on the commit the run itself started on, it leaves out only its own running check,
+  which before kept it from ever admitting that commit. A commit whose ended checks do not admit it now fails the
+  run at once instead of waiting out the three hours (#4693).
+- `release-ready` also wakes when a main commit's CodeQL run starts or ends, so a commit whose scan finishes last, or
+  is rerun after a failure, reaches `main-ready` without waiting for the 15-minute schedule (#4694).
+- The phone keeps its tab bar when one tab's render throws. Runs, Market and Research each say in their own place
+  that they stopped drawing, with the error and a Retry, and draw again on another tab or another run; before, the
+  error replaced the whole phone with the crash screen (#4695).
+- Run paper keeps Start disabled while the paper memory has no room and says why in the dialog, and a Paper refusal
+  that comes while the dialog is open (its start's or another action's) is shown inside it instead of behind the
+  modal, where it could not be read or closed until the dialog was (#4696).
+- While Paper does not answer, the Runs page keeps a version's stage tabs and draws its ledger backtest, noting
+  "Paper not answering" in its legend; the Paper stage shows the offline notice under the tabs instead of replacing
+  the whole page (#4697).
+- The phone's Stop sheet starts at Hold to stop each time it opens, so after a refused stop the operator can hold again
+  instead of seeing the earlier attempt's progress with no way to retry; a stop still on its way or without a reply
+  keeps its progress (and Send again), and a stop Live has already recorded is not offered again (#4698).
+- In the IDE, the arrow keys, Home and End move between tabs and between the options of a segmented control, as the
+  WAI-ARIA tabs and radio group patterns say, with one Tab stop per row; the equity and candle charts show the
+  keyboard focus ring instead of hiding it, and a tab's ring is no longer clipped by its row (#4701).
+- In the dark theme, faint text (such as a version's `@1` suffix) on a selected row now holds WCAG AA 4.5:1 on both
+  the active and the inactive selection: dark `--fg-faint` is a step lighter (#4702).
+- product-doctor: `net` counts a skill's text as product code; `scan` no longer counts an audit record as a finding
+  of unread source; `report` records a regressed `recheck` as a shown claim of `fixed`; `slim` no longer reads a
+  command line with options as an enumeration. `lenses.md` adds quote execution and metrics to `flow`, Paper and
+  Live readers to `consumers`, a market import to `soak`, and Paper and the IDE to `cost` (#4705).
+- Minor fixes from the 2026-12-06 audit (#4706): a Paper stream resumed before the run wrote its journal no longer
+  ends after `resumed`; a superscript digit in an egress CONNECT port, an IDE trial or comparison query, a candidate
+  reference or a `--subject` ID is refused instead of raising; `write_metrics` refuses rows out of time order like the
+  other writers; the Paper trade strip says "1 trade"; About shows a market import's refusal message beside its code;
+  the remote Caddyfile is in `caddy fmt` form (no start-up warning) and CI keeps it so.
+- `ledger witness --tsa-url` with an endpoint that is neither https nor DigiCert's http address now prints the usual
+  `USAGE_ERROR` JSON refusal and exits 1 instead of a Python traceback; the endpoint rule is unchanged, and a
+  validation registration still records such an endpoint as a failed witness (#4709).
+- The Demo control's requests and the release host's Live health check reach the control's socket with standard-library
+  code alone instead of importing the IDE's proxy, and the package-layer test now reads the Python code a `python -c`
+  string runs (#4726).
+- Paper actions that could only wait on the lifecycle lock and be refused are no longer offered: while a run is stopping
+  and sealing, ended and being sealed or resumed, being resumed, or another version is being started, Run paper's
+  Start and the "Delete run?" dialog's Delete are disabled and name that operation, and a run's Run again, Resume and
+  Delete (on its tile and in its right-click menu) are off; each comes back by itself once the operation is done. A
+  start from the Live page meanwhile is refused at once (`PAPER_LIFECYCLE_BUSY`) instead of waiting up to two minutes
+  on the lock (#4733, #4738, #4753).
+- A Paper seal reads its journal once instead of once per reading: the settlements, equity, audit inputs and bar
+  counts all come from the one pass that writes the journal by UTC day. A synthetic 394 MB, 1.55M-line journal with 89
+  contracts sealed in 35 s instead of 61 s on a workstation, with byte-identical files, and `paper stop` holds the
+  lifecycle lock for that much less time. Missing bars take a second pass only when the runner left no stop time in
+  its summary or a bar came before the started line, and late bars only when there are more than 1M bar closes (#4734).
+- In the dark theme, a highlighted row in a menu, picker or other popup now selects with a deeper blue of the same hue,
+  so its faint and muted text (a menu hint, the research-line picker's dates) holds WCAG AA 4.5:1 (#4736).
+- Text actions (`--link`) are a step darker in light and lighter in dark, so they hold 4.5:1 on the frame too, and
+  `npm run check` now computes the text tokens' contrast on their surfaces from `tokens.css`.
+- The Market page's data service refuses `GET /api/overview/minutes` with a missing, empty or blank `from` or `to` (400
+  `BAD_REQUEST`) instead of reading it as 0, 1970-01-01; each is decimal digits only (#4759).
+- `research history` (the History page) holds less memory: the market's newest day is found by decoding only the bar
+  file's two columns it reads, not the whole newest month file, and the participants' economic evidence is assessed
+  20 runs at a time. The Web container admits one `research history` at a time, priced at the 767 MiB it was seen to
+  hold (768 MiB), so two no longer run together and get OOM-killed (#4821).
+- research-start reads earlier ledger generations through `dolt sql -q` only: a `dolt log` on the scratch clone
+  waited in a pager with no one to press a key and held a research session for six hours.
+- Live counts a GTD entry's 605-second lead (order rule 5) from when the source submitted it, as replay and Paper do,
+  again when the entry is sent after its account check: an entry with between 600 and 605 seconds left at send is
+  sent rather than refused `ORDER_RULE`, which stopped the run (#4681).
+
 ## 0.6.13 (2026-12-06)
 
 - The IDE's ⌘K palette finds the Market snapshot's contracts by symbol, base or coin name once something is typed,
