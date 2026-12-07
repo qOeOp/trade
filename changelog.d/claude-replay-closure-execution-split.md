@@ -3,4 +3,4 @@
   `engine/warmup_venue.py`, the contract-terms checks from `engine/config.py` to the new `engine/contract_terms.py`,
   and the cache reports Paper and Live write to `engine/realtime.py`; `engine/warmup_log.py` left the replay image.
   A Paper or Live fix there no longer rebuilds the replay image or moves research's runtime identity. This change
-  rebuilds it once (#4921).
+  rebuilds it once; replays are unchanged (#4921).

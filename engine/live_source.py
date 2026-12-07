@@ -370,7 +370,7 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
                     (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
     warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
                                session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
-    # One T for every instance: each is warmed then (engine.history), and its input starts with the minute after it.
+    # One T for every instance: each is warmed then (engine.warmup_venue), and its input starts with the minute after it.
     start = warmup_venue.start_at(time.time_ns())
     universe = Path(session.manifest["universe_file"])
     if hashlib.sha256(read_regular_file(universe)).hexdigest() != session.manifest["universe_sha256"]:

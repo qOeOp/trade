@@ -1,5 +1,5 @@
 """Binance's public USD-M klines as native bars, and its funding-rate history as native settlements: the history Paper
-and Live read at their start (engine.history).
+and Live read at their start (engine.warmup_venue).
 
 No credential: ``fapi/v1/klines``, ``fapi/v1/fundingRate`` and ``fapi/v1/fundingInfo`` are public, as the market's
 archives are. A kline becomes a ``{id}-{period}-LAST-EXTERNAL`` bar stamped at its close time (its open plus the

@@ -19,7 +19,7 @@ corrects where it can:
   settlement's hour (the replay's is stamped at Binance's settlement time, up to some milliseconds later). The
   settlement of a T on a settlement hour is read from Binance's funding-rate history and given after on_start when
   Binance stamped it after T, as the replay streams it (engine.history).
-- An instance starts at T, the first whole minute at least half a minute after the runner starts (engine.history):
+- An instance starts at T, the first whole minute at least half a minute after the runner starts (engine.warmup_venue):
   its declared WARMUP history and the minutes that warm its aggregations are read from Binance's public klines into
   a temporary Catalog and served as a replay serves them, so its first aggregated bars are complete.
 - No trades are streamed (orders match bars, so a mid-bar trade signal would see the bar's end); a strategy

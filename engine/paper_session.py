@@ -251,7 +251,7 @@ class Session:
             # ended (#4162: one between now and T too), and a held recovery back-fills nothing.
             self.hold("the recovery crossed an unobserved funding settlement")
             self.warm_at, self.since = self.crossed(warm_at)
-        # The sources start once warmed: T, its settling and its deadline (engine.history), and some slack.
+        # The sources start once warmed: T, its settling and its deadline (engine.warmup_venue), and some slack.
         self.restore_deadline = (time.monotonic() + max(0, self.warm_at - time.time_ns()) / history.SECOND_NS
                                  + (warmup_venue.DEADLINE_NS + warmup_venue.SETTLE_NS) / history.SECOND_NS)
         self.last_bar: dict[str, int] = {}
