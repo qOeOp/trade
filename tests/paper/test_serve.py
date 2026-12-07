@@ -1184,6 +1184,37 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual(kinds[-4:], ["loaded", "failures", "readings", "end"])
                 self.assertEqual(found[-2][1]["bars"], contracts * minutes + 1)
 
+    def test_a_sealed_runs_later_streams_parse_only_what_they_send(self):
+        """#4910: each stream of a sealed run parsed its whole capture again, every contract's bars included, to derive
+        readings that never change; on the release host's 0.75 CPU a 209-contract run's took 97 s at each page load and
+        coin switch, and a continued run's chart waited for it."""
+        contracts, minutes = 8, 120
+        bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
+            line("bar", START + i * MINUTE + 2, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 ts_init=START + i * MINUTE + 1, close=f"{1 + c}.0", volume="10.0"),
+            line("kline_event", START + i * MINUTE + 1, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
+                 event_ns=START + i * MINUTE))]
+        plain = "".join(json.dumps(item) + "\n" for item in [*journal(), *bars]).encode()
+        with db.connect(self.profile, "writer") as writer:
+            records.seal_paper_run(writer, self.row["paper_id"], {
+                "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
+        parsed, parse = [], run_journal.journal_lines
+
+        def counted(data):
+            found = parse(data)
+            parsed.append(len(found[0]))
+            return found
+        for query in ("?symbol=C3USDT", ""):
+            with self.subTest(query=query), mock.patch.object(run_journal, "journal_lines", counted):
+                parsed.clear()
+                self.daemon.sealed_readings.clear()
+                first = self.stream(query).read()
+                whole = sum(parsed)
+                parsed.clear()
+                self.assertEqual(self.stream(query).read(), first, "a later stream sends what the first did")
+                self.assertGreaterEqual(whole, len(bars))
+                self.assertLess(sum(parsed), len(bars) // contracts, "only the lines it sends are parsed")
+
     def stream(self, query: str = "") -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         conn.request("GET", f"/api/paper/runs/{self.row['paper_id']}/stream{query}", headers={"Host": HOST})

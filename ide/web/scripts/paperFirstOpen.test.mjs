@@ -19,7 +19,7 @@ const earlier = { paperId: 1, lines: [{ kind: "started", wall_ns: T0, symbols: [
 // The shown run's stream as follow() starts it: nothing of the run read yet.
 const opening = { paperId: 2, symbol: null, lines: [], bars: [], closes: {}, state: null, readings: null, seal: null, failures: [], link: "connecting", loaded: false };
 
-async function driver() {
+async function driver(read = [earlier]) {
   let stream = opening;
   const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
   const { useRunDriver, useRunData } = await namespace("state/runData.ts", { stubs: {
@@ -31,7 +31,7 @@ async function driver() {
     "state/compare": { followComparison() {} },
     "state/paper": { usePaperRuns: () => null },
     // The earlier run is already read (kept from an earlier visit); the shown run's own read has not finished.
-    "state/paperChain": { useEarlier: () => [earlier], usePieces: () => new Map([[1, earlier]]) },
+    "state/paperChain": { useEarlier: () => read, usePieces: () => new Map(read ? [[1, earlier]] : []) },
     "state/paperStream": { follow() {}, pickedDay: { set() {} }, useStream: () => stream },
   } });
   return { drive: (s) => { stream = s; useRunDriver(); return useRunData(); } };
@@ -62,4 +62,13 @@ test("the run's stream says it is disconnected only once lost, not while it firs
   const said = (link) => renderToStaticMarkup(createElement(Observation, { run: shownRun, s: { ...opening, link } }));
   assert.doesNotMatch(said("connecting"), /disconnected/);
   assert.match(said("lost"), /Stream disconnected/);
+});
+
+test("#4910: while the earlier run is still read the shown run's chart draws it alone, and the earlier run joins later", async () => {
+  const { drive } = await driver(null);
+  const own = { ...opening, link: "open", loaded: true, lines: [{ kind: "started", wall_ns: T0 + 50 * MIN, symbols: ["BTCUSDT"] }],
+                readings: readings([[T0 + 50 * MIN, 100_000], [T0 + 51 * MIN, 99_000]], 99_000) };
+  const data = drive(own);
+  assert.deepEqual(shownStretch(data).piece.readings.equity.map(([t]) => t), [T0 + 50 * MIN, T0 + 51 * MIN]);
+  assert.deepEqual(shownStretch(data).chain.map((r) => r.paper_id), [1, 2], "the stretch is still the chain's");
 });

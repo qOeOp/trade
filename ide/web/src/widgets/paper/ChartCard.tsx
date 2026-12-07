@@ -104,7 +104,7 @@ export function ChartCard({ version, run, view, s, a, fills, stretches: history,
       {/* A drawn equity chart ends its readout row with the short facts. */}
       {!testing && run && s && <Observation run={run} s={s} part={equity && !reading ? "sentences" : undefined} />}
       <div className="mb-1 ml-3 mr-1 min-h-0 flex-1">
-        {/* Until the shown run's chain is read whole, so its stretch never shows in part and then grows. */}
+        {/* Until the shown run is read; its chain's earlier runs join it once they are (state/runData.ts). */}
         {reading ? <ChartSkeleton note={reading} />
           : equity ? (
           <EquityChart key={remembers} line={line} remembers={remembers} replay={replay} annual={targets.annual} limit={targets.limit} closes={closes} held={holding} warmup={warmup} basketNote={testing ? drawn?.basketNote ?? null : null} holdNote={holdNote}

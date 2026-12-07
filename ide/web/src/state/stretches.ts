@@ -1,5 +1,5 @@
 // What the Runs page's chart draws of the shown version (state/shown.ts): its paper runs as stretches
-// (model/stretches.ts), the shown run's chain as the stream the page follows has it, once joined, the others
+// (model/stretches.ts), the shown run's chain as the stream the page follows has it (joined once its earlier runs are read), the others
 // as their own streams gave them (paperChain.ts), selected while the paper stage is shown. A contract's
 // are the chains that trade it: the time between two of them is when no run traded it. A run that declares
 // no version of this line is a stretch alone.

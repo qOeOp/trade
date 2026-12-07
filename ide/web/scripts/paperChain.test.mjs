@@ -6,18 +6,20 @@ import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
 async function chain() {
-  const opened = [];
+  const opened = [], timers = [];
   class EventSource {
     constructor(url) { this.url = url; this.closed = false; this.listeners = {}; opened.push(this); }
     addEventListener(name, f) { this.listeners[name] = f; }
     close() { this.closed = true; }
     send(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
   }
-  const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
-  const module = await namespace("state/paperChain.ts", { context: createContext({ EventSource }), sources: [], packages: [],
+  const atoms = [];
+  const atom = (initial) => { let value = initial; const a = { get: () => value, set: (next) => { value = next; } }; atoms.push(a); return a; };
+  const window = { setTimeout: (f, ms) => timers.push({ f, ms }) };
+  const module = await namespace("state/paperChain.ts", { context: createContext({ EventSource, window }), sources: [], packages: [],
     stubs: { react: { useEffect() {}, useMemo: (f) => f() }, "state/atom": { atom, useAtom: (a) => a.get() },
              "lib/paperApi": { streamUrl: (id, symbol) => `/stream/${id}/${symbol ?? ""}` } } });
-  return { ...module, opened };
+  return { ...module, opened, timers, atoms };
 }
 const sealed = (paper_id) => ({ paper_id, state: "sealed" });
 
@@ -42,6 +44,17 @@ test("CF-25: a failing stream is closed, not left to reconnect, and a later want
   release();
   c.load(sealed(2), null);
   assert.equal(c.opened.length, 2);
+});
+
+test("#4910: a failed stream has the page's wants ask again a while later, so its chain still joins", async () => {
+  const c = await chain();
+  c.load(sealed(5), "BTCUSDT");
+  const before = c.atoms.map((a) => a.get());
+  c.opened[0].onerror();
+  assert.equal(c.timers.length, 1);
+  assert.ok(c.timers[0].ms >= 5000, "not at once: a failing server is not asked in a loop");
+  c.timers[0].f();
+  assert.equal(c.atoms.filter((a, i) => a.get() !== before[i]).length, 1, "the count the page's wants follow moved");
 });
 
 test("a sealed run read to its end is kept and never asked again", async () => {

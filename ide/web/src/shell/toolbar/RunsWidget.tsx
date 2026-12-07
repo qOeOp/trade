@@ -18,7 +18,7 @@ import { alarming, RunHealth, runOrder } from "../../widgets/paper/RunPicker";
 export function RunsWidget() {
   const service = usePaperService();
   const listing = usePaperRuns();
-  const { version, run, liveRun, stage, chain, trial } = useShown();
+  const { version, run, liveRun, stage, trial } = useShown();
   const live = useLiveTrading();
   const stream = useStream();
   const now = useNow();
@@ -47,7 +47,7 @@ export function RunsWidget() {
     <>
       <RunMenu run={run}>{widget}</RunMenu>
       <div className="ml-3 flex h-(--frame-control) min-w-0 shrink-[100] flex-wrap content-start overflow-hidden whitespace-nowrap text-dense text-fg-muted">
-        <span className="inline-flex h-(--frame-control) shrink-0 items-center"><RunHealth run={run} chain={chain} now={now} failures={s?.failures ?? null} /></span>
+        <span className="inline-flex h-(--frame-control) shrink-0 items-center"><RunHealth run={run} now={now} failures={s?.failures ?? null} /></span>
       </div>
     </>
   );

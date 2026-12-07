@@ -168,30 +168,46 @@ BAR_CONTRACT = re.compile(rb'"instrument_id": "([^"\\]+)"')
 
 
 def sent_chunks(path: Path, offset: int, instrument: str | None) -> Iterator[tuple[int, list[dict], int]]:
-    """blocks() parsed, less what batch() of `instrument` drops anyway, dropped before it is parsed (#4609): kline events and
-    other contracts' bars, and for no contract each bar as the contract, time and close batch() takes of it. Each
-    chunk's new offset, its lines (in journal order) and how many journal lines it read, those dropped included."""
-    wanted = None if instrument is None else b'"instrument_id": ' + json.dumps(instrument).encode()
+    """blocks() as sent_lines() parses them: each chunk's new offset, its lines (in journal order) and how many journal
+    lines it read, those dropped included."""
     for reached, data in blocks(path, offset):
-        lines: list[dict] = []
-        count = 0
-        for raw in data.splitlines():
-            kline = KLINE_KIND in raw
-            if (kline or BAR_KIND in raw) and raw.count(b"{") == 1 and raw.startswith(b"{") \
-                    and raw.rstrip().endswith(b"}") and WALL_NS.search(raw):
-                if kline or wanted is not None and wanted not in raw:
-                    count += 1
-                    continue
-                if wanted is None and (close := BAR_CLOSE.search(raw)) and (at := BAR_TIME.search(raw)) \
-                        and (contract := BAR_CONTRACT.search(raw)):
-                    count += 1
-                    lines.append({"kind": "bar", "instrument_id": contract[1].decode(), "ts_event": int(at[1]),
-                                  "close": close[1].decode()})
-                    continue
-            parsed, _ = run_journal.journal_lines(raw)
-            count += len(parsed)
-            lines += parsed
-        yield reached, lines, count
+        yield reached, *sent_lines(data, instrument)
+
+
+def sealed_lines(block: bytes, instrument: str | None, journal: Journal | None) -> list[dict]:
+    """A sealed capture's block (run_journal.sealed_blocks) as its stream reads it: parsed whole and added to `journal`
+    when the stream derives the run's readings, else only what it sends (sent_lines)."""
+    if journal is None:
+        return sent_lines(block, instrument)[0]
+    lines = run_journal.journal_lines(block)[0]
+    journal.add(lines)
+    return lines
+
+
+def sent_lines(data: bytes, instrument: str | None) -> tuple[list[dict], int]:
+    """A block of whole journal lines parsed, less what batch() of `instrument` drops anyway, dropped before it is parsed
+    (#4609): kline events and other contracts' bars, and for no contract each bar as the contract, time and close batch()
+    takes of it. Its lines (in journal order) and how many journal lines it read, those dropped included."""
+    wanted = None if instrument is None else b'"instrument_id": ' + json.dumps(instrument).encode()
+    lines: list[dict] = []
+    count = 0
+    for raw in data.splitlines():
+        kline = KLINE_KIND in raw
+        if (kline or BAR_KIND in raw) and raw.count(b"{") == 1 and raw.startswith(b"{") \
+                and raw.rstrip().endswith(b"}") and WALL_NS.search(raw):
+            if kline or wanted is not None and wanted not in raw:
+                count += 1
+                continue
+            if wanted is None and (close := BAR_CLOSE.search(raw)) and (at := BAR_TIME.search(raw)) \
+                    and (contract := BAR_CONTRACT.search(raw)):
+                count += 1
+                lines.append({"kind": "bar", "instrument_id": contract[1].decode(), "ts_event": int(at[1]),
+                              "close": close[1].decode()})
+                continue
+        parsed, _ = run_journal.journal_lines(raw)
+        count += len(parsed)
+        lines += parsed
+    return lines, count
 
 
 UNREAD = "metrics"  # a journal line kind no reading derives from: Journal does not keep it

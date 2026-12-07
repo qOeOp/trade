@@ -23,7 +23,7 @@ function idle(l: JournalLine, stopped: Piece): JournalLine {
 }
 
 /** The stretches of `chains` (oldest first), each run's piece in `pieces` by id, the chain whose latest run
- *  is `shown` as `own` has it once joined (null: as its pieces give it), selected when `selectable`. */
+ *  is `shown` as `own` has it, alone or joined (null: as its pieces give it), selected when `selectable`. */
 export function stretchesOf(chains: readonly (readonly PaperRun[])[], pieces: ReadonlyMap<number, Piece>, own: Piece | null, shown: PaperRun | undefined, selectable: boolean): Stretch[] {
   const groups: Group[] = [];
   for (const c of chains) {
