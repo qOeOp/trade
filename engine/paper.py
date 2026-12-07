@@ -181,8 +181,9 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     usdt = Currency.from_str(account["base_currency"])
     builder = node_base("paper", account["trader_id"], Environment.SANDBOX, catalog,
                         [item.instrument_id for item in planned], proxy_url)
-    balance = Money(Decimal(account["starting_balance_usdt"]), usdt)  # type: ignore[arg-type]
-    builder.with_cache_config(CacheConfig(use_instance_id=False, bar_capacity=history.bar_capacity(loaded.warmup)))
+    balance = Money.from_decimal(Decimal(account["starting_balance_usdt"]), usdt)
+    builder.with_cache_config(CacheConfig(use_instance_id=False, tick_capacity=history.TICK_CAPACITY,
+                                          bar_capacity=history.bar_capacity(loaded.warmup)))
     session.expected_starts = len(planned) + 1
     builder.with_cache_database_factory(session.backend.config).with_load_state(bool(session.saved))
     # Strategy hook state belongs to the same frozen native FIFO marker as this journal cut.

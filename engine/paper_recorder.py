@@ -14,7 +14,7 @@ from nautilus_trader.model import BarType, Currency, InstrumentId, Money, Price,
 
 from engine import delisting, paper_terms, strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint, protection
-from engine.order_rules import OrderRules
+from engine.order_rules import OrderRules, unclosed
 from engine.paper_redis import CacheUnavailable
 from engine.paper_session import in_flight, unrestorable
 from engine.cadence import Cadence
@@ -219,7 +219,8 @@ class Recorder(DataActor):
             self.delisting.tick(lambda source, status: source._status_handed(status))
         if not session.ready and not STOP.is_set() and (
                 session.refused or time.monotonic() >= session.restore_deadline):
-            checkpoint.dirty(session.backend.output)
+            # A refusal by the disk stops the run as the journal's failure (paper_journal.disk), not out of the timer.
+            disk(lambda: checkpoint.dirty(session.backend.output))
             # Latched, so a start that completes after the deadline starts nothing (Session.maybe_begin).
             session.refused = session.refused or "native initialization did not complete"
             journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=session.refused)
@@ -242,7 +243,7 @@ class Recorder(DataActor):
             # A source without the protocol is held only with a position whose working orders a checkpoint can
             # hold (in flight ones are waited for); otherwise it cancels and ends as before.
             session.holding = bool(self.cache.positions_open()) and not any(
-                unrestorable(order) and not in_flight(order) for order in self.cache.orders())
+                unrestorable(order) and not in_flight(order) for order in unclosed(self.cache, {}))
             journal("stop_requested", reason=STOP_REASON[0] if STOP_REASON else None, open_orders=len(open_orders))
             if not pausing():
                 self._cancel_all()
@@ -258,7 +259,7 @@ class Recorder(DataActor):
         # It also waits for the bar of a declared aggregation's bucket that has ended: the final cut cannot be published
         # before that bar reached the source (engine.paper_session.Session.due).
         pending = (any(strategy._paper_held for strategy in strategy_runtime.STRATEGIES.values())
-                   or bool(paper_terms.QUEUE) or any(in_flight(order) for order in self.cache.orders())
+                   or bool(paper_terms.QUEUE) or any(in_flight(order) for order in unclosed(self.cache, {}))
                    or bool(session.ready and session.due(self.cache, time.time_ns()))
                    ) if pausing() else open_orders
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:

@@ -562,6 +562,12 @@ class WarmupActor(DataActor):
 
 
 
+# The native cache's quotes, trades, marks, index prices and funding updates per contract in Paper and Live. Their
+# streams tick every second and nothing reads past the newest (a source sees marks and funding through its callbacks,
+# engine.cadence), so the default 10,000 held about 1.9 MiB a contract that no one read (#4915).
+TICK_CAPACITY = 1
+
+
 def bar_capacity(declared) -> int:
     """The native cache's bars per type: the longest history and a day of minutes (by default it keeps 10,000)."""
     return max(10_000, max((count for _, count in declared), default=0) + 1440)

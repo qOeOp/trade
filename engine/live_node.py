@@ -34,7 +34,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     binance = NATIVE[manifest["config"]["environment"]]
     builder = node_base("live", manifest["trader_id"], Environment.LIVE,
                         session.catalog() if session.mode == "run" else None, instrument_ids, proxy, binance)
-    builder.with_cache_config(CacheConfig(use_instance_id=False, flush_on_start=False,
+    builder.with_cache_config(CacheConfig(use_instance_id=False, flush_on_start=False, tick_capacity=history.TICK_CAPACITY,
                                           bar_capacity=history.bar_capacity(loaded.warmup if loaded else ())))
     builder.with_cache_database_factory(cache_config)
     builder.with_load_state(False).with_save_state(False)

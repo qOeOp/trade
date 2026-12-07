@@ -27,7 +27,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import READ_WAIT_S, new_paper_session, paper_patch, paper_start, refused
+from tests.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_patch, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -528,9 +528,9 @@ class PauseTests(unittest.TestCase):
                         mock.patch.object(order_rules.OrderRules, "cancel_all_orders", self.cancel),
                         mock.patch.dict(paper.strategy_runtime.STRATEGIES, {str(IID): self.source}, clear=True),
                         mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock,
-                                          return_value=SimpleNamespace(orders=lambda: list(self.orders),
-                                                                       orders_open=lambda: list(self.orders),
-                                                                       positions_open=lambda: list(self.positions))),
+                                          return_value=SimpleNamespace(orders_open=lambda: list(self.orders),
+                                                                       positions_open=lambda: list(self.positions),
+                                                                       **order_indexes(lambda: list(self.orders)))),
                         mock.patch.object(paper.checkpoint, "dirty")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -567,6 +567,19 @@ class PauseTests(unittest.TestCase):
             self.recorder.on_stop_timer(None)
         self.assertEqual(session.refused, "native initialization did not complete")
         self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECOVERY_UNAVAILABLE"])
+
+    def test_a_disk_refusing_the_dirty_marker_stops_the_refused_recovery_as_the_journals_failure(self):
+        """The marker is written on the node's timer: an OSError out of it would end the native dispatch (#4926)."""
+        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")), ready=False,
+                                  refused="touched", restore_deadline=float("inf"), supported=True, held=False,
+                                  saved={"sources": {}}, before_stop=mock.Mock(), try_cut=mock.Mock())
+        failed = SimpleNamespace(fail=mock.Mock(side_effect=lambda exc: paper_journal.request_stop("JOURNAL_FAILED")))
+        paper.checkpoint.dirty.side_effect = OSError(28, "No space left on device")
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "JOURNAL", failed), \
+                paper_patch("journal"):
+            self.recorder.on_stop_timer(None)
+        failed.fail.assert_called_once()
+        self.assertEqual(paper_journal.STOP_REASON, ["JOURNAL_FAILED"])
 
     def test_a_pause_waits_for_the_orders_in_flight_then_stops_without_cancelling(self):
         self.orders.extend([self.working("ACCEPTED"), self.working("SUBMITTED")])
