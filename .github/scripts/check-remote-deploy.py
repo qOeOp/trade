@@ -95,6 +95,10 @@ with tempfile.TemporaryDirectory() as temporary:
     capped = {key: followed["market-import"].get(key) for key in ("mem_limit", "memswap_limit")}
     assert capped == {"mem_limit": str(3 * 1024 ** 3), "memswap_limit": str(3 * 1024 ** 3)}, capped
     print("market-import is capped at 3 GiB unless TRADE_MARKET_IMPORT_MEMORY names another size")
+    # The remote ledger's Dolt keeps a soft heap limit beside the workstation's environment (issue 4823).
+    environment = followed["ledger"]["environment"]
+    assert environment["GOMEMLIMIT"] == "768MiB" and environment["HOME"] == "/tmp", environment
+    print("The remote ledger's Dolt runs with GOMEMLIMIT=768MiB")
 
     # docker-api runs its pin unless a release names a version's pin (deploy/release_host.py DockerHost.recreate).
     pin = subprocess.run(["sed", "-nE", r"s/.*(ghcr\.io\/qoeop\/trade-docker-api@sha256:[0-9a-f]{64}).*/\1/p",

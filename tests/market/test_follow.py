@@ -582,6 +582,16 @@ class LoopTests(unittest.TestCase):
                              (back + timedelta(seconds=follow.START_DELAY)).isoformat())
             self.assertEqual(follow.check(path, back + timedelta(hours=4), said.append), 0)
 
+    def test_a_round_apart_returns_the_status_and_memory_of_the_round_in_its_own_process(self):
+        memory = follow.Memory(skipped={("trades", "BTCUSDT"): [JAN]})
+        now = at(date(2025, 3, 2))
+        here = follow.run_round({}, scope(), Path("."), follow.Memory(skipped=dict(memory.skipped)), now, print)
+        status, kept = follow.round_apart({}, scope(), Path("."), memory, now, print)
+        self.assertEqual(status, here)  # a profile with no market directory: the round's refusal, from the child
+        self.assertEqual(status["kinds"]["trades"]["BTCUSDT"]["skipped"], ["2025-01"])
+        self.assertIsNot(kept, memory)
+        self.assertEqual(kept, memory)
+
     def test_an_empty_bar_list_is_refused_at_start(self):
         caught = refused(follow.follow, {}, scope(bar_symbols=[]), Path("."), Path("status.json"), rounds=1)
         self.assertEqual(caught.code, "EMPTY_SYMBOLS")

@@ -288,7 +288,8 @@ imports above and nothing else. Without `--symbols` it keeps bars only. Each rou
 It writes a status file (default `market-import/status.json` under the temporary directory), marked running
 at the start of a round, and prints the same status as one JSON line. The first round starts 5 minutes
 after start. A round comes an hour later while anything waits for an archive; otherwise it runs daily at
-00:30 UTC.
+00:30 UTC. Each round runs in a process of its own that exits with it, so the memory a round used goes back to the
+host while the command waits for the next one.
 
 Refusals are sorted by what fixes them:
 - **Next round:** an archive not out yet, a lock another import holds, a concurrent writer, an
