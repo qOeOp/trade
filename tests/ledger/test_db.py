@@ -540,7 +540,9 @@ root = fixture.ledger().service_root
 pid = server.server_pid(root)
 if sys.argv[1:] == ["run"]:
     server.stop_service(root)
-    pid = service._launch(BINARY, root, open(root / "server.log", "ab")).pid
+    log = open(root / "server.log", "ab")  # held, with the server's Popen, until this process is killed
+    launched = service._launch(BINARY, root, log)
+    pid = launched.pid
 print(pid, fixture.root, flush=True)
 sys.stdin.read()
 """
