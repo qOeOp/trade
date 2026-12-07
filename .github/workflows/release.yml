@@ -147,6 +147,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           MERGED: ${{ steps.merge.outputs.merged }}
         with:
+          retries: 3  # a transient GitHub API 5xx must not end a release that waited hours
           script: |
             const fs = require('node:fs');
             const release = require('./.github/scripts/release.cjs');
