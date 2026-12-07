@@ -744,8 +744,7 @@ def add_venue(engine: BacktestEngine, fees: MakerTakerFeeModel, account=ACCOUNT_
     currency = Currency.from_str(account["base_currency"])
     engine.add_venue(
         Venue(account["venue"]), getattr(OmsType, account["oms_type"]), getattr(AccountType, account["account_type"]),
-        # The pinned Money takes the amount through __float__, as the stub's float says; the value stays a Decimal.
-        [Money(Decimal(account["starting_balance_usdt"]), currency)], base_currency=currency,  # type: ignore[arg-type]
+        [Money.from_decimal(Decimal(account["starting_balance_usdt"]), currency)], base_currency=currency,
         default_leverage=Decimal(account["default_leverage"]), book_type=getattr(BookType, account["book_type"]),
         margin_model=StandardMarginModel() if account["margin_model"] == "StandardMarginModel" else None,
         reject_stop_orders=account["reject_stop_orders"], support_gtd_orders=account["support_gtd_orders"],
@@ -766,7 +765,8 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
         size_increment=made.size_increment, ts_event=made.ts_event, ts_init=made.ts_init, multiplier=made.multiplier,
         lot_size=made.lot_size, max_quantity=made.max_quantity, min_quantity=made.min_quantity,
         max_notional=made.max_notional, min_notional=made.min_notional, max_price=made.max_price,
-        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]), info=made.info)
+        min_price=made.min_price, margin_init=Decimal(rates[0]), margin_maint=Decimal(rates[1]),
+        tick_scheme=made.tick_scheme, info=made.info)
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
