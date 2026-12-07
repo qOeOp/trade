@@ -256,7 +256,9 @@ the breach's code; Live refuses at once and takes the STOP path.
 
 - Subscriptions (`engine.strategy.Subscriptions`): one-minute `LAST-EXTERNAL` bars and their
   `LAST-INTERNAL@1-MINUTE-EXTERNAL` aggregations to a period the source's `WARMUP` declares, MARK, funding, instrument status and close, and the custom trades and metrics a replay streams.
-  Quotes, books, index prices, option data and other bar types are `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
+  Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
+  index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`) is
+  `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades
   and unstreamed custom data keep `TRADES_NOT_SERVED` and `METRICS_NOT_SERVED`. Paper and Live stream no trades and
   read metrics from REST. Paper and Live give the source one MARK a minute and one funding update per settlement
   (`engine.cadence`), as many as a replay gives, but not the same MARK: a replay's is the minute's closing MARK,

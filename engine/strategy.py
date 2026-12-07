@@ -56,7 +56,8 @@ def metrics_data_type(instrument_id) -> DataType:
 # What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): one-minute LAST EXTERNAL bars and
 # their native LAST aggregations to periods Binance also publishes, MARK, funding, instrument status and close, and the
 # custom trades and metrics a replay streams. Quotes, books, index prices, option data and native trades exist in
-# none of replay, Paper and Live alike, so the run is refused once the current chunk (replay) or tick (Paper) ends,
+# none of replay, Paper and Live alike, nor do instrument updates, signals, topics or socket states a source
+# could act on, so the run is refused once the current chunk (replay) or tick (Paper) ends,
 # or at once (Live). Trades and metrics reach a strategy only as custom data (trade_data_type, metrics_data_type) of
 # a contract the run serves them for: in a replay, one whose export counts them (the entry's --trade-ticks or
 # --metrics); in Paper and Live, metrics of every contract of the run, read from REST (engine.metrics.Feed), and no
@@ -67,12 +68,11 @@ OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 BREACHES: list[tuple[str, str]] = []  # (refusal code, what the source did)
 MINUTE_BARS = re.compile(r"(?P<iid>.+)-1-MINUTE-LAST-EXTERNAL")
 AGGREGATED_BARS = re.compile(r"(?P<iid>.+)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-INTERNAL@1-MINUTE-EXTERNAL")
-UNSERVED_SUBSCRIPTIONS = ("subscribe_quotes", "subscribe_index_prices", "subscribe_book_at_interval",
-                          "subscribe_book_deltas", "subscribe_book_depth", "subscribe_option_chain",
-                          "subscribe_option_greeks", "subscribe_queue_state",
-                          # history arrives only through WARMUP (engine.warmup), at the start the runner sets
-                          "request_bars", "request_quotes", "request_trades", "request_data", "request_book_snapshot",
-                          "request_book_deltas", "request_book_depth", "request_funding_rates")
+# The native subscriptions the contract serves as asked; Subscriptions checks bars and data itself and refuses
+# native trades. Every other native subscribe_* and request_* of the installed Strategy is refused (_refused), so a
+# Nautilus upgrade that adds one adds a refusal, not a gap. History arrives only through WARMUP (engine.warmup).
+SERVED_SUBSCRIPTIONS = frozenset({"subscribe_mark_prices", "subscribe_funding_rates", "subscribe_instrument_status",
+                                  "subscribe_instrument_close"})
 # Per strategy ID: the periods its WARMUP declares (engine.warmup), the aggregations it may subscribe to.
 DECLARED: dict[str, frozenset[str]] = {}
 
@@ -145,8 +145,10 @@ class Subscriptions:
                                                         "\"TradeTick\", metadata={\"instrument_id\": ...}))")
 
 
-for _name in UNSERVED_SUBSCRIPTIONS:
-    setattr(Subscriptions, _name, _refused(_name))
+for _name in dir(Strategy):
+    if (_name.startswith(("subscribe_", "request_")) and _name not in SERVED_SUBSCRIPTIONS
+            and _name not in Subscriptions.__dict__):
+        setattr(Subscriptions, _name, _refused(_name))
 
 
 def breaches() -> tuple[str, list[str]] | None:
