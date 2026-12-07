@@ -297,8 +297,11 @@ the release control reads `/etc/trade/remote.env`), `python3` 3.12 or newer and 
 fetches the public channel with it); no `uv`. Ubuntu 26.04's Docker 29.1, Compose 2.40
 and Python 3.14 packages qualify. Every release pairs a Live control beside its Web.
 Paper runs are admitted by memory, not by count
-([paper-admission-by-memory](../../docs/plans/paper-admission-by-memory.zh.md)), one per source, within a 3.5 GiB
-budget, or `TRADE_PAPER_MEMORY` (a size such as `4g`) in `/etc/trade/remote.env`. The release plane passes it to each
+([paper-admission-by-memory](../../docs/plans/paper-admission-by-memory.zh.md)), one per source. The controller derives
+the room from the host itself ([derived-host-limits](../../docs/plans/derived-host-limits-20261208.zh.md)): its
+available memory less a release handoff's headroom, a Live daily comparison while a Live run runs and what running
+Paper and Live containers may still grow, so a larger host needs no setting. `TRADE_PAPER_MEMORY` (a size such as `4g`)
+in `/etc/trade/remote.env` only caps it further; leave it empty unless you want that. The release plane passes it to each
 Paper controller it creates, so a change applies from the next admitted version's controller. The example's 2 GiB ledger cap is a candidate deployment budget,
 not a tested capacity result; do not change an existing deployment's cap without evaluating its load.
 

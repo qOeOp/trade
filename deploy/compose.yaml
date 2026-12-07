@@ -166,7 +166,7 @@ services:
       TMPDIR: ${TRADE_DATA}/paper-tmp
       HOME: ${TRADE_DATA}/paper-tmp
       MALLOC_ARENA_MAX: "2"  # deploy/paper_host.py MALLOC_ARENAS
-      # Paper runs' memory budget; unset or empty keeps paper/runs.py's 3584m default.
+      # An optional cap on Paper runs' memory; unset or empty: derived from the host (paper/memory.py).
       TRADE_PAPER_MEMORY: ${TRADE_PAPER_MEMORY:-}
     volumes:
       # What ledger writes for Paper at every start (ledger/service.py write_controllers), read-only: its profiles,
