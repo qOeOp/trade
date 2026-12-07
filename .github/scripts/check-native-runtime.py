@@ -264,7 +264,8 @@ def check_node_services(root: Path, scratch: Path) -> None:
             deadline = time.monotonic() + 30
             while True:
                 if process.poll() is not None:
-                    raise AssertionError(f"the {name} service exited with {process.returncode}: {process.stderr.read()}")
+                    said = process.stderr.read() if process.stderr else ""
+                    raise AssertionError(f"the {name} service exited with {process.returncode}: {said}")
                 try:
                     socket.create_connection(("127.0.0.1", port), timeout=1).close()
                     break
