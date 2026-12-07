@@ -198,11 +198,13 @@ def _in_image(command: list[str], name: str, reference: str):
     as unavailable."""
     try:
         observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        # killing the docker client alone leaves the container running
+    except (subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit) as exc:
+        # killing the docker client alone (a timeout, an interrupt) leaves the container running
         with contextlib.suppress(subprocess.TimeoutExpired):
             subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
-        raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
+        if isinstance(exc, subprocess.TimeoutExpired):
+            raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
+        raise
     if observed.returncode:
         raise _probe_invalid(f"failed: {observed.stderr.strip()[-2000:]}")
     try:

@@ -174,15 +174,29 @@ def covered_from(selection: list[str] | None, members: list[tuple[str, str]],
 TRACKS = {"include_quotes": "quote", "include_trades": "agg_trade", "include_metrics": "metrics"}
 
 
-def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, listed: bool = False) -> date | None:
+def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, listed: bool = False,
+                known: dict | None = None) -> date | None:
     """covered_from of a trial's recorded selection and market inputs (execution.recorded_inputs) on `market`
     (registration.seams.coverage: the market day's universe `members`, `tracks(table)` and `listed(symbol)`).
     With `listed`, as a replay of named contracts needs it, which reads no universe: from the latest of each
-    contract's listed day and the first month each required table holds it; None when one has none."""
+    contract's listed day and the first month each required table holds it; None when one has none. `known` holds
+    the answers of one caller on one `market` by selection, required tables and `listed`, so runs that read the
+    same inputs are covered once."""
     given = execution.recorded_inputs(execution.recorded_coverage(conn, trial_id))
     symbols = given["selection"].get("symbols")
-    tracks = [market["tracks"](table) for key, table in TRACKS.items() if given[key]]
-    if not listed or symbols is None:
+    tables = tuple(table for key, table in TRACKS.items() if given[key])
+    key = (None if symbols is None else tuple(symbols), tables, listed and symbols is not None)
+    if known is not None and key in known:
+        return known[key]
+    found = _covered(symbols, tables, market, key[2])
+    if known is not None:
+        known[key] = found
+    return found
+
+
+def _covered(symbols, tables: tuple[str, ...], market: Mapping, listed: bool) -> date | None:
+    tracks = [market["tracks"](table) for table in tables]
+    if not listed:
         return covered_from(None if symbols is None else list(symbols), market["members"], tracks)
     starts = []
     for symbol in symbols:
@@ -462,12 +476,15 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
     segments = history_segments(dev_start, dev_end, first_day, after_last)
     ran = [row for row in history_trials(conn, line_id) if row["status"] is not None]
     line_from = max(first_day, line_covered(conn, record, market) or first_day)
+    starts = {row["trial_id"]: row for row in conn.rows_in(
+        "SELECT trial_id, input_start, trade_start FROM trial WHERE trial_id IN ()",
+        sorted({participant["trial_id"] for participant in participants}), dicts=True)}
+    known: dict = {}
     plan = []
     for participant in participants:
-        trial = conn.one("SELECT input_start, trade_start FROM trial WHERE trial_id = %s", (participant["trial_id"],))
-        assert trial is not None  # a participant is a run's trial
+        trial = starts[participant["trial_id"]]  # a participant is a run's trial
         warmup = trial["trade_start"] - trial["input_start"]
-        covered = run_covered(conn, participant["trial_id"], market, listed=True) or first_day
+        covered = run_covered(conn, participant["trial_id"], market, listed=True, known=known) or first_day
         earliest = datetime.combine(max(first_day, covered), time()) + warmup
         own_from = max(first_day, covered)
         own = [row for row in reversed(ran) if row["source_sha256"] == participant["source_sha256"]]

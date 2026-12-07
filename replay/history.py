@@ -107,19 +107,35 @@ def reservation(contracts: int, contract_months: int, fills: int) -> int:
     return min(container.STAGE_MEMORY_BYTES, HEADROOM * bound)
 
 
-def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]]) -> list[int]:
+def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict | None]:
+    """The coverage receipt of each item's research run (execution.recorded_coverage), read once per run; None when
+    it is unreadable."""
+    found: dict[int, dict | None] = {}
+    for trial_id in sorted({item["trial_id"] for item in items}):
+        try:
+            found[trial_id] = execution.recorded_coverage(conn, trial_id)
+        except Refusal:
+            found[trial_id] = None
+    return found
+
+
+def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str, str]],
+           coverages: dict[int, dict | None]) -> list[int]:
     """Each item's reservation: the contracts its replay loads and their months in its window (the run's named
     contracts in each month, or the pool's members of each month its window touches) and the fills its research run
     sealed, scaled up to a longer window, never down
     (a segment may trade more often than the run did on average). A quote or trade replay, which no measurement
     covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
-    have been killed at its limit) get the whole stage memory limit."""
+    have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
+    (_coverages)."""
     runs = metrics.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
     needs = []
     for item in items:
         stored, window, given = runs.get(item["trial_id"]), item["window"], None
-        with contextlib.suppress(Refusal):
-            given = execution.recorded_inputs(execution.recorded_coverage(conn, item["trial_id"]))
+        coverage = coverages[item["trial_id"]]
+        if coverage is not None:
+            with contextlib.suppress(Refusal):
+                given = execution.recorded_inputs(coverage)
         if not isinstance(stored, dict):
             stored = {"run": {"fingerprints": None}}
         fills = ((stored["run"]["fingerprints"] or {}).get("fills") or {}).get("rows")
@@ -199,13 +215,14 @@ def _lifecycle(conn: db.LedgerConnection, recorded: str | None, market_day: str)
     return later if {name for name in cited if notices.FILE.fullmatch(name)} <= held.keys() else recorded
 
 
-def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str) -> str | None:
+def _planned_key(conn: db.LedgerConnection, item: dict, market_day: str, coverage: dict | None) -> str | None:
     """The export key `item` (of lines.history_plan) will have at `market_day`, read from its research run's coverage
     receipt (the input identity's selection, execution.recorded_inputs' flags, and the lifecycle bundle _lifecycle
-    loads for its recorded one); None when it is unreadable, so the segment exports alone and refuses as it would
-    have."""
+    loads for its recorded one); None when it is unreadable (`coverage` None: _coverages), so the segment exports
+    alone and refuses as it would have."""
+    if coverage is None:
+        return None
     try:
-        coverage = execution.recorded_coverage(conn, item["trial_id"])
         flags = execution.recorded_inputs(coverage)
     except Refusal:
         return None
@@ -460,8 +477,9 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         todo.sort(key=lambda item: (item["done"] is not None, order[item["trial_id"]] is None,
                                     -(order[item["trial_id"]] or 0), item["trial_id"]))
         chosen = todo[:limit]
-        needs = _needs(conn, chosen, covered["members"]) if chosen else []
-        planned = [_planned_key(conn, item, market_day) for item in chosen]
+        coverages = _coverages(conn, chosen)
+        needs = _needs(conn, chosen, covered["members"], coverages) if chosen else []
+        planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
         holds = _Holds(conn.dicts(
             "SELECT t.trial_id, t.source_sha256, t.export_sha256, r.status, r.failure_reasons FROM trial t "
             "LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
@@ -482,7 +500,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
 
         def failed() -> bool:
             return any(slot is not None and slot.done() and slot.exception() is not None for slot in slots)
-        with (contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
+        # SIGTERM out through the stop and the exports' removal, as SIGINT goes (entry._terminate_as_interrupt).
+        with (entry._terminate_as_interrupt(), contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
               ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
             cleanup.callback(exports.close)  # after the pool's exit: no segment reads an export any more
             try:
