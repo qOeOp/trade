@@ -34,6 +34,7 @@ import re
 import time
 from typing import Any
 
+from nautilus_trader.adapters.binance import decode_binance_futures_client_order_id
 from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInForce
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
@@ -42,7 +43,7 @@ from engine import delisting, history, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
-from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, wire_id
+from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol
 from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
 
 COMPARE_SPACING_SECONDS = 31  # one native position check (30 s) and open-order check (10 s) between the two reads
@@ -449,7 +450,8 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
                 at_venue[row["symbol"]].append((
                     {str(row[name]) for name in ("orderId", "algoId", "actualOrderId")
                      if row.get(name) not in (None, "", 0)},
-                    str(row.get("clientOrderId") or row.get("clientAlgoId") or "")))
+                    # Binance holds the client ID the native adapter encoded; decoded, it is the native one
+                    decode_binance_futures_client_order_id(str(row.get("clientOrderId") or row.get("clientAlgoId") or ""))))
     except (KeyError, TypeError, ValueError, ArithmeticError):
         return {"response": ["LIVE_ACCOUNT_RESPONSE"]}
     if differences:
@@ -460,13 +462,13 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
             if position.strategy_id != strategy:
                 found.setdefault("foreign", []).append(str(position.id))
         ids: set[str] = set()  # of working orders
-        in_flight: set[str] = set()  # in-flight orders' venue IDs and client IDs at Binance (one may have no venue ID yet)
+        in_flight: set[str] = set()  # in-flight orders' venue and client IDs (one may have no venue ID yet)
         for order in unclosed(cache, {"instrument_id": instrument}):
             current = None if order.venue_order_id is None else str(order.venue_order_id)
             if order.status == OrderStatus.INITIALIZED:
                 continue
             if order.status in IN_FLIGHT or current is None:
-                in_flight.update({wire_id(order.client_order_id), current or ""} - {""})
+                in_flight.update({str(order.client_order_id), current or ""} - {""})
                 found.setdefault("in_flight", []).append(str(order.client_order_id))
                 continue
             if order.strategy_id != strategy:
