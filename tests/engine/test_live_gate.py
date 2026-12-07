@@ -648,7 +648,7 @@ class GateTests(unittest.TestCase):
         self.session.cancel_entries = mock.Mock()
         hour = 3_600_000_000_000
         kind = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-INTERNAL")
-        stamped = 10 * hour + live_connection.history.BUILD_DELAY_US * 1000  # rc7 stamps the build delay after the end
+        stamped = 10 * hour + live_connection.realtime.history.BUILD_DELAY_US * 1000  # rc7 stamps the build delay after the end
         for now in (stamped + 40_000_000, 10 * hour + live_connection.realtime.AGGREGATE_LATE_NS):
             with mock.patch.object(live_connection.time, "time_ns", return_value=now):
                 live_connection.bar(self.session, SimpleNamespace(bar_type=kind, ts_event=stamped))
