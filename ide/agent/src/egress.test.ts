@@ -35,7 +35,7 @@ test("a public name that resolves to a private address is refused before fetch",
   for (const local of ["10.0.0.5", "169.254.169.254", "::1"]) {
     resolving(t, "93.184.216.34", local);
     const sent = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
-    await assert.rejects(providerFetch("https://provider.example/v1/models"), new RegExp(`resolves to ${local.replace(/\./g, "\\.")}`), local);
+    await assert.rejects(providerFetch("https://provider.example/v1/models"), (error: Error) => error.message.endsWith(`resolves to ${local}`), local);
     assert.equal(sent.mock.callCount(), 0, local);
     t.mock.restoreAll();
   }
