@@ -219,7 +219,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   const none = row(paper("unreconciled", ["Paper run 3: the run was held after an interruption"]), "paper");
   assert.deepEqual([none.value, none.mark], ["None", "fail"]);
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
-  // The row's action (widgets/live/LivePaperAction.tsx): start a Paper run here, or open the version's unsealed one and
+  // The row's action (widgets/live/LiveLaunch.tsx LivePaperAction): start a Paper run here, or open the version's unsealed one and
   // say what remains, never a second run of the version.
   const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText"], packages: [] });
   const read = (state) => ({ state, paperId: null, reasons: [] });
@@ -302,8 +302,9 @@ async function page(state) {
   const { react, render } = hooks();
   const exports = await namespace("widgets/live/LiveLaunch.tsx", { stubs: {
     react, "icons/Icon": { Icon: () => null }, "ui/IconButton": { IconButton: () => null },
-    "widgets/live/LiveNoReply": { LiveNoReply: () => null }, "widgets/live/LivePaperAction": { LivePaperAction: () => null },
-    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined },
+    "widgets/live/LiveNoReply": { LiveNoReply: () => null },
+    "state/paper": { usePaperRuns: () => null, activeRun: () => undefined, startPaper() {}, usePaperService: () => "absent", useStarting: () => false },
+    "state/stage": { chooseRun() {} }, "state/shell": { showRunsPage() {} },
     "state/liveRun": { useLaunchReading: () => ({ reading: null, targets: null }),
       useLiveSource: (version) => version ? source(null, { candidate: version }) : null, useLiveEvidence: (read, symbols, leverage) => read && symbols && leverage ? found : null,
       useLiveHistory: (read) => read ? passed : null,
