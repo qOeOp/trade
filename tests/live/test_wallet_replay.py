@@ -160,7 +160,7 @@ class WalletReplayTests(unittest.TestCase):
     def test_the_page_asks_a_wallet_through_the_evidence_path_and_a_passed_replay_counts_as_found(self):
         head = {"research_at": "c" * 32, "source_sha256": "a" * 64}
         evidence = control.Evidence()
-        with patch.object(control, "candidate", return_value=head), \
+        with patch.object(control, "_head", return_value=head), \
                 patch.object(evidence, "request", return_value={"state": "missing", "replays": [], "tolerance": "0.1"}):
             self.assertEqual(refused(serve.read, self.config, "/api/live/candidates/rsi/4/evidence/3/BTCUSDT/wallet/250",
                                      evidence=evidence, start=True, error=LiveRefusal).code, "LIVE_RECORD_UNAVAILABLE")

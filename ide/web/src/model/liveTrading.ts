@@ -44,8 +44,10 @@ export type LiveWalletReplay = { trialId: number; balance: string; state: NonNul
  *  reads it again. `read`: reading (no answer yet), found, absent (no candidate Live can run) or unknown (no answer). */
 export type LiveSource = {
   candidate: string; read: "reading" | "found" | "absent" | "unknown"; sourceHash: string | null; entryClass: string | null;
-  /** The contracts of its last research replay, which the page offers; null when it has none. */
+  /** The contracts of its last research replay the current month's universe holds, which the page offers, and the
+   *  others (`outside`); null when it has none. */
   lastSymbols: readonly string[] | null;
+  outside: readonly string[] | null;
   /** Its replay evidence on the chosen contracts; null until they are valid and asked about. */
   evidence: LiveEvidenceRead | null;
   /** Its Paper reconciliation on those contracts; null until it is asked. */

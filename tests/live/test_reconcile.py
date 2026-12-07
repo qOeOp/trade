@@ -322,7 +322,7 @@ class RequireTests(unittest.TestCase):
         reconciliation = reconcile.Reconciliation(compare=None, replay_code=None)
         self.serve(reconciliation)
         answer = {"state": "unreconciled", "paper_id": None, "reasons": ["Paper run 3: 1 look-ahead suspect(s)"]}
-        with patch.object(control, "candidate", return_value={"source_sha256": SOURCE}), \
+        with patch.object(control, "_head", return_value={"source_sha256": SOURCE}), \
                 patch.object(reconciliation, "request", side_effect=lambda *_: answer) as asked:
             self.assertEqual(self.refusal(), "Paper run 3: 1 look-ahead suspect(s)")
             self.assertEqual(asked.call_args.args[1], (SOURCE, ("ETHUSDT", "BTCUSDT")))

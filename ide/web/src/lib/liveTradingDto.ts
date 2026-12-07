@@ -30,9 +30,11 @@ export type LiveEvidenceReadDto = {
     problems: ({ code?: string } | string)[]; reason: string | null; headline: { annual_return?: number | null; mark_max_drawdown?: number | null } | null }[];
 };
 /** The candidate at the research head as a run of it would be prepared now (live/control.py candidate,
- *  GET /candidates/<id>/<rev>), and the contracts of its last research replay, which the page offers. */
+ *  GET /candidates/<id>/<rev>), the contracts of its last research replay the current month's universe holds, which the
+ *  page offers, and the rest (`outside`), as Paper offers them. */
 export type LiveCandidateDto = {
   candidate: string; research_at: string; source_sha256: string; entry_class: string; last_symbols: string[] | null;
+  outside: string[] | null;
 };
 type LiveEvidenceDto = {
   source: string; cursor: string | null; observed_ns: string | null; read_ns: string; complete: boolean;
