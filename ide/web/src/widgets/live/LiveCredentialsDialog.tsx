@@ -1,13 +1,15 @@
 import { useId, useState } from "react";
-import type { LiveTradingActions, LiveTradingView } from "../../model/liveTrading";
+import type { LiveTradingActions, LiveTradingView, LiveCredential } from "../../model/liveTrading";
 import { FormButton, TextField } from "../../ui/chat/Field";
 import { LiveActionFailure, useLiveAction } from "./LiveActionState";
-import { LiveCredentialVersions } from "./LiveCredentials";
 import { LiveDialogFrame } from "./LiveDialogFrame";
 import { LiveNoReplies } from "./LiveNoReply";
 import { LiveNotifications } from "./LiveNotifications";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { useLiveEnvironment } from "../../state/liveWorkspace";
+import { dateTime, nsMilliseconds } from "../../lib/time";
+import { useTimeZone } from "../../state/timeZone";
+import { KeyValues } from "../../ui/KeyValues";
 
 /** A key or secret Live saves: nonempty, with no space or line break at either end (live/credentials.py). */
 const typed = (value: string) => value !== "" && value === value.trim();
@@ -52,4 +54,38 @@ export function LiveCredentialsDialog({ view, actions, close }: {
       <LiveNotifications notify={view.notify} actions={actions} />
     </div>
   </LiveDialogFrame>;
+}
+
+function LiveCredentialVersions({ demo, credentials, remove }: {
+  demo: boolean; credentials: readonly LiveCredential[]; remove?: (ref: string) => void | Promise<void>;
+}) {
+  const zone = useTimeZone();
+  return <div className="space-y-3">
+    {credentials.length === 0 ? <p className="text-fg-muted">No {demo ? "demo" : "live"} credential version is available.</p> : credentials.map((credential) => {
+      const saved = dateTime(nsMilliseconds(credential.savedAt), zone, "millisecond");
+      return <div key={credential.ref} className="space-y-3 rounded-control border border-line p-3 [&_dd]:wrap-anywhere">
+        <div className="flex flex-wrap items-baseline gap-2"><p className="font-semibold">{demo ? "Binance Demo Trading" : "Binance Futures"}</p>
+          <span className="text-small text-fg-muted">{credential.selected ? "Selected" : "Saved version"}</span></div>
+        <KeyValues items={[["Saved", saved], ["Local copy", credential.available === null ? "Unknown" : credential.available ? "Available" : "Unavailable"],
+          ["Used by", credential.runIds.length ? `${credential.runIds.length} retained run${credential.runIds.length === 1 ? "" : "s"}` : "No runs"]]} />
+        <details className="text-small text-fg-faint"><summary className="cursor-pointer">Version details</summary>
+          <div className="mt-2 space-y-1 break-all font-mono"><p>{credential.ref}</p>{credential.runIds.map((id) => <p key={id}>{id}</p>)}</div>
+        </details>
+        {credential.removed ? <p className="text-small text-fg-faint">Local copy removed · history retained</p> : <LiveCredentialRemove credentialRef={credential.ref} remove={remove} />}
+      </div>;
+    })}
+  </div>;
+}
+
+function LiveCredentialRemove({ credentialRef, remove }: { credentialRef: string; remove?: (ref: string) => void | Promise<void> }) {
+  const [open, setOpen] = useState(false), action = useLiveAction();
+  return open ? <div className="space-y-3 border-t border-line pt-3">
+        <p className="font-semibold">Remove this local credential copy?</p>
+        <p className="text-small text-fg-muted">The service checks whether this version can be removed. Removing it keeps non-secret history and does not revoke the key at the exchange. An older version is not selected automatically.</p>
+        <LiveActionFailure failed={action.failed} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <FormButton onClick={() => setOpen(false)}>Cancel</FormButton>
+          <FormButton primary disabled={!remove || action.busy} onClick={() => { if (remove) void action.submit(async () => { await remove(credentialRef); setOpen(false); }); }}>{action.busy ? "Submitting…" : "Remove local copy"}</FormButton>
+        </div>
+  </div> : <FormButton disabled={!remove || action.busy} onClick={() => setOpen(true)}>Remove local copy…</FormButton>;
 }

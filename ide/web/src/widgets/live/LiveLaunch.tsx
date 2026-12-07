@@ -6,13 +6,15 @@ import { LiveLaunchStart } from "./LiveLaunchStart";
 import { LiveNoReply } from "./LiveNoReply";
 import { TextButton } from "../../ui/TextButton";
 import { checkBlocker, startBlocker, launchColumns, launchLeverage, launchSymbols, launchValues, ready, refusalText, unavailableReason } from "../../model/liveLaunch";
-import { preparedWith, type LiveRequest, type LiveTradingActions, type LiveTradingView } from "../../model/liveTrading";
+import { preparedWith, type LiveRequest, type LiveTradingActions, type LiveTradingView, type LivePaperRead } from "../../model/liveTrading";
 import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiveSource } from "../../state/liveRun";
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
-import { LivePaperAction } from "./LivePaperAction";
-import { evidenceKey, replayBalance, walletAction } from "../../model/liveLaunchRows";
-import { activeRun, usePaperRuns } from "../../state/paper";
+import { evidenceKey, replayBalance, walletAction, paperAction } from "../../model/liveLaunchRows";
+import { activeRun, usePaperRuns, startPaper, usePaperService, useStarting } from "../../state/paper";
+import type { PaperRun } from "../../lib/paperApi";
+import { chooseRun } from "../../state/stage";
+import { showRunsPage } from "../../state/shell";
 
 // A prepared run that has not traded may still start (live/runs.py REPEATABLE).
 const STARTABLE = new Set(["prepared", "preflight_complete", "preflight_failed"]);
@@ -141,4 +143,21 @@ export function LiveLaunch({ version, view, actions }: { version: string | null;
       </LiveLaunchColumn>
     </div>
   </section>;
+}
+
+/** The Paper reconciliation row's action (model/liveLaunchRows.ts paperAction): open this version's unsealed Paper run, or
+ *  start one on the contracts typed here through the Paper service, as the Runs page would; nothing once it reconciles. */
+export function LivePaperAction({ candidate, symbols, paper, unsealed }: {
+  candidate: string | null; symbols: string[] | null; paper: LivePaperRead | null; unsealed: PaperRun | null;
+}) {
+  const service = usePaperService(), pending = useStarting(candidate ?? "");
+  const action = candidate && symbols ? paperAction(paper, unsealed && { paperId: unsealed.paper_id, same: true }) : null;
+  if (!action || !candidate || !symbols) return null;
+  if (action === "open" && unsealed) return <TextButton size="form" onClick={() => { chooseRun(unsealed); showRunsPage(); }}>Open Paper run {unsealed.paper_id}</TextButton>;
+  const absent = service !== "present", why = service === "absent" ? "Paper runs are not served by this IDE." : service === "offline" ? "The Paper service is not answering." : null;
+  return <>
+    <TextButton size="form" disabled={absent || pending} onClick={() => void startPaper(candidate, { symbols })}>
+      {pending ? "Starting in Paper…" : "Run in Paper on these contracts"}</TextButton>
+    {why && <span className="self-center text-small text-fg-faint">{why}</span>}
+  </>;
 }
