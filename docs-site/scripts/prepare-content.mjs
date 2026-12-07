@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { entries, groups } from './lib/docs-entries.mjs';
@@ -41,6 +41,34 @@ await mkdir(join(siteRoot, 'public', 'fonts'), { recursive: true });
 for (const weight of ['Regular', 'Medium', 'Bold']) {
   await copyFile(join(ideFonts, `Supply-${weight}.otf`), join(siteRoot, 'public', 'fonts', `Supply-${weight}.otf`));
 }
+// PP Supply Mono is the site's face (AGENTS.md: changing fonts needs the user), as ide/web/scripts/check-rules.mjs
+// holds it for the IDE: every family token and the Chinese body put Supply first, global.css declares its three
+// weights from the files copied above, and no other rule or source names a family (#4853).
+const globalCss = (await readFile(join(siteRoot, 'app', 'global.css'), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+const fontFailures = [];
+const families = [...globalCss.matchAll(/--(font-(?!weight-)[\w-]+):\s*([^;]*);/g)];
+for (const token of ['font-sans', 'font-mono']) if (!families.some((m) => m[1] === token)) fontFailures.push(`app/global.css  no --${token} token`);
+for (const [, token, value] of families) if (!value.startsWith('"Supply",')) fontFailures.push(`app/global.css  --${token} does not start with "Supply" (PP Supply Mono)`);
+for (const family of ['Supply', 'Supply Text']) for (const weight of ['Regular', 'Medium', 'Bold']) {
+  const face = new RegExp(`@font-face \\{ font-family: "${family}";[^}]*url\\("/trade/fonts/Supply-${weight}\\.otf"\\)`);
+  if (!face.test(globalCss)) fontFailures.push(`app/global.css  no "${family}" @font-face from /trade/fonts/Supply-${weight}.otf`);
+}
+for (const [, value] of globalCss.matchAll(/(?<![\w-])font-family\s*:\s*([^;}]*)/g)) {
+  const v = value.trim();
+  if (!/^(var\(--font-[\w-]+\)|inherit|"Supply( Text)?"|"Supply Text",.*)$/.test(v)) fontFailures.push(`app/global.css  font-family ${v} outside the --font-* tokens`);
+}
+for (const [, value] of globalCss.matchAll(/(?<![\w-])font\s*:\s*([^;}]*)/g)) {
+  if (!/^inherit$|var\(--font-[\w-]+\)$/.test(value.trim())) fontFailures.push(`app/global.css  font shorthand ${value.trim()} without a --font-* family`);
+}
+const sources = async (dir) => (await readdir(dir, { withFileTypes: true, recursive: true }))
+  .filter((e) => e.isFile() && /\.(tsx?|css)$/.test(e.name) && !e.parentPath.includes('generated')).map((e) => join(e.parentPath, e.name));
+for (const path of (await Promise.all(['app', 'components', 'lib'].map((dir) => sources(join(siteRoot, dir))))).flat()) {
+  if (path.endsWith(join('app', 'global.css'))) continue;
+  const text = await readFile(path, 'utf8');
+  if (/\bfontFamily\s*:(?!\s*['"]inherit['"])|(?<![\w-])font-family\s*:(?!\s*inherit\b)|(?<![\w-])font-(?:\[(?!\d+\])|\(|serif\b)/.test(text))
+    fontFailures.push(`${path.slice(siteRoot.length + 1)} names a font family outside the --font-* tokens`);
+}
+if (fontFailures.length) throw new Error(`PP Supply Mono font rule (AGENTS.md):\n  ${fontFailures.join('\n  ')}`);
 const harmony = 'https://cdn.jsdelivr.net/npm/harmonyos-sans-sc-webfont-splitted@1.1.0/dist/';
 const harmonyFaces = [];
 for (const [name, range] of [['Regular', '100 449'], ['Medium', '450 900']]) {

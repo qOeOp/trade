@@ -86,9 +86,14 @@ async function follow(): Promise<void> {
 
 /** Follows the service while the server has one. */
 export async function detectOverview(): Promise<void> {
+  const shown = onPage();
   await polled(follow, () => overviewService.get() === "absent" ? null : POLL_MS).read();
   if (overviewService.get() === "absent") return;
   const stale = () => Date.now() - (snapshot.get()?.read ?? 0) >= POLL_MS;
-  shell.subscribe(() => { if (onPage() && stale()) void readSnapshot(); });
-  pricesWanted.subscribe(() => { if (onPage() && stale()) void readSnapshot(); });
+  const opened = () => { if (onPage() && stale()) void readSnapshot(); };
+  shell.subscribe(opened);
+  pricesWanted.subscribe(opened);
+  // The page or the phone may have opened while the first read (of health, as neither showed) was out: read for
+  // them now, not a poll later (#4850). Had one shown, that read was the snapshot's, and a failed one waits for the poll.
+  if (!shown) opened();
 }
