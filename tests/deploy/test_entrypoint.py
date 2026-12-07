@@ -18,14 +18,16 @@ class EntrypointTests(unittest.TestCase):
             bin_dir.mkdir()
             # The overview dies at once, as the kernel's OOM kill left it; serve exits 0 once it has started twice.
             (bin_dir / "node").write_text('#!/bin/sh\necho "$1" >> "$STARTS"\nexit 3\n')
+            # The chat service starts too; its data directory is the container's, not this host's.
+            for name in ("mkdir", "chmod"):
+                (bin_dir / name).write_text("#!/bin/sh\n")
             (bin_dir / "python3").write_text(
                 '#!/bin/sh\nfor _ in $(seq 100); do\n'
                 '  [ "$(grep -c overview "$STARTS" 2>/dev/null)" -ge 2 ] && exit 0\n  sleep 0.1\ndone\nexit 1\n'
             )
-            for name in ("node", "python3"):
+            for name in ("node", "python3", "mkdir", "chmod"):
                 (bin_dir / name).chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STARTS": str(starts),
-                   "TRADE_IDE_CHAT": "0"}
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STARTS": str(starts)}
             process = subprocess.Popen(["sh", str(ENTRYPOINT)], env=env, stderr=subprocess.PIPE, text=True,
                                        start_new_session=True)
             try:
@@ -47,14 +49,21 @@ class EntrypointTests(unittest.TestCase):
             for name in ("node", "python3"):
                 (bin_dir / name).write_text(f'#!/bin/sh\necho {name} "$@" >> "$CALLS"\n')
                 (bin_dir / name).chmod(0o755)
-            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls),
-                   "TRADE_IDE_CHAT": "0", "TRADE_IDE_OVERVIEW": "0"}
-            subprocess.run(["sh", str(ENTRYPOINT), "--paper=http://paper-router:8767"], env=env, check=True, timeout=30)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls)}
+            # Its own session: a regression that starts a service leaves a restart loop, killed here, not a hung run.
+            process = subprocess.Popen(["sh", str(ENTRYPOINT), "--paper=http://paper-router:8767", "--execution-plane"],
+                                       env=env, start_new_session=True)
+            try:
+                self.assertEqual(process.wait(timeout=30), 0)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
             [served] = calls.read_text().splitlines()
             self.assertTrue(served.startswith("python3 "), served)
             self.assertNotIn("--overview", served)
             self.assertNotIn("--agent", served)
             self.assertIn("--paper=http://paper-router:8767", served)
+            self.assertIn("--execution-plane", served)
 
 
 if __name__ == "__main__":

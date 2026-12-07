@@ -614,7 +614,8 @@ release that moved a host off a version that ran one stopped that Agent and star
 the stopped container goes when that version's Web does (`Release.prune`). Its chats and provider settings stay in the
 `trade-ide-agent` volume, which nothing here reads or removes.
 
-It also runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
+It also runs without the Market overview (the image's entrypoint starts neither the chat service nor the overview
+beside `--execution-plane`): the Market page and the phone's Market tab
 are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
 the Live control reads from Binance's public `premiumIndex` every 10 seconds while its listing is read and
 serves in `/api/live`; a run's chart reads its venue's one-minute klines through it as well

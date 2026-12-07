@@ -1,5 +1,5 @@
-"""The Docker boundary of the release plane: fixed names, routes, image admission, the Web and Agent containers
-and the pruning of every managed kind. PaperHost and LiveHost build on it; Live reads its names and routes."""
+"""The Docker boundary of the release plane: fixed names, routes, image admission, the Web containers (and the
+Agent a version before the execution plane left) and the pruning of every managed kind. PaperHost and LiveHost build on it; Live reads its names and routes."""
 
 from dataclasses import dataclass
 import json
@@ -562,11 +562,6 @@ class DockerHost:
             "500",
             "--env",
             "TRADE_DOLT_HOST=ledger",
-            "--env",
-            "TRADE_IDE_CHAT=0",
-            # The Market overview stays on the workstation: the release host's Live pages read Live control's marks.
-            "--env",
-            "TRADE_IDE_OVERVIEW=0",
             "--mount",
             f"type=bind,src={self.state / 'profiles'},dst=/run/trade/ledgers,readonly",
             "--mount",
@@ -586,8 +581,9 @@ class DockerHost:
             "--market-import=/run/trade/market-import/market-import/status.json",
             "--research=http://ledger:8769",
             f"--allow-host={self.config.domain}",
-            # Research is read in the workstation IDE: this Web refuses the graph and its reads, and serves Paper,
-            # Live and the version picker's line list (docs/plans/remote-execution-plane-only-20261207.zh.md).
+            # Research is read in the workstation IDE: this Web refuses the graph and its reads, serves Paper, Live
+            # and the version picker's line list, and its entrypoint starts neither the chat service nor the Market
+            # overview (docs/plans/remote-execution-plane-only-20261207.zh.md).
             "--execution-plane",
         ]
         if live_socket is not None:
