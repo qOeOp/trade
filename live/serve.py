@@ -35,6 +35,7 @@ CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]
 SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
 LEVERAGE = r"[1-9][0-9]{0,2}"  # a run's leverage as the page types it; control.evidence_view bounds it
 WALLET = r"[0-9]{1,13}(?:\.[0-9]{1,2})?"  # a wallet balance in USDT a replay starts from; wallet_replay.balance bounds it
+HISTORY = threading.Lock()  # one closing history test read at a time (do_GET)
 NOTIFY = {"/api/live/notify/telegram": "notify_save", "/api/live/notify/test": "notify_test",
           "/api/live/notify/remove": "notify_remove"}
 
@@ -107,25 +108,23 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
     `/wallet/<W>` path, which starts a replay at that wallet."""
     if path == "/api/live":
         return control.listing(config, binding=binding)
-    match = re.fullmatch(CANDIDATE + r"(?:/(history)|/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
+    match = re.fullmatch(CANDIDATE + r"(?:/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
                          + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
-    if match and bool(match[9]) != start:
+    if match and bool(match[8]) != start:
         raise configuration.fail()
     if match:
         ref = f"{match[1]}@{match[2]}"
         if match[3]:
-            return control.history_view(config, ref)
-        if match[4]:
             if reconciliation is None:  # derived only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "Paper runs are compared by the serving Live control")
-            return control.paper_view(config, reconciliation, ref, configuration.symbols(unquote(match[5]).split(",")))
-        if match[6]:
+            return control.paper_view(config, reconciliation, ref, configuration.symbols(unquote(match[4]).split(",")))
+        if match[5]:
             if evidence is None:  # read only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "replay evidence is read by the serving Live control")
-            if match[9] and replays is None:  # replayed only by the serving control, in the background
+            if match[8] and replays is None:  # replayed only by the serving control, in the background
                 raise state.fail("LIVE_RECORD_UNAVAILABLE", "the serving Live control replays at the wallet")
-            return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[8]).split(",")),
-                                         match[7], replays, match[9])
+            return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[7]).split(",")),
+                                         match[6], replays, match[8])
         return control.candidate(config, ref)
     match = None if start else re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
@@ -149,7 +148,15 @@ def handler(config_file: Path, config: configuration.Configuration, *, binding: 
 
         def do_GET(self):
             try:
-                result = read(config, self.route(), binding=binding, evidence=evidence, reconciliation=reconciliation,
+                path = self.route()
+                if found := re.fullmatch(CANDIDATE + "/history", path):
+                    # The closing history test runs in a child the kernel kills first, one at a time: its memory is
+                    # never the control's (#4840).
+                    with HISTORY:
+                        answered = command(config_file, "history", f"{found[1]}@{found[2]}", {}, binding=binding)
+                    self.answer(*answered)
+                    return
+                result = read(config, path, binding=binding, evidence=evidence, reconciliation=reconciliation,
                               replays=replays)
                 self.answer(200, {"ok": True, "data": result})
             except Exception as exc:

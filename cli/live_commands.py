@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from pathlib import Path
 import sys
 
@@ -38,6 +39,9 @@ def live_serve(args):
 def live_web_command(args):
     from live import authority, control, release
     from live.serve import MAX_BODY, decode
+    if args.action == "history":  # this child, not the serving control, is what the kernel kills on OOM (#4840)
+        with suppress(OSError):  # no /proc (macOS): no OOM killer to steer
+            Path("/proc/self/oom_score_adj").write_text("1000")
     body = decode(sys.stdin.buffer.read(MAX_BODY + 1))
     binding = release.parse_binding(args.release_state, args.release_web)
     try:
@@ -121,10 +125,10 @@ COMMANDS = [
         "and credential refusals"), CONFIGURATION, *RELEASE,
          option("--action", required=True, choices=("prepare", "preflight", "start", "stop", "reconcile",
                                                     "credential_save", "credential_remove", "notify_save",
-                                                    "notify_test", "notify_remove"),
-                help="the operator command to execute"),
+                                                    "notify_test", "notify_remove", "history"),
+                help="the operator command to execute; history reads a candidate's closing history test"),
          option("--target", help="the run ID the action applies to; the credential reference for "
-                                 "credential_remove")),
+                                 "credential_remove; the candidate for history")),
     command(live_release_inspect, "live", "release-inspect", "inspect custody while the paired release host holds the account lock",
          (
         "fixed deployment configuration, retained runs and verified container identities; the release host "
