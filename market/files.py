@@ -724,7 +724,10 @@ def init_market(name: str, root: Path, kind: str) -> dict:
                      missing=(str(root),))
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise refuse("MARKET_EXISTS", f"{root} is not an empty directory", missing=(str(root),))
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except (FileExistsError, NotADirectoryError):
+        raise refuse("MARKET_EXISTS", f"{root} or a parent is a file or a broken link", missing=(str(root),)) from None
     (root / "lock").touch()
     _sync_dir(root)
     profile = {"name": name, "holds": "market", "kind": kind, "root": str(root)}
