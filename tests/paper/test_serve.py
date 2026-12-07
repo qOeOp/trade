@@ -82,9 +82,9 @@ class FootprintTests(unittest.TestCase):
     def test_the_controller_does_not_load_nautilus(self):
         # Its import alone held ~62 MiB of the idle controller on the release host; a clean interpreter,
         # since this suite imports Nautilus itself.
-        subprocess.run([sys.executable, "-B", "-c",
-                        "import paper.serve, sys; assert 'nautilus_trader' not in sys.modules"],
-                       check=True, capture_output=True, text=True)
+        loaded = subprocess.run([sys.executable, "-B", "-c", "import paper.serve, sys; print('nautilus_trader' in sys.modules)"],
+                                check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(loaded, "False")
 
 
 class GateTests(unittest.TestCase):
