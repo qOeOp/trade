@@ -155,9 +155,9 @@ class StrategyLoaderTests(unittest.TestCase):
             with self.subTest(honest=honest):
                 self.assertEqual(source_findings(honest.encode()), [])
         # Each name the runner keeps on the source's instance is native or begins with one of RUNNER_WORDS.
-        from engine import history, live_source, metrics, order_rules, paper_source, paper_terms, unsent
-        for cls in (strategy_runtime.Subscriptions, order_rules.OrderRules, history.Warming, metrics.Feed,
-                    unsent.Waiting, paper_terms.Waiting, paper_source._PaperConfigured, live_source._LiveConfigured,
+        from engine import history, live_source, metrics, order_rules, paper_source, paper_terms, unsent, warmup_venue
+        for cls in (strategy_runtime.Subscriptions, order_rules.OrderRules, history.Warming, warmup_venue.Warming,
+                    metrics.Feed, unsent.Waiting, paper_terms.Waiting, paper_source._PaperConfigured, live_source._LiveConfigured,
                     run._Configured):
             tree = ast.parse(textwrap.dedent(inspect.getsource(cls)))
             names = {*vars(cls), *(node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)

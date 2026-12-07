@@ -22,7 +22,7 @@ from nautilus_trader.persistence import DataCatalogConfig
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import strategy as strategy_runtime
-from engine import history, live, order_rules, paper_source, run, warmup, warmup_read
+from engine import history, live, order_rules, paper_source, run, warmup, warmup_read, warmup_venue
 from engine import live_records, live_source as live_source_runtime
 from engine.config import Refusal
 from engine.live_venue import Credentials
@@ -139,7 +139,7 @@ class ConstructionTests(unittest.TestCase):
         self.addCleanup(engine.dispose)
         run.add_venue(engine, fixture.fees())
         engine.add_instrument(fixture.INSTRUMENT)
-        engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+        engine.add_actor(warmup_venue.WarmupActor())
         engine.add_strategy(run.configure_strategy(loaded, inputs, paper_source.paper_class))
 
         def feed(*stamps):
@@ -148,9 +148,9 @@ class ConstructionTests(unittest.TestCase):
             engine.run(None, stamps[-1], None, True)
             engine.clear_data()
 
-        feed(at, at + history.SETTLE_NS)
+        feed(at, at + warmup_venue.SETTLE_NS)
         history.STATES["SOURCE-001"]["thread"].exception(READ_WAIT_S)
-        feed(*(at + history.SETTLE_NS + index * 200_000_000 for index in range(1, 10)))
+        feed(*(at + warmup_venue.SETTLE_NS + index * 200_000_000 for index in range(1, 10)))
         self.assertEqual(loaded.strategy_class.seen, [("history", [day - 86_400_000_000_000 - 1_000_000,
                                                                    day - 1_000_000]), ("start",)])
         self.assertEqual([code for code, _ in strategy_runtime.BREACHES], ["ORDER_RULE"])
@@ -210,7 +210,7 @@ class ConstructionTests(unittest.TestCase):
                                                          catalogs=[DataCatalogConfig(path=str(catalog))]))
             run.add_venue(engine, fixture.fees())
             engine.add_instrument(fixture.INSTRUMENT)
-            engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+            engine.add_actor(warmup_venue.WarmupActor())
             engine.add_strategy(run.configure_strategy(loaded, inputs, paper_source.paper_class))
 
             def feed(*stamps):
@@ -222,10 +222,10 @@ class ConstructionTests(unittest.TestCase):
                 engine.run(None, stamps[-1], None, True)
                 engine.clear_data()
 
-            feed(at, at + 1_000_000_000, at + history.SETTLE_NS)
+            feed(at, at + 1_000_000_000, at + warmup_venue.SETTLE_NS)
             if history.STATES["SOURCE-001"]["thread"]:
                 history.STATES["SOURCE-001"]["thread"].exception(READ_WAIT_S)
-            seconds = at + history.SETTLE_NS + 200_000_000
+            seconds = at + warmup_venue.SETTLE_NS + 200_000_000
             feed(*(seconds + index * 200_000_000 for index in range(30)))
             feed(*(at + interval + index * 1_000_000_000 for index in (-2, -1, 0, 1, 2)))
             engine.dispose()
@@ -268,7 +268,7 @@ class ConstructionTests(unittest.TestCase):
             self.assertEqual(now.call_count, 2)
             self.assertEqual(len(session.sources), 2)
             for source in session.sources.values():
-                self.assertEqual(source._replay_input_start_ns, history.start_at(123))
+                self.assertEqual(source._replay_input_start_ns, warmup_venue.start_at(123))
                 self.assert_native_config(source)
                 self.assertEqual(type(source).__module__, "engine.live")
         finally:
@@ -300,7 +300,7 @@ class ConstructionTests(unittest.TestCase):
                 loaded = self.load(text)
                 loaded.strategy_class.seen.clear()
                 session = live.Session(manifest, self.root, "run")
-                with patch.object(live.time, "time_ns", return_value=at - history.START_MARGIN_NS):
+                with patch.object(live.time, "time_ns", return_value=at - warmup_venue.START_MARGIN_NS):
                     node = live.build_node(session, Credentials("fixture", "fixture"),
                                            RedisCacheConfig(host="127.0.0.1", port=1), loaded)
                 try:
@@ -310,7 +310,7 @@ class ConstructionTests(unittest.TestCase):
                         self.assertEqual((state["at"], state["follow"]), (at, reads))
                         iid = str(state["instrument_id"])
                         state["following"] = [warmup.funding_update(iid, at + 2_000_000, "0.0003")]
-                        history.Warming._warming_begin(instance)
+                        warmup_venue.Warming._warming_begin(instance)
                     # Only the instance that subscribed in on_start gets it, at the replay's stamps and rate.
                     if reads:
                         self.assertEqual(loaded.strategy_class.seen, [

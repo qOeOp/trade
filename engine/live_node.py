@@ -8,7 +8,7 @@ from nautilus_trader.common import Environment
 from nautilus_trader.live import LiveExecutionEngineConfig, LiveRiskEngineConfig, SubmissionRecoveryPolicy
 from nautilus_trader.model import AccountId, ExecAlgorithmId, OmsType
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
-from engine import history, strategy as strategy_runtime
+from engine import history, strategy as strategy_runtime, warmup_venue
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import Credentials
 from engine.live_lifecycle import Closer, Observer
@@ -69,7 +69,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
                 # Ends the source's unsent entries natively: denied (engine.live_connection) or cancelled (engine.unsent).
                 session.entry_gate = ExecutionAlgorithm(ExecutionAlgorithmConfig(exec_algorithm_id=ENTRY_GATE))
                 node.add_exec_algorithm(session.entry_gate)
-                node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+                node.add_actor(warmup_venue.WarmupActor())
                 for symbol, source in session.sources.items():
                     node.add_strategy(source)
                     # Native registration can apply Python-visible config fields (including

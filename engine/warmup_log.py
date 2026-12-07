@@ -1,4 +1,4 @@
-"""Where a Paper or Live warm-up (engine.history) spent its time, in the runner log (#4186): a sealed run that was
+"""Where a Paper or Live warm-up (engine.warmup_venue) spent its time, in the runner log (#4186): a sealed run that was
 refused WARMUP_TIMEOUT should show why without a reproduction.
 
 Each instance's state stamps the host time it reached each phase (PHASES). The runner log then gets one

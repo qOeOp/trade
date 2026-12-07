@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import delisting, history, metrics, strategy as strategy_runtime, unsent, warmup_read
+from engine import delisting, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
@@ -34,7 +34,7 @@ class LiveClock(strategy_runtime.GuardedClock):
         return lambda *args, **kwargs: None if self._instance._live.observe_stop_intent() else guarded(*args, **kwargs)
 
 
-class _LiveConfigured(history.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
+class _LiveConfigured(warmup_venue.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
     config: Any
     _runner_orders_allowed: Any  # engine.order_rules.OrderRules, after this class in the source's bases
     _runner_submit_held: Any
@@ -187,7 +187,7 @@ class _LiveConfigured(history.Warming, metrics.Feed, delisting.Follows, unsent.W
         state = self._warming_state()
         self._live.evidence.market("warmup", state["instrument_id"], state["delivered"])
         self._live.event("warmup", strict=False, at_ns=state["at"])
-        history.Warming._warming_begin(self)
+        warmup_venue.Warming._warming_begin(self)
 
 
 RATE_LIMITED = "RATE_LIMIT_EXCEEDED"  # Nautilus's reason for an order its risk engine denies over the submit rate
@@ -370,8 +370,8 @@ def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str 
                     (strategy_runtime.Subscriptions, _LiveConfigured, OrderRules, loaded.strategy_class), callbacks)
     warmup_read.preread_source(loaded, [str(contract(symbol)) for symbol in session.manifest["symbols"]],  # T follows it
                                session.manifest["config"].get("proxy_url"), VENUES[session.manifest["config"]["environment"]]["rest"])
-    # One T for every instance: each is warmed then (engine.history), and its input starts with the minute after it.
-    start = history.start_at(time.time_ns())
+    # One T for every instance: each is warmed then (engine.warmup_venue), and its input starts with the minute after it.
+    start = warmup_venue.start_at(time.time_ns())
     universe = Path(session.manifest["universe_file"])
     if hashlib.sha256(read_regular_file(universe)).hexdigest() != session.manifest["universe_sha256"]:
         raise Refusal("LIVE_IDENTITY_CHANGED", "the captured universe does not match the manifest")

@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 from engine import binance_ban, rest_pace
-from engine.config import terms_changed, venue_inactive, venue_terms
+from engine.contract_terms import terms_changed, venue_inactive, venue_terms
 from engine.live_errors import LiveRefusal as Refusal
 
 CLOCK_AHEAD_MS = 1000  # The venue's own limit.

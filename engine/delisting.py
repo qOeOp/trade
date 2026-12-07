@@ -24,7 +24,7 @@ from typing import Any
 
 from nautilus_trader.model import InstrumentId, InstrumentStatus, MarketStatusAction
 
-from engine import history, klines, strategy as strategy_runtime
+from engine import klines, strategy as strategy_runtime, warmup_venue
 
 # Binance's deliveryDate of a perpetual with no delivery scheduled is this instant or later (2100-12-25 08:00 UTC).
 UNSCHEDULED_MS = 4_133_404_800_000
@@ -87,7 +87,7 @@ def rows_by_instrument(rows: Iterable[Any]) -> Callable[[str], Any]:
 
 class Poll:
     """Paper's exchangeInfo read for announce: every POLL_SECONDS while a source follows a status, on the shared
-    reader threads (engine.history.POOL); `tick` runs on the node's thread."""
+    reader threads (engine.warmup_venue.POOL); `tick` runs on the node's thread."""
 
     def __init__(self, read: Callable[[], list], clock: Callable[[], float] = time.monotonic):
         self.read, self.clock = read, clock
@@ -108,4 +108,4 @@ class Poll:
         now = self.clock()
         if followed() and (self.last is None or now - self.last >= POLL_SECONDS):
             self.last = now
-            self.future = history.POOL.submit(self.read)
+            self.future = warmup_venue.POOL.submit(self.read)

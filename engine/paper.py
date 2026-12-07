@@ -19,7 +19,7 @@ corrects where it can:
   settlement's hour (the replay's is stamped at Binance's settlement time, up to some milliseconds later). The
   settlement of a T on a settlement hour is read from Binance's funding-rate history and given after on_start when
   Binance stamped it after T, as the replay streams it (engine.history).
-- An instance starts at T, the first whole minute at least half a minute after the runner starts (engine.history):
+- An instance starts at T, the first whole minute at least half a minute after the runner starts (engine.warmup_venue):
   its declared WARMUP history and the minutes that warm its aggregations are read from Binance's public klines into
   a temporary Catalog and served as a replay serves them, so its first aggregated bars are complete.
 - No trades are streamed (orders match bars, so a mid-bar trade signal would see the bar's end); a strategy
@@ -100,7 +100,7 @@ from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.live import LiveRiskEngineConfig
 from nautilus_trader.model import AccountType, BookType, Currency, Money, OmsType, Venue
 
-from engine import delisting, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read
+from engine import delisting, history, klines, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.kline_events import KlineEvents
 from engine import paper_checkpoint as checkpoint
 from engine.order_rules import MARKET_CAP, set_caps
@@ -224,7 +224,7 @@ def build_node(planned: list[PaperInputs], loaded: LoadedStrategy, proxy_url: st
     for inputs in planned:
         node.add_strategy(Holder(inputs, proxy_url) if session.held
                           else strategy_runtime.configure_strategy(loaded, inputs, paper_class))
-    node.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+    node.add_actor(warmup_venue.WarmupActor())
     recorder = Recorder(RecorderConfig([item.instrument_id for item in planned], terms))
     recorder.delisting = delisting.Poll(functools.partial(klines.contracts, proxy_url))
     node.add_actor(recorder)
@@ -278,10 +278,10 @@ REPORTS = "reports"
 
 def write_native_reports(output: Path, cache) -> None:
     """``<output>/reports/``: the native cache's orders, fills, positions and account reports and its order events,
-    as a replay writes them (engine.report.write_cache_reports), replaced whole: an earlier end's are
+    as a replay writes them (engine.realtime.write_cache_reports), replaced whole: an earlier end's are
     removed first, so a failed write leaves none. A recovered run's cache holds the whole run, so the latest end's
     reports do."""
-    from engine.report import write_cache_reports
+    from engine.realtime import write_cache_reports
     partial = output / f".{REPORTS}.partial"
     shutil.rmtree(output / REPORTS, ignore_errors=True)
     shutil.rmtree(partial, ignore_errors=True)
@@ -381,7 +381,7 @@ def _run(args) -> bool:
     warmup_read.preread_source(loaded, [instrument_id(symbol) for symbol in args.symbols], args.proxy_url)  # T follows it
     # T: a new run's input starts at its warm-up; a recovery warms again at its own first minute, or at the input
     # start when that is still ahead.
-    warm_at = history.start_at(time.time_ns())
+    warm_at = warmup_venue.start_at(time.time_ns())
     start_ns = saved["input_start_ns"] if saved else warm_at
     warm_at = max(warm_at, start_ns)
     paper_journal.JOURNAL = written = Journal(args.output, on_failure=lambda: request_stop(JOURNAL_WRITE_FAILED))

@@ -98,7 +98,7 @@ class PollTests(unittest.TestCase):
             future: Future = Future()
             self.reads.append(future)
             return future
-        patch = mock.patch.object(delisting.history.POOL, "submit", submit)
+        patch = mock.patch.object(delisting.warmup_venue.POOL, "submit", submit)
         patch.start()
         self.addCleanup(patch.stop)
 

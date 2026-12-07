@@ -648,12 +648,12 @@ class GateTests(unittest.TestCase):
         self.session.cancel_entries = mock.Mock()
         hour = 3_600_000_000_000
         kind = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-INTERNAL")
-        stamped = 10 * hour + live_connection.history.BUILD_DELAY_US * 1000  # rc7 stamps the build delay after the end
-        for now in (stamped + 40_000_000, 10 * hour + live_connection.history.AGGREGATE_LATE_NS):
+        stamped = 10 * hour + live_connection.realtime.history.BUILD_DELAY_US * 1000  # rc7 stamps the build delay after the end
+        for now in (stamped + 40_000_000, 10 * hour + live_connection.realtime.AGGREGATE_LATE_NS):
             with mock.patch.object(live_connection.time, "time_ns", return_value=now):
                 live_connection.bar(self.session, SimpleNamespace(bar_type=kind, ts_event=stamped))
             self.assertTrue(live_connection.entries_open(self.session), now)  # on time, or not yet late
-        with mock.patch.object(live_connection.time, "time_ns", return_value=10 * hour + live_connection.history.AGGREGATE_LATE_NS + 1):
+        with mock.patch.object(live_connection.time, "time_ns", return_value=10 * hour + live_connection.realtime.AGGREGATE_LATE_NS + 1):
             live_connection.bar(self.session, SimpleNamespace(bar_type=kind, ts_event=stamped))
         self.assertEqual(set(self.session.connection.closed), {"bars_missing"})
         self.session.cancel_entries.assert_called_once_with("bars_missing")

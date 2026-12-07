@@ -1,0 +1,41 @@
+"""A Binance USD-M contract's terms as Paper and Live check them against the market's at the run's market day
+(TERMS_CHANGED, engine.paper_terms and engine.live_venue), and whether it takes an entry at all. A replay checks none
+of it, so it stays outside the replay image's import closure (engine.config.RUNTIME_SOURCE_PATHS). Standard library
+only: Live's control imports it too.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+# The contract terms Paper and Live compare with the market's at the run's market day (TERMS_CHANGED).
+TERMS_COMPARED = ("price_increment", "size_increment", "min_notional")
+
+
+def terms_changed(market: dict, exchange: dict) -> list[str]:
+    """The compared terms (TERMS_COMPARED) whose exchange value differs from the market's, as
+    "name: market <value>, exchange <value>"; values compare as decimals, a missing one equals only a missing one."""
+    def value(text):
+        return None if text is None else Decimal(str(text))
+    return [f"{name}: market {market.get(name)}, exchange {exchange.get(name)}" for name in TERMS_COMPARED
+            if value(market.get(name)) != value(exchange.get(name))]
+
+
+def venue_terms(row: dict) -> dict:
+    """The compared terms (TERMS_COMPARED) of a Binance fapi/v1/exchangeInfo symbol row, which Paper
+    and Live read for each entry."""
+    filters = {item["filterType"]: item for item in row["filters"]}
+    return {"price_increment": filters["PRICE_FILTER"]["tickSize"], "size_increment": filters["LOT_SIZE"]["stepSize"],
+            "min_notional": (filters.get("MIN_NOTIONAL") or {}).get("notional")}
+
+
+VENUE_CONTRACT = {"status": "TRADING", "contractType": "PERPETUAL", "marginAsset": "USDT"}
+
+
+def venue_inactive(row: dict) -> str | None:
+    """Why the contract of a Binance fapi/v1/exchangeInfo symbol row takes no entry in Paper or Live, or None: it is
+    not an active USDT-margined perpetual (VENUE_CONTRACT). A row without one of those fields raises KeyError."""
+    found = {name: row[name] for name in VENUE_CONTRACT}
+    if found == VENUE_CONTRACT:
+        return None
+    fields = ", ".join(f"{name} {value}" for name, value in found.items())
+    return f"not an active USDT-margined perpetual ({fields})"

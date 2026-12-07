@@ -21,7 +21,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
 
-from engine import history, klines, run, warmup, warmup_read
+from engine import history, klines, run, warmup, warmup_read, warmup_venue
 from market import export
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
@@ -531,9 +531,9 @@ class KlineTests(unittest.TestCase):
 
     def test_t_is_a_whole_minute_at_least_half_a_minute_ahead(self):
         minute = 60_000 * NS
-        self.assertEqual(history.start_at(10 * minute + 29_000 * NS), 11 * minute)
-        self.assertEqual(history.start_at(10 * minute + 31_000 * NS), 12 * minute)
-        self.assertEqual(history.start_at(10 * minute), 11 * minute)
+        self.assertEqual(warmup_venue.start_at(10 * minute + 29_000 * NS), 11 * minute)
+        self.assertEqual(warmup_venue.start_at(10 * minute + 31_000 * NS), 12 * minute)
+        self.assertEqual(warmup_venue.start_at(10 * minute), 11 * minute)
 
 
 class FetchTests(unittest.TestCase):
@@ -546,21 +546,21 @@ class FetchTests(unittest.TestCase):
     def test_a_read_is_tried_again_on_network_errors_until_the_deadline_and_never_on_others(self):
         now = [0]
         answers = [OSError("reset"), OSError("reset"), "read"]
-        with mock.patch.object(history.time, "time_ns", lambda: now[0]), \
-                mock.patch.object(history.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + int(seconds * 1e9))):
+        with mock.patch.object(warmup_venue.time, "time_ns", lambda: now[0]), \
+                mock.patch.object(warmup_venue.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + int(seconds * 1e9))):
             def read():
                 found = answers.pop(0)
                 if isinstance(found, BaseException):
                     raise found
                 return found
-            self.assertEqual(history.read_until(read, 5 * history.SECOND_NS, history.SECOND_NS), "read")
+            self.assertEqual(warmup_venue.read_until(read, 5 * history.SECOND_NS, history.SECOND_NS), "read")
             answers[:] = [OSError("reset")] * 5
             with self.assertRaises(OSError):  # tried at 0 s, 1 s and 2 s of a 3 s deadline
-                history.read_until(read, now[0] + 3 * history.SECOND_NS, history.SECOND_NS)
+                warmup_venue.read_until(read, now[0] + 3 * history.SECOND_NS, history.SECOND_NS)
             self.assertEqual(len(answers), 2)
             answers[:] = [ValueError("an answer REST changed"), "read"]
             with self.assertRaises(ValueError):
-                history.read_until(read, now[0] + 10 * history.SECOND_NS, history.SECOND_NS)
+                warmup_venue.read_until(read, now[0] + 10 * history.SECOND_NS, history.SECOND_NS)
 
     def test_the_catalog_holds_every_request_once_and_each_request_gets_its_bars(self):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS  # seven minutes into a quarter and a day
@@ -648,7 +648,7 @@ class FetchTests(unittest.TestCase):
             return [Bar(kind, *(Price.from_str("1.00"),) * 4, Quantity.from_str("1.000"), end - NS, end - NS)
                     for end in ends]
 
-        actor, source = history.WarmupActor(history.WarmupActorConfig(live=True)), mock.Mock()
+        actor, source = warmup_venue.WarmupActor(), mock.Mock()
         cut = at - minute - NS
         with mock.patch.object(actor, "request_bars") as request, mock.patch.object(actor, "subscribe_bars") as subscribe:
             actor.prime(source, IID, at, [(at - 7 * minute + minute - NS, cut), (at - 2 * minute - NS, cut)])
@@ -674,15 +674,15 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         primed, order = concurrent.futures.Future(), []
         fetch = mock.Mock(side_effect=lambda *_, **__: order.append("fetch") or ([], [], []))
-        source = history.Warming()
-        history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, fetch)
+        source = warmup_venue.Warming()
+        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, fetch)
         state = history.STATES["R1-BTCUSDT"]
         state["priming"] = primed
-        clock = mock.Mock(timestamp_ns=mock.Mock(return_value=at + history.SETTLE_NS))
+        clock = mock.Mock(timestamp_ns=mock.Mock(return_value=at + warmup_venue.SETTLE_NS))
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
-        with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
+        with mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
         with self.assertRaises(concurrent.futures.TimeoutError):  # held by the prime
             state["thread"].result(0.2)
@@ -698,8 +698,8 @@ class FetchTests(unittest.TestCase):
         import concurrent.futures
         self.addCleanup(history.clear)
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
-        source = history.Warming()
-        history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, mock.Mock())
+        source = warmup_venue.Warming()
+        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-DAY", 2),), 0, mock.Mock())
         state = history.STATES["R1-BTCUSDT"]
         state["priming"] = concurrent.futures.Future()
         clock = mock.Mock()
@@ -721,8 +721,8 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         sources, seen = [], []
         for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
-            source = history.Warming()
-            history.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            source = warmup_venue.Warming()
+            warmup_venue.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
             state = history.STATES[sid]
             state.update(requested=True, thread=mock.Mock(), received={("history", "1-MINUTE"): ["bar"]},
                          delivered={"1-MINUTE": ["bar"]},
@@ -755,8 +755,8 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
 
         def setup():
-            source = history.Warming()
-            history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            source = warmup_venue.Warming()
+            warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
             state = history.STATES["R1-BTCUSDT"]
             state.update(requested=True, thread=mock.Mock())
             source._warming_state = lambda: state  # type: ignore[method-assign]
@@ -764,17 +764,17 @@ class FetchTests(unittest.TestCase):
             source._warming_begin = lambda: None  # type: ignore[method-assign]
             return source
 
-        with mock.patch.object(history.POOL, "submit") as submit:
+        with mock.patch.object(warmup_venue.POOL, "submit") as submit:
             setup()._warming_complete()
         (forget, *args), _ = submit.call_args
         history.STATES.clear()
-        setup()  # the next warm-up primes before the pool runs the forget
+        later = setup()  # the next warm-up primes before the pool runs the forget
         warmup_read.PRIMED[("catalog", str(IID))] = at
         forget(*args)
         self.assertEqual(warmup_read.PRIMED, {("catalog", str(IID)): at})
         history.STATES["R1-BTCUSDT"]["done"] = True
         with warmup_read.TABLE.lock:  # a failed read still holding the funding table does not hold the rest
-            history.release(history.STATES["R1-BTCUSDT"])
+            later._warming_over(completed=True)
             deadline = time.monotonic() + 5
             while warmup_read.PRIMED and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -787,11 +787,11 @@ class FetchTests(unittest.TestCase):
         at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
         stopped, sources = [], {}
         for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
-            source = history.Warming()
-            history.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
+            source = warmup_venue.Warming()
+            warmup_venue.Warming._warming_setup(source, sid, IID, at, (("1-MINUTE", 2),), 0, mock.Mock())
             state = history.STATES[sid]
             source._warming_state = lambda state=state: state  # type: ignore[method-assign]
-            source._warming_clock = lambda: mock.Mock(timestamp_ns=lambda: at + history.DEADLINE_NS)  # type: ignore[method-assign]
+            source._warming_clock = lambda: mock.Mock(timestamp_ns=lambda: at + warmup_venue.DEADLINE_NS)  # type: ignore[method-assign]
             source._warming_failed = lambda code, text: stopped.append((code, text))  # type: ignore[method-assign]
             sources[sid] = source
         done = history.STATES["R1-BTCUSDT"]
@@ -809,10 +809,10 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(timeout["phases"]["prime_read"], {"contracts": 0, "seconds_after_t": None})
         self.assertEqual(settled["now"], {"complete": 1, "refused": 1})
         clock = mock.Mock()
-        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        warmup_venue.WarmupActor.on_start(mock.Mock(clock=clock))  # type: ignore[arg-type]
         clock.set_timer.assert_called_once()
         history.STATES.clear()  # a held Paper start: no instance warms, so no lag timer that never stops
-        history.WarmupActor.on_start(mock.Mock(live=True, clock=clock))  # type: ignore[arg-type]
+        warmup_venue.WarmupActor.on_start(mock.Mock(clock=clock))  # type: ignore[arg-type]
         clock.set_timer.assert_called_once()
 
     def test_an_answer_is_the_bars_written_only_with_every_value_and_precision(self):

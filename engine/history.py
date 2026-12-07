@@ -1,7 +1,8 @@
 """The runner's warm-up at T, one flow for replay, Paper and Live (docs/plans/r1-runtime-contract-20261110.zh.md, 5).
 
-A runner class puts Warming before the source's class, and engine.strategy.deferred_start has moved the source's
-on_start and on_historical_bars aside. At T the runner:
+A runner class puts Warming before the source's class (Paper and Live: engine.warmup_venue.Warming, which adds the
+steps marked Paper and Live and stays outside the replay image), and engine.strategy.deferred_start has moved the
+source's on_start and on_historical_bars aside. At T the runner:
 
 0. (Paper and Live) has read, before T was chosen, what had closed already (engine.warmup_read.preread), and from T - PRIME_LEAD_NS
    puts the one-minute bars of its requests up to T - 1 min into the native cache, then subscribes the first live
@@ -40,12 +41,7 @@ live minute is not the one that follows T (WARMUP_NOT_ADJACENT).
 """
 from __future__ import annotations
 
-import concurrent.futures
-import queue
-import threading
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -53,82 +49,26 @@ from nautilus_trader.common import CacheConfig, DataActor
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
 
-from engine import order_rules, warmup, warmup_log
-from engine.config import MINUTE_NS, Refusal
+from engine import order_rules, warmup
+from engine.config import MINUTE_NS
 
 SECOND_NS = 1_000_000_000
-SETTLE_NS = 15 * SECOND_NS
 # Paper and Live close a time bar on a timer at its bucket's end, but Binance's last minute of the bucket can arrive
 # later (174 ms in the 2026-11-11 Paper trial, which dropped it): the aggregation waits this long (microseconds),
 # and rc7 stamps the bar that much after the bucket's end. A replay builds with the same delay (engine.run).
 BUILD_DELAY_US = 5_000_000
-DEADLINE_NS = 45 * SECOND_NS  # the first live minute closes 60 s after T; its subscription must be in place by then
-START_MARGIN_NS = 30 * SECOND_NS  # a Paper or Live T leaves the node this long to start
-RETRY_NS = 2 * SECOND_NS
 HOUR_NS = 3600 * SECOND_NS
 DAY_NS = 24 * HOUR_NS
-# An aggregated bar received this long after its bucket's end is late: rc7 closes a time bar on a monotonic-clock
-# timer, which a host sleep or VM pause leaves behind for good (doctor 20261114-30); on time it comes BUILD_DELAY_US
-# after the end.
-AGGREGATE_LATE_NS = 60 * SECOND_NS
-WAIT = timedelta(milliseconds=200)
-# Paper and Live subscribe the first live minute's check this long after T when the cache was not primed (prime):
-# Binance pushed the minute that closed at T by then in every trial (0.1 to 1.3 s, 2026-12-03), so the subscription
-# sees the same bars as one made later.
-FOLLOW_NS = 3 * SECOND_NS
-# Paper and Live prime the cache this long before T (prime), once the minute that closed at T - 1 min has settled.
-PRIME_LEAD_NS = MINUTE_NS - SETTLE_NS
 
 # Per strategy ID: an instance's warm-up, out of the source's reach.
 STATES: dict[str, dict] = {}
 ACTORS: list[WarmupActor] = []
-# The process's Binance REST reads run on these few threads, never one per contract: a runner's --pids-limit would
-# cap its contracts (#4143: 518 contracts could not start a thread each); engine.rest_pace paces what they send.
-WORKERS = 8
+# What Paper and Live hold for a process's run (engine.warmup_venue, engine.warmup_read: outside the replay image)
+# registers here how clear drops it.
+CLEARS: list[Callable[[], None]] = []
 
 
-class Pool:
-    """(POOL) A few daemon threads running submitted reads, each answered by a concurrent.futures.Future: unlike a
-    ThreadPoolExecutor's, they never hold the process's exit for the reads still queued or running."""
-
-    def __init__(self, workers: int) -> None:
-        self.workers = workers
-        self.jobs: queue.SimpleQueue[tuple[concurrent.futures.Future, Callable, tuple]] = queue.SimpleQueue()
-        self.threads: list[threading.Thread] = []
-        self.lock = threading.Lock()
-
-    def submit(self, fn: Callable, *args) -> concurrent.futures.Future:
-        found: concurrent.futures.Future = concurrent.futures.Future()
-        self.jobs.put((found, fn, args))
-        with self.lock:
-            if len(self.threads) < self.workers:
-                thread = threading.Thread(target=self.work, name=f"binance-rest-{len(self.threads)}", daemon=True)
-                self.threads.append(thread)
-                thread.start()
-        return found
-
-    def work(self) -> None:
-        while True:
-            found, fn, args = self.jobs.get()
-            if not found.set_running_or_notify_cancel():
-                continue
-            try:
-                found.set_result(fn(*args))
-            except BaseException as exc:  # handed to whoever waits on the future
-                found.set_exception(exc)
-
-
-POOL = Pool(WORKERS)
-# The warm-ups set up in this process, so a forget queued on POOL (release) leaves a later warm-up's reads alone.
-SETUPS = [0]
-SETUPS_LOCK = threading.Lock()
-# What Paper and Live read from Binance for their warm-ups (engine.warmup_read, outside the replay image) registers
-# here how it drops those reads: forget(setups) unless a warm-up was set up since the release that queued it, and
-# forget(None) at once (clear).
-FORGET: list[Callable[[int | None], None]] = []
-
-
-def _aligned_step(bar_type: str) -> int | None:
+def aligned_step(bar_type: str) -> int | None:
     """The step of an internally aggregated time bar type the hour (steps under an hour) or the day divides; None
     for any other bar type: only those buckets align."""
     kind = BarType.from_str(bar_type)
@@ -141,44 +81,16 @@ def _aligned_step(bar_type: str) -> int | None:
 def bucket_end(bar_type: str, stamped: int) -> int | None:
     """The end of the bucket an aggregated time bar of `bar_type` stamped `stamped` closes: the one its stamp, less
     the build delay, falls in, so a timer that slipped is judged by the bucket it should have closed (None: no aligned
-    bucket, _aligned_step)."""
-    step = _aligned_step(bar_type)
+    bucket, aligned_step)."""
+    step = aligned_step(bar_type)
     return None if step is None else (stamped - BUILD_DELAY_US * 1000) // step * step
 
 
-def late_aggregate(bar, now: int) -> bool:
-    """Whether `bar`, received at `now`, is an aggregated time bar received more than AGGREGATE_LATE_NS after its
-    bucket's end (bucket_end)."""
-    if _aligned_step(str(bar.bar_type)) is None:
-        return False
-    end = bucket_end(str(bar.bar_type), bar.ts_event)
-    return end is not None and now - end > AGGREGATE_LATE_NS
-
-
 def clear() -> None:
-    warmup_log.clear()
     STATES.clear()
     ACTORS.clear()
-    for forget in FORGET:
-        forget(None)
-
-
-def read_until(fn: Callable[[], Any], deadline_ns: int, retry_ns: int = RETRY_NS) -> Any:
-    """fn()'s answer, on the caller's background thread (rc7 has no executor for it): an OSError (the network) reads
-    again after retry_ns while that is still before deadline_ns (wall clock) and is raised after; any other exception
-    is raised at once."""
-    while True:
-        try:
-            return fn()
-        except OSError:
-            if time.time_ns() + retry_ns >= deadline_ns:
-                raise
-            time.sleep(retry_ns / SECOND_NS)
-
-
-def start_at(now_ns: int) -> int:
-    """The first whole minute at least START_MARGIN_NS after `now_ns`: a Paper or Live start's T."""
-    return -(-(now_ns + START_MARGIN_NS) // MINUTE_NS) * MINUTE_NS
+    for drop in CLEARS:
+        drop()
 
 
 def utc(ns: int) -> datetime:
@@ -205,15 +117,9 @@ def requests(at: int, declared, since: dict[str, int] | None = None) -> list[tup
 def release(state: dict) -> None:
     """Drop what a completed warm-up no longer reads, held otherwise for the whole run (#4267, a replay's too: #4790): its
     histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. The
-    warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill). Once
-    every instance's warm-up is over, the pre-read, the primed minutes and the funding table go too (FORGET): only
-    engine.warmup_read.fetch, at T, reads them. On POOL, not the node's thread: a failed instance's read may still hold
-    the table's lock."""
+    warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill)."""
     state.update(received={}, delivered={}, settlements=None, thread=None,
                  expected={key: bars for key, bars in state["expected"].items() if key[0] == "warm"})
-    if all(other["done"] for other in STATES.values()):
-        for forget in FORGET:
-            POOL.submit(forget, SETUPS[0])
 
 
 def _same(found, expected) -> bool:
@@ -246,8 +152,6 @@ class Warming:
         instead. `follows`: the Paper or Live source reads funding (on_funding_rate). `reads`: `fetch` reads at T even
         without a request (a Paper recovery's interruption klines, engine.paper_session.Session.read_downtime).
         `since`: the aggregations a Paper recovery back-fills (see requests)."""
-        with SETUPS_LOCK:
-            SETUPS[0] += 1
         order_rules.WARMING.add(str(strategy_id))
         order_rules.CONTRACTS[str(strategy_id)] = instrument_id
         STATES[str(strategy_id)] = {
@@ -264,124 +168,22 @@ class Warming:
         return Strategy.clock.__get__(self, type(self))
 
     def on_start(self):
+        """At T, on a clock alert (the module's docstring: also when the clock is at T already)."""
         state = self._warming_state()
-        fetching = state["fetch"] and (requests(state["at"], state["declared"], state["since"]) or state["funding"]
-                                       or state["follow"]
-                                       or state["reads"])
-        when = state["at"] + (SETTLE_NS if fetching else 0)
         clock = self._warming_clock()
-        if state["fetch"] is not None:  # Paper and Live: prime, and the first live minute's check by T + FOLLOW_NS
-            if clock.timestamp_ns() < state["at"] - PRIME_LEAD_NS:
-                clock.set_time_alert_ns("runner-warmup-prime", state["at"] - PRIME_LEAD_NS, self._warming_prime)
-            elif clock.timestamp_ns() < state["at"] + SETTLE_NS:
-                self._warming_prime()
-            if clock.timestamp_ns() > state["at"] + FOLLOW_NS:
-                self._warming_follow()
-            else:
-                clock.set_time_alert_ns("runner-warmup-follow", state["at"] + FOLLOW_NS, self._warming_follow)
-        if clock.timestamp_ns() > when:
+        if clock.timestamp_ns() > state["at"]:
             self._warming_go()
         else:
-            clock.set_time_alert_ns("runner-warmup", when, self._warming_go)
-
-    def _warming_prime(self, _event=None) -> None:
-        """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min, read on
-        POOL (engine.warmup_read.fetch with `prime`), then subscribe the first live minute's check (WarmupActor.prime): rc7 subscribes a
-        Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
-        minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). Nothing refuses
-        here: without a primed cache the check subscribes at T + FOLLOW_NS (_warming_follow)."""
-        state = self._warming_state()
-        if state["done"] or not ACTORS:
-            return
-        instrument = Strategy.cache.__get__(self, type(self)).instrument(state["instrument_id"])
-        if instrument is None:
-            return
-        precisions = (instrument.price_precision, instrument.size_precision)
-        state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
-                                                              precisions, since=state["since"], prime=True))
-        state["priming"].add_done_callback(lambda _: warmup_log.mark(state, "prime_read"))
-        self._warming_clock().set_timer("runner-warmup-primed", WAIT, callback=self._warming_primed)
-
-    def _warming_primed(self, _event=None) -> None:
-        """Hand the prime's ranges to WarmupActor.prime once: a slow node delivers the WAIT timer's events it queued
-        before the timer was cancelled (#4143 on the release host: each contract's prime requested about 70 times)."""
-        state = self._warming_state()
-        if state["primed"] or not state["priming"].done() and not state["done"]:
-            return
-        state["primed"] = True
-        self._warming_clock().cancel_timer("runner-warmup-primed")
-        if not state["done"] and state["priming"].exception() is None and state["priming"].result():
-            warmup_log.mark(state, "prime_requested")
-            ACTORS[0].prime(self, state["instrument_id"], state["at"], state["priming"].result())
-
-    def _warming_follow(self, _event=None) -> None:
-        """Subscribe the first live minute's check (WarmupActor.follow), when prime did not, once the minute that
-        closed at T has passed, so that no live minute reaches the cache before the warm-up's."""
-        state = self._warming_state()
-        if ACTORS and not state["done"]:
-            ACTORS[0].follow(self, state["instrument_id"], state["at"])
+            clock.set_time_alert_ns("runner-warmup", state["at"], self._warming_go)
 
     def _warming_go(self, _event=None) -> None:
         state = self._warming_state()
-        planned = requests(state["at"], state["declared"], state["since"])
-        if state["fetch"] is None or not (planned or state["funding"] or state["follow"] or state["reads"]):
-            return self._warming_request(planned, None)
-        instrument = Strategy.cache.__get__(self, type(self)).instrument(state["instrument_id"])
-        if instrument is None:
-            return self._warming_stop("WARMUP_INSUFFICIENT", f"{state['instrument_id']}: the venue gave no instrument")
-        precisions = (instrument.price_precision, instrument.size_precision)
-
-        priming = state["priming"]
-
-        def read():
-            # after the contract's prime (queued on POOL before it, so running or done): their Catalog writes would
-            # overlap, and the refused write would wait RETRY_NS
-            if priming is not None:
-                priming.exception()
-            return state["fetch"](state["instrument_id"], state["at"], state["declared"], precisions,
-                                  funding=state["funding"], follow=state["follow"], since=state["since"])
-
-        state["read"] = read
-        state["thread"] = POOL.submit(state["read"])
-        state["thread"].add_done_callback(lambda _: warmup_log.mark(state, "read_at_t"))
-        self._warming_clock().set_timer("runner-warmup-wait", WAIT, callback=self._warming_wait)
-
-    def _warming_wait(self, _event=None) -> None:
-        """The warm-up's read, on POOL: a network failure (OSError) is read again RETRY_NS later, on this timer
-        rather than on a pool thread, while that is still before T + DEADLINE_NS (read_until's rule)."""
-        state = self._warming_state()
-        if state["done"]:
-            return self._warming_clock().cancel_timer("runner-warmup-wait")
-        now = self._warming_clock().timestamp_ns()
-        if now >= state["at"] + DEADLINE_NS:
-            found = state["result"]
-            warmup_log.report(STATES, "timeout")
-            return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: the warm-up had not completed "
-                                      f"{DEADLINE_NS // SECOND_NS} s after {utc(state['at'])} ({warmup_log.where(state)})"
-                                      + (f" ({type(found).__name__}: {found})" if isinstance(found, BaseException) else ""))
-        if state["requested"] or not state["thread"].done():
-            return None
-        failed = state["thread"].exception()
-        if isinstance(failed, OSError) and now + RETRY_NS < state["at"] + DEADLINE_NS:
-            state["result"] = failed
-            if state.get("retry_at") is None:
-                state["retry_at"] = now + RETRY_NS
-            elif now >= state["retry_at"]:
-                state["retry_at"] = None
-                state["thread"] = POOL.submit(state["read"])
-            return None
-        if isinstance(failed, Refusal):
-            return self._warming_stop(failed.code, str(failed))
-        if failed is not None:
-            return self._warming_stop("WARMUP_TIMEOUT", f"{state['instrument_id']}: Binance's history could not be read "
-                                                         f"({type(failed).__name__}: {failed})")
-        answers, state["settlements"], state["following"] = state["thread"].result()
-        return self._warming_request(requests(state["at"], state["declared"], state["since"]), answers)
+        self._warming_request(requests(state["at"], state["declared"], state["since"]), None)
 
     def _warming_request(self, planned, answers) -> None:
         state = self._warming_state()
         state["requested"] = True
-        warmup_log.mark(state, "requested")
+        self._warming_mark(state, "requested")
         instrument_id = state["instrument_id"]
         for index, (role, period, _, _) in enumerate(planned):
             # A replay does not wait for its aggregation warm-ups: its responses arrive in stream order.
@@ -443,7 +245,7 @@ class Warming:
                                       f"{len(settled)} funding settlements at or before {utc(state['at'])}, not the "
                                       f"{state['funding']} declared")
         state["done"] = True
-        warmup_log.mark(state, "complete")
+        self._warming_mark(state, "complete")
         if state["thread"]:
             self._warming_clock().cancel_timer("runner-warmup-wait")
         if state["funding"]:
@@ -451,7 +253,7 @@ class Warming:
             self._source_on_historical_funding_rates(list(settled))
         self._warming_begin()
         release(state)
-        warmup_log.settled(STATES)
+        self._warming_over(completed=True)
 
     def _warming_stop(self, code: str, text: str) -> None:
         state = self._warming_state()
@@ -461,7 +263,13 @@ class Warming:
         if state["thread"]:
             self._warming_clock().cancel_timer("runner-warmup-wait")
         self._warming_failed(code, text)
-        warmup_log.settled(STATES)
+        self._warming_over(completed=False)
+
+    def _warming_mark(self, state: dict, phase: str) -> None:
+        """Paper and Live log when an instance reached `phase` (engine.warmup_venue); a replay does not."""
+
+    def _warming_over(self, *, completed: bool) -> None:
+        """Paper and Live drop their reads and log once every instance's warm-up is over (engine.warmup_venue)."""
 
     def _warming_failed(self, code: str, text: str) -> None:
         self._runner_breach(code, text)  # type: ignore[attr-defined]  # engine.strategy.Subscriptions or the runner's
@@ -482,27 +290,15 @@ class Warming:
             self._warming_settled(state["following"][0])
 
 
-@dataclass
-class WarmupActorConfig:
-    live: bool = False  # Paper and Live: also check the first live minute after T
-
-
 class WarmupActor(DataActor):
     """Warms each declared aggregation at its instance's T with the one-minute bars of the bucket T falls in; the
-    responses come here, never to the source. In Paper and Live it also checks that the first live minute after T
-    is the one that closes at T + 1 minute."""
+    responses come here, never to the source. Paper and Live also check the first live minute after T
+    (engine.warmup_venue.WarmupActor)."""
 
-    def __init__(self, config: WarmupActorConfig | None = None):
+    def __init__(self, config=None):
         super().__init__()
         ACTORS.append(self)
-        self.live = bool(config and config.live)
         self.pending: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, expected, source, period)
-        self.following: dict[str, tuple[int | None, Any]] = {}  # instrument ID: (T until checked, source)
-        self.priming: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, source, T) of prime's requests
-
-    def on_start(self) -> None:
-        if self.live and STATES:  # a held Paper start warms nothing: no timer that would never stop
-            warmup_log.watch(self.clock, lambda: all(state["done"] for state in STATES.values()))
 
     def warm(self, source, instrument_id, period: str, first: int, last: int, expected) -> None:
         minute = warmup.bar_type(instrument_id, "1-MINUTE")
@@ -511,28 +307,10 @@ class WarmupActor(DataActor):
             "bar_types": [str(warmup.aggregated_type(instrument_id, period))], "update_subscriptions": True,
             "skip_first_non_full_bar": False})
 
-    def prime(self, source, instrument_id, at: int, ranges) -> None:
-        """Request the one-minute bars engine.warmup_read.fetch wrote for `ranges` (with `prime`), in the warm-up's
-        order, so the cache holds the warm-up's minutes up to T - 1 min as a replay's does (rc7 skips a cached bar older
-        than the newest one, a requested one too); once they are answered, subscribe the first live minute's check: no
-        live minute is older then, and the subscriptions have until the minute closing at T + 1 min, not T + 3 s to it."""
-        minute = warmup.bar_type(instrument_id, "1-MINUTE")
-        for first, last in ranges:
-            self.priming.setdefault(str(minute), []).append((first, last, source, at))
-            self.request_bars(minute, start=utc(first), end=utc(last))
-
     def on_historical_bars(self, bars) -> None:
         if not bars:
             return
         stamps = [bar.ts_event for bar in bars]
-        primes = self.priming.get(str(bars[0].bar_type), [])
-        for index, (first, last, source, at) in enumerate(primes):
-            if first <= stamps[0] and stamps[-1] <= last:
-                del primes[index]
-                if not primes:
-                    warmup_log.mark(source._warming_state(), "prime_answered")
-                    self.follow(source, bars[0].bar_type.instrument_id, at)
-                return None
         queue = self.pending.get(str(bars[0].bar_type), [])
         for index, (first, last, expected, source, period) in enumerate(queue):
             if expected is not None and _same(bars, expected) or expected is None and (
@@ -546,20 +324,7 @@ class WarmupActor(DataActor):
                                  + (" as written" if expected is not None else ""))
 
     def follow(self, source, instrument_id, at: int) -> None:
-        if self.live and str(instrument_id) not in self.following:
-            self.following[str(instrument_id)] = (at, source)
-            self.subscribe_bars(warmup.bar_type(instrument_id, "1-MINUTE"))
-
-    def on_bar(self, bar) -> None:
-        iid = str(bar.bar_type.instrument_id)
-        at, source = self.following.get(iid, (None, None))
-        if at is None or bar.ts_event < at:
-            return
-        self.following[iid] = (None, source)
-        if bar.ts_event != at + MINUTE_NS - warmup.MILLISECOND_NS:
-            source._warming_failed("WARMUP_NOT_ADJACENT", f"{iid}: the first live minute after {utc(at)} closed at "
-                                                         f"{utc(bar.ts_event + warmup.MILLISECOND_NS)}")
-
+        """Paper and Live check the first live minute after T (engine.warmup_venue.WarmupActor); a replay does not."""
 
 
 def cache_config(declared, **options) -> CacheConfig:
