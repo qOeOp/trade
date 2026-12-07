@@ -43,10 +43,28 @@ on:
       - .github/scripts/publish-platform-image.sh
       - .github/scripts/check-native-runtime.py
       - .github/scripts/fresh-install.sh
+      # The tests check-native-runtime.py runs in the built images (service and ide), and the test modules they import.
+      - tests/__init__.py
+      - tests/cli/__init__.py
       - tests/cli/test_commands.py
+      - tests/helpers.py
+      - tests/ledger/__init__.py
       - tests/ledger/dolt.py
+      - tests/ledger/test_paper.py
+      - tests/ledger/test_replica.py
+      - tests/live/**
+      - tests/market/__init__.py
       - tests/market/directory.py
+      - tests/paper/__init__.py
+      - tests/paper/test_release.py
+      - tests/paper/test_remote_control.py
+      - tests/paper/test_serve.py
+      - tests/registration/__init__.py
       - tests/registration/world.py
+      - tests/research_graph/__init__.py
+      - tests/research_graph/test_research_graph.py
+      - tests/research_graph/test_research_sync.py
+      - tests/research_graph/test_serve.py
   pull_request:
     branches: [main]
   workflow_dispatch:
