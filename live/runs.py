@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
+import time
 from typing import Any
 
 from engine.config import Refusal as EngineRefusal
@@ -234,8 +236,21 @@ def _log_file(directory: Path, container: str) -> Path:
     return directory / "containers" / (container + ".log")
 
 
+# Each run whose resources a removal gave up, with its lifecycle journal's _identity and the monotonic time then: only a
+# later row (a launch, a start's resources) brings resources back, so until one is written the control asks Docker
+# again only after REMOVED_SECONDS, which also finds what a start in another process made but failed to record.
+_REMOVED: dict[Path, tuple[tuple[int, int, int, int], float]] = {}
+REMOVED_SECONDS = 600
+
+
 def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict) -> None:
     """Give up an ended run's resources, keeping what `live logs` reads. Never changes the run's result."""
+    lifecycle = directory / "lifecycle.jsonl"
+    identity = _identity(lifecycle)
+    removed = _REMOVED.get(directory)
+    if identity is not None and removed is not None and removed[0] == identity \
+            and time.monotonic() - removed[1] < REMOVED_SECONDS:
+        return
     try:
         recorded = recycled(directory)
         containers = host_runtime.owned_containers(root, run_id)
@@ -263,6 +278,9 @@ def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict
         host_runtime.remove_resources(root, run_id, containers)
     except (LiveRefusal, OSError):
         return
+    identity = _identity(lifecycle)
+    if identity is not None:
+        _REMOVED[directory] = identity, time.monotonic()
 
 
 def _recycle_others(root: Path, current: str) -> None:
@@ -612,6 +630,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
     _recycle_others(root, run_id)
     if mode != "preflight" and active_run(root) is None:
         state.append(root / "account.jsonl", "reserved", run_id)
+    _REMOVED.pop(directory, None)  # this start makes resources, even where it fails to record them
     names = _network(root, run_id, directory, manifest)
     attempt = sum(row["event"] == "launch_requested" for row in host_events(directory)) + 1
     runner = names["network"] + f"-{mode}-{attempt}"
@@ -652,13 +671,42 @@ def _outcome(root: Path, run_id: str, directory: Path, manifest: dict, launch: d
     return result, actual["State"].get("ExitCode") if actual else None
 
 
+def _identity(path: Path) -> tuple[int, int, int, int] | None:
+    """What changes with every append to a journal, which only grows; None when it cannot be read."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+# Each read journal's stop reason with the journal's _identity before the read: an ended run's journal no longer
+# changes, and the control, the page and the notifier ask for every run's every 10 seconds.
+_REASONS: dict[tuple[Path, Callable], tuple[tuple[int, int, int, int], str | None]] = {}
+_REASONS_LOCK = threading.Lock()  # the control's maintenance, notifier and request threads all read stop reasons
+REASONS_KEPT = 64
+
+
 def stop_reason(directory: Path, reason=first_stop) -> str | None:
     """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
+    path = directory / "out" / "events.jsonl"
+    identity, key = _identity(path), (path, reason)
+    with _REASONS_LOCK:
+        found = _REASONS.get(key)
+    if identity is not None and found is not None and found[0] == identity:
+        return found[1]
     try:
-        rows = state.events(directory / "out" / "events.jsonl")
+        rows = state.events(path)
     except LiveRefusal:
         return None
-    return reason(rows)
+    result = reason(rows)
+    if identity is not None:
+        with _REASONS_LOCK:
+            _REASONS.pop(key, None)
+            _REASONS[key] = (identity, result)
+            while len(_REASONS) > REASONS_KEPT:
+                del _REASONS[next(iter(_REASONS))]
+    return result
 
 
 def maintain_locked(root: Path, run_id: str) -> dict:

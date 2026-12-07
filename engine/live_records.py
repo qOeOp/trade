@@ -6,6 +6,7 @@ from pathlib import Path
 from nautilus_trader.model import InstrumentId, StrategyId
 from engine.config import atomic, instrument_id, read_regular_file
 from engine.load import strategy_id
+from engine.order_rules import unclosed
 
 def write_json(path: Path, value: dict) -> None:
     atomic(path, (json.dumps(value, sort_keys=True, default=str) + "\n").encode(), mode=0o600)
@@ -44,5 +45,6 @@ def owned(query, manifest: dict, **filters) -> list:
 
 
 def pending_orders(cache, strategy_id=None) -> list:
-    """Python rc7 exposes orders(), including initialized local orders, not orders_active_local()."""
-    return [order for order in cache.orders(strategy_id=strategy_id) if not order.is_closed]
+    """The unclosed orders, initialized local ones included (engine.order_rules.unclosed): Cache.orders would build
+    each order the run ever sent, on 1 s timers for as long as the run lasts."""
+    return unclosed(cache, {} if strategy_id is None else {"strategy_id": strategy_id})

@@ -70,3 +70,26 @@ def paper_start(test: unittest.TestCase) -> None:
     patcher = mock.patch.object(paper, "SESSION", new_paper_session())
     patcher.start()
     test.addCleanup(patcher.stop)
+
+
+
+def order_indexes(orders: Callable[..., list]) -> dict[str, Callable[..., Any]]:
+    """A fake native cache's order indexes (engine.order_rules.unclosed) read from `orders(**filters)` at each call:
+    the open, in-flight and emulated ones empty, so every unclosed order is found through the IDs, as an initialized
+    one is. An order's ID is the fake object's identity."""
+    def ids(closed: bool | None, **filters) -> list[int]:
+        return [id(order) for order in orders(**filters)
+                if closed is None or getattr(order, "is_closed", False) == closed]
+
+    return {"client_order_ids_open": lambda **_: [], "client_order_ids_inflight": lambda **_: [],
+            "client_order_ids_emulated": lambda **_: [], "orders_total_count": lambda: len(ids(None)),
+            "orders_closed_count": lambda: len(ids(True)), "client_order_ids": lambda **f: ids(None, **f),
+            "client_order_ids_closed": lambda **f: ids(True, **f),
+            "order": lambda identity: next(order for order in orders() if id(order) == identity)}
+
+
+def native_cache_mock(**kwargs: Any) -> mock.Mock:
+    """A mock native cache whose order indexes follow whatever its `orders` is set to give."""
+    cache = mock.Mock(**kwargs)
+    cache.configure_mock(**order_indexes(lambda **filters: cache.orders(**filters)))
+    return cache

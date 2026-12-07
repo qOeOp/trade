@@ -17,7 +17,7 @@ from engine import live, live_commands as commands, live_connection, live_held, 
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
-from tests.helpers import refused
+from tests.helpers import native_cache_mock, order_indexes, refused
 
 SYMBOL = "BTCUSDT"
 BAR = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
@@ -38,6 +38,12 @@ class Cache:
 
     def orders(self, instrument_id=None, **_):
         return list(self._orders)
+
+    def __getattr__(self, name):
+        try:
+            return order_indexes(self.orders)[name]
+        except KeyError:
+            raise AttributeError(name) from None
 
 
 def order(venue_id, status=OrderStatus.ACCEPTED, strategy=None, closed=False, former=()):
@@ -479,6 +485,32 @@ class GateTests(unittest.TestCase):
         self.assertEqual(failed, [("held", "O-other", "RuntimeError")])
         self.assertFalse(self.session.stopping)
 
+    def test_the_held_and_warm_up_timers_and_an_agreeing_comparison_build_no_closed_order(self):
+        # Cache.orders builds each order the run ever sent; the open index answers these paths (#4780).
+        self.session.mode = "held"
+        self.session.keepers = {SYMBOL: mock.Mock()}
+        stop = order("71", strategy=self.strategy)
+        stop.is_reduce_only = True
+
+        class Indexed(Cache):
+            def orders(self, instrument_id=None, **_):
+                raise AssertionError("every order the run sent was built")
+
+            def __getattr__(self, name):
+                return {"client_order_ids_open": lambda **_: [stop.client_order_id],
+                        "client_order_ids_inflight": lambda **_: [], "client_order_ids_emulated": lambda **_: [],
+                        "orders_total_count": lambda: 1000, "orders_closed_count": lambda: 999,
+                        "order": lambda _: stop}[name]
+        cache = Indexed()
+        live_held.held_withdraw(self.session, cache, 100.0)
+        self.session.keepers[SYMBOL].cancel_order.assert_not_called()
+        self.session.mode = "run"
+        self.session.connection.closed = {"bars_missing": 1}
+        self.assertFalse(live_connection.rewarm_pending(self.session, cache))
+        snapshot = dict(self.snapshot, positions=[], orders=[], algo_orders=[{"symbol": SYMBOL, "algoId": 71}])
+        with mock.patch("engine.live_venue.time.time_ns", return_value=snapshot["observed_ns"]):
+            self.assertEqual(live_connection.compare(snapshot, cache, self.session.manifest), {})
+
     def test_a_held_read_that_is_not_flat_is_judged_and_a_failed_read_is_not(self):
         self.session.mode = "held"
         reads = [self.held(), LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "HTTP 503"), self.held()]
@@ -790,7 +822,7 @@ class GateTests(unittest.TestCase):
                                            is_closed=False, status=OrderStatus.ACCEPTED, order_type=kind)
                 stop, close = working("stop", OrderType.STOP_MARKET), working("close", OrderType.MARKET)
                 orders = [stop] if resting else []
-                cache = mock.Mock(positions_open=lambda **_: [position], orders=lambda **_: orders,
+                cache = native_cache_mock(positions_open=lambda **_: [position], orders=lambda **_: orders,
                                   orders_inflight=lambda **_: [], orders_active_local=lambda **_: [])
                 read = {"observed_ns": 1, "positions": [
                     {"symbol": SYMBOL, "positionSide": "LONG", "positionAmt": "0.002"}]}
@@ -833,7 +865,7 @@ class GateTests(unittest.TestCase):
         entry = SimpleNamespace(client_order_id="entry", strategy_id=self.strategy, is_reduce_only=False, is_closed=False,
                                 status=OrderStatus.ACCEPTED, order_type=OrderType.LIMIT)
         orders = [entry]
-        cache = mock.Mock(positions_open=lambda **_: [SimpleNamespace(id="P", strategy_id=self.strategy)],
+        cache = native_cache_mock(positions_open=lambda **_: [SimpleNamespace(id="P", strategy_id=self.strategy)],
                           orders=lambda **_: orders, orders_inflight=lambda **_: [], orders_active_local=lambda **_: [])
         observer = SimpleNamespace(session=self.session, last_query=time.monotonic(), cache=cache)
         with mock.patch.object(live_lifecycle, "venue_held", return_value=None) as read:
@@ -967,7 +999,7 @@ class GateTests(unittest.TestCase):
                 return [item for item in self._positions if item.instrument_id == instrument_id]
 
             def orders(self, instrument_id=None, **_):
-                return [item for item in self._orders if item.instrument_id == instrument_id]
+                return [item for item in self._orders if instrument_id in (None, item.instrument_id)]
 
         def position(strategy, instrument):
             return SimpleNamespace(strategy_id=strategy, side=PositionSide.SHORT, id="P-" + str(instrument),

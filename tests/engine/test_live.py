@@ -26,7 +26,7 @@ from engine.live_records import strategy_ids
 from engine.live_stop import first_stop
 from engine.live_venue import Credentials, require_account_mode
 from tests.engine.test_live_venue import MARKET_DAY
-from tests.helpers import refused
+from tests.helpers import native_cache_mock, refused
 
 
 SOURCE = '''from nautilus_trader.trading import Strategy
@@ -209,7 +209,7 @@ class LiveTests(unittest.TestCase):
                 session.account_reader = mock.Mock()
                 session.account_reader.snapshot.return_value = snapshot
                 session.node = mock.Mock()
-                observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
+                observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
                 observer.cache.positions.return_value = observer.cache.positions_open.return_value = observer.cache.orders.return_value = []
                 observer.cache.orders_inflight.return_value = []
                 live_observation.start_observation(session, "connected")
@@ -244,7 +244,7 @@ class LiveTests(unittest.TestCase):
                 session.account_reader = mock.Mock()
                 session.account_reader.snapshot.side_effect = read
                 session.node = mock.Mock()
-                observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
+                observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
                 try:
                     live_lifecycle.Observer.observe(observer)
                     self.assertTrue(entered.wait(1))
@@ -344,7 +344,7 @@ class LiveTests(unittest.TestCase):
     def test_the_native_account_is_refreshed_every_minute(self):
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)
         session.node = mock.Mock()
-        observer = SimpleNamespace(session=session, last_query=0.0, cache=mock.Mock(), query_account=mock.Mock())
+        observer = SimpleNamespace(session=session, last_query=0.0, cache=native_cache_mock(), query_account=mock.Mock())
         for now, calls in ((100.0, 1), (159.0, 1), (160.0, 2)):
             with mock.patch.object(live.time, "monotonic", return_value=now):
                 live_lifecycle.Observer.observe(observer)
@@ -462,7 +462,7 @@ class LiveTests(unittest.TestCase):
                                      strategy_id=self.instance)
         position = SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
                                    quantity=Quantity.from_str("0.001"))
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.positions_open.return_value = [position]
         cache.orders.return_value = [protection]
         cache.orders_inflight.return_value = []
@@ -487,7 +487,7 @@ class LiveTests(unittest.TestCase):
         source = mock.Mock()
         session.sources = {"BTCUSDT": source}
         source.replay_integrity_findings.return_value = []
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED)]
         live.source_outcome(session, cache)
         source.replay_integrity_findings.assert_called_once_with(True)
@@ -500,7 +500,7 @@ class LiveTests(unittest.TestCase):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         session.sources = {"BTCUSDT": mock.Mock()}
         session.sources["BTCUSDT"].replay_integrity_findings.return_value = ["protective stop acknowledgement deadline"]
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.orders.return_value = []
         live.source_outcome(session, cache)
         self.assertTrue(session.failed)
@@ -511,7 +511,7 @@ class LiveTests(unittest.TestCase):
         session = live.Session(self.manifest, self.output, "run", account_verified=True)
         source = mock.Mock(strategy_id="LIVE-A")
         session.sources = {"BTCUSDT": source}
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.orders.return_value = []
         session.gate_findings = {"LIVE-A": Counter({"order denied O-1: bars_missing": 1})}
         source.replay_integrity_findings.return_value = ["order denied O-1: bars_missing"]
@@ -534,7 +534,7 @@ class LiveTests(unittest.TestCase):
 
     def test_old_source_rejection_does_not_fail_a_new_observation_only_reconciliation(self):
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.orders.return_value = [SimpleNamespace(status=OrderStatus.REJECTED)]
         live.source_outcome(session, cache)
         self.assertFalse(session.failed)
@@ -680,7 +680,7 @@ class LiveTests(unittest.TestCase):
 
     def test_reconcile_checks_the_whole_account_again_when_native_reconciliation_ends_unmatched(self):
         (self.output / "armed.json").write_text("{}")
-        node = mock.Mock()
+        node = mock.Mock(cache=native_cache_mock())
         node.cache.orders.return_value = []
         node.cache.positions_open.return_value = [object()]  # An EXTERNAL position from an unmatched venue close.
         for final, expected in ((self.flat_snapshot(), "venue_flat"), (self.held_snapshot(), "reconcile_stopped")):
@@ -776,7 +776,7 @@ class LiveTests(unittest.TestCase):
         journal = (self.output / "events.jsonl").read_text()
 
         def exits_flat(session, *_, **__):
-            node = mock.Mock()
+            node = mock.Mock(cache=native_cache_mock())
             node.cache.orders.return_value = node.cache.positions_open.return_value = []
             node.cache.orders_open.return_value = node.cache.orders_inflight.return_value = []
             node.run.side_effect = lambda: setattr(session, "native_flat", True)  # the STOP path closed everything
@@ -823,7 +823,7 @@ class LiveTests(unittest.TestCase):
         session.account_reader.snapshot.return_value = snapshot
         session.node, session.sources = mock.Mock(), {"BTCUSDT": mock.Mock()}
         phantom = SimpleNamespace(strategy_id=self.instance, id="P-1", is_open=True)
-        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
+        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
         observer.cache.positions.return_value = observer.cache.orders.return_value = []
         observer.cache.orders_inflight.return_value = []
         observer.cache.positions_open.return_value = [phantom]
@@ -849,7 +849,7 @@ class LiveTests(unittest.TestCase):
 
         def node(session, *_, **__):
             found.append(session)
-            node = mock.Mock()
+            node = mock.Mock(cache=native_cache_mock())
             node.cache.orders.return_value, node.cache.positions_open.return_value = list(orders), []
 
             def run():
@@ -970,7 +970,7 @@ class LiveTests(unittest.TestCase):
         position = SimpleNamespace(strategy_id=self.instance, id="P-1", is_open=True, side=live_lifecycle.PositionSide.LONG,
                                    instrument_id=live.contract("BTCUSDT"),
                                    quantity=SimpleNamespace(as_decimal=lambda: Decimal("0.002")))
-        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=mock.Mock())
+        observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
         observer.request_bars = mock.Mock()
         observer.cache.bar.return_value = None
         observer.cache.orders.return_value = observer.cache.orders_inflight.return_value = []
@@ -998,7 +998,7 @@ class LiveTests(unittest.TestCase):
 
         def ends(act):
             def build(session, *_, **__):
-                node = session.node = mock.Mock()
+                node = session.node = mock.Mock(cache=native_cache_mock())
                 node.cache.orders.return_value = node.cache.orders_open.return_value = []
                 node.cache.positions_open.return_value = [object()]
                 node.run.side_effect = lambda: act(session)
@@ -1020,7 +1020,7 @@ class LiveTests(unittest.TestCase):
         args = self.armed_run()
 
         def ends_flat_at_binance(session, *_, **__):
-            node = mock.Mock()
+            node = mock.Mock(cache=native_cache_mock())
             node.cache.orders.return_value = node.cache.orders_open.return_value = []
             node.cache.positions_open.return_value = [object()]  # the cache still holds the position
             node.run.side_effect = lambda: live_connection.venue_flat_exit(session, self.flat_snapshot())
@@ -1057,7 +1057,7 @@ class LiveTests(unittest.TestCase):
                 position = SimpleNamespace(id="P-1", strategy_id=self.instance, side=PositionSide.LONG,
                                            instrument_id=live.contract("BTCUSDT"),
                                            quantity=Quantity.from_str("0.003"))
-                node = session.node = mock.Mock()
+                node = session.node = mock.Mock(cache=native_cache_mock())
                 node.cache.positions_open.side_effect = lambda **_: [position]
                 node.cache.orders.side_effect = lambda **_: []
                 node.cache.orders_open.side_effect = lambda **_: []
@@ -1130,7 +1130,7 @@ class LiveTests(unittest.TestCase):
         args = self.armed_run()
 
         def fails_three_times(session, *_, **__):
-            node = mock.Mock()
+            node = mock.Mock(cache=native_cache_mock())
             node.cache.orders.return_value = node.cache.positions_open.return_value = []
             node.cache.orders_open.return_value = node.cache.orders_inflight.return_value = []
 
@@ -1214,7 +1214,7 @@ class LiveTests(unittest.TestCase):
 
             def connects(session, *_, **__):
                 sessions.append(session)
-                node = session.node = mock.Mock()
+                node = session.node = mock.Mock(cache=native_cache_mock())
                 node.cache.orders.return_value = node.cache.positions_open.return_value = []
                 observer = SimpleNamespace(session=session, last_query=0, cache=node.cache, query_account=mock.Mock())
 
@@ -1285,7 +1285,7 @@ class LiveTests(unittest.TestCase):
 
             def connects(session, *_, **__):
                 sessions.append(session)
-                node = session.node = mock.Mock()
+                node = session.node = mock.Mock(cache=native_cache_mock())
                 node.cache.orders.return_value = node.cache.positions_open.return_value = []
                 observer = SimpleNamespace(session=session, last_query=0, cache=node.cache, query_account=mock.Mock())
 
@@ -1357,7 +1357,7 @@ class LiveTests(unittest.TestCase):
         session.account_reader.snapshot.side_effect = LiveRefusal("LIVE_ACCOUNT_UNAVAILABLE", "failed")
         live_observation.start_observation(session, "connected")
         session.account_observation.result.exception(timeout=2)
-        live_lifecycle.Observer.observe(SimpleNamespace(session=session, last_query=0, cache=mock.Mock()))
+        live_lifecycle.Observer.observe(SimpleNamespace(session=session, last_query=0, cache=native_cache_mock()))
         self.assertTrue(session.connection_failed)
         self.assertEqual([row["event"] for row in self.events()], ["unresolved", "stopping"])
 
@@ -1447,7 +1447,7 @@ class LiveTests(unittest.TestCase):
                                      strategy_id=self.instance)
         position = SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
                                    quantity=Quantity.from_str("0.001"))
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.positions_open.return_value = [position]
         cache.orders.return_value = [protection]
         cache.orders_inflight.return_value = []
@@ -1476,7 +1476,7 @@ class LiveTests(unittest.TestCase):
         entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="entry", side="BUY",
                                 instrument_id="AAA", status=OrderStatus.ACCEPTED, order_type=OrderType.LIMIT,
                                 strategy_id=self.instance)
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.positions_open.return_value = cache.orders_inflight.return_value = []
         cache.orders.return_value = [entry]
         observer = SimpleNamespace(session=session, last_query=session.stop_at, cache=cache,
@@ -1505,7 +1505,7 @@ class LiveTests(unittest.TestCase):
         entry = SimpleNamespace(is_reduce_only=False, is_closed=False, client_order_id="entry", side="BUY",
                                 instrument_id="AAA", status=OrderStatus.PENDING_CANCEL, order_type=OrderType.LIMIT,
                                 strategy_id=self.instance)
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.positions_open.return_value = cache.orders_inflight.return_value = []
         cache.orders.return_value = [entry]
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)
@@ -1519,7 +1519,7 @@ class LiveTests(unittest.TestCase):
         session.begin_stop("test")
         source = mock.Mock()
         session.sources, session.node = {"BTCUSDT": source}, mock.Mock()
-        cache = mock.Mock()
+        cache = native_cache_mock()
         cache.positions_open.return_value = [SimpleNamespace(id="position", strategy_id=self.instance, instrument_id=live.contract("BTCUSDT"),
                                    quantity=Quantity.from_str("0.001"))]
         cache.orders.return_value = [SimpleNamespace(is_reduce_only=True, is_closed=False, status=OrderStatus.SUBMITTED,
@@ -1538,7 +1538,7 @@ class LiveTests(unittest.TestCase):
         session = live.Session(self.manifest, self.output, "reconcile", account_verified=True)
         session.begin_stop("test")
         session.node = mock.Mock()
-        cache = mock.Mock()
+        cache = native_cache_mock()
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=cache)
         live_lifecycle.Observer.observe(observer)
         cache.positions_open.assert_not_called()

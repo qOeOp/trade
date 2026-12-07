@@ -41,9 +41,9 @@ from nautilus_trader.trading import Strategy
 from engine import delisting, history, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
-from engine.live_records import contract as contract_id, journal, keep, owned, strategy_ids
+from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
 from engine.live_venue import require_account_mode, require_clock, require_flat, require_own_symbol, wire_id
-from engine.order_rules import GTD_MINIMUM_NS, native_cache
+from engine.order_rules import GTD_MINIMUM_NS, native_cache, unclosed
 
 COMPARE_SPACING_SECONDS = 31  # one native position check (30 s) and open-order check (10 s) between the two reads
 COMPARE_RETRY_SECONDS = 10
@@ -341,8 +341,8 @@ def rewarm_pending(session, cache) -> bool:
     §3.2 item 3)."""
     if not rewarm_due(session):
         return False
-    return not owned(cache.positions_open, session.manifest) and not any(
-        not order.is_closed for order in owned(cache.orders, session.manifest))
+    return not owned(cache.positions_open, session.manifest) and not owned(
+        lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
 
 
 def flat_after_gap(session, cache_of, symbol: str) -> bool:
@@ -460,14 +460,8 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
                 found.setdefault("foreign", []).append(str(position.id))
         ids: set[str] = set()  # of working orders
         in_flight: set[str] = set()  # in-flight orders' venue IDs and client IDs at Binance (one may have no venue ID yet)
-        former: set[str] = set()  # closed orders', and every order's former ones
-        for order in cache.orders(instrument_id=instrument):
-            former.update(map(str, order.venue_order_ids))
+        for order in unclosed(cache, {"instrument_id": instrument}):
             current = None if order.venue_order_id is None else str(order.venue_order_id)
-            if order.is_closed:
-                if current is not None:
-                    former.add(current)
-                continue
             if order.status == OrderStatus.INITIALIZED:
                 continue
             if order.status in IN_FLIGHT or current is None:
@@ -477,9 +471,16 @@ def compare(snapshot: dict, cache, manifest: dict) -> dict:
             if order.strategy_id != strategy:
                 found.setdefault("foreign", []).append(str(order.client_order_id))
             ids.add(current)
+        former: set[str] | None = None  # closed orders', and every order's former ones: read only for an unmatched row
         for row, client in at_venue[symbol]:
             if row & ids or row & in_flight or client in in_flight:
                 continue
+            if former is None:  # Cache.orders builds each order the run ever sent on the contract
+                former = set()
+                for order in cache.orders(instrument_id=instrument):
+                    former.update(map(str, order.venue_order_ids))
+                    if order.is_closed and order.venue_order_id is not None:
+                        former.add(str(order.venue_order_id))
             found.setdefault("stale_orders" if row & former else "unknown_orders", {}).setdefault(
                 symbol, []).append(sorted(row))
         missing = sorted(ids - set().union(*(row for row, _ in at_venue[symbol])))
@@ -662,7 +663,7 @@ def renew(session, observer, now: float) -> None:
     if not old or session.pending_entries or time.gmtime().tm_sec not in RENEW_SECONDS:
         return
     cache = observer.cache
-    if cache.positions_open() or any(not order.is_closed for order in cache.orders()):
+    if cache.positions_open() or pending_orders(cache):
         return
     client, endpoint = old[0].split(" ", 1)
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check

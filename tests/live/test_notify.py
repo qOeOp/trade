@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import notify, state
+from live import notify, state, views
 from tests.live.test_views import LiveViewFixture
 from tests.helpers import refused
 
@@ -149,6 +149,22 @@ class Sending(Base):
         texts = self.tick(DAY + 3 * HOUR).texts()
         self.assertEqual(texts, ["Live run run-a (example) fill: SELL 0.001 BTCUSDT-PERP.BINANCE at 75000."])
         self.assertEqual(self.tick(DAY + 3 * HOUR + 10).calls, [])
+
+    def test_an_idle_tick_writes_nothing_and_a_fill_past_the_shown_rows_keeps_no_key(self):
+        self.facts = [run(orders=[fill("t1", DAY + HOUR, side="SELL")])]
+        self.tick(DAY + 2 * HOUR)
+        path = self.root / "notify" / "state.json"
+        written = path.stat().st_mtime_ns, path.stat().st_ino
+        with patch.object(notify.state, "replace") as replace:
+            self.assertEqual(self.tick(DAY + 2 * HOUR + 10).calls, [])
+        replace.assert_not_called()
+        self.assertEqual((path.stat().st_mtime_ns, path.stat().st_ino), written)
+        later = [fill(f"t{n}", DAY + 3 * HOUR + n) for n in range(2, views.MAX_ROWS + 2)]
+        self.facts[0]["orders"] += later
+        texts = self.tick(DAY + 4 * HOUR).texts() + self.tick(DAY + 4 * HOUR + 10).texts()
+        self.assertNotIn(notify._fill_key(self.facts[0], self.facts[0]["orders"][0]), self.record()["done"])
+        self.assertEqual(len(texts), 2 * notify.MAX_PER_TICK)
+        self.assertFalse(any("SELL" in text for text in texts))  # the fill past the shown rows is not sent again
 
     def test_two_controls_never_both_send_and_a_held_lock_skips_the_tick(self):
         self.tick(DAY)
