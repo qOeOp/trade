@@ -131,6 +131,7 @@ JOURNAL_FAILED_EXIT = 3
 JOURNAL_WRITE_FAILED = "PAPER_JOURNAL_WRITE_FAILED"
 # The order in which data callbacks were held, across strategies (release_before).
 SEQUENCE = itertools.count()
+HOLDING: dict[int, Any] = {}  # id -> each strategy that may hold a data callback (_hold), so a dispatch reads only them
 # Names of variables that may hold an exchange credential. Matching is on names only: values are never read.
 CREDENTIAL_NAME = re.compile(
     r"^(BINANCE|BNB|OKX|OKEX|BYBIT|BITMEX|BITGET|COINBASE|KRAKEN|DERIBIT|HYPERLIQUID|DYDX|GATE|KUCOIN|MEXC|HTX|"
@@ -459,13 +460,16 @@ def release_before(value) -> None:
     """A data event is being dispatched, so the live runner has processed every execution event and command queued
     before it (the module docstring): run every strategy's held data callbacks but those of this same dispatch, in
     the order they came. One that raises was recorded by its guard and does not stop the rest."""
+    if not HOLDING:  # every mark and funding update of every contract comes here (#4785)
+        return
     dispatch, due = dispatch_of(value), []
-    for strategy in list(strategy_runtime.STRATEGIES.values()):
-        strategy = cast(Any, strategy)
-        held = getattr(strategy, "_paper_held", None)
+    for key, strategy in list(HOLDING.items()):
+        held = strategy._paper_held
         if held and any(item[1] != dispatch for item in held):
             due += [(item, strategy) for item in held if item[1] != dispatch]
-            strategy._paper_held = [item for item in held if item[1] == dispatch]
+            strategy._paper_held = held = [item for item in held if item[1] == dispatch]
+        if not held:
+            del HOLDING[key]
     for (_, _, held_ns, callback, data), strategy in sorted(due, key=lambda pair: pair[0][0]):
         strategy._paper_released_ns = max(strategy._paper_released_ns, held_ns)
         with suppress(Exception):  # engine.strategy.execution_failure recorded it
@@ -480,6 +484,7 @@ def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
         release_before(dispatched)
     clock = Strategy.clock.__get__(self, type(self))
     self._paper_held.append((next(SEQUENCE), dispatch_of(dispatched), clock.timestamp_ns(), callback, value))
+    HOLDING[id(self)] = self
 
 
 def _late(self, event) -> None:
@@ -593,7 +598,7 @@ class Holder(Strategy):
         super().__init__()
         self._paper_instrument_id = inputs.instrument_id
         self._paper_proxy_url = proxy_url
-        self._paper_held: list = []  # no data callback is ever held (release_before reads it)
+        self._paper_held: list = []  # no data callback is ever held (the cut reads it)
         self._paper_reader: threading.Thread | None = None
         strategy_runtime.STRATEGIES[inputs.instrument_id] = self
 
@@ -1078,6 +1083,8 @@ def resumed_at(output: Path) -> list[int]:
     found = []
     with (output / "events.jsonl").open("rb") as stream:
         for raw in stream:
+            if b'"resumed"' not in raw:  # the stop reads this before its final cut: parse only candidates (#4784)
+                continue
             try:
                 line = json.loads(raw)
             except ValueError:  # an interrupted line

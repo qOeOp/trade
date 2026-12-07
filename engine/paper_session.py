@@ -74,6 +74,9 @@ IN_FLIGHT = {"INITIALIZED", "SUBMITTED", "PENDING_UPDATE", "PENDING_CANCEL"}
 # and matches bars with bid = ask = last (docs/plans/paper-recovery-open-orders-20261117.zh.md).
 TRIGGERS = ("DEFAULT", "LAST_PRICE", "MARK_PRICE")
 TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")
+# A running cut takes at most this share of the runner's loop: one that took d seconds is tried again d * (CUT_SHARE -
+# 1) seconds after it ended, so a cheap cut still comes every second and a large pool's does not hold the loop (#4782).
+CUT_SHARE = 10
 
 
 def _name(value) -> str | None:
@@ -214,6 +217,7 @@ class Session:
         self.started_ns, self.input_start_ns = started_ns, input_start_ns
         self.release = release  # engine.paper.release_before: runs the held data callbacks (backfill)
         self.depth = 0
+        self.next_cut = 0.0  # the monotonic time before which try_cut does not try (CUT_SHARE)
         # Whether the source declares the protocol, and whether this process restores it with it: a recovery that
         # crossed a funding settlement holds the run instead (`hold`).
         self.declared = declares_recovery(loaded.strategy_class)
@@ -253,6 +257,8 @@ class Session:
         if saved:
             with (backend.output / "events.jsonl").open("rb") as stream:
                 for raw in stream:
+                    if b'"bar"' not in raw:  # parse only the lines that can be a bar (#4784)
+                        continue
                     value = json.loads(raw)
                     if value["kind"] == "bar":
                         self.last_bar[value["instrument_id"]] = value["ts_event"]
@@ -531,6 +537,15 @@ class Session:
         return None
 
     def try_cut(self, cache) -> None:
+        """The running cut, on the stop timer's every tick, at most CUT_SHARE of the time."""
+        began = time.monotonic()
+        if began < self.next_cut:
+            return
+        self.cut_now(cache)
+        ended = time.monotonic()
+        self.next_cut = ended + (ended - began) * (CUT_SHARE - 1)
+
+    def cut_now(self, cache) -> None:
         if not (self.backend.root / "dirty").exists() or not self.ready:
             return
         try:
@@ -560,7 +575,7 @@ class Session:
         if not self.ready:
             found = self.refused or "the pause came before the run started its sources; no checkpoint was published"
         else:
-            self.try_cut(cache)
+            self.cut_now(cache)
             if not (self.backend.root / "dirty").exists():
                 return
             found = self.error or "the final checkpoint was not published"

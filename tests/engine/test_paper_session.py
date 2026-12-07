@@ -125,6 +125,7 @@ class SessionTests(unittest.TestCase):
         session = self.session()
         (session.backend.root / "dirty").write_bytes(b"")
         session.backend.snapshot.side_effect = RuntimeError("broken pipe")
+        self.enterContext(mock.patch.object(paper_session.time, "monotonic", lambda: 0.0))  # cuts that take no time
         with mock.patch("builtins.print") as shown:
             session.try_cut(None)
             session.try_cut(None)
@@ -134,6 +135,22 @@ class SessionTests(unittest.TestCase):
         session.backend.snapshot.side_effect = None
         session.try_cut(None)
         self.assertIsNone(session.error, "a cut that succeeds again clears the deferral")
+
+    def test_a_running_cut_takes_at_most_its_share_of_the_loop(self):
+        """#4782: a cut that took d seconds is tried again d * (CUT_SHARE - 1) seconds after it ended; the pause's
+        final cut is never put off."""
+        session = self.session()
+        (session.backend.root / "dirty").write_bytes(b"")
+        session.backend.snapshot.side_effect = RuntimeError("broken pipe")
+        clock = iter([100.0, 102.0, 110.0, 117.9])
+        with mock.patch.object(paper_session.time, "monotonic", lambda: next(clock)), mock.patch("builtins.print"):
+            session.try_cut(None)  # 100 -> 102: the next not before 120
+            session.try_cut(None)  # 110: put off
+            session.try_cut(None)  # 117.9: put off
+            self.assertEqual(session.backend.snapshot.call_count, 1)
+            session.final_cut(None, False)
+        self.assertEqual(session.backend.snapshot.call_count, 2)
+        self.assertEqual(session.next_cut, 120.0)
 
     def test_a_signals_pause_that_publishes_no_checkpoint_journals_why(self):
         """#4161: the daemon seals a pause without a clean checkpoint; its seal reads the refusal (REFUSED:<code>):
