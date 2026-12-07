@@ -25,7 +25,6 @@ from uuid import UUID
 from engine import binance_ban, rest_pace
 from engine.config import terms_changed, venue_inactive, venue_terms
 from engine.live_errors import LiveRefusal as Refusal
-from engine.order_rules import ENTRY_EQUITY_MULTIPLE
 
 CLOCK_AHEAD_MS = 1000  # The venue's own limit.
 CLOCK_BEHIND_MS = 2500  # Half of the 5000 ms recvWindow that native requests use, leaving the rest for transit.
@@ -336,6 +335,7 @@ def require_admission(snapshot: dict, manifest: dict, budget: Decimal | None, *,
     subtracts, so a later entry's floor reads the wallet alone. `symbols` are the contracts
     whose status, terms and minimum size are checked: every contract of the run by default, an entry's own for an
     entry (the user, 2026-11-13)."""
+    from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus: only the runner admits, the control never
     require_account_mode(snapshot, manifest)
     try:
         if snapshot["config"]["canTrade"] is not True:

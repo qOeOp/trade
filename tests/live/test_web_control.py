@@ -7,6 +7,8 @@ import http.client
 import json
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -19,6 +21,15 @@ from live import authority, configuration, control, runs, serve, state
 from shared.refusals import refuse
 from tests.live.authority_fixture import install, inject_cli
 from tests.live.test_runs import EVIDENCE
+
+
+class FootprintTests(unittest.TestCase):
+    def test_the_control_does_not_load_nautilus(self):
+        # The release host's long-lived `live serve`, as the Paper controller (#4902); a clean interpreter, since
+        # this suite imports Nautilus itself.
+        loaded = subprocess.run([sys.executable, "-B", "-c", "import live.serve, sys; print('nautilus_trader' in sys.modules)"],
+                                check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(loaded, "False")
 
 
 class UnixClient(http.client.HTTPConnection):

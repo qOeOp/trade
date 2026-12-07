@@ -40,7 +40,7 @@ from engine.live_venue import MANIFEST_FORMAT, VENUES, BinanceReadOnly, read_cre
 from engine.live_records import contract, journal, keep, pending_orders, write_json
 from engine.order_rules import MARKET_CAP, set_caps
 from engine.live_session import Session
-from engine.live_stop import ENDED_EVENTS, MODES
+from engine.live_stop import BRAKE_MAX, ENDED_EVENTS, MODES
 from engine.live_source import source_for_run
 from engine.live_stop import begun_stop
 from engine import binance_ban, live_brake, live_held
@@ -84,7 +84,7 @@ def read_manifest(path: Path) -> dict:
                 or runtime["image_ref"].rsplit("@", 1)[1] != runtime["image_digest"]):
             raise ValueError
         brake = Decimal(config["drawdown_brake"])
-        if not brake.is_finite() or not 0 < brake <= live_brake.BRAKE_MAX:
+        if not brake.is_finite() or not 0 < brake <= BRAKE_MAX:
             raise ValueError
         duration = config["duration_seconds"]  # None: the run goes on until it is stopped
         if duration is not None and (type(duration) is not int or duration < 1):

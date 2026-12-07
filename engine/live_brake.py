@@ -22,7 +22,6 @@ from engine.live_records import journal, keep
 from engine.config import read_regular_file
 
 BUDGET_SHARE = Decimal("0.85")
-BRAKE_MAX = Decimal("0.15")  # the user's maximum-drawdown target; a run may set a tighter brake, never a looser one
 READ_SECONDS = 15
 UNREAD_SECONDS = 60  # with a position open and no equity read for this long, the brake cannot be applied
 

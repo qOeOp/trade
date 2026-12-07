@@ -2,11 +2,15 @@
 runner and the control read them alike; no native import)."""
 from __future__ import annotations
 
+from decimal import Decimal
+
 # The reasons of a trading start's stops that leave the run to start again as itself.
 PASSING = frozenset({"interrupted", "rewarming"})
 # The reasons a run stops for without having failed; any other fails it (engine.live_session, engine.live_brake,
 # engine.live_source), also when a later start finishes the stop.
 UNFAILED = frozenset({"requested", "duration", "drawdown", "source_shutdown"})
+# The user's maximum-drawdown target: a run's drawdown brake (engine.live_brake) may be tighter, never looser.
+BRAKE_MAX = Decimal("0.15")
 MODES = ("preflight", "run", "reconcile")  # a runner's operations (engine.live --mode)
 # The runner's events after which the run is over; a run whose latest start ended in none of them (interrupted, held
 # until flat, or killed without a word), with no stop asked for and whose runner did not end by itself in failure,
