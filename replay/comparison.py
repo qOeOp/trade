@@ -198,14 +198,14 @@ def _sent(item: Mapping) -> tuple:
 
 
 class _Opened:
-    """The groups with a filled entry, per contract and side, by fill time (then their place among the groups)."""
+    """The groups with a filled entry, per contract, by fill time (then their place among the groups)."""
 
     def __init__(self, found: list[dict]):
-        self.held: dict[tuple, list[tuple[int, int, dict]]] = {}
+        self.held: dict[str, list[tuple[int, int, dict]]] = {}
         for place, group in enumerate(found):
             entry = group["entry"]
             if entry is not None and entry["filled"]:
-                self.held.setdefault((group["instrument"], group["side"]), []).append(
+                self.held.setdefault(group["instrument"], []).append(
                     (entry["filled"]["ts_ns"], place, group))
         for held in self.held.values():
             held.sort(key=lambda item: item[:2])
@@ -214,8 +214,10 @@ class _Opened:
         """The latest group opened on the exit's contract and opposite side, before it was sent, that still held its
         quantity then (of those filled at the same instant, the last among the groups)."""
         at = exit_["init_ns"] or 0
-        held = self.held.get((exit_["instrument"], _opposite(exit_["side"])), [])
+        held = self.held.get(exit_["instrument"], [])
         for _, _, group in reversed(held[:bisect_right(held, at, key=lambda item: item[0])]):
+            if group["side"] == exit_["side"]:
+                continue
             closed = sum((item["filled"]["qty"] for item in group["exits"]
                           if item["filled"] and item["filled"]["ts_ns"] <= at), Decimal(0))
             if group["entry"]["filled"]["qty"] - closed >= (exit_["qty"] or Decimal(0)):
