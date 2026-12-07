@@ -356,7 +356,7 @@ class Follow:
             def readers() -> None:
                 # Not /api/live: this move holds the Live account lock that its listing waits on (doctor 20261117-02).
                 # The services moved here are not on the Web to Live control path it would check.
-                self.host.health(web, [], routed=True, live=False)
+                self.host.health(web, routed=True, live=False)
                 paper.controller_health(controller)  # its listing reads Docker through docker-api
                 self.host.auth_denied()  # the public boundary: edge and OAuth2 Proxy
 

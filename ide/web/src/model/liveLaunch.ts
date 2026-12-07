@@ -9,18 +9,18 @@ import { brakeFraction, durationSeconds } from "./liveSettings";
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
 
 /* The user changes each run setting here (live/configuration.py CONFIG_KEYS) and the contracts, which default to the
- * candidate's last research replay's as for Paper; the candidate is the version selected in the research graph. */
+ * candidate's last research replay's as for Paper; the candidate is the version selected (in the research graph, or the release host's version picker). */
 /** engine/live_brake.py: the loosest brake (the drawdown target), and the cash floor from a wallet (85%, to the cent). */
 const BRAKE_MAX_PERCENT = 15, cashFloor = (wallet: string) => (Math.floor(Number(wallet) * 85 + 1e-9) / 100).toFixed(2);
 type LaunchInput = {
   view: LiveTradingView; source: LiveSource | null; edits: Readonly<Record<string, string>>;
   environment: LiveEnvironment; // the Demo/Live switch: whose key the run binds and where it trades
   checked: LiveRun | null; // the run this page prepared to check the account; its check and observation fill the account rows
-  // The candidate's research reading and its line's targets, when the drawn research graph has them.
+  // The candidate's research reading and its line's targets, when the drawn graph or the line list has them.
   reading: { annual_return: number | null; max_drawdown: number | null } | null;
   targets: { max_drawdown?: number | null; annual_return?: number | null } | null;
 };
-const CHECK = "Account check", NO_VERSION = "Select a version in the research graph.";
+const CHECK = "Account check", NO_VERSION = "Select a version: in the research graph, or on the release host in the toolbar's Version.";
 const value = (view: LiveTradingView, edits: LaunchInput["edits"], id: string) =>
   edits[id] ?? view.planFields.find((field) => field.id === id)?.value ?? null;
 /** The value of each run setting as this page would prepare it. */
@@ -53,7 +53,7 @@ function strategy({ view, source, edits, reading, targets }: LaunchInput, closed
   const ret = reading?.annual_return ?? null, dd = reading?.max_drawdown ?? null;
   const waiting = !found && (source?.read === "reading" || source?.read === "unknown") && !closed;
   return [
-    { id: "candidate", label: "Candidate", value: source?.candidate ?? null, source: "Version selected in the research graph", editable: false,
+    { id: "candidate", label: "Candidate", value: source?.candidate ?? null, source: "The version selected", editable: false,
       required: true, mark: found ? "pass" : waiting ? "wait" : "fail", reason: found ? null : missing },
     historyRow(found ? source?.history ?? null : null, waiting, found ? null : closed ?? (waiting ? null : "Read once a version Live can run is selected.")),
     // Found with the candidate, so shown only: the Candidate row holds the gate and says why.

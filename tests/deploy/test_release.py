@@ -29,7 +29,7 @@ from deploy.paper_release import PaperRelease, mark_failed
 from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT,
                                  WEB, Config, PROBE, DockerHost, Registry, moment, route_config, route_name)
 from deploy.refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
-from tests.deploy._fakes import A, B, C, D, HOST_LINE_KEYS, TARGET, Crash, IdleLive, WebHost, paper_release
+from tests.deploy._fakes import A, B, C, D, TARGET, Crash, IdleLive, WebHost, paper_release
 
 IMAGES = {**TARGET, "service": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64,
           "runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "2" * 64}
@@ -244,7 +244,7 @@ class JointReleaseTests(unittest.TestCase):
         self.settled(A)
         self.assertTrue((self.release.failed / B).exists())
         self.assertIn(("warm", WEB + A, False), self.host.readings)
-        self.assertIn(("health", WEB + A, ("newest-line",), False), self.host.readings)
+        self.assertIn(("health", WEB + A, False), self.host.readings)
         self.host.fail = None  # the next version's release reads only its own controller, which answers
         Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
         self.settled(C)
@@ -999,6 +999,7 @@ class SelectionTests(unittest.TestCase):
             mount = "--mount=type=volume,src=trade-ide_trade-market-import,dst=/run/trade/market-import,readonly"
             self.assertEqual((mount in create, "--market-import=/run/trade/market-import/market-import/status.json"
                               in create), (not agent, not agent))
+            self.assertEqual("--execution-plane" in create, not agent, "the release host's Web serves no research graph")
             self.assertEqual(create[create.index("--pids-limit") + 1], "512")  # #4272
 
     def test_real_start_boundary_refuses_another_agent(self):
@@ -1018,29 +1019,21 @@ class SelectionTests(unittest.TestCase):
             host.start(AGENT + B)
         host.docker.assert_not_called()
 
-    def test_readiness_draws_the_lines_of_active_runs_the_newest_or_none_on_an_empty_ledger(self):
+    def test_readiness_reads_the_line_list_instead_of_warming_a_graph(self):
+        """The release host's Web serves no research graph (--execution-plane): readiness shows it reads the research
+        mirror the version picker lists, an empty ledger included, and an unreadable one refuses."""
         host = DockerHost(Config())
-        def listed(name, version, created_at):  # a `line list` entry (graph.line_list over lines.list_lines)
-            return dict(zip(HOST_LINE_KEYS, (name, created_at), strict=True), candidates=[version])
-
-        lines = [listed("old", "v1", "2026-01-01T00:00:00"), listed("new", "v2", "2026-02-01T00:00:00")]
-        runs = {"status": 200, "runs": [{"candidate": "v1", "state": "running"}]}
-        host.probe = Mock(side_effect=lambda name, path, routed=False:
-                          {"status": 200, "lines": lines} if path == "/api/lines" else runs)
-        self.assertEqual(host.lines(WEB + B), ["old"])
-        runs = {"status": 200, "runs": [{"candidate": "from-an-earlier-ledger", "state": "running"}]}
-        self.assertEqual(host.lines(WEB + B), ["new"])
-        runs = {"status": 200, "runs": [{"candidate": "v1", "state": "running"}]}
-        host.probe.reset_mock()
-        self.assertEqual(host.lines(WEB + B, paper=False), ["new"], "no Paper runs read")
         host.agent = Mock()
-        host.health(WEB + B, [], routed=True, paper=False)
-        self.assertNotIn("/api/paper", str(host.probe.call_args_list), "a Paper controller that cannot stay up")
-        lines = []
-        self.assertEqual(host.lines(WEB + B), [], "a new ledger has no graph to warm")
-        host.probe = Mock(side_effect=RuntimeError("docker exec failed"))
-        with self.assertRaises(RuntimeError):  # an unreadable ledger is not an empty one
-            host.lines(WEB + B)
+        answers = {"/api/lines": {"status": 200, "lines": 0}}
+        host.probe = Mock(side_effect=lambda name, path, routed=False: answers.get(path, {"status": 200, "ok": True}))
+        host.health(WEB + B, routed=True, paper=False)
+        asked = [call.args[1] for call in host.probe.call_args_list]
+        self.assertEqual(asked, ["/api/agent/health", "/api/agent/agents", "/api/lines", "/api/live"])
+        self.assertFalse(any("/api/view" in path for path in asked))
+        for refused in ({"status": 409}, {"status": 200, "lines": None}):
+            answers["/api/lines"] = refused
+            with self.subTest(answer=refused), self.assertRaises(RuntimeError):
+                host.health(WEB + B)
 
     def test_observation_rechecks_after_the_potentially_slow_auth_probe(self):
         host = DockerHost(Config(observe_seconds=0))
@@ -1050,7 +1043,7 @@ class SelectionTests(unittest.TestCase):
         host.probe = Mock(return_value={"status": 200, "runs": []})
         host.live_route = Mock(side_effect=[WEB + B, WEB + C])
         with self.assertRaisesRegex(RuntimeError, "authentication probe"):
-            host.observe(WEB + B, [], {})
+            host.observe(WEB + B, {})
 
     def test_observation_requires_existing_paper_data_to_keep_advancing(self):
         host = DockerHost(Config(observe_seconds=0))
@@ -1061,9 +1054,9 @@ class SelectionTests(unittest.TestCase):
         before = {"status": 200, "runs": [{"id": 3, "state": "running", "last": 100}]}
         host.probe = Mock(return_value=before)
         with self.assertRaisesRegex(RuntimeError, "did not advance"):
-            host.observe(WEB + B, [], {})
+            host.observe(WEB + B, {})
         host.probe = Mock(side_effect=[before, {"status": 200, "runs": [{"id": 3, "state": "running", "last": 101}]}])
-        host.observe(WEB + B, [], {})
+        host.observe(WEB + B, {})
 
 
 class RetryTests(unittest.TestCase):
@@ -1195,7 +1188,7 @@ class FollowHost(WebHost):
         assert (name, path, routed) == (WEB + A, "/api/paper/runs", True)
         return json.loads(json.dumps(self.runs))
 
-    def health(self, name, lines, routed=False, live=True, paper=True):
+    def health(self, name, routed=False, live=True, paper=True):
         # The Web's /api/live lists under the Live account lock (live/state.py reading): while the release holds it
         # (RecordingLive.barrier) that read waits until the probe times out, as on the host (doctor 20261117-02).
         if routed and live and self.live_locked:
@@ -1603,7 +1596,7 @@ class ReaderDiagnosisTests(unittest.TestCase):
         host.probe = Mock(side_effect=lambda name, path, routed=False:
                           {"status": 503} if path == "/api/agent/health" else {"status": 200, "ok": True})
         with self.assertRaises(RuntimeError) as raised:
-            host.health(WEB + A, [], routed=True)
+            host.health(WEB + A, routed=True)
         self.assertEqual(failure_summary(raised.exception), "routed Web unhealthy at /api/agent/health: HTTP 503")
 
     def test_a_paper_controller_failure_names_its_path_and_error_class(self):

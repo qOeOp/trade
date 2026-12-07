@@ -147,7 +147,7 @@ test("on an IDE without Live the launch page reads the selected candidate once, 
     fetch: async (url) => { calls.push(url); return refused("LIVE_NOT_CONFIGURED", 503); } });
   let effect = null;
   const graph = loader({ context, stubs: { react: { useEffect: (f) => { effect = f; }, useState: (v) => [v, () => {}] },
-    "state/researchLines": { useResearchLines: () => ({}) }, "state/atom": { useAtom: () => null }, "state/liveTrading": { useLiveTrading: () => ({}) },
+    "state/researchLines": { useResearchLines: () => ({}) }, "state/researchReadings": { useLineReadings: () => ({ lines: {} }) }, "state/atom": { useAtom: () => null }, "state/liveTrading": { useLiveTrading: () => ({}) },
     "state/liveWorkspace": { useLiveDraft: () => null }, "state/paper": { usePaperRuns: () => null }, "state/shown": { useShown: () => ({}) },
     "state/stage": { choices: null, choiceOf: () => ({}) }, "model/view": { useView: () => ({}), useWidget: () => null }, "lib/lines": { lineOf: () => null } } });
   const { useLiveSource } = await graph.namespace("state/liveRun.ts");

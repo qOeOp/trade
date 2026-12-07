@@ -31,6 +31,7 @@ await components.link(loader({ stubs: {
   "state/stage": { choices: {}, choiceOf: () => ({}), chooseRun: () => {} },
   "model/view": { useView: () => ({ targets: null, widgets: [] }), useWidget: () => undefined },
   "state/researchLines": { useResearchLines: () => ({ lines: [] }) },
+  "state/researchReadings": { useLineReadings: () => ({ lines: {} }) },
   "widgets/runs/RunStages": { RunStages: () => null },
   "widgets/live/LiveChart": { LiveChart: ({ run }) => createElement("div", null, `[chart of ${run.id}]`) },
   "widgets/live/LiveSwitches": { LiveSwitches: ({ view }) => createElement("span", null, `[switch ${view}]`),
@@ -211,7 +212,7 @@ test("with no live run selected the Live canvas is the three-column launch page,
     for (const title of ["Strategy", "Account", "Limits &amp; start"]) assert.match(first, new RegExp(`<section aria-label="${title}"`));
     assert.match(first, /<button[^>]* disabled=""[^>]*>Start live run<\/button>/, "start waits for every row");
     assert.match(first, /Waiting on Strategy, Account and Limits &amp; start</, "the line names the columns still waiting");
-    assert.match(first, /Select a version in the research graph/, "with no version selected there is no candidate");
+    assert.match(first, /Select a version: in the research graph/, "with no version selected there is no candidate");
     canvasView = { ...ready, runs: [run] };
     assert.match(render("LiveRunCanvas", {}), /aria-label="New live run"/, "retained runs, none selected, still show the page");
     canvasRun = run;

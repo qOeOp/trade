@@ -50,6 +50,12 @@ export type ResearchLine = {
   targets?: { max_drawdown?: number | null; annual_return?: number | null } | null;
 };
 
+/** A line's versions in the order the version pickers offer them (a phone's Run paper, the release host's toolbar): its recommended one first, then the newest first. */
+export const offered = (line: ResearchLine, recommended: string | null | undefined) => {
+  const newest = [...line.candidates].reverse();
+  return recommended && newest.includes(recommended) ? [recommended, ...newest.filter((c) => c !== recommended)] : newest;
+};
+
 /** The line whose graph draws `version`: the newest open one, else the newest. */
 export function lineOf(lines: readonly ResearchLine[], version: string): ResearchLine | null {
   const holding = lines.filter((l) => l.candidates.includes(version));

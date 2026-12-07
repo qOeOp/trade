@@ -23,7 +23,7 @@ const LIMITS = ["drawdown_brake", "duration_seconds"];
 
 /** Starting a Live run, inline in the Live stage: three columns of rows (model/liveLaunch.ts), Strategy, Account and
  *  Limits & start, most of them greyed values with the ones the user may change among them. The candidate is the
- *  version selected in the research graph; its contracts and leverage are typed in Strategy. Check account prepares
+ *  version selected (the research graph, or the release host's version picker); its contracts and leverage are typed in Strategy. Check account prepares
  *  the run and reads the account read-only; Start opens only once every row passes, and asks once more in place.
  *  Where Live cannot take a run the columns are still drawn, greyed, each row saying why. */
 export function LiveLaunch({ version, view, actions }: { version: string | null; view: LiveTradingView; actions: LiveTradingActions }) {

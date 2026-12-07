@@ -178,7 +178,7 @@ class Release:
         self.known_routes(transaction)
         self.host.switch(previous)
         if not lenient:
-            self.host.health(previous, self.host.lines(previous, paper=paper), routed=True, paper=paper)
+            self.host.health(previous, routed=True, paper=paper)
         self.host.auth_denied()
         self.known_routes(transaction)
         if self.host.live_route() != previous:
@@ -304,11 +304,11 @@ class Release:
             if paper_plan is not None:
                 # Before the Web warms: its readiness and observation read Paper through the router.
                 paper.switch(target, paper_plan)
-            lines = self.host.warm(candidate, protected)
+            self.host.warm(candidate, protected)
             self.github.ensure(target)
             self.known_routes(transaction)
             self.host.switch(candidate)
-            self.host.observe(candidate, lines, protected)
+            self.host.observe(candidate, protected)
             self.live.health(candidate)
 
             def unchanged(final: bool) -> None:
@@ -415,7 +415,8 @@ class Release:
             raise RuntimeError("disk and loaded router state disagree")
         protected = self.host.protected()
         paper.warm_controller(controller, protected)
-        self.host.observe(web, self.host.warm(web, protected), protected)
+        self.host.warm(web, protected)
+        self.host.observe(web, protected)
         print(f"Verified {web} and {controller}; automatic main releases can start", flush=True)
 
     def prune(self, target: dict | None = None) -> None:

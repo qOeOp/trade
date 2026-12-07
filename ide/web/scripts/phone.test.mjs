@@ -94,7 +94,7 @@ import { loader } from "./load.mjs";
 // panelCrash.test.mjs's.
 {
   const Crashed = function Crashed() {}, RunsTab = () => null, MarketTab = () => null, ResearchTab = () => null;
-  const shown = { tab: "runs", run: null };
+  const shown = { tab: "runs", run: null }, plane = { execution: false };
   const { PhoneShell } = await loader({
     sources: ["shell/phone/PhoneShell"],
     packages: ["react/jsx-runtime"],
@@ -114,6 +114,7 @@ import { loader } from "./load.mjs";
       "shell/phone/MarketTab": { MarketTab },
       "shell/phone/ResearchTab": { ResearchTab },
       "shell/phone/RunsTab": { RunsTab },
+      "lib/plane": { executionPlane: () => plane.execution },
     },
   }).namespace("shell/phone/PhoneShell.tsx");
 
@@ -130,6 +131,15 @@ import { loader } from "./load.mjs";
       assert.equal(region.type, Crashed, `${tab} has a boundary of its own`);
       assert.equal(region.props.name, name);
       assert.equal(region.props.children.type, body);
+    }
+  });
+
+  test("the release host's execution-plane Web has no Research tab: a remembered one opens Runs", () => {
+    plane.execution = true;
+    try {
+      assert.equal(drawn("research").props.children.type, RunsTab);
+    } finally {
+      plane.execution = false;
     }
   });
 

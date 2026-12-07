@@ -12,6 +12,7 @@ import { choosePhoneTab, phoneTab, usePhoneRoot, usePhoneRun, type PhoneTab } fr
 import { PaperDialogs } from "../../widgets/paper/PaperDialogs";
 import { MarketTab } from "./MarketTab";
 import { ResearchTab } from "./ResearchTab";
+import { executionPlane } from "../../lib/plane";
 import { RunsTab } from "./RunsTab";
 
 const NAMES: Record<PhoneTab, string> = { runs: "Runs", market: "Market", research: "Research" };
@@ -36,16 +37,18 @@ export function PhoneShell() {
   const items: PhoneTabItem<PhoneTab>[] = [
     { id: "runs", icon: "tool.runs", label: NAMES.runs, dot },
     ...(market ? [{ id: "market" as const, icon: "tool.market" as const, label: NAMES.market, dot: overview === "offline" ? "fail" as const : undefined }] : []),
-    { id: "research", icon: "tool.versions", label: NAMES.research },
+    // An execution-plane Web (the release host) serves no research: its Run paper… lists the versions to start.
+    ...(executionPlane() ? [] : [{ id: "research" as const, icon: "tool.versions" as const, label: NAMES.research }]),
   ];
+  const shown = items.some((item) => item.id === tab) ? tab : "runs";
   return (
     <div className="fixed inset-x-0 top-(--page-top) flex h-(--page-h) min-h-0 flex-col overflow-hidden bg-island pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <main className="flex min-h-0 flex-1 flex-col">
-        <Crashed name={NAMES[tab]} reset={[tab, run?.kind, run?.id]}>
-          {tab === "market" ? <MarketTab /> : tab === "research" ? <ResearchTab /> : <RunsTab />}
+        <Crashed name={NAMES[shown]} reset={[shown, run?.kind, run?.id]}>
+          {shown === "market" ? <MarketTab /> : shown === "research" ? <ResearchTab /> : <RunsTab />}
         </Crashed>
       </main>
-      <PhoneTabs items={items} value={tab} onChange={choosePhoneTab} />
+      <PhoneTabs items={items} value={shown} onChange={choosePhoneTab} />
       {paper === "present" && <PaperDialogs />}
     </div>
   );

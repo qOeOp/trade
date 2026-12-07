@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import { RoleMark } from "../../icons/marks";
-import { useAtom } from "../../state/atom";
-import { ACTIVE } from "../../model/chain";
-import type { ResearchLine } from "../../lib/lines";
-import { startDialog, starting, usePaperRuns } from "../../state/paper";
+import { offered, type ResearchLine } from "../../lib/lines";
+import { startDialog } from "../../state/paper";
+import { usePaperBusy } from "../../state/paperBusy";
 import { followReadings, useLineReadings } from "../../state/researchReadings";
 import { useResearchLines } from "../../state/researchLines";
 import { Sheet } from "../../ui/Sheet";
@@ -13,22 +12,6 @@ import { Version } from "./RunCards";
 
 /** Versions shown of a line before its `Older versions` row. */
 const SHOWN = 6;
-
-/** The versions that cannot start now, each with why: a run of it not sealed yet, or a start of it in flight from
- *  this page or another (the daemon refuses a second run of a version either way). */
-export function usePaperBusy(): ReadonlyMap<string, string> {
-  const listing = usePaperRuns(), own = useAtom(starting);
-  const busy = new Map<string, string>();
-  for (const r of listing?.runs ?? []) if (r.candidate && ACTIVE.has(r.state)) busy.set(r.candidate, "Running");
-  for (const c of [...own.keys(), ...(listing?.starting ?? [])]) busy.set(c, "Starting");
-  return busy;
-}
-
-/** A line's versions in the order a phone offers them: its recommended one first, then the newest first. */
-export const offered = (line: ResearchLine, recommended: string | null | undefined) => {
-  const newest = [...line.candidates].reverse();
-  return recommended && newest.includes(recommended) ? [recommended, ...newest.filter((c) => c !== recommended)] : newest;
-};
 
 function LineVersions({ line, recommended, busy, pick }: { line: ResearchLine; recommended: string | null | undefined; busy: ReadonlyMap<string, string>; pick: (v: string) => void }) {
   const [all, setAll] = useState(false);

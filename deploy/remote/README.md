@@ -37,8 +37,8 @@ the actual runtime image revision's inputs before accepting a pair. See the
 [runtime pairing contract](../../docs/plans/runtime-release-pairing.zh.md) for input coverage, retained
 artifact expiry and the installed-controller update. The host polls this public Git channel every
 two minutes, not the Actions API, and does not need a new key or token. A 15-minute CI reconciliation
-backs up completion events when third-party checks finish late. Candidates warm the research lines of
-active Paper runs (the newest line when none matches; nothing while the ledger has no line), then pass routed health, authentication, container-identity and data-progress checks.
+backs up completion events when third-party checks finish late. Candidates draw no research graph to warm: each
+must answer its line list (`/api/lines`, what its version picker lists) and its service health, then pass routed health, authentication, container-identity and data-progress checks.
 
 The [Paper release](../../docs/plans/paper-continuous-delivery.zh.md) publishes the admitted service and
 runtime digests inside the Web release of the same version: a version moves Web, Agent, Live control and the Paper
@@ -232,7 +232,7 @@ same owner). Once it exists a release only checks it: a root or lock with anothe
 refused and never repaired or recreated, and the release keeps the current pair. The root never moves.
 
 The candidate, its contracts and leverage are chosen for each run on the Live page, as on the Paper page: the
-version selected in the research graph, read from the research ledger's head when the run is prepared and frozen in
+version selected in the toolbar's Version (below), read from the research ledger's head when the run is prepared and frozen in
 it. No strategy file is staged and no API key or secret is written on the host.
 
 A release waits until Live is idle: no run holds account custody and every runner it started is seen. The current control
@@ -423,7 +423,7 @@ checkpoint resume using the same run. Config validation alone is not an actual G
 ### Research mirror and Paper database
 
 The mirror's controller syncs the configured read-only research mirror from DoltHub at start and every
-60 s; the toolbar's **Sync DoltHub** starts one at once. DoltHub itself trails the writing ledger by up to its
+60 s (this host's page has no **Sync DoltHub**: the workstation's has). DoltHub itself trails the writing ledger by up to its
 service's 5-minute publish round, unless that host runs `ledger publish`. Fetch is validated at an immutable commit, then
 fast-forwarded; errors keep the previously displayed version and show in the sync status.
 No browser request can choose an origin or database. Paper captures the selected strategy's exact source
@@ -590,7 +590,15 @@ removed when it exits) that replays each run's previous day on the market direct
 `LIVE_ROOT/compare-tmp/` ([daily comparison](../../docs/plans/live-continuous-step7b-daily-compare-20261113.zh.md)).
 A Live contract outside `TRADE_MARKET_ARGS` is never covered, so its comparison waits.
 
-The host's Web runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
+The host's Web serves the execution plane only (`ide.py serve --execution-plane`): Paper, Live, the line list and each
+line's recommendation. The research graph and every read behind it (`/api/view`, `/api/events`, `/api/history`,
+`/api/trial`, `/api/comparison`, `/api/state`, `/api/testing`, `/api/bars`, `/api/research/sync`) answer 409
+`RESEARCH_ON_WORKSTATION`; research is read in the workstation's IDE. The page opens on Runs, and its toolbar's
+**Version** lists each open line's versions, the recommended one first, for Run paper and Live's launch; a phone has no
+Research tab and picks the same way in Run paper…. Live's launch shows a recommended version's research reading from
+the line list, and none for another version.
+
+It also runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
 are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
 the Live control reads from Binance's public `premiumIndex` every 10 seconds while its listing is read and
 serves in `/api/live`; a run's chart reads its venue's one-minute klines through it as well
