@@ -16,7 +16,7 @@ import threading
 
 import pymysql
 
-from cli.common import AT, LEDGER, command, option
+from cli.common import AT, LEDGER, command, option, research_profile
 from ledger import admin, db, server, witness
 from ledger import publish as publication
 from shared import paths, profiles
@@ -165,8 +165,9 @@ def _statement_words(query: str) -> tuple[str, list[str], bool]:
     return stripped, re.findall(r"[A-Za-z_]+", stripped.upper()), executable
 
 
-def ledger_sql(profile: db.LedgerProfile, query: str, at: str | None) -> dict:
+def ledger_sql(args) -> dict:
     """ledger sql: one read statement with the reader account, pinned to an exact version."""
+    query, at = args.query, args.at
     stripped, words, executable = _statement_words(query or "")
     body = stripped.strip().rstrip(";").strip()
     if not words or words[0] not in READ_FIRST or ";" in body or executable:
@@ -175,7 +176,7 @@ def ledger_sql(profile: db.LedgerProfile, query: str, at: str | None) -> dict:
     if SERVER_FILES.intersection(words):
         raise refuse("WRITE_VIA_SQL", "INTO OUTFILE, INTO DUMPFILE and LOAD_FILE reach server files and are not accepted",
                      expected="a single read statement")
-    with db.read_as_of(profile, at) as conn:
+    with db.read_as_of(research_profile(args), at) as conn:
         if words[0] == "EXPLAIN":
             # Dolt sends unavailable plan estimates as literal NULL in numeric fields (2.4.2; 2.7.2 too, 2026-11-11).
             # Scope the compatibility decoding to this read connection's EXPLAIN result.
@@ -224,20 +225,16 @@ def ledger_mirror(args):
 
 def ledger_sync(args):
     from ledger import replica
-    return replica.sync(db.profile(args.ledger, holds="research"))
+    return replica.sync(research_profile(args))
 
 
 def _ledger_temp(args):
     return ledger_temp(args.root)
 
 
-def _ledger_sql(args):
-    return ledger_sql(db.profile(args.ledger, holds="research"), args.query, args.at)
-
-
 def ledger_witness(args):
     """Timestamp every out-of-sample registration commit that has none yet."""
-    with db.connect(db.profile(args.ledger, holds="research"), "writer") as conn:
+    with db.connect(research_profile(args), "writer") as conn:
         synced = witness.sync_witness(conn, args.tsa_url)
     found = {"checked": len(synced["witnessed"]) + synced["already"] + len(synced["failed"]), **synced}
     return found, 1 if found["failed"] else 0
@@ -246,18 +243,18 @@ def ledger_witness(args):
 def ledger_review(args):
     """The review at one exact version of the commits after --since; findings only."""
     from report import review
-    with db.connect(db.profile(args.ledger, holds="research"), "reader") as conn:
+    with db.connect(research_profile(args), "reader") as conn:
         found = review.review_all(conn, args.at, args.since)
     return found, 0 if found["ok"] else 1
 
 
 def _ledger_export(args):
-    return ledger_export(db.profile(args.ledger, holds="research"))
+    return ledger_export(research_profile(args))
 
 
 def ledger_publish(args):
     """Push the research branch to origin (named once with --remote)."""
-    profile = db.profile(args.ledger, holds="research")
+    profile = research_profile(args)
     if args.remote is None:
         return {**publication.publish(profile), "remote_set": None}
     published, named = publication.name_and_publish(profile, args.remote)
@@ -354,7 +351,7 @@ COMMANDS = [
         "profile (pass it as --ledger to later commands), root, address, accounts, ledger_commit",
         "NOT_TEMPORARY_PATH (--root outside the temporary root); PATH_EXISTS; DOLT_BINARY; LEDGER_START"),
          option("--root", help="new directory under the temporary root (default: a fresh one)")),
-    command(_ledger_sql, "ledger", "sql", "one read-only query with the reader account", (
+    command(ledger_sql, "ledger", "sql", "one read-only query with the reader account", (
         "the ledger at --at (default: the research branch head) with the reader account",
         "nothing",
         "at, ledger_commit, columns, rows (binary values as {bytes: N})",

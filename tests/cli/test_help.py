@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+from decimal import Decimal
 import io
 import json
 import os
@@ -89,6 +90,27 @@ class UsageRefusalTests(unittest.TestCase):
         self.assertEqual((refusal["code"], refusal["message"], refusal["missing"]),
                          ("USAGE_ERROR", "needs --ledger", ["--ledger"]))
         self.assertTrue(refusal["expected"].startswith("usage: python -m cli.main ledger export "))
+
+    def test_a_result_prints_as_json_with_binary_values_as_their_length_and_nan_as_null(self):
+        out = io.StringIO()
+        result = {"rows": [[b"\x00\x01", 1.5, float("nan"), None, 2, Decimal("0.10"), "é"]]}
+        dispatch = main._dispatch
+
+        def parsed(args, runner_argv):
+            args.run = mock.Mock(return_value=result)
+            return dispatch(args, runner_argv)
+        with contextlib.redirect_stdout(out), mock.patch.object(main, "_dispatch", parsed):
+            self.assertEqual(main.main(["ledger", "export"]), 0)
+        self.assertIn('"é"', out.getvalue())  # not escaped
+        self.assertEqual(json.loads(out.getvalue()), {"rows": [[{"bytes": 2}, 1.5, None, None, 2, "0.10", "é"]]})
+
+    def test_a_count_option_takes_one_and_refuses_less(self):
+        args, _ = main.build_parser().parse_known_args(["market", "import", "--month", "2024-01", "--workers", "1"])
+        self.assertEqual(args.workers, 1)
+        for text in ("0", "-1", "x"):
+            with self.subTest(workers=text):
+                refusal = self.refused("market", "import", "--month", "2024-01", "--workers", text)
+                self.assertIn(f"must be a whole number of at least 1, got {text!r}", refusal["message"])
 
     def test_runner_arguments_without_the_separator_are_named(self):
         refusal = self.refused("replay", "precheck", "--candidate", "s@1", "--market-day", "head", "--output", "/tmp/o",

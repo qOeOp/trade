@@ -24,8 +24,8 @@ import os
 import sys
 import textwrap
 
-from cli import (ledger_commands, live_commands, market_commands, paper_commands, replay_commands,
-                 research_commands)
+from cli import (candidate_commands, ledger_commands, live_commands, market_commands, paper_commands,
+                 replay_commands, research_commands)
 from cli.common import RUNNER_EPILOG, Parser, _print, refusal_json
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
@@ -33,7 +33,8 @@ from shared.version import product_version
 
 
 # Each group declares its nouns (with their help) and commands (cli.common.Command), in --help order.
-GROUPS = (ledger_commands, research_commands, replay_commands, market_commands, paper_commands, live_commands)
+GROUPS = (ledger_commands, candidate_commands, research_commands, replay_commands, market_commands, paper_commands,
+          live_commands)
 NOUNS = {noun: text for group in GROUPS for noun, text in group.NOUNS.items()}
 COMMANDS = [command for group in GROUPS for command in group.COMMANDS]
 

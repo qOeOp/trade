@@ -20,7 +20,6 @@ MAX_LINES = 800
 # Product modules over MAX_LINES, each with the most lines it may have (measured 2026-11-28). Lower a cap when its
 # module shrinks and remove the entry once the module is under MAX_LINES; never raise one or add one: split instead.
 OVERSIZED = {
-    "cli/research_commands.py": 934,
     "engine/audit.py": 1099,
     "engine/paper.py": 1244,
     "engine/run.py": 938,

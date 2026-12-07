@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (CANDIDATE_HELP, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, PAPER, command,
+from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, OUTPUT, PAPER, command,
                         one_of, option)
 from engine.config import ACCOUNT_CONTRACT
 from ledger import db
@@ -88,7 +88,7 @@ COMMANDS = [
         "UNKNOWN_CANDIDATE, BAD_REF; RUNTIME_UNAVAILABLE; LEDGER_KIND (--ledger is not a Paper database); "
         "PAPER_START_FAILED (the containers did not start; the run is declared, write_status written, and sealed with "
         "START_FAILED unless sealing failed too, which the message names: then `paper seal` it once Docker answers)"),
-         PAPER, MARKET, MARKET_DAY, option("--candidate", required=True, help=CANDIDATE_HELP),
+         PAPER, MARKET, MARKET_DAY, CANDIDATE,
          one_of(option("--symbols", nargs="+", help="Binance symbols such as BTCUSDT (default: the contracts of "
                                                     "the candidate's last research replay)"),
                 option("--universe", choices=("pool",), help="every member of the current month among the contracts this deployment's market holds")),
@@ -164,7 +164,7 @@ COMMANDS = [
         "COMPARE_UNCOVERED (the market lacks the interval's minutes); NOT_TEMPORARY_PATH, PATH_EXISTS "
         "(--output); RUNTIME_UNAVAILABLE; REPLAY_TIMEOUT (--timeout-seconds); SOURCE_UNREACHABLE (--preliminary: "
         "REST refused, a rate limit included)"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
-         option("--output", required=True, help="new directory under the temporary root"),
+         OUTPUT,
          option("--timeout-seconds", type=float, help="stop the replay after this long"),
          option("--preliminary", action="store_true",
                 help="read the minutes, funding and metrics the market does not hold yet from Binance's public "

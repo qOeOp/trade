@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, command,
-                        market_day, option)
+from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OUTPUT, RUNTIME_DEFAULT_HELP, RUNTIME_HELP,
+                        command, market_day, option, research_profile)
 from ledger import db
 from registration.precheck import PRECHECK_MAX_DAYS
 from shared import profiles
@@ -14,16 +14,11 @@ from shared.refusals import refuse
 
 NOUNS = {"replay": "replays"}
 RUNTIME = option("--runtime", help=RUNTIME_DEFAULT_HELP)
-OUTPUT = option("--output", required=True, help="new directory under the temporary root")
-
-
-def _research(args) -> db.LedgerProfile:
-    return db.profile(args.ledger, holds="research")
 
 
 def replay_explore(args):
     from replay import entry
-    found = entry.explore(_research(args), profiles.market(args.market), args.market_day, Path(args.strategy_file),
+    found = entry.explore(research_profile(args), profiles.market(args.market), args.market_day, Path(args.strategy_file),
                           args.strategy_class, Path(args.output), args.runtime, list(args.runner_argv), args.line)
     found["metrics_note"] = "source unverified: for orientation only, never evidence"
     found["next_actions"] = ["This source is now exposed by an exploration; derive and publish a new candidate to "
@@ -33,14 +28,14 @@ def replay_explore(args):
 
 def replay_precheck(args):
     from replay import entry
-    found = entry.precheck(_research(args), profiles.market(args.market), args.market_day, args.candidate,
+    found = entry.precheck(research_profile(args), profiles.market(args.market), args.market_day, args.candidate,
                            args.runtime, list(args.runner_argv), Path(args.output), args.line)
     return found, 0 if found["status"] == "passed" else 1
 
 
 def replay_run(args):
     from replay import entry
-    profile = _research(args)
+    profile = research_profile(args)
     ran = entry.run(profile, profiles.market(args.market), args.market_day, args.candidate, args.runtime,
                     list(args.runner_argv), args.registration, args.validation,
                     Path(args.output) if args.output else None)
@@ -89,7 +84,7 @@ def replay_report(profile, trial_id: int | None, directory: str | None, at: str 
 
 def _replay_report(args):
     # --directory alone reads no ledger, so it needs none to be found.
-    profile = None if args.directory is not None and args.trial_id is None else _research(args)
+    profile = None if args.directory is not None and args.trial_id is None else research_profile(args)
     return replay_report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
                          args.reproduction_trial, args.account, args.exposures, args.review)
 
@@ -142,7 +137,7 @@ COMMANDS = [
         "line opened today would get or inside an open line's holdout); LINE_HISTORY_SHORT (without --line: no line "
         "could open on the instruments); LINE_UNKNOWN, LINE_ENDED; "
         "OUT_OF_SAMPLE_RESERVED"),
-         LEDGER, MARKET, market_day(required=True), option("--candidate", required=True, help=CANDIDATE_HELP),
+         LEDGER, MARKET, market_day(required=True), CANDIDATE,
          RUNTIME,
          option("--line", help="the open research line whose development period the trading window lies in; without "
                                "it (a start candidate's precheck), the period a line opened today on its instruments "
@@ -176,7 +171,7 @@ COMMANDS = [
         "research run, its closing has begun: it has a history trial); "
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
-         option("--candidate", required=True, help=CANDIDATE_HELP),
+         CANDIDATE,
          option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
          option("--registration", type=int, help="research registration ID (or --validation)"),
          option("--validation", type=int, help="validation registration ID (or --registration)"),
