@@ -38,7 +38,6 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
                                           bar_capacity=history.bar_capacity(loaded.warmup if loaded else ())))
     builder.with_cache_database_factory(cache_config)
     builder.with_load_state(False).with_save_state(False)
-    builder.with_reconciliation(True)
     builder.with_exec_engine_config(LiveExecutionEngineConfig(
         load_cache=True, reconciliation=True, reconciliation_instrument_ids=instrument_ids,
         filter_unclaimed_external_orders=True, open_check_interval_secs=10.0, position_check_interval_secs=30.0,
