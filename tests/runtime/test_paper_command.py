@@ -21,10 +21,11 @@ class PaperCommandTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.reports = (Path(temp.name), "/reports", False)
 
-    def command(self, module="engine.paper", network="trade-paper-x-1", memory="4g", mounts=None, cpus=None):
+    def command(self, module="engine.paper", network="trade-paper-x-1", memory="4g", mounts=None, cpus=None,
+                name="trade-paper-x-1-runner", labels=None):
         return container.paper_command(IDENTITY, mounts or [self.reports], module, ["--output", "/reports"],
-                                       name="trade-paper-x-1-runner", network=network, memory=memory,
-                                       labels={"trade.paper.id": "1"}, cpus=cpus)
+                                       name=name, network=network, memory=memory,
+                                       labels=labels or {"trade.paper.id": "1"}, cpus=cpus)
 
     def option(self, command: list[str], name: str) -> list[str]:
         return [command[index + 1] for index, value in enumerate(command) if value == name]
@@ -50,6 +51,9 @@ class PaperCommandTests(unittest.TestCase):
                  ({"memory": "unlimited"}, "ARGV_INVALID"), ({"memory": "0g"}, "ARGV_INVALID"),
                  ({"cpus": "0"}, "ARGV_INVALID"), ({"cpus": "0.0"}, "ARGV_INVALID"),
                  ({"cpus": "0.00"}, "ARGV_INVALID"), ({"cpus": "half"}, "ARGV_INVALID"),
+                 ({"name": "a b"}, "ARGV_INVALID"), ({"labels": {1: "1"}}, "ARGV_INVALID"),
+                 ({"labels": {"k": 1}}, "ARGV_INVALID"), ({"labels": {"a=b": "1"}}, "ARGV_INVALID"),
+                 ({"labels": {"k": "a\nb"}}, "ARGV_INVALID"),
                  ({"module": "engine.run"}, "MODULE_NOT_IN_LAYOUT"),
                  ({"mounts": [(Path(self.reports[0]), "/inputs", True)]}, "REPORTS_MOUNT_MISSING")]
         for options, code in cases:

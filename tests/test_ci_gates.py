@@ -126,6 +126,14 @@ class CiPathsTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(output, "")
 
+    def test_an_inline_comment_is_not_part_of_a_push_path(self):
+        spec = importlib.util.spec_from_file_location("ci_paths", SELECTOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        source = ("on:\n  push:\n    paths:\n      - web/**  # the page\n      - '!web/README.md'  # not it\n"
+                  "      - \"a b/**\"\n")
+        self.assertEqual(module.push_paths(source), ["web/**", "!web/README.md", "a b/**"])
+
     def test_push_and_dispatch_run_without_a_pr_diff(self):
         for event in ("push", "workflow_dispatch"):
             self.assertEqual(self.select("", base="", event=event), (0, "changed=true\n"))
@@ -139,6 +147,60 @@ class ConflictMarkerTests(unittest.TestCase):
         text = "a\n=======\n<<<<<<< HEAD\nb\n||||||| parent of 1\nc\n=======\nd\n>>>>>>> 2\n=======\n"
         self.assertEqual(module.markers(text), [3, 5, 7, 9])
         self.assertEqual(module.markers("<<<<<<<< not one\n=======\n"), [])
+
+    def test_the_gate_fails_only_on_a_tracked_file_with_a_marker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (repo / "clean.txt").write_text("a\n=======\n", encoding="utf-8")
+            (repo / "untracked.txt").write_text("<<<<<<< HEAD\n", encoding="utf-8")
+            subprocess.run(["git", "add", "clean.txt"], cwd=repo, check=True)
+
+            def gate():
+                return subprocess.run([sys.executable, str(ROOT / ".github/scripts/conflict-markers.py")], cwd=repo,
+                                      capture_output=True, text=True)
+
+            done = gate()
+            self.assertEqual((done.returncode, done.stdout), (0, ""))
+            (repo / "clean.txt").write_text("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> 2\n", encoding="utf-8")
+            done = gate()
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(re.findall(r"file=clean.txt,line=(\d+)", done.stdout), ["1", "3", "5"])
+
+
+class DocsPagesCurrentTests(unittest.TestCase):
+    """An older main run deploys the site only while no later main commit changes one of docs-pages.yml's paths."""
+
+    def test_a_later_change_to_any_push_path_hands_the_deploy_to_its_run(self):
+        copied = (".github/scripts/docs-pages-current.sh", ".github/scripts/ci-paths.py",
+                  ".github/workflows/docs-pages.yml")
+        for later, current in (("docs/index.en.mdx", "false"), ("docs/index.mdx", "false"),
+                               ("docs/rd/page.zh.mdx", "false"), ("README.md", "true")):
+            with self.subTest(later=later), tempfile.TemporaryDirectory() as temp:
+                remote, repo = Path(temp, "origin.git"), Path(temp, "work")
+                subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+                subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+
+                def git(*args):
+                    return subprocess.run(["git", "-c", "user.name=CI", "-c", "user.email=ci@example.com", *args],
+                                          cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+                for name in copied:
+                    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / name, repo / name)
+                git("remote", "add", "origin", str(remote))
+                git("add", ".")
+                git("commit", "-qm", "base")
+                first = git("rev-parse", "HEAD")
+                (repo / later).parent.mkdir(parents=True, exist_ok=True)
+                (repo / later).write_text("later\n", encoding="utf-8")
+                git("add", ".")
+                git("commit", "-qm", "later")
+                git("push", "-q", "origin", "main")
+                git("checkout", "-q", first)
+                done = subprocess.run(["bash", copied[0]], cwd=repo, capture_output=True, text=True, check=True,
+                                      env={**os.environ, "GITHUB_SHA": first})
+                self.assertEqual(done.stdout.strip(), current)
 
 
 def section(source, start, end="\n  [a-z-]+:\n"):

@@ -16,7 +16,7 @@ def pathspec(path: str) -> str:
 
 def push_paths(source: str) -> list[str]:
     """The `on.push.paths` list of a workflow, in the block layout every workflow here uses: two spaces per level,
-    one `- pattern` per line, quoted when it starts with `!`. Blank and comment lines are skipped."""
+    one `- pattern` per line, quoted when it starts with `!`. Blank and comment lines and ` # comments` are skipped."""
     keys: list[str] = []  # the block keys enclosing the current line, one per level
     found = []
     for line in source.splitlines():
@@ -26,7 +26,10 @@ def push_paths(source: str) -> list[str]:
         level = (len(line) - len(line.lstrip())) // 2
         if keys == ["on", "push", "paths"] and level == 3 and text.startswith("- "):
             item = text[2:].strip()
-            found.append(item[1:-1] if len(item) > 1 and item[0] == item[-1] and item[0] in "'\"" else item)
+            if item[:1] in ("'", '"'):
+                found.append(item[1:item.index(item[0], 1)])
+            else:
+                found.append(item.split(" #", 1)[0].rstrip())
             continue
         if found:
             break

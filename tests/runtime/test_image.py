@@ -27,7 +27,7 @@ class IdentityTests(unittest.TestCase):
         for value in ({**IDENTITY, "image_ref": "registry.invalid/native:latest"},
                       {**IDENTITY, "image_digest": "sha256:" + "b" * 64},
                       {**IDENTITY, "extra": 1}, {key: IDENTITY[key] for key in ("image_ref", "image_digest")},
-                      {**IDENTITY, "build_revision": "short"}):
+                      {**IDENTITY, "build_revision": "short"}, {**IDENTITY, "image_ref": 5}):
             with self.subTest(value=value):
                 assert_refused(self, "RUNTIME_IDENTITY_INVALID", validate_identity, value)
         assert_refused(self, "RUNTIME_UNSUPPORTED", validate_identity, {**IDENTITY, "platform": "windows/amd64"})
@@ -181,6 +181,13 @@ class ResolveTests(unittest.TestCase):
         with patch("runtime.image.subprocess.run", side_effect=self.docker(self.image())) as calls:
             self.assertEqual(image.resolve(reference)["image_ref"], reference)
         self.assertNotIn("pull", [call.args[0][1] for call in calls.call_args_list])
+
+    def test_a_missing_or_malformed_revision_label_resolves_without_a_build_revision(self):
+        reference = f"{image.REPOSITORY}@{self.DIGEST}"
+        for revision in (None, "short"):
+            with self.subTest(revision=revision), \
+                    patch("runtime.image.subprocess.run", side_effect=self.docker(self.image(revision=revision))):
+                self.assertIsNone(image.resolve(reference)["build_revision"])
 
     def test_unpullable_unlabelled_and_ambiguous_images_are_refused(self):
         def fails(command, **kwargs):
