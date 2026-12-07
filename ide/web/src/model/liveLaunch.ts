@@ -1,30 +1,20 @@
 // The Live launch page as rows (widgets/live/LiveLaunch.tsx draws them): three columns, each row a value, where it
 // comes from, whether the user may change it here (editable), and whether it passes, with a plain reason when it does
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
-import { selectedCredential, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
+import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
 import { historyBlocker, historyRow, targetRow } from "./liveHistory";
 import { paperRow } from "./livePaper";
 import { walletRow } from "./liveWallet";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { brakeFraction, durationSeconds } from "./liveSettings";
-/** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
-export type Mark = "pass" | "fail" | "wait" | "shown";
-export type LaunchRow = {
-  id: string; label: string; value: string | null; unit?: string | null; mono?: boolean;
-  span?: boolean; text?: boolean; // the value is whole seconds, drawn in SPAN_UNITS; typed as words (contracts), not a number
-  source: string; // where the value comes from, as the page says it; empty for a value the user types here
-  editable: boolean; mark: Mark;
-  required: boolean; // whether starting needs this row to have a value and pass; one that is not (the targets) is shown only
-  reason: string | null; // why it fails or waits, and who can change that; or a note on a passing or shown value
-};
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
 
 /* The user changes each run setting here (live/configuration.py CONFIG_KEYS) and the contracts, which default to the
  * candidate's last research replay's as for Paper; the candidate is the version selected in the research graph. */
 /** engine/live_brake.py: the loosest brake (the drawdown target), and the cash floor from a wallet (85%, to the cent). */
 const BRAKE_MAX_PERCENT = 15, cashFloor = (wallet: string) => (Math.floor(Number(wallet) * 85 + 1e-9) / 100).toFixed(2);
-export type LaunchInput = {
+type LaunchInput = {
   view: LiveTradingView; source: LiveSource | null; edits: Readonly<Record<string, string>>;
   environment: LiveEnvironment; // the Demo/Live switch: whose key the run binds and where it trades
   checked: LiveRun | null; // the run this page prepared to check the account; its check and observation fill the account rows

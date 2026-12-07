@@ -292,8 +292,8 @@ class DockerFailure(RuntimeError):
 
 
 def printed_refusal(stderr: str) -> dict | None:
-    """The refusal a product command printed on stderr (cli.main: one JSON object, the stream's last output), None
-    when it ends in none. shared.errors.printed_refusal, which this host's Python cannot import."""
+    """The refusal a product command printed on stderr (cli.main: one JSON object, the stream's last output), read past
+    any lines a launcher such as `uv` wrote before it; None when stderr does not end in one, as after a crash."""
     text = stderr.rstrip()
     for start in reversed([match.start() for match in re.finditer(r"^\{", text, re.MULTILINE)]):
         try:

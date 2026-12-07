@@ -1,15 +1,14 @@
 // The launch page's Paper reconciliation row (live/reconcile.py): starting a run is refused LIVE_PAPER_UNRECONCILED
 // until the serving Live control, comparing in the background, holds a sealed Paper run of the candidate's source on
 // these contracts that matches its replay. The page asks the same control and says where that comparison stands.
-import type { LaunchRow } from "./liveLaunch";
-import type { LivePaperRead } from "./liveTrading";
+import type { LaunchRow, LivePaperRead } from "./liveTrading";
 
 const LABEL = "Paper reconciliation", SOURCE = "Paper runs, compared by the Live service";
 /** The control's reasons as sentences: "no sealed … code" → "No sealed … code." */
 const said = (reasons: readonly string[]) => reasons.map((r) => `${r.charAt(0).toUpperCase()}${r.slice(1)}${/[.?!]$/.test(r) ? "" : "."}`).join(" ");
 
 /** This version's Paper run that is not sealed yet (one per version at a time), and whether it trades these contracts. */
-export type PaperActive = { paperId: number; same: boolean } | null;
+type PaperActive = { paperId: number; same: boolean } | null;
 
 /** What the row offers: open the version's unsealed Paper run, start one on these contracts, or nothing (it
  *  reconciles, or Live has not answered). */

@@ -53,7 +53,7 @@ export type PeriodBreakdown = {
 export type SharpeLo = { value: number | null; lags: number | null; note: string | null };
 /** How far the closed cycles' net rests on few contracts: how many contracts closed one, the net left without the contract
  *  that adds most in the direction of the total, and the five largest absolute nets' share of them all. */
-export type Concentration = { contracts: number; top: string | null; withoutTop: number | null; top5Share: number | null };
+type Concentration = { contracts: number; top: string | null; withoutTop: number | null; top5Share: number | null };
 /** The annual return's bootstrap interval: its ends, its coverage (0.95), the days and the block it resamples them in. */
 export type AnnualInterval = { low: number; high: number; coverage: number; days: number; block: number };
 /** How far the fills reach: the fee multiple that would take the whole profit, the notional traded a day over the starting

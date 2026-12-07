@@ -39,6 +39,7 @@ from typing import Concatenate, Literal
 import pymysql
 import pymysql.constants.CR
 
+from deploy import generation
 from ledger import server
 from shared.errors import Refusal
 from shared import paths, profiles as profile_directory, version as product
@@ -58,7 +59,7 @@ BRANCH = "main"  # the one branch of a research ledger
 def line_tag() -> str:
     """The tag a new research ledger's first commit carries: this version's line (read when a ledger is made, since an
     installed package carries no pyproject.toml)."""
-    return product.tag(product.line(product.product_version()))
+    return product.tag(generation.line(product.product_version()))
 
 
 DATABASE = re.compile(r"[A-Za-z0-9_]{1,64}\Z")
@@ -270,7 +271,7 @@ def _remove(service_root: Path, config: dict, database: str, accounts: dict, rec
 
 def ledger_schema(cursor, holds: str = "research") -> None:
     """The tables of a new database holding `holds`, on the selected database, committed. A research ledger's first
-    commit (Dolt's own, made with the database) gets the tag of this version's line (shared/version.py)."""
+    commit (Dolt's own, made with the database) gets the tag of this version's line (deploy/generation.py)."""
     schema, version = SCHEMAS[holds]
     if holds == "research":
         cursor.execute("CALL DOLT_TAG(%s, 'HEAD')", (line_tag(),))

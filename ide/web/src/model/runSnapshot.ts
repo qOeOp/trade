@@ -144,7 +144,7 @@ export const runsDot = (live: readonly LiveRun[], paper: Listing | null, service
     : live.some((r) => r.running) || (paper?.running ?? 0) > 0 ? "meets" : undefined;
 
 /** When the run was last observed: its account observation, else its terminal event, in ms. */
-export const liveObserved = (run: LiveRun) => {
+const liveObserved = (run: LiveRun) => {
   const t = ms(run.observedNs.account ?? run.observedNs.terminal);
   return Number.isFinite(t) ? t : null;
 };

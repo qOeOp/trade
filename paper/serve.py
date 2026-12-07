@@ -35,11 +35,12 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from deploy.release_host import printed_refusal
 from engine.config import ACCOUNT_CONTRACT, instrument_id
 from ledger import db, paper as records, run_journal, server, strategies
 from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
 from shared.http import body_length, encode, send_json, trusted
-from shared.errors import Refusal, printed_refusal
+from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse

@@ -1,6 +1,6 @@
 import type { HeldAlert } from "./liveHeld";
 import type { LiveRequest } from "../lib/liveTradingCommands";
-import type { LiveEnvironment, LiveEventRow, LiveReviewDto } from "../lib/liveTradingDto";
+import type { LiveEnvironment, LiveEventRow, LiveEvidenceReadDto, LiveReviewDto, LiveRunDto } from "../lib/liveTradingDto";
 import type { RuntimeFailure } from "../lib/paperApi";
 export type { LiveRequest } from "../lib/liveTradingCommands";
 export type { LiveEnvironment } from "../lib/liveTradingDto";
@@ -9,6 +9,17 @@ export const ENVIRONMENT_NAMES: Record<LiveEnvironment, string> = { live: "Live"
 /** Non-persistent presentation values. The transport maps the frozen API DTOs into these;
  * this is not a backend schema and contains no venue credential or private path. */
 /** `since`: a time in ns shown as how long ago and when; `attention`: shown in the misses colour. */
+/** A Live launch row (model/liveLaunch.ts builds them). */
+/** pass / fail: a condition and its answer; wait: a condition not answered yet; shown: a value with no condition. */
+export type Mark = "pass" | "fail" | "wait" | "shown";
+export type LaunchRow = {
+  id: string; label: string; value: string | null; unit?: string | null; mono?: boolean;
+  span?: boolean; text?: boolean; // the value is whole seconds, drawn in SPAN_UNITS; typed as words (contracts), not a number
+  source: string; // where the value comes from, as the page says it; empty for a value the user types here
+  editable: boolean; mark: Mark;
+  required: boolean; // whether starting needs this row to have a value and pass; one that is not (the targets) is shown only
+  reason: string | null; // why it fails or waits, and who can change that; or a note on a passing or shown value
+};
 export type LiveFact = { label: string; value: string | null; format?: "nanoseconds" | "since"; attention?: boolean };
 export type LiveEvidence = { source: string; cursor: string | null; observedNs: string | null; complete: boolean | null; readNs?: string; state?: string };
 /** Replay evidence of a candidate on chosen contracts, read ahead of preparation. */
@@ -22,12 +33,12 @@ export type LiveHistoryRead = {
   state: "checking" | "passed" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
   missing: readonly string[];
 };
-export type LiveEvidenceRead = { state: "checking" | "found" | "missing" | "unknown"; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
+export type LiveEvidenceRead = { state: LiveEvidenceReadDto["state"]; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
   /** The serving control's replays from a wallet (live/wallet_replay.py), oldest first, and its refusal of the last ask. */
   wallet?: readonly LiveWalletReplay[]; walletRefusal?: string | null };
 /** One replay of a sealed run from a wallet's balance: replaying, passed (its audit), invalid (it did not), or failed
  *  (it could not run); its audit's problem codes, why it failed, and its headline when it passed. */
-export type LiveWalletReplay = { trialId: number; balance: string; state: "replaying" | "passed" | "invalid" | "failed";
+export type LiveWalletReplay = { trialId: number; balance: string; state: NonNullable<LiveEvidenceReadDto["wallet_replays"]>[number]["state"];
   problems: readonly string[]; reason: string | null; annualReturn: number | null; maxDrawdown: number | null };
 /** The version selected in the research graph as Live reads it at the research head, for the launch page; preparation
  *  reads it again. `read`: reading (no answer yet), found, absent (no candidate Live can run) or unknown (no answer). */
@@ -61,7 +72,7 @@ export type LiveRun = {
   ending: readonly LiveFact[]; evidence: readonly LiveEvidence[];
   accountCheck: LiveAccountCheck | null;
   /** What the run's process does: "run", "reconcile", "preflight" (an account check), null while only prepared. */
-  mode: string | null;
+  mode: LiveRunDto["host"]["mode"];
   /** The account as its latest observation reports it (null fields: unknown), for the launch page's account rows. */
   venue?: { canTrade: boolean | null; hedgeMode: boolean | null; multiAssets: boolean | null; wallet: string | null; available: string | null } | null;
   /** The host's own state ("running", "unresolved", …) and whether the run holds the account slot. */

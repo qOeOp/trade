@@ -33,7 +33,7 @@ export type FoldBar = {
   expanded: boolean; nodes: readonly LineageNode[]; rangeLabel: string; summary: string;
 };
 
-export type CompactedLineage = {
+type CompactedLineage = {
   widget: LineageWidget; foldBars: readonly FoldBar[]; hiddenCount: number; counts: { core: number; all: number };
 };
 

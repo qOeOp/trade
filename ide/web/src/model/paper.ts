@@ -4,8 +4,8 @@ import { dateTime, type TimeZone } from "../lib/time";
 import { brief, clockSpan, plural } from "../lib/format";
 import { amount, fixed, net, places, symbolOf, type JournalLine, type OpenOrder, type OpenPosition, type Precision } from "../lib/paperApi";
 
-export type Category = "system" | "data" | "order" | "position" | "account" | "strategy" | "lifecycle";
-export const CATEGORIES: readonly Category[] = ["system", "data", "order", "position", "account", "strategy", "lifecycle"];
+export const CATEGORIES = ["system", "data", "order", "position", "account", "strategy", "lifecycle"] as const;
+export type Category = (typeof CATEGORIES)[number];
 export const CATEGORY_LABEL: Record<Category, string> = {
   system: "System", data: "Data", order: "Orders", position: "Positions", account: "Account", strategy: "Strategy", lifecycle: "Lifecycle",
 };
