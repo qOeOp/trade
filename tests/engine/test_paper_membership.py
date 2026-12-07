@@ -14,12 +14,12 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, TraderId
 
-from engine import order_rules, paper, paper_terms, run
+from engine import order_rules, paper, paper_journal, paper_source, paper_terms, run
 from engine import strategy as strategy_runtime
 from engine.load import load_strategy
 from engine.paper_session import Session
 from tests.engine import test_fill_model as fixture
-from tests.helpers import paper_start, refused
+from tests.helpers import paper_patch, paper_start, refused
 
 JAN = int(datetime(2026, 1, 10, tzinfo=UTC).timestamp() * 1e9)
 FEB = int(datetime(2026, 2, 1, tzinfo=UTC).timestamp() * 1e9)
@@ -50,10 +50,8 @@ class Clocked(unittest.TestCase):
         self.now = JAN
         self.lines: list[tuple[str, dict]] = []
         paper_start(self)
-        for name, value in (("NOW", lambda: self.now), ("journal", lambda kind, **fields: self.lines.append((kind, fields)))):
-            patcher = mock.patch.object(paper, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(mock.patch.object(paper_source, "NOW", lambda: self.now))
+        self.enterContext(paper_patch("journal", lambda kind, **fields: self.lines.append((kind, fields))))
 
     def month(self, members: list[str]) -> bytes:
         data = json.dumps({"members": members}).encode()
@@ -68,8 +66,8 @@ class MembershipTests(Clocked):
         self.assertEqual(list(planned[0].universe_membership), [(JAN, FEB)])
 
     def test_each_month_comes_from_its_file_once_begun_and_a_missing_file_reduces_only(self):
-        stays = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
-        leaves = paper.Membership("BBBUSDT", [(JAN, FEB)], FEB, self.months)
+        stays = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
+        leaves = paper_source.Membership("BBBUSDT", [(JAN, FEB)], FEB, self.months)
         self.month(["AAAUSDT", "BBBUSDT"])  # written early: not read before February begins
         copied = tuple(stays)
         self.assertEqual((list(stays), self.lines), ([(JAN, FEB)], []))
@@ -86,7 +84,7 @@ class MembershipTests(Clocked):
                                           for symbol, member in (("AAAUSDT", True), ("BBBUSDT", False))])
 
     def test_a_malformed_month_file_is_refused(self):
-        stays = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
+        stays = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
         (self.months / "2026-02.json").write_text('{"members": "AAAUSDT"}')
         self.now = FEB
         self.assertEqual(refused(list, stays, error=paper.Refusal).code, "UNIVERSE_FILE_INVALID")
@@ -103,15 +101,15 @@ class RunningPaperTests(Clocked):
         for registry in (order_rules.WARMING, strategy_runtime.DECLARED, strategy_runtime.BREACHES, paper_terms.QUEUE):
             registry.clear()
             self.addCleanup(registry.clear)
-        membership = paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
-                                   lambda ids: [(None, [])] * len(ids))
+        membership = paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months)
+        inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001", membership, JAN, None, None,
+                                          lambda ids: [(None, [])] * len(ids))
         engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                      logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(engine.dispose)
         run.add_venue(engine, fixture.fees())
         engine.add_instrument(fixture.INSTRUMENT)
-        source = run.configure_strategy(loaded, inputs, paper.paper_class)
+        source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
         engine.add_strategy(source)
         order_rules.WARMING.discard("SOURCE-001")  # the runner's warm-up has ended
         self.now = FEB - 10 * MINUTE
@@ -138,7 +136,7 @@ class RunningPaperTests(Clocked):
             source.submit_order(order)
             for item in paper_terms.QUEUE:  # a member's entry waits for its terms read (engine.paper_terms)
                 item.reading.done.wait(5)
-            paper_terms.release(paper.journal, paper.request_stop, stopping=False)
+            paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=False)
             return engine.cache.order(order.client_order_id)
 
         feed(FEB - 5 * MINUTE)
@@ -165,15 +163,15 @@ class RunningPaperTests(Clocked):
             self.month(["AAAUSDT"])
         feed(FEB + 5 * MINUTE)
         if back_filled:  # the real check of an order on a recovery's back-filled bar
-            patcher = mock.patch.object(paper.SESSION, "submitted", types.MethodType(Session.submitted, paper.SESSION))
+            patcher = mock.patch.object(paper_journal.SESSION, "submitted", types.MethodType(Session.submitted, paper_journal.SESSION))
             patcher.start()
             self.addCleanup(patcher.stop)
-            paper.SESSION.handing = ("back-filled 15-MINUTE bar", self.now, [], str(fixture.INSTRUMENT_ID))
+            paper_journal.SESSION.handing = ("back-filled 15-MINUTE bar", self.now, [], str(fixture.INSTRUMENT_ID))
         source.submit_order(source.order_factory.market(fixture.INSTRUMENT_ID, OrderSide.SELL if exit_ else OrderSide.BUY,
                                                         Quantity.from_str("0.010"), reduce_only=exit_))
         self.assertEqual([code for code, _ in strategy_runtime.BREACHES], ["ORDER_RULE"])
         self.assertNotIn("entry_not_sent", [kind for kind, _ in self.lines])
-        self.assertIsNone(paper.SESSION.refused)  # not the recovery's refusal
+        self.assertIsNone(paper_journal.SESSION.refused)  # not the recovery's refusal
 
     def test_a_members_entry_that_breaks_the_order_rules_is_a_breach(self):
         self.rule_breaking_entry(member=True)

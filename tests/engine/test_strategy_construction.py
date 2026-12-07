@@ -22,7 +22,7 @@ from nautilus_trader.persistence import DataCatalogConfig
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine import strategy as strategy_runtime
-from engine import history, live, order_rules, paper, run, warmup, warmup_read
+from engine import history, live, order_rules, paper_source, run, warmup, warmup_read
 from engine import live_records, live_source as live_source_runtime
 from engine.config import Refusal
 from engine.live_venue import Credentials
@@ -98,9 +98,10 @@ class ConstructionTests(unittest.TestCase):
     def test_paper_wrapper_preserves_native_allocation(self):
         paper_start(self)
         loaded = self.load()
-        inputs = paper.PaperInputs("BTCUSDT-PERP.BINANCE", 123, "SOURCE-001", paper.Membership("BTCUSDT", [(0, 1000)], 1000, None), 123,
-                                   None, None, lambda ids: [(None, [])] * len(ids))
-        source = run.configure_strategy(loaded, inputs, paper.paper_class)
+        inputs = paper_source.PaperInputs("BTCUSDT-PERP.BINANCE", 123, "SOURCE-001",
+                                          paper_source.Membership("BTCUSDT", [(0, 1000)], 1000, None), 123,
+                                          None, None, lambda ids: [(None, [])] * len(ids))
+        source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
         self.engine().add_strategy(source)
         self.assert_native_config(source)
 
@@ -129,17 +130,17 @@ class ConstructionTests(unittest.TestCase):
         get, _ = binance()
         day = 1_767_225_600_000_000_000
         at = day + 7 * 60_000_000_000  # seven minutes into a day: its aggregation is warmed too
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
-                                   paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                   functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
-                                   lambda ids: [(None, [])] * len(ids))
+        inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
+                                          paper_source.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
+                                          functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                          lambda ids: [(None, [])] * len(ids))
         engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                      catalogs=[DataCatalogConfig(path=str(catalog))]))
         self.addCleanup(engine.dispose)
         run.add_venue(engine, fixture.fees())
         engine.add_instrument(fixture.INSTRUMENT)
         engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
-        engine.add_strategy(run.configure_strategy(loaded, inputs, paper.paper_class))
+        engine.add_strategy(run.configure_strategy(loaded, inputs, paper_source.paper_class))
 
         def feed(*stamps):
             engine.add_data([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts) for ts in stamps],
@@ -201,16 +202,16 @@ class ConstructionTests(unittest.TestCase):
                 registry.clear()
                 self.addCleanup(registry.clear)
             catalog = Path(tempfile.mkdtemp(dir=self.root))
-            inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
-                                       paper.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
-                                       functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
-                                       lambda ids: [(None, [])] * len(ids))
+            inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), at, "SOURCE-001",
+                                              paper_source.Membership("BTCUSDT", [(0, 10**19)], 10**19, None), at,
+                                              functools.partial(warmup_read.fetch, catalog=catalog, proxy_url=None, get=get), None,
+                                              lambda ids: [(None, [])] * len(ids))
             engine = BacktestEngine(BacktestEngineConfig(logging=LoggerConfig(stdout_level=LogLevel.ERROR),
                                                          catalogs=[DataCatalogConfig(path=str(catalog))]))
             run.add_venue(engine, fixture.fees())
             engine.add_instrument(fixture.INSTRUMENT)
             engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
-            engine.add_strategy(run.configure_strategy(loaded, inputs, paper.paper_class))
+            engine.add_strategy(run.configure_strategy(loaded, inputs, paper_source.paper_class))
 
             def feed(*stamps):
                 # The stream: a MARK and an estimate a second, the estimate naming the settlement at or after it.

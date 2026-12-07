@@ -12,7 +12,7 @@ from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import Bar, MarkPriceUpdate, OrderSide, Price, Quantity, TimeInForce, TraderId
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
-from engine import order_rules, paper, paper_terms, run
+from engine import order_rules, paper_journal, paper_source, paper_terms, run
 from engine import strategy as strategy_runtime
 from engine.load import load_strategy
 from tests.engine import test_fill_model as fixture
@@ -45,9 +45,9 @@ class MarketExitTests(Clocked):
         path.write_text(SOURCE)
         loaded = load_strategy(path, "Source", hashlib.sha256(SOURCE.encode()).hexdigest())
         self.changed: list[str] = []
-        inputs = paper.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
-                                   paper.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN, None, None,
-                                   lambda ids: [(None, self.changed)] * len(ids))
+        inputs = paper_source.PaperInputs(str(fixture.INSTRUMENT_ID), JAN, "SOURCE-001",
+                                          paper_source.Membership("AAAUSDT", [(JAN, FEB)], FEB, self.months), JAN, None, None,
+                                          lambda ids: [(None, self.changed)] * len(ids))
         self.engine = BacktestEngine(BacktestEngineConfig(trader_id=TraderId(run.ACCOUNT_CONTRACT["trader_id"]),
                                                           logging=LoggerConfig(stdout_level=LogLevel.ERROR)))
         self.addCleanup(self.engine.dispose)
@@ -60,7 +60,7 @@ class MarketExitTests(Clocked):
         patcher = mock.patch.object(paper_terms, "CANCELLER", commander)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.source = run.configure_strategy(loaded, inputs, paper.paper_class)
+        self.source = run.configure_strategy(loaded, inputs, paper_source.paper_class)
         self.engine.add_strategy(self.source)
         order_rules.WARMING.discard("SOURCE-001")  # the runner's warm-up has ended
         self.now = JAN
@@ -86,7 +86,7 @@ class MarketExitTests(Clocked):
     def release() -> None:
         for item in paper_terms.QUEUE:
             item.reading.done.wait(5)
-        paper_terms.release(paper.journal, paper.request_stop, stopping=False)
+        paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=False)
 
     def entry(self, kind: str, price: str = "100.50"):  # fills on the fixture's next bar
         arguments = (fixture.INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.010"), Price.from_str(price))
@@ -132,8 +132,8 @@ class MarketExitTests(Clocked):
         self.assertIsNone(self.exit_with_entry("stop_market", after=True).venue_order_id)
 
     def test_changed_terms_still_stop_the_run(self):
-        self.addCleanup(paper.STOP.clear)
-        self.addCleanup(paper.STOP_REASON.clear)
+        self.addCleanup(paper_journal.STOP.clear)
+        self.addCleanup(paper_journal.STOP_REASON.clear)
         self.changed = ["price_increment: market 0.10, exchange 0.01"]
 
         def act(source):
@@ -141,13 +141,13 @@ class MarketExitTests(Clocked):
             source.market_exit()
         self.on_next_bar(act)
         self.release()
-        self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
+        self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
         self.assertEqual([status for _, status in self.source.cancels], ["CANCELED"])
 
     def sent_at_once(self) -> None:
         """The source's entries go out without their terms read, as a replay sends them."""
         source = self.source
-        source._paper_wait = lambda order, *args: super(paper._PaperConfigured, source).submit_order(order, *args)
+        source._paper_wait = lambda order, *args: super(paper_source._PaperConfigured, source).submit_order(order, *args)
 
     def test_a_replay_cancels_the_same_entry(self):
         self.sent_at_once()
@@ -200,8 +200,8 @@ class MarketExitTests(Clocked):
 
     def test_changed_terms_still_refuse_an_entry_the_exit_does_not_deny(self):
         """Nautilus sends an entry with its exit's tag, so that one still waits for its terms read."""
-        self.addCleanup(paper.STOP.clear)
-        self.addCleanup(paper.STOP_REASON.clear)
+        self.addCleanup(paper_journal.STOP.clear)
+        self.addCleanup(paper_journal.STOP_REASON.clear)
         self.source.submit_order(self.entry("limit"))
         self.release()
         self.feed(self.now + MINUTE)
@@ -215,7 +215,7 @@ class MarketExitTests(Clocked):
         self.on_next_bar(act)
         self.release()
         self.feed(self.now + MINUTE)
-        self.assertEqual(paper.STOP_REASON, ["TERMS_CHANGED"])
+        self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
         self.assertIsNone(self.engine.cache.order(order.client_order_id))
 
     def test_a_sources_own_is_exiting_is_not_the_native_flag(self):
@@ -252,7 +252,7 @@ class MarketExitTests(Clocked):
         self.feed(self.now + MINUTE)
         self.source.submit_order(waiting)
         session = SimpleNamespace(command=mock.Mock(return_value="an order cannot wait for T"), callback=nullcontext)
-        with mock.patch.object(paper, "SESSION", session):
+        with mock.patch.object(paper_journal, "SESSION", session):
             self.on_next_bar(lambda source: source.market_exit())
             self.feed(self.now + 2 * MINUTE)
         session.command.assert_called_once_with("exit")
@@ -263,7 +263,7 @@ class MarketExitTests(Clocked):
         self.assertEqual([item.canceled for item in paper_terms.QUEUE], [False])
         # The same call without the refusal exits (control).
         session.command.return_value = None
-        with mock.patch.object(paper, "SESSION", session):
+        with mock.patch.object(paper_journal, "SESSION", session):
             self.on_next_bar(lambda source: source.market_exit())
             self.release()
             self.feed(self.now + 2 * MINUTE)
@@ -286,7 +286,7 @@ class MarketExitTests(Clocked):
         for name, command in (("exit", lambda source: source.market_exit()),
                               ("close", lambda source: source.close_position(held)),
                               ("entry", lambda source: source.submit_order(self.entry("limit"))),):
-            with self.subTest(name), mock.patch.object(paper, "SESSION", session):
+            with self.subTest(name), mock.patch.object(paper_journal, "SESSION", session):
                 order_rules.WARMING.add("SOURCE-001")
                 self.on_next_bar(command)
                 order_rules.WARMING.discard("SOURCE-001")  # lifted before a waiting entry's release

@@ -16,7 +16,7 @@ from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.model import (ClientOrderId, FundingRateUpdate, InstrumentId, MarkPriceUpdate, OrderSide,
                                    OrderStatus, OrderType, PositionId, Price, Quantity, TraderId)
 
-from engine import live, live_source as live_source_runtime, paper, strategy as strategy_runtime
+from engine import live, live_source as live_source_runtime, paper_recorder, strategy as strategy_runtime
 from engine.order_rules import stops_held
 from engine.protection import ALLOWANCE_NS, Gaps, Order, of_position, stop_quantity
 from engine.run import ACCOUNT_CONTRACT, add_venue
@@ -102,9 +102,9 @@ class PaperProtectionTests(unittest.TestCase):
             recorder = SimpleNamespace(cache=engine.cache, gaps=Gaps(),
                                        clock=SimpleNamespace(timestamp_ns=lambda: now[0]))
             journalled = []
-            with mock.patch.object(paper, "journal", lambda kind, **fields: journalled.append((kind, fields))):
+            with mock.patch.object(paper_recorder, "journal", lambda kind, **fields: journalled.append((kind, fields))):
                 for now[0] in (0, ALLOWANCE_NS, ALLOWANCE_NS + 1, 3 * ALLOWANCE_NS):
-                    paper.Recorder._protection(recorder)
+                    paper_recorder.Recorder._protection(recorder)
             self.assertEqual([(kind, fields["position"], fields["stop_quantity"], fields["since_ns"])
                               for kind, fields in journalled], [("protection_gap", "0.500", "0", 0)])
         finally:
