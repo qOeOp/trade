@@ -46,6 +46,53 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.6.15 (2026-12-07)
+
+- IDE (change): the research graph service imports the product's standard-library `shared` HTTP helpers (its quiet
+  server, the strict Content-Length read and the Unix-socket client Live's reconciliation also uses) instead of
+  keeping its own copies; `ide` may import `shared.http` and nothing else, and no product package imports `ide`.
+- Live (fix): a first start needs its reconciled Paper run to cross two UTC day boundaries, each with ten minutes
+  after it; a shorter run refuses `LIVE_PAPER_UNRECONCILED` with the count (Gate A, #4825).
+- Deploy (change): the Paper controller runs with `MALLOC_ARENA_MAX=2` on the release host and in the Mac compose.
+  Each request thread no longer takes its own glibc arena and keeps that arena's peak. Measured in the release image
+  after four waves of a page's concurrent streams: 134 MiB RSS instead of 477.
+- Paper (change): the Paper controller (`paper serve`) no longer reads the market itself. A page's start defaults
+  come from the new `paper defaults` command, and a running run's month files from the new `paper months` command.
+  The controller runs either in a child, and runs `paper months` only once the market directory has a month the run
+  lacks. So the controller never loads pyarrow, numpy or pandas. Measured in the release image: 39 MiB RSS instead
+  of 205 after its months pass, and 267 MiB instead of 435 after a page's concurrent requests.
+- Paper (change): the Paper controller (`paper serve`) no longer loads Nautilus: the run comparison loads it only
+  where a comparison runs. Measured in the release image, the controller's import fell from 133 to 71 MiB RSS.
+- Live (change): the Live pages mark the positions of a run not yet ended (unrealised P&L, stop distance) at its own
+  venue's mark price, and its chart draws its own venue's one-minute candles, both read by Live control from
+  Binance's public `premiumIndex` and `klines` (`live/prices.py`; a Demo run at Demo's prices) and served under
+  `/api/live`, instead of the Market overview's prices and `/api/overview/minutes`.
+- Deploy (change): the release host's Web no longer starts the Market overview (`TRADE_IDE_OVERVIEW=0`, about
+  145–210 MiB): its Market page and phone Market tab are on the workstation only. The release probe of
+  `/api/overview/health` is gone (the routed `/api/live` probe covers the Live pages' prices) and the tick's Web
+  health notice probes `/api/live` in the overview's place.
+- IDE (change): `ide.py serve --execution-plane` serves Paper, Live, the line list and each line's recommendation only;
+  the research graph and every read behind it (`/api/view`, `/api/events`, `/api/history`, `/api/trial`,
+  `/api/comparison`, `/api/state`, `/api/testing`, `/api/bars`, `/api/research/sync`) answer 409
+  `RESEARCH_ON_WORKSTATION`. Its page opens on Runs; the toolbar's Version lists each open line's versions (the
+  recommended one first) for Run paper and Live's launch, which shows a recommended version's research reading from
+  the line list. It has no Line-close history page, Sync DoltHub or phone Research tab.
+- Deploy (change): the release host's Web runs with `--execution-plane`, so it draws no research graph (its view cache
+  and the 450–768 MiB graph and history reads). A release no longer warms a line's graph (`/api/view` until ready, up
+  to 30 minutes): the candidate and routed Web must answer `/api/lines` instead. Research is read in the workstation's
+  IDE.
+- Deploy (change): the release host runs no Agent (about 85 MiB, and one 1 GiB candidate fewer at each handoff):
+  no release creates one and the Web has no `/api/agent/`. The release that leaves a version that ran one stops
+  it and starts it again only on rollback; the stopped container goes when that version's Web does. The release's
+  `/api/agent/health` and `/api/agent/agents` probes and the tick's Agent health notice go with it; the public
+  authentication probe reads `/api/paper/health`, `/api/lines` and `/api/live`; the settled comparison names a running
+  Agent instead of requiring one; a return by hand names an Agent only for a version before this one
+  (`deploy/remote/README.md`). The `trade-ide-agent` volume stays untouched.
+- `release-ready` decides the newest version's commit on every run, whichever callback woke it: a newer main build's
+  callbacks, or a non-push run's (CodeQL's schedule, a runtime-image dispatch), that replaced the release workflow's
+  dispatch in the one pending slot no longer leave a version whose checks passed off `deploy-ready` until a manual
+  dispatch (#4900).
+
 ## 0.6.14 (2026-12-07)
 
 - Breaking: the release-bundle run mode of 0.6.10 is removed; the product runs only from its Git checkout. The upgrade
