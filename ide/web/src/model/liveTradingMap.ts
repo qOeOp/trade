@@ -102,12 +102,13 @@ function continuityOf(run: LiveRunDto, entries: LiveRun["entries"], compared: Li
     ...key?.event === "key_check_failed" ? [{ ...fact("API key", refusalText(key.code ?? undefined)), attention: true }] : []];
 }
 
-/** The run's contracts' marks at its own environment's venue, as numbers; none for a contract the control left out. */
+/** The run's contracts' marks at its own environment's venue, as numbers to six significant figures (Binance's mark
+ *  carries eight decimals, finer than any tick); none for a contract the control left out. */
 function marksOf(run: LiveRunDto, marks: LiveHomeDto["marks"]): Record<string, number> {
   const found = run.config.environment ? marks?.[run.config.environment] ?? {} : {};
   return Object.fromEntries((run.symbols ?? []).flatMap((symbol) => {
     const mark = number(found[symbol]?.mark);
-    return mark === null ? [] : [[symbol, mark]];
+    return mark === null ? [] : [[symbol, Number(mark.toPrecision(6))]];
   }));
 }
 

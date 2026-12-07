@@ -21,7 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 from engine.live_errors import LiveRefusal
 from shared.http import send_json, trusted
-from live import authority, configuration, control, credentials, daily, marks, notify, reconcile, release, runs, state
+from live import authority, configuration, control, credentials, daily, notify, prices as market_prices, reconcile, release, runs, state
 from live import wallet_replay
 
 
@@ -33,6 +33,8 @@ ACTION = "(" + "|".join(sorted(control.RUN_ACTIONS)) + ")"
 # percent-encoding (a non-ASCII coin arrives as its UTF-8 bytes), which configuration.symbols checks once decoded.
 CANDIDATE = r"/api/live/candidates/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([1-9][0-9]{0,8})"
 SYMBOLS = r"[A-Za-z0-9%]+(?:,[A-Za-z0-9%]+){0,99}"
+# A run's chart: an environment, a contract (percent-encoded as SYMBOLS) and a window in ms (prices.minutes).
+MINUTES = r"/api/live/minutes/(live|demo)/([A-Za-z0-9%]+)/([0-9]{1,15})/([0-9]{1,15})"
 LEVERAGE = r"[1-9][0-9]{0,2}"  # a run's leverage as the page types it; control.evidence_view bounds it
 WALLET = r"[0-9]{1,13}(?:\.[0-9]{1,2})?"  # a wallet balance in USDT a replay starts from; wallet_replay.balance bounds it
 HISTORY = threading.Lock()  # one closing history test read at a time (do_GET)
@@ -103,14 +105,14 @@ def write_route(path: str) -> tuple[str, str | None]:
 
 def read(config: configuration.Configuration, path: str, *, binding: release.Binding | None = None,
          evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-         replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None,
+         replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None,
          start: bool = False) -> dict:
     """A GET's answer; `start` (a POST from the page, live_proxy's same-origin and token check) is the only way to the
     `/wallet/<W>` path, which starts a replay at that wallet. The listing carries its running runs' mark prices, read
     by the serving control (`prices`) in the background."""
     if path == "/api/live":
         result = control.listing(config, binding=binding)
-        result["marks"] = {} if prices is None else prices.view(marks.wanted(result))
+        result["marks"] = {} if prices is None else prices.view(market_prices.wanted(result))
         return result
     match = re.fullmatch(CANDIDATE + r"(?:/(paper)/(" + SYMBOLS + r")|/(evidence)/(" + LEVERAGE + ")/("
                          + SYMBOLS + ")(?:/wallet/(" + WALLET + "))?)?", path)
@@ -130,6 +132,10 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
             return control.evidence_view(config, evidence, ref, configuration.symbols(unquote(match[7]).split(",")),
                                          match[6], replays, match[8])
         return control.candidate(config, ref)
+    match = None if start else re.fullmatch(MINUTES, path)
+    if match:  # a run's chart, at its own environment's venue
+        [symbol] = configuration.symbols([unquote(match[2])])
+        return {"minutes": market_prices.minutes(match[1], symbol, int(match[3]), int(match[4]))}
     match = None if start else re.fullmatch(r"/api/live/runs/" + RUN, path)
     if match:
         return control.run_view(config, match[1])
@@ -138,7 +144,7 @@ def read(config: configuration.Configuration, path: str, *, binding: release.Bin
 
 def handler(config_file: Path, config: configuration.Configuration, *, binding: release.Binding | None = None,
             evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-            replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None):
+            replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None):
     class Handler(BaseHTTPRequestHandler):
         def answer(self, status: int, value: dict):
             with suppress(OSError):
@@ -220,7 +226,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
 @contextmanager
 def listener(config: configuration.Configuration, config_file: Path, *, binding: release.Binding | None = None,
              evidence: control.Evidence | None = None, reconciliation: reconcile.Reconciliation | None = None,
-             replays: wallet_replay.WalletReplays | None = None, prices: marks.Marks | None = None):
+             replays: wallet_replay.WalletReplays | None = None, prices: market_prices.Marks | None = None):
     directory = state.private_directory(config.socket.parent)
     # This empty process lease protects only this socket inode. Account operations still
     # use the original account.lock, never this lease or a second lifecycle mutex.
@@ -303,12 +309,12 @@ def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
     replays = wallet_replay.WalletReplays()
 
     # Asked by the page's listing; read from Binance's public endpoint in its own thread while a page asks.
-    prices = marks.Marks()
+    prices = market_prices.Marks()
 
     def pricer():
         while not done.is_set():
             prices.refresh()
-            done.wait(marks.REFRESH_SECONDS)
+            done.wait(market_prices.REFRESH_SECONDS)
 
     def reader():
         # Its own thread: reading replay evidence runs the execution image's probe, never delaying a request.

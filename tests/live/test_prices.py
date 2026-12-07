@@ -1,10 +1,10 @@
-"""Live's mark prices for the pages (live/marks.py): read only while a page asks, per environment, never stale."""
+"""Live's public prices for the pages (live/prices.py): read only while a page asks, per environment, never stale."""
 
 import unittest
 from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import marks, serve
+from live import prices as marks, serve
 
 
 def listing(*runs):
@@ -63,6 +63,26 @@ class MarksTests(unittest.TestCase):
             self.marks.refresh()
             self.assertEqual(serve.read(None, "/api/live", prices=self.marks)["marks"],
                              {"live": {"BTCUSDT": {"mark": "75000.1", "observed_ns": "7"}}})
+
+    def test_a_chart_window_is_read_page_by_page_at_its_own_venue_and_bounded(self):
+        asked = []
+
+        class Read:
+            def __init__(self, origin):
+                self.origin = origin
+
+            def get(self, path, **params):
+                asked.append((self.origin, params["startTime"], params["limit"]))
+                first = params["startTime"]
+                return [[first + i * 60_000, "1", "2", "0.5", "1.5", "10"] for i in range(params["limit"])][:1500]
+
+        with patch("live.prices._PublicRead", Read):
+            found = marks.minutes("demo", "ETHUSDT", 0, 2000 * 60_000, now_ms=lambda: 0)
+            with self.assertRaises(LiveRefusal):
+                marks.minutes("live", "ETHUSDT", 0, (marks.MAX_MINUTES + 1) * 60_000)
+        self.assertEqual(len(found), 2000)
+        self.assertEqual(found[1], [60_000, 1.0, 2.0, 0.5, 1.5, 10.0])
+        self.assertEqual(asked, [("https://demo-fapi.binance.com", 0, 1500), ("https://demo-fapi.binance.com", 90_000_000, 500)])
 
 
 if __name__ == "__main__":

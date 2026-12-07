@@ -28,7 +28,7 @@ ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duratio
 STALLED_NS = 1800 * 10**9
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
-# Live control's listing carries the Live pages' mark prices (live/marks.py), in the Market overview's place.
+# Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
 WEB_HEALTH = (("/api/live", "The Live control"), ("/api/agent/health", "The Agent"),
               ("/api/paper/health", "The Paper controller"))
 # What an unhealthy compose service's own health check says (deploy/compose.yaml).

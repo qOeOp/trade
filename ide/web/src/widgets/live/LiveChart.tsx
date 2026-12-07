@@ -12,7 +12,7 @@ import { CandleChart } from "../charts/CandleChart";
 const NONE: never[] = [];
 const MINUTE = 60_000;
 
-/** One contract of a live run as the paper chart draws one: Binance's public one-minute candles around the run
+/** One contract of a live run as the paper chart draws one: its venue's public one-minute candles around the run
  *  and its own native fills as arrows, unnetted, so no position box; its open position and protective stops as
  *  levels. Live keeps no equity series, so there is no equity view; while the run executes the minutes are read
  *  again each minute. Mounted per run and contract. */
@@ -37,7 +37,9 @@ export function LiveChart({ run, symbol }: { run: LiveRun; symbol: string | null
   useEffect(() => {
     if (!plan) return;
     let current = true;
-    void fetchMinutes(plan.symbol, plan.from, plan.to).then((got) => {
+    const asked = run.environment ? fetchMinutes(run.environment, plan.symbol, plan.from, plan.to)
+      : Promise.resolve<FetchedMinutes>({ kind: "absent", message: "the run's environment is not known" });
+    void asked.then((got) => {
       if (!current) return;
       setRead({ key, got });
       if (got.kind === "bars") setDrawn({ head, bars: got.bars });

@@ -96,8 +96,7 @@ Hyperliquid's read-only `info` query, which that host takes as a POST, plus the 
 Binance, Bybit and OKX push over public WebSockets), and the headlines of six crypto RSS feeds, Binance
 Square and the announcements of Binance, Bybit, OKX and Bithumb, and for the whole market alternative.me,
 DefiLlama's stablecoins, Coinbase, Binance spot, Kraken, Upbit and Deribit; it keeps everything in memory, and answers
-`/api/overview/health`, `/api/overview/snapshot`, `/api/overview/coin?symbol=`, `/api/overview/news` and
-`/api/overview/minutes?symbol=&from=&to=` (a contract's one-minute klines for a live run's chart).
+`/api/overview/health`, `/api/overview/snapshot`, `/api/overview/coin?symbol=` and `/api/overview/news`.
 `npm test` and `npm run check` in `overview/`. Design:
 [`docs/plans/ide-market-overview.zh.md`](../docs/plans/ide-market-overview.zh.md).
 

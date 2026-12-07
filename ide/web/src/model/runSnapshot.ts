@@ -55,7 +55,7 @@ export function shownLeg(run: LiveRun, symbol: string): { held: Held; bare: bool
   return held ? { held, bare: !!bare } : null;
 }
 
-/** Positions marked at the run's own venue's mark price (`marks`, live/marks.py) where they have no mark of their own:
+/** Positions marked at the run's own venue's mark price (`marks`, live/prices.py) where they have no mark of their own:
  *  the mark and the unrealised P&L it gives. An estimate for a glance; the account of record is Binance. */
 export function marked(held: readonly Held[], marks: Readonly<Record<string, number>> | undefined): Held[] {
   return held.map((h) => {
