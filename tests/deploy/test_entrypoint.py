@@ -40,6 +40,22 @@ class EntrypointTests(unittest.TestCase):
             self.assertEqual(process.returncode, 0, stderr)
             self.assertIn("overview exited with status 3; restarting in 1s", stderr)
 
+    def test_the_release_host_starts_neither_node_service(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir, calls = Path(directory, "bin"), Path(directory, "calls")
+            bin_dir.mkdir()
+            for name in ("node", "python3"):
+                (bin_dir / name).write_text(f'#!/bin/sh\necho {name} "$@" >> "$CALLS"\n')
+                (bin_dir / name).chmod(0o755)
+            env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls),
+                   "TRADE_IDE_CHAT": "0", "TRADE_IDE_OVERVIEW": "0"}
+            subprocess.run(["sh", str(ENTRYPOINT), "--paper=http://paper-router:8767"], env=env, check=True, timeout=30)
+            [served] = calls.read_text().splitlines()
+            self.assertTrue(served.startswith("python3 "), served)
+            self.assertNotIn("--overview", served)
+            self.assertNotIn("--agent", served)
+            self.assertIn("--paper=http://paper-router:8767", served)
+
 
 if __name__ == "__main__":
     unittest.main()

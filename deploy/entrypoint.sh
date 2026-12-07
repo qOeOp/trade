@@ -5,7 +5,8 @@
 # reader-only service file ledger writes (the port and the reader accounts: no root password, no
 # writer) and no lifecycle (kind null), and the service is reached at $TRADE_DOLT_HOST, so nothing in
 # this container can write or publish. Start the chat service and the Market page's overview, then
-# serve the page.
+# serve the page. The release host turns both off (TRADE_IDE_CHAT=0, TRADE_IDE_OVERVIEW=0): it serves only Paper and
+# Live, and its Live pages read their marks from Live control (docs/plans/remote-execution-plane-only-20261207.zh.md).
 set -eu
 
 # Keep one background service running: nothing else in the container restarts it (doctor 20261116-02, the kernel
@@ -36,9 +37,13 @@ if [ "${TRADE_IDE_CHAT:-1}" = 1 ]; then
   set -- --agent=http://127.0.0.1:8766 "$@"
 fi
 
-# The Market page's data: free public market endpoints read without any credential, kept in memory only.
-supervise overview node /opt/trade/ide/overview/src/main.ts --host=127.0.0.1 --port=8768 &
+# The Market page's data: free public market endpoints read without any credential, kept in memory only. Without it
+# the server answers /api/overview/ 404 and the page shows no Market button or tab.
+if [ "${TRADE_IDE_OVERVIEW:-1}" = 1 ]; then
+  supervise overview node /opt/trade/ide/overview/src/main.ts --host=127.0.0.1 --port=8768 &
+  set -- --overview=http://127.0.0.1:8768 "$@"
+fi
 
 exec python3 /opt/trade/ide/ide.py serve --ledger=research --market=market --product=/opt/trade \
   --host=0.0.0.0 --port=8765 --allow-host="127.0.0.1:${PUBLISHED_PORT:-8765}" \
-  --allow-host="localhost:${PUBLISHED_PORT:-8765}" --overview=http://127.0.0.1:8768 "$@"
+  --allow-host="localhost:${PUBLISHED_PORT:-8765}" "$@"

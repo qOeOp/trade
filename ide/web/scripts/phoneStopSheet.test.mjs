@@ -18,7 +18,7 @@ async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
       // As the client does, the new request is published as sending before the call returns.
       sent.push(id); view.requests = [...view.requests, stop(`q${view.requests.length + 1}`, "sending")];
     } } }) },
-    "state/market": { useSnapshot: () => null }, "shell/phone/RunCards": { Version: ({ name }) => name },
+    "shell/phone/RunCards": { Version: ({ name }) => name },
   } }).namespace("shell/phone/StopSheet.tsx");
   const show = (open) => { const { props } = settle(StopSheet, { run, open, onClose() {} }); return { title: props.title, hold: find(props.children, HoldButton), text: text(props.children) }; };
   return { show, sent, action };

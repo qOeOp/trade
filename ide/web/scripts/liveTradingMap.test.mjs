@@ -91,6 +91,15 @@ test("credential metadata and a failed research review do not become successful 
   assert.deepEqual(demo.config.at(-1), { label: "Environment", value: "Demo (Binance Demo Trading)" });
 });
 
+test("a run is marked at its own environment's venue, only for its contracts", () => {
+  const home = { availability: "ready", write_enabled: true, write_reason: null, credentials: { live: [], demo: [] },
+    defaults: { environment: "live", drawdown_brake: "0.15", duration_seconds: null, leverage: "3" }, notify: { configured: false, last_sent_ns: null, last_error: null, dropped: 0 },
+    runs: [{ ...run(), symbols: ["BTCUSDT"], config: { ...run().config, environment: "demo" } }],
+    marks: { live: { BTCUSDT: { mark: "75000", observed_ns: "1" } }, demo: { BTCUSDT: { mark: "74000.5", observed_ns: "1" }, ETHUSDT: { mark: "2000", observed_ns: "1" } } } };
+  assert.deepEqual(liveHomePresentation(home, new Map()).runs[0].marks, { BTCUSDT: 74000.5 });
+  assert.deepEqual(liveHomePresentation({ ...home, marks: undefined }, new Map()).runs[0].marks, {}, "no marks: none shown");
+});
+
 
 test("an account check is derived only from the preflight process exit, never an effect receipt", () => {
   const native = run();

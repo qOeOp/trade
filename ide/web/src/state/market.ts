@@ -40,9 +40,9 @@ export function openPath(path: Path): void {
   marketCoin.set(null);
 }
 
-/** Set while the phone shows: its runs' positions are marked at the snapshot's prices, on every tab. */
-export const pricesWanted = atom(false);
-const onPage = () => shell.get().page === "market" || pricesWanted.get();
+/** Set while the phone's Market tab shows: it draws the snapshot as the desktop's Market page does. */
+export const marketTabShown = atom(false);
+const onPage = () => shell.get().page === "market" || marketTabShown.get();
 
 async function read(path: string): Promise<Response | null> {
   try { return await pageFetch(path, { cache: "no-store" }); } catch { return null; }
@@ -77,7 +77,7 @@ async function readCoin(): Promise<void> {
 }
 marketCoin.subscribe(() => void readCoin());
 
-/** The snapshot while the Market page or the phone shows, the service's health while not. */
+/** The snapshot while the Market page or the phone's Market tab shows, the service's health while not. */
 async function follow(): Promise<void> {
   if (onPage()) return readSnapshot();
   const health = await read("/api/overview/health");
@@ -92,7 +92,7 @@ export async function detectOverview(): Promise<void> {
   const stale = () => Date.now() - (snapshot.get()?.read ?? 0) >= POLL_MS;
   const opened = () => { if (onPage() && stale()) void readSnapshot(); };
   shell.subscribe(opened);
-  pricesWanted.subscribe(opened);
+  marketTabShown.subscribe(opened);
   // The page or the phone may have opened while the first read (of health, as neither showed) was out: read for
   // them now, not a poll later (#4850). Had one shown, that read was the snapshot's, and a failed one waits for the poll.
   if (!shown) opened();

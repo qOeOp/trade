@@ -10,7 +10,6 @@ import { heldGap } from "../../model/liveHeld";
 import { unavailableReason } from "../../model/liveLaunchText";
 import { liveSnapshot } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
-import { useSnapshot } from "../../state/market";
 import { closeRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { pnlClass, textClass } from "../../theme/roles";
@@ -25,10 +24,10 @@ import { ago, MISSING } from "../../lib/format";
  *  holds and its working orders as their native events last say, a few facts, and Request stop… at the foot, which
  *  asks first (StopSheet). Nothing else here sends anything to Live. */
 export function LivePage({ id }: { id: string }) {
-  const { view, actions } = useLiveTrading(), coins = useSnapshot()?.coins, zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
+  const { view, actions } = useLiveTrading(), zone = useTimeZone(), now = useNow(5000), [stopping, setStopping] = useState(false);
   const run = view.runs.find((r) => r.id === id) ?? null;
   useEffect(() => { if (run && actions.inspect) void actions.inspect(run.id); }, [run?.id, actions.inspect]);
-  const snap = run ? liveSnapshot(run, coins) : null, money = snap?.money ?? null;
+  const snap = run ? liveSnapshot(run) : null, money = snap?.money ?? null;
   const points = useMemo(() => (run?.equity?.minutes ?? []).flatMap(([t, v]) => (v === null ? [] : [[t, v] as const])), [run?.equity]);
   const levels = useMemo<Level[]>(() => money ? [{ value: money.start, title: "Start" }, ...(money.stopsAt !== null ? [{ value: money.stopsAt, title: "Drawdown brake", loss: true }] : [])] : [], [money?.start, money?.stopsAt]);
   const back = { label: "Runs", onClick: closeRun };

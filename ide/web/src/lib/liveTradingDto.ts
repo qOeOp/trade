@@ -99,5 +99,7 @@ export type LiveHomeDto = {
   defaults: { environment: LiveEnvironment; drawdown_brake: string; duration_seconds: number | null; leverage: string };
   /** Telegram notification status; never the bot token or chat. */
   notify: LiveNotifyDto;
+  /** The contracts' fresh mark prices of the runs not yet ended at each environment's venue (live/prices.py). */
+  marks?: Partial<Record<LiveEnvironment, Record<string, { mark: string; observed_ns: string }>>>;
 };
 type LiveNotifyDto = { configured: boolean; last_sent_ns: string | null; last_error: { code: string; at_ns: string | null } | null; dropped: number };

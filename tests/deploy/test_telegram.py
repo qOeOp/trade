@@ -342,8 +342,8 @@ class Notices(unittest.TestCase):
         self.tick(web=agent)
         self.assertEqual(self.call.texts(), ["The Agent does not answer healthy through the routed Web "
                                              "(/api/agent/health); its part of the IDE is unavailable."])
-        self.tick(web={**HEALTHY, "/api/overview/health": {"status": 200, "ok": False}})
-        self.assertIn("The Market overview does not answer healthy", self.call.texts()[-1])
+        self.tick(web={**HEALTHY, "/api/live": {"status": 503}})
+        self.assertIn("The Live control does not answer healthy", self.call.texts()[-1])
         self.tick(web={})  # nothing answers: the Web itself, not three parts
         self.assertEqual(len(self.call.texts()), 3)
         self.assertIn("The routed Web does not answer on the host", self.call.texts()[-1])

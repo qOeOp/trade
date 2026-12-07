@@ -104,6 +104,9 @@ export type LiveRun = {
    *  (null: unknown), by time in seconds; null when the budget or the results are unknown. */
   equity?: { budget: number; minutes: readonly (readonly [number, number | null])[] } | null;
   review?: LiveReviewDto | null; reviewError?: string | null;
+  /** The latest mark price of each contract it trades at its own venue while it has not ended (live/prices.py), for the
+   *  unrealised P&L and stop distances; a contract left out has no fresh mark. */
+  marks?: Readonly<Record<string, number>>;
 };
 export type LiveTradingView = {
   availability: "unavailable" | "ready"; notice: string | null;

@@ -9,7 +9,6 @@ import { fixed } from "../../lib/paperApi";
 import type { LiveRun } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
 import { useLiveTrading } from "../../state/liveTrading";
-import { useSnapshot } from "../../state/market";
 import { Version } from "./RunCards";
 
 type Step = { text: ReactNode; state: "done" | "doing" | "todo" | "failed" };
@@ -35,7 +34,7 @@ export function StopSheet({ run, open, onClose }: { run: LiveRun; open: boolean;
   const { view, actions } = useLiveTrading(), action = useLiveAction(), [sent, setSent] = useState(false), [wasOpen, setWasOpen] = useState(open);
   const request = [...view.requests].reverse().find((r) => r.action === "stop" && r.target.run_id === run.id);
   if (open !== wasOpen) { setWasOpen(open); if (open) setSent(action.busy || request?.outcome === "no_reply"); }
-  const snap = liveSnapshot(run, useSnapshot()?.coins);
+  const snap = liveSnapshot(run);
   const send = () => { setSent(true); void action.submit(() => actions.stop?.(run.id)); };
   return (
     <Sheet open={open} onClose={onClose} title={sent ? "Stopping the Live run" : "Stop this Live run?"}>

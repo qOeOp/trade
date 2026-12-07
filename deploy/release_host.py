@@ -564,6 +564,9 @@ class DockerHost:
             "TRADE_DOLT_HOST=ledger",
             "--env",
             "TRADE_IDE_CHAT=0",
+            # The Market overview stays on the workstation: the release host's Live pages read Live control's marks.
+            "--env",
+            "TRADE_IDE_OVERVIEW=0",
             "--mount",
             f"type=bind,src={self.state / 'profiles'},dst=/run/trade/ledgers,readonly",
             "--mount",
@@ -666,7 +669,6 @@ class DockerHost:
         self.agent()
         for path in [
             *(["/api/paper/health"] if paper else []),
-            "/api/overview/health",
             "/api/agent/health",
             "/api/agent/agents",
             *(["/api/live"] if routed and live else []),

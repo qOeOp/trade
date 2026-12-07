@@ -271,7 +271,7 @@ explicit request recovery for an uncertain response instead of submitting anothe
 The release tick sends to the same chat, from the host, what fails outside Live: a tick that failed; an admitted
 version that waits before its new data generation ([above](#a-version-that-starts-a-new-data-generation)), and each
 Paper run its cutover ends; a routed Web
-that does not answer, or whose Market overview, Agent or Paper controller health fails through the router; a
+that does not answer, or whose Live control, Agent or Paper controller health fails through the router; a
 `ledger` or `market-import` container that is unhealthy, whose last exit was out of memory, or that restarted (sent
 at 1, 2, 4, ... restarts; not while a cutover's journal is at its archive steps, which stop both, until the tick that
 starts them again); a Paper run that stopped and could not resume; and a research ledger whose publish has
@@ -589,6 +589,12 @@ removed when it exits) that replays each run's previous day on the market direct
 `LIVE_ROOT/runs/<run>/compare.json`; its replay stages have the research replay's memory limit and work in
 `LIVE_ROOT/compare-tmp/` ([daily comparison](../../docs/plans/live-continuous-step7b-daily-compare-20261113.zh.md)).
 A Live contract outside `TRADE_MARKET_ARGS` is never covered, so its comparison waits.
+
+The host's Web runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
+are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
+the Live control reads from Binance's public `premiumIndex` every 10 seconds while its listing is read and
+serves in `/api/live`; a run's chart reads its venue's one-minute klines through it as well
+([`live/prices.py`](../../live/prices.py)).
 
 The release state holds that fixed private root (`LIVE_ROOT`), outside `TRADE_DATA`, the Paper directories and Git.
 Saved credentials have private versions under `LIVE_ROOT/credentials/`; a run being prepared is written under

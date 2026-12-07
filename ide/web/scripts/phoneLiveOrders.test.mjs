@@ -15,7 +15,7 @@ const row = (type, ms, extra = {}) => ({ event_type: type, ts_event: ns(ms), obs
 const run = (orders) => ({
   id: "r1", candidate: "rsi@1", environment: "live", running: true, ended: false, symbols: ["BTCUSDT"], observedNs: { account: ns(T), terminal: null },
   brake: { ratio: 0.15, start: 90, peak: 100 }, hostState: "running", stopRequested: false, accountCheck: null,
-  equity: { budget: 90, minutes: [[1, 90], [2, 91]] },
+  equity: { budget: 90, minutes: [[1, 90], [2, 91]] }, marks: { BTCUSDT: 75000 },
   orders: [row("OrderFilled", T, { client_order_id: "E-1", order_side: "SELL", last_px: "74652.3", last_qty: "0.002" }), ...orders],
   positions: [row("PositionOpened", T, { position_id: "P-1", side: "SHORT", signed_qty: "-0.002", avg_px_open: "74652.3" })],
 });
@@ -26,7 +26,6 @@ function load(r) {
   const view = { runs: [r], availability: "available", notify: null };
   return loader({ stubs: {
     "state/liveTrading": { useLiveTrading: () => ({ view, actions: {} }) },
-    "state/market": { useSnapshot: () => ({ coins: [{ symbol: "BTCUSDT", price: 75000 }] }) },
     "state/timeZone": { useTimeZone: () => "UTC" },
     "state/phone": { closeRun() {}, openRun() {} },
     "widgets/runs/RunTile": { health: () => ({ text: "Running", tone: "pass" }) },

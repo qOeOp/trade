@@ -26,7 +26,6 @@ await components.link(loader({ stubs: {
     useLiveEnvironment: () => environment, liveEnvironment: { set: (next) => { environment = next; } } },
   "state/paper": { usePaperRuns: () => null, usePaperService: () => "absent", activeRun: () => undefined, startPaper: async () => false, useStarting: () => false },
   "state/shell": { showRunsPage: () => {} },
-  "state/market": { useSnapshot: () => null },
   "state/atom": { useAtom: () => ({}) },
   "state/timeZone": { useTimeZone: () => "UTC" },
   "state/stage": { choices: {}, choiceOf: () => ({}), chooseRun: () => {} },

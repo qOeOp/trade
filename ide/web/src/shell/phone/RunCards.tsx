@@ -7,7 +7,6 @@ import { away, liveSnapshot, paperEquity, paperHeld, paperIssues, unresolvedLine
 import { Amount, Change, HeldLine, PhoneCard, PhoneNotice, Side } from "../../ui/PhoneParts";
 import { health } from "../../widgets/runs/RunTile";
 import { textClass } from "../../theme/roles";
-import { useSnapshot } from "../../state/market";
 import { openRun } from "../../state/phone";
 import { useTimeZone } from "../../state/timeZone";
 import { LossTrack } from "./LossTrack";
@@ -49,7 +48,7 @@ export function StopLine({ triggers, mark, ended, missing = null }: { triggers: 
 /** A Live run on the Runs tab: its state, the account now, the last fill, the loss threshold used, and what it holds
  *  with the stop protecting it. */
 export function LiveCard({ run, now }: { run: LiveRun; now: number }) {
-  const zone = useTimeZone(), { status, money, fill, held, observed: seen } = liveSnapshot(run, useSnapshot()?.coins), ended = !run.running;
+  const zone = useTimeZone(), { status, money, fill, held, observed: seen } = liveSnapshot(run), ended = !run.running;
   return (
     <PhoneCard label={`${run.environment === "demo" ? "Demo" : "Live"} run ${run.candidate}`} onClick={() => openRun({ kind: "live", id: run.id })}>
       <div className="space-y-1 px-3 pb-3 pt-2 pr-6">

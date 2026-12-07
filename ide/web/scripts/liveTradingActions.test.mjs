@@ -11,7 +11,6 @@ async function component(name, fixtures = {}, all = false) {
     "icons/Icon": { Icon: () => null },
     "ui/InfoTip": { InfoTip: () => null },
     "ui/IconButton": { IconButton: function IconButton() { return null; } },
-    "state/market": { useSnapshot: () => null },
     ...fixtures,
     react,
     "radix-ui": { Dialog: Object.fromEntries(["Root", "Portal", "Overlay", "Content", "Title", "Description", "Close"].map((key) => [key, `Dialog${key}`])), Collapsible: {} },
