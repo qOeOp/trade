@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import ast
 import bisect
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Mapping
 import csv
 from dataclasses import dataclass, field
@@ -130,9 +130,11 @@ class ExposureRows:
 
     def __init__(self, data: bytes):
         self.data = data
-        self.table: ExposureTable | None = None  # typed once (_typed_exposures) for every reader of one run
-        for _ in self:  # read once at load: a file that does not parse is unreadable, not a missing metric
-            pass
+        try:  # read and typed once at load, for every reader of one run
+            self.table: ExposureTable | None = ExposureTable(self)
+        except Exception:  # a row that does not type, which _typed_exposures names; read whole again, a file that
+            self.table = None  # does not parse is unreadable, not a missing metric
+            deque(self, maxlen=0)
 
     def __iter__(self):
         with gzip.GzipFile(fileobj=io.BytesIO(self.data)) as packed:
@@ -547,12 +549,13 @@ def _optional_realized(value) -> Decimal | None:
 
 class ExposureTable:
     """The typed exposure rows aggregated per bar label in one pass (open rows, unrealized PnL, gross
-    notional); the rows of one label are read again from the source when asked."""
+    notional); asked labels' rows and the latest label's are read again in one pass and kept, as is the equity
+    path last built from the table (equity_path)."""
 
     def __init__(self, source: Iterable[dict]):
-        self._source = source
+        self._source, self.path, self.kept = source, None, dict[int | None, list[dict]]()  # path: (inputs, path)
         self.by_label: dict[int, list] = {}
-        for row in self.rows():
+        for row in map(self._typed, source):
             found = self.by_label.setdefault(row["ts_event_ns"], [0, Decimal(0), Decimal(0)])
             found[0] += 1
             found[1] += row["unrealized_pnl"]
@@ -565,31 +568,25 @@ class ExposureTable:
                 "notional_value": value(row["notional_value"]), "unrealized_pnl": value(row["unrealized_pnl"]),
                 "realized_pnl": _optional_realized(row.get("realized_pnl"))}
 
-    def rows(self):
-        for row in self._source:
-            yield self._typed(row)
-
-    def rows_at(self, label: int) -> list[dict]:
-        # every row was typed once building the table: only the label's rows are typed again
-        return [self._typed(row) for row in self._source if int(row["ts_event_ns"]) == label]
+    def rows_at(self, *labels: int | None) -> dict[int | None, list[dict]]:
+        if not set(labels) <= self.kept.keys():  # every row was typed once building the table: only these are again
+            self.kept = {label: [] for label in {*labels, max(self.by_label, default=0)}}
+            for row in (row for row in self._source if int(row["ts_event_ns"]) in self.kept):
+                self.kept[int(row["ts_event_ns"])].append(self._typed(row))
+        return {label: self.kept[label] for label in labels}
 
     def __bool__(self) -> bool:
         return bool(self.by_label)
 
 
 def _typed_exposures(rows) -> ExposureTable | None:
-    if rows is None:
-        return None
-    if isinstance(rows, ExposureTable):
+    rows = rows.table if isinstance(rows, ExposureRows) and rows.table is not None else rows
+    if rows is None or isinstance(rows, ExposureTable):
         return rows
-    if isinstance(rows, ExposureRows) and rows.table is not None:
-        return rows.table
     try:
         table = ExposureTable(rows)
     except (KeyError, ValueError, ArithmeticError, TypeError, OSError, EOFError, csv.Error) as exc:
         raise unreconciled("EXPOSURE_REPORT_MISSING", "the exposure report is unreadable") from exc
-    if isinstance(rows, ExposureRows):
-        rows.table = table
     return table
 
 
@@ -624,6 +621,8 @@ def equity_path(summary: dict, account: list[dict], exposures) -> list[dict]:
     if not account:
         raise unreconciled("ACCOUNT_STATE_MISSING", "the account report has no rows")
     exposures = _typed_exposures(exposures)
+    if exposures.path is not None and exposures.path[0] == (summary, account):
+        return exposures.path[1]  # the report and its daily rows read one path
     _, labels = _labels(summary, exposures)
     try:
         states = _account_states(account, "total")
@@ -637,6 +636,7 @@ def equity_path(summary: dict, account: list[dict], exposures) -> list[dict]:
         rows, unrealized, gross = exposures.by_label.get(label, (0, Decimal(0), Decimal(0)))
         path.append({"label": label, "rows": rows,
                      "equity": (states[index][1] if index >= 0 else starting) + unrealized, "gross": gross})
+    exposures.path = ((summary, account), path)
     return path
 
 
@@ -925,7 +925,7 @@ def _drawdown_section(drawn: dict, path: list[dict], found: list[dict] | None, p
             for row, cycle in zip(positions, found, strict=True):
                 if cycle["closed"] and cycle["ts_last"] <= label:
                     values[row["instrument_id"]] += cycle["realized"]
-            for row in exposures.rows_at(label):
+            for row in exposures.rows_at(peak, trough)[label]:  # both read in one pass
                 names = owners.get(row["position_id"], set())
                 if len(names) != 1 or row["realized_pnl"] is None:
                     raise ValueError("NATIVE_REALIZED_SNAPSHOT_MISSING")
@@ -961,7 +961,7 @@ def cycle_rows(reports: Reports, found: list[dict]) -> list[dict]:
     last_unrealized: dict[str | None, Decimal] = {}
     exposures = _typed_exposures(reports.exposures)
     if exposures:
-        for row in exposures.rows_at(max(exposures.by_label)):
+        for row in exposures.rows_at(latest := max(exposures.by_label))[latest]:
             last_unrealized[row["position_id"]] = last_unrealized.get(row["position_id"], Decimal(0)) + row[
                 "unrealized_pnl"]
     rows = []
