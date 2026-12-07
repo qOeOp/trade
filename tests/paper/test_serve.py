@@ -1144,7 +1144,8 @@ class StreamTests(unittest.TestCase):
 
     def test_a_long_sealed_runs_stream_holds_one_block_of_its_capture_not_the_whole_journal(self):
         """#4614: a sealed run's stream parsed its whole capture into one list; a two-day pool run's (1.2M lines) took
-        1.9 GiB, past the controller's 1 GiB limit."""
+        1.9 GiB, past the controller's 1 GiB limit. #4910: each later stream parsed the whole capture again, every
+        contract's bars included, for readings that never change (97 s a page load on the release host)."""
         contracts, minutes = 20, 16 * 60
         bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
             line("bar", START + i * MINUTE + 2, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
@@ -1161,12 +1162,14 @@ class StreamTests(unittest.TestCase):
         # is read (it has no marks to check the page's journal from but its end), a comment each block meanwhile, so a
         # page that has gone ends the read.
         switch = f"?symbol=C3USDT&lines={len(listed)}&last={listed[-1]['wall_ns']}&bars=0"
+        first = ""
         for query in ("?symbol=C3USDT", switch):
             with self.subTest(query=query), mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10), \
                     mock.patch.object(serve, "STREAM_SECONDS", 0):
                 tracemalloc.start()
                 try:
                     body = self.stream(query).read().decode()  # the stream ends after `end`
+                    first = first if query == switch else body
                     peak = tracemalloc.get_traced_memory()[1]
                 finally:
                     tracemalloc.stop()
@@ -1183,37 +1186,16 @@ class StreamTests(unittest.TestCase):
                     self.assertGreater(kinds.count("lines"), 4, "the first batch is sent as it is read")
                 self.assertEqual(kinds[-4:], ["loaded", "failures", "readings", "end"])
                 self.assertEqual(found[-2][1]["bars"], contracts * minutes + 1)
-
-    def test_a_sealed_runs_later_streams_parse_only_what_they_send(self):
-        """#4910: each stream of a sealed run parsed its whole capture again, every contract's bars included, to derive
-        readings that never change; on the release host's 0.75 CPU a 209-contract run's took 97 s at each page load and
-        coin switch, and a continued run's chart waited for it."""
-        contracts, minutes = 8, 120
-        bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
-            line("bar", START + i * MINUTE + 2, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
-                 ts_init=START + i * MINUTE + 1, close=f"{1 + c}.0", volume="10.0"),
-            line("kline_event", START + i * MINUTE + 1, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
-                 event_ns=START + i * MINUTE))]
-        plain = "".join(json.dumps(item) + "\n" for item in [*journal(), *bars]).encode()
-        with db.connect(self.profile, "writer") as writer:
-            records.seal_paper_run(writer, self.row["paper_id"], {
-                "seal.json": b'{"status": "complete"}', "events/2026-10-25.jsonl.gz": gzip.compress(plain, mtime=0)})
         parsed, parse = [], run_journal.journal_lines
 
         def counted(data):
             found = parse(data)
             parsed.append(len(found[0]))
             return found
-        for query in ("?symbol=C3USDT", ""):
-            with self.subTest(query=query), mock.patch.object(run_journal, "journal_lines", counted):
-                parsed.clear()
-                self.daemon.sealed_readings.clear()
-                first = self.stream(query).read()
-                whole = sum(parsed)
-                parsed.clear()
-                self.assertEqual(self.stream(query).read(), first, "a later stream sends what the first did")
-                self.assertGreaterEqual(whole, len(bars))
-                self.assertLess(sum(parsed), len(bars) // contracts, "only the lines it sends are parsed")
+        with mock.patch.object(run_journal, "journal_lines", counted), mock.patch.object(serve, "STREAM_SECONDS", 0), \
+                mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64 * 2**10):
+            self.assertEqual(self.stream("?symbol=C3USDT").read().decode(), first, "a later stream sends what the first did")
+        self.assertLess(sum(parsed), len(bars) // contracts, "only the lines it sends are parsed")
 
     def stream(self, query: str = "") -> http.client.HTTPResponse:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)

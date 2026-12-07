@@ -1,5 +1,5 @@
 // The paper history chain's streams (state/paperChain.ts, CF-25): one stream per run and contract however many
-// parts of the page want it, closed when the last of them lets go or when it fails, never left reconnecting.
+// parts of the page want it, closed when the last of them lets go; one that fails is asked again only a while later.
 import assert from "node:assert/strict";
 import { createContext } from "node:vm";
 import { test } from "node:test";
@@ -46,15 +46,22 @@ test("CF-25: a failing stream is closed, not left to reconnect, and a later want
   assert.equal(c.opened.length, 2);
 });
 
-test("#4910: a failed stream has the page's wants ask again a while later, so its chain still joins", async () => {
+test("#4910: a failed stream alone is opened again a while later while still wanted, so its chain still joins", async () => {
   const c = await chain();
   c.load(sealed(5), "BTCUSDT");
-  const before = c.atoms.map((a) => a.get());
+  c.load(sealed(6), "BTCUSDT");
   c.opened[0].onerror();
+  assert.equal(c.opened[0].closed, true);
   assert.equal(c.timers.length, 1);
   assert.ok(c.timers[0].ms >= 5000, "not at once: a failing server is not asked in a loop");
   c.timers[0].f();
-  assert.equal(c.atoms.filter((a, i) => a.get() !== before[i]).length, 1, "the count the page's wants follow moved");
+  assert.deepEqual(c.opened.map((e) => [e.url, e.closed]),
+    [["/stream/5/BTCUSDT", true], ["/stream/6/BTCUSDT", false], ["/stream/5/BTCUSDT", false]], "the other stream is left loading");
+  const release = c.load(sealed(7), null);
+  c.opened[3].onerror();
+  release();
+  c.timers[1].f();
+  assert.equal(c.opened.length, 4, "nobody wants it any more: not asked again");
 });
 
 test("a sealed run read to its end is kept and never asked again", async () => {

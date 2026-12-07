@@ -4,8 +4,8 @@
 // everything once and then `end`: it is read once a run and contract (null: the Account view's, with every
 // contract's closes) and kept for the page's life, never asked again. A run still going is read as far as its
 // first readings (its stream would never end) and kept as it was then, until it is sealed and read again whole.
-// A stream nobody on the page still wants is closed, and so is one that fails: a later want asks again, as do the
-// page's wants of it RETRY_MS later (a chain whose earlier run is never read never joins, #4910).
+// A stream nobody on the page still wants is closed; one that fails is opened again RETRY_MS later while it is
+// still wanted (a chain whose earlier run is never read never joins, #4910).
 import { useEffect, useMemo } from "react";
 import { streamUrl, type JournalLine, type PaperRun } from "../lib/paperApi";
 import type { Piece } from "../model/joined";
@@ -14,38 +14,44 @@ import { atom, useAtom } from "./atom";
 const loaded = new Map<string, Piece>();
 const open = new Map<string, { events: EventSource; wanted: number }>();
 const done = atom(0);  // counts the runs read, so the page reads again as each arrives
-const failed = atom(0);  // counts the streams that failed, so the page's wants ask again
 const RETRY_MS = 15_000;
 const key = (run: PaperRun, symbol: string | null) => `${run.paper_id}:${symbol ?? ""}:${run.state === "sealed" ? "sealed" : "going"}`;
 const close = (k: string) => { open.get(k)?.events.close(); open.delete(k); };
 
+/** Opens `run`'s stream of `symbol` for the want under `k`; a failed stream is closed and opened again
+ *  RETRY_MS later while that want stands and the run is still unread (no other stream is asked again). */
+function stream(run: PaperRun, symbol: string | null, k: string): EventSource {
+  const paperId = run.paper_id, events = new EventSource(streamUrl(paperId, symbol));
+  let piece: Piece;
+  const data = <T,>(event: Event) => JSON.parse((event as MessageEvent).data) as T;
+  const keep = (found: Piece) => { close(k); loaded.set(k, found); done.set(done.get() + 1); };
+  // A reconnect sends it all again.
+  events.onopen = () => { piece = { paperId, lines: [], bars: [], closes: {}, readings: null, seal: null, failures: [] }; };
+  events.onerror = () => {
+    const mine = open.get(k);
+    if (mine?.events !== events) return;
+    events.close();
+    window.setTimeout(() => {
+      if (open.get(k) === mine && mine.wanted > 0 && !loaded.has(k)) mine.events = stream(run, symbol, k);
+    }, RETRY_MS);
+  };
+  events.addEventListener("lines", (e) => { for (const l of data<JournalLine[]>(e)) (l.kind === "bar" ? piece.bars : piece.lines).push(l); });
+  events.addEventListener("closes", (e) => { for (const [s, found] of Object.entries(data<Piece["closes"]>(e))) piece.closes[s] = [...(piece.closes[s] ?? []), ...found]; });
+  events.addEventListener("failures", (e) => { piece.failures = data(e); });
+  // A stream's first readings carry the whole equity path (equity_from 0); a going run is read no further.
+  events.addEventListener("readings", (e) => { piece.readings = data(e); if (run.state !== "sealed") keep(piece); });
+  events.addEventListener("end", (e) => keep({ ...piece, seal: data(e) }));
+  return events;
+}
+
 /** Reads `run`'s stream of `symbol` unless it is read or being read; returns the release of this want, which
  *  closes the stream when it was the last one (exported for the tests). */
 export function load(run: PaperRun, symbol: string | null): () => void {
-  const k = key(run, symbol), paperId = run.paper_id;
+  const k = key(run, symbol);
   if (loaded.has(k)) return () => {};
   const reading = open.get(k);
   if (reading) reading.wanted += 1;
-  else {
-    const events = new EventSource(streamUrl(paperId, symbol));
-    open.set(k, { events, wanted: 1 });
-    let piece: Piece;
-    const data = <T,>(event: Event) => JSON.parse((event as MessageEvent).data) as T;
-    const keep = (found: Piece) => { close(k); loaded.set(k, found); done.set(done.get() + 1); };
-    // A reconnect sends it all again.
-    events.onopen = () => { piece = { paperId, lines: [], bars: [], closes: {}, readings: null, seal: null, failures: [] }; };
-    events.onerror = () => {
-      if (open.get(k)?.events !== events) return;
-      close(k);
-      window.setTimeout(() => failed.set(failed.get() + 1), RETRY_MS);
-    };
-    events.addEventListener("lines", (e) => { for (const l of data<JournalLine[]>(e)) (l.kind === "bar" ? piece.bars : piece.lines).push(l); });
-    events.addEventListener("closes", (e) => { for (const [s, found] of Object.entries(data<Piece["closes"]>(e))) piece.closes[s] = [...(piece.closes[s] ?? []), ...found]; });
-    events.addEventListener("failures", (e) => { piece.failures = data(e); });
-    // A stream's first readings carry the whole equity path (equity_from 0); a going run is read no further.
-    events.addEventListener("readings", (e) => { piece.readings = data(e); if (run.state !== "sealed") keep(piece); });
-    events.addEventListener("end", (e) => keep({ ...piece, seal: data(e) }));
-  }
+  else open.set(k, { events: stream(run, symbol, k), wanted: 1 });
   const mine = open.get(k)!;
   let released = false;
   return () => {
@@ -57,11 +63,11 @@ export function load(run: PaperRun, symbol: string | null): () => void {
 
 /** The runs of `runs` read so far as their streams of `symbol` give them, by paper id. */
 export function usePieces(runs: readonly PaperRun[], symbol: string | null): ReadonlyMap<number, Piece> {
-  const n = useAtom(done), retry = useAtom(failed), keys = runs.map((r) => key(r, symbol)).join();
+  const n = useAtom(done), keys = runs.map((r) => key(r, symbol)).join();
   useEffect(() => {
     const releases = runs.map((r) => load(r, symbol));
     return () => { for (const release of releases) release(); };
-  }, [keys, retry]);
+  }, [keys]);
   return useMemo(() => new Map(runs.flatMap((r) => { const p = loaded.get(key(r, symbol)); return p ? [[r.paper_id, p] as const] : []; })), [n, keys]);
 }
 

@@ -82,3 +82,21 @@ test("#4910: a run opens on the contract its listing says it holds, so no first-
   assert.deepEqual(followed, [[2, "ETHUSDT"]]);
   assert.ok(pieced.length && pieced.every((ids) => !ids.includes(2)), "the shown run is read by its own stream only");
 });
+
+test("#4910: a chain's earlier run, shown, still reads every run of its chain; a chain the shown run ends skips that run", async () => {
+  const later = { ...earlierRun, paper_id: 3 }, chain = await namespace("model/chain.ts");
+  const reads = async (shown) => {
+    const pieced = [];
+    const { useStretches } = await namespace("state/stretches.ts", { stubs: {
+      react: { useMemo: (f) => f() },
+      "state/shown": { useShown: () => ({ version: "v", chain: [shown], stage: "paper" }) },
+      "state/paper": { usePaperRuns: () => ({ runs: [] }) },
+      "model/chain": { ...chain, chainsOf: () => [[earlierRun, later]] },
+      "state/paperChain": { usePieces: (runs) => { pieced.push(runs.map((r) => r.paper_id)); return new Map(); } },
+    } });
+    useStretches(null, "BTCUSDT");
+    return pieced;
+  };
+  assert.deepEqual(await reads(earlierRun), [[1, 3]], "the chain goes on past the shown run: it is drawn from its streams");
+  assert.deepEqual(await reads(later), [[1]], "the shown run comes from the stream the page follows");
+});
