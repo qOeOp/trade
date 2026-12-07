@@ -12,6 +12,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .registry import Registry
 
 
@@ -133,6 +134,7 @@ def durable_json(path: Path, value: dict, mode: int | None = None) -> None:
 
 
 JOURNAL_FORMAT = "pending release journal is not in this control's format; left for the operator"
+JOURNAL_REFUSED = "pending journal not in this control's format"  # its failure_summary
 
 
 def read_journal(path: Path, keys: frozenset[str], optional: frozenset[str] = frozenset()) -> dict[str, str]:
@@ -142,10 +144,10 @@ def read_journal(path: Path, keys: frozenset[str], optional: frozenset[str] = fr
     try:
         value = json.loads(path.read_text())
     except ValueError:
-        raise RuntimeError(JOURNAL_FORMAT) from None
+        raise ReleaseRefusal(JOURNAL_FORMAT, JOURNAL_REFUSED) from None
     if (not isinstance(value, dict) or not keys <= value.keys() <= keys | optional
             or not all(isinstance(item, str) for item in value.values())):
-        raise RuntimeError(JOURNAL_FORMAT)
+        raise ReleaseRefusal(JOURNAL_FORMAT, JOURNAL_REFUSED)
     return value
 
 
@@ -262,33 +264,6 @@ def answered(value: dict) -> str:
     if type(status) is int:
         return f"HTTP {status}"
     return error if isinstance(error, str) and ERROR_CLASS.fullmatch(error) else "no answer"
-
-
-class ReaderFailure(RuntimeError):
-    """A reader of the release that did not answer healthy: which one (a fixed name), the path it was asked (no
-    query), and `answered`'s HTTP status or error class. failure_summary prints exactly these; never a body."""
-
-    def __init__(self, reader: str, path: str, answer: str):
-        super().__init__(reader, path.partition("?")[0], answer)
-        self.reader, self.path, self.answer = reader, path.partition("?")[0], answer
-
-    def __str__(self) -> str:
-        return f"{self.reader} {self.path}: {self.answer}"
-
-
-class HostCondition(RuntimeError):
-    """A condition of the host, not of the version being released: a protected container that restarted or changed,
-    or memory the release needs. A release it stops is undone like any other but marks nothing failed: the version
-    waits and the next tick tries again (deploy/release.py Release.wait)."""
-
-
-class DockerFailure(RuntimeError):
-    """A `docker` command that exited non-zero. Its stderr stays in the exception for a traceback by hand;
-    failure_summary prints only the subcommand and the exit status, since stderr can quote what a container printed."""
-
-    def __init__(self, command: str, status: int, stderr: str):
-        super().__init__(f"docker {command} failed: {stderr}")
-        self.command, self.status, self.stderr = command, status, stderr
 
 
 def printed_refusal(stderr: str) -> dict | None:
@@ -439,11 +414,13 @@ class DockerHost:
             time.sleep(FOLLOW_SETTLE_SECONDS)
         found = self.inspect(name)
         if found["image"] != image or not found["running"] or found["restarts"]:
-            raise RuntimeError(f"compose service did not start on its image: {service}")
+            raise ReleaseRefusal(f"compose service did not start on its image: {service}",
+                                 f"{service} did not start on its image")
         # Compose's `--wait` can time out and still exit 0 on a health check that never passed.
         health = (self.condition(name) or {"health": "gone"})["health"] if healthy else None
         if health not in (None, "healthy"):
-            raise RuntimeError(f"compose service is {health} after its wait: {service}")
+            raise ReleaseRefusal(f"compose service is {health} after its wait: {service}",
+                                 f"{service} is {health} after its wait")
 
     def discard_failed(self, name: str, prefix: str) -> None:
         """Remove what an earlier attempt at this revision left, before creating it again: the operator deleted
@@ -484,12 +461,16 @@ class DockerHost:
         for name, identity in before.items():
             current = self.inspect(name)
             if any(current[key] != value for key, value in identity.items()):
-                raise HostCondition(f"protected container changed during release: {name}")
+                raise HostCondition(f"protected container changed during release: {name}",
+                                    "protected container changed")
 
     # The router this host switches and the directory of its configurations (mounted at /etc/caddy/release).
     ROUTER: str = ROUTER
     ROUTES: str = "router"
     ROUTE_MODE: int | None = None
+    # The configuration that routes to a container (and any arguments it takes), and the container one routes to.
+    route_config = staticmethod(route_config)
+    route_name = staticmethod(route_name)
 
     @property
     def routes(self) -> Path:
@@ -509,18 +490,18 @@ class DockerHost:
         self.docker("exec", self.ROUTER, "caddy", "reload", "--config", "/etc/caddy/release/next.json")
 
     def disk_route(self) -> str:
-        return route_name(self.disk_config())
+        return self.route_name(self.disk_config())
 
     def live_route(self) -> str:
-        return route_name(self.live_config())
+        return self.route_name(self.live_config())
 
     def switch(self, name: str) -> None:
         self.reload(route_config(name))
         if route_name(self.live_config()) != name:
             raise RuntimeError("router did not load the intended upstream")
 
-    def persist_route(self, name: str) -> None:
-        self.write_route("active.json", route_config(name))
+    def persist_route(self, name: str, *freeze: str | None) -> None:
+        self.write_route("active.json", self.route_config(name, *freeze))
 
     def pull(self, reference: str, pattern, sha: str | None = None) -> str:
         """Pull an admitted digest and check what CI built: amd64, this repository and, given `sha`, that revision.

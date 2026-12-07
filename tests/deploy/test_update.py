@@ -14,7 +14,7 @@ import urllib.parse
 from deploy import generation
 from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
-from tests.deploy.test_generation import run_archive
+from tests.deploy._fakes import version_image
 from deploy.update import (FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
                            clean, stale_replays)
 
@@ -215,18 +215,8 @@ class Workstation(Fake):
         if args[0] == "inspect":
             health = self.health if self.started else self.before
             return f"{health}\n" if any("State.Health" in arg for arg in args) else "1000:1000\n"
-        if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
-            return run_archive(*[str(self.volume) if item == generation.MOUNTED else item
-                                 for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
-        if args[0] == "run" and "deploy.generation" in args:
-            command = [str(self.volume) if item == generation.MOUNTED else item
-                       for item in args[args.index("deploy.generation") + 1:]]
-            out = io.StringIO()  # the command the image runs, through main()'s dispatch
-            with redirect_stdout(out):
-                generation.main(command)
-            return out.getvalue()
-        if args[0] == "run" and generation.ORIGIN in args:
-            return json.dumps({"line": self.line, "research": 2, "paper": 1})
+        if (printed := version_image(args, self.volume, self.line)) is not None:
+            return printed
         if args[0] == "compose" and args[-1] == "ledger" and "up" in args:
             self.started = True
         return ""

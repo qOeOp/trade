@@ -17,116 +17,13 @@ from deploy.live_configuration import CONTROL
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release
 from deploy.release_host import AGENT, FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
-from tests.deploy.test_release import A, B, C, D, Host, Crash, TARGET, paper_release
-
-
-SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "d" * 64
-RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "f" * 64
-PAIR = {**TARGET, "service": SERVICE, "runtime": RUNTIME}
-OWNER = (os.getuid(), os.getgid())  # root's on a host (LiveHost.owner); this test's own here
+from tests.deploy._fakes import (A, B, C, D, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
+                                 paper_release)
 
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value))
-
-
-class PairHost(Host):
-    def __init__(self, state):
-        super().__init__(state)
-        self.config = Config(state=state)
-        self.socket_mounts = {}
-        self.idle = "idle"
-        self.lock = state / "live-root/account.lock"  # as A's pairing created it (LiveHost.ensure_root)
-        self.lock.parent.mkdir(mode=0o700)
-        self.lock.touch(mode=0o600)
-        for path in (self.lock.parent, self.lock):
-            os.chown(path, *OWNER)  # the owner's group, not the directory's
-        self.containers[LIVE + A] = True
-        self.controls = []
-        self.inspect_hook = None
-        self.inspected = []
-        self.inspect_failure = False
-
-    def create(self, name, image, agent=False, live_socket=None):
-        super().create(name, image, agent, live_socket)
-        if live_socket:
-            self.socket_mounts[name] = live_socket
-
-    def assert_locked(self):
-        descriptor = os.open(self.lock, os.O_RDONLY)
-        try:
-            try:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
-            raise AssertionError("metadata writer does not hold the original account lock")
-        finally:
-            os.close(descriptor)
-
-    def docker(self, *args, **kwargs):
-        if args[0] == "run" and "release-inspect" in args:
-            self.assert_locked()
-            self.inspected.append(Path(args[args.index("--configuration") + 1]).parent.name)
-            if self.inspect_hook:
-                self.inspect_hook()
-            if self.inspect_failure:
-                raise RuntimeError("docker run failed: usage: cli.main live release-inspect")
-            return json.dumps({"state": self.idle})
-        raise AssertionError(args)
-
-    def persist_route(self, name):
-        self.assert_locked()  # a paired commit or rollback
-        super().persist_route(name)
-
-
-class PairLive(LiveHost):
-    """Only container machinery is doubled; the production fd/lock/idle boundary is exercised."""
-    def __init__(self, host, source):
-        super().__init__(host, source)
-        self.configs = {WEB + A: self.facts()}
-        self.created = []
-        self.health_failure = False
-
-    def owner(self):
-        return OWNER
-
-    def prepare(self, owner, target):
-        self.ensure_root()
-        self.source.require_runtime(A, target["revision"])
-        self.configs[WEB + target["revision"]] = self.facts()
-
-    def snapshot(self, name):
-        return self.configs[name]
-
-    def common(self, name, helper=False):
-        return []
-
-    def checked(self, name):
-        return {"id": "control-" + name, "image": SERVICE, "running": self.web.containers[self.name(name)]}
-
-    def create(self, name, service):
-        self.created.append((name, service))
-        self.web.containers[self.name(name)] = False
-
-    def start(self, name):
-        self.web.controls.append(("start", name))
-        self.web.containers[self.name(name)] = True
-
-    def health(self, name):
-        if self.health_failure and name != WEB + A:
-            raise RuntimeError("control unavailable")
-
-    warm = health
-
-    def stop_others(self, kept):
-        self.web.assert_locked()  # Live was seen idle under this lock
-        if kept != self.web.disk or (self.state / "transaction.json").exists():
-            raise AssertionError("a control stopped before its pair was committed or rolled back")
-        for name in self.configs:
-            if name != kept and self.web.containers.get(self.name(name)):
-                self.web.controls.append(("stop", name))
-                self.web.containers[self.name(name)] = False
 
 
 class PairedReleaseTests(unittest.TestCase):

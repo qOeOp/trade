@@ -31,7 +31,7 @@ import urllib.request
 
 from . import generation
 from .images import CHANNELS, architecture_of, channel_source, resolve, write_env, write_file
-from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, schema_check
+from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, runner_names, schema_check
 from .release_host import Registry
 
 
@@ -83,8 +83,7 @@ def read_env(path: Path) -> dict[str, str]:
 
 
 def runners(docker: Docker) -> list[str]:
-    return [f"Paper runner {name}" for name in docker(
-        "ps", "--filter", "label=trade.paper.role=runner", "--format", "{{.Names}}").split()]
+    return [f"Paper runner {name}" for name in runner_names(docker)]
 
 
 def paper_busy(docker: Docker) -> list[str]:
@@ -447,10 +446,7 @@ class Cutover:
                                    "what it holds; fix the publish and update again (the cutover resumes here)")
             self.docker(*base, "stop")
             self.docker("rm", "--force", LEDGER, check=False)  # it holds the volume
-            volume = generation.VOLUME in self.docker("volume", "ls", "--format", "{{.Name}}").split()
-            self.docker(*generation.archiver(self.data, journal["archive"], self.service, volume))
-            if volume:
-                self.docker("volume", "rm", generation.VOLUME)
+            generation.archive_data(self.docker, self.data, journal["archive"], self.service)
             journal = {**journal, "phase": "archived"}
             write_file(self.journal, json.dumps(journal) + "\n")
             print(f"Archived the ledger's data in {archive}", flush=True)

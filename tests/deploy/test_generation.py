@@ -1,12 +1,11 @@
 """A new data generation on the release host and its shared parts (deploy/generation.py), with Docker, DoltHub, Paper
 and Live faked; the archive itself runs on temporary directories. Never a real ledger, volume or DoltHub repository."""
 
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager
 import io
 import json
 import os
 import re
-import sys
 from pathlib import Path
 import tarfile
 import tempfile
@@ -25,6 +24,7 @@ from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
 from deploy.release_host import LEDGER, MARKET_IMPORT, WEB, Config
 from market import universe
+from tests.deploy._fakes import run_archive, version_image
 
 A, B = "a" * 40, "b" * 40
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
@@ -78,18 +78,8 @@ class Docker:
             self.stopped.discard(args[1])
             self.containers.discard(args[1])
             return ""
-        if args[0] == "run" and generation.ARCHIVER_SCRIPT in args:
-            return run_archive(*[str(self.volume) if item == MOUNTED else item
-                                 for item in args[args.index(generation.ARCHIVER_SCRIPT) + 2:]])
-        if args[0] == "run" and "deploy.generation" in args:
-            command = list(args[args.index("deploy.generation") + 1:])
-            command = [str(self.volume) if item == MOUNTED else item for item in command]
-            out = io.StringIO()  # the command the image runs, through main()'s dispatch
-            with redirect_stdout(out):
-                generation.main(command)
-            return out.getvalue()
-        if args[0] == "run" and generation.ORIGIN in args:
-            return json.dumps({"line": self.line, "research": 2, "paper": 1})
+        if (printed := version_image(args, self.volume, self.line)) is not None:
+            return printed
         if args[0] == "run" and generation.WHERE in args:
             return json.dumps(self.where)
         return ""
@@ -695,15 +685,6 @@ class VersionTests(unittest.TestCase):
                             ({**here, "tracked": "main"}, "which branches")):
             with self.subTest(where=where), self.assertRaisesRegex(RuntimeError, text):
                 generation.place(where, wanted)
-
-
-def run_archive(*arguments) -> str:
-    """The archive as archiver's container runs it (ARCHIVER_SCRIPT, with the version's market code): DATA NAME [VOLUME
-    [SKIP]]; what it printed."""
-    out = io.StringIO()
-    with patch.object(sys, "argv", ["-c", "archive", *map(str, arguments)]), redirect_stdout(out):
-        exec(generation.ARCHIVER_SCRIPT, {})  # noqa: S102 (the module's own script)
-    return out.getvalue()
 
 
 class ArchiveTests(unittest.TestCase):

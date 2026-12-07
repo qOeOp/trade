@@ -19,21 +19,9 @@ import time
 
 from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER
-from .release_host import (
-    AGENT,
-    DOCKER_API_IMAGE,
-    DOCKER_API_REF,
-    DockerFailure,
-    PAPER_ROUTER,
-    REVISION,
-    SERVICE_IMAGE,
-    SERVICE_REF,
-    SERVICES,
-    WEB,
-    DockerHost,
-    revision,
-    until_ready,
-)
+from .release_host import (AGENT, DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
+                           SERVICES, WEB, DockerHost, revision, until_ready)
+from .refusals import DockerFailure, ReleaseRefusal
 from .source import GitSource
 
 # Paper states whose run the controller is about to stop, resume or seal: a lifecycle operation is due.
@@ -383,6 +371,8 @@ class Follow:
                                            pull=True)
             except Exception as undo:
                 self.report("services", undo)
-                raise RuntimeError("compose services did not move nor return; left for the operator") from undo
-            raise RuntimeError("compose services did not move; previous images restored") from error
+                raise ReleaseRefusal("compose services did not move nor return; left for the operator",
+                                     "service move and its undo failed") from undo
+            raise ReleaseRefusal("compose services did not move; previous images restored",
+                                 "service move failed and was undone") from error
         print(f"Moved {', '.join(touched)}", flush=True)

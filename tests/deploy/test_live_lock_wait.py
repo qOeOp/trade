@@ -15,9 +15,9 @@ from unittest.mock import Mock, patch
 from deploy.live_host import AccountLockBusy, AccountLockWaitExpired, LiveBusy
 from deploy.release import Release, failure_summary, report_failure
 from deploy.release_host import AGENT, WEB, Config, DockerHost
+from deploy.refusals import ReleaseRefusal
 from live import state
-from tests.deploy.test_live_release import PairHost, PairLive, PAIR, SERVICE
-from tests.deploy.test_release import A, B, C, D, paper_release
+from tests.deploy._fakes import A, B, C, D, PAIR, SERVICE, PairHost, PairLive, paper_release
 
 
 class Clock:
@@ -337,7 +337,8 @@ class LiveLockWaitTests(unittest.TestCase):
 
         def withdraw():
             self.release_reader()
-            self.source.ensure.side_effect = RuntimeError("CI eligibility was withdrawn or superseded during preparation")
+            self.source.ensure.side_effect = ReleaseRefusal(
+                "CI eligibility was withdrawn or superseded during preparation", "CI eligibility changed")
 
         self.clock.after_sleep = withdraw
         with self.assertRaisesRegex(RuntimeError, "CI eligibility"):
@@ -410,7 +411,8 @@ class ReleaseDiagnosticTests(unittest.TestCase):
             live = PairLive(host, source)
             release = Release(host, source, live=live, paper=paper_release(host))
             def reject():
-                raise RuntimeError("CI eligibility was withdrawn or superseded during preparation")
+                raise ReleaseRefusal("CI eligibility was withdrawn or superseded during preparation",
+                                     "CI eligibility changed")
             host.on_observe = reject
             output = io.StringIO()
             with redirect_stdout(io.StringIO()), redirect_stderr(output), \

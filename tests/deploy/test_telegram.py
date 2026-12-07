@@ -14,12 +14,18 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deploy import notices as notices_module, release, telegram
+from deploy.refusals import ReleaseRefusal
 
 
 TOKEN = "123456789:" + "A" * 35
 NOW = 1_763_700_000 * 10**9  # the tick's clock, in ns
 HOUR = 3600 * 10**9
 HEALTHY = {path: {"status": 200, "ok": True} for path, _ in notices_module.WEB_HEALTH}
+
+
+def agent_changed() -> ReleaseRefusal:
+    """A release refusal as deploy/release.py raises it."""
+    return ReleaseRefusal("Agent changed before commit", "Agent identity changed")
 
 
 class Telegram:
@@ -146,7 +152,8 @@ class Notices(unittest.TestCase):
         return stderr.getvalue()
 
     def test_a_release_failure_is_sent_once_while_it_lasts_and_again_after_it_cleared(self):
-        failed = RuntimeError("router has an independent change; preserve transaction and stop")
+        failed = ReleaseRefusal("router has an independent change; preserve transaction and stop",
+                                "router identity changed")
         self.tick(failed)
         self.tick(failed)
         self.assertEqual(self.call.texts(), ["Release tick failed on the host: router identity changed. Web and the "
@@ -279,7 +286,7 @@ class Notices(unittest.TestCase):
         self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
 
     def test_an_unsent_notice_is_retried_in_order_and_one_telegram_refuses_is_not(self):
-        failed = RuntimeError("Agent changed before commit")
+        failed = agent_changed()
         runs = [{"id": 7, "candidate": "rsi2@3", "recovery": "PAPER_FAILED"}]
         self.tick(failed, runs, call=Telegram([telegram.Failure("network")]))
         self.assertEqual([line.split(" ", 3)[2:] for line in self.logged], [
@@ -325,7 +332,7 @@ class Notices(unittest.TestCase):
         self.tick(failed)  # saved later: a failure still present is sent then
         self.assertEqual(len(self.call.texts()), 1)
         shutil.rmtree(self.root)  # a host whose first paired release has not run yet
-        self.tick(RuntimeError("Agent changed before commit"))
+        self.tick(agent_changed())
         self.assertEqual(len(self.call.texts()), 1)
 
 
@@ -451,7 +458,7 @@ class Tick(unittest.TestCase):
         host.disk_route.return_value = "trade-release-web-" + "a" * 40
         host.probe.return_value = {"runs": [], "ledger": None}
         notices = Mock()
-        error = RuntimeError("Agent changed before commit")
+        error = agent_changed()
         with patch.object(release, "Release") as made, patch.object(release, "GitSource") as source:
             made.return_value.tick.side_effect = error
             with self.assertRaises(RuntimeError):
