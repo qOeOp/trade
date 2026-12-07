@@ -50,8 +50,14 @@ class EntrypointTests(unittest.TestCase):
                 (bin_dir / name).write_text(f'#!/bin/sh\necho {name} "$@" >> "$CALLS"\n')
                 (bin_dir / name).chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALLS": str(calls)}
-            subprocess.run(["sh", str(ENTRYPOINT), "--paper=http://paper-router:8767", "--execution-plane"], env=env,
-                           check=True, timeout=30)
+            # Its own session: a regression that starts a service leaves a restart loop, killed here, not a hung run.
+            process = subprocess.Popen(["sh", str(ENTRYPOINT), "--paper=http://paper-router:8767", "--execution-plane"],
+                                       env=env, start_new_session=True)
+            try:
+                self.assertEqual(process.wait(timeout=30), 0)
+            finally:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
             [served] = calls.read_text().splitlines()
             self.assertTrue(served.startswith("python3 "), served)
             self.assertNotIn("--overview", served)
