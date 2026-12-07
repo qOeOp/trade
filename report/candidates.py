@@ -51,8 +51,8 @@ def attempts_of(conn: db.LedgerConnection, checker: dict) -> list[dict]:
     """Every research trial of a registration grid point with its run and the run's availability now."""
     records = precheck.review_records(conn)
     found = []
-    rows = conn.dicts(f"SELECT t.research_registration_id, t.source_sha256, t.trial_id, {db.TRIAL_IMAGE_DIGEST}, "
-                      "r.status FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+    rows = conn.dicts("SELECT t.research_registration_id, t.source_sha256, t.trial_id, r.status "
+                      "FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
                       "WHERE t.research_registration_id IS NOT NULL ORDER BY t.trial_id")
     assessed = assess_runs(conn, [row["trial_id"] for row in rows if row["status"] is not None], checker, records)
     for row in rows:

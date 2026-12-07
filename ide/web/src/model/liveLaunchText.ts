@@ -2,6 +2,9 @@
 // never a refusal code.
 import type { LiveTradingView } from "./liveTrading";
 
+/** A fraction as the launch rows say it: one decimal of a percent. */
+export const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+
 /** Why Live cannot take a run at all, said plainly with who can change it; null when it can. */
 export function unavailableReason(view: LiveTradingView): string | null {
   const code = view.reason ?? (view.availability === "unavailable" ? "LIVE_UNAVAILABLE" : null);

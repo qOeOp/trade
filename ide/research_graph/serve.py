@@ -147,7 +147,7 @@ def _stamped(view: dict, commit: str, same: dict) -> dict:
 
 def _refusal(stderr: str) -> dict | None:
     """The refusal a product command printed on stderr: one JSON object, the stream's last output, past any lines
-    written before it, such as a warning (shared.errors.printed_refusal, kept here as this module imports no product
+    written before it, such as a warning (deploy.release_host.printed_refusal, kept here as this module imports no product
     package); None when stderr does not end in one, as after a crash."""
     text = stderr.rstrip()
     for start in reversed([match.start() for match in re.finditer(r"^\{", text, re.MULTILINE)]):

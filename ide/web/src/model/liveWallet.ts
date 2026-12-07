@@ -2,17 +2,16 @@
 // its source, within the tolerance of the USDT wallet the account check reads. A sealed research run starts at the
 // research balance, so the serving Live control replays one from the wallet when asked (live/wallet_replay.py): the
 // row compares, offers that replay, and says how it went.
-import type { LaunchRow } from "./liveLaunch";
-import type { LiveEvidenceRead, LiveWalletReplay } from "./liveTrading";
+import type { LaunchRow, LiveEvidenceRead, LiveWalletReplay } from "./liveTrading";
+import { percent } from "./liveLaunchText";
 
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const REFUSED: Record<string, string> = {
   LIVE_REPLAY_BUSY: "Live is replaying another candidate or balance; ask again once it ends.",
   LIVE_REPLAY_BASE_MISSING: "No passed sealed run of this candidate on these contracts at this leverage to replay: choose the contracts and leverage of one of its research runs.",
 };
 
 /** The replay found nearest `wallet` and whether it is within the tolerance, or null without one. */
-export function nearestReplay(evidence: LiveEvidenceRead | null, wallet: string | null) {
+function nearestReplay(evidence: LiveEvidenceRead | null, wallet: string | null) {
   const found = evidence?.state === "found" ? evidence : null;
   if (!found?.replays.length || wallet === null) return null;
   const nearest = found.replays.reduce((best, row) => Math.abs(Number(row.balance) - Number(wallet)) < Math.abs(Number(best.balance) - Number(wallet)) ? row : best);

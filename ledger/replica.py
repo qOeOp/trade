@@ -21,9 +21,10 @@ import threading
 
 import pymysql
 
+from deploy.release_host import printed_refusal
 from ledger import db, publish, server, service
 from shared.http import encode, send_json, trusted
-from shared.errors import Refusal, printed_refusal
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 HISTORY = 10

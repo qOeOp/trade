@@ -7,13 +7,12 @@
 // shortcut reopens them. Split mode (IntelliJ's) docks the Agent under Details in the right side's lower
 // slot, so both show at once; without it they take turns in one slot.
 import { atom, persistedAtom, useAtom } from "./atom";
-import { bottomToolOnPage, DEFAULT_BOTTOM, type ToolPage } from "../model/toolScope";
+import { bottomToolOnPage, DEFAULT_BOTTOM, TOOL_PAGES, type ToolPage } from "../model/toolScope";
 import { chooseStage } from "./stage";
 
 /** A slot: "split" is the right side's lower half, used while split mode is on. */
 export type Side = "left" | "right" | "split" | "bottom";
 export const SIDES: readonly Side[] = ["left", "right", "split", "bottom"];
-const PAGES: readonly ToolPage[] = ["research", "runs", "market", "history"];
 /** `runsShown`, `marketShown`: that page has shown once, so it no longer opens its sides itself. */
 type ShellState = {
   page: ToolPage; split: boolean;
@@ -30,7 +29,7 @@ const DEFAULTS: ShellState = {
 
 const isState = (v: unknown): v is ShellState => {
   const s = v as ShellState | null;
-  return !!s && PAGES.includes(s.page) && typeof s.split === "boolean"
+  return !!s && TOOL_PAGES.includes(s.page) && typeof s.split === "boolean"
     && SIDES.every((side) => typeof s.size?.[side] === "number" && typeof s.last?.[side] === "string"
       && (s.open?.[side] === null || typeof s.open?.[side] === "string"));
 };

@@ -60,9 +60,9 @@ import threading
 
 import pymysql
 
+from deploy.generation import order
 from ledger import admin, db, first_run, publish, server
 from shared import paths, profiles
-from shared.version import order
 from shared.errors import Refusal
 from shared.refusals import refuse
 

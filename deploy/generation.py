@@ -67,7 +67,8 @@ ARCHIVE_SECONDS = 600  # the release host's archive renames and packs the Paper 
 API = "https://www.dolthub.com/api/v1alpha1/"
 HOST = "https://doltremoteapi.dolthub.com/"
 REPOSITORY = re.compile(re.escape(HOST) + r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\Z")
-LINE = re.compile(r"v(?:0\.([0-9]+)|([1-9][0-9]*))\Z")  # shared/version.py LINE (this module is stdlib only)
+VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")  # a product version, X.Y.Z (pyproject.toml)
+LINE = re.compile(r"v(?:0\.([0-9]+)|([1-9][0-9]*))\Z")  # a version line: v0.<minor> before 1.0, v<major> from 1.0
 TAG = "line/"  # a ledger's line tag, on its first commit
 LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(TAG)}) = '{TAG}'"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
@@ -89,11 +90,20 @@ class OriginUnreadable(RuntimeError):
     """DoltHub's API did not answer about a repository."""
 
 
+def line(version: str) -> str:
+    """The line of product version `version`: `v0.<minor>` before 1.0, `v<major>` from 1.0."""
+    found = VERSION.fullmatch(version)
+    if found is None:
+        raise ValueError(f"{version!r} is not X.Y.Z")
+    major, minor = int(found[1]), int(found[2])
+    return f"v0.{minor}" if major == 0 else f"v{major}"
+
+
 def order(line: str) -> tuple[int, int]:
-    """Where `line` comes among lines (shared/version.py order)."""
+    """Where `line` comes among lines: a later line sorts after an earlier one."""
     found = LINE.fullmatch(line)
     if found is None:
-        raise RuntimeError(f"{line!r} is not a version line")
+        raise ValueError(f"{line!r} is not a version line")
     return (0, int(found[1])) if found[1] is not None else (int(found[2]), 0)
 
 
@@ -534,11 +544,8 @@ class Generation:
 
 
 def version_line(source, sha: str) -> str:
-    """The line of the version at commit `sha` of the release source (its pyproject.toml): `v0.<minor>` before 1.0,
-    `v<major>` from 1.0 (shared/version.py line; this module is stdlib only)."""
-    version = tomllib.loads(source.git("show", f"{sha}:pyproject.toml"))["project"]["version"]
-    major, minor, _ = (int(part) for part in version.split("."))
-    return f"v0.{minor}" if major == 0 else f"v{major}"
+    """The line of the version at commit `sha` of the release source (its pyproject.toml)."""
+    return line(tomllib.loads(source.git("show", f"{sha}:pyproject.toml"))["project"]["version"])
 
 
 def new_line(source, routed: str) -> bool:

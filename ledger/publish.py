@@ -5,7 +5,7 @@ in the compose ledger service's rounds (`ledger/service.py`) or by `ledger publi
 commit locally. The repository's `main` holds the ledger in use (docs/plans/main-is-the-ledger-in-use-20261123.zh.md):
 the local branch `main` is pushed as `main`, and only that branch is ever fetched (an explicit refspec, never the
 remote's default `refs/heads/*`, which would copy every archived line's data; a fetch also brings the tags on the
-fetched history, measured on Dolt 2.7.2). A ledger names its version line (shared/version.py) by the tag
+fetched history, measured on Dolt 2.7.2). A ledger names its version line (deploy/generation.py) by the tag
 `line/<line>` on its first commit, made with it (db.ledger_schema) and pushed with its first publication.
 
 A publish pushes the branch without force and then
@@ -43,11 +43,12 @@ import time
 
 import pymysql
 
+from deploy.generation import LINE_TAGS, TAG as LINE_TAG, line, order
 from ledger import db, server
 from shared.errors import Refusal
 from shared.files import atomic_write
 from shared.refusals import refuse
-from shared.version import TAG as LINE_TAG, line, order, product_version, tag
+from shared.version import product_version, tag
 
 
 PUBLISH_WAIT = 300  # seconds a publish waits for another publish of the database; a DoltHub push takes ~10 s
@@ -62,7 +63,6 @@ TRACKING = f"remotes/{server.REMOTE}/{db.BRANCH}"  # origin's main as last fetch
 BRANCHES = f"refs/heads/{db.BRANCH}:refs/{TRACKING}"  # the one branch ever fetched; named, so a missing one fails
 PUSHED = f"{db.BRANCH}:{db.BRANCH}"
 COMMIT = re.compile(r"[0-9a-v]{32}\Z")
-LINE_TAGS = f"SELECT tag_name, tag_hash FROM dolt_tags WHERE LEFT(tag_name, {len(LINE_TAG)}) = '{LINE_TAG}'"
 
 
 def ledger_line(select) -> str | None:

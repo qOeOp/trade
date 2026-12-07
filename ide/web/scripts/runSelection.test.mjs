@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
-const { shownLiveRun } = await namespace("model/liveRunSelection.ts", { sources: [], packages: [] });
+const { shownLiveRun } = await namespace("model/runSelection.ts", { packages: [] });
 const run = (id, candidate, observedNs) => ({ id, candidate, evidence: [{ source: "lifecycle", observedNs }] });
 const runs = [run("7", "a@1", "1000"), run("web-later", "a@1", "3000"), run("web-other", "b@1", "9000")];
 

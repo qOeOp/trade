@@ -34,3 +34,5 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profiles.market(None)["root"], "/srv/market")
         self.assertEqual(profiles.market("copy")["kind"], "isolated")
         self.assertEqual(refused(profiles.market, "research").code, "LEDGER_KIND")
+        self.write("rootless", {"name": "rootless", "holds": "market", "kind": "isolated"})
+        self.assertEqual(refused(profiles.market, "rootless").code, "LEDGER_KIND")

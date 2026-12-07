@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "../../icons/Icon";
-import { spanText, type LaunchColumn, type LaunchRow, type Mark } from "../../model/liveLaunch";
+import { spanText, type LaunchColumn } from "../../model/liveLaunch";
+import type { LaunchRow, Mark } from "../../model/liveTrading";
 import { LiveDurationField } from "./LiveDurationField";
 import { Spinner } from "../../ui/Spinner";
 import { MISSING } from "../../lib/format";

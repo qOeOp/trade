@@ -10,13 +10,13 @@ the commands come from `shared.refusals`, passed in by the raiser.
 
 from __future__ import annotations
 
-import json
 import re
-from typing import Literal
+from typing import Literal, get_args
 
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
-WRITE_STATUSES = ("not_written", "unknown", "written")
+WriteStatus = Literal["not_written", "unknown", "written"]  # whether the refused call wrote anything
+WRITE_STATUSES: tuple[str, ...] = get_args(WriteStatus)
 
 
 class Refusal(Exception):
@@ -24,7 +24,7 @@ class Refusal(Exception):
     programming errors (ValueError)."""
 
     def __init__(self, code: str, message: str, missing: tuple[str, ...] = (),
-                 write_status: Literal["not_written", "unknown", "written"] = "not_written",
+                 write_status: WriteStatus = "not_written",
                  operation_id: str | None = None,
                  expected: str | None = None, next_actions: tuple[str, ...] = ()):
         if not isinstance(code, str) or not CODE.fullmatch(code):
@@ -60,15 +60,3 @@ class Refusal(Exception):
         return (Refusal, (self._code, self._message, self._missing, self._write_status, self._operation_id,
                           self._expected, self._next_actions))
 
-
-def printed_refusal(stderr: str) -> dict | None:
-    """The refusal a command printed on stderr (`cli.main`: one JSON object, the stream's last output), read past any
-    lines a launcher such as `uv` wrote before it; None when stderr does not end in one, as after a crash."""
-    text = stderr.rstrip()
-    for start in reversed([match.start() for match in re.finditer(r"^\{", text, re.MULTILINE)]):
-        try:
-            value = json.loads(text[start:])
-        except ValueError:
-            continue
-        return value if isinstance(value, dict) and isinstance(value.get("code"), str) else None
-    return None

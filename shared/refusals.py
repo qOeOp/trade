@@ -7,9 +7,7 @@ codes of the product packages' raise sites.
 
 from __future__ import annotations
 
-from typing import Literal
-
-from shared.errors import Refusal
+from shared.errors import Refusal, WriteStatus
 
 
 _RERUN = "Rerun the same command; writes are idempotent by operation ID."
@@ -460,7 +458,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
 
 
 def refuse(code: str, message: str, *, missing: tuple[str, ...] = (), expected: str | None = None,
-           write_status: Literal["not_written", "unknown", "written"] = "not_written",
+           write_status: WriteStatus = "not_written",
            operation_id: str | None = None) -> Refusal:
     """A refusal whose repair commands come from the catalogue (an unknown code is a KeyError)."""
     return Refusal(code, message, missing, write_status, operation_id, expected, CATALOGUE[code])

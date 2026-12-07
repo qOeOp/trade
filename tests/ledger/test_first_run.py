@@ -18,6 +18,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from deploy import generation
 from ledger import db, first_run, publish, server, service
 from shared import paths, profiles, version
 from shared.refusals import refuse
@@ -33,22 +34,22 @@ class RepositoryTests(unittest.TestCase):
         self.assertTrue(publish.DOLTHUB.fullmatch(first_run.origin_of("o/r")))
 
     def test_the_ledger_on_main_names_this_version_s_line_by_its_tag(self):
-        self.assertEqual(publish.LINE, version.line(version.product_version()))
+        self.assertEqual(publish.LINE, generation.line(version.product_version()))
         self.assertEqual((publish.PUSHED, publish.BRANCHES, publish.TAG, db.line_tag()),
                          ("main:main", "refs/heads/main:refs/remotes/origin/main", f"line/{publish.LINE}",
                           f"line/{publish.LINE}"))
-        self.assertLess(version.order("v0.9"), version.order("v0.10"))
-        self.assertLess(version.order("v0.10"), version.order("v1"))
-        self.assertLess(version.order("v1"), version.order("v2"))
+        self.assertLess(generation.order("v0.9"), generation.order("v0.10"))
+        self.assertLess(generation.order("v0.10"), generation.order("v1"))
+        self.assertLess(generation.order("v1"), generation.order("v2"))
         for name in ("v0", "v0.5.1", "0.5", "v01", "main", ""):
             with self.subTest(name=name), self.assertRaises(ValueError):
-                version.order(name)
+                generation.order(name)
         for number, line in (("0.5.2", "v0.5"), ("0.5.3", "v0.5"), ("0.6.0", "v0.6"), ("0.10.1", "v0.10"),
                              ("1.0.0", "v1"), ("1.4.2", "v1"), ("2.0.0", "v2")):
-            self.assertEqual(version.line(number), line, number)
+            self.assertEqual(generation.line(number), line, number)
         for number in ("0.5", "v0.5.2", "0.5.2-rc1", ""):
             with self.subTest(number=number), self.assertRaises(ValueError):
-                version.line(number)
+                generation.line(number)
 
     def test_anything_else_is_refused(self):
         for text in ("", "name", "o/r/more", "https://example.com/o/r", "file:///tmp/o/r", "o/r;drop",

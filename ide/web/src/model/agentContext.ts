@@ -2,11 +2,12 @@
 // version selected with its line and the ledger commit drawn; on Runs the stage and its paper or Live run; and the
 // coin picked, the chart's contract on Runs (not Equity) or the coin open on Market.
 import type { Shown } from "./runSelection";
+import type { Stage } from "./stage";
 import type { ToolPage } from "./toolScope";
 
 export type AgentContext = {
   page: ToolPage; version: string | null; line: string | null; ledger_commit: string | null;
-  stage: "backtest" | "paper" | "live" | null; paper_run: number | null; live_run: string | null; coin: string | null;
+  stage: Stage | null; paper_run: number | null; live_run: string | null; coin: string | null;
 };
 
 export function agentContext(page: ToolPage, view: Pick<AgentContext, "version" | "line" | "ledger_commit">,

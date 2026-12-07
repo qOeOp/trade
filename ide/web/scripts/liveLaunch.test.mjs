@@ -252,7 +252,7 @@ test("the account rows answer from the check: modes, funds, and a replay that st
 });
 
 test("a replay from the wallet: offered once the wallet is read and no replay is near it, then said as it goes (live/wallet_replay.py)", async () => {
-  const wallet = await namespace("model/liveWallet.ts", { sources: [], packages: [] });
+  const wallet = await namespace("model/liveWallet.ts", { sources: ["model/liveLaunchText"], packages: [] });
   const item = (state, over = {}) => ({ trialId: 12, balance: "200.00", state, problems: [], reason: null, annualReturn: null, maxDrawdown: null, ...over });
   const far = { ...found, wallet: [] }, missing = { state: "missing", replays: [], tolerance: "0.1", wallet: [] };
   assert.equal(wallet.walletAction(far, null), false, "not before the account check reads the wallet");

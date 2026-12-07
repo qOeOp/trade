@@ -181,7 +181,7 @@ def _registration_findings(conn: db.LedgerConnection, commit: str, new: str, sin
     return found, len({row[0] for row in rows})
 
 
-def _validation_findings(conn: db.LedgerConnection, commit: str) -> tuple[list[dict], int]:
+def _validation_findings(conn: db.LedgerConnection) -> tuple[list[dict], int]:
     """WITNESS_UNBOUND for a token on a commit that did not add its registration or is off this branch;
     WITNESS_MISSING and WITNESS_LATE for each registration's original."""
     found = []
@@ -324,7 +324,7 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                 findings += _run_findings(pinned, row, commit, captures.pop(row["trial_id"]))
         found, registrations = _registration_findings(pinned, commit, new, args)
         findings += found
-        found, validations = _validation_findings(pinned, commit)
+        found, validations = _validation_findings(pinned)
         findings += found
     return {"at": at, "since": start, "commit": commit, "tables_checked": checked, "runs_checked": len(runs),
             "registrations_checked": registrations, "validations_checked": validations,

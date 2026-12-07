@@ -1,10 +1,9 @@
 // The launch page's closing history test row (live/admission.py): preparing a run is refused LIVE_CANDIDATE_FALSIFIED or
 // LIVE_HISTORY_UNDECIDED unless the candidate's line judged it meeting the targets. The page asks the
 // serving Live control for the same decision and says it first, since no other row can make up for it.
-import type { LaunchRow } from "./liveLaunch";
-import type { LiveHistoryRead } from "./liveTrading";
+import type { LaunchRow, LiveHistoryRead } from "./liveTrading";
+import { percent } from "./liveLaunchText";
 
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 
 /** The history row: the closing history test that preparation refuses on (LIVE_CANDIDATE_FALSIFIED, _UNDECIDED), said
  *  before anything else is asked of the user, since no other row can make up for it. */

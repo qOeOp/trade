@@ -5,6 +5,7 @@ import { clockSpan } from "../lib/format";
 import type { PaperRun } from "../lib/paperApi";
 import { ACTIVE, began, chainStart, continues } from "./chain";
 import { ending, type Ending } from "./ending";
+import type { Restart } from "./paper";
 
 /** What makes runs one strategy: the version and the contracts it trades; a run with no version is its own. */
 export const strategyKey = (run: PaperRun) => (run.candidate === null ? `#${run.paper_id}` : `${run.candidate} ${[...run.symbols].sort().join(",")}`);
@@ -46,7 +47,7 @@ const stoppedMs = (run: PaperRun): number | null => (run.state === "sealed" && r
  *  it. Times in ms, stretches to the minute as a clock shows them. */
 export type Step =
   | { kind: "run"; run: PaperRun; from: number | null; to: number | null; end: Ending | null }
-  | { kind: "gap"; gap: "paused" | "offline" | "idle"; from: number | null; ms: number | null; lead: string; failed: PaperRun[] }
+  | { kind: "gap"; gap: Restart["gap"]; from: number | null; ms: number | null; lead: string; failed: PaperRun[] }
   | { kind: "unstarted"; run: PaperRun };
 
 type History = {
