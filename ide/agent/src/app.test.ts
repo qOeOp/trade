@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { APICallError } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
 import { AgentStore, fingerprint } from "./agents.ts";
 import { app } from "./app.ts";
 import { MAX_STEPS } from "./chat.ts";
@@ -22,7 +26,7 @@ function setup(model = streaming("research_state", {}, "The line is ema-cross.")
   });
   const call = (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
     service.request(`/api/agent${path}`, { ...init, headers: { host: HOST, "content-type": "application/json", ...init.headers } });
-  return { agents, ran, call };
+  return { dir, agents, ran, call };
 }
 
 const input = { name: "Claude", provider: "anthropic", key: "sk-ant-secret-1234", models: ["m1"], defaultModel: "m1" };
@@ -131,6 +135,47 @@ test("a model that would call tools forever still answers in the last step", asy
   const chunks = (await response.text()).split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)));
   assert.equal(ran.length, MAX_STEPS - 1);
   assert.equal(chunks.filter((c) => c.type === "text-delta").map((c) => c.delta).join(""), "Stopped: the ledger did not settle it.");
+});
+
+test("a chat names a model that passed the agent's test", async () => {
+  const model = streaming("research_state", {}, "unused");
+  const { agents, call } = setup(model);
+  const agent = agents.create({ ...input, models: ["m1", "m2"], provider: "anthropic", baseURL: null });
+  agents.setProbe(agent.id, { at: "t", fingerprint: fingerprint(agent), ok: true, steps: [], models: ["m1"] });
+  const response = await call("/chat", { method: "POST", body: JSON.stringify({ agent: agent.id, model: "m2", messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] }] }) });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { code: string }).code, "MODEL_UNTESTED");
+  assert.equal(model.doStreamCalls.length, 0);
+});
+
+test("a key the provider refuses while chatting makes the agent fail until it is tested again", async () => {
+  for (const statusCode of [401, 403]) {
+    const refused = new MockLanguageModelV4({ doStream: async () => {
+      throw new APICallError({ message: "invalid x-api-key", url: "https://api.anthropic.com/v1/messages", requestBodyValues: {}, statusCode });
+    } });
+    const { agents, call } = setup(refused);
+    const agent = agents.create({ ...input, provider: "anthropic", baseURL: null });
+    agents.setProbe(agent.id, { at: "t", fingerprint: fingerprint(agent), ok: true, steps: [], models: ["m1"] });
+    const ask = () => call("/chat", { method: "POST", body: JSON.stringify({ agent: agent.id, model: "m1", messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] }] }) });
+    await (await ask()).text();
+    assert.equal((await (await call("/agents")).json() as { status: string }[])[0]?.status, "failed", String(statusCode));
+    assert.equal((await (await ask()).json() as { code: string }).code, "AGENT_INACTIVE", String(statusCode));
+  }
+});
+
+test("a thread id that is not a thread's never reaches another file", async () => {
+  const { dir, agents, call } = setup();
+  agents.create({ ...input, provider: "anthropic", baseURL: null });
+  const stored = readFileSync(join(dir, "agents.json"), "utf8");
+  for (const id of ["..%2Fagents", "..%2F..%2Fagents", "%2E%2E%2Fagents"]) {
+    for (const [path, init] of [[`/threads/${id}`, {}], [`/threads/${id}/messages`, {}], [`/threads/${id}`, { method: "PATCH", body: JSON.stringify({ title: "x" }) }],
+      [`/threads/${id}/messages`, { method: "POST", body: JSON.stringify({ id: "m1", parent_id: null, format: "x", content: null }) }], [`/threads/${id}`, { method: "DELETE" }]] as const) {
+      const response = await call(path, init);
+      assert.equal(response.status, 404, `${init.method ?? "GET"} ${path}`);
+      assert.ok(!(await response.text()).includes("secret"), path);
+    }
+  }
+  assert.equal(readFileSync(join(dir, "agents.json"), "utf8"), stored);
 });
 
 test("threads keep their message rows", async () => {
