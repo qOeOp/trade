@@ -402,8 +402,22 @@ test('a newer untagged main build moves only main-ready, also while it is still 
     const decision = running ? { ...withheld, revision: C } : { ...admitted, revision: C };
     assert.deepEqual(f.records, [decision], `running ${running}`);
     assert.deepEqual(f.deployed, []); assert.deepEqual(f.deployments, []);
-    assert.ok(!f.calls.pushes.includes(B), 'the version commit is not even re-read');
   }
+});
+
+test('a newer main build\'s callback that replaced the release dispatch still admits the version (#4900)', async () => {
+  for (const running of [false, true]) {
+    const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.previous = admitted;
+    f.context.payload.workflow_run = run('quality', 21, { head_sha: C });
+    if (running) f.history[C].push(run('ide-web', 24, { head_sha: C, status: 'in_progress', conclusion: null }));
+    await f.go();
+    assert.deepEqual(f.deployed, [admitted], `running ${running}`); assert.equal(f.deployments[0].ref, 'v0.2.0');
+  }
+  // The version still passes its own checks: a red one withholds it whichever commit woke the publisher.
+  const red = fixture(); red.tags = [tag('v0.2.0', B)]; red.previous = admitted;
+  red.context.payload.workflow_run = run('quality', 21, { head_sha: C });
+  red.checks.push({ name: 'scanner', app: { slug: 'scanner' }, status: 'completed', conclusion: 'failure' });
+  await red.go(); assert.deepEqual(red.deployed, [withheld]); assert.deepEqual(red.deployments, []);
 });
 
 test('an admitted revision keeps its recorded digests after its artifacts expire; a first decision still needs them', async () => {

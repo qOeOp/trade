@@ -267,15 +267,15 @@ async function admittedBefore(github, repo, sha) {
   return `the newest commit ${STAGING} admitted before it (the revision in its release.json)`;
 }
 
-// deploy-ready: only the newest version's commit. A callback about a commit that is neither that commit nor one of
-// its ancestors (a newer untagged main build above all) never reaches this channel.
-async function production(job, trigger) {
+// deploy-ready: only the newest version's commit, decided on its own runs and checks whichever event woke the
+// publisher. The concurrency group keeps one pending run, so a newer main build's callbacks can replace the release
+// workflow's dispatch for the tag; each of them still admits the tag (#4900).
+async function production(job) {
   const { github, repo, core } = job;
   for (let attempt = 0; attempt < 3; attempt++) {
     const main = await github.rest.git.getRef({ ...repo, ref: 'heads/main' });
     const tag = await version(github, repo, main.data.object.sha);
     if (!tag) return;
-    if (trigger && !await compare(github, repo, trigger, tag.sha)) return;
     const { previous, previousRecord } = await channel(github, repo, PRODUCTION);
     // No automatic rollback: going back is the host runbook (deploy/remote/README.md, Rolling back).
     if (previousRecord && !await compare(github, repo, previousRecord.revision, tag.sha)) {
@@ -318,8 +318,7 @@ const decide = ({ github, repo, readArchive = archive, own }, sha) =>
 module.exports = async function publish({ github, context, core, readArchive = archive }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected publishing repository');
-  const trigger = context.payload.workflow_run;
-  let subject = trigger;
+  let subject = context.payload.workflow_run;
   if (subject) {
     if (subject.event !== 'push' || subject.head_branch !== 'main'
         || subject.head_repository?.full_name?.toLowerCase() !== 'qoeop/trade') return;
@@ -334,7 +333,7 @@ module.exports = async function publish({ github, context, core, readArchive = a
   // One channel's failure does not keep the other from its decision; the run still fails.
   const errors = [];
   if (subject) await staging(job, subject.head_sha).catch((error) => errors.push(error));
-  await production(job, trigger?.head_sha).catch((error) => errors.push(error));
+  await production(job).catch((error) => errors.push(error));
   if (errors.length) throw errors[0];
 };
 module.exports.assess = decide;
