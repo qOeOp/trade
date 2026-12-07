@@ -271,7 +271,8 @@ COMMANDS = [
         "PROFILE_EXISTS (a profile file of that name exists); LEDGER_EXISTS (active ledger or database exists); "
         "ISOLATION_BREACH (--kind active without "
         "--backup-root, or its service or backup in the checkout or a temporary root); LEDGER_KIND (--kind active "
-        "with --holds paper); INVALID_NAME; DOLT_BINARY; LEDGER_START"),
+        "with --holds paper); INVALID_NAME; DOLT_BINARY; PATH_EXISTS (--service-root holds files but no "
+        "service); LEDGER_START"),
          option("--name", required=True, help="profile name; the database is the name with - as _"),
          option("--kind", required=True, choices=profiles.KINDS, help="active, isolated or temporary"),
          option("--holds", choices=tuple(db.SCHEMAS), default="research",

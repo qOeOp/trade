@@ -39,11 +39,12 @@ class StartIdentityTests(unittest.TestCase):
 
     def test_reusing_operation_for_another_target_does_not_start_anything(self):
         with mock.patch.object(db, "connect", connection), mock.patch.object(records, "paper_start_of", return_value=ROW):
-            for candidate, symbols, leverage in [("b@1", ["BTCUSDT"], "3"), ("a@1", ["ETHUSDT"], "3"),
-                                                 ("a@1", ["BTCUSDT"], "5")]:
-                with self.subTest(candidate=candidate, symbols=symbols, leverage=leverage):
-                    caught = refused(runs.start.__wrapped__, mock.Mock(), {}, None, candidate, symbols, None, op_id=OP,
-                                     research=mock.Mock(), leverage=leverage)
+            for candidate, symbols, leverage, duration in [("b@1", ["BTCUSDT"], "3", None), ("a@1", ["ETHUSDT"], "3", None),
+                                                           ("a@1", ["BTCUSDT"], "5", None),
+                                                           ("a@1", ["BTCUSDT"], "3", 60)]:  # #4841
+                with self.subTest(candidate=candidate, symbols=symbols, leverage=leverage, duration=duration):
+                    caught = refused(runs.start.__wrapped__, mock.Mock(), {}, None, candidate, symbols, None, duration,
+                                     op_id=OP, research=mock.Mock(), leverage=leverage)
                 self.assertEqual(caught.code, "OP_ID_CONFLICT")
 
     def test_a_retry_replays_only_a_start_that_chose_its_contracts_the_same_way(self):
