@@ -43,7 +43,7 @@ for (const weight of ['Regular', 'Medium', 'Bold']) {
 }
 // PP Supply Mono is the site's face (AGENTS.md: changing fonts needs the user), as ide/web/scripts/check-rules.mjs
 // holds it for the IDE: every family token and the Chinese body put Supply first, global.css declares its three
-// weights from the files copied above, and no other rule or component names a family (#4853).
+// weights from the files copied above, and no other rule or source names a family (#4853).
 const globalCss = (await readFile(join(siteRoot, 'app', 'global.css'), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
 const fontFailures = [];
 const families = [...globalCss.matchAll(/--(font-(?!weight-)[\w-]+):\s*([^;]*);/g)];
@@ -57,9 +57,12 @@ for (const [, value] of globalCss.matchAll(/(?<![\w-])font-family\s*:\s*([^;}]*)
   const v = value.trim();
   if (!/^(var\(--font-[\w-]+\)|inherit|"Supply( Text)?"|"Supply Text",.*)$/.test(v)) fontFailures.push(`app/global.css  font-family ${v} outside the --font-* tokens`);
 }
+for (const [, value] of globalCss.matchAll(/(?<![\w-])font\s*:\s*([^;}]*)/g)) {
+  if (!/^inherit$|var\(--font-[\w-]+\)$/.test(value.trim())) fontFailures.push(`app/global.css  font shorthand ${value.trim()} without a --font-* family`);
+}
 const sources = async (dir) => (await readdir(dir, { withFileTypes: true, recursive: true }))
   .filter((e) => e.isFile() && /\.(tsx?|css)$/.test(e.name) && !e.parentPath.includes('generated')).map((e) => join(e.parentPath, e.name));
-for (const path of [...(await sources(join(siteRoot, 'app'))), ...(await sources(join(siteRoot, 'components')))]) {
+for (const path of (await Promise.all(['app', 'components', 'lib'].map((dir) => sources(join(siteRoot, dir))))).flat()) {
   if (path.endsWith(join('app', 'global.css'))) continue;
   const text = await readFile(path, 'utf8');
   if (/\bfontFamily\s*:(?!\s*['"]inherit['"])|(?<![\w-])font-family\s*:(?!\s*inherit\b)|(?<![\w-])font-(?:\[(?!\d+\])|\(|serif\b)/.test(text))

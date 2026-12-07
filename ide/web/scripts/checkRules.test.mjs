@@ -66,6 +66,8 @@ test("the contrast rule refuses a text token under 4.5:1 on its surface", () => 
     [(r) => edit(r, "src/theme/tokens.css", "--selection-popup:", "--selection-other:"), /declares no --selection-popup/],
     [(r) => edit(r, "src/theme/base.css", ".bg-popup { --selection: var(--selection-popup); }", ""), /no \.bg-popup rule selecting with --selection-popup/],
     [(r) => appendFileSync(join(r, "src/lib/format.ts"), 'export const e = "hover:text-primary!";\n'), /text-primary \(a fill/],
+    [(r) => appendFileSync(join(r, "src/lib/format.ts"), 'export const f = "text-primary-hover";\n'), /text-primary \(a fill/],
+    [(r) => appendFileSync(join(r, "src/lib/format.ts"), 'export const g = "text-(--primary)";\n'), /text-primary \(a fill/],
   ];
   const root = mkdtempSync(join(tmpdir(), "check-rules-contrast-"));
   try {

@@ -78,7 +78,7 @@ for (const f of code) {
     if (SIZED_BY_VIEWPORT.test(l)) fail(f, "a viewport breakpoint sizing a control, text or spacing (use :root[data-phone] tokens)", i + 1);
     if (/\[&_(button|input|select)\]:(min-h|h|size)-/.test(l)) fail(f, "a descendant selector stretching controls", i + 1);
     // --primary is a fill under white text (3.05:1 on the dark popup as text); a text action takes --link (#4849).
-    if (/(?<![\w-])text-primary(?![\w-])/.test(l)) fail(f, "text-primary (a fill, under 4.5:1 as text; use text-link)", i + 1);
+    if (/(?<![\w-])text-(?:primary(?:-hover|-pressed)?(?![\w-])|\(--primary(?:-hover|-pressed)?\))/.test(l)) fail(f, "text-primary (a fill, under 4.5:1 as text; use text-link)", i + 1);
   });
   for (const m of text.matchAll(CONTROL))
     if ([...m[2].matchAll(/"([^"]*)"|`([^`]*)`/g)].some((q) => STRETCHED.test(q[1] ?? q[2]))) fail(f, `<${m[1]}> given a height by its caller`, lineOf(text, m.index));
