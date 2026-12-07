@@ -1,7 +1,6 @@
 import type { LiveEventRow } from "../../lib/liveTradingDto";
 import { dateTime, TIME_ZONE_LABEL } from "../../lib/time";
-import { eventSideReader } from "../../model/liveEventSide";
-import { liveEventTime } from "../../model/liveEventTime";
+import { eventSideReader, liveEventTime } from "../../model/liveEvents";
 import { useTimeZone } from "../../state/timeZone";
 import { DataTable, columns } from "../../ui/DataTable";
 import { InfoTip } from "../../ui/InfoTip";

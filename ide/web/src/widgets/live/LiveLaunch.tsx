@@ -11,7 +11,7 @@ import { useLaunchReading, useLiveEvidence, useLiveHistory, useLivePaper, useLiv
 import { FRESH_DRAFT, liveDraft, openLiveCredentials, showLiveRun, useLiveDraft, useLiveEnvironment, type LiveDraft } from "../../state/liveWorkspace";
 import { LiveEnvironmentSwitch } from "./LiveEnvironment";
 import { LivePaperAction } from "./LivePaperAction";
-import { evidenceKey, replayBalance, walletAction } from "../../model/liveWallet";
+import { evidenceKey, replayBalance, walletAction } from "../../model/liveLaunchRows";
 import { activeRun, usePaperRuns } from "../../state/paper";
 
 // A prepared run that has not traded may still start (live/runs.py REPEATABLE).

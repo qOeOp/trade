@@ -1,12 +1,12 @@
 import { TextButton } from "../../ui/TextButton";
-import { paperAction } from "../../model/livePaper";
+import { paperAction } from "../../model/liveLaunchRows";
 import type { LivePaperRead } from "../../model/liveTrading";
 import type { PaperRun } from "../../lib/paperApi";
 import { startPaper, usePaperService, useStarting } from "../../state/paper";
 import { chooseRun } from "../../state/stage";
 import { showRunsPage } from "../../state/shell";
 
-/** The Paper reconciliation row's action (model/livePaper.ts paperAction): open this version's unsealed Paper run, or
+/** The Paper reconciliation row's action (model/liveLaunchRows.ts paperAction): open this version's unsealed Paper run, or
  *  start one on the contracts typed here through the Paper service, as the Runs page would; nothing once it reconciles. */
 export function LivePaperAction({ candidate, symbols, paper, unsealed }: {
   candidate: string | null; symbols: string[] | null; paper: LivePaperRead | null; unsealed: PaperRun | null;

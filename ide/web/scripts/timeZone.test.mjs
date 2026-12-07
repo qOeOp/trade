@@ -48,7 +48,7 @@ test("UTC business days remain 24-hour ranges even across a 25-hour New York day
 });
 
 test("nanoseconds truncate after BigInt division; missing and invalid values never become epoch zero", async () => {
-  const { value: e } = await graph("model/liveEventTime.ts");
+  const { value: e } = await graph("model/liveEvents.ts");
   assert.equal(t.nsMilliseconds("1793511000123999999"), 1793511000123);
   assert.equal(t.nsMilliseconds("0"), 0);
   for (const v of [null, undefined, "", "bad", "1e18", "-1", "9999999999999999999999999999"]) assert.equal(t.nsMilliseconds(v), null);
