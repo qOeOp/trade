@@ -305,6 +305,13 @@ class GateTests(unittest.TestCase):
         self.session.connection.observation = None
         live_connection.tick(self.session, observer, held + 601)
         self.assertEqual([row["event"] for row in self.events()].count("entries_held"), 1)
+        # The same socket's next long outage is a notice again (#4924).
+        with mock.patch.object(live_connection.time, "monotonic", return_value=2000.0):
+            self.socket(SocketState.DISCONNECTED, "user")
+        self.session.connection.observation = None
+        live_connection.tick(self.session, observer, 2061.0)
+        self.assertEqual([row["socket"] for row in self.events() if row["event"] == "connection_lost"],
+                         ["BINANCE user", "BINANCE user"])
 
     def test_a_contract_not_trading_is_read_every_minute_and_reopens_after_two_agreeing_reads(self):
         def read(status, observed_ns):
@@ -1085,9 +1092,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(live_connection.denied_entries(later), {"O-1"})
 
     def test_flat_with_reduce_only_orders_left_after_a_missing_bar_the_user_is_told_once_after_ten_minutes(self):
-        self.gap()
         stop = SimpleNamespace(**vars(order(7, strategy=self.strategy)), is_reduce_only=True)
         start = 10**12
+        healthy = Cache(orders=[stop])
+        healthy.orders = mock.Mock(side_effect=healthy.orders)
+        live_connection.orphans(self.session, healthy, start)
+        healthy.orders.assert_not_called()  # a healthy periodic read builds no order history (#4925)
+        self.gap()
 
         def read(cache, seconds):
             with mock.patch.object(live_connection, "compare", return_value={}):
