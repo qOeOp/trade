@@ -494,15 +494,24 @@ def seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None = Non
 
 
 def _published(profile: db.LedgerProfile, paper_id: int) -> dict[tuple, list] | None:
-    """The published-settlement answers the run's capture asks for now (run_journal.published_before_capture), or None
-    for a run sealed or still running."""
+    """The answers of the published-settlement requests run_journal.capture makes for the run as its directory stands
+    (None for a run sealed or still running): its journal and stop read as capture reads them. A request capture makes
+    otherwise it asks Binance itself, so what is sealed never depends on these."""
     with db.connect(profile, "reader") as conn:
         records.read_paper_run(conn, paper_id)
         if records.seal_of(conn, paper_id) is not None:
             return None
     if _running(names(profile, paper_id)["runner"]):
         return None
-    return run_journal.published_before_capture(run_dir(profile, paper_id) / "out")
+    out = run_dir(profile, paper_id) / "out"
+    try:
+        stopped = json.loads((out / "summary.json").read_bytes()).get("stopped_ns")
+    except (OSError, ValueError, AttributeError):
+        stopped = None
+    read = run_journal.Reading.of(run_journal.JournalFile(out / "events.jsonl"), stopped)
+    asked: dict[tuple, list] = {}
+    run_journal.published_settlements(read, stopped or (read.last["wall_ns"] if read.last else None), asked)
+    return asked
 
 
 @serialized

@@ -190,7 +190,8 @@ class ReadingTests(unittest.TestCase):
             (out / "summary.json").write_text(json.dumps(summary(stopped_ns=START + 4 * MINUTE)), encoding="utf-8")
             with mock.patch("market.sources.rest_funding", return_value=[(at_ms, "0.0002")]), \
                     mock.patch("market.sources.rest_klines", return_value=marks):
-                asked = run_journal.published_before_capture(out)
+                asked: dict = {}
+                run_journal.published_settlements(lines, START + 4 * MINUTE, asked)
                 read_itself = run_journal.capture(ROW, out, Path(root, "missing"), None, 0)
             with mock.patch("market.sources.rest_funding") as funding, mock.patch("market.sources.rest_klines") as klines:
                 given = run_journal.capture(ROW, out, Path(root, "missing"), None, 0, asked=asked)
