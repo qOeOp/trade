@@ -2,7 +2,7 @@
 
 Usage: python .github/scripts/release-generation.py X.Y.Z [REF]
 
-A version's line (until 1.0 its minor version, from 1.0 its major one; shared/version.py) names its ledger: a new line
+A version's line (until 1.0 its minor version, from 1.0 its major one; deploy/generation.py) names its ledger: a new line
 starts a new data generation on every deployment, even with the same schema
 (docs/plans/version-line-branches-20261123.zh.md). So a version whose ledger schema generations (`SCHEMA_VERSION` and
 `PAPER_SCHEMA_VERSION` in ledger/db.py at REF, default HEAD) or market universe rule (`RULE` in market/universe.py,
