@@ -31,8 +31,8 @@ function harmonyOsSans(): Plugin {
   };
 }
 
-// index.html and the hashed files under assets/ it names, which the Python service serves (index.html read at each
-// open, assets/ kept for good). Fonts stay inside the stylesheet, as they were inside the page: a browser asks for a
+// index.html and the hashed files under assets/ it names, which the Python service serves (both read once when it
+// starts: a rebuilt page needs serve restarted). Fonts stay inside the stylesheet, as they were inside the page: a browser asks for a
 // face only when text first needs it, and a page left open across a release would ask the next version for a file
 // it no longer has. `npm run dev` serves the sources on loopback for `ide.py serve --dev-assets`, which puts the
 // page's token in and is the only origin a browser opens; this server has no /api of its own.
