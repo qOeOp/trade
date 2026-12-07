@@ -30,7 +30,7 @@ import time
 import urllib.request
 
 from . import generation
-from .images import CHANNELS, architecture_of, channel_source, records, resolve, withheld, write_env, write_file
+from .images import CHANNELS, admitted, architecture_of, channel_source, records, resolve, withheld, write_env, write_file
 from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, runner_names, schema_check
 from .release_host import Registry
 
@@ -470,6 +470,29 @@ class Cutover:
               + (f"; removed older archives {removed}" if removed else ""), flush=True)
 
 
+HANDED = "TRADE_UPDATE_HANDED_TO"  # set for the update a hand-off runs: it never hands off again
+
+
+def hand_off(source, branch: str, args: argparse.Namespace) -> int | None:
+    """Run this update under the version it moves to's own deploy/*.py when this checkout's differ, as the release tick runs each
+    version's own control code (deploy/control.py): an older or newer checkout never decides another version's move.
+    None when they are the same. The update it starts takes the arguments below: keep them."""
+    sha = args.revision or admitted(records(source, branch))["revision"]
+    code = Path(__file__).resolve().parent
+    names = [name for name in source.git("ls-tree", "--name-only", f"{sha}:deploy").split() if name.endswith(".py")]
+    theirs = {name: source.git("show", f"{sha}:deploy/{name}", raw=True) for name in names}
+    if theirs == {path.name: path.read_text() for path in code.glob("*.py")}:
+        return None
+    command = [sys.executable, "-B", "-m", "deploy.update", "--env", str(args.env.resolve()), "--channel", args.channel,
+               "--revision", sha, *(["--arch", args.arch] if args.arch else []), *(["--check"] if args.check else [])]
+    with tempfile.TemporaryDirectory() as root:
+        (Path(root) / "deploy").mkdir()
+        for name, text in theirs.items():
+            (Path(root) / "deploy" / name).write_text(text)
+        print(f"This checkout's deploy/ is not {sha[:12]}'s: its own update code moves to it", flush=True)
+        return subprocess.run(command, cwd=root, env={**os.environ, HANDED: sha}, check=False).returncode
+
+
 def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", required=True, type=Path, help="the compose env file (deploy/.env)")
@@ -504,6 +527,10 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             print(f"{branch} withholds {', '.join(sorted(held))}, which this workstation runs: holding until it is "
                   "admitted again (--revision moves to a named version)", flush=True)
             return 0
+        if HANDED not in os.environ:
+            handed = hand_off(source, branch, args)
+            if handed is not None:
+                return handed
         sha, values = resolve(source, Registry(), architecture, args.revision, branch)
         text = source.git("show", f"{sha}:deploy/compose.yaml", raw=True)
         known = {item["revision"] for item in running.values() if item["revision"]}
