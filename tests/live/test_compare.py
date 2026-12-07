@@ -385,7 +385,12 @@ class Compare(unittest.TestCase):
             + [(row["observed_ns"], {**row["native"], "kind": "position"}) for row in events], key=lambda item: item[0])]
         due = {BTC: [close_of(i) for i in range(10)], eth: [close_of(i) for i in range(10)]}
         held = lambda lines: compare.run_journal.Reading.of(lines).positions.held_at(due)
-        self.assertEqual(held(compare.journal({"market": market, "events": events}, START)), held(whole))
+        lines = compare.journal({"market": market, "events": events}, START)
+        self.assertEqual(held(lines), held(whole))
+        # Of the bars it holds each contract's latest close before each position event, not every bar.
+        self.assertEqual([(line["instrument_id"], line["ts_event"]) for line in lines if line["kind"] == "bar"],
+                         [(BTC, close_of(0)), (eth, close_of(1)), (BTC, close_of(5)), (BTC, close_of(7)),
+                          (eth, close_of(9))])
 
     def test_the_measures_window_is_read_in_utc(self):
         self.assertEqual([compare.instant(text) for text in ("2026-11-11", "2026-11-11T00:01:00Z",

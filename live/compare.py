@@ -82,10 +82,6 @@ class Market(Iterable[dict]):
         return (row for row in _rows(self.path) if all(test(row) for test in self.kept))
 
 
-def _where(rows: Iterable[dict], test: Callable[[Mapping], bool]) -> Iterable[dict]:
-    return rows.where(test) if isinstance(rows, Market) else [row for row in rows if test(row)]
-
-
 def _reports(evidence: Path) -> Path | None:
     """The newest native reports (reports-<ns>/): each process writes the whole run's cache."""
     found = [(int(path.name.split("-", 1)[1]), path) for path in evidence.glob("reports-*")
@@ -164,7 +160,7 @@ def segment(pack: Mapping, number: int | None) -> tuple[dict, dict]:
             row["result"] = shared.text(Decimal(row["result"]) - inherited)
     initialized = {event["client_order_id"] for event in pack["orders"] if event.get("type") == "OrderInitialized"
                    and item["start"] <= (event.get("ts_init") or 0) and (until is None or event["ts_init"] < until)}
-    return ({**pack, "events": lines, "market": _where(pack["market"], lambda row: inside(row.get("wall_ns"))),
+    return ({**pack, "events": lines, "market": pack["market"].where(lambda row: inside(row.get("wall_ns"))),
              "orders": [event for event in pack["orders"] if event.get("client_order_id") in initialized]},
             {"number": number, "of": len(found)})
 
@@ -177,7 +173,7 @@ def cut(pack: Mapping, until: int) -> dict:
         return ns is None or ns < until
 
     events = [row for row in pack["events"] if before(row, "minute_ns", "observed_ns")]
-    return {**pack, "events": events, "market": _where(pack["market"], lambda row: before(row, "ts_event", "wall_ns")),
+    return {**pack, "events": events, "market": pack["market"].where(lambda row: before(row, "ts_event", "wall_ns")),
             "orders": [event for event in pack["orders"] if before(event, "ts_init", "ts_event")]}
 
 
