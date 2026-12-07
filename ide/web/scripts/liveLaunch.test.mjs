@@ -1,7 +1,7 @@
 // The Live launch page: its rows (model/liveLaunch.ts) and its start, armed by one click and sent by a second.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hooks } from "./harness.mjs";
+import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveSettings", "model/liveTrading", "model/liveWallet"], packages: [] });
@@ -314,8 +314,7 @@ async function page(state) {
   } });
   return (props) => render(exports.LiveLaunch, props);
 }
-const all = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(all) : [node, ...all(node.props?.children)];
-const named = (tree, name) => all(tree).find((node) => node.type?.name === name);
+const named = (tree, name) => walk(tree).find((node) => node.type?.name === name);
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("the first click arms the start in place; the second starts the checked run with its source as the confirmation", async () => {
@@ -363,7 +362,7 @@ test("check account prepares the selected version on its contracts and asks for 
   const actions = { prepare: async (input) => { calls.push(`prepare ${input.candidate} ${input.symbols.join(",")} ${input.environment}`); return { outcome: "effect_recorded", target: { run_id: "web-check" } }; },
     preflight: async (id) => { calls.push(`preflight ${id}`); return { outcome: "effect_recorded", target: { run_id: id } }; }, start: async () => { calls.push("start"); } };
   const props = { version: "rsi@4", view: view(), actions };
-  const button = (tree) => all(tree).find((node) => node.type?.name === "FormButton" && /Check/.test(String(node.props.children)));
+  const button = (tree) => walk(tree).find((node) => node.type?.name === "FormButton" && /Check/.test(String(node.props.children)));
   button(render(props)).props.onClick();
   await settle();
   assert.deepEqual(calls, ["prepare rsi@4 BTCUSDT live", "preflight web-check"]);
