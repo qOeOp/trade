@@ -42,7 +42,7 @@ from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
 from market.universe import selection
-from paper.recovery import bind, identity as recovery_identity, launched, serialized
+from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
 
 
 # A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP (user's choice,
@@ -485,8 +485,12 @@ def seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None = Non
     """paper seal: capture an ended run into the Paper database, then remove its containers and network. The funding
     settlements Binance published for it are read first, without the lifecycle lock (#4787: one request per contract
     and page of MARK minutes, too many to read while the lock keeps other operations waiting); the capture under the
-    lock reads only those its run's directory asks for beyond them."""
-    return _seal(profile, paper_id, start_error, None if start_error else _published(profile, paper_id))
+    lock reads only those its run's directory asks for beyond them. A run's own lock, held from that read to the seal,
+    has a second seal of it wait and then find it sealed instead of reading them again."""
+    if start_error:  # under start's lifecycle lock, which the run's own lock is never taken inside
+        return _seal(profile, paper_id, start_error, None)
+    with operation(profile, f"paper-seal-{paper_id}"):
+        return _seal(profile, paper_id, None, _published(profile, paper_id))
 
 
 def _published(profile: db.LedgerProfile, paper_id: int) -> dict[tuple, list] | None:

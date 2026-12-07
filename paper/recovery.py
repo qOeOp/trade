@@ -24,19 +24,20 @@ LOCAL = threading.local()
 WAIT_SECONDS = 120  # how long a lifecycle operation waits for another to release the lock
 
 
-def lock_name(profile: db.LedgerProfile) -> str:
-    return f"{profile.database}/paper-lifecycle"
+def lock_name(profile: db.LedgerProfile, part: str = "paper-lifecycle") -> str:
+    return f"{profile.database}/{part}"
 
 
 @contextmanager
-def operation(profile: db.LedgerProfile):
-    key = (str(profile.service_root.resolve()), profile.database)
-    held: set[tuple[str, str]] = getattr(LOCAL, "held", set())
+def operation(profile: db.LedgerProfile, part: str = "paper-lifecycle"):
+    """Hold the profile's lock `part`: the lifecycle lock, or another one a lifecycle operation takes before it."""
+    key = (str(profile.service_root.resolve()), profile.database, part)
+    held: set[tuple[str, str, str]] = getattr(LOCAL, "held", set())
     if key in held:
         yield
         return
     with db.connect(profile, "reader") as conn:
-        name = lock_name(profile)
+        name = lock_name(profile, part)
         if conn.rows("SELECT GET_LOCK(%s, %s)", (name, WAIT_SECONDS)) != [(1,)]:
             raise refuse("PAPER_LIFECYCLE_BUSY", "another Paper lifecycle operation is still in progress")
         LOCAL.held = held | {key}
