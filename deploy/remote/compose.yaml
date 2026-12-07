@@ -8,8 +8,8 @@ x-journald: &journald
   options: {tag: "{{.Name}}"}
 
 services:
-  # The release plane runs the Web, its Agent and the Paper controller (install-release.sh); a whole-project
-  # `up` must not start a second Agent writer or Paper controller beside them.
+  # The release plane runs the Web and the Paper controller (install-release.sh) and no Agent; a whole-project
+  # `up` must not start an IDE with an Agent writer or a second Paper controller beside them.
   ide:
     profiles: [workstation]
   ledger:
