@@ -3,7 +3,7 @@ name: ide-image
 # The trade IDE service image, the image of the same compose project's ledger service and paper daemon
 # (the Dockerfile's `service` target) and its Docker API proxy (`docker-api`) are built here, never on a
 # workstation: the graph it serves names the product commit it was drawn with, so the image must hold
-# exactly a commit of this repository. A main build moves the `main` tag forward; a pull request build gets a `pr-N` tag. Every
+# exactly a commit of this repository. A main build is named by its `sha-REV` index only; a pull request build also gets a `pr-N` tag. Every
 # image carries that commit in org.opencontainers.image.revision.
 
 on:
