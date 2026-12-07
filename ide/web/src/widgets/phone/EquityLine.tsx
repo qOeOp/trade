@@ -3,7 +3,7 @@ import { AreaSeries, createChart, LineStyle, type IChartApi, type ISeriesApi, ty
 import { canvasColor, canvasTint } from "../../theme/roles";
 import { useResolvedTheme } from "../../state/theme";
 import { useTimeZone } from "../../state/timeZone";
-import { afterFonts, chartLook, priceFormat } from "../paper/chartTheme";
+import { afterFonts, chartLook, priceFormat } from "../charts/chartTheme";
 
 /** A level on the line's value axis: the budget or the start, and the loss threshold in loss's colour. */
 export type Level = { value: number; title: string; loss?: boolean };

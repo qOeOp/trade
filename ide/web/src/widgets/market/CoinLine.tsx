@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { ColorType, createChart, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useResolvedTheme } from "../../state/theme";
 import { canvasColor } from "../../theme/roles";
-import { afterFonts, chartLook, chartOptions, priceFormat, seriesColors } from "../paper/chartTheme";
+import { afterFonts, chartLook, chartOptions, priceFormat, seriesColors } from "../charts/chartTheme";
 
 /** Decimals that show a price to four significant figures. */
 const places = (price: number) => Math.min(8, Math.max(0, 3 - Math.floor(Math.log10(Math.abs(price) || 1))));

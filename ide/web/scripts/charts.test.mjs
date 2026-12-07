@@ -5,7 +5,7 @@ import { loader, namespace } from "./load.mjs";
 
 // A trade picked in a table: the span the chart moves to around it (spanMark's `around`). Pure: nothing is drawn.
 {
-  const { around } = await namespace("widgets/paper/spanMark.ts");
+  const { around } = await namespace("widgets/charts/spanMark.ts");
   const DAY = 86_400, days = Array.from({ length: 400 }, (_, i) => 1_700_006_400 + i * DAY);
 
   test("a trade inside one day shows twenty days either side, the day it closed in view", () => {
@@ -25,9 +25,9 @@ import { loader, namespace } from "./load.mjs";
   });
 }
 
-// The candle chart's period pin (widgets/paper/candleView.ts): a pinned period survives any zoom, Auto re-picks.
+// The candle chart's period pin (widgets/charts/candleView.ts): a pinned period survives any zoom, Auto re-picks.
 {
-  const { periodFor, pin, pinned, settledPeriod, PERIODS, periodName } = await namespace("widgets/paper/candleView.ts");
+  const { periodFor, pin, pinned, settledPeriod, PERIODS, periodName } = await namespace("widgets/charts/candleView.ts");
 
   test("a pinned period stays after a zoom that Auto would regroup", () => {
     const range = { from: 0, to: 400 };
@@ -53,7 +53,7 @@ import { loader, namespace } from "./load.mjs";
 }
 
 // Every series primitive on the charts takes the chart, series and redraw it is attached with, lets them go when
-// detached, and draws its pane views at their layers in the pane's bitmap scope (widgets/paper/primitive.ts).
+// detached, and draws its pane views at their layers in the pane's bitmap scope (widgets/charts/primitive.ts).
 {
   const { namespace } = loader();
   const none = () => null;
@@ -72,7 +72,7 @@ import { loader, namespace } from "./load.mjs";
   ];
 
   for (const [file, name, args, layers] of PRIMITIVES) {
-    const Primitive = (await namespace(`widgets/paper/${file}.ts`))[name];
+    const Primitive = (await namespace(`widgets/charts/${file}.ts`))[name];
     test(`${name} keeps what it is attached with until detached, and draws at its layers`, () => {
       const primitive = new Primitive(...args), chart = {}, series = {}, requestUpdate = () => {};
       primitive.attached({ chart, series, requestUpdate });
@@ -93,9 +93,9 @@ import { loader, namespace } from "./load.mjs";
 }
 
 // A contract chart's price levels stack inside the pane, clear of a live last price's countdown, and a last price off the scale is
-// pinned with an arrow to it (widgets/paper/levels.ts).
+// pinned with an arrow to it (widgets/charts/levels.ts).
 {
-  const { Levels } = await loader({ packages: [] }).namespace("widgets/paper/levels.ts");
+  const { Levels } = await loader({ packages: [] }).namespace("widgets/charts/levels.ts");
   const FOOT = 300;
   const level = (price, edge) => ({ id: `l${price}`, price, color: "", parts: [], pinned: "", axis: `${price}`, tag: "", tagText: "", line: true,
     ...(edge ? { edge: { tag: "e", tagText: "e" } } : {}) });

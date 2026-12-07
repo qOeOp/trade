@@ -1,7 +1,7 @@
 // A backtest's equal-weight basket beside its equity: the report's `basket` (report/measures.py basket_path,
 // read from the market for the run's days, never stored) compounded a day at a time (model/backtest.ts),
-// carried onto the joined line (widgets/paper/equityStretches.ts) and read out in the real legend
-// (widgets/paper/EquityLegend.tsx) with its toggle.
+// carried onto the joined line (widgets/charts/equityStretches.ts) and read out in the real legend
+// (widgets/charts/EquityLegend.tsx) with its toggle.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -11,8 +11,8 @@ import { loader, namespace as alone } from "./load.mjs";
 
 const { namespace } = loader();
 const { backtest } = await namespace("model/backtest.ts");
-const stretches = await namespace("widgets/paper/equityStretches.ts");
-const { EquityLegend } = await alone("widgets/paper/EquityLegend.tsx", { stubs: { "state/timeZone": { useTimeZone: () => "UTC" } } });
+const stretches = await namespace("widgets/charts/equityStretches.ts");
+const { EquityLegend } = await alone("widgets/charts/EquityLegend.tsx", { stubs: { "state/timeZone": { useTimeZone: () => "UTC" } } });
 
 const DAY = 86_400, D0 = Date.UTC(2026, 8, 1) / 1000;
 const NOTE = "The basket is the equal weight of the month's universe members among the contracts the market directory holds.";
@@ -63,7 +63,7 @@ test("the legend offers the basket with its return under the pointer, and says w
 });
 
 test("alpha and beta the market does not cover keep their card, with the report's reason", async () => {
-  const { MarketExposure } = await alone("widgets/paper/MarketExposure.tsx", { stubs: { "ui/Section": { Section: ({ title, children }) => createElement("section", null, title, children) } } });
+  const { MarketExposure } = await alone("widgets/analytics/MarketExposure.tsx", { stubs: { "ui/Section": { Section: ({ title, children }) => createElement("section", null, title, children) } } });
   const gap = { value: null, null_reason: "MARKET_RETURNS_INCOMPLETE: no basket return on 2022-01-01" };
   const b = backtest({ ...report(null), slices: [{ id: "market_exposure", measures: { beta_basket: gap, alpha_basket: gap, beta_btc: gap, alpha_btc: gap } }] });
   const text = renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(MarketExposure, { rows: b.exposures }))).split(/<[^>]*>/).join("");

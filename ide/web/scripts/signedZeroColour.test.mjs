@@ -29,7 +29,7 @@ test("the phone's change capsule: an amount or ratio that reads as zero is untin
 });
 
 test("the profit and loss card's return reads 0.00% with no arrow or colour", async () => {
-  const { PnlBridge } = await namespace("widgets/paper/Bridge.tsx");
+  const { PnlBridge } = await namespace("widgets/analytics/Bridge.tsx");
   const card = (ret, net) => html(createElement(PnlBridge, { a: { starting: 10000, equity: 10000 + net, net, ret, gross: 0, fees: 0, funding: 0, open: 0, drawdown: null, maxDrawdown: null, path: [] },
     b: { trades: [], gross: 0, costs: [], net, dp: 2 } }));
   const zero = card(-0.0000001, -0.001);

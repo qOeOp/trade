@@ -1,8 +1,8 @@
 // Paper runs: how one ended (model/ending.ts), the chain rule (model/chain.ts), which run and stage the Runs
 // page shows (model/stage.ts), the joined journal and account (model/joined.ts), what a pause between two
 // runs does to the fills, spans and trades read from it, a backtest read from its report
-// (model/backtest.ts), a version's backtest and chains drawn as one line (widgets/paper/equityStretches.ts),
-// a backtest's stretch on a contract chart (widgets/paper/backtestCandles.ts, candleView.ts) and a strategy's
+// (model/backtest.ts), a version's backtest and chains drawn as one line (widgets/charts/equityStretches.ts),
+// a backtest's stretch on a contract chart (widgets/charts/backtestCandles.ts, candleView.ts) and a strategy's
 // runs read as one history (model/paperHistory.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -19,8 +19,8 @@ const held = await namespace("model/held.ts");
 const { stoppedPositions, observedCloses } = await namespace("model/stoppedPositions.ts");
 const { waitingUntil, waitingText, observedThrough } = await namespace("model/observation.ts");
 const { trades, holdings } = await namespace("model/trades.ts");
-const { tradeBoxes } = await namespace("widgets/paper/tradeBoxes.ts");
-const { eventsOf } = await namespace("widgets/paper/candleEvents.ts");
+const { tradeBoxes } = await namespace("widgets/charts/tradeBoxes.ts");
+const { eventsOf } = await namespace("widgets/charts/candleEvents.ts");
 const stage = await namespace("model/stage.ts");
 const { resolveRunSelection } = await namespace("model/runSelection.ts");
 const history = await namespace("model/paperHistory.ts");
@@ -55,10 +55,10 @@ test("Runs selection preserves empty Live and the existing backtest fallback", (
   assert.equal(switched.trial, trial);
   assert.equal(resolveRunSelection({ ...inputs, version: null, choice: {} }).stage, null);
 });
-const stretches = await namespace("widgets/paper/equityStretches.ts");
+const stretches = await namespace("widgets/charts/equityStretches.ts");
 const { stretchesOf } = await namespace("model/stretches.ts");
-const { downsOf, downSlots } = await namespace("widgets/paper/downLook.ts");
-const { withDowns, resample, STEPS } = await namespace("widgets/paper/equityResolution.ts");
+const { downsOf, downSlots } = await namespace("widgets/charts/downLook.ts");
+const { withDowns, resample, STEPS } = await namespace("widgets/charts/equityResolution.ts");
 
 test("20261106-04: an empty middle run cannot duplicate or reverse downtime slots", () => {
   const t = Date.UTC(2026, 9, 31, 10) / 1000;
@@ -90,9 +90,9 @@ test("a minute inside a downtime takes no slot of its own", () => {
 });
 const { backtest, cyclesHeld } = await namespace("model/backtest.ts");
 const readings = await namespace("model/equityReadings.ts");
-const { leadOf } = await namespace("widgets/paper/backtestCandles.ts");
-const { dayFloor, periodFor, respaced } = await namespace("widgets/paper/candleView.ts");
-const { EquityExtras } = await namespace("widgets/paper/equityExtras.ts");
+const { leadOf } = await namespace("widgets/charts/backtestCandles.ts");
+const { dayFloor, periodFor, respaced } = await namespace("widgets/charts/candleView.ts");
+const { EquityExtras } = await namespace("widgets/charts/equityExtras.ts");
 
 test("20261106-03: exposure autoscale accepts an empty visible price range", () => {
   let provider;
@@ -668,7 +668,7 @@ test("a day's candle settles no narrower than 4 px, so what does not fit scrolls
 });
 
 test("the drawdown floor's close steps run together into one slope; a lone step and one in from off the plot stay square", async () => {
-  const { stepVertices } = await namespace("widgets/paper/stepLine.ts");
+  const { stepVertices } = await namespace("widgets/charts/stepLine.ts");
   assert.deepEqual(stepVertices([[0, 50], [10, 50], [20, 40], [40, 40]], 8), [[0, 50], [20, 50], [20, 40], [40, 40]], "a lone step");
   assert.deepEqual(stepVertices([[0, 50], [20, 48], [24, 45], [27, 41], [60, 41], [80, 30], [90, 30]], 8),
     [[0, 50], [20, 50], [27, 41], [80, 41], [80, 30], [90, 30]], "three steps 4 and 3 px apart are one slope from the first's foot to the last's top");

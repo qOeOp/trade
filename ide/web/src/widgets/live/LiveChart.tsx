@@ -7,7 +7,7 @@ import { liveChart, liveLevel } from "../../model/liveChart";
 import type { Held, PriceLine } from "../../model/paper";
 import { liveSnapshot } from "../../model/runSnapshot";
 import type { LiveRun } from "../../model/liveTrading";
-import { CandleChart } from "../paper/CandleChart";
+import { CandleChart } from "../charts/CandleChart";
 
 const NONE: never[] = [];
 const MINUTE = 60_000;

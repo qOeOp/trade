@@ -86,9 +86,9 @@ async function chart(data) {
     "state/atom": { useAtom: () => "trades" }, "state/compare": { useComparison: () => null }, "state/paperStream": { tradesTab: {} },
     "state/backtest": { backtestNote: () => null }, "state/backtestBars": { barsNote: () => null, useBacktestBars: () => null, useBuyAndHold: () => ({ closes: null, note: null }) },
     "ui/Missing": { ChartSkeleton: ({ note }) => createElement("p", null, note) }, "ui/TextButton": { TextButton: empty },
-    "widgets/paper/CandleChart": { CandleChart: ({ symbol, bars: drawn }) => createElement("p", null, `${drawn.length} ${symbol} bars drawn`) },
-    "widgets/paper/EquityChart": { EquityChart: empty }, "widgets/paper/backtestCandles": { leadOf: () => null },
-    "widgets/paper/equityStretches": { continuous: () => null, stretchName: () => "" }, "widgets/paper/ChartSwitches": { ChartSwitches: empty }, "widgets/paper/Observation": { Observation: empty },
+    "widgets/charts/CandleChart": { CandleChart: ({ symbol, bars: drawn }) => createElement("p", null, `${drawn.length} ${symbol} bars drawn`) },
+    "widgets/charts/EquityChart": { EquityChart: empty }, "widgets/charts/backtestCandles": { leadOf: () => null },
+    "widgets/charts/equityStretches": { continuous: () => null, stretchName: () => "" }, "widgets/charts/ChartSwitches": { ChartSwitches: empty }, "widgets/paper/Observation": { Observation: empty },
   } });
   return renderToStaticMarkup(createElement(ChartCard, { version: "pool@20", run: run2, view: data.view, s: data.s, a: data.a, fills: data.fills,
     stretches: data.stretches, targets: { limit: null, annual: null }, trial: null, backtest: null, testing: false, paper: null }));

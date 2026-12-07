@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { namespace } from "./load.mjs";
 
 const model = await namespace("model/liveChart.ts"), { liveChart } = model;
-const { chartLevels } = await namespace("widgets/paper/chartLevels.ts");
+const { chartLevels } = await namespace("widgets/charts/chartLevels.ts");
 
 const MIN = 60_000, T = Date.UTC(2026, 10, 6, 20, 3), ns = (ms) => String(BigInt(ms) * 1_000_000n);
 const order = (type, ms, extra = {}) => ({ event_type: type, ts_event: ns(ms), observed_ns: ns(ms + 40), event_ref: { source: "native", cursor: `${type}:${ms}` },

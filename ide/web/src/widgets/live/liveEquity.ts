@@ -2,9 +2,9 @@
 // a minute (engine/live_session.py record_minute), with the pace the minimum annual return asks for from the budget
 // over the time the run has run. A minute whose result is unknown (a position open without a price) is left
 // out, so the line runs across it.
-import type { Equity } from "../paper/EquityReading";
-import { withDowns } from "../paper/equityResolution";
-import { entryLows, stretchPoints, type Line } from "../paper/equityStretches";
+import type { Equity } from "../charts/EquityReading";
+import { withDowns } from "../charts/equityResolution";
+import { entryLows, stretchPoints, type Line } from "../charts/equityStretches";
 import { fixed } from "../../lib/paperApi";
 import { YEAR_S } from "../../lib/time";
 import type { LiveRun } from "../../model/liveTrading";

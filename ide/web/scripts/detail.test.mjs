@@ -154,11 +154,11 @@ import { loader, namespace } from "./load.mjs";
       "ui/Eased": { Eased: pass },
       "ui/Missing": { Skeleton: empty },
       "ui/Section": { CardGroup: pass, Section: pass },
-      "widgets/paper/Calendar": { Calendar: empty },
-      "widgets/paper/Bridge": { PnlBridge: ({ b }) => { drawn = b; return null; } },
-      "widgets/paper/MarketExposure": { MarketExposure: empty, PeriodsAndRegimes: empty },
-      "widgets/paper/Reliability": { CostsAndCapacity: empty, Reliability: empty },
-      "widgets/paper/Performance": { Performance: empty },
+      "widgets/analytics/Calendar": { Calendar: empty },
+      "widgets/analytics/Bridge": { PnlBridge: ({ b }) => { drawn = b; return null; } },
+      "widgets/analytics/MarketExposure": { MarketExposure: empty, PeriodsAndRegimes: empty },
+      "widgets/analytics/Reliability": { CostsAndCapacity: empty, Reliability: empty },
+      "widgets/analytics/Performance": { Performance: empty },
     } }).namespace("widgets/detail/StagePerformance.tsx");
     renderToStaticMarkup(createElement(StagePerformance));
     assert.deepEqual(drawn.trades.map((s) => [s.key, s.value]), [["win:BTCUSDT", 30], ["other", 20]]);
