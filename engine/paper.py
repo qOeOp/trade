@@ -460,10 +460,8 @@ def release_before(value) -> None:
     """A data event is being dispatched, so the live runner has processed every execution event and command queued
     before it (the module docstring): run every strategy's held data callbacks but those of this same dispatch, in
     the order they came. One that raises was recorded by its guard and does not stop the rest."""
-    if not HOLDING:  # every mark and funding update of every contract comes here (#4785)
-        return
     dispatch, due = dispatch_of(value), []
-    for key, strategy in list(HOLDING.items()):
+    for key, strategy in list(HOLDING.items()):  # not every source: every contract's mark and funding come here
         held = strategy._paper_held
         if held and any(item[1] != dispatch for item in held):
             due += [(item, strategy) for item in held if item[1] != dispatch]
@@ -1082,9 +1080,7 @@ def resumed_at(output: Path) -> list[int]:
     """The wall times of the run's `resumed` lines in its journal."""
     found = []
     with (output / "events.jsonl").open("rb") as stream:
-        for raw in stream:
-            if b'"resumed"' not in raw:  # the stop reads this before its final cut: parse only candidates (#4784)
-                continue
+        for raw in filter(lambda raw: b'"resumed"' in raw, stream):  # read before the pause's final cut
             try:
                 line = json.loads(raw)
             except ValueError:  # an interrupted line
