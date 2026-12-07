@@ -350,7 +350,8 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
             if loaded.warmup else [],
             data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                          time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-                                         validate_data_sequence=account["validate_data_sequence"]),
+                                         validate_data_sequence=account["validate_data_sequence"],
+                                         time_bars_build_delay=run.history.BUILD_DELAY_US),
             risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"])),
         chunk_size=chunk, dispose_on_completion=False)
     node = BacktestNode([config])

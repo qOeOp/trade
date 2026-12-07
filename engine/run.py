@@ -621,8 +621,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
 
 
 def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
-    """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
-    shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
+    """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end and then
+    the build delay past it; a shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
@@ -638,7 +638,8 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
             else:
                 following = event
                 break
-        end = chunk[-1].ts_init if following is not None else None
+        last = chunk[-1].ts_init
+        end = last if following is not None else None
         engine.add_data(chunk, None, False, True)
         engine.run(start, end, RUN_ID, True)
         engine.clear_data()
@@ -646,6 +647,9 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
         if SHUTDOWN or strategy_runtime.BREACHES:
             return consumed
         start = end
+    # The delayed build of the buckets that end at the last event (engine.history.BUILD_DELAY_US), as Paper and
+    # Live, whose clocks run on, deliver it.
+    engine.run(last, last + history.BUILD_DELAY_US * 1000, RUN_ID, True)
     engine.end()
     return consumed
 
@@ -798,6 +802,9 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
             time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
             time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
             validate_data_sequence=account["validate_data_sequence"],
+            # Paper and Live build an aggregation this long after its bucket's end (engine.history), and rc7 stamps
+            # the bar then: the replay builds and stamps it as they do (#4825).
+            time_bars_build_delay=history.BUILD_DELAY_US,
         ),
         risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
         # Declared history and aggregation warm-ups are requested from the export and the derived bars.

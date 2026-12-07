@@ -136,7 +136,8 @@ Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_AD
 delivery not done by T + 45 s is `WARMUP_TIMEOUT`; no order can go out before the warm-up ends. Paper
 refuses the run and Live stops it. A live aggregation closes on a timer, but the bucket's last Binance minute
 arrives after the bucket's end (up to 0.47 s in 84 minutes of trials), so Paper and Live build it 5 s later
-(`history.BUILD_DELAY_US`); rc7 then stamps it at the bucket's end plus 5 s, not at the end as a replay does.
+(`history.BUILD_DELAY_US`), and rc7 stamps it then, at the bucket's end plus 5 s. A replay builds and stamps it
+the same, and runs its clock the delay past its last event to build the buckets that end there.
 
 Paper and Live also check the contract's terms against the market's (`engine.config.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the

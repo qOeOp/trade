@@ -8,8 +8,9 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
   the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted).
-- `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (Paper and Live
-  build their aggregations with history.BUILD_DELAY_US).
+- `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (the replay, Paper
+  and Live build their aggregations with history.BUILD_DELAY_US), and a run that ends at a bucket's last bar builds
+  that bucket only if its clock goes on past the delay (engine.run.stream).
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -34,7 +35,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 from engine import history, unsent
 from engine.live_records import strategy_ids
 from engine.live_session import Session
-from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
+from engine.run import ACCOUNT_CONTRACT, add_venue, stream, with_margins
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
 
 GATE = ExecAlgorithmId("TEST-GATE")
@@ -67,7 +68,7 @@ class Script(Strategy):
 
 
 def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrument=INSTRUMENT, build_delay=0,
-           script=Script, algorithm=None, commander=None):
+           script=Script, algorithm=None, commander=None, streamed=False):
     """(fills as (side, quantity, price), orders as (type, status, quantity), the source) of a replay of `bars` flat
     one-minute bars of `volume`."""
     account = ACCOUNT_CONTRACT
@@ -86,9 +87,13 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
         source = script(act)
         engine.add_strategy(source)
         prices = [Price.from_str(value) for value in FLAT]
-        engine.add_data([Bar(BAR_TYPE, *prices, Quantity.from_str(volume), START + index * BAR_NS,
-                             START + index * BAR_NS) for index in range(1, bars + 1)])
-        engine.run()
+        data = [Bar(BAR_TYPE, *prices, Quantity.from_str(volume), START + index * BAR_NS, START + index * BAR_NS)
+                for index in range(1, bars + 1)]
+        if streamed:
+            stream(engine, data, 4)
+        else:
+            engine.add_data(data)
+            engine.run()
         fills = [(str(row["order_side"]).rsplit(".", 1)[-1], row["last_qty"], row["last_px"])
                  for row in engine.generate_fills_report().reset_index().to_dict("records")]
         orders = [(order.order_type.name, order.status.name, str(order.quantity)) for order in engine.cache.orders()]
@@ -278,6 +283,13 @@ class AggregationTests(unittest.TestCase):
         delay_ns = history.BUILD_DELAY_US * 1000
         self.assertEqual(replay(bars=12, build_delay=history.BUILD_DELAY_US)[2].aggregated,
                          [5 * minute + delay_ns, 10 * minute + delay_ns])
+
+    def test_the_replays_stream_builds_the_bucket_that_ends_at_its_last_bar_as_paper_does(self):
+        """A run without the build delay's tail ends at its last bar and never builds that bucket (#4825)."""
+        delay_ns = history.BUILD_DELAY_US * 1000
+        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US)[2].aggregated, [5 * BAR_NS + delay_ns])
+        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US, streamed=True)[2].aggregated,
+                         [5 * BAR_NS + delay_ns, 10 * BAR_NS + delay_ns])
 
 
 class MarginTests(unittest.TestCase):
