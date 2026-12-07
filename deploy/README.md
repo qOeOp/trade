@@ -193,7 +193,9 @@ deploy/update.sh           # staging: deploy/update.sh --channel main
 ```
 
 It refuses while Paper is not idle (a running Paper runner container, or a `paper compare` in paper), since the
-restarts below would interrupt them, except for the runs a new data generation ends (below). Otherwise it names the newest admitted version's images in `.env`
+restarts below would interrupt them, except for the runs a new data generation ends (below). While the channel withholds the
+version a service runs (a check on its commit is still running or failed), it holds and changes nothing, as the
+release host does (a pending cutover still goes on), rather than moving back to the version before (`--revision` names one). Otherwise it names the newest admitted version's images in `.env`
 (`deploy/images.py`) and keeps that version's own `compose.yaml` (not the checkout's, which may be ahead of the
 images) with the three images it admitted at `$TRADE_DATA/deploy/<revision>/`. It prints each service's state, image
 revision, the definition it was created from and whether `up -d` will recreate it, and flags a service built from a

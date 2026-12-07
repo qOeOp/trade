@@ -30,7 +30,7 @@ import time
 import urllib.request
 
 from . import generation
-from .images import CHANNELS, architecture_of, channel_source, resolve, write_env, write_file
+from .images import CHANNELS, architecture_of, channel_source, records, resolve, withheld, write_env, write_file
 from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, runner_names, schema_check
 from .release_host import Registry
 
@@ -495,6 +495,15 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     running = services(docker)
     with tempfile.TemporaryDirectory() as state:
         source, branch = channel_source(Path(state) / "source", args.channel)
+        # As the release host holds (deploy/source.py choose): while the channel withholds the version this
+        # workstation runs, the newest admitted record is an older version, not the next one.
+        # A pending cutover goes on below: holding would leave it half done.
+        held = set() if args.revision or (Path(data) / "deploy" / generation.JOURNAL).exists() else (
+            withheld(records(source, branch)) & {item["revision"] for item in running.values()})
+        if held:
+            print(f"{branch} withholds {', '.join(sorted(held))}, which this workstation runs: holding until it is "
+                  "admitted again (--revision moves to a named version)", flush=True)
+            return 0
         sha, values = resolve(source, Registry(), architecture, args.revision, branch)
         text = source.git("show", f"{sha}:deploy/compose.yaml", raw=True)
         known = {item["revision"] for item in running.values() if item["revision"]}
