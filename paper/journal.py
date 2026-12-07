@@ -333,8 +333,10 @@ def missing_bars(journal: Journal) -> int:
 
 
 def _readings(row: dict, lines: list[dict], unreadable: int) -> dict:
-    path, funding = run_journal.equity_path(lines)
-    found = run_journal.readings(row, lines, unreadable, None, None, None, path_and_funding=(path, funding))
+    read = run_journal.Reading.of(lines)  # one pass over the lines, for both (#4786)
+    path, funding = run_journal.equity_path(read)
+    found = run_journal.readings(row, read, unreadable, None, None, None, path_and_funding=(path, funding),
+                                 bars_counted=True)
     return {key: found[key] for key in ("total_return", "max_drawdown", "final_equity_usdt", "funding_usdt",
                                         "fills", "orders_submitted", "positions_closed",
                                         "protection_gaps", "started_ns")} | {

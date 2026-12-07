@@ -317,7 +317,7 @@ class ReadingTests(unittest.TestCase):
         kept = [json.loads(raw) for name in sorted(first) if name.startswith("events/")
                 for raw in gzip.decompress(first[name]).splitlines()]
         self.assertEqual(kept, lines)
-        self.assertEqual(run_journal.sealed_journal(first), lines, "CF-24: the one decoder gives the captured journal back")
+        self.assertEqual(list(run_journal.JournalFile(first)), lines, "CF-24: the one decoder gives the captured journal back")
         self.assertEqual(json.loads(first["seal.json"])["unreadable_journal_lines"], 1)
         with mock.patch.object(run_journal, "JOURNAL_BLOCK_BYTES", 64):  # the sealed stream's blocks (#4614)
             self.assertEqual([item for block in run_journal.sealed_blocks(first)
@@ -326,7 +326,8 @@ class ReadingTests(unittest.TestCase):
         with mock.patch.object(run_journal, "sealed_blocks", wraps=run_journal.sealed_blocks) as decoded, \
                 mock.patch.object(paper, "paper_files", return_value=first) as read:
             compared = comparison._journal(mock.Mock(), 1)
-        self.assertEqual((compared, decoded.call_count), (lines, 1), "the comparison reads the journal through the one decoder")
+            self.assertEqual((list(compared), list(compared), decoded.call_count), (lines, lines, 2),
+                             "the comparison reads the journal through the one decoder, again on each pass (#4783)")
         self.assertEqual(read.call_args.args[1:], (1, "events/"))
 
     def test_a_seal_reads_the_journal_in_blocks_without_holding_it(self):

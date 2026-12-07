@@ -363,6 +363,9 @@ def _alone(group: Mapping, sides: tuple[str, ...]) -> bool:
 
 SPAN = ("bars", "first_ts_event", "last_ts_event")
 DIGEST = (*SPAN, "sha256")
+# The market rows run_record keeps, by kind, and the key it keeps each under.
+RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_event": "kline_events", "kline_socket": "kline_sockets",
+                "late_aggregate": "late_aggregates", "metrics": "metrics", "metrics_unsubscribed": "metrics"}
 
 
 def run_record(market: Iterable[Mapping], **run) -> dict:
@@ -370,16 +373,15 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     evidence pack; other rows are passed over), and `run`'s own parts as given: side_starts (its processes' starts),
     events (its native order events), settlements, equity, taken, terms, fees, and Paper's held, interrupted, paused
     and unbooked (its settlements: its account booked none) or Live's gate."""
-    rows = list(market)
+    kept: dict[str, list[Mapping]] = {"bars": [], "warmup": [], "kline_events": [], "kline_sockets": [],
+                                      "late_aggregates": [], "metrics": []}
+    for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
+        if (into := RECORD_KINDS.get(row["kind"])) is not None:
+            kept[into].append(row)
     warmup: dict[str, dict[str, dict]] = {}
-    for row in rows:
-        if row["kind"] == "warmup":
-            warmup.setdefault(row["instrument_id"], {})[row["period"]] = {key: row.get(key) for key in DIGEST}
-    return {"bars": [row for row in rows if row["kind"] == "bar"], "warmup": warmup,
-            "kline_events": [row for row in rows if row["kind"] == "kline_event"],
-            "kline_sockets": [row for row in rows if row["kind"] == "kline_socket"],
-            "late_aggregates": [row for row in rows if row["kind"] == "late_aggregate"],
-            "metrics": [row for row in rows if row["kind"] in ("metrics", "metrics_unsubscribed")], **run}
+    for row in kept.pop("warmup"):
+        warmup.setdefault(row["instrument_id"], {})[row["period"]] = {key: row.get(key) for key in DIGEST}
+    return {**kept, "warmup": warmup, **run}
 
 
 def bars(run_bars: list[dict], archive: Mapping[str, list[list]], start: int, end: int,
@@ -590,7 +592,7 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
     look-ahead suspect, or the earlier difference it follows. `held`: when a Paper run of a source without the
     recovery protocol was first held (engine.paper_session; its first `resumed`): from then on it sent no entry and
     withdrew those it had, so a group that reaches past it may differ for that. `interrupted`: per contract, the
-    [from, to) of the interruptions it was held over (paper.compare.interruptions); for a group reaching past `held`,
+    [from, to) of the interruptions it was held over (paper.compare.parts); for a group reaching past `held`,
     the bars missing there are the hold's, not `missing_bar` evidence (every resume misses at least one).
     `unbooked`: the settlements a Paper run's account did not book, `steps` its contracts' size increments
     (_unbooked_size)."""
