@@ -15,7 +15,8 @@ from .telegram import RETRIED, Failure, settings, telegram
 
 
 # What it may quote from the last output of market-import's health check (market/follow.py check), the one check
-# that prints only its own reason: words, numbers, kinds and scopes.
+# that prints only its own reason, and from a Paper run's in-run comparison (replay.rerun.divergence): words,
+# numbers, kinds and scopes.
 HEALTH_TEXT = re.compile(r"[A-Za-z0-9_.@:+/(),; -]{1,300}\Z")
 QUOTED_HEALTH = frozenset({"market-import"})
 # A sealed Paper run that ended by itself is noticed for a day after its end: older ends were sealed before this
@@ -41,7 +42,8 @@ class Notices:
     answer, or whose Live control or Paper controller is not healthy behind it; a ledger or market-import
     container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
     stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
-    held with a position no working stop protects (paper.serve unprotected), or that ended by itself (a refusal, a
+    held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a UTC day
+    boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
     runner exit, a stop the user did not ask for); a research ledger whose publish has failed
     for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new
     data generation, whose line's ledger replaced main); a compose service that does not follow the
@@ -145,6 +147,22 @@ class Notices:
                         else f"Paper run {paper_id}{named} is running but its first bar has not come {minutes} "
                         "minutes after its scheduled start. Its runner is up and its data never started; see the "
                         "Paper page and the runner log.")
+                parity = run.get("parity") or {}
+                boundary = parity.get("boundary") if isinstance(parity.get("boundary"), str) and \
+                    NOTICE_TEXT.fullmatch(parity["boundary"]) else "a day boundary"
+                if parity.get("state") == "diverged":  # Gate B (paper.parity)
+                    why = parity.get("reason")
+                    why = why if isinstance(why, str) and HEALTH_TEXT.fullmatch(why) else "a difference with no known cause"
+                    paper[f"paper:{paper_id}:diverged"] = (
+                        f"Paper run {paper_id}{named} decides unlike its replay up to {boundary}: {why}. It keeps "
+                        "running; see the Paper page and the comparison.")
+                failures = parity.get("failures")
+                # Two failed tries in a row (hourly retries included), or a boundary passed waiting for memory.
+                if type(failures) is int and (parity.get("state") == "failed" and failures >= 2 or
+                                              parity.get("state") == "waiting" and failures >= 1):
+                    paper[f"paper:{paper_id}:parity-failed"] = (
+                        f"Paper run {paper_id}{named} could not be compared with its replay {failures} times in a row "
+                        f"(last at {boundary}): nothing checks it decides as its replay does; see the Paper page.")
                 for position in run.get("unprotected") or ():
                     # Held after an interruption with no working stop: kept held, named at once (user 2026-11-17).
                     position = position if isinstance(position, str) and NOTICE_TEXT.fullmatch(position) else "other"

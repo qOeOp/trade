@@ -6,6 +6,10 @@ contract's starting balance and the interval its runner received bars for, warme
 only the market day from the caller; it is no trial and writes nothing to the ledger (user decision 2026-10-26). Its
 reports and comparison.json stay in a new temporary directory (docs/plans/paper-trading-design.zh.md
 §5, step 7).
+
+A running run is compared the same way up to a moment `until` (`--preliminary --until`, docs/plans/paper-parity-gates-20261207.zh.md):
+its journal is read from its run directory with only the lines written before `until` (Cut), and its window ends
+there; paper.parity does this after each UTC day boundary (Gate B).
 """
 
 from __future__ import annotations
@@ -13,13 +17,23 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
+import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records, run_journal
 from replay import comparison as shared, rerun
 from shared import paths
 from shared.refusals import refuse
+
+
+# An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take at most this
+# much memory and one CPU, its process a lower CPU priority (uncalibrated: docs/plans/paper-parity-gates-20261207.zh.md,
+# cost), and its REST reads half the klines budget an import may (market.sources.REST_INTERVAL), the rest left to the
+# runners and seals on the same IP.
+IN_RUN_STAGE_MIB = 1536
+IN_RUN_CPUS = "1"
 
 
 def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
@@ -144,16 +158,30 @@ def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = No
             "paused": [(pause, resume) for pause, resume, _ in resumes] if held is not None else []}
 
 
+class Cut:
+    """A running run's journal lines written before `until` (their writer's `wall_ns`), read again from its file on
+    each pass: never held whole (#4783)."""
+
+    def __init__(self, path: Path, until: int):
+        self.lines, self.until = run_journal.JournalFile(path), until
+
+    def __iter__(self):
+        for line in self.lines:
+            if not (isinstance(line.get("wall_ns"), int) and line["wall_ns"] >= self.until):
+                yield line
+
+
 def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
     """The sealed run's journal, read again from its compressed files on each pass: never held whole (#4783)."""
     return run_journal.JournalFile(records.paper_files(conn, paper_id, "events/"))
 
 
 def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: int, output: Path,
-            timeout: float | None = None, preliminary: bool = False) -> dict:
+            timeout: float | None = None, preliminary: bool = False, until: int | None = None) -> dict:
     """paper compare: replay a sealed paper run's interval on the archive and write comparison.json. `preliminary`:
     on the market with the minutes it does not hold yet read from Binance's public REST (replay.preliminary), in
-    `output`/market; the result says so (`data_source` rest, `preliminary`)."""
+    `output`/market; the result says so (`data_source` rest, `preliminary`). `until`: an unsealed run, compared while
+    it runs on its journal written before `until` (Cut), preliminary only."""
     from market import files, instrument
     from paper import runs
     from paper.recovery import operation
@@ -165,11 +193,28 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             seams.current.stop(f"{name}-{stage}")
         with db.connect(profile, "reader") as conn:
             row = records.read_paper_run(conn, paper_id)
-            seal = records.seal_of(conn, paper_id)
-            if seal is None:
-                raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed", missing=(str(paper_id),))
+            sealed = records.seal_of(conn, paper_id)
+            if sealed is None and (until is None or not preliminary):
+                raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed; a running run is compared with "
+                             "--preliminary --until", missing=(str(paper_id),))
+            if sealed is not None and until is not None:
+                raise refuse("USAGE_ERROR", f"paper run {paper_id} is sealed: it is compared to its stop, without --until")
             candidate = records.read_source(conn, row["source_sha256"])
-            lines = _journal(conn, paper_id)
+            lines = _journal(conn, paper_id) if until is None else Cut(runs.run_dir(profile, paper_id) / "out" /
+                                                                        "events.jsonl", until)
+        if until is not None:
+            if until > time.time_ns():
+                raise refuse("USAGE_ERROR", f"--until {utc_text(until)} is later than now")
+            # Its window ends a minute before the cut, as a sealed run's at its stop: the bar that closes at the cut
+            # reaches the runner after it.
+            sealed = {"stopped_ns": until - shared.MINUTE_NS}
+            from market import sources
+            from runtime import container
+            sources.REST_INTERVAL *= 2  # this process only, as the stage limits and its CPU priority
+            container.STAGE_MEMORY, container.STAGE_CPUS = f"{IN_RUN_STAGE_MIB}m", IN_RUN_CPUS
+            os.nice(10)
+        assert sealed is not None
+        seal: Mapping = sealed
         start, end = window(lines, seal)
         symbols = list(row["symbols"])
         opened = files.open_market(market, "reader")
@@ -197,13 +242,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
             output, name, timeout, existing=preliminary)
-        result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id,
-                  "candidate": row["config"]["candidate"], "source_sha256": row["source_sha256"],
-                  "image_ref": row["image_ref"], "market_day": market_day,
+        result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
+                  "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
                   "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
                   "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
+                  "until": None if until is None else utc_text(until),
                   "replay": replayed, **compared}
-        (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str),
-                                                encoding="utf-8")
-        return {"path": str(output / "comparison.json"), "data_source": result["data_source"],
-                "summary": result["summary"], "replay": result["replay"]}
+        (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "summary": result["summary"],
+                "replay": result["replay"]}

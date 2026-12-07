@@ -6,7 +6,7 @@ sealed, complete run (ledger.run_journal.verdict) of the same source on the same
 interruption (paper.compare.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
 at least one order group that agrees with its replay, no group whose difference is `unexplained`, no look-ahead suspect
 and no unexplained equity minute, and whose compared window crosses at least BOUNDARIES UTC day boundaries with
-BOUNDARY_SETTLED_NS after the last (`unreconciled`; Gate A, docs/plans/paper-parity-gates-20261207.zh.md: a decision
+BOUNDARY_SETTLED_NS after the last (`unreconciled`, replay.rerun.divergence; Gate A, docs/plans/paper-parity-gates-20261207.zh.md: a decision
 on a daily bar is made after its boundary, the first on state the warm-up built and the second on state built live).
 Leverage need not match.
 
@@ -34,6 +34,7 @@ from deploy.release_host import printed_refusal
 from engine.live_errors import LiveRefusal
 from ledger import db
 from shared import clock
+from replay import rerun
 from shared.errors import Refusal
 from shared.http import UnixConnection
 from live import admission, configuration, daily, runs, state
@@ -74,13 +75,8 @@ def unreconciled(result: Mapping) -> str | None:
         return "the replay did not pass or wrote no order events"
     if summary["groups"] < 1:
         return "the run and its replay have no order group"
-    unexplained = sum((group or {}).get("cause") == "unexplained" for group in result.get("groups") or [])
-    if unexplained:
-        return f"{unexplained} order group(s) differ for no known cause"
-    if summary.get("look_ahead_suspects"):
-        return f"{summary['look_ahead_suspects']} look-ahead suspect(s)"
-    if summary.get("equity_unexplained_minutes"):
-        return f"{summary['equity_unexplained_minutes']} equity minute(s) differ for no known cause"
+    if diverged := rerun.divergence(result):
+        return diverged
     if not any((group or {}).get("class") == "same" for group in result.get("groups") or []):
         # An explained first difference makes every later one its consequence, whatever its size (#3625): a run that
         # never agrees shows nothing about how it trades.

@@ -45,7 +45,7 @@ from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
-from paper import compare, memory, runs
+from paper import compare, memory, parity, runs
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
 from replay import comparison
@@ -192,6 +192,7 @@ class Daemon:
         self.listed: tuple[float, dict] | None = None
         self.comparing: dict[int, dict] = {}
         self.sealed_readings: dict[tuple[int, object], dict] = {}
+        self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay after each UTC day boundary
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
         self.month_tries: dict[int, tuple[list[str], float]] = {}  # a run's months due at its last `paper months`, and when
@@ -396,6 +397,7 @@ class Daemon:
                 continue
             if run["state"] == "running":
                 self.write_months(run)
+                self.parity.check(run)
             if run["state"] == "running" and (output / "STOP").exists() and run["paper_id"] not in self.stopping:
                 try:
                     self.stop(run["paper_id"])
@@ -481,6 +483,7 @@ class Daemon:
                 since = journal.derived("held_since", lambda lines, held=journal.fell.held: compare.held_since(lines, held))
                 run["held_since"] = since
                 run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
+                run["parity"] = parity.shown(self.parity.of(run["paper_id"]))
         found["starting"] = sorted(self.starting)
         self.listed = (time.monotonic(), found)
         return found

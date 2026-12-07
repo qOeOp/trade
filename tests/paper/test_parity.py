@@ -1,0 +1,223 @@
+"""If this fails, Gate B (docs/plans/paper-parity-gates-20261207.zh.md) misses a running Paper run that decides
+unlike its replay: the in-run comparison reads lines written after its cut, judges a run without a verdict, is not
+started after a UTC day boundary or is started again for one already judged, or a divergence is not named on the
+run or sent as a notice."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from deploy import notices as notices_module
+from paper import compare, parity, serve
+from replay import comparison, rerun
+from tests.paper.test_serve import new_daemon
+
+DAY = parity.DAY_NS
+D = 20_430 * DAY  # a UTC midnight (2025-12-08)
+TOKEN = "123456789:" + "A" * 35
+
+
+def result(groups=(), status="passed", **summary) -> dict:
+    return {"format": comparison.FORMAT, "until": "2025-12-08T00:10:00Z", "replay": {"status": status},
+            "summary": {"groups": len(groups), **summary}, "groups": list(groups)}
+
+
+def written(root: Path, paper_id: int, boundary: int, value: dict) -> Path:
+    output = root / f"{paper_id}-{boundary}"
+    output.mkdir(parents=True)
+    (output / "comparison.json").write_text(json.dumps(value))
+    return output
+
+
+class Verdict(unittest.TestCase):
+    def test_the_cut_keeps_only_the_lines_written_before_it(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "events.jsonl"
+            path.write_text("".join(json.dumps({"kind": "bar", "wall_ns": at}) + "\n" for at in (1, 5, 9, 4)))
+            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, 5)], [1, 4])
+            self.assertEqual([line["wall_ns"] for line in compare.Cut(path, 5)], [1, 4], "read again on each pass")
+
+    def test_a_difference_with_no_known_cause_diverges_and_a_known_one_does_not(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            agrees = parity.result(written(root, 1, D, result([{"class": "differs", "cause": "unbooked_funding"},
+                                                                       {"class": "same"}])), D)
+            self.assertEqual((agrees["state"], agrees["reason"], parity.shown(agrees)["boundary"]),
+                             ("agrees", None, "2025-12-08T00:00:00Z"))
+            diverged = parity.result(written(root, 2, D, result([{"class": "run_only", "cause": "unexplained"}])), D)
+            self.assertEqual(diverged["state"], "diverged")
+            self.assertIn("no known cause", diverged["reason"])
+            self.assertEqual(parity.result(written(root, 3, D, result(look_ahead_suspects=1)), D)["state"],
+                             "diverged")
+            self.assertEqual(parity.result(written(root, 4, D, result(status="failed")), D)["state"], "failed",
+                             "a replay that did not pass judges nothing")
+            self.assertIsNone(parity.result(written(root, 5, D, {"format": "older"}), D))
+            self.assertIsNone(rerun.divergence(result()),
+                             "a run with no order yet does not diverge")
+
+    def test_the_latest_boundary_is_read_back(self):
+        with tempfile.TemporaryDirectory() as name:
+            written(Path(name), 7, D, result([{"class": "run_only", "cause": "unexplained"}]))
+            written(Path(name), 7, D + DAY, result())
+            written(Path(name), 71, D + 2 * DAY, result())
+            self.assertEqual(parity.latest(Path(name), 7)["boundary_ns"], D + DAY)
+            self.assertIsNone(parity.latest(Path(name), 8))
+
+
+class Scheduling(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.daemon = new_daemon(market_args=list)
+        self.daemon.parity.root = self.root
+        self.gate = self.daemon.parity
+        self.calls: list[tuple] = []
+        self.answer = result()
+
+        def cli(*args, **kwargs):
+            self.calls.append(args)
+            written(Path(args[args.index("--output") + 1]).parent, 3,
+                    int(Path(args[args.index("--output") + 1]).name.rsplit("-", 1)[1]), self.answer)
+            return {}
+        self.daemon.cli = cli
+        patches = [mock.patch.object(parity.threading, "Thread",
+                                     side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))),
+                   mock.patch.object(parity.runs, "containers", return_value=[]),
+                   mock.patch.object(parity.runs, "memory_state", return_value={"free": parity.MIB}),
+                   mock.patch.object(parity.runs, "run_dir", return_value=self.root / "run")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def check(self, now):
+        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D - 8 * 3600 * 10**9}}, now)
+
+    def test_a_running_run_is_compared_once_per_boundary_cut_ten_minutes_after_it(self):
+        self.check(D + parity.WAIT_NS - 1)
+        self.assertEqual(self.calls, [], "not before the boundary's decisions are in")
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 1)
+        argv = self.calls[0]
+        self.assertEqual(argv[argv.index("--until") + 1], "2025-12-08T00:10:00Z")
+        self.assertIn("--preliminary", argv)
+        self.assertEqual(self.gate.of(3)["state"], "agrees")
+        self.check(D + DAY - 1)
+        self.assertEqual(len(self.calls), 1, "a judged boundary is not compared again")
+        self.check(D + DAY + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"], "only the latest is kept")
+
+    def test_a_run_started_after_the_boundary_waits_for_the_next(self):
+        self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D + 60 * 10**9}},
+                                 D + parity.WAIT_NS)
+        self.assertEqual(self.calls, [])
+
+    def test_a_failure_is_tried_again_after_an_hour_and_counted(self):
+        self.daemon.cli = mock.Mock(side_effect=serve.Failure(409, "SOURCE_UNREACHABLE", "429"))
+        self.check(D + parity.WAIT_NS)
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(self.daemon.cli.call_count, 1)
+        self.gate.known[3]["at"] -= parity.RETRY_SECONDS
+        self.check(D + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found["failures"], found["reason"]), ("failed", 2, "SOURCE_UNREACHABLE: 429"))
+
+    def test_it_waits_for_free_paper_memory_and_a_boundary_left_waiting_counts_as_a_failure(self):
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": parity.MIB - 1}):
+            self.check(D + parity.WAIT_NS)
+            self.assertEqual((self.calls, self.gate.of(3)["state"]), ([], "waiting"))
+            self.check(D + DAY + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found["failures"]), ("waiting", 1))
+        self.check(D + DAY + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 1, "compared once memory allows")
+
+    def test_a_diverged_run_is_not_compared_again(self):
+        self.answer = result([{"class": "run_only", "cause": "unexplained"}])
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(self.gate.of(3)["state"], "diverged")
+        self.check(D + DAY + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 1)
+        self.gate.known.clear()  # a restart reads it back
+        self.check(D + 2 * DAY + parity.WAIT_NS)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_resume_during_the_comparison_discards_it(self):
+        def cli(*args, **kwargs):
+            (self.root / "run" / "out").mkdir(parents=True)
+            (self.root / "run" / "out" / "launches.jsonl").write_text(json.dumps({"action": "resume", "wall_ns": 1}) + "\n")
+            written(self.root, 3, D, result([{"class": "run_only", "cause": "unexplained"}]))
+        self.daemon.cli = cli
+        self.check(D + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found["reason"]), ("failed", "the run resumed during the comparison"))
+
+    def test_one_comparison_at_a_time(self):
+        self.gate.busy = True
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(self.calls, [])
+
+
+class Notice(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.state = Path(temporary.name).resolve() / "release"
+        root = self.state / "live-root"
+        (root / "notify").mkdir(parents=True, mode=0o700)
+        root.chmod(0o700)
+        (root / "notify/telegram.json").write_text(json.dumps({"bot_token": TOKEN, "chat_id": 42}))
+        (root / "notify/telegram.json").chmod(0o600)
+        self.sent: list[str] = []
+
+    def tick(self, parity: dict) -> None:
+        run = {"id": 9, "candidate": "carry@39", "state": "running", "parity": parity}
+
+        def probe(path, routed=False):
+            if routed:
+                return {"status": 200, "ok": True}
+            if path == "/api/paper/runs":
+                return {"runs": [run]}
+            raise RuntimeError("not probed here")
+        notices = notices_module.Notices(self.state, lambda token, method, body: self.sent.append(body["text"]),
+                                         lambda line: None, lambda: D)
+        notices.watch(probe, lambda container: None)
+        with contextlib.redirect_stderr(io.StringIO()):
+            notices.send()
+
+    def test_a_divergence_is_sent_once_while_it_lasts(self):
+        diverged = {"state": "diverged", "boundary": "2025-12-08T00:00:00Z",
+                    "reason": "1 order group(s) differ for no known cause"}
+        self.tick(diverged)
+        self.tick(diverged)
+        self.assertEqual(self.sent, ["Paper run 9 (carry@39) decides unlike its replay up to 2025-12-08T00:00:00Z: "
+                                     "1 order group(s) differ for no known cause. It keeps running; see the Paper page "
+                                     "and the comparison."])
+        self.tick({"state": "agrees"})
+        self.tick(diverged)
+        self.assertEqual(len(self.sent), 2, "sent again after it cleared")
+
+    def test_two_failed_tries_in_a_row_are_sent_and_one_is_not(self):
+        self.tick({"state": "failed", "failures": 1, "boundary": "2025-12-08T00:00:00Z"})
+        self.assertEqual(self.sent, [])
+        self.tick({"state": "failed", "failures": 2, "boundary": "2025-12-08T00:00:00Z"})
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("could not be compared with its replay 2 times", self.sent[0])
+
+    def test_a_boundary_passed_waiting_for_memory_is_sent(self):
+        self.tick({"state": "waiting", "failures": 0, "boundary": "2025-12-08T00:00:00Z"})
+        self.assertEqual(self.sent, [])
+        self.tick({"state": "waiting", "failures": 1, "boundary": "2025-12-09T00:00:00Z"})
+        self.assertEqual(len(self.sent), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

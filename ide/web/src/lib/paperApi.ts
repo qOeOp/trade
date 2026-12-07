@@ -53,6 +53,10 @@ export type PaperRun = {
    *  working stop (paper/serve.py unprotected); derived from the journal while it is not sealed. */
   held_since?: number | null;
   unprotected?: { position_id: string; instrument_id: string | null; since_ns: number | null }[];
+  /** The running run's latest in-run comparison with its replay after a UTC day boundary (paper/serve.py
+   *  paper.parity, Gate B): `reason` says why it diverged, failed or waits. A working copy, never sealed. */
+  parity?: { state: "none" | "waiting" | "comparing" | "agrees" | "diverged" | "failed"; boundary?: string;
+             until?: string | null; reason?: string | null; failures?: number };
 };
 /** The ledger's paper memory (paper/runs.py memory_state): why not even the smallest run fits and what frees room,
  *  as the server's admission says it, or null when one does. */
