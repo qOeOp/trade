@@ -475,8 +475,9 @@ class CommandTests(unittest.TestCase):
                      str(root))
         broken = self.tmp / "market-broken-link"
         broken.symlink_to(self.tmp / "market-missing")
-        self.refused("MARKET_EXISTS", "market", "init", "--name", "market-other", "--kind", "isolated", "--root",
-                     str(broken))
+        for blocked in (broken, broken / "sub", self.tmp / "market-kept" / "lock" / "sub"):
+            self.refused("MARKET_EXISTS", "market", "init", "--name", "market-other", "--kind", "isolated",
+                         "--root", str(blocked))
         self.refused("MARKET_EMPTY", "market", "bars", "--market", created["profile"], "--symbol", "BTCUSDT",
                      "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z")
         self.refused("MARKET_EMPTY", "market", "state", "--market", created["profile"])
