@@ -68,3 +68,36 @@ test("the button keeps the action as its name and reads the hold hint after it",
   const text = button.props.children.filter((c) => typeof c?.props?.children === "string").map((c) => c.props.children);
   assert.deepEqual(text, ["Hold to stop", ", hold for 1.5 seconds to confirm"]);
 });
+
+test("a pointer hold that lasts 1.5 s stops the run", () => {
+  mount();
+  let held = 0;
+  render({ onHeld: () => held++ }).props.onPointerDown({ pointerId: 1 });
+  hold(1600);
+  assert.equal(held, 1);
+});
+
+for (const [what, end] of [["letting go", "onPointerUp"], ["moving off the button", "onPointerLeave"],
+  ["the browser taking the pointer", "onPointerCancel"], ["releasing the key", "onKeyUp"]]) {
+  test(`${what} mid-hold cancels the stop`, () => {
+    mount();
+    let held = 0;
+    const button = render({ onHeld: () => held++ });
+    if (end === "onKeyUp") button.props.onKeyDown(enter); else button.props.onPointerDown({ pointerId: 1 });
+    hold(500);
+    button.props[end]({ pointerId: 1 });
+    hold(2000);
+    assert.equal(held, 0);
+  });
+}
+
+test("a second finger mid-hold cancels the stop", () => {
+  mount();
+  let held = 0;
+  const button = render({ onHeld: () => held++ });
+  button.props.onPointerDown({ pointerId: 1, isPrimary: true });
+  hold(500);
+  button.props.onPointerDown({ pointerId: 2, isPrimary: false });
+  hold(2000);
+  assert.equal(held, 0);
+});
