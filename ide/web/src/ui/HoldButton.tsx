@@ -17,7 +17,8 @@ export function HoldButton({ onHeld, disabled = false, children }: { onHeld: () 
     timer.current = requestAnimationFrame(tick);
   };
   const start = () => {
-    if (disabled || timer.current !== null) return;
+    if (timer.current !== null) { stop(); return; } // a second finger, or a key press during a hold, cancels it
+    if (disabled) return;
     started.current = performance.now();
     timer.current = requestAnimationFrame(tick);
   };
