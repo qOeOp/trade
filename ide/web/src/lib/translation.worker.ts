@@ -1,4 +1,3 @@
-import type { TextGenerationPipeline } from "@huggingface/transformers";
 import { pruneTranslationCache, TRANSLATION_MODEL } from "./translationCache";
 
 export type TranslationResult = { texts: string[]; elapsedMs: number };
@@ -11,6 +10,22 @@ export type TranslationReply = { id: number } & (
 
 // Keep the runtime external to the page; input text only crosses the local worker boundary.
 const RUNTIME = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js";
+
+// The part of that runtime's API this worker uses, written here: installing the package for its types alone pulled
+// in onnxruntime-node and onnxruntime-web, about 430 MB of every install.
+type ChatMessage = { role: string; content: unknown };
+type TextGenerationPipeline = {
+  tokenizer: { encode(text: string): ArrayLike<number> };
+  (messages: ChatMessage[], options: { max_new_tokens: number; do_sample: boolean; chat_template: string }):
+    Promise<{ generated_text: string | ChatMessage[] }[]>;
+};
+type Progress = { status: "progress"; file: string; loaded: number } | { status: "done" | "initiate" | "download" | "ready" };
+type Runtime = {
+  env: { allowLocalModels: boolean; cacheKey: string };
+  pipeline(task: "text-generation", model: string, options: {
+    revision: string; device: "webgpu"; dtype: unknown; progress_callback: (progress: Progress) => void;
+  }): Promise<TextGenerationPipeline>;
+};
 // Same turn structure as the published template, with the domain glossary in its translator instruction.
 const TRADING_TEMPLATE = `{{ bos_token }}<start_of_turn>user
 You are a professional English (en) to Chinese (zh) translator. Translate financial trading research accurately.
@@ -51,7 +66,7 @@ async function translate({ id, texts }: Extract<TranslationRequest, { kind: "tra
     if (!("gpu" in navigator)) throw new Error("当前浏览器不支持 WebGPU，无法运行 TranslateGemma。");
     if (!translator) {
       send({ id, kind: "status", message: "正在准备 TranslateGemma 4B，首次需下载约 3.1 GB 模型…" });
-      const { env, pipeline }: typeof import("@huggingface/transformers") = await import(/* @vite-ignore */ RUNTIME);
+      const { env, pipeline }: Runtime = await import(/* @vite-ignore */ RUNTIME);
       env.allowLocalModels = false;
       await pruneTranslationCache(env.cacheKey);
       const loaded = new Map<string, number>();
