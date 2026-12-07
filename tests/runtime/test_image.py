@@ -224,6 +224,15 @@ class ResolveTests(unittest.TestCase):
             assert_refused(self, "RUNTIME_UNAVAILABLE", image.inspect_runtime, IDENTITY, ["--symbols", "BTCUSDT"])
         probe = next(call.args[0] for call in calls.call_args_list if "--describe" in call.args[0])
         self.assertEqual(killed, [probe[probe.index("--name") + 1]], "the hung probe container is killed by name")
+        killed.clear()
+
+        def interrupted(command, **kwargs):  # #4791: an interrupt, not only a timeout, leaves the container running
+            if "--describe" in command:
+                raise KeyboardInterrupt
+            return probe_hangs(command, **kwargs)
+        with patch("runtime.image.subprocess.run", side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            image.inspect_runtime(IDENTITY, ["--symbols", "BTCUSDT"])
+        self.assertEqual(len(killed), 1, "the interrupted probe container is killed by name")
 
 
 # A revision's runtime files: its declared source paths, auditor and lock (runtime.image._require_build reads them).

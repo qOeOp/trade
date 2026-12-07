@@ -9,7 +9,9 @@ from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 import math
+import os
 import random
+import signal
 import statistics
 import subprocess
 import threading
@@ -610,6 +612,45 @@ class HistoryRunTests(unittest.TestCase):
         (row,) = report_history.research_history(world.profile, lambda: world.market, line=line)["lines"][0]["rows"]
         self.assertIs(row["control_reproduces"], True, "resuming replays the control")
         self.assertNotIn("control", row["summary"]["missing"])
+
+    def test_a_terminated_history_test_stops_its_stages_and_removes_its_exports(self):
+        """#4791: SIGTERM (a host restart, `kill`) ended `line history` without stopping its stages or removing its
+        shared exports; it now ends as SIGINT does, and the caller's handler is restored."""
+        world = self.world
+        line = world.line["line"]
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        escaped = []
+        previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))  # SIG_DFL would end this process
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        stopping, stop = threading.Event(), history._Stages.stop
+        removed, cleanup = [], history.registration_inputs.cleanup
+
+        def stopped(stages):
+            stop(stages)
+            stopping.set()
+
+        def terminate(command, stdout, stderr, timeout):
+            os.kill(os.getpid(), signal.SIGTERM)  # handled on the main thread, which waits on the segments
+            stopping.wait(10)
+            return 0
+
+        def removes(exported):
+            removed.append(exported)
+            cleanup(exported)
+        with (patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
+                item for item in segments(*args) if item["kind"] == "control"]),
+              patch.object(history._Stages, "stop", stopped),
+              patch.object(history.registration_inputs, "cleanup", removes),
+              replay_seams.use(run=terminate), self.assertRaises(SystemExit) as caught):
+            history.run_history(world.profile, world.market, MARKET_DAY, line)
+        self.assertEqual((escaped, caught.exception.code, stopping.is_set()), ([], 143, True))
+        self.assertTrue([exported for exported in removed if exported is not None], "the shared export is removed")
+        (control,) = lines.history_trials(world.conn, world.line["line_id"])
+        self.assertIsNone(control["status"], "the terminated control has no run, so the next call resumes it")
+        signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(escaped, [True], "the caller's SIGTERM handler is restored")
 
     def test_an_invalid_whole_veto_year_or_a_missing_control_leaves_the_verdict_undecided(self):
         """20261114-12: before, the invalid year left the veto's denominator and a row without a control run was

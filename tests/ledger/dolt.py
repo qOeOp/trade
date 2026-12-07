@@ -7,6 +7,8 @@ isolated database per `ledger()` call, and `close()` stops it and deletes everyt
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -14,9 +16,11 @@ import os
 from pathlib import Path
 import random
 import shutil
+import signal
 import socket
 from datetime import date
 import tempfile
+import threading
 from unittest.mock import patch
 
 import pymysql
@@ -127,10 +131,13 @@ def context(data: bytes, workdir: str | None = None) -> dict:
 
 
 class Service:
-    """One throwaway Dolt service; each `ledger()` adds an isolated research (or, with `holds`, Paper) database."""
+    """One throwaway Dolt service; each `ledger()` adds an isolated research (or, with `holds`, Paper) database.
+    One still open when its process ends (OPEN) is closed then, as on SIGTERM: its server runs in a session of
+    its own and would outlive a killed test run."""
 
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(prefix="lg-", dir="/tmp"))
+        OPEN.add(self)
         self.home = self.root / "home"
         self.service_root = self.root / "s"
         self._environment = patch.dict(os.environ, {"TRADE_LEDGER_HOME": str(self.home)})
@@ -158,12 +165,36 @@ class Service:
             conn.close()
 
     def close(self) -> None:
+        if self not in OPEN:
+            return
+        OPEN.discard(self)
         try:
             if (self.service_root / "service.json").exists():
                 server.stop_service(self.service_root)
         finally:
             self._environment.stop()
         shutil.rmtree(self.root, ignore_errors=True)  # kept while a server that did not stop may still use it
+
+
+OPEN: set[Service] = set()
+
+
+def _close_open() -> None:
+    for service in list(OPEN):
+        with contextlib.suppress(Exception):
+            service.close()
+
+
+def _terminated(signum, frame) -> None:
+    """SIGTERM (a test run killed) closes the open services, then ends the process as SIGTERM would have."""
+    signal.signal(signum, signal.SIG_DFL)
+    _close_open()
+    os.kill(os.getpid(), signum)
+
+
+atexit.register(_close_open)
+if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    signal.signal(signal.SIGTERM, _terminated)
 
 
 def market(market_day: str = MARKET_DAY, latest_complete_day=None, universe_rule: str | None = "usdt-perp-listed30d-v1",
