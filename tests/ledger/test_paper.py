@@ -176,6 +176,28 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(marks, expected)
         self.assertEqual(len(requests), 3)
 
+    def test_settlements_read_before_the_capture_seal_the_same_files_with_no_request_under_the_lock(self):
+        """#4787: Paper reads Binance's published settlements before it takes the lifecycle lock; the capture under the
+        lock asks Binance nothing more and seals the bytes it seals reading them itself."""
+        at_ms = (START + 2 * MINUTE) // 10**6
+        marks = [[at_ms - 120_000 + 60_000 * i, "0", "0", "0", str(99_000 + i), "0", at_ms - 60_001 + 60_000 * i, "0"]
+                 for i in range(3)]
+        lines = [line("started", START, source_sha256=SOURCE, input_start_ns=START), *journal()[1:]]
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root, "out")
+            out.mkdir()
+            (out / "events.jsonl").write_text("".join(json.dumps(item) + "\n" for item in lines), encoding="utf-8")
+            (out / "summary.json").write_text(json.dumps(summary(stopped_ns=START + 4 * MINUTE)), encoding="utf-8")
+            with mock.patch("market.sources.rest_funding", return_value=[(at_ms, "0.0002")]), \
+                    mock.patch("market.sources.rest_klines", return_value=marks):
+                asked = run_journal.published_before_capture(out)
+                read_itself = run_journal.capture(ROW, out, Path(root, "missing"), None, 0)
+            with mock.patch("market.sources.rest_funding") as funding, mock.patch("market.sources.rest_klines") as klines:
+                given = run_journal.capture(ROW, out, Path(root, "missing"), None, 0, asked=asked)
+        self.assertEqual((funding.called, klines.called), (False, False))
+        self.assertEqual(given, read_itself)
+        self.assertEqual(json.loads(given["seal.json"])["funding_usdt"], "-0.19800200")
+
     def test_integrity_fails_on_refused_orders_or_on_an_instance_finding_alone(self):
         """Either a denied or rejected order or one instance's integrity finding fails the audit's integrity (#4801)."""
         row = {**ROW, "symbols": ["BTCUSDT"], "market_day": "2026-10-24"}

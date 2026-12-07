@@ -232,20 +232,29 @@ def settlements(lines: Lines,
     return sorted(found, key=lambda item: (item["settlement_ns"], item["instrument_id"]))
 
 
-def published_settlements(lines: Lines, stopped_ns: int | None,
+def published_settlements(lines: Lines, stopped_ns: int | None, asked: dict[tuple, list] | None = None,
                           ) -> dict[str, list[tuple[int, Decimal | None, Decimal | None]]]:
     """The settlements Binance published for each contract the run held a position on, from its input start to its
     stop: (settlement_ns, rate, mark), the mark the close of the last MARK minute ending at or before the settlement,
     the one a replay settles at (market.write_marks stamps a minute at its close). The rates are those the market
     imports (market.rest_funding); a mark is read only where a position was held. A source that does not answer
-    refuses the seal, which the next round retries."""
+    refuses the seal, which the next round retries. `asked`: the answers of requests read before, by request, which
+    this reads again only when it asks one not among them, and adds to (published_before_capture)."""
     from market import sources
+
+    def ask(name: str, *request) -> list:
+        if asked is None:
+            return getattr(sources, name)(*request)
+        if (name, *request) not in asked:
+            asked[(name, *request)] = list(getattr(sources, name)(*request))
+        return asked[(name, *request)]
+
     read = Reading.of(lines)
     started, held = read.started, read.held
     if not held or started is None or not isinstance(started.get("input_start_ns"), int) or not stopped_ns:
         return {}
     start_ms, end_ms = started["input_start_ns"] // 10**6, stopped_ns // 10**6 + 1
-    rates = {iid: [(at * 10**6, Decimal(rate)) for at, rate in sources.rest_funding(symbol_of(iid), start_ms, end_ms)]
+    rates = {iid: [(at * 10**6, Decimal(rate)) for at, rate in ask("rest_funding", symbol_of(iid), start_ms, end_ms)]
              for iid in sorted(held)}
     positions = read.positions.held_at({iid: [at for at, _ in rows] for iid, rows in rates.items()})
     found: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
@@ -262,7 +271,7 @@ def published_settlements(lines: Lines, stopped_ns: int | None,
             else:
                 spans.append([low, high])
         opens = {int(row[0]): row[4] for low, high in spans
-                 for row in sources.rest_klines("MARK", symbol_of(iid), "1m", low, high)}
+                 for row in ask("rest_klines", "MARK", symbol_of(iid), "1m", low, high)}
         for at, rate in rows:
             mark = None
             if at in windows:
@@ -724,21 +733,42 @@ def _tail(data: bytes | None) -> bytes | None:
     return data[-LOG_TAIL_BYTES:]
 
 
+def _summary(output: Path) -> tuple[bytes | None, dict | None]:
+    """A run's summary.json: its bytes and its value (None when it is not JSON)."""
+    data = _read(output / "summary.json")
+    try:
+        return data, json.loads(data) if data else None
+    except ValueError:
+        return data, None
+
+
+def _stopped(summary: dict | None, read: Reading) -> int | None:
+    """When the run stopped: its summary's stop, else its journal's last line."""
+    return (summary or {}).get("stopped_ns") or (read.last["wall_ns"] if read.last else None)
+
+
+def published_before_capture(output: Path) -> dict[tuple, list]:
+    """The answers of the requests published_settlements makes for capture(output) now, read from the run's directory as
+    capture reads it, so a caller can read them before it takes a lock that capture then runs under (#4787)."""
+    _, summary = _summary(output)
+    read = Reading.of(JournalFile(output / "events.jsonl"), (summary or {}).get("stopped_ns"))
+    asked: dict[tuple, list] = {}
+    published_settlements(read, _stopped(summary, read), asked)
+    return asked
+
+
 def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None, exit_code: int | None,
-            start_failed: bool = False, oom_killed: bool = False) -> dict[str, bytes]:
+            start_failed: bool = False, oom_killed: bool = False, asked: dict[tuple, list] | None = None,
+            ) -> dict[str, bytes]:
     """The capture bundle's files from a run's directories: the journal by UTC day (gzip without a
     timestamp, so the same journal always gives the same bytes), the summary, the logs and seal.json, whose funding
-    is the settlements Binance published (published_settlements)."""
+    is the settlements Binance published (published_settlements, with the answers `asked` already holds)."""
     journal = output / "events.jsonl"
     # The journal by UTC day, or whole (a recovery manifest binds an exact byte cut, including any interrupted tail:
     # keep that original instead of a second, re-encoded per-day copy), compressed as it is read in blocks.
     whole = _Gzip() if (output / "recovery").is_dir() else None
     days: dict[str, _Gzip] = {}
-    summary_bytes = _read(output / "summary.json")
-    try:
-        summary = json.loads(summary_bytes) if summary_bytes else None
-    except ValueError:
-        summary = None
+    summary_bytes, summary = _summary(output)
     # The one pass over the journal: the readings it cannot take read the file again (Reading).
     read = Reading(JournalFile(journal), (summary or {}).get("stopped_ns"))
     unreadable = 0
@@ -783,8 +813,7 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         for path in sorted(reports.iterdir()):
             if path.is_file() and not path.is_symlink():
                 files[f"reports/{path.name}"] = path.read_bytes()
-    stopped = (summary or {}).get("stopped_ns") or (read.last["wall_ns"] if read.last else None)
-    path_and_funding = equity_path(read, settlements(read, published_settlements(read, stopped)))
+    path_and_funding = equity_path(read, settlements(read, published_settlements(read, _stopped(summary, read), asked)))
     seal = readings(row, read, unreadable, summary, exit_code, egress, start_failed, oom_killed,
                     len((failures or b"").splitlines()), path_and_funding, audited=audit(row, output, read, summary))
     files["seal.json"] = json.dumps(seal, indent=2, sort_keys=True).encode()
