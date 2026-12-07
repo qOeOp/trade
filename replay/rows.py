@@ -39,7 +39,7 @@ class Contracts:
         return found
 
     def append(self, row: Mapping) -> None:
-        symbol = symbol_of(row["instrument_id"])
+        symbol = symbol_of(row.get("instrument_id"))  # a row without one is grouped as received() reads it: "None"
         self._held.setdefault(symbol, []).append({key: row[key] for key in self.keys if key in row})
         self._pieces.setdefault(symbol, [])
         self._size += 1
