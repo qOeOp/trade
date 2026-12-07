@@ -26,6 +26,7 @@ SOURCE = "5" * 64
 def comparison(**changes) -> dict:
     """A comparison.json that reconciles, with `changes`."""
     value = {"data_source": "archive", "preliminary": None, "replay": {"status": "passed"},
+             "window": {"start": "2026-12-05T16:24:00Z", "end": "2026-12-07T00:10:00Z"},
              "summary": {"groups": 2, "look_ahead_suspects": 0, "equity_unexplained_minutes": 0},
              "groups": [{"class": "same"}, {"class": "differs", "cause": "consequence"}]}
     for key, item in changes.items():
@@ -51,9 +52,20 @@ class BarTests(unittest.TestCase):
                 ({"groups": [{"class": "differs", "cause": "late_bar"}, {"class": "differs", "cause": "consequence"}]},
                  "no order group agrees"),
                 ({"summary": {"look_ahead_suspects": 1}}, "look-ahead"),
-                ({"summary": {"equity_unexplained_minutes": 4}}, "4 equity minute")):
+                ({"summary": {"equity_unexplained_minutes": 4}}, "4 equity minute"),
+                ({"window": None}, "no readable")):
             with self.subTest(changes=changes):
-                self.assertIn(reason, reconcile.unreconciled(comparison(**changes)))
+                self.assertIn(reason, reconcile.unreconciled(comparison(**changes)) or "")
+
+    def test_a_run_reconciles_only_over_two_utc_day_boundaries_each_ten_minutes_behind(self):
+        """Gate A (docs/plans/paper-parity-gates-20261207.zh.md): #4825 parted Paper from its replay at the first."""
+        for start, end, crossed in (("2026-12-06T16:24:00Z", "2026-12-07T23:59:00Z", 1),
+                                    ("2026-12-05T16:24:00Z", "2026-12-07T00:09:59Z", 1),
+                                    ("2026-12-06T00:00:00Z", "2026-12-08T00:09:59Z", 1),  # a start on one is not across it
+                                    ("2026-12-05T16:24:00Z", "2026-12-07T00:10:00Z", 2)):
+            with self.subTest(start=start, end=end):
+                found = reconcile.unreconciled(comparison(window={"start": start, "end": end})) or ""
+                self.assertEqual(f"crosses {crossed} UTC day" in found, crossed < 2, found)
 
 
 class ReconciliationTests(unittest.TestCase):

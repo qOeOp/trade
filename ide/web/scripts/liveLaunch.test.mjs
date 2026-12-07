@@ -227,7 +227,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
   assert.equal(paperModel.paperAction(null, null), null, "nothing before Live answers");
   const active = (same) => row(columns(view(), null, { source: source(found, { paper: read("unreconciled"), paperActive: { paperId: 9, same } }) }), "paper").reason;
-  assert.match(active(true), /Paper run 9 runs this version on these contracts\. Stop it on its run page to seal it; Live compares it once the market covers its minutes\.$/);
+  assert.match(active(true), /Paper run 9 runs this version on these contracts\. Live needs a run that crossed two UTC midnights and ran ten minutes past the second: stop it on its run page only after that, to seal it; Live compares it once the market covers its minutes\.$/);
   assert.match(active(false), /Paper run 9 runs this version on other contracts; a version runs once at a time\./);
   // A comparison that failed says so, with its reason, instead of "Checking" for ever (#3912).
   const failed = row(paper("failed", ["Paper run 3: the comparison failed: the comparison container exited with status 137"]), "paper");
