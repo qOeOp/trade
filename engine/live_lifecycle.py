@@ -82,12 +82,19 @@ class Closer(Strategy):
         record_native(self.session, self, "position", event, stop=False)
 
 
+def observer_config() -> StrategyConfig:
+    return StrategyConfig(strategy_id=StrategyId("LIVE-OBSERVER"))
+
+
 class Observer(Strategy):
     """Observe native state; only a start with sources (a run's first, or a resumed one on a flat account), or one that
     finishes an earlier start's stop, may exit owned positions."""
 
+    def __new__(cls, session: Session):
+        return super().__new__(cls, observer_config())  # type: ignore[call-arg]  # native: (cls, config)
+
     def __init__(self, session: Session):
-        super().__init__(StrategyConfig(strategy_id=StrategyId("LIVE-OBSERVER")))
+        super().__init__(observer_config())
         self.session = session
         self.last_query = 0.0
         self.minute: int | None = None  # the minute of the latest mark price, on the venue's clock
