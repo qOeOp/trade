@@ -305,6 +305,25 @@ class Attribution(unittest.TestCase):
         self.assertEqual((found["live"], found["differing"], found["late"]),
                          (1, {close_of(0): {"close": ["100.5", "100.0"]}}, []))
 
+    def test_a_run_record_written_out_in_pieces_compares_as_one_read_whole(self):
+        """#4783: a run's bars and kline events are kept a contract at a time in pieces on disk; a repeat in a later
+        piece still loses to the first bar of its minute, and the result is the one of rows held whole."""
+        eth = "ETHUSDT-PERP.BINANCE"
+        market = [row for i in range(6) for row in (
+            {"kind": "bar", **bar(i, "100.5" if i == 2 else "100.0"), "ts_init": close_of(i) + 10**7},
+            {"kind": "bar", **bar(i), "instrument_id": eth, "ts_init": close_of(i) + 5 * 10**9},
+            {"kind": "kline_event", **sent(i)})]
+        market.append({"kind": "bar", **bar(2), "ts_init": close_of(2) + 5 * 10**9})  # a revised repeat, last
+        archive = {"BTCUSDT": archived(6), "ETHUSDT": archived(6)}
+        found = []
+        for flush in (comparison.Contracts.FLUSH, 2):
+            with self.subTest(flush=flush), mock.patch.object(comparison.Contracts, "FLUSH", flush):
+                found.append(comparison.compare(comparison.run_record(iter(market), events=[]), None, archive, None,
+                                                START, START + 6 * MINUTE))
+        self.assertEqual(found[0], found[1])
+        self.assertEqual((found[1]["summary"]["differing_bars"], found[1]["summary"]["late_bars"],
+                          found[1]["inputs"]["ETHUSDT"]["bars"]["unknown_bars"]), (1, 0, 6))
+
     def test_an_early_bar_is_shown_beside_a_difference_and_is_no_cause(self):
         """Found on a two-contract Paper run (2026-11-13): the clock behind the venue's stamped bars before their
         close, and the Sandbox, matching at that stamp, expired a GTD order due at such a close a bar late. The
