@@ -738,6 +738,7 @@ class RulesTests(unittest.TestCase):
         other = {"a string": self.code("", "    LIMIT = 5\n    SCALE = -0.5\n    SIDE = 'BUY'\n"),
                  "a flag": self.code("", "    LIMIT = True\n    SCALE = -0.5\n"),
                  "a name in the arithmetic": self.code("", "    LIMIT = 5\n    SCALE = -LIMIT\n"),
+                 "a name times a number": self.code("", "    LIMIT = 5\n    SCALE = LIMIT * 0.5\n"),
                  "a new assignment": self.code("", "    LIMIT = 5\n    SCALE = -0.5\n    CAP = 1\n")}
         for label, data in same.items():
             with self.subTest(label=label):
