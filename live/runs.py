@@ -16,6 +16,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import threading
+import time
 from typing import Any
 
 from engine.config import Refusal as EngineRefusal
@@ -234,16 +236,20 @@ def _log_file(directory: Path, container: str) -> Path:
     return directory / "containers" / (container + ".log")
 
 
-# Each run whose resources a removal gave up, with its lifecycle journal's _identity then: only a later row (a launch, a
-# start's resources) can bring resources back, so until one is written the control asks Docker nothing more.
-_REMOVED: dict[Path, tuple[int, int, int, int]] = {}
+# Each run whose resources a removal gave up, with its lifecycle journal's _identity and the monotonic time then: only a
+# later row (a launch, a start's resources) brings resources back, so until one is written the control asks Docker
+# again only after REMOVED_SECONDS, which also finds what a start in another process made but failed to record.
+_REMOVED: dict[Path, tuple[tuple[int, int, int, int], float]] = {}
+REMOVED_SECONDS = 600
 
 
 def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict) -> None:
     """Give up an ended run's resources, keeping what `live logs` reads. Never changes the run's result."""
     lifecycle = directory / "lifecycle.jsonl"
     identity = _identity(lifecycle)
-    if identity is not None and _REMOVED.get(directory) == identity:
+    removed = _REMOVED.get(directory)
+    if identity is not None and removed is not None and removed[0] == identity \
+            and time.monotonic() - removed[1] < REMOVED_SECONDS:
         return
     try:
         recorded = recycled(directory)
@@ -274,7 +280,7 @@ def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict
         return
     identity = _identity(lifecycle)
     if identity is not None:
-        _REMOVED[directory] = identity
+        _REMOVED[directory] = identity, time.monotonic()
 
 
 def _recycle_others(root: Path, current: str) -> None:
@@ -677,6 +683,7 @@ def _identity(path: Path) -> tuple[int, int, int, int] | None:
 # Each read journal's stop reason with the journal's _identity before the read: an ended run's journal no longer
 # changes, and the control, the page and the notifier ask for every run's every 10 seconds.
 _REASONS: dict[tuple[Path, Callable], tuple[tuple[int, int, int, int], str | None]] = {}
+_REASONS_LOCK = threading.Lock()  # the control's maintenance, notifier and request threads all read stop reasons
 REASONS_KEPT = 64
 
 
@@ -684,7 +691,8 @@ def stop_reason(directory: Path, reason=first_stop) -> str | None:
     """The run's own cause (engine.live_stop.first_stop, or the given rule). A damaged journal must not hide the state."""
     path = directory / "out" / "events.jsonl"
     identity, key = _identity(path), (path, reason)
-    found = _REASONS.get(key)
+    with _REASONS_LOCK:
+        found = _REASONS.get(key)
     if identity is not None and found is not None and found[0] == identity:
         return found[1]
     try:
@@ -693,10 +701,11 @@ def stop_reason(directory: Path, reason=first_stop) -> str | None:
         return None
     result = reason(rows)
     if identity is not None:
-        _REASONS.pop(key, None)
-        _REASONS[key] = (identity, result)
-        while len(_REASONS) > REASONS_KEPT:
-            _REASONS.pop(next(iter(_REASONS)), None)
+        with _REASONS_LOCK:
+            _REASONS.pop(key, None)
+            _REASONS[key] = (identity, result)
+            while len(_REASONS) > REASONS_KEPT:
+                del _REASONS[next(iter(_REASONS))]
     return result
 
 

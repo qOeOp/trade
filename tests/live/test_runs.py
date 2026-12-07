@@ -1149,6 +1149,12 @@ class LiveRecycleTests(LiveFixture):
         self.assertEqual([item["state"] for item in found], ["clean_stopped", "clean_stopped"])
         self.assertEqual(len(host.calls), calls, "no Docker call once the removal is done")
         self.assertFalse([call for call in events.call_args_list if call.args[0].name == "events.jsonl"])
+        with patch.object(runs.time, "monotonic", return_value=runs.time.monotonic() + runs.REMOVED_SECONDS):
+            self.status(host)
+        self.assertGreater(len(host.calls), calls, "what another process made is still found later")
+        calls = len(host.calls)
+        self.status(host)
+        self.assertEqual(len(host.calls), calls)
         state.append(self.directory / "lifecycle.jsonl", "network_created", self.run_id, network_id="later")
         self.status(host)
         self.assertGreater(len(host.calls), calls, "a later row brings Docker back")

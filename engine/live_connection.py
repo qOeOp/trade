@@ -663,7 +663,7 @@ def renew(session, observer, now: float) -> None:
     if not old or session.pending_entries or time.gmtime().tm_sec not in RENEW_SECONDS:
         return
     cache = observer.cache
-    if cache.positions_open() or any(not order.is_closed for order in cache.orders()):
+    if cache.positions_open() or pending_orders(cache):
         return
     client, endpoint = old[0].split(" ", 1)
     state.connected[old[0]] = now  # one attempt per day; the socket events that follow drive the check
