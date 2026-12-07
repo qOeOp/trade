@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
-const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveHistory", "model/liveLaunchText", "model/livePaper", "model/liveSettings", "model/liveTrading", "model/liveWallet"], packages: [] });
+const model = await namespace("model/liveLaunch.ts", { sources: ["model/liveLaunchRows", "model/liveLaunchText", "model/liveSettings", "model/liveTrading"], packages: [] });
 const HASH = "c".repeat(64);
 const fields = [{ id: "drawdown_brake", label: "Drawdown brake", value: "15" },
   { id: "duration_seconds", label: "Duration (seconds)", value: "8100" }, { id: "leverage", label: "Leverage", value: "3" }];
@@ -221,7 +221,7 @@ test("the Paper reconciliation says it is comparing, why none matches, or which 
   assert.match(none.reason, /^Paper run 3: the run was held after an interruption\. Run it in Paper on these contracts/);
   // The row's action (widgets/live/LivePaperAction.tsx): start a Paper run here, or open the version's unsealed one and
   // say what remains, never a second run of the version.
-  const paperModel = await namespace("model/livePaper.ts", { sources: [], packages: [] });
+  const paperModel = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText"], packages: [] });
   const read = (state) => ({ state, paperId: null, reasons: [] });
   assert.deepEqual(["reconciled", "unknown", "checking", "unreconciled"].map((state) => paperModel.paperAction(read(state), null)), [null, null, "start", "start"]);
   assert.equal(paperModel.paperAction(read("unreconciled"), { paperId: 9, same: true }), "open");
@@ -252,7 +252,7 @@ test("the account rows answer from the check: modes, funds, and a replay that st
 });
 
 test("a replay from the wallet: offered once the wallet is read and no replay is near it, then said as it goes (live/wallet_replay.py)", async () => {
-  const wallet = await namespace("model/liveWallet.ts", { sources: ["model/liveLaunchText"], packages: [] });
+  const wallet = await namespace("model/liveLaunchRows.ts", { sources: ["model/liveLaunchText"], packages: [] });
   const item = (state, over = {}) => ({ trialId: 12, balance: "200.00", state, problems: [], reason: null, annualReturn: null, maxDrawdown: null, ...over });
   const far = { ...found, wallet: [] }, missing = { state: "missing", replays: [], tolerance: "0.1", wallet: [] };
   assert.equal(wallet.walletAction(far, null), false, "not before the account check reads the wallet");

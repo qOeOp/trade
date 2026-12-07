@@ -3,9 +3,7 @@
 // not. Start opens only when every required row has a value and passes; the server still checks everything again.
 import { selectedCredential, type LaunchRow, type LiveCredential, type LiveEnvironment, type LiveRun, type LiveSource, type LiveTradingView } from "./liveTrading";
 import { contractsOf, refusalText, unavailableReason } from "./liveLaunchText";
-import { historyBlocker, historyRow, targetRow } from "./liveHistory";
-import { paperRow } from "./livePaper";
-import { walletRow } from "./liveWallet";
+import { historyBlocker, historyRow, paperRow, targetRow, walletRow } from "./liveLaunchRows";
 export { refusalText, restText, SPAN_UNITS, spanText, unavailableReason } from "./liveLaunchText";
 import { brakeFraction, durationSeconds } from "./liveSettings";
 export type LaunchColumn = { id: "strategy" | "account" | "limits"; title: string; rows: LaunchRow[] };
