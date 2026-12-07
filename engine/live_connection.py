@@ -643,8 +643,7 @@ def orphans(session, cache, observed_ns: int) -> None:
     the run cannot warm up again while they stay. After ORPHAN_NS the user is told once; nothing cancels them and
     entries stay closed (the user, 2026-11-13)."""
     state = session.connection
-    # The gate first: a healthy periodic read reads no orders, and pending_orders never builds the closed ones.
-    left = [] if "bars_missing" not in state.closed or owned(cache.positions_open, session.manifest) else \
+    left = "bars_missing" in state.closed and not owned(cache.positions_open, session.manifest) and \
         owned(lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
     if not left or not all(order.is_reduce_only for order in left):
         state.orphans_since = None
