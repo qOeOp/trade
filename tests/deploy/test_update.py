@@ -80,11 +80,29 @@ class PaperTests(unittest.TestCase):
             # Not a new data generation (no ledger yet): the runner refuses the update.
             with patch("deploy.update.services", return_value={}), \
                     patch("deploy.update.channel_source", return_value=(source, "deploy")), \
+                    patch("deploy.update.records", return_value=iter(())), \
                     patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
                     redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
                 main(["--env", str(env), "--arch", "arm64"], docker)
             self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse((Path(directory) / "deploy").exists())
+            self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
+
+    def test_a_withheld_running_version_holds_rather_than_moving_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = Path(directory) / ".env"
+            env.write_text(f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
+            docker = Fake({})
+            history = [{"revision": ADMITTED, "image": None}, {"revision": OLD, "image": "i", "service": "s", "runtime": "r"}]
+            resolve = Mock(return_value=(OLD, {"TRADE_SERVICE_IMAGE": SERVICE}))
+            with patch("deploy.update.services", return_value={"ide": {"revision": ADMITTED}}), \
+                    patch("deploy.update.channel_source", return_value=(Mock(), "deploy-ready")), \
+                    patch("deploy.update.records", side_effect=lambda *_: iter(history)), \
+                    patch("deploy.update.resolve", resolve), redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(main(["--env", str(env), "--arch", "arm64"], docker), 0)
+            self.assertIn(f"deploy-ready withholds {ADMITTED}", said.getvalue())
+            resolve.assert_not_called()
+            self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse([call for call in docker.calls if call[0] in ("compose", "rm", "image", "volume")])
 
     def test_the_controller_lists_its_open_runs_and_stops_each_through_its_own_route(self):
@@ -598,6 +616,7 @@ class MainTests(unittest.TestCase):
                 patch("deploy.update.services", return_value={"ledger": {
                     "state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}}), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
+                patch("deploy.update.records", return_value=iter(())), \
                 patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
                 patch("deploy.update.urllib.request.urlopen", hub), redirect_stdout(io.StringIO()):
             main(["--env", str(env), "--arch", "arm64"], docker)

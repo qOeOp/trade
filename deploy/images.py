@@ -52,6 +52,12 @@ def admitted(history, revision: str | None = None) -> dict:
     raise RuntimeError(f"no admitted record for {revision or 'any revision'} names all three images")
 
 
+def withheld(history) -> str | None:
+    """The revision the channel's newest record withholds, or None when that record admits its revision."""
+    newest = next(iter(history), None)
+    return newest.get("revision") if newest is not None and newest.get("image") is None else None
+
+
 def native(registry: Registry, reference: str, pattern, architecture: str, revision: str | None,
            prefix: str = "") -> tuple[str, str]:
     """This CPU's image of an admitted digest's build, and the revision it was built from. `prefix` is the tag
