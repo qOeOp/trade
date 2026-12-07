@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# The modules that write the Paper journal: engine.paper's journal(), and the writers it hands it to
-# (engine.realtime.MarketRows, engine.membership.Membership, engine.paper_terms.release).
-WRITERS = {"paper.py": "journal", "realtime.py": "_write", "membership.py": "_record", "paper_terms.py": "record"}
+# The modules that write the Paper journal: engine.paper_journal's journal() and its callers, and the writers it hands
+# it to (engine.realtime.MarketRows, engine.membership.Membership, engine.paper_terms.release).
+WRITERS = {"paper.py": "journal", "paper_journal.py": "journal", "paper_source.py": "journal",
+           "paper_recorder.py": "journal", "realtime.py": "_write", "membership.py": "_record", "paper_terms.py": "record"}
 PAGE = ROOT / "ide" / "web" / "src" / "model" / "paper.ts"
 # Lines the page reads but does not list: bars and Binance's kline send times (paper/serve.py NOT_LISTED), the source's
 # metrics and warm-up digests and the account snapshots (evidence for `paper compare` and the equity path).

@@ -9,7 +9,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -90,12 +91,22 @@ def new_paper_session() -> mock.MagicMock:
 
 
 def paper_start(test: unittest.TestCase) -> None:
-    """A new_paper_session as engine.paper's run session for the rest of `test`."""
-    from engine import paper
+    """A new_paper_session as the Paper run's session for the rest of `test`."""
+    test.enterContext(paper_patch("SESSION", new_paper_session()))
 
-    patcher = mock.patch.object(paper, "SESSION", new_paper_session())
-    patcher.start()
-    test.addCleanup(patcher.stop)
+
+@contextmanager
+def paper_patch(name: str, new: Any = mock.DEFAULT, **kwargs: Any) -> Iterator[Any]:
+    """mock.patch.object of `name` in each module of the Paper runner that holds it, all with the same replacement (a
+    MagicMock of `kwargs` by default): its modules import the run's shared names (engine.paper_journal) by name."""
+    from engine import paper, paper_journal, paper_recorder, paper_source
+
+    new = mock.MagicMock(**kwargs) if new is mock.DEFAULT else new
+    with ExitStack() as stack:
+        for module in (paper_journal, paper_source, paper_recorder, paper):
+            if hasattr(module, name):
+                stack.enter_context(mock.patch.object(module, name, new))
+        yield new
 
 
 

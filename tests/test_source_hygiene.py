@@ -21,7 +21,6 @@ MAX_LINES = 800
 # module shrinks and remove the entry once the module is under MAX_LINES; never raise one or add one: split instead.
 OVERSIZED = {
     "engine/audit.py": 1099,
-    "engine/paper.py": 1244,
     "engine/run.py": 938,
     "ide/research_graph/serve.py": 1130,
     "ledger/metrics.py": 994,

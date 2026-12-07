@@ -44,7 +44,7 @@ A source without the protocol (`Session.supported` false), or one whose recovery
 held after an interruption, as Live holds
 (docs/plans/paper-recovery-open-orders-20261117.zh.md, 保持模式): while a position is open its checkpoint holds the
 native cache and the recorder's state alone (`sources` empty), and its recovery (`held`) starts no source. The
-runner's holder (engine.paper.Holder) takes the source's strategy ID, reads the interruption's klines itself and,
+runner's holder (engine.paper_source.Holder) takes the source's strategy ID, reads the interruption's klines itself and,
 once every restored order is proven untouched, withdraws the inherited entries; the stops and targets keep working on
 live bars until the account is flat (HELD_FLAT). No funding settlement is refused there: no source would miss it, and
 the seal settles it for the journal's positions.
@@ -215,7 +215,7 @@ class Session:
                  warm_at: int, release=None):
         self.backend, self.journal, self.loaded, self.saved = backend, journal, loaded, saved
         self.started_ns, self.input_start_ns = started_ns, input_start_ns
-        self.release = release  # engine.paper.release_before: runs the held data callbacks (backfill)
+        self.release = release  # engine.paper_source.release_before: runs the held data callbacks (backfill)
         self.depth = 0
         self.next_cut = 0.0  # the monotonic time before which try_cut does not try (CUT_SHARE)
         # Whether the source declares the protocol, and whether this process restores it with it: a recovery that
@@ -224,7 +224,7 @@ class Session:
         self.supported = self.declared
         self.fallen: str | None = None  # why a recovery of a source with the protocol is held (`hold`)
         # Whether the pause of a source without the protocol keeps its orders: a position was open when the stop was
-        # requested (engine.paper.pausing; latched there, since the pause itself may close it).
+        # requested (engine.paper_journal.pausing; latched there, since the pause itself may close it).
         self.holding = False
         self.ready = False
         self.recorder: Any = None
@@ -314,7 +314,7 @@ class Session:
             checkpoint.dirty(self.backend.output)
         except OSError as exc:
             # A refused marker must not skip the callback: the source still gets the event, and the run stops
-            # (engine.paper.Journal.fail, finding 20261114-43).
+            # (engine.paper_journal.Journal.fail, finding 20261114-43).
             self.journal.fail(exc)
         self.depth += 1
         try:
@@ -340,7 +340,7 @@ class Session:
         if not self.ready and not self.refused and len(self.starts) == self.expected_starts:
             # A refusal here starts no source and is latched, not raised out of the start callback: the runner's stop
             # timer journals it with its reason and stops the run without cancelling the restored orders
-            # (engine.paper.pausing).
+            # (engine.paper_journal.pausing).
             account = self.cache.account_for_venue(Venue(ACCOUNT_CONTRACT["venue"]))
             if self.missed_settlement():  # one due since the process started: the node already runs the source
                 self.refused = "recovery crossed an unobserved funding settlement; the original point is retained"
@@ -353,7 +353,7 @@ class Session:
             for callback in self.starts:
                 callback()
             # Until the back-filled bars are handed over and their orders checked, the recovery is not ready: a refusal
-            # stops it as a pause, without cancelling (engine.paper.pausing), and publishes no checkpoint.
+            # stops it as a pause, without cancelling (engine.paper_journal.pausing), and publishes no checkpoint.
             self.refused = self.refused or self.backfill()
             if self.refused:
                 return
@@ -369,7 +369,7 @@ class Session:
     def backfill(self) -> str | None:
         """Hand each source, in time order, the aggregated bars its recovery's warm-up completed (`since`) and the
         metrics rows due after the cut and by T of each contract it follows, through the held data callbacks live data
-        takes (engine.paper._hold), each released before the next and before any live data (rc7 delivers a request's
+        takes (engine.paper_source._hold), each released before the next and before any live data (rc7 delivers a request's
         bars only through the cache, as the standard type of a live aggregated bar). Without every bar and row, nothing
         is handed. On a handed item, a subscription or follow would start at T (none in rc7 starts in the past) and an
         unsubscribed type's bars would still come: any change but an unfollow (hand_row) refuses the recovery."""
