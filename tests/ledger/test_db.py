@@ -529,29 +529,49 @@ class ServerPidTests(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, SKIP)
 class OwnerTests(unittest.TestCase):
+    # A test process that starts a service, through start_service (`ledger service start`) or, with argv[1] "run",
+    # again through the launcher `ledger service run` and `ledger mirror` use; prints the server's process ID and
+    # the fixture's root.
     OWNER = """import sys
-from ledger import server
-from tests.ledger.dolt import Service
-service = Service()
-print(service.ledger().service_root, service.root, flush=True)
+from ledger import server, service
+from tests.ledger.dolt import BINARY, Service
+fixture = Service()
+root = fixture.ledger().service_root
+pid = server.server_pid(root)
+if sys.argv[1:] == ["run"]:
+    server.stop_service(root)
+    pid = service._launch(BINARY, root, open(root / "server.log", "ab")).pid
+print(pid, fixture.root, flush=True)
 sys.stdin.read()
 """
 
     def test_a_killed_test_process_takes_its_service_and_its_root_along(self):
+        for launcher in ("start", "run"):
+            with self.subTest(launcher=launcher):
+                self.killed_owner(launcher)
+
+    def killed_owner(self, launcher: str) -> None:
         # The child is its own owner; server.OWNER spelled out, so a tree without it fails here rather than errs.
         environment = {key: value for key, value in os.environ.items() if key != "TRADE_LEDGER_SERVICE_OWNER"}
-        with subprocess.Popen([sys.executable, "-c", self.OWNER], cwd=Path(__file__).parents[2], env=environment,
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+        with subprocess.Popen([sys.executable, "-c", self.OWNER, launcher], cwd=Path(__file__).parents[2],
+                              env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
             assert owner.stdout is not None
-            service_root, root = owner.stdout.readline().split()
-            pid = server.server_pid(Path(service_root))
+            pid_text, root = owner.stdout.readline().split()
             owner.kill()
-        assert pid is not None
+        pid = int(pid_text)
         self.addCleanup(shutil.rmtree, root, True)
+
+        def running() -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+
         deadline = time.monotonic() + 15
-        while server.server_pid(Path(service_root)) and time.monotonic() < deadline:
+        while running() and time.monotonic() < deadline:
             time.sleep(0.2)
-        if server.server_pid(Path(service_root)):
+        if running():
             os.kill(pid, signal.SIGTERM)  # the server this test started, by its process ID
             self.fail(f"Dolt server {pid} outlived the killed process that started it")
         deadline = time.monotonic() + 30

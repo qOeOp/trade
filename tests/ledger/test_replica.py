@@ -14,7 +14,7 @@ import pymysql
 from ledger import db, paper, publish, replica, server, service, strategies
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service, source
-from tests.helpers import refused
+from tests.helpers import refused, scratch
 
 
 @unittest.skipUnless(BINARY, SKIP)
@@ -24,7 +24,7 @@ class ReplicaTests(unittest.TestCase):
         self.addCleanup(self.source.close)
         self.research = self.source.ledger("published")
         strategies.publish_candidate(self.research, source("root"), "root", "Fixture", "root")
-        self.temp = tempfile.TemporaryDirectory(prefix="mirror-", dir="/tmp")
+        self.temp = tempfile.TemporaryDirectory(prefix="mirror-", dir=scratch())
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.origin = (self.root / "origin").as_uri()

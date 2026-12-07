@@ -39,14 +39,14 @@ def assert_refused(test: unittest.TestCase, code: str, call: Callable[..., Any],
     return caught
 
 
-# $1 is the owner's process ID, $2 its scratch directory: once the owner is gone and no server whose server.pid lies
-# under the directory runs (each ends with its owner, ledger.server.OWNER), at most 60 s later, the directory goes.
+# $1 is the owner's process ID, $2 its scratch directory: once the owner is gone and no process names a path under
+# the directory (its Dolt servers end with their owner, ledger.server.OWNER), the directory goes; while one still
+# runs after 120 s, it stays, so that server can still be found and stopped.
 SCRATCH_REAP = """(while kill -0 "$1"; do sleep 1; done
- for _ in $(seq 60); do
-   running=; for pid in $(find "$2" -name server.pid -exec cat {} + 2>/dev/null); do kill -0 "$pid" && running=1; done
-   [ -z "$running" ] && break; sleep 1
- done
- rm -rf "$2") </dev/null >/dev/null 2>&1 &
+ for _ in $(seq 120); do
+   pgrep -f -- "$2/" >/dev/null || { rm -rf "$2"; exit; }
+   sleep 1
+ done) </dev/null >/dev/null 2>&1 &
 """
 _scratch: list[Path] = []
 

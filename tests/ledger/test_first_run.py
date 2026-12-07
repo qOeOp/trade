@@ -22,7 +22,7 @@ from ledger import db, first_run, publish, server, service
 from shared import paths, profiles, version
 from shared.refusals import refuse
 from tests.ledger.dolt import BINARY, SKIP, service_port
-from tests.helpers import refused, tempdir
+from tests.helpers import refused, scratch, tempdir
 
 
 class RepositoryTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class RepositoryTests(unittest.TestCase):
 @unittest.skipUnless(BINARY, SKIP)
 class FirstStartTests(unittest.TestCase):
     def setUp(self):
-        self.root = tempdir(self.addCleanup, prefix="fr-", dir="/tmp")
+        self.root = tempdir(self.addCleanup, prefix="fr-", dir=scratch())
         self.service_root, self.data, self.backups = self.root / "s", self.root / "data", self.root / "backups"
         self.credentials = self.root / "user" / ".dolt"
         self.credentials.mkdir(parents=True)

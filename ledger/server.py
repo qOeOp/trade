@@ -46,19 +46,17 @@ CONNECT_PATIENCE = 90
 # Client-side "no answer / not accepted" codes (CR_CONNECTION_ERROR, CR_CONN_HOST_ERROR, CR_SERVER_GONE_ERROR,
 # CR_SERVER_LOST) and the server's "too many connections"; an account, database or other error is final.
 UNANSWERED = frozenset({1040, 2002, 2003, 2006, 2013})
-# A service started while OWNER names a process ID ends with that process: a watchdog beside the server stops it
-# once the owner is gone. Tests set it, so a killed test run leaves no server behind (#3932); `ledger service
-# start` without it starts a service that outlives its caller.
+# A server started while OWNER names a process ID ends with that process: a watchdog beside the server (watch)
+# stops it once the owner is gone. Tests set it, so a killed test run leaves no server behind (#3932, #4804);
+# `ledger service start` or `run` without it starts a server that outlives its caller.
 OWNER = "TRADE_LEDGER_SERVICE_OWNER"
-# $1 is the owner's process ID or empty, the rest the server's command; prints the server's process ID.
-SERVER_LAUNCH = """owner=$1; shift
-"$@" </dev/null >>server.log 2>&1 &
-server=$!
-if [ -n "$owner" ]; then
-  (while kill -0 "$owner" && kill -0 "$server"; do sleep 1; done
-   kill -0 "$owner" || kill "$server") </dev/null >/dev/null 2>&1 &
-fi
-echo "$server"
+# $1 is the owner's process ID, $2 the server's.
+OWNER_WATCH = """(while kill -0 "$1" && kill -0 "$2"; do sleep 1; done
+ kill -0 "$1" || kill "$2") </dev/null >/dev/null 2>&1 &
+"""
+# The server's command as arguments; prints the server's process ID.
+SERVER_LAUNCH = """"$@" </dev/null >>server.log 2>&1 &
+echo "$!"
 """
 REMOTE = "origin"  # the one Dolt remote a ledger publishes to (ledger.publish) or a replica syncs from
 IDENTITY = {"user.name": "Research Ledger", "user.email": "research-ledger@example.invalid"}
@@ -352,10 +350,11 @@ def start_service(root: Path) -> dict:
         profile_directory.private_write(root / "service.json", config)
         # The service outlives this process (or ends with OWNER's): a shell in a new session starts it in the
         # background and exits, and is waited here, so the server is nobody's unreaped child.
-        launched = subprocess.run(["/bin/sh", "-c", SERVER_LAUNCH, "sh", os.environ.get(OWNER, ""), config["binary"],
+        launched = subprocess.run(["/bin/sh", "-c", SERVER_LAUNCH, "sh", config["binary"],
                                    "sql-server", "--config", str(root / "config.yaml")], cwd=root, env=dolt_env(root / "home"),
                                   start_new_session=True, capture_output=True, text=True, check=True, timeout=30)
         pid = int(launched.stdout)
+        watch(pid)
         (root / "server.pid").write_text(str(pid))
     try:
         wait_ready(config, lambda: server_pid(root) is not None)
@@ -363,6 +362,14 @@ def start_service(root: Path) -> dict:
         print(f"ledger service log: {root / 'server.log'}", file=sys.stderr)
         raise
     return {"running": True, "pid": pid, "service": str(root)}
+
+
+def watch(pid: int) -> None:
+    """While OWNER names a process ID, stop server `pid` once that process is gone (OWNER_WATCH, in a new session)."""
+    if os.environ.get(OWNER):
+        subprocess.run(["/bin/sh", "-c", OWNER_WATCH, "sh", os.environ[OWNER], str(pid)], start_new_session=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                       timeout=30)
 
 
 def stop_service(root: Path) -> dict:
