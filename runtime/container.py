@@ -30,6 +30,18 @@ PIDS_LIMIT = 256  # example value, not calibrated
 # runs as many at once as those limits fit in Docker's memory.
 STAGE_MEMORY_BYTES = 16 * 2**30
 STAGE_MEMORY = f"{STAGE_MEMORY_BYTES // 2**30}g"
+# A bars replay's peak stage memory, measured 2026-12-05 (docs/plans/history-width-20261205.zh.md): the native stage
+# peaks highest, at about CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its
+# window and FILL_BYTES per fill (fitted on pool replays), and never below BASE_BYTES (a process's own, half again a
+# one-contract year's 0.33 GiB).
+BASE_BYTES = 512 * 2**20
+CONTRACT_BYTES = 9_475 * 2**10
+CONTRACT_MONTH_BYTES = 592 * 2**10
+FILL_BYTES = 174 * 2**10
+# The sizes `docker stats` prints.
+UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40, "kB": 10**3, "MB": 10**6, "GB": 10**9,
+         "TB": 10**12}
+SIZE = re.compile(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*\Z")
 NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 REPORTS = "/reports"
 # SIGTERM to SIGKILL when Docker stops a paper container, `paper stop` or a Docker or host restart: Docker's
@@ -131,6 +143,20 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
     identity = validate_identity(identity)
     return [*_docker_run(identity, [], False, ["--name", name, "--rm", "--network", "none"]),
             "-c", DECLARED_SOURCE_PATHS]
+
+
+def stage_peak(contracts: int, contract_months: int, fills: int) -> int:
+    """The bytes a bars replay's native stage peaks at with `contracts` contracts, `contract_months` months of them in
+    its window and `fills` fills, as measured (BASE_BYTES ... FILL_BYTES)."""
+    return max(BASE_BYTES, CONTRACT_BYTES * contracts + CONTRACT_MONTH_BYTES * contract_months + FILL_BYTES * fills)
+
+
+def size_bytes(text: str) -> int:
+    """A size as `docker stats` prints it (302.5MiB, 42kB), in bytes."""
+    found = SIZE.match(text)
+    if found is None or found.group(2) not in UNITS:
+        raise ValueError(f"unreadable container memory {text!r}")
+    return int(float(found.group(1)) * UNITS[found.group(2)])
 
 
 def memory_size(limit: int | None) -> str:

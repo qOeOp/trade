@@ -97,6 +97,7 @@ class GateTests(unittest.TestCase):
     def setUp(self):
         self.daemon = mock.Mock(profile=SimpleNamespace(database="paper"))
         self.daemon.start.return_value = {"paper_id": 1}
+        self.daemon.runs.return_value = {"runs": [], "running": 0, "memory": {"room": 3584, "full": None}}
         self.server, self.port = server(self.daemon)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -914,9 +915,11 @@ class StreamTests(unittest.TestCase):
                                               ["BTCUSDT", "ETHUSDT"], "2026-03-01", {"candidate": "start@1"}, "p:1")
         self.out = runs.run_dir(self.profile, self.row["paper_id"]) / "out"
         self.out.mkdir(parents=True)
-        patcher = mock.patch.object(runs, "containers", return_value=[])
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # no host reading: the listing's memory needs no Docker (paper.memory.BUDGET_DEFAULT)
+        for patcher in (mock.patch.object(runs, "containers", return_value=[]),
+                        mock.patch.object(runs, "_meminfo", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.daemon = serve.Daemon("paper", None, Path("."), research="research")
         self.server, self.port = server(self.daemon)
         self.addCleanup(self.server.server_close)

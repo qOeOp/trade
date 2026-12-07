@@ -21,6 +21,7 @@ from deploy import release
 from deploy import release_host
 from deploy import services
 from deploy.release import Release, failure_summary
+from deploy.release_host import RELEASE_MEMORY_MIB
 from deploy.services import FOLLOW_RETRY_SECONDS
 from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
@@ -266,8 +267,8 @@ class JointReleaseTests(unittest.TestCase):
         def low_web_memory():
             self.host.memory_available = lambda: False
 
-        summaries = {low_memory: "host memory below the 2 GiB a standby Paper controller needs; the release waits",
-                     low_web_memory: "host memory below the 2 GiB a candidate Web needs; the release waits"}
+        summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits",
+                     low_web_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
         for refuse in (low_memory, mismatched_runtime, low_web_memory):
             with self.subTest(refusal=refuse.__name__):
                 self.setUp()
