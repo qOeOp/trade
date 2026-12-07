@@ -7,7 +7,7 @@ import { phoneNow } from "../../state/phone";
 import { deleteDialog, deletePaper, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, useLifecycleBusy, usePaperRuns, useStartBlocked, useStarting } from "../../state/paper";
 import { Checkbox } from "../../ui/Checkbox";
 import { FormButton } from "../../ui/chat/Field";
-import { PANEL, SCRIM } from "../../ui/dialog";
+import { PANEL, SCRIM } from "../../ui/primitives";
 import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { HeldLine } from "../../ui/PhoneParts";

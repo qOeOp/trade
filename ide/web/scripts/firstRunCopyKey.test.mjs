@@ -10,7 +10,7 @@ globalThis.window ??= { setTimeout: () => 0 };  // Copied stays for the test; it
 async function copyKey(copyText) {
   const { react, render: draw, seek } = hooks();
   const { FirstRun } = await namespace("widgets/FirstRun.tsx", { stubs: { react, "lib/clipboard": { copyText },
-    "ui/Typing": { Typing: () => null }, "ui/External": { External: () => null }, "ui/Pressable": { Pressable: () => null },
+    "ui/Typing": { Typing: () => null }, "ui/primitives": { External: () => null, Pressable: () => null },
     "ui/chat/Field": { FormButton: function FormButton() { return null; }, TextField: () => null },
     "state/atom": { useAtom: () => null }, "state/paper": { paperService: {} }, "lib/transport": { signedOut: () => false, pageFetch() {} } } });
   const setup = { state: "waiting", repository: "owner/ledger", public_key: "ssh-ed25519 AAAA key", step: null, refusal: null };

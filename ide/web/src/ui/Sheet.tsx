@@ -1,6 +1,6 @@
 import { useRef, type ReactNode, type TouchEvent } from "react";
 import { Dialog, VisuallyHidden } from "radix-ui";
-import { SCRIM } from "./dialog";
+import { SCRIM } from "./primitives";
 
 /** A phone's popup: the desktop's popup surface (hairline, shadow, popup radius on its top corners) risen from
  *  the foot over a scrim, its grab bar on top. It closes on the scrim, the bar, the browser's Escape, or dragged down

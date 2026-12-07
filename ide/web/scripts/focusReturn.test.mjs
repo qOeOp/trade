@@ -27,7 +27,7 @@ const { namespace } = loader({ stubs: {
   "state/navigate": { showVersion() {}, showCoin() {} }, "state/market": { useSnapshot: () => null }, "state/selection": { useSelection: () => null },
   "state/paper": { isStopping: () => false, startDialog: {}, starting: atomOf(new Map()), stopDialog: {}, stopping: atomOf(new Set()),
     usePaperRuns: () => null, usePaperService: () => "absent" },
-  "widgets/VersionLine": { VersionLine: empty }, "ui/PanelHeader": { PanelHeader: empty }, "ui/ScrollArea": { ScrollArea: empty },
+  "icons/Icon": { Icon: empty }, "widgets/VersionLine": { VersionLine: empty }, "ui/PanelHeader": { PanelHeader: empty }, "ui/ScrollArea": { ScrollArea: empty },
 } });
 const { CommandPalette } = await namespace("shell/CommandPalette.tsx");
 const { ToolWindowIsland } = await namespace("shell/ToolWindowIsland.tsx");

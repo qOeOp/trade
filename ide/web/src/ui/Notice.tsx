@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Icon } from "../icons/Icon";
-import { Pressable } from "./Pressable";
+import { Pressable } from "./primitives";
 
 /** A notice over the page until it is closed, its icon in the colour of what it says. */
 export function Notice({ tone, title, children, onClose }: { tone: "fail" | "misses"; title: string; children: ReactNode; onClose: () => void }) {

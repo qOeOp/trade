@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons/Icon";
 import { useUpdate, type Update } from "../state/update";
-import { Spinner } from "../ui/Spinner";
+import { Spinner } from "../ui/primitives";
 import { Tip } from "../ui/Tip";
 
 // Loading states follow the design spec: shown after 200ms, then kept at least 400ms, so a quick

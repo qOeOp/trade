@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import { FormButton } from "../../ui/chat/Field";
-import { SCRIM } from "../../ui/dialog";
+import { SCRIM } from "../../ui/primitives";
 
 /** One scroll body, opening with the Live service's `notice` when it has one; the same dialog becomes a
  *  full-screen form on a phone. */

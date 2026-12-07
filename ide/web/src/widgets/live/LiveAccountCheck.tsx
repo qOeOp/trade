@@ -3,7 +3,7 @@ import { dateTime, utcInstant } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import { Icon } from "../../icons/Icon";
 import type { LiveAccountCheck as AccountCheck } from "../../model/liveTrading";
-import { Spinner } from "../../ui/Spinner";
+import { Spinner } from "../../ui/primitives";
 
 const TITLE = { running: "Account check in progress", passed: "Last account check passed", failed: "Last account check failed",
   unknown: "Account check result unavailable" } satisfies Record<AccountCheck["state"], string>;

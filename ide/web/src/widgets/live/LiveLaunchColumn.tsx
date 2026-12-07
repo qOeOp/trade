@@ -3,7 +3,7 @@ import { Icon } from "../../icons/Icon";
 import { spanText, type LaunchColumn } from "../../model/liveLaunch";
 import type { LaunchRow, Mark } from "../../model/liveTrading";
 import { LiveDurationField } from "./LiveDurationField";
-import { Spinner } from "../../ui/Spinner";
+import { Spinner } from "../../ui/primitives";
 import { MISSING } from "../../lib/format";
 
 /** A row's mark before its label, so the answer reads first: a green check or red cross for a start condition, the

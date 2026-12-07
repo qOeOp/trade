@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../../icons/Icon";
 import { Checkbox } from "../Checkbox";
-import { Kbd } from "../Kbd";
+import { Kbd } from "../primitives";
 
 // The app's form controls (the agent form, Live, paper dialogs, the phone): a labelled text field, a checklist and a button.
 // Fields and buttons share one height, 28px, IntelliJ's control height.

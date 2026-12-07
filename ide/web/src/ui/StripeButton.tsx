@@ -1,7 +1,7 @@
 import type { IconName } from "../icons/registry";
 import { dotClass, type DataRole } from "../theme/roles";
 import { Icon } from "../icons/Icon";
-import { Kbd } from "./Kbd";
+import { Kbd } from "./primitives";
 import { Tip } from "./Tip";
 
 /** The dot on a stripe button's or phone tab's icon corner: something runs there. */
