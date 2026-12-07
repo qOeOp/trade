@@ -7,7 +7,7 @@ import { readMarketImport, useMarketImport } from "../../state/marketImport";
 import { textClass } from "../../theme/roles";
 import { columns, DataTable } from "../../ui/DataTable";
 import { Spinner } from "../../ui/Spinner";
-import { StatusPopover, StatusTable } from "../../ui/StatusPopover";
+import { PopoverWidget } from "../../ui/Dropdown";
 import { Tip } from "../../ui/Tip";
 
 // Only the states the healthcheck fails on are coloured; the refusal beside them keeps the text colour.
@@ -50,7 +50,7 @@ function Details({ reply }: { reply: Reply }) {
         <p>Last round {at(status.at)}{status.running_since ? ` · running since ${at(status.running_since)}` : ` · next ${at(status.next_round)}`}</p>
         <Line label="Round refused:" refusal={status.round_refusal} />
       </div>
-      <StatusTable><DataTable data={data} columns={TABLE} rowId={(r) => `${r.kind}/${r.contract}`} sticky={false} /></StatusTable>
+      <DataTable data={data} columns={TABLE} rowId={(r) => `${r.kind}/${r.contract}`} sticky={false} />
     </>
   );
 }
@@ -67,10 +67,10 @@ export function MarketImportStatus() {
     : said.running ? <Spinner />
       : null;
   return (
-    <StatusPopover label={`${said.text}${said.running ? ", importing" : ""}. Show the market import's status`} onOpen={() => void readMarketImport()}
+    <PopoverWidget status label={`${said.text}${said.running ? ", importing" : ""}. Show the market import's status`} onOpen={() => void readMarketImport()}
       className="flex min-w-0 items-center gap-1.5 text-fg-muted" trigger={<>{icon}<span className="truncate">{said.text}{said.running && " · importing"}</span></>}>
       {service.kind === "ready" ? <Details reply={service.reply} />
         : <p className="px-2 py-1 text-fail-fg">{service.error.code}{service.error.message && <span className="text-fg-muted"> · {service.error.message}</span>}</p>}
-    </StatusPopover>
+    </PopoverWidget>
   );
 }

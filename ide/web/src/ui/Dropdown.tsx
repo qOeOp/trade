@@ -34,22 +34,26 @@ export function Dropdown({ trigger, label, children, align = "start", variant = 
   );
 }
 
-/** A toolbar widget whose popup is a panel of its own (a list to search and pick from) rather than a menu;
- *  `children` gets a function that closes it. */
-export function PopoverWidget({ trigger, label, children }: {
-  trigger: ReactNode; label: string; children: (close: () => void) => ReactNode;
+/** A trigger whose popup is a panel of its own rather than a menu. A toolbar widget (content and a chevron) opens a
+ *  list to search and pick from below it, and `children` gets a function that closes it. A `status` bar item
+ *  (`className` styles its trigger) opens its detail above it and calls `onOpen` each time it opens, to read the
+ *  detail again; a table's last row there has no rule above the popup's own edge. */
+export function PopoverWidget({ trigger, label, children, status = false, onOpen, className = "" }: {
+  trigger: ReactNode; label: string; children: ReactNode | ((close: () => void) => ReactNode);
+  status?: boolean; onOpen?: () => void; className?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) onOpen?.(); }}>
       <Popover.Trigger aria-label={label}
-        className={`inline-flex min-w-0 shrink items-center gap-1.5 rounded-control transition-colors hover:bg-hover active:bg-pressed data-[state=open]:bg-pressed ${TRIGGER.widget}`}>
-        {trigger}<span className="shrink-0 text-icon"><Icon name="chevron-down" size={16} /></span>
+        className={`rounded-control transition-colors hover:bg-hover active:bg-pressed data-[state=open]:bg-pressed ${status ? `-mx-1.5 px-1.5 ${className}` : `inline-flex min-w-0 shrink items-center gap-1.5 ${TRIGGER.widget}`}`}>
+        {trigger}{!status && <span className="shrink-0 text-icon"><Icon name="chevron-down" size={16} /></span>}
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={4} collisionPadding={8}
-          className="z-50 flex max-h-[min(440px,var(--radix-popover-content-available-height))] w-max min-w-56 max-w-[min(480px,var(--radix-popover-content-available-width))] flex-col gap-px overflow-auto rounded-popup border border-popup-border bg-popup p-1 shadow-popup outline-none">
-          {children(() => setOpen(false))}
+        <Popover.Content side={status ? "top" : undefined} align={status ? "end" : "start"} sideOffset={4} collisionPadding={8}
+          className={`z-50 max-h-[min(440px,var(--radix-popover-content-available-height))] w-max overflow-auto rounded-popup border border-popup-border bg-popup p-1 shadow-popup outline-none ${status ? "max-w-[min(720px,var(--radix-popover-content-available-width))] text-dense [&_tbody_tr:last-child_td]:border-b-0"
+            : "flex min-w-56 max-w-[min(480px,var(--radix-popover-content-available-width))] flex-col gap-px"}`}>
+          {typeof children === "function" ? children(() => setOpen(false)) : children}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

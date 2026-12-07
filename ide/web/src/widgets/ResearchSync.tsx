@@ -5,8 +5,7 @@ import { placeOf } from "../model/about";
 import { useAtom } from "../state/atom";
 import { readResearchSync, researchSync, syncError, type ResearchSyncMove } from "../state/researchSync";
 import { columns, DataTable } from "../ui/DataTable";
-import { DropdownItem } from "../ui/Dropdown";
-import { StatusPopover, StatusTable } from "../ui/StatusPopover";
+import { DropdownItem, PopoverWidget } from "../ui/Dropdown";
 import { Retype } from "../ui/Typing";
 
 type Status = ReturnType<typeof researchSync.get>;
@@ -81,14 +80,14 @@ export function ResearchSyncStatus() {
   if (!failure && status?.state === "ready" && !status.changed) return null;
   const moves = status?.history ?? [], place = status?.origin ? placeOf(status.origin) : null;
   return (
-    <StatusPopover label={`${text}. Show the latest research syncs`} onOpen={() => void readResearchSync()}
+    <PopoverWidget status label={`${text}. Show the latest research syncs`} onOpen={() => void readResearchSync()}
       className={`max-w-72 truncate ${failure ? "text-fail-fg" : "text-fg-muted"}`} trigger={text}>
       <div className="flex flex-col gap-0.5 px-2 pt-1 pb-2 text-fg-muted">
         {place && <p>From {place.name}{status?.ledger_commit && <> · at <Commit sha={status.ledger_commit} /></>}</p>}
         {failure && <p className="text-fail-fg">{failure}</p>}
       </div>
-      {moves.length ? <StatusTable><DataTable data={moves} columns={MOVES} rowId={(m) => `${m.at}/${m.ledger_commit}`} sticky={false} /></StatusTable>
+      {moves.length ? <DataTable data={moves} columns={MOVES} rowId={(m) => `${m.at}/${m.ledger_commit}`} sticky={false} />
         : <p className="px-2 pb-1 text-fg-muted">No sync recorded</p>}
-    </StatusPopover>
+    </PopoverWidget>
   );
 }
