@@ -20,7 +20,6 @@ import circleX from "lucide-static/icons/circle-x.svg?raw";
 import circleStop from "lucide-static/icons/circle-stop.svg?raw";
 import plus from "lucide-static/icons/plus.svg?raw";
 import rotateCcw from "lucide-static/icons/rotate-ccw.svg?raw";
-import refreshCw from "lucide-static/icons/refresh-cw.svg?raw";
 import pencil from "lucide-static/icons/pencil.svg?raw";
 import wrench from "lucide-static/icons/wrench.svg?raw";
 import chartColumn from "lucide-static/icons/chart-column.svg?raw";
@@ -122,7 +121,6 @@ export const ICONS = {
   "stop-run": { svg: circleStop },
   edit: { svg: pencil },
   retry: { svg: rotateCcw },
-  sync: { svg: refreshCw },
   delete: { svg: trash },
   tool: { svg: wrench },
   passed: { svg: circleCheck },

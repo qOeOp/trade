@@ -28,7 +28,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 HISTORY = 10
-SYNC_EVERY = 60  # seconds between the mirror's own syncs from its origin; the page's Sync DoltHub starts one at once
+SYNC_EVERY = 60  # seconds between the mirror's own syncs from its origin
 ORIGIN_MAIN = f"{server.REMOTE}/{db.BRANCH}"  # origin's main, as fetched
 
 
@@ -203,15 +203,11 @@ def handler(sync: Sync, hosts: frozenset[str]):
         def handle_request(self):
             if not trusted(self, hosts, ("cross-site",)):
                 self.reply(403, {"code": "FORBIDDEN", "message": "requests come from the IDE"})
-            elif self.path != "/api/research/sync" or self.command not in ("GET", "POST"):
+            elif self.path != "/api/research/sync" or self.command != "GET":
                 self.reply(404, {"code": "NOT_FOUND", "message": self.path})
-            elif self.command == "POST" and (self.headers.get("Sec-Fetch-Site") != "same-origin"
-                                            or self.headers.get("Content-Length", "0") != "0"):
-                self.reply(400, {"code": "USAGE_ERROR", "message": "sync takes no body or caller-selected target"})
             else:
                 try:
-                    self.reply(202 if self.command == "POST" else 200,
-                               sync.request() if self.command == "POST" else sync.status())
+                    self.reply(200, sync.status())
                 except Refusal as exc:
                     self.reply(503, {"code": exc.code, "message": str(exc)})
 

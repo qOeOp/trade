@@ -3,7 +3,6 @@ import { PhonePage } from "../../ui/PhoneBar";
 import { PhoneDisclosure } from "../../ui/PhoneParts";
 import { ReadingBadge } from "../../widgets/ReadingBadge";
 import { Missing, Skeleton, SkeletonLines } from "../../ui/Missing";
-import { ResearchSyncLine } from "../../widgets/ResearchSync";
 import { pct } from "../../lib/format";
 import type { ResearchLine } from "../../lib/lines";
 import { meets } from "../../model/semantics";
@@ -47,7 +46,7 @@ function Opened({ line, r, read }: { line: ResearchLine; r: LineReading | null |
   );
 }
 
-/** The Research tab: the research sync's state where this IDE follows DoltHub, then every line, open ones first and the newest first, each its recommendation read from the ledger as
+/** The Research tab: every line, open ones first and the newest first, each its recommendation read from the ledger as
  *  the desktop's badge, opening in place. The graph, versions and sources are the desktop's. */
 export function ResearchTab() {
   const { lines, loaded, error } = useResearchLines(), { lines: readings, read } = useLineReadings();
@@ -57,7 +56,6 @@ export function ResearchTab() {
     <>
       <PhoneTop title="Research" aside={loaded ? `${lines.length - closed} open · ${closed} closed` : undefined} line={open} />
       <PhonePage>
-        <ResearchSyncLine />
         {!loaded && error && <p className="p-4 text-dense text-fg-faint">{error}</p>}
         <p className="flex justify-between border-b border-line px-3 py-1.5 text-small text-fg-faint"><span>Annual | max drawdown, recommended</span><span>Versions</span></p>
         {!loaded && !error && [0, 1, 2, 3].map((i) => (

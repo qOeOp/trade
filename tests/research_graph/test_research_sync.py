@@ -1,6 +1,5 @@
-"""The DoltHub button can sync only the configured replica through the existing page/CSRF boundary."""
+"""A research mirror syncs itself; a page follows its head and cannot start a sync."""
 import json
-import re
 import threading
 import unittest
 from unittest import mock
@@ -17,13 +16,6 @@ class ResearchSyncTests(unittest.TestCase):
         self.upstream = started(self, replica.handler(self.sync, frozenset()))
         host = f"127.0.0.1:{self.upstream.server_port}"
         self.upstream.RequestHandlerClass = replica.handler(self.sync, frozenset({host}))
-        with mock.patch.object(serve, "_page", return_value=b"<html><head></head></html>"):
-            self.http = started(self, serve.handler(
-                serve.Hub(FakeProduct(), "build"), frozenset({"ide.test"}), research=f"http://{host}"))
-
-    def call(self, method, path, body=None, **headers):
-        response = ask(self, self.http, method, path, body, **{"Host": "ide.test", **headers})
-        return response.status, response.read()
 
     def test_the_mirror_syncs_on_its_own_until_stopped(self):
         stop, calls = threading.Event(), []
@@ -58,18 +50,11 @@ class ResearchSyncTests(unittest.TestCase):
         hub.refresh(wait=True)
         self.assertEqual(hub.fault, product.failure, "the product's refusal reaches the page")
 
-    def test_sync_requires_the_page_token_and_does_not_accept_a_target(self):
-        page = self.call("GET", "/")[1].decode()
-        self.assertIn('name="trade-research-sync"', page)
-        token = re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
-        path = "/api/research/sync"
-        self.assertEqual(self.call("GET", path)[0], 200)
-        for site, value in [("same-origin", "wrong"), ("same-site", token), ("cross-site", token)]:
-            self.assertEqual(self.call("POST", path, **{"Sec-Fetch-Site": site, serve.PAPER_TOKEN: value})[0], 403)
+    def test_the_mirror_answers_its_status_and_starts_no_sync_on_request(self):
+        host = f"127.0.0.1:{self.upstream.server_port}"
+        status = ask(self, self.upstream, "GET", "/api/research/sync", Host=host)
+        self.assertEqual((status.status, json.loads(status.read())), (200, {"state": "idle", "ledger_commit": "a" * 32}))
+        for method in ("POST", "PUT", "DELETE"):
+            self.assertEqual(ask(self, self.upstream, method, "/api/research/sync", Host=host,
+                                 **{"Sec-Fetch-Site": "same-origin"}).status, 404, method)
         self.sync.request.assert_not_called()
-        headers = {"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token}
-        self.assertEqual(self.call("POST", path, b'{"origin":"file:///other"}', **headers)[0], 413)
-        self.assertEqual(self.call("POST", path + "?origin=other", **headers)[0], 404)
-        status, body = self.call("POST", path, **headers)
-        self.assertEqual((status, json.loads(body)), (202, {"state": "syncing"}))
-        self.sync.request.assert_called_once_with()
