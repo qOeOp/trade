@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext } from "node:vm";
+import { storage } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 const paper = { paper_id: 7, candidate: "paper@1", symbols: ["BTCUSDT"] };
 async function navigation({ backtest = false, address, tab = new Map() } = {}) {
   const location = new URL(address ?? `https://fixture.invalid/?line=line-a&at=snapshot&run=7${backtest ? "&stage=backtest" : ""}#paper@1`);
-  const saved = new Map(), handlers = {}, window = { location, addEventListener: (name, handler) => { handlers[name] = handler; }, localStorage: { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) },
-    sessionStorage: { getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => tab.set(key, value), removeItem: (key) => tab.delete(key) } };
+  const handlers = {}, window = { location, addEventListener: (name, handler) => { handlers[name] = handler; }, localStorage: storage(),
+    sessionStorage: storage(tab) };
   const context = createContext({ URL, URLSearchParams, window,
     history: { replaceState: (_state, _title, path) => { const { assign } = window.location; window.location = new URL(path, window.location.href); window.location.assign = assign; } },
     fetch: () => { throw new Error("Navigation cannot submit or read a service"); },

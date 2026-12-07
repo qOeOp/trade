@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { storage } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
-const storage = new Map();
-globalThis.window = { location: { search: "" }, localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } };
+const kept = new Map();
+globalThis.window = { location: { search: "" }, localStorage: storage(kept) };
 const { namespace, loaded } = loader();
 const state = await namespace("state/shell.ts");
 const { bottomToolOnPage } = loaded("model/toolScope.ts");

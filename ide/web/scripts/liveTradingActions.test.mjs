@@ -1,29 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import { hooks } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 // Render the actual action component with deterministic hook scheduling. DOM styling/portals are
 // outside this unit test; its real event handlers and useLiveAction pending refs are exercised.
 async function component(name, fixtures = {}, all = false) {
-  const slots = [];
-  let cursor = 0;
-  const hooks = { ...React,
-    useState(initial) { const at = cursor++; if (!(at in slots)) slots[at] = initial; return [slots[at], (value) => { slots[at] = value; }]; },
-    useRef(initial) { const at = cursor++; if (!(at in slots)) slots[at] = { current: initial }; return slots[at]; },
-    useEffect() {},
-  };
+  const { react, render, seek } = hooks();
   const exports = await namespace(`widgets/live/${name}.tsx`, { stubs: {
     "icons/Icon": { Icon: () => null },
     "ui/InfoTip": { InfoTip: () => null },
     "ui/IconButton": { IconButton: function IconButton() { return null; } },
     "state/market": { useSnapshot: () => null },
     ...fixtures,
-    react: hooks,
+    react,
     "radix-ui": { Dialog: Object.fromEntries(["Root", "Portal", "Overlay", "Content", "Title", "Description", "Close"].map((key) => [key, `Dialog${key}`])), Collapsible: {} },
   } });
-  if (all) return { ...exports, reset: () => { cursor = 0; } };
-  return (props) => { cursor = 0; return exports[name](props); };
+  if (all) return { ...exports, reset: () => seek(0) };
+  return (props) => render(exports[name], props);
 }
 // StopButtons holds no hooks, so it is expanded in place to reach its buttons.
 const descendants = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(descendants)

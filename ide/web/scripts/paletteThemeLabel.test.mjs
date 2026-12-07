@@ -2,19 +2,11 @@
 // rebuilt when the theme changes, or reopening the palette still shows the previous choice (#4700).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import { find, hooks } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // One Shell instance: a memo keeps its value until one of its dependencies changes.
-let slots = [], at = 0;
-const react = { ...React, useEffect() {},
-  useMemo: (f, deps) => {
-    const i = at++, was = slots[i];
-    if (was && deps.every((d, k) => Object.is(d, was.deps[k]))) return was.value;
-    slots[i] = { deps, value: f() };
-    return slots[i].value;
-  },
-};
+const { react, render } = hooks();
 const box = (v) => { let x = v; return { get: () => x, set: (y) => { x = y; }, subscribe: () => () => {} }; };
 const theme = box("system");
 const shellState = { open: { left: null, right: null, split: null, bottom: null }, size: {}, page: "lineage", split: false };
@@ -43,12 +35,7 @@ const { Shell } = await loader({ stubs: {
   "shell/toolWindows": { toolWindows: () => [] },
 } }).namespace("shell/Shell.tsx");
 
-const find = (node, type) => {
-  if (!node || typeof node !== "object") return undefined;
-  if (Array.isArray(node)) { for (const n of node) { const hit = find(n, type); if (hit) return hit; } return undefined; }
-  return node.type === type ? node : find(node.props?.children, type);
-};
-const themeLabel = () => { at = 0; return find(Shell(), CommandPalette).props.actions.find((a) => a.id === "theme").label; };
+const themeLabel = () => find(render(Shell), CommandPalette).props.actions.find((a) => a.id === "theme").label;
 
 test("the palette's theme command names the choice made after the commands were first built", () => {
   assert.equal(themeLabel(), "Switch theme (now: System)");

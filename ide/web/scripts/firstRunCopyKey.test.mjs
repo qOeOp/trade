@@ -2,30 +2,22 @@
 // off a secure origin (a LAN http:// address), so the button neither throws nor says Copied for a refused copy.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as React from "react";
+import { hooks, walk } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 globalThis.window ??= { setTimeout: () => 0 };  // Copied stays for the test; its reset is a timer
 
 async function copyKey(copyText) {
-  const slots = [];
-  let cursor = 0;
-  const hooks = { ...React,
-    useState(initial) { const at = cursor++; if (!(at in slots)) slots[at] = initial; return [slots[at], (value) => { slots[at] = value; }]; },
-    useRef(initial) { const at = cursor++; if (!(at in slots)) slots[at] = { current: initial }; return slots[at]; },
-    useEffect() {},
-  };
-  const { FirstRun } = await namespace("widgets/FirstRun.tsx", { stubs: { react: hooks, "lib/clipboard": { copyText },
+  const { react, render: draw, seek } = hooks();
+  const { FirstRun } = await namespace("widgets/FirstRun.tsx", { stubs: { react, "lib/clipboard": { copyText },
     "ui/Typing": { Typing: () => null }, "ui/External": { External: () => null }, "ui/Pressable": { Pressable: () => null },
     "ui/chat/Field": { FormButton: function FormButton() { return null; }, TextField: () => null },
     "state/atom": { useAtom: () => null }, "state/paper": { paperService: {} }, "lib/transport": { signedOut: () => false, pageFetch() {} } } });
   const setup = { state: "waiting", repository: "owner/ledger", public_key: "ssh-ed25519 AAAA key", step: null, refusal: null };
-  const walk = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(walk) : [node, ...walk(node.props?.children)];
   const render = () => {
-    cursor = 0;
-    const page = FirstRun({ setup, onReady() {}, onOpen() {} });
+    const page = draw(FirstRun, { setup, onReady() {}, onOpen() {} });
     const key = walk(page).find((node) => node.type?.name === "CopyKey");
-    cursor = 100;  // CopyKey's own state, apart from FirstRun's
+    seek(100);  // CopyKey's own state, apart from FirstRun's
     return walk(key.type(key.props)).find((node) => node.type?.name === "FormButton");
   };
   return render;

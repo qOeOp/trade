@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { storage } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // A `?line=` link followed from outside the IDE while browser storage holds another page (History, Market, Runs)
@@ -10,14 +11,14 @@ import { loader } from "./load.mjs";
 const refusal = "Unknown research line: missing-line";
 const origin = "http://127.0.0.1:8000";
 const editor = async (search, page, { type = "navigate", referrer = "" } = {}) => {
-  const storage = new Map([["rg-shell@5", JSON.stringify({
+  const kept = new Map([["rg-shell@5", JSON.stringify({
     page, split: false,
     open: { left: null, right: "inspector", split: null, bottom: null },
     last: { left: "versions", right: "inspector", split: "agent", bottom: "progress" },
     size: { left: 400, right: 420, split: 360, bottom: 260 },
   })]]);
   globalThis.window = {
-    location: { search, origin }, localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) },
+    location: { search, origin }, localStorage: storage(kept),
     performance: { getEntriesByType: (kind) => kind === "navigation" ? [{ type }] : [] }, document: { referrer },
   };
   const page_ = (name) => () => React.createElement("div", null, name);

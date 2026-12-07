@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as React from "react";
+import { storage, walk } from "./harness.mjs";
 import { loader } from "./load.mjs";
 
 // The History page's Validate… opens the Agent; in split mode the Agent lives in the right side's lower slot, so it
 // must open there and leave Details above it (#4003). Shell.tsx shows a side's window only when that window's side
 // (toolWindows) is the side it is open on.
-const storage = new Map();
-globalThis.window = { location: { search: "" }, localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } };
+const kept = new Map();
+globalThis.window = { location: { search: "" }, localStorage: storage(kept) };
 const empty = () => null;
 const { namespace, loaded } = loader({ stubs: {
   react: { ...React, useState: (initial) => [initial, () => {}], useEffect() {} },
@@ -38,9 +39,7 @@ const { PickedBar } = await namespace("widgets/history/LinePanels.tsx");
 const { toolWindows } = await namespace("shell/toolWindows.ts");
 const shell = loaded("state/shell.ts");
 
-const descendants = (node) => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(descendants)
-  : [node, ...descendants(node.props?.children)];
-const validate = () => descendants(PickedBar({ lines: [], picked: { version: "v1", trial: null } }))
+const validate = () => walk(PickedBar({ lines: [], picked: { version: "v1", trial: null } }))
   .find((n) => n.type?.name === "TextButton" && n.props.children === "Validate…").props.onClick();
 // What Shell.tsx draws: on each right slot, the window whose side is that slot and that is open there.
 const drawn = () => {

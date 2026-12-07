@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { storage } from "./harness.mjs";
 import { namespace } from "./load.mjs";
 
 async function graph(entry, initial) {
   const kept = new Map(initial == null ? [] : [["rg-time-zone", initial]]);
-  globalThis.window = { localStorage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) } };
+  globalThis.window = { localStorage: storage(kept) };
   return { value: await namespace(entry), kept };
 }
 const { value: t } = await graph("lib/time.ts");
