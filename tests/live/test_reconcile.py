@@ -43,8 +43,6 @@ def config(directory: Path) -> configuration.Configuration:
 class BarTests(unittest.TestCase):
     def test_only_an_archive_comparison_with_orders_and_nothing_unexplained_reconciles(self):
         self.assertIsNone(reconcile.unreconciled(comparison()))
-        self.assertEqual(reconcile.boundaries({"start": "2026-12-06T00:00:00Z", "end": "2026-12-08T00:10:00Z"}), 2,
-                         "a run started on a boundary has not crossed it")
         for changes, reason in (
                 ({"data_source": "rest", "preliminary": {"minutes": 3}}, "preliminary"),
                 ({"replay": {"status": "invalid"}}, "did not pass"),
@@ -55,12 +53,19 @@ class BarTests(unittest.TestCase):
                  "no order group agrees"),
                 ({"summary": {"look_ahead_suspects": 1}}, "look-ahead"),
                 ({"summary": {"equity_unexplained_minutes": 4}}, "4 equity minute"),
-                # Gate A: two UTC day boundaries, each with ten minutes after it (#4825 parted at the first).
-                ({"window": {"start": "2026-12-06T16:24:00Z", "end": "2026-12-07T23:59:00Z"}}, "crosses 1 UTC day"),
-                ({"window": {"start": "2026-12-05T16:24:00Z", "end": "2026-12-07T00:09:59Z"}}, "crosses 1 UTC day"),
                 ({"window": None}, "no readable")):
             with self.subTest(changes=changes):
-                self.assertIn(reason, reconcile.unreconciled(comparison(**changes)))
+                self.assertIn(reason, reconcile.unreconciled(comparison(**changes)) or "")
+
+    def test_a_run_reconciles_only_over_two_utc_day_boundaries_each_ten_minutes_behind(self):
+        """Gate A (docs/plans/paper-parity-gates-20261207.zh.md): #4825 parted Paper from its replay at the first."""
+        for start, end, crossed in (("2026-12-06T16:24:00Z", "2026-12-07T23:59:00Z", 1),
+                                    ("2026-12-05T16:24:00Z", "2026-12-07T00:09:59Z", 1),
+                                    ("2026-12-06T00:00:00Z", "2026-12-08T00:09:59Z", 1),  # a start on one is not across it
+                                    ("2026-12-05T16:24:00Z", "2026-12-07T00:10:00Z", 2)):
+            with self.subTest(start=start, end=end):
+                found = reconcile.unreconciled(comparison(window={"start": start, "end": end})) or ""
+                self.assertEqual(f"crosses {crossed} UTC day" in found, crossed < 2, found)
 
 
 class ReconciliationTests(unittest.TestCase):

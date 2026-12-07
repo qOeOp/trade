@@ -54,9 +54,12 @@ type PaperActive = { paperId: number; same: boolean } | null;
 export const paperAction = (paper: LivePaperRead | null, active: PaperActive): "open" | "start" | null =>
   !paper || paper.state === "reconciled" || paper.state === "unknown" ? null : active ? "open" : "start";
 
-/** What remains while the version's Paper run is unsealed: sealing it, and the market covering it. */
+/** How long a Paper run must run before it can back Live (live/reconcile.py BOUNDARIES, Gate A). */
+const SPAN = "Live needs a run that crossed two UTC midnights and ran ten minutes past the second";
+
+/** What remains while the version's Paper run is unsealed: its span, sealing it, and the market covering it. */
 const remains = (active: NonNullable<PaperActive>) => active.same
-  ? `Paper run ${active.paperId} runs this version on these contracts. Stop it on its run page to seal it; Live compares it once the market covers its minutes.`
+  ? `Paper run ${active.paperId} runs this version on these contracts. ${SPAN}: stop it on its run page only after that, to seal it; Live compares it once the market covers its minutes.`
   : `Paper run ${active.paperId} runs this version on other contracts; a version runs once at a time. Stop it on its run page, then run these.`;
 
 /** The row for `paper` (null until a found candidate has valid contracts: then `waiting` and `missing` say why). */
@@ -67,7 +70,7 @@ export function paperRow(paper: LivePaperRead | null, waiting: boolean, missing:
     value: state === "reconciled" ? `Paper ${paperId}` : state === "unreconciled" ? "None" : state === "failed" ? "Failed" : null,
     mark: state === "reconciled" ? "pass" : state === "unreconciled" || state === "failed" ? "fail" : "wait",
     reason: state === "reconciled" ? "This sealed Paper run of the source on these contracts matches its replay."
-      : state === "unreconciled" ? `${said(reasons)} ${active ? remains(active) : "Run it in Paper on these contracts; once that run is sealed and the market covers it, Live compares it again."}`
+      : state === "unreconciled" ? `${said(reasons)} ${active ? remains(active) : `Run it in Paper on these contracts. ${SPAN}; once that run is sealed and the market covers it, Live compares it again.`}`
       : state === "failed" ? `${said(reasons)} Live compares again on its own; Start opens once a run matches.`
       : state === "checking" ? `Checking: Live is comparing this source's Paper runs with their replay. Start opens once one matches.${reasons.length ? ` ${said(reasons)}` : ""}${active ? ` ${remains(active)}` : ""}`
       : "The Live service did not answer just now. It is asked again in a moment." };
