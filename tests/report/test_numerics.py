@@ -121,6 +121,19 @@ class PairedTests(unittest.TestCase):
                                math.exp(control + 365 * detectable) - math.exp(control), places=9,
                                msg="the annual difference over the control of the detectable mean daily log difference")
 
+    def test_the_annual_difference_interval_is_the_alpha_quantiles_of_the_resampled_annual_differences(self):
+        left = [0.01, -0.02, 0.005, 0.0, 0.015, -0.01]
+        right = [0.012, -0.01, 0.0, 0.004, 0.02, -0.012]
+        found = comparison.paired(left, right, DESIGN, 4)
+        indices = comparison.block_indices(np.random.default_rng(DESIGN["seed"]), 6, DESIGN["block_days"],
+                                           DESIGN["resamples"])
+        logs = np.log1p(np.asarray(left)), np.log1p(np.asarray(right))
+        spread = np.exp(365 * logs[1][indices].mean(axis=1)) - np.exp(365 * logs[0][indices].mean(axis=1))
+        alpha = DESIGN["alpha"] / 4
+        for value, wanted in zip(found["annual_return_difference_interval"],
+                                 np.quantile(spread, [alpha / 2, 1 - alpha / 2]), strict=True):
+            self.assertAlmostEqual(value, float(wanted), places=9)
+
     def test_the_one_sided_p_counts_centered_resamples_with_plus_one_smoothing(self):
         # One-day blocks of a two-day series: every resampled mean is 0.01, 0.02 or 0.03.
         found = comparison.paired([0.0, 0.0], [math.expm1(0.01), math.expm1(0.03)], {**DESIGN, "block_days": 1}, 1)
@@ -166,6 +179,16 @@ class SingleAndHolmTests(unittest.TestCase):
         self.assertAlmostEqual(found["sharpe_365"], mean / deviation * math.sqrt(365), places=12)
         self.assertEqual(found["interval_coverage"], 1 - 0.05 / 3)
         self.assertTrue(0 < found["p_one_sided"] <= 1)
+        indices = comparison.block_indices(np.random.default_rng(DESIGN["seed"]), 6, DESIGN["block_days"],
+                                           DESIGN["resamples"])
+        resampled = np.asarray(returns)[indices]
+        ratios = resampled.mean(axis=1) / np.std(resampled, axis=1, ddof=1) * math.sqrt(365)
+        low, high = np.quantile(ratios, [0.05 / 3 / 2, 1 - 0.05 / 3 / 2])
+        sharpe = found["sharpe_365"]
+        self.assertIsNotNone(found["sharpe_interval"], "a varying series' resamples give the basic interval")
+        for value, wanted in zip(found["sharpe_interval"], (2 * sharpe - high, 2 * sharpe - low), strict=True):
+            self.assertAlmostEqual(value, float(wanted), places=9)
+        self.assertNotIn("A resample without variation leaves the Sharpe ratio interval empty", found["limitations"])
         flat = comparison.single([0.01] * 6, DESIGN, 1)
         self.assertEqual((flat["p_one_sided"], flat["sharpe_365"]), (None, None))
         self.assertEqual(refused(comparison.single, [0.01] * 3, DESIGN, 1).code, "COMPARISON_UNAVAILABLE")
