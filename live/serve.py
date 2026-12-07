@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+from typing import Any
 import re
 import signal
 import socket
@@ -82,8 +83,8 @@ def command(config_file: Path, action: str, target: str | None, body: dict, *,
     # No shell, no secret argv/env, and no timeout on an operation, which would kill one accepted.
     # Browser/proxy disconnects do not cancel this control command.
     try:
-        result = subprocess.run(argv, input=state.encode(body), capture_output=True, check=False,
-                                **({} if timeout is None else {"timeout": timeout}))
+        bound: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
+        result = subprocess.run(argv, input=state.encode(body), capture_output=True, check=False, **bound)
         value = json.loads(result.stdout) if result.returncode == 0 else None
         if (not isinstance(value, dict) or type(value.get("status")) is not int
                 or not 200 <= value["status"] <= 599 or not isinstance(value.get("body"), dict)
