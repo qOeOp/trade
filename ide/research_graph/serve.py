@@ -107,13 +107,10 @@ SETUP = "/api/setup/"
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 # What the product's reads other than graphs may keep in memory, as the JSON a page is sent, least recently used dropped first.
 KEPT = 64 * 2**20
-# A product read's peak memory the kernel cannot reclaim. A read of research data (graph, comparison, trial, history,
-# bars): the largest the kernel's OOM tables showed in the production Web container held 430 MiB anon (2026-11-19,
-# `research comparison`). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most, files included.
-HEAVY = 450 * 2**20
-# `research history` (every line's closing test, planned on the market): 767 MiB anon in the production Web
-# container's OOM tables (2026-12-06, #4821), so two never run at once there.
-HISTORY = 768 * 2**20
+# A product read's peak memory the kernel cannot reclaim, as the production Web container's OOM tables showed it: a read
+# of research data (graph, comparison, trial, bars) 430 MiB anon (2026-11-19), `research history` 767 MiB (2026-12-06,
+# #4821; two never run at once there). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most.
+HEAVY, HISTORY = 450 * 2**20, 768 * 2**20
 LIGHT = 96 * 2**20
 LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"), ("market", "state"))
 # Room left for this server and the overview to grow past what they held when last measured.
@@ -247,9 +244,7 @@ class Product:
 
     def run(self, *arguments: str) -> dict:
         argv = [str(self.root / ".venv" / "bin" / "python"), "-m", "cli.main", *arguments]
-        read = tuple(arguments[:2])
-        cost = (LIGHT if read in LIGHT_READS and "--readings" not in arguments
-                else HISTORY if read == ("research", "history") else HEAVY)
+        cost = LIGHT if arguments[:2] in LIGHT_READS and "--readings" not in arguments else HISTORY if arguments[:2] == ("research", "history") else HEAVY
         self._start(cost)
         try:
             with subprocess.Popen(argv, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
