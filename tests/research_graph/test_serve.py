@@ -912,16 +912,18 @@ class ProductReadsTests(unittest.TestCase):
         """Start every read at once; see `expected` running together and no more, then let them all answer."""
         answers: list[dict] = []
         threads = [threading.Thread(target=lambda r=r: answers.append(product.run(*r))) for r in reads]
-        for thread in threads:
-            thread.start()
-        deadline = time.monotonic() + 10
-        while self.running() < expected and time.monotonic() < deadline:
-            time.sleep(0.01)
-        time.sleep(0.3)  # a read past the room would start here
-        self.assertEqual(self.running(), expected)
-        (self.marks / "release").touch()
-        for thread in threads:
-            thread.join(10)
+        try:
+            for thread in threads:
+                thread.start()
+            deadline = time.monotonic() + 10
+            while self.running() < expected and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.3)  # a read past the room would start here
+            self.assertEqual(self.running(), expected)
+        finally:  # a failed check still lets every held read answer, or the test waits out the product's timeout
+            (self.marks / "release").touch()
+            for thread in threads:
+                thread.join(10)
         return answers
 
     def test_reads_start_only_while_the_containers_memory_has_room_for_their_peak_and_every_read_is_answered(self):
