@@ -45,3 +45,19 @@ test("a Market service seen before is offline once the page's own server stops a
   await poll();
   assert.equal(service(), "offline");
 });
+
+test("the phone opening while the first health read is out reads the snapshot at once, not a poll later (#4850)", async () => {
+  let release, asked = [];
+  const out = new Promise((r) => { release = r; });
+  const { m } = await market(async (path) => {
+    asked.push(path);
+    if (path === "/api/overview/health") await out;
+    return new Response(path === "/api/overview/snapshot" ? JSON.stringify({ coins: [], global: {}, sources: {} }) : "{}", { status: 200 });
+  });
+  const detecting = m.detectOverview();
+  await Promise.resolve();
+  m.pricesWanted.set(true);
+  release();
+  await detecting;
+  assert.ok(asked.includes("/api/overview/snapshot"), asked.join(", "));
+});

@@ -16,7 +16,7 @@ export function UnresolvedRuns() {
   return view.runs.filter((r) => liveStatus(r).word === "Unresolved" && !closed.has(r.id) && r.id !== shown).map((r) => (
     <Notice key={r.id} tone="fail" title={`${unresolvedLine(r)}.`} onClose={() => setClosed(new Set([...closed, r.id]))}>
       <p className="text-fg-muted">Reconcile it, or close it in the Binance app.{" "}
-        <TextButton size="inline" className="text-primary!" onClick={() => { showLiveRun(r.id); showToolWindow("inspector", "right"); }}>Open Recovery</TextButton>
+        <TextButton size="inline" onClick={() => { showLiveRun(r.id); showToolWindow("inspector", "right"); }}>Open Recovery</TextButton>
       </p>
     </Notice>
   ));

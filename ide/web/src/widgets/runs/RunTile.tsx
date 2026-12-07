@@ -63,7 +63,7 @@ export function RunButton({ run }: { run: PaperRun }) {
   if (!ACTIVE.has(run.state)) return (
     <ActionButton icon={pending ? "loading" : "run"} spinning={pending} disabled={pending} aria-disabled={other !== undefined || limit !== null}
                   tone={pending || go || limit ? undefined : "meets"}
-                  className={`${limit ? "text-fg-muted" : go ? "text-primary" : "text-fg"} disabled:cursor-progress`}
+                  className={`${limit ? "text-fg-muted" : go ? "text-link" : "text-fg"} disabled:cursor-progress`}
                   hint={pending ? undefined : other ? `Run ${other.paper_id} of this version is running; stop it first` : limit ?? undefined}
                   onClick={(e) => { e.stopPropagation(); if (!other && !limit) void startPaper(run.candidate ?? "", { symbols: run.symbols }); }}>
       {pending ? "Starting…" : ending(run).kind === "unstarted" ? "Start" : "Run again"}
@@ -72,7 +72,7 @@ export function RunButton({ run }: { run: PaperRun }) {
   return (
     <>
       {(run.state === "ended" || run.state === "unsealed") && <ActionButton icon="run" disabled={busy} aria-disabled={refused || held !== null}
-        className={refused || held ? "text-fg" : "text-primary"} hint={refused ? `Cannot resume: ${run.recovery?.message}. Stop and seal keeps its evidence` : held ?? undefined}
+        className={refused || held ? "text-fg" : "text-link"} hint={refused ? `Cannot resume: ${run.recovery?.message}. Stop and seal keeps its evidence` : held ?? undefined}
         onClick={(e) => { e.stopPropagation(); if (!refused && !held) void resumePaper(run); }}>{busy ? "Resuming…" : "Resume"}</ActionButton>}
       <ActionButton icon={halting ? "loading" : "stop"} spinning={halting} tone={halting ? undefined : "fail"} className="text-fg disabled:cursor-progress"
                     disabled={halting} hint={halting ? undefined : "Stop the run and seal its evidence"}

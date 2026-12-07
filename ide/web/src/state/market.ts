@@ -89,6 +89,9 @@ export async function detectOverview(): Promise<void> {
   await polled(follow, () => overviewService.get() === "absent" ? null : POLL_MS).read();
   if (overviewService.get() === "absent") return;
   const stale = () => Date.now() - (snapshot.get()?.read ?? 0) >= POLL_MS;
-  shell.subscribe(() => { if (onPage() && stale()) void readSnapshot(); });
-  pricesWanted.subscribe(() => { if (onPage() && stale()) void readSnapshot(); });
+  const opened = () => { if (onPage() && stale()) void readSnapshot(); };
+  shell.subscribe(opened);
+  pricesWanted.subscribe(opened);
+  // The page or the phone may have opened while the first read was out: read for them now, not a poll later (#4850).
+  opened();
 }
