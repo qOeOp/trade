@@ -397,15 +397,24 @@ class LiveWebControlTests(unittest.TestCase):
         with ExitStack() as stack:
             self.fake_research(stack, self.origin(), {})
             last = stack.enter_context(patch.object(control.paper_records, "last_research_symbols",
-                                                    return_value={"trial_id": 4, "symbols": ["ETHUSDT"]}))
-            status, body = self.call("GET", "/api/live/candidates/example/2")
+                                                    return_value={"trial_id": 4, "symbols": ["ETHUSDT", "OLDUSDT"]}))
+            held = {"universe_rule": "fixed", "membership": {"ETHUSDT": [[0, 2**62]], "OLDUSDT": [[0, 1]]}}
+            # #4911: the page offers what the current month's universe holds, as Paper does (paper.runs.defaults)
+            with patch("market.universe.selection", return_value=("c", held, ["ETHUSDT", "OLDUSDT"])) as universe:
+                status, body = self.call("GET", "/api/live/candidates/example/2")
             self.assertEqual(status, 200, body)
             self.assertEqual(body["data"], {"candidate": "example@2", "research_at": self.HEAD,
-                                            "source_sha256": self.origin()["source_sha256"],
-                                            "entry_class": "Example", "last_symbols": ["ETHUSDT"]})
+                                            "source_sha256": self.origin()["source_sha256"], "entry_class": "Example",
+                                            "last_symbols": ["ETHUSDT"], "outside": ["OLDUSDT"]})
             self.assertEqual(last.call_args.args[1], self.origin()["source_sha256"])
+            self.assertEqual(universe.call_args.args[:3], ({"root": str(self.config.market_root)}, None,
+                                                           ["ETHUSDT", "OLDUSDT"]))
+            with patch("market.universe.selection", side_effect=refuse("UNIVERSE_UNCOVERED", "no month")):
+                status, body = self.call("GET", "/api/live/candidates/example/2")
+            self.assertEqual((status, body["error"]["code"]), (400, "LIVE_UNIVERSE"), "a refusal is said, not a 503")
             last.return_value = None
-            self.assertIsNone(self.call("GET", "/api/live/candidates/example/2")[1]["data"]["last_symbols"])
+            self.assertEqual({key: self.call("GET", "/api/live/candidates/example/2")[1]["data"][key]
+                              for key in ("last_symbols", "outside")}, {"last_symbols": None, "outside": None})
             self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
             status, body = self.call("GET", "/api/live/candidates/example/9")
             self.assertEqual((status, body["error"]["code"]), (404, "LIVE_SOURCE_MISSING"), body)
@@ -422,6 +431,8 @@ class LiveWebControlTests(unittest.TestCase):
             self.read_candidate.side_effect = None
             status, body = self.call("GET", "/api/live/candidates/example/2/evidence/3/BTCUSDT")
             self.assertEqual(status, 503, "only the serving control reads evidence")
+            status, body = self.call("GET", "/api/live/candidates/example/2/nothing")
+            self.assertEqual((status, body["error"]["code"]), (400, "LIVE_CONFIG"), "#4911: a refusal is no 503")
             evidence = control.Evidence()
             with patch.object(evidence, "request", wraps=evidence.request) as asked, \
                     patch.object(control.reconcile.threading, "Thread") as thread:
@@ -438,6 +449,11 @@ class LiveWebControlTests(unittest.TestCase):
                 serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
                            "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", evidence=evidence)
             self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
+            # #4911: a whole pool's contracts are read, as a preparation takes them (the path admitted 100)
+            pool = [f"C{index}USDT" for index in range(209)]
+            with patch.object(evidence, "request", return_value={}) as asked:
+                serve.read(self.config, "/api/live/candidates/example/2/evidence/3/" + ",".join(pool), evidence=evidence)
+            self.assertEqual(asked.call_args.args[1][2], tuple(pool))
 
     def test_the_history_test_is_read_in_a_child_process_not_the_control(self):
         # #4840: read in the control, the closing history test OOM-killed the 768 MiB Live container.
@@ -449,6 +465,18 @@ class LiveWebControlTests(unittest.TestCase):
         with patch.object(serve, "command", return_value=(200, {"ok": True, "data": {}})) as command:
             self.assertEqual(self.call("GET", "/api/live/candidates/example/2/history")[0], 200)
         self.assertEqual(command.call_args.args[1:3], ("history", "example@2"))
+        self.assertEqual(command.call_args.kwargs["timeout"], serve.HISTORY_SECONDS)
+
+    def test_a_history_read_that_does_not_answer_in_time_is_unavailable(self):
+        # #4911: a whole line's read ran unbounded under the lock and the page waited for ever.
+        with patch.object(serve.subprocess, "run", side_effect=serve.subprocess.TimeoutExpired("live", 1)):
+            status, body = self.call("GET", "/api/live/candidates/example/2/history")
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"), body)
+        self.assertFalse(serve.HISTORY.locked(), "the lock is released")
+        with patch.object(serve, "HISTORY_SECONDS", 0.05), patch.object(serve, "command") as command, serve.HISTORY:
+            status, body = self.call("GET", "/api/live/candidates/example/2/history")
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"), "waited no longer")
+        command.assert_not_called()
 
     def test_maintenance_inspects_existing_runs_without_relaunch_or_credentials(self):
         with state.serialized(self.root):

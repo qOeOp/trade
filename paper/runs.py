@@ -41,7 +41,7 @@ from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
-from market.universe import selection
+from market.universe import outside, selection
 from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
 
 
@@ -184,14 +184,6 @@ def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
 # (engine.history.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
 # and the runner's boot included. A start judges the universe from its reading to this bound, as the runner judges T.
 INPUT_START_WITHIN_NS = 150 * 10**9
-
-
-def outside(membership: dict, symbols: list[str], *instants: int) -> list[str]:
-    """The contracts of `symbols` the universe `membership` ({symbol: [[start_ns, end_ns], ...]}) does not hold at
-    every one of `instants`: the runner refuses each at its input start (engine.paper PAPER_NOT_IN_UNIVERSE). The
-    universe changes only at month starts, so two instants at most a month apart stand for every one between."""
-    return [symbol for symbol in symbols
-            if not all(any(low <= at < high for low, high in membership.get(symbol, [])) for at in instants)]
 
 
 def ledger_key(profile: db.LedgerProfile) -> str:

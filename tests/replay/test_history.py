@@ -972,9 +972,10 @@ class ConcurrentHistoryTests(unittest.TestCase):
     def memory(width):
         return lambda: (width * STAGE_MEMORY_BYTES + history.MARGIN, 0)
 
-    def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001])):
+    def world(self, name, reserve=True, returns=([0.002, -0.001], [0.003, -0.001]), market=None):
         world = ReplayWorld(name)
         self.addCleanup(world.close)
+        world.market = market or world.market
         self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
         if reserve:  # each segment reserves a whole stage limit, so `memory(width)` admits `width` at once
             self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
@@ -1041,6 +1042,34 @@ class ConcurrentHistoryTests(unittest.TestCase):
                          {key: value for key, value in serial.items() if key != "ran"})
         self.assertEqual(parallel_rows, serial_rows, "item by item the same sealed status, reading and fingerprints")
         self.assertTrue(all(row["status"] == "passed" for row in serial_rows))
+
+    def test_one_source_s_decision_reads_its_own_runs_alone(self):
+        """#4911: Live's and a validation's check (tested_lines) read every participant's runs of the line to decide
+        one source; read for that source alone, its row and decision are the whole test's."""
+        world = self.world("history-one", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}))
+        lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)
+        history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"])
+        days = report_history.market_days(world.market)
+        checker, records = report_history.availability.check_identity(), precheck.review_records(world.conn)
+        whole = report_history.line_history(world.conn, world.line["line"], None, checker, records, days)
+        self.assertEqual(len(whole["rows"]), 2)
+        for row in whole["rows"]:
+            loaded = []
+            with patch.object(report_history.metrics, "load_runs",
+                              side_effect=lambda conn, ids, *args, inner=report_history.metrics.load_runs, **kwargs:
+                              loaded.extend(ids) or inner(conn, ids, *args, **kwargs)):
+                (scoped,) = report_history.tested_lines(world.conn, row["source_sha256"], world.market)
+            (own,) = scoped["rows"]
+            mine = {row["run"], *(cell["trial_id"] for cell in row["cells"])}
+            self.assertEqual(set(loaded), mine, "its research run and its history runs, no other participant's")
+            deflated = ("deflated_sharpe", "deflated_sharpe_with_prior_trials")  # counted over the participants
+            for found in (own, row):
+                for key in deflated:
+                    found["summary"]["holdout"].pop(key)
+            self.assertEqual(own, row)
+            self.assertEqual(report_history.decision(row["source_sha256"], [scoped]),
+                             report_history.decision(row["source_sha256"], [whole]))
+            self.assertIsNotNone(row["summary"]["meets_targets"], "a decided verdict is compared")
 
     def test_participants_of_a_segment_share_one_export(self):
         """#4552: two participants of one selection replay each segment over the same inputs, exported once and

@@ -15,7 +15,7 @@ const run = () => ({
 });
 
 test("the launch page's candidate keeps Live's read, or why there is none, and its evidence exactly", () => {
-  const read = { candidate: "retest@1", research_at: "head", source_sha256: "actual", entry_class: "Actual", last_symbols: ["BTCUSDT"] };
+  const read = { candidate: "retest@1", research_at: "head", source_sha256: "actual", entry_class: "Actual", last_symbols: ["BTCUSDT"], outside: ["OLDUSDT"] };
   const evidence = liveEvidencePresentation({ state: "found", tolerance: "0.1", research_at: "head",
     replays: [{ trial_id: 7, starting_balance_usdt: "95.000000000000000001" }] });
   assert.deepEqual(evidence, { state: "found", tolerance: "0.1", replays: [{ trialId: 7, balance: "95.000000000000000001" }], wallet: [], walletRefusal: null });
@@ -27,9 +27,9 @@ test("the launch page's candidate keeps Live's read, or why there is none, and i
     [["invalid", ["AUDIT_FAILED"], null, null], ["passed", [], 0.2, 0.1]]);
   assert.equal(replayed.walletRefusal, "LIVE_REPLAY_BUSY");
   assert.deepEqual(liveSourcePresentation("retest@1", read, evidence),
-    { candidate: "retest@1", read: "found", sourceHash: "actual", entryClass: "Actual", lastSymbols: ["BTCUSDT"], evidence });
+    { candidate: "retest@1", read: "found", sourceHash: "actual", entryClass: "Actual", lastSymbols: ["BTCUSDT"], outside: ["OLDUSDT"], evidence });
   for (const state of ["reading", "absent", "unknown"]) assert.deepEqual(liveSourcePresentation("retest@1", state, evidence),
-    { candidate: "retest@1", read: state, sourceHash: null, entryClass: null, lastSymbols: null, evidence: null });
+    { candidate: "retest@1", read: state, sourceHash: null, entryClass: null, lastSymbols: null, outside: null, evidence: null });
   assert.equal("purpose" in liveRunPresentation(run()), false, "a run has no purpose: the operator source catalog is gone");
 });
 

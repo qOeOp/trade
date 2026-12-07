@@ -66,6 +66,17 @@ def error(code: str, request_id: str | None = None) -> dict:
     return body
 
 
+# Refusals of a read that say Live cannot read now, not that the request or the candidate is wrong.
+UNAVAILABLE = frozenset({"LIVE_RECORD_UNAVAILABLE", "LIVE_RELEASE_UNAVAILABLE", "LIVE_JOURNAL_UNAVAILABLE",
+                         "LIVE_DOCKER_UNAVAILABLE"})
+
+
+def read_status(code: str) -> int:
+    """A read's HTTP status for its refusal `code`: 404 for a version that is no candidate, 503 while Live cannot read
+    (UNAVAILABLE, or an error that is no refusal), else 400, the request's own refusal, which the page says (#4911)."""
+    return 404 if code == "LIVE_SOURCE_MISSING" else 503 if code in UNAVAILABLE else 400
+
+
 def _profile(config: configuration.Configuration) -> db.LedgerProfile:
     return db.LedgerProfile.from_json(state.read(config.research_ledger))
 
@@ -125,15 +136,33 @@ class Evidence(reconcile.Asked):
                     for row in rows or []]}
 
 
-def candidate(config: configuration.Configuration, ref: str) -> dict:
-    """The candidate `ref` at the research head, as a run of it would be prepared now (_prepare reads it again),
-    and the contracts of its last research replay (ledger.paper.last_research_symbols), which the page offers."""
+def _head(config: configuration.Configuration, ref: str) -> dict:
+    """The candidate `ref` at the research head, as a run of it would be prepared now (_prepare reads it again)."""
     with db.read_as_of(_profile(config)) as reader:
         found = runs.runnable(reader, ref)
-        last = paper_records.last_research_symbols(reader, found["source_sha256"])
         research_at = reader.resolved_commit
     return {"candidate": ref, "research_at": research_at, "source_sha256": found["source_sha256"],
-            "entry_class": found["entry_class"], "last_symbols": last["symbols"] if last else None}
+            "entry_class": found["entry_class"]}
+
+
+def candidate(config: configuration.Configuration, ref: str) -> dict:
+    """The candidate `ref` at the research head (_head) and the contracts the page offers: those of its last research
+    replay (ledger.paper.last_research_symbols) the market's current month holds (`last_symbols`), and the rest
+    (`outside`), as Paper offers them (paper.runs.defaults); both None without a research replay. LIVE_UNIVERSE when
+    the market has no universe for now, which a preparation refuses too (_universe)."""
+    from market.universe import outside, selection
+    head = _head(config, ref)
+    with db.read_as_of(_profile(config), head["research_at"]) as reader:
+        last = paper_records.last_research_symbols(reader, head["source_sha256"])
+    if last is None:
+        return {**head, "last_symbols": None, "outside": None}
+    now = time.time_ns()
+    try:
+        membership = selection({"root": str(config.market_root)}, None, last["symbols"], now)[1]["membership"]
+    except Refusal as exc:
+        raise state.fail("LIVE_UNIVERSE", f"the market gives these contracts no membership: {exc}") from None
+    absent = outside(membership, last["symbols"], now)
+    return {**head, "last_symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}
 
 
 def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: str, symbols: list[str],
@@ -143,7 +172,7 @@ def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: 
     balance, started in the background. A passed one counts as found evidence, as preparation counts it."""
     if not is_leverage(leverage):
         raise configuration.fail()
-    head = candidate(config, ref)
+    head = _head(config, ref)
     key = (head["research_at"], head["source_sha256"], tuple(symbols), leverage)
     result = {**evidence.request(config, key), "research_at": head["research_at"],
               "source_sha256": head["source_sha256"], "wallet_replays": []}
@@ -161,7 +190,7 @@ def evidence_view(config: configuration.Configuration, evidence: Evidence, ref: 
 def history_view(config: configuration.Configuration, ref: str) -> dict:
     """`ref`'s closing history test at the research head, as preparation reads it (live.admission.unfalsified):
     {state: passed | falsified | undecided, line, missing, research_at}."""
-    head = candidate(config, ref)
+    head = _head(config, ref)
     return {**admission.history(_profile(config), head["research_at"], head["source_sha256"], config.market_root),
             "research_at": head["research_at"]}
 
@@ -171,7 +200,7 @@ def paper_view(config: configuration.Configuration, reconciliation: reconcile.Re
     """Whether a Paper run of `ref`'s source at the research head on `symbols` reconciles (live.reconcile), derived
     in the background: {state: checking | reconciled | unreconciled | failed, paper_id, reasons, source_sha256}."""
     configuration.symbols(symbols)
-    head = candidate(config, ref)
+    head = _head(config, ref)
     return {**reconciliation.request(config, (head["source_sha256"], tuple(symbols))),
             "source_sha256": head["source_sha256"]}
 
@@ -365,7 +394,7 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             return 200, {"ok": True, "data": history_view(config, configuration.text(target, configuration.CANDIDATE))}
         except Exception as exc:
             code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
-            return (404 if code == "LIVE_SOURCE_MISSING" else 503), error(code)
+            return read_status(code), error(code)
     request_id = body.get("request_id") if isinstance(body, dict) else None
     try:
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
