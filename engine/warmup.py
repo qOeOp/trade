@@ -128,14 +128,18 @@ def first_start(stamps: dict[str, list[int]], warmup: tuple[tuple[str, int], ...
     needed = [(period, count) for period, count in warmup if count > 0]
     aggregations = [period for period, _ in warmup if period != "1-MINUTE"]
     first = -(-earliest // MINUTE_NS) * MINUTE_NS
-    candidates = ({first} | {stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
-                             if first <= stamp + MILLISECOND_NS < end}
+
+    def starts(moment: int) -> bool:
+        return (first <= moment < end and all(adjacent(stamps[period], moment, period, count)
+                                              for period, count in needed)
+                and all(bucket_start(moment, period) >= opens for period in aggregations))
+
+    if starts(first):  # the usual case, and the least candidate: no need to gather the others (#4792)
+        return first
+    candidates = ({stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
+                   if first <= stamp + MILLISECOND_NS < end}
                   | {-(-opens // period_ns(period)) * period_ns(period) for period in aggregations})
-    for moment in sorted(candidates):
-        if (first <= moment < end and all(adjacent(stamps[period], moment, period, count) for period, count in needed)
-                and all(bucket_start(moment, period) >= opens for period in aggregations)):
-            return moment
-    return None
+    return next((moment for moment in sorted(candidates) if starts(moment)), None)
 
 
 def derive(minutes: list[Bar], period: str, instrument_id, start_ns: int) -> list[Bar]:

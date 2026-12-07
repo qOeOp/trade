@@ -293,16 +293,24 @@ class HeldPositions:
 
     def __init__(self) -> None:
         self.closed: set = set()  # the closed position IDs seen at a label
+        self.opened: set = set()  # the open position IDs at the last label
         self.snapshots = 0  # the native position snapshots seen at a label
 
     def at(self, cache, ts: int) -> list:
         opened = cache.positions_open()
-        self.closed -= {position.id for position in opened}  # a reopened ID: its next close is a new one
+        ids = {position.id for position in opened}
+        self.closed -= ids  # a reopened ID: its next close is a new one
         cycles = list(opened)
-        if cache.positions_closed_count() > len(self.closed):
-            closed = sorted(set(cache.position_closed_ids()) - self.closed, key=str)
+        if (fresh := cache.positions_closed_count() - len(self.closed)) > 0:
+            # The closed IDs not seen at a label (self.closed holds only closed ones) are those open at the last label
+            # and not now, unless a position opened after it and is closed already: only then are all closed IDs
+            # read. Reading them at every close made a replay's time grow with the square of its positions (#4789).
+            closed = self.opened - ids
+            if len(closed) != fresh:
+                closed = set(cache.position_closed_ids()) - self.closed
             self.closed.update(closed)
-            cycles += map(cache.position, closed)
+            cycles += map(cache.position, sorted(closed, key=str))
+        self.opened = ids
         if len(snapshots := cache.position_snapshots()) > self.snapshots:
             self.snapshots = len(snapshots)
             cycles += sorted(snapshots, key=lambda snapshot: str(snapshot.id))

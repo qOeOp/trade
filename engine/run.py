@@ -838,6 +838,7 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
             funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
                 settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
         )))
+    del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
     observer = capital_observer(tuple(str(row["instrument_id"]) for row in rows), output_dir / report.EXPOSURES,
                                 tuple(str(row["instrument_id"]) for row in rows if row["episode"] is not None))
     engine.add_actor(observer)
