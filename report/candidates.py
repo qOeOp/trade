@@ -36,15 +36,15 @@ def assess_listed(conn: db.LedgerConnection, trial_id: int, checker: Mapping, re
                 "checker": dict(checker), "limitations": [], "unverified_records": True}
 
 
-ASSESS_CHUNK = 20  # runs whose listed captures an assessment holds at once (#4821)
+CAPTURES_CHUNK = 20  # runs whose captured bytes a read holds at once (#4821)
 
 
 def assess_runs(conn: db.LedgerConnection, trial_ids: list[int], checker: Mapping, records: list) -> dict[int, dict]:
-    """assess_listed of each run, by trial ID, loaded ASSESS_CHUNK runs at a time in a listing read without series
+    """assess_listed of each run, by trial ID, loaded CAPTURES_CHUNK runs at a time in a listing read without series
     (metrics.load_runs)."""
     assessed = {}
-    for at in range(0, len(trial_ids), ASSESS_CHUNK):
-        chunk = trial_ids[at:at + ASSESS_CHUNK]
+    for at in range(0, len(trial_ids), CAPTURES_CHUNK):
+        chunk = trial_ids[at:at + CAPTURES_CHUNK]
         loaded = metrics.load_runs(conn, chunk, series=False, listing=True)
         assessed.update({trial_id: assess_listed(conn, trial_id, checker, records, loaded[trial_id])
                          for trial_id in chunk})
