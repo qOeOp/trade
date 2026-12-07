@@ -1140,6 +1140,19 @@ class LiveRecycleTests(LiveFixture):
                 self.assertRaises(Reached):
             launch(self.root, self.run_id, self.credentials, "run", scope=self.scope)
 
+    def test_a_removed_run_is_read_again_without_docker_or_its_journal_until_a_later_row(self):
+        host = self.host_for()
+        self.assertEqual(self.status(host)["state"], "clean_stopped")
+        calls = len(host.calls)
+        with patch.object(runs.state, "events", wraps=state.events) as events:
+            found = [self.status(host), runs.observe(self.root, self.run_id)]
+        self.assertEqual([item["state"] for item in found], ["clean_stopped", "clean_stopped"])
+        self.assertEqual(len(host.calls), calls, "no Docker call once the removal is done")
+        self.assertFalse([call for call in events.call_args_list if call.args[0].name == "events.jsonl"])
+        state.append(self.directory / "lifecycle.jsonl", "network_created", self.run_id, network_id="later")
+        self.status(host)
+        self.assertGreater(len(host.calls), calls, "a later row brings Docker back")
+
     def test_a_failed_removal_changes_no_result_and_is_finished_later(self):
         host = self.host_for()
         host.fail.add("rm")

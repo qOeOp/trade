@@ -227,7 +227,9 @@ class Reconciliation(Asked):
                          {"state": "checking", "paper_id": None, "reasons": [NOT_READ]})
         self._compare, self._replay_code = compare, replay_code
         self._compared: dict[int, dict] = {}
-        self._codes: dict[tuple[str, tuple[str, ...]], dict | None] = {}  # a digest-pinned image's code never changes
+        # A digest-pinned image's replay code never changes, nor depends on the contracts its probe is asked about
+        # (engine.config.runtime_source_metadata): one probe per image.
+        self._codes: dict[str, dict] = {}
 
     def _answered(self, config: configuration.Configuration, key: Key) -> dict:
         try:
@@ -237,11 +239,11 @@ class Reconciliation(Asked):
                     "reasons": [f"the Paper runs could not be read now ({type(exc).__name__})"]}
 
     def _code(self, image_ref: str, symbols: tuple[str, ...]) -> dict | None:
-        found = self._codes.get((image_ref, symbols))
+        found = self._codes.get(image_ref)
         if found is None:
             found = self._replay_code(image_ref, runs._describe(list(symbols)))
             if found is not None:  # an image that cannot be read now is asked again next time
-                self._codes[(image_ref, symbols)] = found
+                self._codes[image_ref] = found
         return found
 
     def answer(self, config: configuration.Configuration, key: Key) -> dict:

@@ -212,6 +212,12 @@ def _fills(run: dict) -> list[dict]:
     return [row for row in run.get("orders") or [] if row.get("event_type") == "OrderFilled"]
 
 
+def _shown_fills(run: dict) -> list[dict]:
+    """The fills among the run's latest order rows (views.MAX_ROWS): a row leaves them as later ones come and never
+    comes back, so a fill's message is asked, and its key kept, only while it is among them."""
+    return [row for row in (run.get("orders") or [])[-views.MAX_ROWS:] if row.get("event_type") == "OrderFilled"]
+
+
 def _fill_key(run: dict, row: dict) -> str:
     return f"{run['run_id']}:fill:{row.get('client_order_id')}:{row.get('trade_id')}:{row.get('ts_event')}"
 
@@ -256,7 +262,7 @@ def _messages(run: dict) -> list[tuple[str, str]]:
     result.extend(_compare_messages(run, name))
     result.extend((_fill_key(run, row), f"{name} fill: {row.get('order_side') or 'side unknown'} "
                    f"{row.get('last_qty') or '?'} {row.get('instrument_id') or ''} at {row.get('last_px') or '?'}.")
-                  for row in _fills(run))
+                  for row in _shown_fills(run))
     if current in FINAL:
         attention = []
         if type(host.get("exit_code")) is int and host["exit_code"] != 0:
@@ -549,6 +555,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
 
     The first pass after enabling (no summary key in `done` yet) records the current facts as history, unsent.
     """
+    before = copy.deepcopy(record)
     moment = datetime.fromtimestamp(now / 1e9, UTC).isoformat(timespec="seconds")
     done = set(record["done"])
     today = DAILY + metrics.utc_day(now)
@@ -613,8 +620,12 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 and not (wallet and wallet[2] == run_id)):
             record["closed"] = sorted({*record["closed"], run_id})
             done = {key for key in done if not key.startswith(run_id + ":")}
+        elif isinstance(run.get("orders"), list):  # a run that never ends keeps only its shown fills' keys
+            shown, prefix = {_fill_key(run, row) for row in _shown_fills(run)}, run_id + ":fill:"
+            done = {key for key in done if not key.startswith(prefix) or key in shown}
     record["done"] = sorted(done)
-    save()
+    if record != before:
+        save()
 
 
 def tick(config: configuration.Configuration, *, call: Call = telegram, now: int | None = None,

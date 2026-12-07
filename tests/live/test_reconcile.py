@@ -72,7 +72,12 @@ class ReconciliationTests(unittest.TestCase):
         def compare(_, paper_id):
             self.compared.append(paper_id)
             return self.results[paper_id]
-        self.reconciliation = reconcile.Reconciliation(compare, lambda image_ref, _: self.codes.get(image_ref))
+        self.probed = []
+
+        def replay_code(image_ref, _):
+            self.probed.append(image_ref)
+            return self.codes.get(image_ref)
+        self.reconciliation = reconcile.Reconciliation(compare, replay_code)
 
     def answer(self, symbols=("BTCUSDT",)):
         return self.reconciliation.answer(self.config, (SOURCE, symbols))
@@ -87,6 +92,11 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual(self.compared, [7, 7, 5])
         self.answer()
         self.assertEqual(self.compared, [7, 7, 5], "a run is compared once in the control's life")
+
+    def test_an_image_is_probed_once_whatever_contracts_are_asked(self):
+        for symbols in (("BTCUSDT",), ("ETHUSDT",), ("BTCUSDT", "ETHUSDT")):
+            self.assertEqual(self.answer(symbols)["state"], "reconciled")
+        self.assertEqual(sorted(self.probed), sorted([LIVE_IMAGE, *(row["image_ref"] for row in self.runs)]))
 
     def test_a_run_on_other_replay_code_or_none_at_all_is_no_reconciliation(self):
         self.codes[self.runs[0]["image_ref"]] = {**CODE, "audit_source_sha256": "4" * 64}
