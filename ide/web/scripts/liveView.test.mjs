@@ -9,7 +9,7 @@ import { namespace } from "./load.mjs";
 // The Live chart's capsule: the side held and No stop read from the same positions as the Positions line (#3930).
 {
   const { LiveSwitches } = await namespace("widgets/live/LiveSwitches.tsx", { stubs: {
-    "widgets/paper/EquityChart": { EquityChart: () => null }, "state/shown": { useTargets: () => ({}), useShown: () => ({}) },
+    "widgets/charts/EquityChart": { EquityChart: () => null }, "state/shown": { useTargets: () => ({}), useShown: () => ({}) },
     // The capsule as the coin it is given: its symbol, side and warning (CoinMenu draws them).
     "ui/CoinMenu": { CoinChip: ({ coin }) => `${coin.symbol} ${coin.side ?? ""} ${coin.warn ?? ""}`, CoinMenu: () => null, coinGroups: () => [] } } });
 

@@ -7,7 +7,7 @@ import { LiveRunIdentity } from "./LiveRunIdentity";
 import { LiveChart } from "./LiveChart";
 import { LiveEquity, LiveSwitches, type LiveView } from "./LiveSwitches";
 import { liveReading } from "./liveEquity";
-import { GROUP } from "../paper/ChartSwitches";
+import { GROUP } from "../charts/ChartSwitches";
 import { TextButton } from "../../ui/TextButton";
 import { useLiveCanvas } from "../../state/liveRun";
 import { openLiveLaunch } from "../../state/liveWorkspace";

@@ -7,11 +7,11 @@ import { useStageReading } from "../../state/stageReading";
 import { Eased } from "../../ui/Eased";
 import { Skeleton } from "../../ui/Missing";
 import { CardGroup, Section } from "../../ui/Section";
-import { Calendar } from "../paper/Calendar";
-import { PnlBridge } from "../paper/Bridge";
-import { MarketExposure, PeriodsAndRegimes } from "../paper/MarketExposure";
-import { CostsAndCapacity, Reliability } from "../paper/Reliability";
-import { Performance } from "../paper/Performance";
+import { Calendar } from "../analytics/Calendar";
+import { PnlBridge } from "../analytics/Bridge";
+import { MarketExposure, PeriodsAndRegimes } from "../analytics/MarketExposure";
+import { CostsAndCapacity, Reliability } from "../analytics/Reliability";
+import { Performance } from "../analytics/Performance";
 
 const BARS = [35, -25, 60, 20, -45, 80, -15, 40, -55, 30, 70, -30, 25, -40, 50, 15, -65, 45, -20, 55, 30, -35, 65, -25];
 

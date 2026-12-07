@@ -8,18 +8,18 @@ import { heldOf, priceLines, restartsOf, spans as spansOf, warmupAt, type Fill, 
 import { backtestNote, type Loaded } from "../../state/backtest";
 import { barsNote, useBacktestBars, useBuyAndHold } from "../../state/backtestBars";
 import type { Stretch } from "../../model/stretches";
-import { leadOf } from "./backtestCandles";
-import { eventsOf } from "./candleEvents";
+import { leadOf } from "../charts/backtestCandles";
+import { eventsOf } from "../charts/candleEvents";
 import { ChartSkeleton } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
 import { tradesTab, type Stream } from "../../state/paperStream";
 import { useAtom } from "../../state/atom";
 import { useComparison } from "../../state/compare";
-import { CandleChart } from "./CandleChart";
-import { ChartSwitches } from "./ChartSwitches";
-import { EquityChart } from "./EquityChart";
+import { CandleChart } from "../charts/CandleChart";
+import { ChartSwitches } from "../charts/ChartSwitches";
+import { EquityChart } from "../charts/EquityChart";
 import { Observation } from "./Observation";
-import { continuous, stretchName } from "./equityStretches";
+import { continuous, stretchName } from "../charts/equityStretches";
 
 /** The chart card follows the selected stage: the backtest's equity, daily bars and cycles, or the
  *  paper account's equity, candles and fills. Contracts come from that stage only. The switches above

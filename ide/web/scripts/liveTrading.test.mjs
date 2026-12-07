@@ -36,7 +36,7 @@ await components.link(loader({ stubs: {
   "widgets/live/LiveChart": { LiveChart: ({ run }) => createElement("div", null, `[chart of ${run.id}]`) },
   "widgets/live/LiveSwitches": { LiveSwitches: ({ view }) => createElement("span", null, `[switch ${view}]`),
     LiveEquity: ({ run }) => createElement("div", null, `[equity of ${run.id}]`) },
-  "widgets/paper/ChartSwitches": { GROUP: "" },
+  "widgets/charts/ChartSwitches": { GROUP: "" },
   "icons/Icon": { Icon: () => null },
   // SSR has no portal host. Inspect actual dialog contents; browser checks cover the Radix frame.
   "widgets/live/LiveDialogFrame": {

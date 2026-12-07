@@ -1,5 +1,5 @@
 // The readings a backtest's report gives of its costs, exits and chance (model/backtest.ts) and the cards that show
-// them (widgets/paper/Reliability.tsx), with the line's deflated Sharpe range read apart (state/testing.ts).
+// them (widgets/analytics/Reliability.tsx), with the line's deflated Sharpe range read apart (state/testing.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
@@ -26,7 +26,7 @@ const TESTING = { kind: "ready", newer: false, testing: { multiple_testing: { ef
                                             deflated_sharpe: { 9: { effective_trials: 0.478, trials_with_sweeps: 0.0908 } } } };
 const NO_LO = { value: null, lags: null, note: null };
 async function text(name, props, read = TESTING) {
-  const cards = await alone("widgets/paper/Reliability.tsx", { stubs: { "state/testing": { useTesting: () => read }, "ui/Section": { Section: ({ title, children }) => createElement("section", null, title, children) } } });
+  const cards = await alone("widgets/analytics/Reliability.tsx", { stubs: { "state/testing": { useTesting: () => read }, "ui/Section": { Section: ({ title, children }) => createElement("section", null, title, children) } } });
   return renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(cards[name], props))).split(/<[^>]*>/).join("|").replace(/\|+/g, "|");
 }
 
@@ -88,7 +88,7 @@ const QUARTERS = { quarters: [{ start: "2025-10-01", end: "2026-01-01", return: 
 
 test("#3496: a one-year window's quarters and the Lo-adjusted Sharpe are shown", async () => {
   const b = backtest(report({ slices: SLICES, dev_years: null, dev_quarters: QUARTERS }));
-  const { PeriodsAndRegimes } = await alone("widgets/paper/MarketExposure.tsx", { stubs: { "ui/Section": { Section: ({ children }) => children } } });
+  const { PeriodsAndRegimes } = await alone("widgets/analytics/MarketExposure.tsx", { stubs: { "ui/Section": { Section: ({ children }) => children } } });
   const periods = renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(PeriodsAndRegimes, { p: b.periods }))).split(/<[^>]*>/).join("|").replace(/\|+/g, "|");
   for (const part of [/2025-10-01 – 2026-01-01\|\+4\.0%/, /2026-01-01 – 2026-02-10\| \(part\)\|−8\.1%/, /Worst whole quarter\|\+4\.0%/, /Ex best quarter \(annualized\)\|−53\.7%/]) assert.match(periods, part);
   const reliable = await text("Reliability", { trial: 9, interval: null, lo: b.sharpeLo });
@@ -96,7 +96,7 @@ test("#3496: a one-year window's quarters and the Lo-adjusted Sharpe are shown",
 });
 
 test("#3496: contract concentration stands under the contracts, the top five's share only past five", async () => {
-  const { Performance } = await alone("widgets/paper/Performance.tsx", { stubs: { "ui/Section": { Section: ({ children }) => children }, "widgets/paper/TradeStrip": { TradeStrip: () => null } } });
+  const { Performance } = await alone("widgets/analytics/Performance.tsx", { stubs: { "ui/Section": { Section: ({ children }) => children }, "widgets/analytics/TradeStrip": { TradeStrip: () => null } } });
   const trade = (symbol, pnl) => ({ id: symbol, symbol, long: true, pnl, opened: 0, closed: 1, how: "target" });
   const stats = { sides: { long: { n: 2, won: 1, pnl: 1 }, short: { n: 0, won: 0, pnl: 0 } }, exits: { target: 2, stop: 0, other: 0 } };
   const shown = (trades, contracts) => renderToStaticMarkup(createElement(Tooltip.Provider, null, createElement(Performance, {

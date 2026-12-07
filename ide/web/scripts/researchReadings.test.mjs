@@ -155,7 +155,7 @@ test("empty inspector cards default to collapsed and open when populated", async
   const { Performance } = await loader({ stubs: {
     "icons/Icon": { Icon: empty },
     "state/timeZone": { useTimeZone: () => "UTC" },
-  } }).namespace("widgets/paper/Performance.tsx");
+  } }).namespace("widgets/analytics/Performance.tsx");
   const baseStats = {
     winRate: null, profitFactor: null, perTrade: null, hold: null, inMarket: null,
     sides: { long: { n: 0, won: 0, pnl: 0 }, short: { n: 0, won: 0, pnl: 0 } },
@@ -176,7 +176,7 @@ test("empty inspector cards default to collapsed and open when populated", async
 test("backtest market_exposure and period slices parse and render Alpha vs Beta and time/regime breakdowns", async () => {
   const env = loader({ stubs: { "icons/Icon": { Icon: empty }, "ui/Tip": { Tip: pass } } });
   const { backtest } = await env.namespace("model/backtest.ts");
-  const { MarketExposure, PeriodsAndRegimes } = await env.namespace("widgets/paper/MarketExposure.tsx");
+  const { MarketExposure, PeriodsAndRegimes } = await env.namespace("widgets/analytics/MarketExposure.tsx");
   const parsed = backtest({
     trial_id: 42,
     trade_window: { input_start: "2026-01-01T00:00:00", trade_start: "2026-01-01T00:00:00", trade_end: "2026-01-11T00:00:00" },

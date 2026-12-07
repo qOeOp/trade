@@ -3,14 +3,15 @@ import { useTimeZone } from "../../state/timeZone";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { JournalLine } from "../../lib/paperApi";
 import { type Fill, type Held, type PriceLine, type Restart } from "../../model/paper";
-import { useAtom } from "../../state/atom";
+import { useAtom, type Atom } from "../../state/atom";
 import { chartFocus, pickedDay } from "../../state/paperStream";
 import { useResolvedTheme } from "../../state/theme";
+import { TIP_BOX } from "../../ui/Tip";
 import type { Lead } from "./backtestCandles";
+import type { Tip } from "./candleEvents";
 import { CandleController } from "./candleController";
 import type { CandleSpan } from "./candleStretches";
 import { CandleLegend } from "./CandleLegend";
-import { ChartTip } from "./ChartTip";
 import { stretchKey } from "./stretchKeys";
 
 /** A contract's candles (candleController.ts): their period picked for the span in view unless the user
@@ -66,6 +67,30 @@ export function CandleChart({ remembers, symbol, bars, lead, note, stretches, pl
           Waiting for the first {symbol} bar{warmup !== null ? ` · the run starts at ${dateTime(warmup, zone, "minute")}, after its warm-up` : started ? ` · started ${dateTime(started, zone, "minute")}` : ""}
         </p>
       )}
+    </div>
+  );
+}
+
+const OFF = 14;  // px between the pointer and the tooltip
+
+/** The tooltip of whatever the pointer rests on in a chart: a title and its rows, below and right of the
+ *  pointer, or left of or above it where the chart has no room, in the page's tooltip style. */
+function ChartTip({ tip }: { tip: Atom<Tip | null> }) {
+  const t = useAtom(tip);
+  if (!t) return null;
+  // Placed once its size is known: a new function each render, so React calls it on every one.
+  const place = (e: HTMLDivElement | null) => {
+    const box = e?.parentElement;
+    if (!e || !box) return;
+    const left = t.x + OFF + e.offsetWidth > box.clientWidth - 70 ? t.x - OFF - e.offsetWidth : t.x + OFF;
+    const top = t.y + OFF + e.offsetHeight > box.clientHeight ? t.y - OFF - e.offsetHeight : t.y + OFF;
+    Object.assign(e.style, { left: `${Math.max(0, left)}px`, top: `${Math.max(0, top)}px`, visibility: "visible" });
+  };
+  return (
+    <div ref={place} style={{ visibility: "hidden" }}
+         className={`pointer-events-none absolute z-10 max-w-80 ${TIP_BOX}`}>
+      <div className="font-semibold">{t.title}</div>
+      {t.rows.map((r, i) => <div key={i} className={`tabular-nums ${r.faint ? "text-fg-faint" : ""}`}>{r.text}</div>)}
     </div>
   );
 }

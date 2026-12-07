@@ -6,7 +6,7 @@ import { Tooltip } from "radix-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 import { namespace } from "./load.mjs";
 
-const { EquityLegend } = await namespace("widgets/paper/EquityLegend.tsx", { stubs: { "state/timeZone": { useTimeZone: () => "UTC" } } });
+const { EquityLegend } = await namespace("widgets/charts/EquityLegend.tsx", { stubs: { "state/timeZone": { useTimeZone: () => "UTC" } } });
 
 function legend(scale, more = {}, markup = false) {
   const equity = 98814.839189912, open = -1179.88, costs = 15.48834 - 10.207529912;

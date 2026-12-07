@@ -43,7 +43,7 @@ body {
 /* Linked highlight: marks carry data-v; one injected rule dims the rest (shell/Dimming). */
 [data-v] { transition: opacity var(--t-fast) var(--ease); }
 
-/* A reading that changed moves to its new place instead of jumping, as a chart's range does (paper/glide.ts). */
+/* A reading that changed moves to its new place instead of jumping, as a chart's range does (charts/glide.ts). */
 .glide {
   transition-property: d, cx, cy, x, y, width, height, left, top, bottom, flex-grow, transform, fill;
   transition-duration: var(--t-glide);

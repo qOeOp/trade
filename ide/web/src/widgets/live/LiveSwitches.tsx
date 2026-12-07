@@ -5,8 +5,8 @@ import { symbolOf } from "../../lib/paperApi";
 import type { LiveRun } from "../../model/liveTrading";
 import { shownLeg } from "../../model/runSnapshot";
 import { useTargets } from "../../state/shown";
-import { EquityChart } from "../paper/EquityChart";
-import { EquityReading } from "../paper/EquityReading";
+import { EquityChart } from "../charts/EquityChart";
+import { EquityReading } from "../charts/EquityReading";
 import { liveLine, liveReading } from "./liveEquity";
 
 export type LiveView = "equity" | "coins";
