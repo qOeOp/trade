@@ -66,6 +66,7 @@ from engine.history import bucket_end
 from engine.kline_events import LATE_NS, received
 from engine.order_rules import ENTRY_EQUITY_MULTIPLE
 from ledger import metrics
+from replay.rows import Contracts, Sent
 from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences, price_places,
                            replay_equity)
 
@@ -368,13 +369,18 @@ RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_event": "kline_events"
                 "late_aggregate": "late_aggregates", "metrics": "metrics", "metrics_unsubscribed": "metrics"}
 
 
+# What bars() and engine.kline_events.received read of a bar and of a kline event; price_places reads a bar's close.
+BAR_KEYS = ("instrument_id", "ts_event", "ts_init", *BAR_FIELDS)
+EVENT_KEYS = ("instrument_id", "ts_event", "event_ns")
+
+
 def run_record(market: Iterable[Mapping], **run) -> dict:
     """A run as compare reads it: from its rows the market rows (engine.realtime.MarketRows: Paper's journal, Live's
-    evidence pack; other rows are passed over), and `run`'s own parts as given: side_starts (its processes' starts),
-    events (its native order events), settlements, equity, taken, terms, fees, and Paper's held, interrupted, paused
-    and unbooked (its settlements: its account booked none) or Live's gate."""
-    kept: dict[str, list[Mapping]] = {"bars": [], "warmup": [], "kline_events": [], "kline_sockets": [],
-                                      "late_aggregates": [], "metrics": []}
+    evidence pack; other rows are passed over), its bars and kline events as Contracts, and `run`'s own parts as given:
+    side_starts (its processes' starts), events (its native order events), settlements, equity, taken, terms, fees, and
+    Paper's held, interrupted, paused and unbooked (its settlements: its account booked none) or Live's gate."""
+    kept: dict = {"bars": Contracts(BAR_KEYS), "warmup": [], "kline_events": Contracts(EVENT_KEYS), "kline_sockets": [],
+                  "late_aggregates": [], "metrics": []}
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
         if (into := RECORD_KINDS.get(row["kind"])) is not None:
             kept[into].append(row)
@@ -384,7 +390,7 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     return {**kept, "warmup": warmup, **run}
 
 
-def bars(run_bars: list[dict], archive: Mapping[str, list[list]], start: int, end: int,
+def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: int, end: int,
          events: Iterable[Mapping] = (), sockets: Iterable[Mapping] = (), starts: Iterable[int] = ()) -> dict[str, dict]:
     """Per contract, the one-minute bars the run's source received against the archive's: {missing: closes of
     archive bars no live bar matched, late: closes of live bars received (ts_init) more than LATE_NS after Binance
@@ -396,7 +402,7 @@ def bars(run_bars: list[dict], archive: Mapping[str, list[list]], start: int, en
     A bar reaches the source after its close, so an early one means the run's clock was behind the venue's. The
     Sandbox matches a bar at its ts_init, so Paper sees a GTD order expire at that close one bar late (probe
     2026-11-14). Of a minute's bars the first stands: the source drops a repeat (docs/plans/repeated-bar-20261121.zh.md)."""
-    live: dict[str, dict[int, dict]] = {}
+    live: dict[str, dict[int, Mapping]] = {}
     for line in run_bars:
         if start < line["ts_event"] <= end:
             live.setdefault(symbol_of(line["instrument_id"]), {}).setdefault(line["ts_event"], line)
@@ -417,7 +423,7 @@ def bars(run_bars: list[dict], archive: Mapping[str, list[list]], start: int, en
                  if isinstance(bar.get("ts_init"), int) and bar["ts_init"] < close}
         result[symbol] = {"archive": len(stored), "live": len(mine), "late": sorted(timing["late"]),
                           "unknown": sorted(timing["unknown"]), "side_down": dict(sorted(timing["side_down"].items())),
-                          "sent": dict(sorted(timing["sent"].items())),
+                          "sent": Sent(timing["sent"].items()),
                           "early": early,
                           "missing": sorted(set(stored) - set(mine)), "live_only": sorted(set(mine) - set(stored)),
                           "differing": differing}
@@ -715,8 +721,13 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     terms}), fees ({symbol: {maker, taker}})}.
     `archived_marks`: {symbol: {minute: the archive's MARK close}}, for equity mark-rounding attribution (mark_rounding).
     `replay_events` None means the replay wrote no order events: its orders are unknown, not none."""
-    found = bars(run.get("bars") or [], archive, start, end, run.get("kline_events") or [],
-                 run.get("kline_sockets") or [], run.get("side_starts") or [])
+    run_bars = Contracts.of(run.get("bars") or [], BAR_KEYS)
+    run_events = Contracts.of(run.get("kline_events") or [], EVENT_KEYS)
+    sockets, starts = run.get("kline_sockets") or [], run.get("side_starts") or []
+    found: dict[str, dict] = {}
+    for symbol in archive:  # a contract at a time: its bars, kline events and archived minutes (#4783)
+        found |= bars(run_bars.of_contract(symbol), {symbol: archive[symbol]}, start, end,
+                      run_events.of_contract(symbol), sockets, starts)
     aggregates = late_aggregates(run.get("late_aggregates") or [], start, end)
     for symbol, item in found.items():
         item["late_aggregate"] = aggregates.get(symbol, [])
@@ -780,7 +791,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     gaps = [abs(value - replayed[minute]) for minute, value in run_equity if minute in replayed]
     summary["equity_max_difference"] = str(max(gaps)) if gaps else None
     explained = equity_differences(run_equity, replayed, compared, run.get("taken") or {}, run.get("paused") or (),
-                                   archived_marks, price_places(run.get("bars") or []))
+                                   archived_marks, price_places(run_bars))
     # The list stops at LISTED; the count is complete.
     equity["differences"] = explained[:LISTED]
     summary["equity_unexplained_minutes"] = sum(item["cause"] == "unexplained" for item in explained)

@@ -3,7 +3,7 @@ for the run's window, and the replay of the run's source on its image, compared 
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from decimal import Decimal, ROUND_HALF_DOWN, ROUND_HALF_EVEN
 import gzip
 import hashlib
@@ -109,23 +109,43 @@ def archive_funding(market: dict, market_day: str, symbol: str, at: int, count: 
     return {key: written[key] for key in SPAN} | {"sha256s": [written["sha256"]]}
 
 
-def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int,
-            code: str) -> tuple[str, dict[str, list]]:
-    """(market day, each contract's archived one-minute bars in [start, end)); `code` when the market does not hold
-    them all yet."""
+class Archive(Mapping[str, list]):
+    """Each contract's archived one-minute bars in [start, end) at `market_day`, read when asked for: a comparison holds
+    one contract's at a time (#4783)."""
+
+    def __init__(self, market: dict, market_day: str, symbols: list[str], start: int, end: int):
+        self.market, self.market_day, self.symbols, self.start, self.end = market, market_day, symbols, start, end
+
+    def __getitem__(self, symbol: str) -> list:
+        if symbol not in self.symbols:
+            raise KeyError(symbol)
+        from market import read
+        return read.stored_bars(self.market, self.market_day, symbol, "LAST", "1m", utc_text(self.start),
+                                utc_text(self.end), None, funding=False)["bars"]["rows"]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.symbols)
+
+    def __len__(self) -> int:
+        return len(self.symbols)
+
+
+def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int, code: str) -> tuple[str, Archive]:
+    """(market day, each contract's archived one-minute bars in [start, end) as an Archive); `code` when the market does
+    not hold them all yet."""
     from market import read
-    market_day, found = None, {}
+    market_day = None
     for symbol in symbols:
         stored = read.stored_bars(market, market_day or at, symbol, "LAST", "1m", utc_text(start), utc_text(end), None,
                                   funding=False)
         market_day = stored["market_day"]
-        found[symbol] = stored["bars"]["rows"]
-        if not found[symbol] or found[symbol][-1][1] * MILLISECOND_NS < end - MILLISECOND_NS:
+        rows = stored["bars"]["rows"]
+        if not rows or rows[-1][1] * MILLISECOND_NS < end - MILLISECOND_NS:
             month = utc_text(end - 1)[:7]
             raise refuse(code, f"market day {market_day} holds {symbol}'s minutes only to "
-                               f"{utc_text(found[symbol][-1][1] * MILLISECOND_NS) if found[symbol] else 'nothing'} of "
+                               f"{utc_text(rows[-1][1] * MILLISECOND_NS) if rows else 'nothing'} of "
                                f"the run's [{utc_text(start)}, {utc_text(end)})", missing=(f"market import --month {month}",))
-    return market_day, found  # type: ignore[return-value]
+    return market_day, Archive(market, market_day, symbols, start, end)  # type: ignore[arg-type,return-value]
 
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
