@@ -40,6 +40,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Main callbacks keep one publisher; a queued PR test must not be replaced by a main callback.
+  group: ${{ github.event_name == 'pull_request' && format('release-ready-pr-{0}', github.event.pull_request.number) || 'release-ready' }}
+  cancel-in-progress: false
+
 jobs:
   # The tests run the production runtime input helper with system python3. A callback, tag push or scheduled run
   # executes main's publisher, whose own pull request and main push already ran them.
@@ -58,20 +63,11 @@ jobs:
       - run: node --test .github/scripts/release-ready.test.cjs
   release-ready:
     # On a main push the publisher waits for its tests; on a tag push or any other main event they are skipped.
-    # A callback starts a runner only when release-ready.cjs can act on it: a push run (it returns on any other), and
-    # for in_progress only ide-image's (the withheld record for a newer main build) or a rerun's.
     if: >-
       !cancelled() && github.event_name != 'pull_request' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push' &&
-       (github.event.action == 'completed' || github.event.workflow_run.name == 'ide-image'
-        || github.event.workflow_run.run_attempt > 1)) &&
       (needs.eligibility-tests.result == 'success' ||
        (github.event_name != 'push' || github.ref_type == 'tag') && needs.eligibility-tests.result == 'skipped')
     needs: eligibility-tests
-    # One publisher at a time; set on the job so a skipped callback never replaces a pending one.
-    concurrency:
-      group: release-ready
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,7 +85,7 @@ jobs:
         run: python3 -c 'import runpy; runpy.run_path("deploy/runtime_inputs.py")'
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
-          retries: 3  # a transient GitHub API 5xx; writes are safe to repeat (append re-reads on 409/422)
+          retries: 3  # a transient GitHub API 5xx; append re-reads the channel when a repeated write meets 409/422
           script: |
             const publish = require('./.github/scripts/release-ready.cjs');
             await publish({ github, context, core });
