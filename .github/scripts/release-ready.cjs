@@ -320,8 +320,10 @@ module.exports = async function publish({ github, context, core, readArchive = a
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected publishing repository');
   let subject = context.payload.workflow_run;
   if (subject) {
+    // Only a push run on main stages its commit. Any other callback still decides deploy-ready, which reads only main,
+    // the tags and the channel: it may have replaced the release workflow's dispatch in the one pending slot (#4900).
     if (subject.event !== 'push' || subject.head_branch !== 'main'
-        || subject.head_repository?.full_name?.toLowerCase() !== 'qoeop/trade') return;
+        || subject.head_repository?.full_name?.toLowerCase() !== 'qoeop/trade') subject = null;
   } else {
     // A tag push, a schedule or a dispatch reconciles both channels from their newest sources.
     const found = await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: 'ide-image.yml', branch: 'main',

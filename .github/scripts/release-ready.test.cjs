@@ -196,6 +196,12 @@ test('forks and non-push subjects cannot publish; scheduled reconciliation can a
   const f = fixture(); f.context.payload.workflow_run.head_repository.full_name = 'other/trade';
   await f.go(); assert.deepEqual(f.records, []);
   const g = fixture(); g.context.payload.workflow_run.event = 'pull_request'; await g.go(); assert.deepEqual(g.records, []);
+  // Such a callback stages nothing, but it may have replaced the release dispatch: it still admits the version (#4900).
+  for (const fields of [{ event: 'schedule' }, { event: 'pull_request', head_branch: 'feature', head_repository: { full_name: 'other/trade' } }]) {
+    const h = fixture(); h.tags = [tag('v0.2.0', B)]; h.previous = admitted;
+    h.context.payload.workflow_run = run('CodeQL', 30, { head_sha: C, ...fields });
+    await h.go(); assert.deepEqual(h.records, []); assert.deepEqual(h.deployed, [admitted], fields.event);
+  }
   const scheduled = fixture(); scheduled.context.payload = {}; await scheduled.go(); assert.deepEqual(scheduled.records, [admitted]);
 });
 
