@@ -441,7 +441,7 @@ def rest_klines(price_type: str, symbol: str, interval: str, start_ms: int, end_
                 raise refuse("SOURCE_SHAPE", f"{path} for {symbol}: {item!r} is no kline row", missing=(symbol,))
             if int(item[0]) < end_ms and int(item[6]) < now:
                 rows.append((int(item[0]), *(str(value) for value in item[1:6]), int(item[6]), str(item[7])))
-        following = int(page[-1][0]) + 1
+        following = int(page[-1][0]) + STEP_MS[interval]  # the next kline's open: none is left past end_ms
         if following <= cursor:
             break
         cursor = following

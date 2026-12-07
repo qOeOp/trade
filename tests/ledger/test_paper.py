@@ -151,6 +151,46 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(run_journal.published_settlements(lines[:4], START + 4 * MINUTE), {})
         funding.assert_not_called()  # a run that held nothing asks the exchange nothing
 
+    def test_a_seal_reads_the_marks_of_settlements_a_page_apart_in_one_request(self):
+        """Held across nine 8-hour settlements, a seal asks for the MARK minutes of four settlements a request (#4787)
+        and reads each settlement's MARK only within its own window: a minute published before the window is never
+        its MARK."""
+        hour_ms, start_ms = 3_600_000, START // 10**6
+        times = [start_ms + 2 * 60_000 + k * 8 * hour_ms for k in range(9)]
+        missing = {times[3] - 60_000 * i for i in range(1, 12)}  # the whole window of the fourth settlement
+        missing.add(times[5] - 60_000)  # the fifth's own minute: the one before it is its MARK
+        requests = []
+
+        def klines(kind, symbol, interval, low, high):
+            requests.append((low, high))
+            self.assertLessEqual(high - low, run_journal.MARK_PAGE_MS)
+            return [[minute, "0", "0", "0", str(minute // 60_000), "0", minute + 59_999, "0"]
+                    for minute in range(low, high, 60_000) if minute not in missing]
+        lines = [line("started", START, source_sha256=SOURCE, input_start_ns=START), *journal()[1:]]
+        with mock.patch("market.sources.rest_funding", return_value=[(at, "0.0001") for at in times]), \
+                mock.patch("market.sources.rest_klines", side_effect=klines):
+            published = run_journal.published_settlements(lines, (times[-1] + hour_ms) * 10**6)
+        marks = [mark for _, _, mark in published["BTCUSDT-PERP.BINANCE"]]
+        expected = [Decimal((at - 60_000) // 60_000) for at in times]
+        expected[3], expected[5] = None, Decimal((times[5] - 120_000) // 60_000)
+        self.assertEqual(marks, expected)
+        self.assertEqual(len(requests), 3)
+
+    def test_integrity_fails_on_refused_orders_or_on_an_instance_finding_alone(self):
+        """Either a denied or rejected order or one instance's integrity finding fails the audit's integrity (#4801)."""
+        row = {**ROW, "symbols": ["BTCUSDT"], "market_day": "2026-10-24"}
+        lines = [line("started", START, source_sha256=SOURCE, input_start_ns=START), *journal()[1:]]
+        cases = {"clean": ({}, [], True), "refused orders alone": ({"orders_denied_or_rejected": True}, [], False),
+                 "a finding alone": ({}, ["ORDER_UNKNOWN"], False)}
+        with tempfile.TemporaryDirectory() as name:
+            Path(name, "universe.json").write_text(json.dumps({"membership": {}}))
+            for label, (extra, findings, passed) in cases.items():
+                with self.subTest(label):
+                    found = summary(instances={"BTCUSDT-PERP.BINANCE": {"strategy_id": "R1-BTC", "input_start_ns": START,
+                                                                         "integrity_findings": findings}}, **extra)
+                    audited, _ = run_journal.audit_inputs(row, Path(name), lines, found)
+                    self.assertIs(audited["integrity_passed"], passed)
+
     def test_a_drop_below_the_peak_is_the_drawdown(self):
         lines = journal()[:5] + [snapshot(START + MINUTE, "100000", "1000"), snapshot(START + 2 * MINUTE, "100000", "-100")]
         found = run_journal.readings(ROW, lines, 0, summary(balance_total="100000 USDT", positions_at_stop=[]), 0, None)

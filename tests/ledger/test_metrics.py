@@ -3,11 +3,15 @@ only their own metric, the bar-close mark-equity path, daily series and the posi
 
 from __future__ import annotations
 
+import csv
 from decimal import Decimal
+import gzip
+import io
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ledger import metrics
 from shared import clock
@@ -166,6 +170,36 @@ class SealedReportTests(unittest.TestCase):
         found = report(written)["limitations"]
         self.assertEqual(found[0], "Liquidation is not modelled")
         self.assertTrue(found[1].startswith("PLAN_TAG_MISSING"))
+
+    def test_a_sealed_exposure_file_is_read_twice_and_its_equity_path_built_once(self):
+        """A seal's report, daily rows and cycle rows read the exposure file once at load and once for the drawdown's
+        peak and trough, the last label's rows kept from load, and build the equity path once (#4794); they equal
+        those of the same rows held in memory, and a row that does not type names the same reason."""
+        def sealed(reports):
+            return (report(reports), metrics.daily_rows(reports),
+                    metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills)))
+
+        def packed(rows):
+            text = io.StringIO()
+            writer = csv.DictWriter(text, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            return gzip.compress(text.getvalue().encode())
+        reads, real = [], metrics.ExposureRows.__iter__
+        streamed = native()
+        with mock.patch.object(metrics.ExposureRows, "__iter__", lambda rows: reads.append(1) or real(rows)), \
+                mock.patch.object(metrics, "_labels", wraps=metrics._labels) as path:
+            streamed.exposures = metrics.ExposureRows(packed(streamed.exposures))
+            found = sealed(streamed)
+        self.assertEqual((len(reads), path.call_count), (2, 1))
+        self.assertEqual(found, sealed(native()))
+        listed = native()
+        listed.exposures[1]["unrealized_pnl"] = "-400 BTC"
+        streamed = native()
+        streamed.exposures = metrics.ExposureRows(packed(listed.exposures))
+        self.assertIsNone(streamed.exposures.table)
+        self.assertEqual(report(streamed)["limitations"], report(listed)["limitations"])
+        self.assertTrue(any(item.startswith("NON_USDT_MONEY") for item in report(listed)["limitations"]))
 
     def test_a_failed_reconciliation_empties_only_its_own_metric(self):
         untagged = native()

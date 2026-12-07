@@ -147,6 +147,7 @@ class _Gzip:
 
 
 MARK_LOOKBACK_MS = 10 * 60_000  # how far before a settlement its MARK minute is looked for
+MARK_PAGE_MS = 1500 * 60_000  # the MARK minutes one markPriceKlines request gives (market.sources.PAGE)
 SIDES = {"LONG": 1, "SHORT": -1, "FLAT": 0}  # a position side's sign
 
 
@@ -252,13 +253,26 @@ def published_settlements(lines: Lines, stopped_ns: int | None,
     positions = read.positions.held_at({iid: [at for at, _ in rows] for iid, rows in rates.items()})
     found: dict[str, list[tuple[int, Decimal | None, Decimal | None]]] = {}
     for iid, rows in rates.items():
+        # Each held settlement's MARK window: the minutes from MARK_LOOKBACK_MS before the last minute closing at or
+        # before it to that minute. Windows that fit one page together are read in one request.
+        windows = {at: ((at // 10**6 - 59_999) // 60_000 * 60_000 - MARK_LOOKBACK_MS,
+                        (at // 10**6 - 59_999) // 60_000 * 60_000 + 60_000)
+                   for at, _ in rows if positions[(iid, at)]}
+        spans: list[list[int]] = []
+        for low, high in sorted(windows.values()):
+            if spans and max(spans[-1][1], high) - spans[-1][0] <= MARK_PAGE_MS:
+                spans[-1][1] = max(spans[-1][1], high)
+            else:
+                spans.append([low, high])
+        opens = {int(row[0]): row[4] for low, high in spans
+                 for row in sources.rest_klines("MARK", symbol_of(iid), "1m", low, high)}
         for at, rate in rows:
             mark = None
-            if positions[(iid, at)]:
-                minute = (at // 10**6 - 59_999) // 60_000 * 60_000  # the last minute closing at or before it
-                closes = [(int(row[0]) + 59_999, Decimal(row[4])) for row in sources.rest_klines(
-                    "MARK", symbol_of(iid), "1m", minute - MARK_LOOKBACK_MS, minute + 60_000)]
-                mark = next((close for closed, close in reversed(closes) if closed * 10**6 <= at), None)
+            if at in windows:
+                low, high = windows[at]
+                # the close of the last minute in its window closing at or before the settlement
+                mark = next((Decimal(opens[opened]) for opened in range(high - 60_000, low - 1, -60_000)
+                             if opened in opens and (opened + 59_999) * 10**6 <= at), None)
             found.setdefault(iid, []).append((at, rate, mark))
     return found
 
