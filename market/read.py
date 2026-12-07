@@ -169,10 +169,12 @@ def freshness(profile: dict, ref: str | None = None) -> dict:
     if not months:
         raise refuse("MARKET_EMPTY", f"market day {market_day} has no universe month", missing=(market_day,))
     newest = None
-    # A table's files are disjoint in time: the newest minute is in the latest file holding a LAST bar.
+    # A table's files are disjoint in time: the newest minute is in the latest file holding a LAST bar. Only the two
+    # columns read are decoded (#4821: the whole month file decoded held 200 MiB in `research history`).
     high = files._visible("bar", market_day, None)
     for entry in reversed(files.entries(market, "bar", None, None, high)):
-        for batch in files.file_batches(files.file_bytes(market, entry), files.BAR, None, None, high):
+        for batch in files.file_batches(files.file_source(market, entry), files.BAR, None, None, high,
+                                        columns=["price_type", "ts_open"]):
             opens = batch.filter(pc.equal(batch.column("price_type"), "LAST")).column("ts_open")
             if len(opens):
                 newest = max(newest or 0, pc.max(opens).as_py())

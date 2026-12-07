@@ -9,8 +9,8 @@ page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timef
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
 profile given or the active one), `market coverage` for the contracts the market directory holds bars of
 (`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package. Product processes start only while
-the container's memory has room for their peak (`HEAVY` for a read of research data, `LIGHT` for a ledger head, status
-or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
+the container's memory has room for their peak (`HEAVY` for a read of research data, `HISTORY` for `research history`,
+`LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
 a page without `at` is open the head is read every `poll` seconds (a research mirror's from its controller, the
 only place a Sync moves it, so no product process runs per read); when it moves, each open page's graph is fetched
@@ -107,10 +107,10 @@ SETUP = "/api/setup/"
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 # What the product's reads other than graphs may keep in memory, as the JSON a page is sent, least recently used dropped first.
 KEPT = 64 * 2**20
-# A product read's peak memory the kernel cannot reclaim. A read of research data (graph, comparison, trial, history,
-# bars): the largest the kernel's OOM tables showed in the production Web container held 430 MiB anon (2026-11-19,
-# `research comparison`). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most, files included.
-HEAVY = 450 * 2**20
+# A product read's peak memory the kernel cannot reclaim, as the production Web container's OOM tables showed it: a read
+# of research data (graph, comparison, trial, bars) 430 MiB anon (2026-11-19), `research history` 767 MiB (2026-12-06,
+# #4821; two never run at once there). A ledger head, status or line list: a `ledger sql` holds 78 MiB at most.
+HEAVY, HISTORY = 450 * 2**20, 768 * 2**20
 LIGHT = 96 * 2**20
 LIGHT_READS = (("ledger", "sql"), ("ledger", "service"), ("line", "list"), ("market", "state"))
 # Room left for this server and the overview to grow past what they held when last measured.
@@ -212,7 +212,7 @@ def _days(start: str, end: str) -> bool:
 class Product:
     """The product's command line on one ledger profile and a market profile (None: the active one), run with the
     product's own environment (`.venv`, which `uv sync` makes). A product process starts while the memory it may
-    reach (`HEAVY`, or `LIGHT` for a light read) fits in what `memory` (the container's limit and what its processes
+    reach (`HEAVY`, `HISTORY` for `research history`, or `LIGHT` for a light read) fits in what `memory` (the container's limit and what its processes
     hold) leaves after `MARGIN` and the processes already running, or when none runs; the rest wait their turn, and
     the 600 s a process is given starts when it starts, so waiting changes neither an answer nor a refusal. What the
     container holds is read when no product process runs, so it is never a running read's memory. Each process
@@ -244,7 +244,7 @@ class Product:
 
     def run(self, *arguments: str) -> dict:
         argv = [str(self.root / ".venv" / "bin" / "python"), "-m", "cli.main", *arguments]
-        cost = LIGHT if tuple(arguments[:2]) in LIGHT_READS and "--readings" not in arguments else HEAVY
+        cost = LIGHT if arguments[:2] in LIGHT_READS and "--readings" not in arguments else HISTORY if arguments[:2] == ("research", "history") else HEAVY
         self._start(cost)
         try:
             with subprocess.Popen(argv, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:

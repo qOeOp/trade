@@ -61,7 +61,6 @@ from shared.refusals import refuse
 
 
 SHORT_DAYS = 90  # about three months
-CAPTURES_CHUNK = 20  # runs whose captured bytes a reading holds at once
 MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "cycles", "plan_win_rate")
 
 
@@ -119,8 +118,8 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
     refusal."""
     ids = sorted(set(trial_ids))
     read, returns, prints = {}, {}, {}
-    for at in range(0, len(ids), CAPTURES_CHUNK):
-        for trial_id, loaded in metrics.load_runs(conn, ids[at:at + CAPTURES_CHUNK]).items():
+    for at in range(0, len(ids), report_candidates.CAPTURES_CHUNK):
+        for trial_id, loaded in metrics.load_runs(conn, ids[at:at + report_candidates.CAPTURES_CHUNK]).items():
             if isinstance(loaded, Refusal):
                 raise loaded
             facts = measures.facts_of(loaded)
@@ -136,8 +135,9 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
 def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, str | None]:
     """Each trial's fingerprint hash, every captured byte read and hash checked; a refused capture raises."""
     prints = {}
-    for at in range(0, len(trial_ids), CAPTURES_CHUNK):
-        for trial_id, capture in execution.read_captures(conn, trial_ids[at:at + CAPTURES_CHUNK]).items():
+    chunk = report_candidates.CAPTURES_CHUNK
+    for at in range(0, len(trial_ids), chunk):
+        for trial_id, capture in execution.read_captures(conn, trial_ids[at:at + chunk]).items():
             if isinstance(capture, Refusal):
                 raise capture
             prints[trial_id] = reproduction.fingerprint_hash(capture)
