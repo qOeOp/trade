@@ -253,18 +253,19 @@ class AdmissionTests(unittest.TestCase):
                 self.assertIsNone(runs._host_available())
 
 
-def docker(calls):
-    """A _docker that records its calls and answers each with success, `network rm` with Docker's refusal."""
+def docker(calls, network=False):
+    """A _docker that records its calls and succeeds, but for a `network` Docker will not remove."""
     def run(*args, **_):
         calls.append(args)
-        return subprocess.CompletedProcess(args, 0, b"", b"network has active endpoints" if args[:2] == ("network", "rm") else b"")
+        return subprocess.CompletedProcess(args, int(network and args[:2] == ("network", "rm")), b"",
+                                           b"network has active endpoints")
     return run
 
 
 class SealCollectTests(unittest.TestCase):
     """A sealed run's working copy and containers go: its sealed files are what it is read from."""
 
-    def run_with(self, root, stored, present, networks=()):
+    def run_with(self, root, stored, present, network=False):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         calls = []
         with mock.patch.object(runs.db, "connect"), \
@@ -276,8 +277,7 @@ class SealCollectTests(unittest.TestCase):
                 mock.patch.object(runs, "_running", return_value=False), \
                 mock.patch.object(runs, "_logs", return_value=b""), mock.patch.object(runs, "_state", return_value=None), \
                 mock.patch.object(runs, "containers", side_effect=lambda _: list(present)), \
-                mock.patch.object(runs, "_networks", side_effect=lambda *_: list(networks)), \
-                mock.patch.object(runs, "_docker", side_effect=docker(calls)):
+                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)):
             runs.seal.__wrapped__(profile, 7)  # without the cross-process lock
         return calls
 
@@ -293,24 +293,19 @@ class SealCollectTests(unittest.TestCase):
             self.run_with(root, {"status": "complete"}, [])
             self.assertFalse(root.exists())
 
-    def test_a_directory_stays_while_the_containers_cannot_be_removed(self):
+    def test_a_directory_stays_while_the_containers_or_network_cannot_be_removed(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name) / "7"
             (root / "out").mkdir(parents=True)
             with self.assertRaisesRegex(RuntimeError, "could not be removed"):
                 self.run_with(root, {"status": "complete"}, [{"paper_id": 7, "role": "runner", "running": False}])
             self.assertTrue(root.exists())
-
-    def test_a_directory_stays_while_the_network_cannot_be_removed(self):
-        """#4788: a network Docker would not remove was left for good once its run's directory went."""
-        with tempfile.TemporaryDirectory() as name:
-            root = Path(name) / "7"
-            (root / "out").mkdir(parents=True)
-            with self.assertRaisesRegex(RuntimeError, "network .* could not be removed: network has active endpoints"):
-                self.run_with(root, {"status": "complete"}, [], ["0123abcd"])
+            # #4788: a network Docker would not remove was left for good once its run's directory went.
+            with self.assertRaisesRegex(RuntimeError, "network could not be removed: network has active endpoints"):
+                self.run_with(root, {"status": "complete"}, [], network=True)
             self.assertTrue(root.exists())
 
-    def delete_with(self, root, stored, present, networks=()):
+    def delete_with(self, root, stored, present, network=False):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         calls = []
         with mock.patch.object(runs.db, "connect"), \
@@ -318,8 +313,7 @@ class SealCollectTests(unittest.TestCase):
                 mock.patch.object(runs.records, "delete_paper_run", return_value={"paper_id": 7}) as deleted, \
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "containers", side_effect=lambda _: list(present)), \
-                mock.patch.object(runs, "_networks", side_effect=lambda *_: list(networks)), \
-                mock.patch.object(runs, "_docker", side_effect=docker(calls)):
+                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)):
             with contextlib.suppress(RuntimeError):  # containers that could not be removed
                 runs.delete.__wrapped__(profile, 7)
             return calls, deleted.called

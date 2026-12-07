@@ -372,29 +372,20 @@ def _logs(name: str) -> bytes:
     return found.stdout + found.stderr if found.returncode == 0 else b""
 
 
-def _remove(profile: db.LedgerProfile, paper_id: int) -> bytes:
-    """Remove the run's containers and network; what `docker network rm` said on its standard error."""
+def _remove(profile: db.LedgerProfile, paper_id: int) -> None:
     named = names(profile, paper_id)
     _docker("rm", "--force", named["runner"])
     _docker("rm", "--force", named["egress"])
-    return _docker("network", "rm", named["network"]).stderr
-
-
-def _networks(profile: db.LedgerProfile, paper_id: int) -> list[str]:
-    """The IDs of the run's Docker networks still there."""
-    return _checked("network", "ls", "--quiet", "--filter", f"label={LABEL}.ledger={ledger_key(profile)}",
-                    "--filter", f"label={LABEL}.id={paper_id}").split()
+    if (found := _docker("network", "rm", named["network"])).returncode and \
+            _docker("network", "inspect", named["network"]).returncode == 0:  # #4788: a bridge never given back
+        raise RuntimeError(f"paper run {paper_id}'s network could not be removed: {found.stderr.decode(errors='replace')}")
 
 
 def _collect(profile: db.LedgerProfile, paper_id: int) -> None:
-    """Remove what a sealed run left on the host; its directory goes last, so a failed removal is retried (#4788: a
-    network left behind is a bridge Docker's address pool never gets back)."""
-    said = _remove(profile, paper_id)
+    """Remove what a sealed run left on the host; its directory goes last, so a failed removal is retried."""
+    _remove(profile, paper_id)
     if any(item["paper_id"] == paper_id for item in containers(profile)):
         raise RuntimeError(f"paper run {paper_id}'s containers could not be removed")
-    if _networks(profile, paper_id):
-        raise RuntimeError(f"paper run {paper_id}'s network {names(profile, paper_id)['network']} could not be "
-                           f"removed: {said.decode(errors='replace').strip()}")
     shutil.rmtree(run_dir(profile, paper_id), ignore_errors=True)
 
 
