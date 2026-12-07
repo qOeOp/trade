@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import time
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from collections.abc import Callable
 
 from nautilus_trader.adapters.binance import (
@@ -19,6 +21,12 @@ from nautilus_trader.persistence import DataCatalogConfig
 
 from engine import history, metrics
 from engine.config import ACCOUNT_CONTRACT
+from engine.report import ORDER_EVENTS, write_order_events, write_reports
+
+# An aggregated bar received this long after its bucket's end is late: rc7 closes a time bar on a monotonic-clock
+# timer, which a host sleep or VM pause leaves behind for good (doctor 20261114-30); on time it comes BUILD_DELAY_US
+# after the end.
+AGGREGATE_LATE_NS = 60 * history.SECOND_NS
 
 
 def node_base(name: str, trader_id: str, environment: Environment, catalog: Path | None, instrument_ids: list[str],
@@ -64,7 +72,7 @@ class MarketRows:
     `write(kind, **fields)` appends one row; the writer stamps its `wall_ns`.
 
     - ``bar``: a one-minute bar (MINUTE_BAR) as it arrived; other bar types are aggregated from it and not recorded.
-    - ``late_aggregate``: an aggregated time bar the source received late (engine.history.late_aggregate): its type and
+    - ``late_aggregate``: an aggregated time bar the source received late (late_aggregate): its type and
       stamp; the writer's ``wall_ns`` is when it came. Its bucket's end and lateness are derived (engine.history.
       bucket_end); its prices are not recorded.
     - ``warmup``: per contract and period, the digest of the history the source received at its warm-up's T
@@ -89,7 +97,7 @@ class MarketRows:
     def aggregated(self, bar) -> None:
         """A ``late_aggregate`` row for an aggregated time bar received late. Paper's source hook calls it alone: its
         Recorder writes the one-minute bars."""
-        if history.late_aggregate(bar, time.time_ns()):
+        if late_aggregate(bar, time.time_ns()):
             self._write("late_aggregate", bar_type=str(bar.bar_type), ts_event=bar.ts_event)
 
     def warmup(self, instrument_id, delivered: dict[str, list]) -> None:
@@ -111,3 +119,45 @@ class MarketRows:
             self._write("kline_socket", state=state, at_ns=at, **({"reason": reason} if reason else {}))
         for iid, close, sent in klines.drain():
             self._write("kline_event", instrument_id=iid, ts_event=close, event_ns=sent)
+
+
+def late_aggregate(bar, now: int) -> bool:
+    """Whether `bar`, received at `now`, is an aggregated time bar received more than AGGREGATE_LATE_NS after its
+    bucket's end (engine.history.bucket_end)."""
+    if history.aligned_step(str(bar.bar_type)) is None:
+        return False
+    end = history.bucket_end(str(bar.bar_type), bar.ts_event)
+    return end is not None and now - end > AGGREGATE_LATE_NS
+
+
+def write_cache_reports(directory: Path, cache, venue, account_events: list | None = None,
+                        unfilled_liquidity: bool = True) -> None:
+    """A running node's native cache as a replay writes its reports and order events (write_reports,
+    write_order_events), into a directory the caller made: Paper's end (engine.paper) and Live's evidence
+    (engine.live_evidence). Paper passes its account's states (`account_events`, engine.paper.account_states) and
+    writes an order without a fill with no liquidity side (`unfilled_liquidity` False, without_unfilled_liquidity)."""
+    import pandas as pd
+    from nautilus_trader.analysis import ReportProvider
+    orders, account = cache.orders(), cache.account_for_venue(venue)
+    if account is not None and account_events is not None:
+        account = SimpleNamespace(events=account_events)  # all the native account report reads
+    orders_report = ReportProvider.generate_orders_report(orders)
+    write_reports(directory, cache, orders_report if unfilled_liquidity else without_unfilled_liquidity(orders_report),
+                  ReportProvider.generate_fills_report(orders),
+                  ReportProvider.generate_positions_report(cache.positions(), cache.position_snapshots()),
+                  ReportProvider.generate_account_report(account) if account is not None else pd.DataFrame())
+    write_order_events(orders, directory / ORDER_EVENTS)
+
+
+def without_unfilled_liquidity(orders):
+    """The native orders report with NO_LIQUIDITY_SIDE for every order without a fill. A fill sets an order's
+    liquidity side; without one rc7's matching engine sets it unevenly and with no event: MAKER on a limit order it
+    accepts to rest, none on a stop it accepts, and MAKER on every order it restores into a resumed Sandbox
+    (restore_open_order, crates/execution/src/matching_engine/mod.rs), so a Paper stop canceled unfilled read MAKER
+    only after a resume. Paper's checkpoint readback leaves the same field out (engine.paper_redis)."""
+    if orders.empty or "liquidity_side" not in orders.columns:
+        return orders
+    result = orders.copy()
+    unfilled = [Decimal(str(value or 0)) == 0 for value in result["filled_qty"]]
+    result.loc[unfilled, "liquidity_side"] = "NO_LIQUIDITY_SIDE"
+    return result

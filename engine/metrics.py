@@ -24,7 +24,7 @@ from typing import Any
 from nautilus_trader.model import CustomData, InstrumentId
 from nautilus_trader.trading import Strategy
 
-from engine import history, klines, rest_pace
+from engine import klines, rest_pace, warmup_venue
 from engine.config import MINUTE_NS
 from engine.strategy import Metrics, metrics_data_type
 
@@ -132,7 +132,7 @@ class Feed:
                 except Exception as exc:  # the network or an answer REST changed: try again until the deadline
                     state["error"] = f" ({type(exc).__name__}: {exc})"
             state["retry_ns"] = now + RETRY_NS
-            state["thread"] = history.POOL.submit(work)  # a few threads for every contract (engine.history.POOL)
+            state["thread"] = warmup_venue.POOL.submit(work)  # a few threads for every contract (engine.warmup_venue.POOL)
         return False
 
     def _metrics_hand(self, state: dict) -> None:

@@ -20,7 +20,7 @@ from nautilus_trader.model import (
 )
 from nautilus_trader.persistence import DataCatalogConfig
 
-from engine import history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup, warmup_read
+from engine import history, live, live_lifecycle, live_source as live_source_runtime, realtime, warmup, warmup_read, warmup_venue
 from engine.config import Refusal
 from engine.live_evidence import EVIDENCE, MARKET, Evidence
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
@@ -155,18 +155,18 @@ class LiveEvidenceTests(unittest.TestCase):
         try:
             add_venue(engine, fixture.fees())
             engine.add_instrument(fixture.INSTRUMENT)
-            engine.add_actor(history.WarmupActor(history.WarmupActorConfig(live=True)))
+            engine.add_actor(warmup_venue.WarmupActor())
             engine.add_strategy(source)
             # Binance is `klines` alone: the prime's row reads fail, so the first live minute subscribes at T + 3 s
             with unittest.mock.patch.object(warmup_read.klines, "bars", klines), \
                     unittest.mock.patch.object(warmup_read.klines, "rows", side_effect=OSError("no network in tests")):
-                settled = at + history.SETTLE_NS  # the backtest clock fires timers up to its last data
+                settled = at + warmup_venue.SETTLE_NS  # the backtest clock fires timers up to its last data
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts) for ts in (at, settled)],
                      settled)
                 if state["thread"]:
                     state["thread"].exception(READ_WAIT_S)
             for second in range(1, 30):
-                ts = at + history.SETTLE_NS + second * 200_000_000
+                ts = at + warmup_venue.SETTLE_NS + second * 200_000_000
                 feed([MarkPriceUpdate(fixture.INSTRUMENT_ID, Price.from_str("100.00"), ts, ts)], ts)
             for offset in minutes:
                 feed([bar(at + offset - 1_000_000)], at + offset - 1_000_000)
@@ -290,7 +290,7 @@ class LiveEvidenceTests(unittest.TestCase):
         source = SimpleNamespace(_live=session, _live_symbol="BTCUSDT")
         with patch.object(live_source_runtime.live_connection, "flat_after_gap", return_value=False):
             for late in (0, 1):  # not yet late, then late
-                with patch.object(realtime.time, "time_ns", return_value=HOUR_NS + history.AGGREGATE_LATE_NS + late):
+                with patch.object(realtime.time, "time_ns", return_value=HOUR_NS + realtime.AGGREGATE_LATE_NS + late):
                     live_source_runtime._gated("on_bar", None)(source, hour)
             live_source_runtime._gated("on_bar", None)(source, bar(HOUR_NS))
         self.assertEqual([{key: value for key, value in row.items() if key not in ("wall_ns", "open", "high", "low",

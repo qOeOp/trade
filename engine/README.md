@@ -118,7 +118,7 @@ as a replay does, and read the declared funding settlements. The first live minu
 Nautilus subscribes a Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's minute
 subscriptions take up to a minute. From T − 45 s each contract's minutes of those requests up to T − 1 min are
 written and requested first, in the same order, so the native cache holds the same minutes as a replay's (rc7 skips
-a cached bar older than the newest), and only then is the minute stream subscribed (`history.WarmupActor.prime`).
+a cached bar older than the newest), and only then is the minute stream subscribed (`warmup_venue.WarmupActor.prime`).
 Binance stamps a settlement at its hour or some milliseconds after it. At a T on a settlement hour, a replay streams
 a settlement stamped after T to a source subscribed in `on_start`, and never one stamped T itself (a declared funding
 history holds it); the live stream passes it before a Paper or Live source subscribes. For a source that defines
@@ -139,10 +139,10 @@ arrives after the bucket's end (up to 0.47 s in 84 minutes of trials), so Paper 
 (`history.BUILD_DELAY_US`), and rc7 stamps it then, at the bucket's end plus 5 s. A replay builds and stamps it
 the same.
 
-Paper and Live also check the contract's terms against the market's (`engine.config.TERMS_COMPARED`: tick size,
+Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
 loaded instrument) and for each entry; Live at each entry's admission against the terms `prepare` read from the
-market's latest day. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.config.venue_terms`), as
+market's latest day. For an entry both read Binance's `fapi/v1/exchangeInfo` then (`engine.contract_terms.venue_terms`), as
 rc7 does not reload a loaded instrument mid-run, off the node's thread: the entry waits unsent while bars, timers and
 reduce-only orders go on (`engine.paper_terms`), and a Paper checkpoint is not cut while one waits. An entry
 its source cancels while it waits (a market exit cancels it too) is never sent and ends `CANCELED` natively
@@ -150,7 +150,7 @@ its source cancels while it waits (a market exit cancels it too) is never sent a
 during its market exit does not wait: it is denied at once, as in a replay, in Paper by Nautilus and in Live by the
 entry gate (`entry_denied`, detail `entry_during_market_exit`), and Live's run goes on. A difference is
 `TERMS_CHANGED`, with both values: the entry is not sent and the run stops; reduce-only orders are not checked. Paper refuses an entry whose terms it could not read the
-same way. Both admit an entry only on an active USDT-margined perpetual (`engine.config.venue_inactive`: status
+same way. Both admit an entry only on an active USDT-margined perpetual (`engine.contract_terms.venue_inactive`: status
 `TRADING`, contract type `PERPETUAL`, margin asset `USDT`): Binance keeps sending bars of a `SETTLING` contract.
 Paper then does not send the entry, journals `entry_not_sent` (`PAPER_INSTRUMENT`) and goes on, as Live denies an
 entry on a contract that is not `TRADING` and goes on (a Live contract whose type or margin asset changed is

@@ -1,7 +1,7 @@
-"""Paper's TERMS_CHANGED: the contract's terms (engine.config.TERMS_COMPARED) against the market's at the run's market
+"""Paper's TERMS_CHANGED: the contract's terms (engine.contract_terms.TERMS_COMPARED) against the market's at the run's market
 day, on the instrument the loader gave at start and on Binance's terms read for each entry, as Live admits each entry
 (engine.live_venue.require_admission): rc7 does not reload a loaded instrument mid-run (C-172). The same read admits an
-entry only on an active USDT-margined perpetual (engine.config.venue_inactive): on another the entry is not sent and
+entry only on an active USDT-margined perpetual (engine.contract_terms.venue_inactive): on another the entry is not sent and
 the run goes on (PAPER_INSTRUMENT), as Live denies an entry on a contract that is not TRADING and goes on (Live's
 LIVE_INSTRUMENT for another type or margin asset ends its run); Binance keeps sending bars of a SETTLING contract.
 
@@ -24,7 +24,7 @@ from nautilus_trader.model import ExecAlgorithmId, StrategyId
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
 
 from engine import klines, unsent
-from engine.config import terms_changed, venue_inactive, venue_terms
+from engine.contract_terms import terms_changed, venue_inactive, venue_terms
 from engine.order_rules import native_cache, strategy_ns
 from engine.strategy import source_config
 
@@ -55,7 +55,7 @@ def loaded(market: dict, instrument) -> list[str]:
 
 def entries(market_terms: dict, instrument_ids: list[str], proxy_url: str | None) -> list[tuple[str | None, list[str]]]:
     """For each of `instrument_ids`, of one read of Binance's contracts now (engine.klines.contracts): why the contract
-    takes no entry (engine.config.venue_inactive) or None, and the differences of its terms from the market's
+    takes no entry (engine.contract_terms.venue_inactive) or None, and the differences of its terms from the market's
     (`market_terms`, by symbol), [] when it takes none; terms Binance does not give are one too."""
     try:
         rows = klines.contracts(proxy_url)

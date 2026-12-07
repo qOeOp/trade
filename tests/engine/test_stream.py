@@ -9,6 +9,7 @@ import json
 import re
 import tempfile
 import unittest
+from dataclasses import dataclass
 from unittest.mock import patch
 from decimal import Decimal
 from pathlib import Path
@@ -203,6 +204,12 @@ class Hold(Strategy):
 '''
 
 
+
+@dataclass
+class NoConfig:
+    """The streaming node loads an actor from a config path; the warm-up actor takes none."""
+
+
 def series(seed, minutes):
     rng = np.random.default_rng(seed)
     close = 10_000 + np.cumsum(rng.integers(-30, 31, len(minutes)))
@@ -362,7 +369,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
     planned, _ = run.plan_instances(rows, window, loaded, run.history_stamps(rows, window, loaded, output))
     if any(period != "1-MINUTE" for period, _ in loaded.warmup):
         node.add_actor_from_config(config.id, ImportableActorConfig(
-            actor_path="engine.history:WarmupActor", config_path="engine.history:WarmupActorConfig", config={}))
+            actor_path="engine.history:WarmupActor", config_path="tests.engine.test_stream:NoConfig", config={}))
     for row, trade_start in planned:
         node.add_strategy_from_config(config.id, ImportableStrategyConfig(
             strategy_path=f"engine.run:{run._runner_class(loaded).__name__}", config_path="engine.run:StrategyInputs",

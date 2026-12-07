@@ -196,7 +196,7 @@ def runner_cpus() -> str:
 
 
 # The runner takes its input start T itself, the first whole minute at least 30 s after it boots
-# (engine.history.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
+# (engine.warmup_venue.start_at): T falls within this long after a start's clock reading, the declaration, the egress wait
 # and the runner's boot included. A start judges the universe from its reading to this bound, as the runner judges T.
 INPUT_START_WITHIN_NS = 150 * 10**9
 

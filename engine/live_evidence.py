@@ -57,7 +57,7 @@ class Evidence:
         ``reports-<observed_ns>/``. A reconciliation resumes the run's cache, so its reports hold the whole run; the
         account states only the last day once the node ran an hour (the native purge, engine.live_node)."""
         try:
-            from engine.report import write_cache_reports
+            from engine.realtime import write_cache_reports
             name = f"reports-{time.time_ns()}"
             partial = self.root / f".{name}.partial"
             partial.mkdir(mode=0o700, parents=True)

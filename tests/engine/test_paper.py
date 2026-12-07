@@ -21,7 +21,7 @@ from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, Mar
 from nautilus_trader.trading import Strategy
 
 from engine import (history, klines, order_rules, paper, paper_journal, paper_recorder,
-                    paper_session, paper_source, realtime, warmup_read)
+                    paper_session, paper_source, realtime, warmup_read, warmup_venue)
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
@@ -118,7 +118,7 @@ class HoldTests(unittest.TestCase):
         kind = BarType.from_str("BTCUSDT-PERP.BINANCE-15-MINUTE-LAST-INTERNAL")
         end = DAY + 15 * MINUTE_NS
         stamped = end + paper.history.BUILD_DELAY_US * 1000
-        late = end + paper.history.AGGREGATE_LATE_NS
+        late = end + realtime.AGGREGATE_LATE_NS
         minute = BarType.from_str("BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
         rows = realtime.MarketRows(lambda kind, **fields: written.append((kind, fields)))
         with paper_patch("MARKET", rows):
@@ -825,7 +825,7 @@ class HolderTests(unittest.TestCase):
         session = self.session({str(IID)})
         with mock.patch.object(paper_journal, "SESSION", session):
             holder.on_start()
-            self.clock.set_time_alert_ns.assert_called_once_with("held-read", DAY + paper.history.SETTLE_NS,
+            self.clock.set_time_alert_ns.assert_called_once_with("held-read", DAY + paper.warmup_venue.SETTLE_NS,
                                                                  holder._held_read)
             holder._held_read()
             holder._paper_reader.join(5)
@@ -858,20 +858,20 @@ class InterruptionReadTests(unittest.TestCase):
         self.addCleanup(order_rules.CONTRACTS.pop, "R1-BTCUSDT", None)
         at = DAY + 10 * MINUTE_NS
         fetch = mock.Mock(return_value=([], [], []))
-        source = history.Warming()
-        history.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (), 0, fetch, reads=True)
+        source = warmup_venue.Warming()
+        warmup_venue.Warming._warming_setup(source, "R1-BTCUSDT", IID, at, (), 0, fetch, reads=True)
         state = history.STATES["R1-BTCUSDT"]
         clock = mock.Mock(timestamp_ns=mock.Mock(return_value=at - MINUTE_NS))
         source._warming_state, source._warming_clock = (lambda: state), (lambda: clock)  # type: ignore[method-assign]
         source._warming_request = mock.Mock()  # type: ignore[method-assign]
         source.on_start()
         self.assertEqual(clock.set_time_alert_ns.call_args_list,
-                         [mock.call("runner-warmup-prime", at - history.PRIME_LEAD_NS, source._warming_prime),
-                          mock.call("runner-warmup-follow", at + history.FOLLOW_NS, source._warming_follow),
-                          mock.call("runner-warmup", at + history.SETTLE_NS, source._warming_go)])
+                         [mock.call("runner-warmup-prime", at - warmup_venue.PRIME_LEAD_NS, source._warming_prime),
+                          mock.call("runner-warmup-follow", at + warmup_venue.FOLLOW_NS, source._warming_follow),
+                          mock.call("runner-warmup", at + warmup_venue.SETTLE_NS, source._warming_go)])
         instrument = SimpleNamespace(price_precision=1, size_precision=3)
         cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
-        with mock.patch.object(history, "Strategy", SimpleNamespace(cache=cache)):
+        with mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache)):
             source._warming_go()
         state["thread"].exception(READ_WAIT_S)
         fetch.assert_called_once_with(IID, at, (), (1, 3), funding=0, follow=False, since={})

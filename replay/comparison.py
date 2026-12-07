@@ -41,8 +41,8 @@ engine.kline_events): only the run's own delay (user 2026-11-18). A bar with no 
 time: it counts as the side connection's gap, with the reason, when that connection was down then (its kline_socket
 lines), else as unknown.
 
-An aggregated bar is late when the source received it more than engine.history.AGGREGATE_LATE_NS after its bucket's end
-(the run's late_aggregate rows, engine.realtime.MarketRows): rc7 closes a time bar on a monotonic-clock timer, which a
+An aggregated bar is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its bucket's
+end (the run's late_aggregate rows, engine.realtime.MarketRows): rc7 closes a time bar on a monotonic-clock timer, which a
 host sleep or VM pause leaves behind (doctor 20261114-30), while the one-minute bars keep arriving on time.
 
 A first difference also carries, over the same span, the early bars of its contract with the largest lead (a live bar
@@ -518,9 +518,9 @@ def warmup(received: Mapping[str, Mapping[str, Mapping]], archived: Mapping[str,
 def terms(symbols: Iterable[str], run_terms: Mapping[str, Mapping], replay_terms: Mapping[str, Mapping],
           run_fees: Mapping[str, Mapping] | None, replay_fees: Mapping | None) -> dict:
     """Per contract, the run's contract terms and its fee rates on that contract ({symbol: {maker, taker}}) against
-    the replay's: {differs: [...] (engine.terms_changed, the replay's as the market's), fees: [...]}; terms either
+    the replay's: {differs: [...] (engine.contract_terms.terms_changed, the replay's as the market's), fees: [...]}; terms either
     side lacks are not compared."""
-    from engine.config import terms_changed
+    from engine.contract_terms import terms_changed
 
     def fees(symbol: str) -> list[str]:
         run = (run_fees or {}).get(symbol)

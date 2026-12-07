@@ -17,7 +17,7 @@ from collections.abc import Callable
 from nautilus_trader.model import BarType, InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, history, metrics, paper_terms, strategy as strategy_runtime, warmup_read
+from engine import delisting, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.order_rules import OrderRules, denied_exiting, violation
 from engine.paper_session import Session
 from engine.cadence import Cadence
@@ -50,7 +50,7 @@ def _paper_clock(self):
     return PaperClock(Strategy.clock.__get__(self, type(self)), self)
 
 
-class _PaperConfigured(history.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
+class _PaperConfigured(warmup_venue.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
                        strategy_runtime.Subscriptions):
     """Construct the source's entry class from the paper runner's inputs (the same source arguments as Replay).
     Paper trading streams no trades, so any trade subscription stops the run (TRADES_NOT_SERVED): its orders
@@ -190,7 +190,7 @@ def fetch_at(instrument_id, at: int, declared, precisions: tuple[int, int], *, c
 
 def _begin(source) -> None:
     """Lift the order rule's warm-up gate and run the source's on_start (engine.history.Warming)."""
-    history.Warming._warming_begin(source)
+    warmup_venue.Warming._warming_begin(source)
 
 
 # The attributes of Nautilus order and position events the live view draws from (fills as markers, working
@@ -373,7 +373,7 @@ class Holder(Strategy):
         session = paper_journal.SESSION
         if self._paper_instrument_id not in session.working:
             return session.start(self._held_begin)
-        when = session.warm_at + history.SETTLE_NS
+        when = session.warm_at + warmup_venue.SETTLE_NS
         if self.clock.timestamp_ns() >= when:
             return self._held_read()
         self.clock.set_time_alert_ns("held-read", when, self._held_read)
@@ -387,15 +387,15 @@ class Holder(Strategy):
             if instrument is None:
                 return
             try:
-                history.read_until(lambda: session.read_downtime(iid, session.warm_at, (
+                warmup_venue.read_until(lambda: session.read_downtime(iid, session.warm_at, (
                     instrument.price_precision, instrument.size_precision), proxy_url),
-                    session.warm_at + history.DEADLINE_NS)
+                    session.warm_at + warmup_venue.DEADLINE_NS)
             except Exception as exc:  # the minutes stay unread, so the check refuses the recovery
                 print(f"Paper held read of {iid} failed: {type(exc).__name__}: {exc}", flush=True)
 
         self._paper_reader = threading.Thread(target=work, name=f"held-{iid}", daemon=True)
         self._paper_reader.start()
-        self.clock.set_timer("held-read-wait", history.WAIT, callback=self._held_wait)
+        self.clock.set_timer("held-read-wait", warmup_venue.WAIT, callback=self._held_wait)
 
     @mutation
     def _held_wait(self, _event=None):

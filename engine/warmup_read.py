@@ -3,8 +3,8 @@ chosen, the prime of the native cache, and at T the klines and funding settlemen
 
 A replay reads none of it (its Catalog and settlements come from its export), so it stays outside the replay image's
 import closure (engine.config.RUNTIME_SOURCE_PATHS): a fix here leaves research's runtime identity alone
-(docs/plans/replay-image-20261111.zh.md). engine.history.release and engine.history.clear drop what it holds through
-engine.history.FORGET.
+(docs/plans/replay-image-20261111.zh.md). engine.warmup_venue (FORGET) and engine.history.clear (CLEARS) drop what it
+holds.
 """
 from __future__ import annotations
 
@@ -15,9 +15,10 @@ from pathlib import Path
 
 from nautilus_trader.persistence import ParquetDataCatalog
 
-from engine import history, klines, warmup
+from engine import history, klines, warmup, warmup_venue
 from engine.config import MINUTE_NS, Refusal
-from engine.history import HOUR_NS, POOL, RETRY_NS, SECOND_NS, SETTLE_NS, requests, start_at, utc
+from engine.history import HOUR_NS, SECOND_NS, requests, utc
+from engine.warmup_venue import POOL, RETRY_NS, SETTLE_NS, start_at
 
 FUNDING_SPAN_NS = 8 * 3600 * SECOND_NS  # Binance's longest funding interval
 PUBLISH_NS = 60 * SECOND_NS  # a settlement is in the funding-rate history by then (2026-11-15 probe: 2 to 21 s)
@@ -269,18 +270,19 @@ def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | No
 
 
 def forget(setups: int | None) -> None:
-    """Drop the reads (engine.history.FORGET): at once for None (engine.history.clear), else unless a warm-up was set up
+    """Drop the reads (engine.warmup_venue.FORGET): at once for None (engine.history.clear), else unless a warm-up was set up
     after the release that queued this: a pool thread can run it late, after a new warm-up primed (#4153: a test's
     queued forget cleared the next test's prime between it and its read at T, and that warm-up never completed)."""
-    with history.SETUPS_LOCK:
-        if setups is not None and setups != history.SETUPS[0]:
+    with warmup_venue.SETUPS_LOCK:
+        if setups is not None and setups != warmup_venue.SETUPS[0]:
             return
         PREREAD.clear()
         PRIMED.clear()
-    with TABLE.lock, history.SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
-        if setups is None or setups == history.SETUPS[0]:
+    with TABLE.lock, warmup_venue.SETUPS_LOCK:  # a failed read may hold the table; a setup never waits for that
+        if setups is None or setups == warmup_venue.SETUPS[0]:
             TABLE.held.clear()
             TABLE.known.clear()
 
 
-history.FORGET.append(forget)
+warmup_venue.FORGET.append(forget)
+history.CLEARS.append(lambda: forget(None))
