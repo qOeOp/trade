@@ -405,12 +405,11 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     if duration_seconds is not None and duration_seconds < 1:
         raise refuse("USAGE_ERROR", "--duration-seconds must be positive")
     scope = "symbols" if symbols is not None else "pool" if pool else "last"  # how the start chooses its contracts
+    asked = {"duration_seconds": duration_seconds, "candidate": candidate, "leverage": leverage, "scope": scope}
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
         if prior is not None:
-            asked = {"candidate": candidate, "leverage": leverage, "scope": scope, "duration_seconds": duration_seconds}
-            if ({key: prior["config"].get(key) for key in asked} != asked
-                    or (symbols is not None and symbols != prior["symbols"])):
+            if {key: prior["config"].get(key) for key in asked} != asked or symbols not in (None, prior["symbols"]):
                 raise refuse("OP_ID_CONFLICT", "this start operation already names another candidate, leverage, "
                                                "duration, contracts or way of choosing them")
             return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
@@ -449,8 +448,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
-              "universe_rule": membership["universe_rule"], "memory": memory, "duration_seconds": duration_seconds,
-              "candidate": candidate, "leverage": leverage, "scope": scope}
+              "universe_rule": membership["universe_rule"], "memory": memory, **asked}
     with db.connect(profile, "writer") as conn:
         row = records.open_paper_run(conn, found["source_sha256"], identity["image_ref"], chosen, market_day, config,
                                      op_id or f"paper-start:{uuid.uuid4().hex}")
