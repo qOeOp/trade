@@ -119,8 +119,9 @@ Opening the menu also reads the line's `research state` at the drawn commit (`/a
 commit): every gate before the next registration, the graph's two until it answers, and under Review the runs since
 the last recommendation against `review_every`, with a dot when it is reached.
 
-With `--execution-plane` (the release host's Web) the service serves Paper, Live, `/api/lines` and `/api/readings`
-only: the graph and every read behind it answer 409 `RESEARCH_ON_WORKSTATION`, and the page (its `trade-plane` meta)
+With `--execution-plane` (the release host's Web) the service serves Paper, Live, `/api/lines`, `/api/readings`, `/api/about`
+and `/api/market-import` only: the graph, every read behind it and `/api/market/local` answer 409
+`RESEARCH_ON_WORKSTATION`, it mounts no market directory, and the page (its `trade-plane` meta)
 follows no graph. It opens on Runs, its toolbar's Version lists each open line's versions (the recommended one first)
 for Run paper and Live's launch, and it has no Line-close history page or phone Research tab.
 

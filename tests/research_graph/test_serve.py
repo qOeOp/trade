@@ -1292,7 +1292,7 @@ class SetupForwardTests(unittest.TestCase):
 
 
 class ExecutionPlaneTests(unittest.TestCase):
-    """The release host's Web (--execution-plane) refuses the research graph and its reads in words, draws nothing, and
+    """The release host's Web (--execution-plane) refuses the research graph, its reads and the market's held contracts in words, draws nothing, and
     still lists the lines and their recommendations for picking a version to run."""
 
     def setUp(self):

@@ -342,7 +342,7 @@ not a tested capacity result; do not change an existing deployment's cap without
    ([Image versions](../README.md#image-versions)).
 4. Make the data directories under `TRADE_DATA`, owned by `TRADE_UID:TRADE_GID` (here the example's
    `/srv/trade` and 1000). Docker would make a missing one owned by root, which the ledger cannot write,
-   and a release cannot bind mount a missing market directory into the Web and Paper controller.
+   and a release cannot bind mount a missing market directory into the Paper controller and Live.
 
    ```sh
    install -d -m 755 -o 1000 -g 1000 /srv/trade /srv/trade/dolt /srv/trade/dolt/paper /srv/trade/ledgers \
@@ -368,7 +368,7 @@ not a tested capacity result; do not change an existing deployment's cap without
    compose up -d --wait
    ```
 
-   Paper and the Web read the market directory, and a Paper start refuses a window its universe does not
+   Paper and Live read the market directory, and a Paper start refuses a window its universe does not
    cover. Fill it with the existing importer, the directory's only writer: check that Binance answers from
    this host, put the range in `TRADE_MARKET_ARGS` in `/etc/trade/remote.env` ([What the market range
    costs](../README.md#what-the-market-range-costs); start the bars a month before the first month Paper runs

@@ -74,7 +74,7 @@ class LiveHost:
 
     def facts(self) -> dict:
         """What this host gives every control (HOST_FIELDS): the reader profile each tick writes and the market
-        directory the Web mounts."""
+        directory."""
         return {"root": str(self.root), "research_ledger": str(self.state / READER),
                 "market_root": str(self.web.config.data / "market")}
 
