@@ -21,9 +21,9 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import order_rules, strategy as strategy_runtime
 from engine import run
-from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, utc_text
+from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
 from engine.fill import fill_model
-from engine.load import load_strategy, read_market, read_universe
+from engine.load import load_strategy, read_market
 from market import export, instrument, lifecycle
 from shared import errors
 from tests.helpers import refused

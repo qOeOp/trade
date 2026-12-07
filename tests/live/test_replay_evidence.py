@@ -49,7 +49,7 @@ class ReplayEvidenceTests(LiveFixture):
     def prepare(self, run_id: str, evidence_code: dict = CODE, leverage: str = "3", **options) -> dict:
         """Preparation at the ledger's head; the execution image runs CODE, every replay image `evidence_code`."""
         described = lambda identity, _: CODE if identity["image_ref"] == IDENTITY["image_ref"] else evidence_code
-        with patch("engine.load.read_universe"), \
+        with patch("live.runs.read_universe"), \
                 patch.object(runs.image, "resolve",
                              side_effect=lambda ref: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=described), \

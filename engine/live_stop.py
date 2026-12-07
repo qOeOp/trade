@@ -1,5 +1,5 @@
-"""A Live runner's operations, the events that end its run and the terminal stop it began, read from its journal (the
-runner and the control read them alike; no native import)."""
+"""A Live runner's operations, the events that end its run, the terminal stop it began (read from its journal) and
+the drawdown brake's ceiling (the runner and the control read them alike; no native import)."""
 from __future__ import annotations
 
 from decimal import Decimal

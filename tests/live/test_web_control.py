@@ -25,10 +25,11 @@ from tests.live.test_runs import EVIDENCE
 
 class FootprintTests(unittest.TestCase):
     def test_the_control_does_not_load_nautilus(self):
-        # The release host's long-lived `live serve`, as the Paper controller (#4902); a clean interpreter, since
-        # this suite imports Nautilus itself.
-        loaded = subprocess.run([sys.executable, "-B", "-c", "import live.serve, sys; print('nautilus_trader' in sys.modules)"],
-                                check=True, capture_output=True, text=True).stdout.strip()
+        # The release host's long-lived `live serve`, as the Paper controller (#4902), with what preparing a launch
+        # imports late; a clean interpreter, since this suite imports Nautilus itself.
+        script = ("import live.serve, sys; from market import files, instrument, universe; import engine.membership; "
+                  "print('nautilus_trader' in sys.modules)")
+        loaded = subprocess.run([sys.executable, "-B", "-c", script], check=True, capture_output=True, text=True).stdout.strip()
         self.assertEqual(loaded, "False")
 
 
@@ -156,7 +157,7 @@ class LiveWebControlTests(unittest.TestCase):
                                                     for symbol in symbols}}, symbols)))
         stack.enter_context(patch("registration.validation.candidate_registrations", return_value=[]))
         stack.enter_context(patch("engine.load.load_strategy"))
-        stack.enter_context(patch("engine.load.read_universe"))
+        stack.enter_context(patch("live.runs.read_universe"))
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
         stack.enter_context(patch.object(runs.image, "inspect_runtime", return_value={}))
         stack.enter_context(patch.object(runs.image, "require_main_build"))

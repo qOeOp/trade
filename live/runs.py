@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any
 
-from engine.config import Refusal as EngineRefusal
+from engine.config import Refusal as EngineRefusal, read_universe
 from engine.live_errors import LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop, first_stop
 from engine.live_venue import MANIFEST_FORMAT, read_credentials
@@ -463,7 +463,6 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
             state.private_directory(part)
         state.write_new(staging / "inputs" / "universe.json", universe)
         found = _candidate(research, research_at, candidate)
-        from engine.load import read_universe
         try:
             read_universe(staging / "inputs" / "universe.json", symbols)
         except EngineRefusal as exc:
