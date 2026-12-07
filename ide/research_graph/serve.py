@@ -106,7 +106,7 @@ GZIP_FROM = 1024  # below this an answer gains little from compressing
 PAPER_TOKEN = "X-Trade-Paper-Token"
 OVERVIEW = "/api/overview/"
 SETUP = "/api/setup/"
-# What an execution-plane Web (the release host) refuses: the graph and every read behind it, and the mirror's sync.
+# What an execution-plane Web (the release host) refuses: the graph and every read behind it.
 RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars"})
 ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Paper and Live only; research is read in the workstation IDE"}
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
@@ -743,7 +743,7 @@ def _takes_gzip(accepted: str | None) -> bool:
 
 def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: str | None = None,
             status: Path | None = None, overview: str | None = None,
-            research: str | None = None, setup: str | None = None, *,
+            setup: str | None = None, *,
             live_socket: Path | None = None, live_router: str | None = None,
             dev_assets: str | None = None, execution: bool = False) -> type[BaseHTTPRequestHandler]:
     if (live_socket is None) != (live_router is None):
@@ -752,12 +752,10 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if paper or research or setup or live_socket:
+        if paper or setup or live_socket:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
-        elif research:
-            page = page.replace(b"</head>", b'<meta name="trade-research-sync" content="enabled"></head>', 1)
         return page
 
     page, assets = (b"", {}) if dev_assets else (dressed(_page()), render.built_assets())
@@ -767,7 +765,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
     targets = {prefix: (urlsplit(url), limit, code) for prefix, url, limit, code in (
         (AGENT, agent, AGENT_BODY, "AGENT_UNAVAILABLE"), (PAPER, paper, PAPER_BODY, "PAPER_UNAVAILABLE"),
         (OVERVIEW, overview, 0, "OVERVIEW_UNAVAILABLE"),
-        (RESEARCH, research, 0, "RESEARCH_UNAVAILABLE"), (SETUP, setup, PAPER_BODY, "SETUP_UNAVAILABLE"),
+        (SETUP, setup, PAPER_BODY, "SETUP_UNAVAILABLE"),
         (DEV, dev_assets, 0, "DEV_ASSETS_UNAVAILABLE")) if url}
 
     class Handler(BaseHTTPRequestHandler):
@@ -894,11 +892,11 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
         def forward(self, prefix: str) -> None:
             """The request to the service under `prefix` as it is, its answer streamed back until it ends."""
-            if prefix not in targets or execution and prefix == RESEARCH:
-                self.refuse(*((409, ELSEWHERE) if execution and prefix == RESEARCH else (404, _failure("NOT_FOUND", urlsplit(self.path).path))))
+            if prefix not in targets:
+                self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
                 return
             target, limit, absent = targets[prefix]
-            if prefix in (PAPER, RESEARCH, SETUP) and self.command != "GET" and (
+            if prefix in (PAPER, SETUP) and self.command != "GET" and (
                     self.headers.get("Sec-Fetch-Site") != "same-origin"
                     or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, ""), token)):
                 # A same-origin page may still hold the previous release's nonce. Only this
@@ -959,7 +957,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
             elif self.path.startswith(OVERVIEW) and OVERVIEW in targets:
                 self.refuse(405, _failure("METHOD_NOT_ALLOWED", "the overview only answers GET"))
-            elif prefix := next((p for p in (AGENT, PAPER, RESEARCH, SETUP) if self.path.startswith(p)), None):
+            elif prefix := next((p for p in (AGENT, PAPER, SETUP) if self.path.startswith(p)), None):
                 self.forward(prefix)
             else:
                 self.refuse(404, _failure("NOT_FOUND", self.path))
@@ -972,7 +970,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             if live_proxy.matches(self.path):
                 live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
                 return
-            if prefix := next((p for p in (AGENT, PAPER, OVERVIEW, RESEARCH, SETUP) if self.path.startswith(p)), None):
+            if prefix := next((p for p in (AGENT, PAPER, OVERVIEW, SETUP) if self.path.startswith(p)), None):
                 self.forward(prefix)
                 return
             url = urlsplit(self.path)
@@ -1121,7 +1119,7 @@ def serve(product: Product, build: str, host: str, port: int, hosts: list[str],
           dev_assets: str | None = None, execution: bool = False) -> None:
     hub = Hub(product, build, mirror=mirror_head(research) if research else None, version=version, released=Released())
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), agent, paper,
-                                          status, overview, research, setup, live_socket=live_socket,
+                                          status, overview, setup, live_socket=live_socket,
                                           live_router=live_router, dev_assets=dev_assets, execution=execution))
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()

@@ -60,14 +60,11 @@ export function PopoverWidget({ trigger, label, children, status = false, onOpen
   );
 }
 
-/** `onHighlight` follows the item's highlight, by pointer or keys alike (Radix focuses the highlighted item);
- *  `name` and `description` name it for assistive technology when its visible text is drawn (Typing.tsx Retype). */
-export function DropdownItem({ icon, children, hint, onSelect, onHighlight, name, description }: {
-  icon?: IconName; children: ReactNode; hint?: ReactNode; onSelect: () => void; onHighlight?: (on: boolean) => void;
-  name?: string; description?: string;
+export function DropdownItem({ icon, children, hint, onSelect }: {
+  icon?: IconName; children: ReactNode; hint?: ReactNode; onSelect: () => void;
 }) {
   return (
-    <DropdownMenu.Item onSelect={onSelect} aria-label={name} aria-description={description} onFocus={onHighlight && (() => onHighlight(true))} onBlur={onHighlight && (() => onHighlight(false))}
+    <DropdownMenu.Item onSelect={onSelect}
       className="flex cursor-default items-center gap-2 rounded-control min-h-6 px-2 py-0.5 outline-none data-highlighted:bg-selection">
       <span className="grid w-4 shrink-0 place-items-center text-icon">{icon && <Icon name={icon} />}</span>
       <span className="min-w-0 flex-1">{children}</span>

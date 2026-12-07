@@ -1298,21 +1298,19 @@ class ExecutionPlaneTests(unittest.TestCase):
     def setUp(self):
         self.hub = serve.Hub(FakeProduct(), "build", poll=0.05)
         threading.Thread(target=self.hub.work, daemon=True).start()
-        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), research="http://127.0.0.1:9",
-                                                  execution=True))
+        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), execution=True))
 
     def test_research_reads_are_refused_and_lines_and_readings_answer(self):
-        for path in sorted(serve.RESEARCH_READS) + ["/api/view?line=line", "/api/research/sync"]:
+        for path in sorted(serve.RESEARCH_READS) + ["/api/view?line=line"]:
             with self.subTest(path=path):
                 answer = ask(self, self.server, "GET", path)
                 self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
         sync = ask(self, self.server, "POST", "/api/research/sync", b"{}", **{"Sec-Fetch-Site": "same-origin"})
-        self.assertEqual(sync.status, 409)
+        self.assertEqual(sync.status, 404, "no page starts a mirror's sync")
         for path in ("/api/lines", "/api/readings"):
             self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
         page = ask(self, self.server, "GET", "/").read().decode()
         self.assertIn('<meta name="trade-plane" content="execution">', page)
-        self.assertNotIn("trade-research-sync", page, "no Sync DoltHub on the release host")
         self.assertEqual(self.hub.product.drawn, [])
 
 

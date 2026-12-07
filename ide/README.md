@@ -24,7 +24,7 @@ page is the web renderer's page: it reads `/api/view?line=&since=&at=` (200 a vi
 `error` state carrying its refusal, and each later request asks for it again; without `line` the graph is the only open line's, and when
 several are open the page lists them as links that add `line`) and follows `/api/events` (Server-Sent Events: the current
 state on connect, then `fetching`, `checking`, `queued`, `computing`, `ready`, `unchanged` or `error`, with a heartbeat every
-15 s). A hidden page closes its stream and reads the view again when shown. While a page without `at` is open the head is read every 5 s. With `--research` (a mirror) it comes from the mirror's controller, which syncs from DoltHub every 60 s (Sync DoltHub starts one at once), so no
+15 s). A hidden page closes its stream and reads the view again when shown. While a page without `at` is open the head is read every 5 s. With `--research` (a mirror) it comes from the mirror's controller, which syncs from DoltHub every 60 s, so no
 product process runs per read. Only the first head is waited for:
 later `/api/view` answers at once with the last view while a head read runs in the background. A failed
 refresh is told as `error` over the view a page holds. When the head moves, each open page's graph is
@@ -122,7 +122,7 @@ the last recommendation against `review_every`, with a dot when it is reached.
 With `--execution-plane` (the release host's Web) the service serves Paper, Live, `/api/lines` and `/api/readings`
 only: the graph and every read behind it answer 409 `RESEARCH_ON_WORKSTATION`, and the page (its `trade-plane` meta)
 follows no graph. It opens on Runs, its toolbar's Version lists each open line's versions (the recommended one first)
-for Run paper and Live's launch, and it has no Line-close history page, Sync DoltHub or phone Research tab.
+for Run paper and Live's launch, and it has no Line-close history page or phone Research tab.
 
 The service warms the line index before exposing a newly synchronized head, caches up to eight
 exact commits, and coalesces concurrent reads of the same commit into one product call. A navigation

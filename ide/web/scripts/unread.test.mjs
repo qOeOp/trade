@@ -30,7 +30,7 @@ const { StatusBar } = await loader({ stubs: {
   "ui/Breadcrumbs": empty("Breadcrumbs"), "ui/Tip": empty("Tip"),
   "widgets/market/MarketImportStatus": empty("MarketImportStatus"), "widgets/paper/PaperStartStatus": empty("PaperStartStatus"),
   "widgets/UpdateStatus": empty("UpdateStatus"), "widgets/About": empty("PublicCopyStatus", "ReleaseStatus"),
-  "widgets/ResearchSync": empty("ResearchSyncStatus"), "widgets/VersionLine": empty("VersionLine"),
+  "widgets/VersionLine": empty("VersionLine"),
 } }).namespace("shell/StatusBar.tsx");
 
 const cases = [
