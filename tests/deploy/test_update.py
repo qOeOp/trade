@@ -93,7 +93,10 @@ class PaperTests(unittest.TestCase):
             env = Path(directory) / ".env"
             env.write_text(f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             docker = Fake({})
-            history = [{"revision": ADMITTED, "image": None}, {"revision": OLD, "image": "i", "service": "s", "runtime": "r"}]
+            # A newer version's null record above the one withholding what runs: still a hold, not a move back.
+            history = [{"revision": "f" * 40, "image": None}, {"revision": ADMITTED, "image": None},
+                       {"revision": ADMITTED, "image": "i", "service": "s", "runtime": "r"},
+                       {"revision": OLD, "image": "i", "service": "s", "runtime": "r"}]
             resolve = Mock(return_value=(OLD, {"TRADE_SERVICE_IMAGE": SERVICE}))
             with patch("deploy.update.services", return_value={"ide": {"revision": ADMITTED}}), \
                     patch("deploy.update.channel_source", return_value=(Mock(), "deploy-ready")), \

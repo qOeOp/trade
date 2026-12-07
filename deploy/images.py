@@ -52,10 +52,15 @@ def admitted(history, revision: str | None = None) -> dict:
     raise RuntimeError(f"no admitted record for {revision or 'any revision'} names all three images")
 
 
-def withheld(history) -> str | None:
-    """The revision the channel's newest record withholds, or None when that record admits its revision."""
-    newest = next(iter(history), None)
-    return newest.get("revision") if newest is not None and newest.get("image") is None else None
+def withheld(history) -> set:
+    """The revisions the channel withholds above its newest admitted record (the one `admitted` picks)."""
+    held = set()
+    for record in history:
+        if record.get("image") is None:
+            held.add(record.get("revision"))
+        elif record.get("revision") not in held:
+            break
+    return held
 
 
 def native(registry: Registry, reference: str, pattern, architecture: str, revision: str | None,
