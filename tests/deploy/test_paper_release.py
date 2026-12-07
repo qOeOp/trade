@@ -98,7 +98,8 @@ class Host:
 
     def warm_controller(self, name, protected):
         if self.changed:
-            raise HostCondition("protected container changed during release")
+            raise HostCondition("protected container changed during release: trade-ide-ledger-1",
+                                "protected container changed")
         if self.failure == "warm" and name == PAPER + B:
             raise RuntimeError("candidate never became ready")
         if name in self.down:

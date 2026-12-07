@@ -96,6 +96,8 @@ BASE = "https://doltremoteapi.dolthub.com/owner/research"
 
 
 class Host:
+    route_config, route_name = staticmethod(route_config), staticmethod(route_name)  # DockerHost's
+
     def __init__(self, state):
         self.state = state
         self.config = Config(state=state)  # names no TRADE_RESEARCH_ORIGIN: nothing to compare a version's line with
@@ -620,7 +622,8 @@ class HostConditionTests(unittest.TestCase):
     def test_a_protected_container_that_restarts_during_the_release_waits_and_marks_nothing(self):
         def restarted(name=WEB + B):
             if name == WEB + B:  # not the previous Web's warm-up in the rollback
-                raise HostCondition("protected container changed during release: trade-ide-ledger-1")
+                raise HostCondition("protected container changed during release: trade-ide-ledger-1",
+                                    "protected container changed")
 
         for phase in ("on_warm", "on_observe"):
             with self.subTest(phase=phase):
@@ -1361,7 +1364,8 @@ class FollowHost(Host):
         if self.after_move is not None:
             self.runs = self.after_move.pop(0) if isinstance(self.after_move, list) else self.after_move
         if service in self.broken and image in self.broken:
-            raise RuntimeError("compose service did not start on its image: " + service)
+            raise release_host.ReleaseRefusal("compose service did not start on its image: " + service,
+                                             f"{service} did not start on its image")
 
     def auth_denied(self):
         self.denied += 1

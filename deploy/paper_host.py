@@ -82,6 +82,11 @@ def open_runs(docker, name: str) -> list[dict]:
     return value["runs"]
 
 
+def runner_names(docker) -> list[str]:
+    """The containers of the Paper runners that run. `docker(*args)` returns what the command printed."""
+    return docker("ps", "--filter", "label=trade.paper.role=runner", "--format", "{{.Names}}").split()
+
+
 def route_config(name: str, freeze: str | None = None) -> dict:
     """The Paper controller and its write barrier: all POSTs, run starts only, or none."""
     revision(name, PAPER)
@@ -109,8 +114,8 @@ def route_config(name: str, freeze: str | None = None) -> dict:
     return router("paper", 8767, routes)
 
 
-def route_name(value: dict) -> str:
-    return upstream(value, "paper", 8767, PAPER)
+def route_name(config: dict) -> str:
+    return upstream(config, "paper", 8767, PAPER)
 
 
 def runtime_default(args: list[str]) -> str:
@@ -156,16 +161,12 @@ class PaperHost(DockerHost):
     ROUTER = PAPER_ROUTER
     ROUTES = "paper-router"
     ROUTE_MODE = 0o644  # public routing metadata, read by the unprivileged controller
+    route_config = staticmethod(route_config)
+    route_name = staticmethod(route_name)
 
     def __init__(self, config: Config):
         super().__init__(config)
-        self.web = DockerHost(config)
-
-    def disk_route(self) -> str:
-        return route_name(self.disk_config())
-
-    def live_route(self) -> str:
-        return route_name(self.live_config())
+        self.web = DockerHost(config)  # the Web's router, whose route says whether the Web release committed
 
     def known(self, names: set[str]) -> None:
         for value in (self.disk_config(), self.live_config()):
@@ -188,9 +189,6 @@ class PaperHost(DockerHost):
         self.routes.mkdir(exist_ok=True)
         self.routes.chmod(0o755)
         super().write_route(file, config)
-
-    def persist_route(self, name: str, freeze: str | None = None) -> None:
-        self.write_route("active.json", route_config(name, freeze))
 
     def switch(self, name: str, freeze: str | None = None) -> None:
         self.reload(route_config(name, freeze))

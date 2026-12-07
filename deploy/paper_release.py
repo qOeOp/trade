@@ -120,7 +120,8 @@ class PaperRelease:
         if self.host.live_route() != previous:
             raise RuntimeError("Paper disk/live routes disagree")
         if not self.host.memory_available():
-            raise HostCondition("insufficient memory for a standby Paper controller")
+            raise HostCondition("insufficient memory for a standby Paper controller",
+                                "host memory below the 2 GiB a standby Paper controller needs; the release waits")
         runtime_source = self.host.pull(target["runtime"], RUNTIME_REF)
         self.source.require_runtime(runtime_source, sha)
         return {"candidate": candidate, "previous": previous}

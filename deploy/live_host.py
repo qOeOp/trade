@@ -12,7 +12,8 @@ import stat
 import subprocess
 import time
 
-from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
+from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, ReleaseRefusal,
+                           contained,
                            durable_json, revision, sync_directory, until_ready)
 from .live_configuration import CONTROL, HOST_FIELDS, SOCKET_CLIENT, READER, ROOT, absolute, read_object, snapshot
 
@@ -123,11 +124,11 @@ class LiveHost:
         try:
             root, lock = self.root.lstat(), (self.root / "account.lock").lstat()
         except FileNotFoundError:
-            raise RuntimeError("Live custody root differs from its product installation") from None
+            raise ReleaseRefusal("Live custody root differs from its product installation", "Live custody root differs") from None
         if (not stat.S_ISDIR(root.st_mode) or root.st_mode & 0o077 or (root.st_uid, root.st_gid) != (uid, gid)
                 or not stat.S_ISREG(lock.st_mode) or lock.st_mode & 0o077
                 or (lock.st_uid, lock.st_gid) != (uid, gid)):
-            raise RuntimeError("Live custody root differs from its product installation")
+            raise ReleaseRefusal("Live custody root differs from its product installation", "Live custody root differs")
 
     def prepare(self, owner: str | None, target: dict) -> None:
         """Build the candidate's snapshot from this host's inputs, creating the custody root on a new host's install.
@@ -254,7 +255,7 @@ class LiveHost:
             raise RuntimeError("Live release cannot inspect a different custody authority")
         root = self.root
         if root.is_symlink() or root.resolve() != root:
-            raise RuntimeError("Live custody path changed during release")
+            raise ReleaseRefusal("Live custody path changed during release", "Live custody identity changed")
         original_root = root.stat()
         path = root / "account.lock"
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -267,15 +268,15 @@ class LiveHost:
                 if self.snapshot(name) != configured:
                     raise RuntimeError("Live custody authority changed during release")
                 if root.is_symlink() or root.resolve() != root:
-                    raise RuntimeError("Live custody path changed during release")
+                    raise ReleaseRefusal("Live custody path changed during release", "Live custody identity changed")
                 current_root = root.lstat()
                 if ((current_root.st_dev, current_root.st_ino)
                         != (original_root.st_dev, original_root.st_ino)):
-                    raise RuntimeError("Live custody path changed during release")
+                    raise ReleaseRefusal("Live custody path changed during release", "Live custody identity changed")
                 current = path.lstat()
                 if ((current.st_dev, current.st_ino) != (original.st_dev, original.st_ino)
                         or not stat.S_ISREG(current.st_mode)):
-                    raise RuntimeError("Live account lock identity changed during release")
+                    raise ReleaseRefusal("Live account lock identity changed during release", "Live account lock identity changed")
                 if current.st_mode & 0o077 or current.st_uid != current_root.st_uid:
                     raise RuntimeError("Live release requires the original private account lock")
 
@@ -297,7 +298,7 @@ class LiveHost:
                 if value in ({"state": "busy"}, {"state": "unavailable"}):
                     raise LiveBusy("Live is active or unresolved; keep the current Web/control pair")
                 elif value != {"state": "idle"}:
-                    raise RuntimeError("Live idle observation is unavailable")
+                    raise ReleaseRefusal("Live idle observation is unavailable", "Live idle observation unavailable")
             yield held
             held()
         finally:

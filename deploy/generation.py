@@ -40,9 +40,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, LEDGER, MARKET_IMPORT, NOTICE_TEXT, SERVICE_REF, WEB,
-                           durable_json, read_journal, sync_directory)
-from .paper_host import read_only
+from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, JOURNAL_REFUSED, LEDGER, MARKET_IMPORT, NOTICE_TEXT,
+                           SERVICE_REF, WEB, ReleaseRefusal, durable_json, read_journal, sync_directory)
+from .paper_host import read_only, runner_names
 from .services import Follow, images
 
 ARCHIVE = "archive"  # $TRADE_DATA/archive/
@@ -242,6 +242,17 @@ def archiver(data: Path, name: str, service: str, volume: bool, skip: str | None
             str(data), name, *((MOUNTED, *((skip,) if skip else ())) if volume else ())]
 
 
+def archive_data(docker, data: Path, name: str, service: str, skip: str | None = None, **options) -> str:
+    """Archive the ledger service's data under `data` into archive `name` (archiver, with VOLUME's files when it
+    exists), then remove VOLUME, which the archive's tgz holds; what the archive printed (MARKET when it took the market
+    directory). `docker(*args, **options)` returns what the command printed."""
+    volume = VOLUME in docker("volume", "ls", "--format", "{{.Name}}").split()
+    printed = docker(*archiver(data, name, service, volume, skip), **options)
+    if volume:
+        docker("volume", "rm", VOLUME)
+    return printed
+
+
 def pruner(data: Path, name: str, service: str) -> list[str]:
     """`docker` arguments that remove every archive but `name`."""
     return ["run", "--rm", "--network", "none", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE",
@@ -323,7 +334,7 @@ class Generation:
         value = read_journal(self.journal, frozenset({"line", "revision", "service", "archive", "phase", "market"}))
         if (value["phase"] not in PHASES or not LINE.fullmatch(value["line"])
                 or not ARCHIVE_NAME.fullmatch(value["archive"]) or value["market"] not in ("running", "stopped")):
-            raise RuntimeError(JOURNAL_FORMAT)
+            raise ReleaseRefusal(JOURNAL_FORMAT, JOURNAL_REFUSED)
         return value
 
     def write(self, value: dict) -> dict:
@@ -348,7 +359,7 @@ class Generation:
             sync_directory(self.host.state)
 
     def runners(self) -> list[str]:
-        return self.host.docker("ps", "--filter", "label=trade.paper.role=runner", "--format", "{{.Names}}").split()
+        return runner_names(self.host.docker)
 
     def wait(self, sha: str, reason: str, text: str) -> None:
         print(f"Version {sha} waits for its new data generation: {text}", flush=True)
@@ -480,10 +491,12 @@ class Generation:
         if journal["revision"] != control:  # a newer control took over: it starts its own version's ledger
             target = self.release.github.approved()
             if target["revision"] != control or target["service"] is None:
-                raise RuntimeError("a data generation cutover is pending for another version; left for the operator")
+                raise ReleaseRefusal("a data generation cutover is pending for another version; left for the operator",
+                                     "data generation cutover pending for another version")
             if version(self.host.docker, target["service"], self.host.config.research_origin)["line"] \
                     != journal["line"]:
-                raise RuntimeError("a data generation cutover is pending for another line; left for the operator")
+                raise ReleaseRefusal("a data generation cutover is pending for another line; left for the operator",
+                                     "data generation cutover pending for another line")
             journal = self.write({**journal, "revision": control, "service": target["service"]})
         print(f"Continuing the data generation cutover from its {journal['phase']} step", flush=True)
         if journal["phase"] == "archiving":  # it stops services: the same hold as the first pass
@@ -511,11 +524,9 @@ class Generation:
             if self.host.exists(LEDGER):
                 self.host.docker("rm", LEDGER)  # it holds the volume
             held()
-            volume = VOLUME in self.host.docker("volume", "ls", "--format", "{{.Name}}").splitlines()
-            taken = self.host.docker(*archiver(data, journal["archive"], service, volume, MIRROR),
-                                     timeout=ARCHIVE_SECONDS).split() == [MARKET]
-            if volume:
-                self.host.docker("volume", "rm", VOLUME)  # the tgz holds all but the mirror
+            # The tgz holds all but the mirror.
+            taken = archive_data(self.host.docker, data, journal["archive"], service, MIRROR,
+                                 timeout=ARCHIVE_SECONDS).split() == [MARKET]
             # A market the archive took is built anew by market import, even one that was stopped.
             self.write({**journal, "phase": "archived", **({"market": "running"} if taken else {})})
             print(f"Archived the ledger's data in {data / ARCHIVE / journal['archive']}; the next tick starts the "
@@ -533,7 +544,8 @@ class Generation:
             if journal["market"] == "running":
                 self.host.compose(files, "up", "--detach", "--no-deps", "--pull", "never", "market-import", env=env)
             if self.release.paper().host.generations(service):
-                raise RuntimeError("the new data generation's ledger is not the version's schema generation")
+                raise ReleaseRefusal("the new data generation's ledger is not the version's schema generation",
+                                 "the new data generation's ledger does not hold the version's schema generation")
             self.write({**journal, "phase": "started"})
             print(f"Data generation cutover started for {sha}; the next tick removes older archives", flush=True)
         elif journal["phase"] == "started":

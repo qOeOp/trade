@@ -29,7 +29,7 @@ from .release_host import (
     WEB,
     Config,
     DockerHost,
-    JOURNAL_FORMAT,
+    ReleaseRefusal,
     durable_json,
     read_journal,
     revision,
@@ -88,48 +88,10 @@ def failure_summary(error: Exception) -> str:
         return f"docker {error.command} exited {error.status} (called at {source_line(error, 'docker')})"
     if isinstance(error, (ValueError, KeyError, TypeError)):
         return "release metadata unavailable"
-    if type(error) in (RuntimeError, HostCondition):
-        known = {
-            "CI eligibility was withdrawn or superseded during preparation": "CI eligibility changed",
-            "Live idle observation is unavailable": "Live idle observation unavailable",
-            "Live custody path changed during release": "Live custody identity changed",
-            "Live account lock identity changed during release": "Live account lock identity changed",
-            "Live custody root differs from its product installation": "Live custody root differs",
-            "router has an independent change; preserve transaction and stop": "router identity changed",
-            "router changed before commit; preserve independent routing": "router identity changed",
-            "router changed during final account admission": "router identity changed",
-            "rollback route changed during final probes; preserve transaction": "rollback router identity changed",
-            "Agent changed before commit": "Agent identity changed",
-            "Agent changed during final account admission": "Agent identity changed",
-            "Agent changed during rollback admission": "rollback Agent identity changed",
-            "compose services did not move; previous images restored": "service move failed and was undone",
-            "compose services did not move nor return; left for the operator": "service move and its undo failed",
-            # DockerHost.memory_available refused (doctor 20261116-05): nothing was journaled, the next tick asks again.
-            "insufficient memory for a standby Paper controller":
-                "host memory below the 2 GiB a standby Paper controller needs; the release waits",
-            "insufficient candidate memory headroom; keep current release":
-                "host memory below the 2 GiB a candidate Web needs; the release waits",
-            JOURNAL_FORMAT: "pending journal not in this control's format",
-            # deploy/generation.py: the cutover's journal stays and the next tick goes on from its step.
-            "the new data generation's ledger is not the version's schema generation":
-                "the new data generation's ledger does not hold the version's schema generation",
-            "a data generation cutover is pending for another version; left for the operator":
-                "data generation cutover pending for another version",
-            "a data generation cutover is pending for another line; left for the operator":
-                "data generation cutover pending for another line",
-            "a pending release transaction waits for an admitted control": "pending journal waits for a control",
-        }
-        message = error.args[0] if len(error.args) == 1 and type(error.args[0]) is str else None
-        if message is None:
-            return f"unclassified runtime failure ({failure_origin(error)})"
-        if message.startswith("protected container changed during release: "):
-            return "protected container changed"  # a ledger, Docker API or Paper container restarted mid-release
-        if message.startswith("compose service did not start on its image: "):  # DockerHost.recreate: a fixed name
-            return f"{message.rpartition(': ')[2]} did not start on its image"
-        if message.startswith("compose service is ") and " after its wait: " in message:  # a Docker health status
-            status, _, service = message.removeprefix("compose service is ").partition(" after its wait: ")
-            return f"{service} is {status} after its wait"
-        return known.get(message) or f"unclassified runtime failure ({failure_origin(error)})"
+    if isinstance(error, ReleaseRefusal):  # its raise names its classification
+        return error.summary
+    if type(error) is RuntimeError:
+        return f"unclassified runtime failure ({failure_origin(error)})"
     return f"unexpected release failure ({failure_origin(error)})"
 
 
@@ -187,7 +149,7 @@ class Release:
     def known_routes(self, transaction: dict) -> None:
         allowed = {transaction["previous"], transaction["candidate"]}
         if self.host.live_route() not in allowed or self.host.disk_route() not in allowed:
-            raise RuntimeError("router has an independent change; preserve transaction and stop")
+            raise ReleaseRefusal("router has an independent change; preserve transaction and stop", "router identity changed")
 
     def recover(self, failed: bool = True) -> None:
         """Paper first: it rolls forward only when the Web commit already happened, else it rolls back while the
@@ -233,15 +195,17 @@ class Release:
         self.host.auth_denied()
         self.known_routes(transaction)
         if self.host.live_route() != previous:
-            raise RuntimeError("rollback route changed during final probes; preserve transaction")
+            raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
+                                 "rollback router identity changed")
         agent = self.host.agent()
         with self.live.barrier(candidate, wait_for_lock=True) as held:
             held()
             self.known_routes(transaction)
             if self.host.live_route() != previous:
-                raise RuntimeError("rollback route changed during final probes; preserve transaction")
+                raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
+                                 "rollback router identity changed")
             if self.host.agent() != agent:
-                raise RuntimeError("Agent changed during rollback admission")
+                raise ReleaseRefusal("Agent changed during rollback admission", "rollback Agent identity changed")
             self.host.ensure_protected(protected)
             held()
             self.host.persist_route(previous)
@@ -265,7 +229,8 @@ class Release:
         transient refusal journals nothing, so it never marks the version failed."""
         self.retire_webs(previous)
         if not self.host.memory_available():
-            raise HostCondition("insufficient candidate memory headroom; keep current release")
+            raise HostCondition("insufficient candidate memory headroom; keep current release",
+                                "host memory below the 2 GiB a candidate Web needs; the release waits")
 
     def apply(self, target: dict) -> None:
         sha = target["revision"]
@@ -361,10 +326,12 @@ class Release:
 
             def unchanged(final: bool) -> None:
                 if self.host.live_route() != candidate or self.host.disk_route() != previous:
-                    raise RuntimeError("router changed during final account admission" if final
-                                       else "router changed before commit; preserve independent routing")
+                    raise ReleaseRefusal("router changed during final account admission" if final
+                                         else "router changed before commit; preserve independent routing",
+                                         "router identity changed")
                 if self.host.agent() != replacement:
-                    raise RuntimeError("Agent changed during final account admission" if final else "Agent changed before commit")
+                    raise ReleaseRefusal("Agent changed during final account admission" if final
+                                         else "Agent changed before commit", "Agent identity changed")
                 self.host.ensure_protected(protected)
                 if paper_plan is not None:
                     paper.held(paper_plan["candidate"])
@@ -530,7 +497,8 @@ class Release:
         if control is None:
             # The bootstrap copy only hands over: it has no revision and recovers nothing.
             if self.transaction.exists() or (self.state / "paper-transaction.json").exists():
-                raise RuntimeError("a pending release transaction waits for an admitted control")
+                raise ReleaseRefusal("a pending release transaction waits for an admitted control",
+                                     "pending journal waits for a control")
             print("No admitted version to hand release control to", flush=True)
             return False
         self.host.prepare()

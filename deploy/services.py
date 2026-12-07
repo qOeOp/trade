@@ -31,6 +31,7 @@ from .release_host import (
     SERVICES,
     WEB,
     DockerHost,
+    ReleaseRefusal,
     revision,
     until_ready,
 )
@@ -383,6 +384,8 @@ class Follow:
                                            pull=True)
             except Exception as undo:
                 self.report("services", undo)
-                raise RuntimeError("compose services did not move nor return; left for the operator") from undo
-            raise RuntimeError("compose services did not move; previous images restored") from error
+                raise ReleaseRefusal("compose services did not move nor return; left for the operator",
+                                     "service move and its undo failed") from undo
+            raise ReleaseRefusal("compose services did not move; previous images restored",
+                                 "service move failed and was undone") from error
         print(f"Moved {', '.join(touched)}", flush=True)
