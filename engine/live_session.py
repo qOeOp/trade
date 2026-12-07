@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+from collections.abc import Callable
 from nautilus_trader.model import OrderStatus, PositionSide
 from nautilus_trader.trading import Strategy
 from engine import protection, strategy as strategy_runtime
@@ -19,11 +20,24 @@ from engine import live_connection
 from engine.live_connection import Connection
 from engine.live_stop import ENDED_EVENTS, UNFAILED
 from engine.live_evidence import Evidence
-from engine.live_commands import PendingEntry
 from engine.live_observation import AccountObservation
 from engine.config import symbol_of
 from engine.live_records import owned, pending_orders, strategy_ids
 from engine.order_rules import native_cache
+
+@dataclass
+class PendingEntry:
+    order: Any
+    submit: Callable
+    client_id: Any
+    bar_type: Any = None  # the bar the source was handling when it decided, if any
+    reread: bool = False  # its account read disagreed with the native cache's positions once; it reads once more
+    deadline_ns: int | None = None  # set when the entry is held at a closed gate (engine.live_connection.hold)
+
+    def held_ns(self) -> int | None:
+        """How long a held entry has waited since its decision; None for one never held."""
+        return time.time_ns() - self.order.ts_init if self.deadline_ns is not None else None
+
 
 STOP_GRACE_SECONDS = 30
 CANCEL_RETRY_SECONDS = 5
