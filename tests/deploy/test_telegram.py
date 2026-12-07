@@ -57,6 +57,16 @@ class Call(unittest.TestCase):
                 telegram.telegram(TOKEN, "sendMessage", {})
         self.assertEqual(caught.exception.code, "network")
 
+    def test_an_answer_is_returned_only_when_telegram_says_ok(self):
+        def answer(value):
+            return patch.object(telegram.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(value).encode()))
+        with answer({"ok": True, "result": {"message_id": 1}}):
+            self.assertEqual(telegram.telegram(TOKEN, "sendMessage", {}), {"ok": True, "result": {"message_id": 1}})
+        for value in ({"ok": False, "description": "Bad Request"}, {"ok": "true"}, {}, [True]):
+            with answer(value), self.assertRaises(telegram.Failure) as caught:
+                telegram.telegram(TOKEN, "sendMessage", {})
+            self.assertEqual((caught.exception.code, caught.exception.status), ("response", None), value)
+
 
 class Settings(unittest.TestCase):
     def setUp(self):
@@ -289,6 +299,17 @@ class Notices(unittest.TestCase):
         self.assertEqual(len(refusing.calls), 1)
         self.assertIn("ledger:behind refused by Telegram (http_4xx): ", self.logged[-1])
         self.assertEqual(len(self.logged), 5, "a fact marked sent is not logged again")
+
+    def test_a_rate_limited_or_server_failed_notice_is_retried_next_tick(self):
+        for failure in (telegram.Failure("http_4xx", 429), telegram.Failure("http_5xx", 500)):
+            (self.state / "notices.json").unlink(missing_ok=True)
+            failed = RuntimeError(f"Agent changed before commit {failure.status}")
+            limited = Telegram([failure])
+            self.tick(failed, call=limited)
+            self.assertIn(f" not sent ({failure.code}): retried next tick: ", self.logged[-1])
+            self.tick(failed, call=limited)
+            self.assertEqual(len(limited.calls), 2, failure.status)
+            self.assertIn(" sent: ", self.logged[-1])
 
     def test_without_a_custody_root_or_a_saved_token_nothing_is_sent_or_marked_and_nothing_raises(self):
         failed = OSError("disk")
