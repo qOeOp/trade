@@ -473,6 +473,10 @@ class CommandTests(unittest.TestCase):
                      str(self.tmp / "market-other"))
         self.refused("MARKET_EXISTS", "market", "init", "--name", "market-other", "--kind", "isolated", "--root",
                      str(root))
+        broken = self.tmp / "market-broken-link"
+        broken.symlink_to(self.tmp / "market-missing")
+        self.refused("MARKET_EXISTS", "market", "init", "--name", "market-other", "--kind", "isolated", "--root",
+                     str(broken))
         self.refused("MARKET_EMPTY", "market", "bars", "--market", created["profile"], "--symbol", "BTCUSDT",
                      "--start", "2026-01-01T00:00:00Z", "--end", "2026-01-02T00:00:00Z")
         self.refused("MARKET_EMPTY", "market", "state", "--market", created["profile"])
