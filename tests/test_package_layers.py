@@ -1,8 +1,7 @@
 """Product packages import only downward: a package imports packages of lower layers, never one of its own layer
 or a higher one. deploy, the host controller on system Python, is the lowest and imports no product package. ide
 stands apart: it imports only the modules ISOLATED names for it (shared.http, standard library only) and no product
-package imports it. Inside a package, modules form no new import cycle: the import
-edges that close a cycle today are listed in CYCLE_EDGES, and the list only shrinks. Imports inside functions and
+package imports it. Inside a package, modules form no import cycle. Imports inside functions and
 TYPE_CHECKING blocks count, and so does Python code held in a string (a `python -c` run in the product image): it may
 import any layer, since the image holds them all, but not an isolated package."""
 
@@ -28,12 +27,6 @@ LAYERS = (
 ISOLATED = {"ide": ("shared.http",)}  # a package no product package imports, and the only modules it may import
 RANK = {package: rank for rank, layer in enumerate(LAYERS) for package in layer}
 SKIPPED = {"node_modules", ".venv", "__pycache__"}
-# Module imports that lie on an import cycle inside their package (measured 2026-11-21). Remove a line when its
-# cycle is gone; never add one: break the new cycle instead (move the shared code down into its own module).
-CYCLE_EDGES = frozenset({
-    "engine.live_commands -> engine.live_session",
-    "engine.live_session -> engine.live_commands",
-})
 
 
 def product_files():
@@ -165,8 +158,6 @@ class PackageLayerTests(unittest.TestCase):
         for package in ("deploy", "shared", "live", "paper", "cli"):
             self.assertTrue(refused(package, "ide.research_graph"), package)
 
-    def test_no_new_import_cycle_inside_a_package(self):
-        found = cycle_edges(import_graph())
-        self.assertEqual(sorted(found - CYCLE_EDGES), [],
-                         "these imports close a new cycle: move the shared code down into a module both can import")
-        self.assertEqual(sorted(CYCLE_EDGES - found), [], "these cycles are gone: remove them from CYCLE_EDGES")
+    def test_no_import_cycle_inside_a_package(self):
+        self.assertEqual(sorted(cycle_edges(import_graph())), [],
+                         "these imports close a cycle: move the shared code down into a module both can import")

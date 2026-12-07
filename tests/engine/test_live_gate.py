@@ -13,7 +13,7 @@ from unittest import mock
 from nautilus_trader.common import SocketState
 from nautilus_trader.model import BarType, InstrumentId, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 
-from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_source, live_venue
+from engine import live, live_commands as commands, live_connection, live_held, live_observation, live_session, live_source, live_venue
 from engine.live_errors import LiveRefusal
 from engine.live_records import strategy_ids
 from tests.engine.test_live_venue import ERROR_ANSWER, answering_200, fixture, venue_clock
@@ -173,7 +173,7 @@ class GateTests(unittest.TestCase):
                                 has_price=True, price="90.00", has_trigger_price=False, quantity="0.003",
                                 time_in_force=tif, expire_time_ns=expires, expire_time=expires,
                                 instrument_id=BAR.instrument_id)
-        return commands.PendingEntry(entry, mock.Mock(), None, bar_type)
+        return live_session.PendingEntry(entry, mock.Mock(), None, bar_type)
 
     def test_a_closed_gate_holds_entries_only_for_recoverable_reasons(self):
         self.socket(SocketState.DISCONNECTED)

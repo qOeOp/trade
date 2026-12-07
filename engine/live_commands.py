@@ -1,6 +1,5 @@
 """Existing command admission; native dispatch remains native."""
 from __future__ import annotations
-from dataclasses import dataclass
 from decimal import Decimal
 import functools
 import time
@@ -15,21 +14,7 @@ from engine.order_rules import ENTRY_EQUITY_MULTIPLE, exposure, native_cache
 from engine.config import symbol_of
 from engine.live_records import keep, strategy_ids
 if TYPE_CHECKING:
-    from engine.live_session import Session
-
-
-@dataclass
-class PendingEntry:
-    order: Any
-    submit: Callable
-    client_id: Any
-    bar_type: Any = None  # the bar the source was handling when it decided, if any
-    reread: bool = False  # its account read disagreed with the native cache's positions once; it reads once more
-    deadline_ns: int | None = None  # set when the entry is held at a closed gate (engine.live_connection.hold)
-
-    def held_ns(self) -> int | None:
-        """How long a held entry has waited since its decision; None for one never held."""
-        return time.time_ns() - self.order.ts_init if self.deadline_ns is not None else None
+    from engine.live_session import PendingEntry, Session
 
 
 def require_connection(session: Session) -> None:
