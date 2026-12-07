@@ -12,6 +12,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .registry import Registry
 
 
@@ -265,42 +266,6 @@ def answered(value: dict) -> str:
     return error if isinstance(error, str) and ERROR_CLASS.fullmatch(error) else "no answer"
 
 
-class ReaderFailure(RuntimeError):
-    """A reader of the release that did not answer healthy: which one (a fixed name), the path it was asked (no
-    query), and `answered`'s HTTP status or error class. failure_summary prints exactly these; never a body."""
-
-    def __init__(self, reader: str, path: str, answer: str):
-        super().__init__(reader, path.partition("?")[0], answer)
-        self.reader, self.path, self.answer = reader, path.partition("?")[0], answer
-
-    def __str__(self) -> str:
-        return f"{self.reader} {self.path}: {self.answer}"
-
-
-class ReleaseRefusal(RuntimeError):
-    """A refusal the release names: `summary`, a fixed classification, is all of it that crosses the journal and
-    notice boundary (deploy/release.py failure_summary); the message stays in the exception for a traceback by hand."""
-
-    def __init__(self, message: str, summary: str):
-        super().__init__(message)
-        self.summary = summary
-
-
-class HostCondition(ReleaseRefusal):
-    """A condition of the host, not of the version being released: a protected container that restarted or changed,
-    or memory the release needs. A release it stops is undone like any other but marks nothing failed: the version
-    waits and the next tick tries again (deploy/release.py Release.wait)."""
-
-
-class DockerFailure(RuntimeError):
-    """A `docker` command that exited non-zero. Its stderr stays in the exception for a traceback by hand;
-    failure_summary prints only the subcommand and the exit status, since stderr can quote what a container printed."""
-
-    def __init__(self, command: str, status: int, stderr: str):
-        super().__init__(f"docker {command} failed: {stderr}")
-        self.command, self.status, self.stderr = command, status, stderr
-
-
 def printed_refusal(stderr: str) -> dict | None:
     """The refusal a product command printed on stderr (cli.main: one JSON object, the stream's last output), read past
     any lines a launcher such as `uv` wrote before it; None when stderr does not end in one, as after a crash."""
@@ -496,7 +461,8 @@ class DockerHost:
         for name, identity in before.items():
             current = self.inspect(name)
             if any(current[key] != value for key, value in identity.items()):
-                raise HostCondition(f"protected container changed during release: {name}", "protected container changed")
+                raise HostCondition(f"protected container changed during release: {name}",
+                                    "protected container changed")
 
     # The router this host switches and the directory of its configurations (mounted at /etc/caddy/release).
     ROUTER: str = ROUTER

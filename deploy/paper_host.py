@@ -7,28 +7,10 @@ import re
 import select
 import subprocess
 
-from .release_host import (
-    BACKEND,
-    DOCKER_API_NETWORK,
-    DockerFailure,
-    LEDGER,
-    PAPER_ROUTER,
-    UNPRIVILEGED,
-    Config,
-    DockerHost,
-    RUNTIME_REF,
-    ReaderFailure,
-    answered,
-    contained,
-    limits,
-    durable_json,
-    printed_refusal,
-    proxy,
-    revision,
-    router,
-    until_ready,
-    upstream,
-)
+from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UNPRIVILEGED, Config, DockerHost,
+                           RUNTIME_REF, answered, contained, limits, durable_json, printed_refusal, proxy, revision,
+                           router, until_ready, upstream)
+from .refusals import DockerFailure, ReaderFailure
 
 # Like release_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
 CONTROLLER_PROBE = """import json,sys,urllib.error,urllib.request

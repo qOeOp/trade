@@ -18,23 +18,9 @@ from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
-from .release_host import (
-    AGENT,
-    DockerFailure,
-    HostCondition,
-    ReaderFailure,
-    IMAGE_REF,
-    SERVICE_REF,
-    RUNTIME_REF,
-    WEB,
-    Config,
-    DockerHost,
-    ReleaseRefusal,
-    durable_json,
-    read_journal,
-    revision,
-    sync_directory,
-)
+from .release_host import (AGENT, IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
+                           read_journal, revision, sync_directory)
+from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
 from .services import Follow, drift, settled
 from .source import GitSource, SourceUnreachable
@@ -149,7 +135,8 @@ class Release:
     def known_routes(self, transaction: dict) -> None:
         allowed = {transaction["previous"], transaction["candidate"]}
         if self.host.live_route() not in allowed or self.host.disk_route() not in allowed:
-            raise ReleaseRefusal("router has an independent change; preserve transaction and stop", "router identity changed")
+            raise ReleaseRefusal("router has an independent change; preserve transaction and stop",
+                                 "router identity changed")
 
     def recover(self, failed: bool = True) -> None:
         """Paper first: it rolls forward only when the Web commit already happened, else it rolls back while the

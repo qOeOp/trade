@@ -41,7 +41,8 @@ import urllib.parse
 import urllib.request
 
 from .release_host import (FOLLOW_WAIT_SECONDS, JOURNAL_FORMAT, JOURNAL_REFUSED, LEDGER, MARKET_IMPORT, NOTICE_TEXT,
-                           SERVICE_REF, WEB, ReleaseRefusal, durable_json, read_journal, sync_directory)
+                           SERVICE_REF, WEB, durable_json, read_journal, sync_directory)
+from .refusals import ReleaseRefusal
 from .paper_host import read_only, runner_names
 from .services import Follow, images
 

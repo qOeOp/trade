@@ -12,9 +12,9 @@ import stat
 import subprocess
 import time
 
-from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, ReleaseRefusal,
-                           contained,
+from .release_host import (BACKEND, READERS, REVISION, RUNTIME_REF, SERVICE_REF, UNPRIVILEGED, WEB, contained,
                            durable_json, revision, sync_directory, until_ready)
+from .refusals import ReleaseRefusal
 from .live_configuration import CONTROL, HOST_FIELDS, SOCKET_CLIENT, READER, ROOT, absolute, read_object, snapshot
 
 
@@ -124,7 +124,8 @@ class LiveHost:
         try:
             root, lock = self.root.lstat(), (self.root / "account.lock").lstat()
         except FileNotFoundError:
-            raise ReleaseRefusal("Live custody root differs from its product installation", "Live custody root differs") from None
+            raise ReleaseRefusal("Live custody root differs from its product installation",
+                                 "Live custody root differs") from None
         if (not stat.S_ISDIR(root.st_mode) or root.st_mode & 0o077 or (root.st_uid, root.st_gid) != (uid, gid)
                 or not stat.S_ISREG(lock.st_mode) or lock.st_mode & 0o077
                 or (lock.st_uid, lock.st_gid) != (uid, gid)):
@@ -276,7 +277,8 @@ class LiveHost:
                 current = path.lstat()
                 if ((current.st_dev, current.st_ino) != (original.st_dev, original.st_ino)
                         or not stat.S_ISREG(current.st_mode)):
-                    raise ReleaseRefusal("Live account lock identity changed during release", "Live account lock identity changed")
+                    raise ReleaseRefusal("Live account lock identity changed during release",
+                                         "Live account lock identity changed")
                 if current.st_mode & 0o077 or current.st_uid != current_root.st_uid:
                     raise RuntimeError("Live release requires the original private account lock")
 

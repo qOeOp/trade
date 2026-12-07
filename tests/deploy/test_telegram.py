@@ -14,14 +14,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from deploy import notices as notices_module, release, telegram
-from deploy.release_host import ReleaseRefusal
+from deploy.refusals import ReleaseRefusal
 
 
 TOKEN = "123456789:" + "A" * 35
 NOW = 1_763_700_000 * 10**9  # the tick's clock, in ns
 HOUR = 3600 * 10**9
 HEALTHY = {path: {"status": 200, "ok": True} for path, _ in notices_module.WEB_HEALTH}
-
 
 
 def agent_changed() -> ReleaseRefusal:
@@ -153,7 +152,8 @@ class Notices(unittest.TestCase):
         return stderr.getvalue()
 
     def test_a_release_failure_is_sent_once_while_it_lasts_and_again_after_it_cleared(self):
-        failed = ReleaseRefusal("router has an independent change; preserve transaction and stop", "router identity changed")
+        failed = ReleaseRefusal("router has an independent change; preserve transaction and stop",
+                                "router identity changed")
         self.tick(failed)
         self.tick(failed)
         self.assertEqual(self.call.texts(), ["Release tick failed on the host: router identity changed. Web and the "

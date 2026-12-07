@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 
 from deploy.live_host import AccountLockBusy, AccountLockWaitExpired, LiveBusy
 from deploy.release import Release, failure_summary, report_failure
-from deploy.release_host import AGENT, WEB, Config, DockerHost, ReleaseRefusal
+from deploy.release_host import AGENT, WEB, Config, DockerHost
+from deploy.refusals import ReleaseRefusal
 from live import state
 from tests.deploy._fakes import A, B, C, D, PAIR, SERVICE, PairHost, PairLive, paper_release
 

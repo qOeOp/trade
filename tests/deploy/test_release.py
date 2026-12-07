@@ -26,9 +26,9 @@ from deploy.source import GitSource
 from deploy.paper_host import CONTROLLER_PROBE, PAPER, PaperHost
 from deploy.paper_host import route_config as paper_route
 from deploy.paper_release import PaperRelease, mark_failed
-from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, DockerFailure, KEPT_RELEASES, LEDGER, MARKET_IMPORT, WEB, Config,
-                                 PROBE, DockerHost, HostCondition, ReaderFailure, Registry,
-                                 moment, route_config, route_name)
+from deploy.release_host import (AGENT, DEFINITION, DOCKER_API, DOCKER_API_REF, KEPT_RELEASES, LEDGER, MARKET_IMPORT,
+                                 WEB, Config, PROBE, DockerHost, Registry, moment, route_config, route_name)
+from deploy.refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from tests.deploy._fakes import A, B, C, D, HOST_LINE_KEYS, TARGET, Crash, IdleLive, WebHost, paper_release
 
 IMAGES = {**TARGET, "service": "ghcr.io/qoeop/trade-service@sha256:" + "1" * 64,
@@ -1185,7 +1185,7 @@ class FollowHost(WebHost):
         if self.after_move is not None:
             self.runs = self.after_move.pop(0) if isinstance(self.after_move, list) else self.after_move
         if service in self.broken and image in self.broken:
-            raise release_host.ReleaseRefusal("compose service did not start on its image: " + service,
+            raise ReleaseRefusal("compose service did not start on its image: " + service,
                                              f"{service} did not start on its image")
 
     def auth_denied(self):

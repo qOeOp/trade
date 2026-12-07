@@ -13,8 +13,8 @@ Otherwise it rolls back to the previous controller, before the Web rolls back, a
 import os
 from pathlib import Path
 from .paper_host import PAPER, PaperHost
-from .release_host import (ERROR_CLASS, RUNTIME_REF, WEB, DockerFailure, HostCondition, ReaderFailure, durable_json,
-                           read_journal, revision, sync_directory)
+from .release_host import ERROR_CLASS, RUNTIME_REF, WEB, durable_json, read_journal, revision, sync_directory
+from .refusals import DockerFailure, HostCondition, ReaderFailure
 
 
 def mark_failed(failed: Path, sha: str) -> None:

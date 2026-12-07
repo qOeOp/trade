@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE, ReleaseRefusal
+from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE
+from .refusals import ReleaseRefusal
 from .runtime_inputs import DOCKERFILE, project
 
 
@@ -151,4 +152,5 @@ class GitSource:
     def ensure(self, target: dict) -> None:
         self.admitted = None  # a preparation takes minutes: read the channel again
         if self.approved() != target:
-            raise ReleaseRefusal("CI eligibility was withdrawn or superseded during preparation", "CI eligibility changed")
+            raise ReleaseRefusal("CI eligibility was withdrawn or superseded during preparation",
+                                 "CI eligibility changed")

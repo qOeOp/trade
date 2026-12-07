@@ -15,7 +15,8 @@ from deploy import generation
 from deploy.live_host import LIVE, LiveHost
 from deploy.paper_host import PAPER, route_config as paper_route, route_name as paper_name
 from deploy.paper_release import PaperRelease
-from deploy.release_host import AGENT, WEB, Config, DockerHost, HostCondition, revision, route_config, route_name
+from deploy.release_host import AGENT, WEB, Config, DockerHost, revision, route_config, route_name
+from deploy.refusals import HostCondition
 
 # The keys of a `line list` entry DockerHost.lines reads besides `candidates` (graph.line_list), written out: the
 # release controller's tests run on the host's system Python, which cannot import the ledger.

@@ -7,7 +7,8 @@ from unittest.mock import Mock
 
 from deploy.paper_host import PAPER, PaperHost, route_config
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, WEB, Config, DockerFailure, ReaderFailure
+from deploy.release_host import LEDGER, WEB, Config
+from deploy.refusals import DockerFailure, ReaderFailure
 from tests.deploy._fakes import Crash, PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
