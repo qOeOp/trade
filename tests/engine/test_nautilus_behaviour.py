@@ -8,8 +8,8 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
   the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted).
-- `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (Paper and Live
-  build their aggregations with history.BUILD_DELAY_US).
+- `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (the replay,
+  Paper and Live build their aggregations with history.BUILD_DELAY_US).
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap

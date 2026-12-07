@@ -794,11 +794,11 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
         logging=LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False),
         # The history must fit the native cache, which keeps 10,000 bars per type by default.
         cache=CacheConfig(bar_capacity=history.bar_capacity(strategy.warmup)),
-        data_engine=DataEngineConfig(
-            time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
-            time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-            validate_data_sequence=account["validate_data_sequence"],
-        ),
+        # Paper's and Live's build delay (engine.history): rc7 stamps an aggregated bar when it builds it (#4825).
+        data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
+                                     time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
+                                     validate_data_sequence=account["validate_data_sequence"],
+                                     time_bars_build_delay=history.BUILD_DELAY_US),
         risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
         # Declared history and aggregation warm-ups are requested from the export and the derived bars.
         catalogs=[DataCatalogConfig(path=str(path)) for path in
