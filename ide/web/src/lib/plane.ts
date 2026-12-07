@@ -5,3 +5,5 @@ export const executionPlane = () => !!document.querySelector('meta[name="trade-p
 
 /** What the page says where the research graph would be. */
 export const RESEARCH_ELSEWHERE = "This host runs Paper and Live. Research is read in the workstation IDE.";
+/** What Details says there: a version's research record is read where research is (#4913). */
+export const VERSION_ELSEWHERE = "A version's research record is read in the workstation IDE.";

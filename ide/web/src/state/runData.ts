@@ -1,7 +1,7 @@
 // The paper run shown (state/shown.ts) as the chart, Details, the Trades window and the toolbar read it,
 // worked out once by the shell (useRunDriver): its stream, joined with the earlier runs of its chain
 // (model/joined.ts, each with the listing's verdict on it; until they and its own readings are read the run
-// shows alone), its
+// shows alone, the chart included: a sealed run's stream may take a minute, #4910), its
 // account once its readings or seal arrive (before them every figure would read as zero), what its
 // closed trades say, its fills and what moved its equity; what the chart shows of it (Equity, or a contract
 // of the run or of its version's backtest), and the version's stretches the chart draws (stretches.ts).
@@ -38,8 +38,10 @@ export function useRunDriver(): void {
   const tab = useAtom(paperTab);
   const b = useBacktest(), tested = b?.kind === "ready" && b.b.cycles.some((c) => c.symbol === tab);
   // The run's stream follows a contract of the run only: one the backtest alone traded has no paper bars.
-  // A paper run opens on a contract, the one it holds once its state says which, else its first.
-  const fallback = stage !== "backtest" && run?.symbols[0] ? run.symbols[0] : "equity";
+  // A paper run opens on a contract: the one the listing says it holds, else (once its state says which) the one it
+  // holds, else its first; so a page does not open its first contract's streams only to switch at once (#4910).
+  const listed = run?.readings?.held?.positions[0], fallback = stage !== "backtest" && run?.symbols[0]
+    ? (listed ? symbolOf(listed.instrument_id) : run.symbols[0]) : "equity";
   const view = tab === "equity" || (tab && tab !== "equity" && (stage === "backtest" ? tested : run?.symbols.includes(tab))) ? tab : fallback;
   const symbol = view !== "equity" && run?.symbols.includes(view) ? view : null, scope = view !== "equity" && tab === view ? view : null;
   useEffect(() => { follow(run?.paper_id ?? null, symbol); }, [run?.paper_id, symbol]);
@@ -50,10 +52,10 @@ export function useRunDriver(): void {
   const earlier = useEarlier(useMemo(() => before, [ids]), symbol);
   const own = stream && stream.paperId === run?.paper_id ? stream : null;
   // Joined once the run's own readings or seal arrive: before them the join would carry no equity at all, the
-  // earlier runs' included, and the chart draws the chain from the runs read (paperChain.ts) meanwhile.
+  // earlier runs' included. Until the earlier runs are read the chart draws the run alone, once it has readings.
   const s = useMemo(() => (own && (own.readings || own.seal) && earlier?.length && own.symbol === symbol
     ? joined(earlier.map((p, k) => ({ ...p, status: before[k]?.status ?? null })), own) : own), [own, earlier, verdicts, symbol]);
-  const stretches = useStretches(s && s.symbol === symbol && (!before.length || s !== own) ? s : null, symbol);
+  const stretches = useStretches(s && s.symbol === symbol && (!before.length || s.readings || s.seal) ? s : null, symbol);
   // The first view of a run: the contract it holds, once its state says which (else `fallback` above).
   useEffect(() => {
     if (tab !== null || !s?.state) return;

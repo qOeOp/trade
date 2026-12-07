@@ -7,7 +7,7 @@ import { namespace } from "./load.mjs";
 const atom = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
 
 /** The page with its server's replies: a status for `/health`, and for `/agents` a list or an Error. */
-async function page(health, agents = []) {
+async function page(health, agents = [], execution = false) {
   const ticks = [], asked = [];
   const context = createContext({
     window: { setTimeout: (tick, ms) => ticks.push({ tick, ms }), clearTimeout: () => {} },
@@ -26,6 +26,7 @@ async function page(health, agents = []) {
       return reply;
     } },
     "state/atom": { atom, persistedAtom: (_key, fallback) => atom(fallback), useAtom: (a) => a.get() },
+    "lib/plane": { executionPlane: () => execution },
   };
   const module = await namespace("state/agent.ts", { context, stubs, sources: ["lib/transport", "lib/polled", "lib/presence"], packages: [] });
   const tick = async () => {
@@ -71,4 +72,11 @@ test("a service whose agents cannot be read stays offline rather than show an em
   assert.equal(p.agentService.get(), "offline");
   await p.tick();
   assert.equal(p.agentService.get(), "present");
+});
+
+test("#4913: an execution-plane Web has no chat service and is not asked", async () => {
+  const p = await page([], [], true);
+  await p.detectAgentService();
+  assert.equal(p.agentService.get(), "absent");
+  assert.deepEqual(p.asked, []);
 });

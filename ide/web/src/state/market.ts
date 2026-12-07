@@ -3,6 +3,7 @@
 // shows, and once when it opens) and the picked coin's details (read when it is picked, then with the snapshot), and where the heatmap
 // is: the drill-down path, the coin picked, what the tiles' area and colour follow.
 import { shared } from "../lib/shared";
+import { executionPlane } from "../lib/plane";
 import { pageFetch } from "../lib/transport";
 import { polled } from "../lib/polled";
 import { presence, type Presence } from "../lib/presence";
@@ -84,8 +85,9 @@ async function follow(): Promise<void> {
   answered(health, !!health?.ok);
 }
 
-/** Follows the service while the server has one. */
+/** Follows the service while the server has one; an execution-plane Web (lib/plane.ts) has none and is not asked (#4913). */
 export async function detectOverview(): Promise<void> {
+  if (executionPlane()) return overviewService.set("absent");
   const shown = onPage();
   await polled(follow, () => overviewService.get() === "absent" ? null : POLL_MS).read();
   if (overviewService.get() === "absent") return;

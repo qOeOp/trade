@@ -56,7 +56,7 @@ import { loader, namespace } from "./load.mjs";
   const { RunHealth } = await graph.namespace("widgets/paper/RunPicker.tsx");
   const render = (missing_bars, protection_gaps) => {
     const run = { paper_id: 1, candidate: "c@1", state: "running", readings: { missing_bars, protection_gaps, exceptions: 0, last_bar_ns: null, started_ns: null } };
-    return renderToStaticMarkup(createElement(RunHealth, { run, chain: [run], now: 0, failures: null }));
+    return renderToStaticMarkup(createElement(RunHealth, { run, now: 0, failures: null }));
   };
 
   test("both kinds of gap show, each with its own count", () => {
@@ -64,6 +64,13 @@ import { loader, namespace } from "./load.mjs";
     assert.match(html, /2 missing bars/);
     assert.match(html, /3 protection gaps/);
     assert.doesNotMatch(html, />5 /);
+  });
+
+  test("#4912: a run continuing a chain shows its own age, not the time since the chain's first run", () => {
+    const hour = 3600e9, run = { paper_id: 4, candidate: "c@1", state: "running", readings: { missing_bars: 0, protection_gaps: 0, exceptions: 0, last_bar_ns: null, started_ns: 96 * hour } };
+    const html = renderToStaticMarkup(createElement(RunHealth, { run, now: 101 * hour / 1e6, failures: null }));
+    assert.match(html, /5h/);
+    assert.doesNotMatch(html, /4d/);
   });
 
   test("one kind alone shows only that kind", () => {
