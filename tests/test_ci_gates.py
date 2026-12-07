@@ -131,8 +131,8 @@ class CiPathsTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         source = ("on:\n  push:\n    paths:\n      - web/**  # the page\n      - '!web/README.md'  # not it\n"
-                  "      - \"a b/**\"\n")
-        self.assertEqual(module.push_paths(source), ["web/**", "!web/README.md", "a b/**"])
+                  "      - \"a b/**\"\n      - docs/**\t# a tab\n")
+        self.assertEqual(module.push_paths(source), ["web/**", "!web/README.md", "a b/**", "docs/**"])
 
     def test_push_and_dispatch_run_without_a_pr_diff(self):
         for event in ("push", "workflow_dispatch"):

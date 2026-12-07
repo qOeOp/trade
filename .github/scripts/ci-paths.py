@@ -6,6 +6,7 @@ release". A workflow whose push is not filtered names its patterns instead (CI_P
 """
 
 import os
+import re
 import subprocess
 
 
@@ -29,7 +30,7 @@ def push_paths(source: str) -> list[str]:
             if item[:1] in ("'", '"'):
                 found.append(item[1:item.index(item[0], 1)])
             else:
-                found.append(item.split(" #", 1)[0].rstrip())
+                found.append(re.split(r"\s#", item, maxsplit=1)[0].rstrip())
             continue
         if found:
             break
