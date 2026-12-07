@@ -10,9 +10,8 @@ reports and comparison.json stay in a new temporary directory (docs/plans/paper-
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-import itertools
 import json
 from pathlib import Path
 
@@ -23,7 +22,7 @@ from shared import paths
 from shared.refusals import refuse
 
 
-def window(lines: list[dict], seal: Mapping) -> tuple[int, int]:
+def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
     """[start, end) of the bars the run's runner received: from its input start (its warm-up's T) to the minute it
     stopped."""
     started = next((line for line in lines if line["kind"] == "started"), None)
@@ -38,7 +37,7 @@ def window(lines: list[dict], seal: Mapping) -> tuple[int, int]:
     return start, end
 
 
-def recovery_declared(lines: list[dict]) -> bool | None:
+def recovery_declared(lines: Iterable[dict]) -> bool | None:
     """Whether the run's source declares the recovery protocol, as its runner judged it and journalled it on the
     `started` line (engine.paper_session.declares_recovery); None before that line or when the line has no verdict."""
     started = next((line for line in lines if line["kind"] == "started"), None)
@@ -66,14 +65,14 @@ class Fell:
             self.state = ""
 
 
-def fell(lines: list[dict]) -> set[int]:
+def fell(lines: Iterable[dict]) -> set[int]:
     found = Fell()
     for line in lines:
         found.see(line)
     return found.held
 
 
-def held_since(lines: list[dict], held: set[int] | None = None) -> int | None:
+def held_since(lines: Iterable[dict], held: set[int] | None = None) -> int | None:
     """When the run was first held (engine.paper_session, held): the wall time of its first `resumed` for a source
     without the recovery protocol (the runner's verdict on the `started` line, recovery_declared), and for one with it
     the first `resumed` the runner followed at once with a PAPER_RECOVERY_UNAVAILABLE `refusal` and then went on (a
@@ -88,59 +87,66 @@ def held_since(lines: list[dict], held: set[int] | None = None) -> int | None:
                  if line["kind"] == "resumed" and (declared is False or line.get("wall_ns") in held)), None)
 
 
-def _held_resumes(lines: list[dict], held: int) -> list[tuple[int, int, int]]:
-    """(index, pause, resume) of every `resumed` from `held` on: its pause is the first `stop_requested` since the run
-    last started or resumed, else the last line before the `resumed` (a crash)."""
-    found = []
-    for index, line in enumerate(lines):
-        if line["kind"] != "resumed" or not isinstance(line.get("wall_ns"), int) or line["wall_ns"] < held:
+def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int, dict[str, int]]], set[str]]:
+    """(pause, resume, each contract's first bar close after it) of every `resumed` from `held` on, and every contract
+    with a bar, in one pass. A contract's interruption runs from the pause to its first live bar after the `resumed`
+    (none: to the run's end): the bars that closed in it are the hold's to miss, not a live gap. Derived, never stored.
+    A pause is the first `stop_requested` since the run last started or resumed, else the last line before the
+    `resumed` (a crash)."""
+    found: list[tuple[int, int, dict[str, int]]] = []
+    symbols: set[str] = set()
+    asked: int | None = None  # the first stop_requested since the run last started or resumed
+    last: int | None = None  # the last line's wall time since then
+    for line in lines:
+        kind = line["kind"]
+        if kind == "bar":
+            symbol = symbol_of(line["instrument_id"])
+            symbols.add(symbol)
+            for _, _, first in found:
+                first.setdefault(symbol, line["ts_event"])
+        if kind == "resumed" and isinstance(line.get("wall_ns"), int) and line["wall_ns"] >= held:
+            found.append((asked if asked is not None else last if last is not None else line["wall_ns"],
+                          line["wall_ns"], {}))
+        if kind in ("started", "resumed"):
+            asked = last = None
             continue
-        before = list(itertools.takewhile(lambda item: item["kind"] not in ("started", "resumed"),
-                                          reversed(lines[:index])))[::-1]
-        stopped = [item["wall_ns"] for item in before if isinstance(item.get("wall_ns"), int)]
-        found.append((index, next((item["wall_ns"] for item in before if item["kind"] == "stop_requested"),
-                                  stopped[-1] if stopped else line["wall_ns"]), line["wall_ns"]))
-    return found
+        if isinstance(line.get("wall_ns"), int):
+            last = line["wall_ns"]
+            if kind == "stop_requested" and asked is None:
+                asked = line["wall_ns"]
+    return found, symbols
 
 
-def interruptions(lines: list[dict], held: int) -> dict[str, list[tuple[int, int]]]:
-    """Per contract, the [from, to) of each interruption a held run resumed from (_held_resumes): from its pause to the
-    first live bar of that contract after the `resumed` (none: to the run's end). The bars that closed in it are the
-    hold's to miss, not a live gap. Derived, never stored."""
-    found: dict[str, list[tuple[int, int]]] = {}
-    symbols = {symbol_of(line["instrument_id"]) for line in lines if line["kind"] == "bar"}
-    for index, pause, _ in _held_resumes(lines, held):
-        first: dict[str, int] = {}
-        for item in lines[index + 1:]:
-            if item["kind"] == "bar":
-                first.setdefault(symbol_of(item["instrument_id"]), item["ts_event"])
-        for symbol in symbols:
-            found.setdefault(symbol, []).append((pause, first.get(symbol, 2**63)))
-    return found
-
-
-def parts(lines: list[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
+def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
           held: int | None = None) -> dict:
     """The run's own parts of the record replay.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
-    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused."""
-    return {"side_starts": [line["wall_ns"] for line in lines if line["kind"] in ("started", "resumed")
-                            and isinstance(line.get("wall_ns"), int)],
-            "events": [line for line in lines if line["kind"] == "order"], "settlements": settled,
+    each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused.
+    `lines` is read a few times over, never held (#4783)."""
+    starts, events, taken = [], [], {}
+    for line in lines:
+        kind = line["kind"]
+        if kind in ("started", "resumed") and isinstance(line.get("wall_ns"), int):
+            starts.append(line["wall_ns"])
+        elif kind == "order":
+            events.append(line)
+        elif kind == "snapshot" and isinstance(line.get("minute_ns"), int) and isinstance(line.get("wall_ns"), int):
+            taken[line["minute_ns"]] = line["wall_ns"]
+    resumes, symbols = _held_resumes(lines, held) if held is not None else ([], set())
+    return {"side_starts": starts, "events": events, "settlements": settled,
             # The Sandbox books no funding (engine.paper), so an equity-sized entry after a settlement differs (#3717).
             "unbooked": settled,
             "equity": run_journal.equity_path(lines, settled)[0],
-            "taken": {line["minute_ns"]: line["wall_ns"] for line in lines
-                      if line["kind"] == "snapshot" and isinstance(line.get("minute_ns"), int)
-                      and isinstance(line.get("wall_ns"), int)},
-            "terms": dict(terms or {}), "fees": fees, "held": held,
-            "interrupted": interruptions(lines, held) if held is not None else {},
+            "taken": taken, "terms": dict(terms or {}), "fees": fees, "held": held,
+            "interrupted": {symbol: [(pause, first.get(symbol, 2**63)) for pause, _, first in resumes]
+                            for symbol in symbols} if held is not None else {},
             # The [pause, resume] of each held interruption (_held_resumes), for the minutes it was down in.
-            "paused": [(pause, resume) for _, pause, resume in _held_resumes(lines, held)] if held is not None else []}
+            "paused": [(pause, resume) for pause, resume, _ in resumes] if held is not None else []}
 
 
-def _journal(conn: db.LedgerConnection, paper_id: int) -> list[dict]:
-    return run_journal.sealed_journal(records.paper_files(conn, paper_id, "events/"))
+def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFile:
+    """The sealed run's journal, read again from its compressed files on each pass: never held whole (#4783)."""
+    return run_journal.JournalFile(records.paper_files(conn, paper_id, "events/"))
 
 
 def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: int, output: Path,
@@ -160,8 +166,11 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     start, end = window(lines, seal)
     symbols = list(row["symbols"])
     opened = files.open_market(market, "reader")
+    read = run_journal.Reading.of(lines)  # one pass for the settlements' positions and the published ones
+    settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
+    del read
     run = shared.run_record(lines, **parts(
-        lines, run_journal.settlements(lines, run_journal.published_settlements(lines, seal.get("stopped_ns"))),
+        lines, settled,
         # Each contract's terms at the run's market day, and the account's one rate on each.
         {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
         {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,

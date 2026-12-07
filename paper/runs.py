@@ -376,7 +376,9 @@ def _remove(profile: db.LedgerProfile, paper_id: int) -> None:
     named = names(profile, paper_id)
     _docker("rm", "--force", named["runner"])
     _docker("rm", "--force", named["egress"])
-    _docker("network", "rm", named["network"])
+    if (found := _docker("network", "rm", named["network"])).returncode and \
+            _docker("network", "inspect", named["network"]).returncode == 0:  # #4788: a bridge never given back
+        raise RuntimeError(f"paper run {paper_id}'s network could not be removed: {found.stderr.decode(errors='replace')}")
 
 
 def _collect(profile: db.LedgerProfile, paper_id: int) -> None:

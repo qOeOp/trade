@@ -68,11 +68,6 @@ DAY_NS = 86_400 * 10**9
 LATE_CLOSES = 1_000_000  # the most bar closes late_bars matches in one pass over a journal
 
 
-def sealed_journal(files: Mapping[str, bytes]) -> list[dict]:
-    """A sealed run's journal from its files (paper_files with "events/"), whole: journal_lines of sealed_blocks."""
-    return [line for block in sealed_blocks(files) for line in journal_lines(block)[0]]
-
-
 def sealed_blocks(files: Mapping[str, bytes]) -> Iterator[bytes]:
     """A sealed run's journal from its files: each day's gzip file in path order, decompressed in blocks as
     journal_blocks reads a file. The one decoder of the sealed stream and the reconciliation (CF-24)."""
@@ -119,14 +114,16 @@ def _blocks(read: Callable[[int], bytes]) -> Iterator[bytes]:
 
 
 class JournalFile:
-    """A journal file's lines (journal_lines), read again in bounded blocks on each pass over them: the lines a seal
-    reads, which never holds a whole journal."""
+    """A journal's lines (journal_lines), read again in bounded blocks on each pass over them: a journal file's (the
+    lines a seal reads), or a sealed run's from its files (paper_files with "events/", sealed_blocks: the lines a
+    comparison reads). Neither holds a whole journal."""
 
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, source: Path | Mapping[str, bytes]):
+        self.source = source
 
     def __iter__(self) -> Iterator[dict]:
-        for block in journal_blocks(self.path):
+        blocks = journal_blocks(self.source) if isinstance(self.source, Path) else sealed_blocks(self.source)
+        for block in blocks:
             yield from journal_lines(block)[0]
 
 
@@ -597,12 +594,14 @@ type Lines = Iterable[dict] | Reading
 def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exit_code: int | None,
              egress: bytes | None, start_failed: bool = False, oom_killed: bool = False, failures: int = 0,
              path_and_funding: tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]] | None = None,
-             audited: dict | None = None) -> dict:
+             audited: dict | None = None, bars_counted: bool = False) -> dict:
     """seal.json: the run's status with its reasons, and the readings computed once at sealing. A runner killed
     from outside (killed()) ends the run as a stop does: what it journaled stands, its stop reason is KILLED.
     `failures` counts the records of the run's runtime_failures.jsonl; `path_and_funding` is equity_path(lines, ...)
     with the settlements to account (a seal's are the published ones), else the journal's estimate; `audited` is
-    audit()'s result: findings add AUDIT_FINDINGS, reports it could not audit AUDIT_NOT_RUN."""
+    audit()'s result: findings add AUDIT_FINDINGS, reports it could not audit AUDIT_NOT_RUN. `bars_counted`: the
+    caller keeps the missing and late bars as counts (a running Paper run's paper.journal.Journal), so they are not
+    read from the lines (None)."""
     reasons: list[str] = ["START_FAILED"] if start_failed else []
     read = Reading.of(lines, (summary or {}).get("stopped_ns"))
     first, last, started, kinds, orders = read.first, read.last, read.started, read.kinds, read.orders
@@ -684,8 +683,9 @@ def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exi
         "orders_rejected_or_denied": orders.get("OrderRejected", 0) + orders.get("OrderDenied", 0),
         "positions_closed": closed,
         "bars": kinds.get("bar", 0),
-        "missing_bars": missing_bars(read, (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None)),
-        "late_bars": late_bars(read), "protection_gaps": kinds.get("protection_gap", 0),
+        "missing_bars": None if bars_counted else missing_bars(
+            read, (summary or {}).get("stopped_ns") or (last["wall_ns"] if last else None)),
+        "late_bars": None if bars_counted else late_bars(read), "protection_gaps": kinds.get("protection_gap", 0),
         "socket_events": kinds.get("socket", 0), "egress_denied": denied, "unreadable_journal_lines": unreadable,
         "audit": audited,
         "limitations": ["Sandbox settles no funding: equity adds each settlement Binance published, at its rate and "

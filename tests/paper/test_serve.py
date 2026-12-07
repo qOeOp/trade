@@ -234,9 +234,13 @@ class JournalTests(unittest.TestCase):
             found.read(path)
         self.assertEqual((found.bars, found.last_bar_ns), (1, START + MINUTE - 10**6))
         self.assertEqual([item["kind"] for item in found.lines if item["kind"] in ("bar", "position")], ["bar", "position"])
-        with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed:
+        with mock.patch.object(run_journal, "equity_path", wraps=run_journal.equity_path) as computed, \
+                mock.patch.object(run_journal.Reading, "see", autospec=True, side_effect=run_journal.Reading.see) as seen, \
+                mock.patch.object(run_journal, "missing_bars", wraps=run_journal.missing_bars) as missing:
             live = serve.readings(ROW, found)
         self.assertEqual(computed.call_count, 1, "CF-24: the readings and the drawn path share one equity path")
+        self.assertEqual((seen.call_count, missing.call_count), (len(found.lines), 0),
+                         "#4786: one pass over the lines, and no bar counts the Journal keeps read from them")
         sealed = run_journal.readings(ROW, lines, 0, None, None, None)
         self.assertEqual((live["total_return"], live["max_drawdown"], live["fills"], live["missing_bars"]),
                          (sealed["total_return"], sealed["max_drawdown"], sealed["fills"], sealed["missing_bars"]))
