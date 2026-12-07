@@ -15,7 +15,6 @@ import json
 from pathlib import Path
 
 from engine.config import Refusal
-from engine.load import episode_membership
 
 MONTHS = "membership"  # beside the universe file
 
@@ -29,6 +28,7 @@ def month_end_ns(at_ns: int) -> int:
 
 def opening(intervals, start_ns: int, end_ns: int) -> list[tuple[int, int]]:
     """A contract's membership in the universe file from `start_ns` to `end_ns`, the end of the months it holds."""
+    from engine.load import episode_membership  # Nautilus: paper serve reads MONTHS without it (paper.runs.months_due)
     return [(max(low, start_ns), min(high, end_ns)) for low, high in episode_membership(tuple(intervals), None)
             if high > start_ns and low < end_ns]
 

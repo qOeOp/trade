@@ -21,7 +21,7 @@ import time
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
 from live import daily, runs, state
-from market.sources import SYMBOL  # a contract as the market holds it, a non-ASCII coin included
+from engine.config import SYMBOL
 from shared.failures import FAILURES, failure_records
 
 

@@ -20,7 +20,7 @@ from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, Mar
                                    TriggerType)
 from nautilus_trader.trading import Strategy
 
-from engine import (history, klines, membership as membership_months, order_rules, paper, paper_journal, paper_recorder,
+from engine import (history, klines, order_rules, paper, paper_journal, paper_recorder,
                     paper_session, paper_source, realtime, warmup_read)
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
@@ -1122,7 +1122,7 @@ class CadenceTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_instances_keep_membership_from_the_input_start_and_a_non_member_is_refused(self):
         membership = {"BTCUSDT": [[DAY - DAY_NS, DAY + 2 * DAY_NS]], "ETHUSDT": [[DAY - 3 * DAY_NS, DAY - DAY_NS]]}
-        with mock.patch.object(membership_months, "episode_membership", side_effect=lambda intervals, _: intervals):
+        with mock.patch("engine.load.episode_membership", side_effect=lambda intervals, _: intervals):
             reads = {"fetch": mock.Mock(), "read_metrics": mock.Mock(), "entry_terms": mock.Mock()}
             planned = paper.plan(["BTCUSDT"], membership, DAY, DAY, **reads)
             self.assertEqual(list(planned[0].universe_membership), [(DAY, DAY + 2 * DAY_NS)])

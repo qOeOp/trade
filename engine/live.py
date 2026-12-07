@@ -59,7 +59,7 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 
 
-# A USD-M contract as live.configuration takes it (market.sources.SYMBOL ending in USDT), a non-ASCII coin included.
+# A USD-M contract as live.configuration takes it (engine.config.SYMBOL ending in USDT), a non-ASCII coin included.
 CONTRACT = re.compile(r"[^\W_]+USDT\Z")
 
 

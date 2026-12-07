@@ -825,8 +825,8 @@ class HttpTests(unittest.TestCase):
         response = self.get(f"/api/bars?symbol=NOPEUSDT&timeframe=1d&{days}&at={at}")
         self.assertEqual((response.status, json.loads(response.read())["code"]), (400, "UNKNOWN_SYMBOL"))
         # A contract named as the market holds it, a non-ASCII coin included, reaches the product's own check.
-        from market import sources
-        self.assertEqual(serve.SYMBOL.pattern, sources.SYMBOL.pattern)
+        from engine import config
+        self.assertEqual(serve.SYMBOL.pattern, config.SYMBOL.pattern)
         response = self.get(f"/api/bars?symbol=%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT&timeframe=1d&{days}&at={at}")
         self.assertEqual((response.status, json.loads(response.read())["symbol"]), (200, "币安人生USDT"))
         for query in (f"symbol=BTCUSDT&timeframe=1m&{days}&at={at}", f"symbol=BTCUSDT&{days}&at={at}",

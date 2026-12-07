@@ -35,9 +35,9 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from engine.config import EXECUTION_BAR_MINUTES
+from engine.config import EXECUTION_BAR_MINUTES, SYMBOL
 from market import coverage, files, history, instrument, lifecycle, series, universe
-from market.sources import DAY, MINUTE, SYMBOL
+from market.sources import DAY, MINUTE
 from shared import clock
 from shared.refusals import refuse
 

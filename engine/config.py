@@ -52,6 +52,11 @@ def symbol_of(native_id) -> str:
     """The contract symbol of a native ID, a replay episode's SYMBOL-E<n>-PERP.BINANCE included."""
     return str(native_id).split("-", 1)[0]
 
+
+# A contract as the market holds it and replay, Paper and Live take it: letters and digits of any script (a non-ASCII
+# coin included); no separator, quote or underscore
+SYMBOL = re.compile(r"[^\W_]+\Z")
+
 # The runtime source files hashed into the identity: with AUDIT_PATH, the import closure of engine.run,
 # engine.audit and engine.compare, which is all the replay image holds (runtime.image.LAYOUTS and
 # engine/runtime/replay.Dockerfile name the same paths; tests/runtime/test_replay_closure.py keeps them equal).

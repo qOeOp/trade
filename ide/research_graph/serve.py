@@ -122,7 +122,7 @@ CGROUP = Path("/sys/fs/cgroup")
 STATE_KEYS = ("ledger_commit", "gates", "review_every", "unreviewed_trials")
 # `/api/about`'s ledger state (its `behind_seconds` moves with time) is read again after this many seconds or a new head.
 STATUS_SECONDS = 30
-SYMBOL = re.compile(r"[^\W_]+\Z")  # market.sources.SYMBOL: a contract as the market holds it, a non-ASCII coin included
+SYMBOL = re.compile(r"[^\W_]+\Z")  # engine.config.SYMBOL: a contract as the market holds it, a non-ASCII coin included
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")  # a UTC day
 COMMIT = re.compile(r"[0-9a-v]{32}")  # a Dolt commit hash in full
 STALE = timedelta(hours=26)  # market.follow.STALE: a status older than this is a stuck command

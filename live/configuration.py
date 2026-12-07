@@ -8,10 +8,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import re
 
-from engine.config import ACCOUNT_CONTRACT, is_leverage
+from engine.config import ACCOUNT_CONTRACT, SYMBOL, is_leverage
 from engine.live_brake import BRAKE_MAX
 from live import state
-from market.sources import SYMBOL  # a contract named as the market holds it, as replay takes it
 
 
 # A candidate reference, strategy_id@revision (ledger.strategies.parse_ref).

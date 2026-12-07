@@ -284,6 +284,39 @@ def write_months(market: dict, directory: Path, symbols: list[str], after: str) 
     return universe.write_months(market, folder, symbols, after)
 
 
+def months(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
+    """paper months: a running run's new month files (write_months), for its declared contracts after its start month."""
+    with db.connect(profile, "reader") as conn:
+        row = records.read_paper_run(conn, paper_id)
+    return {"paper_id": paper_id, "written": write_months(market, run_dir(profile, paper_id), list(row["symbols"]),
+                                                          f"{row['created_at']:%Y-%m}")}
+
+
+def months_due(market: dict, directory: Path, after: str) -> list[str]:
+    """The months after `after` (YYYY-MM) that the market directory has a universe file of (market.files: one
+    universe_month/<YYYY-MM>.parquet a month) and the run's folder has no month file of: what `paper months` may
+    write, once the latest market day holds them. Read from file names, without loading the market's readers."""
+    from engine.membership import MONTHS
+    root = Path(market.get("root") or "")
+    if not market.get("root") or not root.is_dir():
+        raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
+    held = {path.stem for path in (root / "universe_month").glob("*.parquet")}
+    written = {path.stem for path in (directory / "inputs" / MONTHS).glob("*.json")}
+    return sorted(month for month in held - written if month > after)
+
+
+def defaults(research: db.LedgerProfile, market: dict, candidate: str) -> dict:
+    """paper defaults: the contracts of the candidate's last research replay the current month's universe holds, and
+    the rest (`outside`); `last` None without a research replay."""
+    with db.read_as_of(research) as conn:
+        last = records.last_research_symbols(conn, strategies.read_candidate(conn, candidate)["source_sha256"])
+    if last is None:
+        return {"last": None}
+    now = time.time_ns()
+    absent = outside(selection(market, None, last["symbols"], now)[1]["membership"], last["symbols"], now)
+    return {"last": last | {"symbols": [symbol for symbol in last["symbols"] if symbol not in absent], "outside": absent}}
+
+
 def _terms(market: dict, market_day: str, symbols: list[str]) -> dict:
     """inputs/terms.json: each contract's terms at the market day, which the runner compares with the
     loaded contract (TERMS_CHANGED). A working input, not stored: the market day and contracts give it back."""

@@ -79,12 +79,18 @@ def write(path: Path, lines: list[dict], tail: str = "") -> None:
 
 
 class FootprintTests(unittest.TestCase):
-    def test_the_controller_does_not_load_nautilus(self):
-        # Its import alone held ~62 MiB of the idle controller on the release host; a clean interpreter,
-        # since this suite imports Nautilus itself.
-        loaded = subprocess.run([sys.executable, "-B", "-c", "import paper.serve, sys; print('nautilus_trader' in sys.modules)"],
-                                check=True, capture_output=True, text=True).stdout.strip()
-        self.assertEqual(loaded, "False")
+    def test_the_controller_loads_neither_nautilus_nor_the_markets_readers(self):
+        # Measured in the release image: Nautilus held ~62 MiB of the idle controller, pyarrow, numpy and pandas
+        # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself; then the 15 s
+        # seal pass's check for a run's new months (runs.months_due).
+        heavy = repr({"nautilus_trader", "pyarrow", "numpy", "pandas"})
+        for script in ("import paper.serve", "import pathlib, paper.serve; paper.runs.months_due({'root': '/'}, "
+                                             "pathlib.Path('/'), '2026-11')"):
+            with self.subTest(script=script):
+                loaded = subprocess.run([sys.executable, "-B", "-c", f"{script}; import sys; "
+                                         f"print(sorted(m for m in sys.modules if m in {heavy}))"],
+                                        check=True, capture_output=True, text=True).stdout
+                self.assertEqual(loaded.strip(), "[]")
 
 
 class GateTests(unittest.TestCase):
@@ -117,16 +123,48 @@ class GateTests(unittest.TestCase):
                              (status, {"paper_id": 4, "state": state}))
 
     def test_a_page_start_defaults_to_the_last_replays_current_members_and_names_the_rest(self):
-        daemon = SimpleNamespace(research_profile=None, market=None)
         members = {"BTCUSDT": [[0, 2 ** 63 - 1]], "GONEUSDT": [[0, 1]]}
-        with mock.patch.object(serve.db, "read_as_of"), mock.patch.object(serve.strategies, "read_candidate"), \
-                mock.patch.object(serve.profiles, "market"), \
-                mock.patch.object(serve.records, "last_research_symbols",
+        with mock.patch.object(runs.db, "read_as_of"), mock.patch.object(runs.strategies, "read_candidate"), \
+                mock.patch.object(runs.records, "last_research_symbols",
                                   side_effect=[{"trial_id": 3, "symbols": ["BTCUSDT", "GONEUSDT"]}, None]), \
                 mock.patch.object(runs, "selection", return_value=("d", {"membership": members}, [])):
-            self.assertEqual(serve.Daemon.last_config(daemon, "a@1"),
-                             {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"]})
-            self.assertIsNone(serve.Daemon.last_config(daemon, "a@1"))
+            self.assertEqual(runs.defaults(None, None, "a@1"),
+                             {"last": {"trial_id": 3, "symbols": ["BTCUSDT"], "outside": ["GONEUSDT"]}})
+            self.assertEqual(runs.defaults(None, None, "a@1"), {"last": None})
+        # The controller reads them in a `paper defaults` child: the market's readers stay out of it (#4901).
+        daemon = new_daemon(cli=mock.Mock(return_value={"last": None}), market="m", research="r")
+        self.assertIsNone(daemon.last_config("a@1"))
+        self.assertEqual(daemon.cli.call_args.args, ("defaults", "--candidate", "a@1", "--research-ledger", "r",
+                                                     "--market", "m"))
+
+    def test_a_running_runs_months_are_written_by_a_child_only_once_the_market_has_one_it_lacks(self):
+        with tempfile.TemporaryDirectory() as root:
+            market, directory = Path(root) / "market", Path(root) / "run"
+            (market / "universe_month").mkdir(parents=True)
+            (directory / "inputs" / "membership").mkdir(parents=True)
+            (market / "universe_month" / "2026-11.parquet").touch()
+            daemon = new_daemon(cli=mock.Mock(return_value={}))
+            run = {"paper_id": 4, "created_at": datetime(2026, 11, 3)}
+            clock = [1000.0]
+            with mock.patch.object(serve.profiles, "market", return_value={"root": str(market)}), \
+                    mock.patch.object(runs, "run_dir", return_value=directory), \
+                    mock.patch.object(serve.time, "monotonic", side_effect=lambda: clock[0]):
+                daemon.write_months(run)  # no month after the run's start month
+                (market / "universe_month" / "2026-12.parquet").touch()
+                daemon.write_months(run)
+                daemon.write_months(run)  # the market day does not hold it yet: asked again only MONTHS_SECONDS later
+                clock[0] += serve.MONTHS_SECONDS
+                daemon.write_months(run)
+                (directory / "inputs" / "membership" / "2026-12.json").touch()
+                clock[0] += serve.MONTHS_SECONDS
+                daemon.write_months(run)
+            self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--paper-id", "4")] * 2)
+            # A market directory that is not there is said once, as the in-process read did (MARKET_UNREACHABLE).
+            with mock.patch.object(serve.profiles, "market", return_value={"root": str(Path(root) / "gone")}), \
+                    mock.patch.object(runs, "run_dir", return_value=directory), redirect_stderr(io.StringIO()) as said:
+                daemon.write_months(run)
+                daemon.write_months(run)
+            self.assertEqual(said.getvalue().count("MARKET_UNREACHABLE"), 1)
 
     def test_a_length_that_is_not_plain_digits_is_refused_before_the_daemon(self):
         oversized = b'{"x": "' + b"a" * serve.BODY_LIMIT + b'"}'  # -1 would read it all, past BODY_LIMIT
@@ -203,7 +241,7 @@ class GateTests(unittest.TestCase):
             with self.subTest(body):
                 caught = refused(daemon.start, body, error=serve.Failure)
             self.assertEqual(caught.body["code"], "USAGE_ERROR")
-        # A non-ASCII coin is a contract as replay takes it (market.sources.SYMBOL): it reaches `paper start`.
+        # A non-ASCII coin is a contract as replay takes it (engine.config.SYMBOL): it reaches `paper start`.
         daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
         daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r")
 
