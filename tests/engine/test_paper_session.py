@@ -20,7 +20,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS
 from engine import klines, metrics, paper_session, protection, rest_pace
 from engine.paper_session import Session
-from tests.helpers import refused
+from tests.helpers import order_indexes, refused
 
 
 class Hooks(Strategy):
@@ -257,7 +257,7 @@ class SessionTests(unittest.TestCase):
         for name, found in (("restorable", restorable), *((key, (value,)) for key, value in unrestorable.items())):
             with self.subTest(name), mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
                 session = self.session()
-                cache = SimpleNamespace(orders=lambda found=found: list(found))
+                cache = SimpleNamespace(orders=lambda found=found: list(found), **order_indexes(lambda found=found: list(found)))
                 if name == "restorable":
                     session.cut(cache)
                     session.backend.snapshot.assert_called_once()
@@ -278,14 +278,15 @@ class SessionTests(unittest.TestCase):
                                        clock=SimpleNamespace(timer_names=lambda: timers))
             with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
                 with self.assertRaises(checkpoint.Refusal):
-                    session.cut(SimpleNamespace(orders=list))
+                    session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
         session.backend.snapshot.assert_not_called()
 
     def test_both_id_counters_and_cadence_share_the_native_marker(self):
         session = self.session()
         strategy = self.strategy()
         strategy._paper_cadence = {IID: Cadence(mark_minute=12, next_funding_ns=30), "ETH": Cadence(mark_minute=13)}
-        cache = SimpleNamespace(orders=lambda: [SimpleNamespace(is_closed=True)])
+        closed = [SimpleNamespace(is_closed=True)]
+        cache = SimpleNamespace(orders=lambda: list(closed), **order_indexes(lambda: list(closed)))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
             session.cut(cache)
         session.journal.sync.assert_called_once()
@@ -304,7 +305,7 @@ class SessionTests(unittest.TestCase):
         strategy._paper_user_timers = True
         with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
             with self.assertRaises(checkpoint.Refusal):
-                session.cut(SimpleNamespace(orders=list))
+                session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
         session.backend.snapshot.assert_not_called()
 
     def test_native_stop_cannot_hide_a_source_timer_or_cancelled_order(self):
@@ -313,18 +314,18 @@ class SessionTests(unittest.TestCase):
             strategy = self.strategy()
             strategy.clock.timer_names = lambda: timers
             with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
-                session.before_stop(SimpleNamespace(orders=lambda: orders))
+                session.before_stop(SimpleNamespace(orders=lambda: orders, **order_indexes(lambda: orders)))
                 # Native component shutdown removes timers and may complete cancellation.
                 strategy.clock.timer_names = list
                 with self.assertRaises(checkpoint.Refusal):
-                    session.cut(SimpleNamespace(orders=list))
+                    session.cut(SimpleNamespace(orders=list, **order_indexes(list)))
             session.backend.snapshot.assert_not_called()
 
     def test_sources_and_recorder_start_together_once_every_source_has_warmed(self):
         session = self.session()
         session.ready, session.expected_starts = False, 3
         session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
-            to_dict=lambda: {"calculate_account_state": True}))
+            calculate_account_state=True))
         seen = []
         session.start(lambda: seen.append("recorder"))
         session.start(lambda: seen.append("BTC"))
@@ -375,7 +376,7 @@ class SessionTests(unittest.TestCase):
             session = self.session(saved=saved)
         session.ready, session.expected_starts = False, 1
         session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
-            to_dict=lambda: {"calculate_account_state": True}))
+            calculate_account_state=True))
         seen: list = []
         with mock.patch("engine.paper_session.time.time_ns", return_value=T):
             session.start(lambda: seen.append("BTC"))
@@ -619,7 +620,7 @@ class BackfillTests(unittest.TestCase):
             session = self.recovery(T + MINUTE_NS)
         session.expected_starts, session.warm_at = 1, T + MINUTE_NS
         session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
-            to_dict=lambda: {"calculate_account_state": True}), orders=list, bars=lambda _: None)
+            calculate_account_state=True), orders=list, bars=lambda _: None, **order_indexes(list))
         seen: list = []
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: SimpleNamespace(
                 _warming_state=lambda: {"expected": {}}, _metrics_owed=lambda now: [])}, clear=True), \
@@ -636,7 +637,7 @@ class BackfillTests(unittest.TestCase):
                     session = self.recovery(T + MINUTE_NS)
                 session.expected_starts, session.since = 1, since
                 session.cache = SimpleNamespace(account_for_venue=lambda _: SimpleNamespace(
-                    to_dict=lambda: {"calculate_account_state": True}), orders=list)
+                    calculate_account_state=True), orders=list, **order_indexes(list))
                 found: list = []
                 with mock.patch.dict(strategy_runtime.STRATEGIES, {}, clear=True), \
                         mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
@@ -672,7 +673,7 @@ class BackfillTests(unittest.TestCase):
         strategy._paper_subscriptions = {f"{IID}-1-MINUTE-LAST-EXTERNAL",
                                          f"{IID}-15-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL"}
         session.ready = True
-        cache = SimpleNamespace(bar=lambda _: aggregated(T), orders=list)
+        cache = SimpleNamespace(bar=lambda _: aggregated(T), orders=list, **order_indexes(list))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
             with mock.patch("engine.paper_session.time.time_ns", return_value=T + QUARTER + 1):
                 caught = refused(session.cut, cache, error=checkpoint.Refusal)
@@ -852,7 +853,7 @@ class MetricsRecoveryTests(unittest.TestCase):
             now >= due) else []
         timers = [metrics.TIMER]
         strategy.clock = SimpleNamespace(timer_names=lambda: list(timers), cancel_timer=timers.remove)
-        cache = SimpleNamespace(orders=list)
+        cache = SimpleNamespace(orders=list, **order_indexes(list))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {"BTC": strategy}, clear=True):
             with mock.patch("engine.paper_session.time.time_ns", return_value=due):
                 caught = refused(session.cut, cache, error=checkpoint.Refusal)
@@ -877,8 +878,9 @@ class HeldTests(unittest.TestCase):
 
     @staticmethod
     def cache(positions=("P-1",), orders=None):
-        return SimpleNamespace(orders=lambda: list(orders if orders is not None else [order()]),
-                               positions_open=lambda: list(positions))
+        found = list(orders if orders is not None else [order()])
+        return SimpleNamespace(orders=lambda: list(found), positions_open=lambda: list(positions),
+                               **order_indexes(lambda: list(found)))
 
     def test_a_held_checkpoint_has_no_source_state_and_needs_an_open_position(self):
         source = SimpleNamespace(_paper_held=[], clock=SimpleNamespace(timer_names=lambda: ["a-source-timer"]))
@@ -913,9 +915,9 @@ class HeldTests(unittest.TestCase):
         self.assertTrue(session.held)
         restored = {**saved, "sources": {IID: {"cadence": {}}}, "recorder": {"funding": {}}}
         self.assertFalse(self.session(saved=restored).held, "a recovery-capable source is restored, not held")
-        account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
+        account = SimpleNamespace(calculate_account_state=True)
         session.ready, session.expected_starts, session.warm_at = False, 2, T
-        session.cache = SimpleNamespace(account_for_venue=lambda _: account, orders=list)
+        session.cache = SimpleNamespace(account_for_venue=lambda _: account, orders=list, **order_indexes(list))
         seen: list = []
         with mock.patch("engine.paper_session.time.time_ns", return_value=101):
             session.start(lambda: seen.append("recorder"))
@@ -1060,24 +1062,27 @@ class InterruptionTests(unittest.TestCase):
         runner's stop timer journals the deadline's generic reason instead of theirs. Latched, as `touched` and a
         settlement due since the process started are, no source starts and the runner journals the real reason."""
         reason = "native account initialization did not restore Sandbox calculation mode"
-        for account in (SimpleNamespace(to_dict=lambda: {"calculate_account_state": False}), None):
+        for account in (SimpleNamespace(calculate_account_state=False), None):
             with self.subTest(account=account):
                 session = self.session(saved={"sources": {}, "cut_ns": 0})
                 session.ready, session.expected_starts = False, 2
-                session.cache = SimpleNamespace(account_for_venue=lambda _, found=account: found, orders=list)
+                session.cache = SimpleNamespace(account_for_venue=lambda _, found=account: found, orders=list,
+                                                **order_indexes(list))
                 seen: list = []
                 session.start(lambda: seen.append("recorder"))
                 session.start(lambda: seen.append("BTC"))
                 self.assertEqual((seen, session.ready, session.refused), ([], False, reason))
 
     def test_a_touched_order_starts_no_source_and_leaves_the_refusal_for_the_runner(self):
-        account = SimpleNamespace(to_dict=lambda: {"calculate_account_state": True})
+        account = SimpleNamespace(calculate_account_state=True)
         for bars, refuses in ((QUIET, False), (minutes(*[("98000.0", "100500.0")] * 4), True)):
             with self.subTest(refused=refuses):
                 session = self.session(saved={"sources": {}, "cut_ns": 0})
                 session.ready, session.expected_starts, session.warm_at = False, 2, T
                 session.last_bar, session.downtime = {IID: LAST}, {IID: bars}
-                session.cache = SimpleNamespace(account_for_venue=lambda _: account, orders=lambda: [order()])
+                working = [order()]
+                session.cache = SimpleNamespace(account_for_venue=lambda _: account, orders=lambda: list(working),
+                                                **order_indexes(lambda: list(working)))
                 seen: list = []
                 session.start(lambda: seen.append("recorder"))
                 session.start(lambda: seen.append("BTC"))

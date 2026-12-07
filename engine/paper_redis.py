@@ -140,7 +140,7 @@ class NativeCache:
             expected: dict[str, list[str]] = {key: [] for key in ("accounts", "orders", "positions")}
         else:
             account = cache.account_for_venue(Venue(ACCOUNT_CONTRACT["venue"]))
-            if account and account.to_dict().get("calculate_account_state") is not True:
+            if account and account.calculate_account_state is not True:
                 raise checkpoint.fail("the Sandbox account calculation mode is not initialized")
             expected = {"accounts": self._native([account] if account else []),
                         "orders": self._native(cache.orders()), "positions": self._native(cache.positions())}

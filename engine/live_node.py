@@ -4,7 +4,7 @@ from nautilus_trader.adapters.binance import (
     BinanceEnvironment, BinanceExecutionClientConfig, BinanceExecutionClientFactory, BinanceInstrumentProviderConfig,
     BinanceProductType,
 )
-from nautilus_trader.common import CacheConfig, Environment
+from nautilus_trader.common import Environment
 from nautilus_trader.live import LiveExecutionEngineConfig, LiveRiskEngineConfig, SubmissionRecoveryPolicy
 from nautilus_trader.model import AccountId, ExecAlgorithmId, OmsType
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy
@@ -34,8 +34,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
     binance = NATIVE[manifest["config"]["environment"]]
     builder = node_base("live", manifest["trader_id"], Environment.LIVE,
                         session.catalog() if session.mode == "run" else None, instrument_ids, proxy, binance)
-    builder.with_cache_config(CacheConfig(use_instance_id=False, flush_on_start=False,
-                                          bar_capacity=history.bar_capacity(loaded.warmup if loaded else ())))
+    builder.with_cache_config(history.cache_config(loaded.warmup if loaded else (), flush_on_start=False))
     builder.with_cache_database_factory(cache_config)
     builder.with_load_state(False).with_save_state(False)
     builder.with_exec_engine_config(LiveExecutionEngineConfig(

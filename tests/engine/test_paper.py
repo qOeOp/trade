@@ -27,7 +27,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import READ_WAIT_S, new_paper_session, paper_patch, paper_start, refused
+from tests.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_patch, paper_start, refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 
@@ -528,9 +528,9 @@ class PauseTests(unittest.TestCase):
                         mock.patch.object(order_rules.OrderRules, "cancel_all_orders", self.cancel),
                         mock.patch.dict(paper.strategy_runtime.STRATEGIES, {str(IID): self.source}, clear=True),
                         mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock,
-                                          return_value=SimpleNamespace(orders=lambda: list(self.orders),
-                                                                       orders_open=lambda: list(self.orders),
-                                                                       positions_open=lambda: list(self.positions))),
+                                          return_value=SimpleNamespace(orders_open=lambda: list(self.orders),
+                                                                       positions_open=lambda: list(self.positions),
+                                                                       **order_indexes(lambda: list(self.orders)))),
                         mock.patch.object(paper.checkpoint, "dirty")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -541,21 +541,35 @@ class PauseTests(unittest.TestCase):
                                order_type=getattr(OrderType, kind), trigger_type=TriggerType.DEFAULT)
 
     def test_a_refused_recovery_journals_why_and_stops_without_cancelling_the_restored_orders(self):
+        """A disk refusing the dirty marker, written on the node's timer, stops it as the journal's failure: an
+        OSError out of the timer would end the native dispatch (#4926)."""
         self.orders.append(self.working("ACCEPTED"))
         reason = "O-1 (SELL STOP_MARKET at 99000.0) was touched in the interruption"
-        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")), ready=False,
-                                  refused=reason, restore_deadline=float("inf"), supported=True, held=False,
-                                  saved={"sources": {}}, before_stop=mock.Mock(), try_cut=mock.Mock())
-        handle = self.recorder.handle
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal") as journal:
-            self.recorder.on_stop_timer(None)
-            self.recorder.on_stop_timer(None)
-        self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECOVERY_UNAVAILABLE"])
-        self.assertEqual(journal.call_args_list[0], mock.call("refusal", code="PAPER_RECOVERY_UNAVAILABLE",
-                                                              reason=reason))
-        self.cancel.assert_not_called()
-        handle.stop.assert_called_once()
-        session.try_cut.assert_not_called()
+        for disk_error, stop_reason in ((None, "PAPER_RECOVERY_UNAVAILABLE"),
+                                        (OSError(28, "No space left on device"), "PAPER_JOURNAL_WRITE_FAILED")):
+            with self.subTest(stop_reason=stop_reason):
+                paper_journal.STOP.clear()
+                paper_journal.STOP_REASON.clear()
+                self.cancel.reset_mock()
+                self.recorder.handle, self.recorder.stopping_since = mock.Mock(), None
+                handle = self.recorder.handle
+                paper.checkpoint.dirty.side_effect = disk_error
+                failed = SimpleNamespace(fail=lambda exc: paper_journal.request_stop(paper.JOURNAL_WRITE_FAILED))
+                session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")),
+                                          ready=False, refused=reason, restore_deadline=float("inf"), supported=True,
+                                          held=False, saved={"sources": {}}, before_stop=mock.Mock(),
+                                          try_cut=mock.Mock())
+                with mock.patch.object(paper_journal, "SESSION", session), \
+                        mock.patch.object(paper_journal, "JOURNAL", failed), paper_patch("journal") as journal:
+                    self.recorder.on_stop_timer(None)
+                    self.recorder.on_stop_timer(None)
+                self.assertEqual(paper_journal.STOP_REASON, [stop_reason])
+                if disk_error is None:
+                    self.assertEqual(journal.call_args_list[0], mock.call(
+                        "refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=reason))
+                self.cancel.assert_not_called()
+                handle.stop.assert_called_once()
+                session.try_cut.assert_not_called()
 
     def test_a_recovery_refused_at_its_deadline_stays_refused_for_a_start_that_completes_later(self):
         """A holder's read or a warm-up that ends after the deadline must not start anything: the run is already

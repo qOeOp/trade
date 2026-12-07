@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from nautilus_trader.common import DataActor
+from nautilus_trader.common import CacheConfig, DataActor
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
 
@@ -560,6 +560,13 @@ class WarmupActor(DataActor):
             source._warming_failed("WARMUP_NOT_ADJACENT", f"{iid}: the first live minute after {utc(at)} closed at "
                                                          f"{utc(bar.ts_event + warmup.MILLISECOND_NS)}")
 
+
+
+def cache_config(declared, **options) -> CacheConfig:
+    """Paper's and Live's native cache. It keeps one quote, trade, mark, index price and funding update a contract:
+    their streams tick every second and nothing reads past the newest (a source sees marks and funding through its
+    callbacks, engine.cadence), so the default 10,000 held about 1.9 MiB a contract that no one read (#4915)."""
+    return CacheConfig(use_instance_id=False, tick_capacity=1, bar_capacity=bar_capacity(declared), **options)
 
 
 def bar_capacity(declared) -> int:

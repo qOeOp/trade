@@ -65,6 +65,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import history, klines, metrics, paper_checkpoint as checkpoint, paper_terms, rest_pace, warmup
 from engine import strategy as strategy_runtime
+from engine.order_rules import unclosed
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 
@@ -344,10 +345,10 @@ class Session:
             account = self.cache.account_for_venue(Venue(ACCOUNT_CONTRACT["venue"]))
             if self.missed_settlement():  # one due since the process started: the node already runs the source
                 self.refused = "recovery crossed an unobserved funding settlement; the original point is retained"
-            elif account is None or account.to_dict().get("calculate_account_state") is not True:
+            elif account is None or account.calculate_account_state is not True:
                 self.refused = "native account initialization did not restore Sandbox calculation mode"
             elif self.saved:
-                self.refused = touched(self.cache.orders(), self.downtime, self.last_bar, self.warm_at)
+                self.refused = touched(unclosed(self.cache, {}), self.downtime, self.last_bar, self.warm_at)
             if self.refused:
                 return
             for callback in self.starts:
@@ -676,7 +677,7 @@ class Session:
 
     @staticmethod
     def _restorable(cache) -> None:
-        found = next(filter(None, map(unrestorable, cache.orders())), None)
+        found = next(filter(None, map(unrestorable, unclosed(cache, {}))), None)
         if found:
             raise checkpoint.fail(f"an order cannot be restored from the checkpoint: {found}")
 
@@ -684,7 +685,7 @@ class Session:
         self.stopped_ns = time.time_ns()
         # Native component stop cancels clocks. Checking only after node.run returned
         # would hide a user timer which existed when the pause was requested.
-        found = next(filter(None, map(unrestorable, cache.orders())), None)
+        found = next(filter(None, map(unrestorable, unclosed(cache, {}))), None)
         if found:
             self.pause_error = f"the pause had an order that cannot be restored ({found}); its original state is retained"
         if paper_terms.QUEUE:  # the source sent it, the venue never had it: no checkpoint can hold it
