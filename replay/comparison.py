@@ -62,9 +62,7 @@ import json
 from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
-from engine.history import bucket_end
 from engine.kline_events import LATE_NS, received
-from engine.order_rules import ENTRY_EQUITY_MULTIPLE
 from ledger import metrics
 from replay.rows import Contracts, Sent
 from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences, price_places,
@@ -431,6 +429,7 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
 def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
     """Per contract, the aggregated bars its source received late (late_aggregate rows) whose bucket ends in (start,
     end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
+    from engine.history import bucket_end  # Nautilus, loaded where a comparison runs, not by paper serve (FORMAT)
     found: dict[str, list[tuple[int, str, int]]] = {}
     for row in rows:
         closed = bucket_end(row["bar_type"], row["ts_event"])
@@ -576,6 +575,7 @@ def _unbooked_size(group: Mapping, unbooked: Iterable[Mapping], step: Decimal | 
     equity-sized entry: larger on the run's side after a cost (negative funding), smaller after income, by no more
     notional than an entry of at most ENTRY_EQUITY_MULTIPLE times equity moves with it, plus one quantity step of
     rounding (`step`, the contract's size increment; unknown, None). Else None."""
+    from engine.order_rules import ENTRY_EQUITY_MULTIPLE  # Nautilus, as late_aggregates
     row = group["orders"][group["first"]] if group["stage"] == "decision" and group.get("first") is not None else None
     if (row is None or step is None or row["class"] != "quantity" or row["role"] != "entry"
             or None in (row["run"]["qty"], row["replay"]["qty"])):
