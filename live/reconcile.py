@@ -5,7 +5,10 @@ Live starts a run only for a candidate with a reconciled Paper run (#3894 moved 
 sealed, complete run (ledger.run_journal.verdict) of the same source on the same contracts, whose image runs Live's replay code (live.admission.replay_code), not held after an
 interruption (paper.compare.held_since), whose `paper compare` on the archive (never the preliminary REST overlay) has
 at least one order group that agrees with its replay, no group whose difference is `unexplained`, no look-ahead suspect
-and no unexplained equity minute (`unreconciled`). Leverage need not match, and no duration is required.
+and no unexplained equity minute, and whose compared window crosses at least BOUNDARIES UTC day boundaries with
+BOUNDARY_SETTLED_NS after the last (`unreconciled`; Gate A, docs/plans/paper-parity-gates-20261207.zh.md: a decision
+on a daily bar is made after its boundary, the first on state the warm-up built and the second on state built live).
+Leverage need not match.
 
 Nothing is stored. The serving control derives it in the background (`Reconciliation`): it lists the matching runs in
 the Paper database through its reader profile and compares each in a child container of its own image (`live
@@ -30,6 +33,7 @@ from urllib.parse import quote
 from deploy.release_host import printed_refusal
 from engine.live_errors import LiveRefusal
 from ledger import db
+from shared import clock
 from shared.errors import Refusal
 from shared.http import UnixConnection
 from live import admission, configuration, daily, runs, state
@@ -39,6 +43,22 @@ TMP = "paper-compare-tmp"
 LOCK = "paper-compare.lock"
 UNCOVERED = "the market does not cover the run's minutes yet"
 NOT_READ = "the serving Live control has not finished comparing this candidate's Paper runs"
+DAY_NS = 86_400 * 10**9
+BOUNDARIES = 2
+BOUNDARY_SETTLED_NS = 600 * 10**9  # the daily bar reaches the source 5 s after its boundary, its orders after it
+
+
+def boundaries(window: object) -> int | None:
+    """How many UTC day boundaries a comparison's window ({start, end} UTC text) crosses with BOUNDARY_SETTLED_NS of
+    it left after each; None for a window it cannot read."""
+    if not isinstance(window, dict):
+        return None
+    try:
+        start, end = clock.utc_ns(window["start"]), clock.utc_ns(window["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    first = start // DAY_NS * DAY_NS + DAY_NS
+    return max(0, (end - BOUNDARY_SETTLED_NS - first) // DAY_NS + 1)
 
 
 class ComparisonFailed(Exception):
@@ -65,6 +85,12 @@ def unreconciled(result: Mapping) -> str | None:
         # An explained first difference makes every later one its consequence, whatever its size (#3625): a run that
         # never agrees shows nothing about how it trades.
         return "no order group agrees with the replay's"
+    crossed = boundaries(result.get("window"))
+    if crossed is None or crossed < BOUNDARIES:
+        return (f"the run's compared window crosses {crossed if crossed is not None else 'no readable'} UTC day "
+                f"boundaries; Live needs a Paper run over {BOUNDARIES}, each followed by "
+                f"{BOUNDARY_SETTLED_NS // 60 // 10**9} minutes (a source deciding less often than daily needs as many "
+                "of its own boundaries)")
     return None
 
 

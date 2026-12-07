@@ -60,7 +60,9 @@ not, so the wallet is read while Paper runs): a sealed run whose status is
 `complete`, of the same `source_sha256` on the same contract set, whose image reports Live's replay code, not held after
 an interruption, whose `paper compare` on the archive (never the preliminary REST minutes) has at least one order
 group that agrees with its replay, no group of cause `unexplained`, no look-ahead suspect and no unexplained equity
-minute. Leverage need not match and no duration is required. Nothing is stored: the serving control lists the runs through the Paper reader profile
+minute, and whose compared window crosses two UTC day boundaries, each with ten minutes after it (Gate A,
+`docs/plans/paper-parity-gates-20261207.zh.md`: #4825 parted Paper from its replay at the first daily rebalance).
+Leverage need not match. Nothing is stored: the serving control lists the runs through the Paper reader profile
 each release writes beside the research reader (`profiles/paper.json`) and compares each in a child container of its
 own image (`live paper-compare`), keeping the answer in memory, so a restart derives it again. A run's first start runs
 in `live web-command` and, before any key or container, asks the serving control over its socket

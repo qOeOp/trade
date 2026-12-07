@@ -26,6 +26,7 @@ SOURCE = "5" * 64
 def comparison(**changes) -> dict:
     """A comparison.json that reconciles, with `changes`."""
     value = {"data_source": "archive", "preliminary": None, "replay": {"status": "passed"},
+             "window": {"start": "2026-12-05T16:24:00Z", "end": "2026-12-07T00:10:00Z"},
              "summary": {"groups": 2, "look_ahead_suspects": 0, "equity_unexplained_minutes": 0},
              "groups": [{"class": "same"}, {"class": "differs", "cause": "consequence"}]}
     for key, item in changes.items():
@@ -42,6 +43,8 @@ def config(directory: Path) -> configuration.Configuration:
 class BarTests(unittest.TestCase):
     def test_only_an_archive_comparison_with_orders_and_nothing_unexplained_reconciles(self):
         self.assertIsNone(reconcile.unreconciled(comparison()))
+        self.assertEqual(reconcile.boundaries({"start": "2026-12-06T00:00:00Z", "end": "2026-12-08T00:10:00Z"}), 2,
+                         "a run started on a boundary has not crossed it")
         for changes, reason in (
                 ({"data_source": "rest", "preliminary": {"minutes": 3}}, "preliminary"),
                 ({"replay": {"status": "invalid"}}, "did not pass"),
@@ -51,7 +54,11 @@ class BarTests(unittest.TestCase):
                 ({"groups": [{"class": "differs", "cause": "late_bar"}, {"class": "differs", "cause": "consequence"}]},
                  "no order group agrees"),
                 ({"summary": {"look_ahead_suspects": 1}}, "look-ahead"),
-                ({"summary": {"equity_unexplained_minutes": 4}}, "4 equity minute")):
+                ({"summary": {"equity_unexplained_minutes": 4}}, "4 equity minute"),
+                # Gate A: two UTC day boundaries, each with ten minutes after it (#4825 parted at the first).
+                ({"window": {"start": "2026-12-06T16:24:00Z", "end": "2026-12-07T23:59:00Z"}}, "crosses 1 UTC day"),
+                ({"window": {"start": "2026-12-05T16:24:00Z", "end": "2026-12-07T00:09:59Z"}}, "crosses 1 UTC day"),
+                ({"window": None}, "no readable")):
             with self.subTest(changes=changes):
                 self.assertIn(reason, reconcile.unreconciled(comparison(**changes)))
 
