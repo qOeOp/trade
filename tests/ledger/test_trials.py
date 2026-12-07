@@ -12,7 +12,7 @@ import unittest
 
 from ledger import db, evidence, execution, problems, strategies, trials
 from shared.refusals import refuse
-from tests.ledger.dolt import (BINARY, IDENTITY, RUNTIME, SKIP, SYMBOLS, Service, binder, context, coverage,
+from tests.ledger.dolt import (ACCOUNT, BINARY, IDENTITY, RUNTIME, SKIP, SYMBOLS, Service, binder, context, coverage,
                                grid_point, select_line, sha, source, window)
 from tests.helpers import refused
 
@@ -189,3 +189,47 @@ class OpenTrialTests(unittest.TestCase):
 
         self.assertEqual(refused(db.write, self.conn, "probe", {"start": opened["trial_id"]}, "evidence_bundle",
                                  again).code, "BUNDLE_EXISTS")
+
+    def test_reverse_completion_and_equal_timestamps_use_result_commit_order(self):
+        # Its own ledger: the timestamp tie below replaces the run_sealed trigger.
+        profile = self.service.ledger("result-id")
+        conn = db.connect(profile, "writer")
+        self.addCleanup(conn.close)
+        data = source("result identity")
+        strategies.publish_candidate(profile, data, "result", "Fixture", "identity fixture")
+        line = select_line(conn, "result@1", "result-line", data)["line_id"]
+
+        def receipt(export: str) -> bytes:
+            return coverage(export_content_sha256=export * 64, effective_config={
+                "runtime_contract": IDENTITY["runtime_contract"], **window(), "execution_bar_minutes": 1440,
+                "symbols": list(SYMBOLS), "account": dict(ACCOUNT)})
+
+        def opened(export: str):
+            registration = grid_point(conn, line, data, receipt(export))
+            return trials.open_trial(conn, "research", sha(data), RUNTIME, receipt(export), window(), context(data),
+                                     binder(line, registration))["trial_id"]
+
+        def seal(trial_id):
+            def insert(conn, op):
+                conn.rows("INSERT INTO run (trial_id, fingerprints, op_id) VALUES (%s, '{}', %s)", (trial_id, op))
+                return {"trial_id": trial_id}
+            return db.write(conn, "seal_fixture", {"trial_id": trial_id}, "run", insert)["commit"]
+
+        first = opened("e")
+        second = opened("f")
+        # Deterministically force a timestamp tie only in this disposable fixture. Production
+        # retains its server-time trigger; neither timestamps nor launch IDs order these results.
+        self.service.sql(profile, "DROP TRIGGER run_sealed")
+        self.service.sql(profile, "CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET "
+                                  "NEW.created_at = '2026-01-01', "
+                                  "NEW.sealed_seq = (SELECT seq FROM ledger_head WHERE singleton = 1)")
+        self.service.sql(profile, "CALL DOLT_COMMIT('-a', '-m', 'test timestamp tie')")
+        self.assertIsNone(trials.latest_research(conn, sha(data)))
+        second_commit = seal(second)
+        self.assertEqual(trials.latest_research(conn, sha(data)), second)
+        seal(first)
+        self.assertLess(first, second)
+        self.assertEqual(trials.latest_research(conn, sha(data)), first)
+        self.assertEqual(len(conn.rows("SELECT DISTINCT created_at FROM run")), 1)
+        with db.read_as_of(profile, second_commit) as pinned:
+            self.assertEqual(trials.latest_research(pinned, sha(data)), second)
