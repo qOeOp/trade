@@ -647,9 +647,9 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
         if SHUTDOWN or strategy_runtime.BREACHES:
             return consumed
         start = end
-    # The delayed build of the buckets that end at the last event (engine.history.BUILD_DELAY_US), as Paper and
-    # Live, whose clocks run on, deliver it.
-    engine.run(last, last + history.BUILD_DELAY_US * 1000, RUN_ID, True)
+    # The delayed build (engine.history.BUILD_DELAY_US) of the buckets that end at the minute of the last event (a
+    # one-minute bar is stamped 1 ms before it), which Paper and Live, whose clocks run on, deliver.
+    engine.run(last, -(-last // MINUTE_NS) * MINUTE_NS + history.BUILD_DELAY_US * 1000, RUN_ID, True)
     engine.end()
     return consumed
 

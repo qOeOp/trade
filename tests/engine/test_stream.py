@@ -611,6 +611,13 @@ class StreamTests(unittest.TestCase):
         expected = sum(sum(value for key, value in row["counts"].items() if key != "daily") for row in rows)
         self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
         self.assertTrue(node["fills"] and any(item[0] == "close" for item in node["seen"]["CCCUSDT-E1-PERP.BINANCE"]))
+        # BacktestNode stops at the last event; the stream runs on to the build delay after its minute, as Paper's and
+        # Live's clocks do, and only that adds the quarter bars of the buckets ending there.
+        extra = {key: seen[len(node["seen"][key]):] for key, seen in streamed["seen"].items()}
+        self.assertTrue(any(extra.values()))
+        self.assertEqual({item[:2] for items in extra.values() for item in items},
+                         {("bar", f"{key}-15-MINUTE-LAST-INTERNAL") for key, items in extra.items() if items})
+        streamed["seen"] = {key: seen[:len(node["seen"][key])] for key, seen in streamed["seen"].items()}
         for key in ("orders", "fills", "positions", "account", "seen", "observer"):
             with self.subTest(key=key):
                 self.assertEqual(streamed[key], node[key])

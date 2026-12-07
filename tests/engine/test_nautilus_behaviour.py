@@ -68,7 +68,7 @@ class Script(Strategy):
 
 
 def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrument=INSTRUMENT, build_delay=0,
-           script=Script, algorithm=None, commander=None, streamed=False):
+           script=Script, algorithm=None, commander=None, streamed=False, early_ns=0):
     """(fills as (side, quantity, price), orders as (type, status, quantity), the source) of a replay of `bars` flat
     one-minute bars of `volume`."""
     account = ACCOUNT_CONTRACT
@@ -87,8 +87,8 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
         source = script(act)
         engine.add_strategy(source)
         prices = [Price.from_str(value) for value in FLAT]
-        data = [Bar(BAR_TYPE, *prices, Quantity.from_str(volume), START + index * BAR_NS, START + index * BAR_NS)
-                for index in range(1, bars + 1)]
+        data = [Bar(BAR_TYPE, *prices, Quantity.from_str(volume), START + index * BAR_NS - early_ns,
+                    START + index * BAR_NS - early_ns) for index in range(1, bars + 1)]
         if streamed:
             stream(engine, data, 4)
         else:
@@ -285,11 +285,13 @@ class AggregationTests(unittest.TestCase):
                          [5 * minute + delay_ns, 10 * minute + delay_ns])
 
     def test_the_replays_stream_builds_the_bucket_that_ends_at_its_last_bar_as_paper_does(self):
-        """A run without the build delay's tail ends at its last bar and never builds that bucket (#4825)."""
-        delay_ns = history.BUILD_DELAY_US * 1000
-        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US)[2].aggregated, [5 * BAR_NS + delay_ns])
-        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US, streamed=True)[2].aggregated,
-                         [5 * BAR_NS + delay_ns, 10 * BAR_NS + delay_ns])
+        """A run without the build delay's tail ends at its last bar and never builds that bucket (#4825); Binance's
+        minutes are stamped 1 ms before the minute."""
+        delay_ns, early_ns = history.BUILD_DELAY_US * 1000, 1_000_000
+        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US, early_ns=early_ns)[2].aggregated,
+                         [5 * BAR_NS + delay_ns])
+        self.assertEqual(replay(bars=10, build_delay=history.BUILD_DELAY_US, streamed=True, early_ns=early_ns)[2]
+                         .aggregated, [5 * BAR_NS + delay_ns, 10 * BAR_NS + delay_ns])
 
 
 class MarginTests(unittest.TestCase):
