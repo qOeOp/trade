@@ -26,10 +26,11 @@ BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose Docker runs in a VM)
 MEMINFO = Path("/proc/meminfo")
 # A Live daily comparison (live/daily.py) runs while a Live run runs: a child container of the control's image, which
-# replays the run in a stage container. The child peaked at LIVE_CHILD_PEAK_MIB (docs/plans/derived-host-limits-
-# 20261208.zh.md); the stage as runtime.container.stage_peak measured, for as many contracts as the Live runner's limit
-# holds by runner_memory's model and LIVE_COMPARE_MONTHS months of them. Both times SAFETY.
-LIVE_CHILD_PEAK_MIB = 384
+# replays the run in a stage container. The child is not measured yet, so it counts at its hard limit
+# (LIVE_CHILD_MIB, live/daily.py MEMORY; docs/plans/derived-host-limits-20261208.zh.md); the stage as
+# runtime.container.stage_peak measured, times SAFETY, for as many contracts as the Live runner's limit holds by
+# runner_memory's model and LIVE_COMPARE_MONTHS months of them.
+LIVE_CHILD_MIB = 2048
 LIVE_COMPARE_MONTHS = 3
 SAFETY = 1.5
 
@@ -65,12 +66,12 @@ def host_memory() -> dict[str, int] | None:
 
 
 def live_reserve(live_runner_limits: list[int]) -> int:
-    """What a Live daily comparison takes in MiB while any of these Live runners runs (LIVE_CHILD_PEAK_MIB)."""
+    """What a Live daily comparison takes in MiB while any of these Live runners runs (LIVE_CHILD_MIB)."""
     if not live_runner_limits:
         return 0
     contracts = max(0, max(live_runner_limits) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
     stage = container.stage_peak(contracts, LIVE_COMPARE_MONTHS * contracts, 0) // 2**20
-    return -(-int(SAFETY * (LIVE_CHILD_PEAK_MIB + stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
+    return -(-(LIVE_CHILD_MIB + int(SAFETY * stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
 
 
 def shortfall(need: int, state: dict) -> str | None:

@@ -242,8 +242,10 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(memory.live_reserve([]), 0)
         contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
         stage = container.stage_peak(contracts, memory.LIVE_COMPARE_MONTHS * contracts, 0) / 2**20
-        self.assertGreaterEqual(memory.live_reserve([1024, 2048]), memory.SAFETY * (memory.LIVE_CHILD_PEAK_MIB + stage))
+        self.assertGreaterEqual(memory.live_reserve([1024, 2048]), memory.LIVE_CHILD_MIB + memory.SAFETY * stage)
         self.assertEqual(memory.live_reserve([2048]) % memory.RUNNER_STEP_MIB, 0)
+        from live import daily
+        self.assertEqual(memory.LIVE_CHILD_MIB, memory.mib(daily.MEMORY), "the child counts at its hard limit")
 
     def test_a_run_beyond_the_hosts_room_or_the_budget_is_refused_with_its_numbers(self):
         headroom = release_host.RELEASE_MEMORY_MIB
