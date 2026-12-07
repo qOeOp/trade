@@ -41,3 +41,7 @@ class CompleteProfitTests(unittest.TestCase):
         found = profit.account_bridge([self.closed, {**self.open, "open_unrealized": None}], 100, 115, self.audit)
         self.assertTrue(found["reason"].startswith("OPEN_MARK_MISSING"))
         self.assertTrue(all(value is None for value in found["values"].values()))
+        found = profit.account_bridge([self.closed, {**self.open, "funding": None}], 100, 115, self.audit)
+        self.assertTrue(found["reason"].startswith("CYCLE_COST_MISSING"))
+        found = profit.account_bridge([self.closed, self.open], 100, None, self.audit)
+        self.assertTrue(found["reason"].startswith("ACCOUNT_UNKNOWN"))
