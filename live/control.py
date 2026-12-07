@@ -360,6 +360,12 @@ def execute(config: configuration.Configuration, action: str, target: str | None
             code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
             return (503 if code == "LIVE_RELEASE_UNAVAILABLE" else 502 if code == "LIVE_NOTIFY_TELEGRAM"
                     else 400 if isinstance(exc, LiveRefusal) else 500), error(code)
+    if action == "history":  # a read, not an operation: no request ID, account lock or release admission
+        try:
+            return 200, {"ok": True, "data": history_view(config, configuration.text(target, configuration.CANDIDATE))}
+        except Exception as exc:
+            code = exc.code if isinstance(exc, LiveRefusal) else "LIVE_RECORD_UNAVAILABLE"
+            return (404 if code == "LIVE_SOURCE_MISSING" else 503), error(code)
     request_id = body.get("request_id") if isinstance(body, dict) else None
     try:
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):

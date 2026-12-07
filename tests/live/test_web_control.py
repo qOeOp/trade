@@ -413,10 +413,13 @@ class LiveWebControlTests(unittest.TestCase):
             decided = {"state": "falsified", "line": "line-a", "candidate": "example@2", "judged_on": "holdout",
                        "missing": []}
             with patch.object(control.admission, "history", return_value=decided) as history:
-                status, body = self.call("GET", "/api/live/candidates/example/2/history")
+                status, body = self.execute("history", "example@2", {})
             self.assertEqual((status, body["data"]), (200, {**decided, "research_at": self.HEAD}), body)
             self.assertEqual(history.call_args.args[1:], (self.HEAD, self.origin()["source_sha256"],
                                                           self.config.market_root), "the head preparation reads")
+            self.read_candidate.side_effect = refuse("UNKNOWN_CANDIDATE", "no candidate example@9")
+            self.assertEqual(self.execute("history", "example@9", {})[0], 404)
+            self.read_candidate.side_effect = None
             status, body = self.call("GET", "/api/live/candidates/example/2/evidence/3/BTCUSDT")
             self.assertEqual(status, 503, "only the serving control reads evidence")
             evidence = control.Evidence()
@@ -435,6 +438,17 @@ class LiveWebControlTests(unittest.TestCase):
                 serve.read(self.config, "/api/live/candidates/example/2/evidence/3/"
                            "%E5%B8%81%E5%AE%89%E4%BA%BA%E7%94%9FUSDT,BTCUSDT", evidence=evidence)
             self.assertEqual(asked.call_args.args[1][2], ("币安人生USDT", "BTCUSDT"))
+
+    def test_the_history_test_is_read_in_a_child_process_not_the_control(self):
+        # #4840: read in the control, the closing history test OOM-killed the 768 MiB Live container.
+        with patch.object(control.admission, "history", side_effect=AssertionError("history read in the control")), \
+                patch.object(serve.subprocess, "run", wraps=serve.subprocess.run) as child:
+            status, body = self.call("GET", "/api/live/candidates/example/2/history")  # the real child: no ledger here
+        self.assertEqual((status, body["error"]["code"]), (503, "LIVE_RECORD_UNAVAILABLE"), body)
+        self.assertIn("history", child.call_args.args[0])
+        with patch.object(serve, "command", return_value=(200, {"ok": True, "data": {}})) as command:
+            self.assertEqual(self.call("GET", "/api/live/candidates/example/2/history")[0], 200)
+        self.assertEqual(command.call_args.args[1:3], ("history", "example@2"))
 
     def test_maintenance_inspects_existing_runs_without_relaunch_or_credentials(self):
         with state.serialized(self.root):
