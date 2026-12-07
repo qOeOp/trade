@@ -434,6 +434,8 @@ class SubscriptionTests(unittest.TestCase):
                 f"{INSTRUMENT_ID}-1-WEEK-LAST-INTERNAL@1-MINUTE-EXTERNAL")),
             "mid bars": lambda s: s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-MID-EXTERNAL")),
             "native trades": lambda s: s.subscribe_trades(INSTRUMENT_ID),
+            "instrument request": lambda s: s.request_instrument(INSTRUMENT_ID),  # #4917: not on a hand-kept list
+            "signal": lambda s: s.subscribe_signal("signal"),
         }.items():
             with self.subTest(name=name):
                 breaches, _ = replay({"start": step})
