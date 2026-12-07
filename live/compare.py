@@ -24,7 +24,8 @@ realized and open profit) plus that funding.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, UTC
 from decimal import Decimal
 import gzip
@@ -51,16 +52,38 @@ ORDER_EVENTS = "order_events.jsonl.gz"
 # how the run's path behaved, never that Live and the replay agree.
 DEMO_NOTE = "Binance Demo Trading: its prices and funding are not the archive's; this is no evidence of consistency"
 
-def _lines(path: Path) -> list[dict]:
+def _rows(path: Path) -> Iterator[dict]:
     if not path.is_file():
-        return []
-    found = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        try:
-            found.append(json.loads(raw))
-        except ValueError:
-            continue  # a torn last line of a stopped process
-    return found
+        return
+    with path.open(encoding="utf-8") as stream:  # its writers' json escapes every line break but the last
+        for raw in stream:
+            try:
+                yield json.loads(raw)
+            except ValueError:
+                continue  # a torn last line of a stopped process
+
+
+def _lines(path: Path) -> list[dict]:
+    return list(_rows(path))
+
+
+class Market(Iterable[dict]):
+    """The evidence pack's market rows that pass every test in `kept`, read again from its file on each pass over them:
+    a comparison holds one row at a time, never the pack's market (#4826; replay.comparison keeps a run's bars and kline
+    events on disk, a contract at a time: #4783)."""
+
+    def __init__(self, path: Path, kept: tuple[Callable[[Mapping], bool], ...] = ()):
+        self.path, self.kept = path, kept
+
+    def where(self, test: Callable[[Mapping], bool]) -> Market:
+        return Market(self.path, (*self.kept, test))
+
+    def __iter__(self) -> Iterator[dict]:
+        return (row for row in _rows(self.path) if all(test(row) for test in self.kept))
+
+
+def _where(rows: Iterable[dict], test: Callable[[Mapping], bool]) -> Iterable[dict]:
+    return rows.where(test) if isinstance(rows, Market) else [row for row in rows if test(row)]
 
 
 def _reports(evidence: Path) -> Path | None:
@@ -71,8 +94,8 @@ def _reports(evidence: Path) -> Path | None:
 
 
 def read_pack(directory: Path) -> dict:
-    """{manifest, source, events (the journal), market (the evidence rows), reports (path or None), orders (native
-    order events)} of one Live run."""
+    """{manifest, source, events (the journal), market (the evidence rows, a Market), reports (path or None), orders
+    (native order events)} of one Live run."""
     inputs, out = directory / "inputs", directory / "out"
     try:
         manifest = json.loads((inputs / "manifest.json").read_text(encoding="utf-8"))
@@ -88,7 +111,7 @@ def read_pack(directory: Path) -> dict:
             orders = [json.loads(raw) for raw in stream]
     else:  # no process wrote its reports: the order events its source received
         orders = [row["native"] for row in events if row.get("event") == "order" and isinstance(row.get("native"), dict)]
-    return {"manifest": manifest, "source": source, "events": events, "market": _lines(out / EVIDENCE / MARKET),
+    return {"manifest": manifest, "source": source, "events": events, "market": Market(out / EVIDENCE / MARKET),
             "reports": reports, "orders": orders, "out": out}
 
 
@@ -141,7 +164,7 @@ def segment(pack: Mapping, number: int | None) -> tuple[dict, dict]:
             row["result"] = shared.text(Decimal(row["result"]) - inherited)
     initialized = {event["client_order_id"] for event in pack["orders"] if event.get("type") == "OrderInitialized"
                    and item["start"] <= (event.get("ts_init") or 0) and (until is None or event["ts_init"] < until)}
-    return ({**pack, "events": lines, "market": [row for row in pack["market"] if inside(row.get("wall_ns"))],
+    return ({**pack, "events": lines, "market": _where(pack["market"], lambda row: inside(row.get("wall_ns"))),
              "orders": [event for event in pack["orders"] if event.get("client_order_id") in initialized]},
             {"number": number, "of": len(found)})
 
@@ -154,7 +177,7 @@ def cut(pack: Mapping, until: int) -> dict:
         return ns is None or ns < until
 
     events = [row for row in pack["events"] if before(row, "minute_ns", "observed_ns")]
-    return {**pack, "events": events, "market": [row for row in pack["market"] if before(row, "ts_event", "wall_ns")],
+    return {**pack, "events": events, "market": _where(pack["market"], lambda row: before(row, "ts_event", "wall_ns")),
             "orders": [event for event in pack["orders"] if before(event, "ts_init", "ts_event")]}
 
 
@@ -166,9 +189,9 @@ def window(pack: Mapping) -> tuple[int, int]:
     if warmed is None:
         raise refuse("LIVE_COMPARE_EMPTY", "the run's journal has no warm-up: its source never started",
                      missing=("warmup",))
-    closes = [row["ts_event"] for row in pack["market"] if row.get("kind") == "bar"]
     start = warmed["at_ns"]
-    end = max(closes, default=start) + shared.MILLISECOND_NS
+    end = max((row["ts_event"] for row in pack["market"] if row.get("kind") == "bar"), default=start) \
+        + shared.MILLISECOND_NS
     if end <= start + shared.MINUTE_NS:
         raise refuse("LIVE_COMPARE_EMPTY", "the run's source received no whole minute", missing=("bars",))
     return start, end
@@ -197,12 +220,28 @@ def _fees(snapshot: Mapping, symbols: list[str]) -> dict:
 
 
 def journal(pack: Mapping, start: int) -> list[dict]:
-    """The pack as a Paper journal's lines, for ledger.run_journal's funding: the start, each contract's one-minute bars and
-    the position events, in the order they were written."""
-    rows = [(row.get("wall_ns") or 0, row) for row in pack["market"] if row.get("kind") == "bar"]
-    rows += [(row.get("observed_ns") or 0, {**row["native"], "kind": "position"}) for row in pack["events"]
-             if row.get("event") == "position" and isinstance(row.get("native"), dict)]
-    return [{"kind": "started", "input_start_ns": start}] + [line for _, line in sorted(rows, key=lambda item: item[0])]
+    """The pack as a Paper journal's lines, for ledger.run_journal's funding: the start, and the position events in the
+    order they were written (by observed_ns), each after a bar line for each contract whose latest close moved since the
+    one before: that close, the latest of the bars written at or before it (wall_ns), which is all a position event
+    reads of the bars (run_journal.Positions); the rest of the bars after the last. One pass over the bars, holding a
+    close per contract and position event, not the bars (#4826)."""
+    positions = sorted(((row.get("observed_ns") or 0, {**row["native"], "kind": "position"}) for row in pack["events"]
+                        if row.get("event") == "position" and isinstance(row.get("native"), dict)),
+                       key=lambda item: item[0])
+    observed = [ns for ns, _ in positions]
+    latest: list[dict[str, int]] = [{} for _ in range(len(positions) + 1)]  # before each position event, then after all
+    for row in pack["market"]:
+        if row.get("kind") == "bar":
+            moved = latest[bisect_left(observed, row.get("wall_ns") or 0)]
+            iid, close = row.get("instrument_id"), row.get("ts_event") or 0
+            if iid not in moved or close > moved[iid]:
+                moved[iid] = close
+    lines: list[dict] = [{"kind": "started", "input_start_ns": start}]
+    for closes, position in itertools.zip_longest(latest, positions):
+        lines += [{"kind": "bar", "instrument_id": iid, "ts_event": close} for iid, close in closes.items()]
+        if position is not None:
+            lines.append(position[1])
+    return lines
 
 
 GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "account_mode", "foreign", "bars_missing"})
