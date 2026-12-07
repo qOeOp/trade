@@ -42,7 +42,7 @@ from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
 from market.universe import selection
-from paper.recovery import bind, identity as recovery_identity, launched, serialized
+from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
 
 
 # A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP (user's choice,
@@ -481,9 +481,41 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             "write_status": row["write_status"]}
 
 
-@serialized
 def seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None = None) -> dict:
-    """paper seal: capture an ended run into the Paper database, then remove its containers and network."""
+    """paper seal: capture an ended run into the Paper database, then remove its containers and network. The funding
+    settlements Binance published for it are read first, without the lifecycle lock (#4787: one request per contract
+    and page of MARK minutes, too many to read while the lock keeps other operations waiting); the capture under the
+    lock reads only those its run's directory asks for beyond them. A run's own lock, held from that read to the seal,
+    has a second seal of it wait and then find it sealed instead of reading them again."""
+    if start_error:  # under start's lifecycle lock, which the run's own lock is never taken inside
+        return _seal(profile, paper_id, start_error, None)
+    with operation(profile, f"paper-seal-{paper_id}"):
+        return _seal(profile, paper_id, None, _published(profile, paper_id))
+
+
+def _published(profile: db.LedgerProfile, paper_id: int) -> dict[tuple, list] | None:
+    """The answers of the published-settlement requests run_journal.capture makes for the run as its directory stands
+    (None for a run sealed or still running): its journal and stop read as capture reads them. A request capture makes
+    otherwise it asks Binance itself, so what is sealed never depends on these."""
+    with db.connect(profile, "reader") as conn:
+        records.read_paper_run(conn, paper_id)
+        if records.seal_of(conn, paper_id) is not None:
+            return None
+    if _running(names(profile, paper_id)["runner"]):
+        return None
+    out = run_dir(profile, paper_id) / "out"
+    try:
+        stopped = json.loads((out / "summary.json").read_bytes()).get("stopped_ns")
+    except (OSError, ValueError, AttributeError):
+        stopped = None
+    read = run_journal.Reading.of(run_journal.JournalFile(out / "events.jsonl"), stopped)
+    asked: dict[tuple, list] = {}
+    run_journal.published_settlements(read, stopped or (read.last["wall_ns"] if read.last else None), asked)
+    return asked
+
+
+@serialized
+def _seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None, asked: dict[tuple, list] | None) -> dict:
     with db.connect(profile, "reader") as conn:
         row = records.read_paper_run(conn, paper_id)
         stored = records.seal_of(conn, paper_id)
@@ -499,7 +531,7 @@ def seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None = Non
     state = None if start_error else _state(named["runner"])
     files = run_journal.capture(row, directory / "out", directory / "egress" / "egress.log", runner_log,
                             state.get("ExitCode") if state else None, start_failed=start_error is not None,
-                            oom_killed=bool(state and state.get("OOMKilled")))
+                            oom_killed=bool(state and state.get("OOMKilled")), asked=asked)
     with db.connect(profile, "writer") as conn:
         sealed = records.seal_paper_run(conn, paper_id, files)
     _collect(profile, paper_id)
@@ -601,17 +633,25 @@ def request_stop(profile: db.LedgerProfile, paper_id: int) -> dict:
     return {"paper_id": paper_id, "state": "stopping", "write_status": "written"}
 
 
-@serialized
 def stop(profile: db.LedgerProfile, paper_id: int) -> dict:
     """paper stop: ask the runner to stop through its STOP file (it cancels its working orders, journals
     the cancels and writes its summary), SIGTERM it after STOP_SECONDS and SIGKILL after STOP_KILL_SECONDS
     more, then seal the run. SIGTERM is only the fallback: the node then shuts down on its own as well,
-    and the strategy no longer receives the cancels (measured 2026-10-25)."""
+    and the strategy no longer receives the cancels (measured 2026-10-25). The seal takes the lifecycle lock again
+    once its published settlements are read (seal); the STOP file keeps the run from being resumed in between."""
+    _stop_runner(profile, paper_id)
+    return seal(profile, paper_id)
+
+
+@serialized
+def _stop_runner(profile: db.LedgerProfile, paper_id: int) -> None:
     with db.connect(profile, "reader") as conn:
         records.read_paper_run(conn, paper_id)
     named = names(profile, paper_id)
+    out = run_dir(profile, paper_id) / "out"
+    if out.is_dir():  # a paused runner's too: neither `resume` nor the daemon starts it before the seal (resumable)
+        (out / "STOP").touch()
     if _running(named["runner"]):
-        (run_dir(profile, paper_id) / "out" / "STOP").touch()
         try:
             _docker("wait", named["runner"], timeout=STOP_SECONDS)
         except Refusal as exc:
@@ -619,7 +659,6 @@ def stop(profile: db.LedgerProfile, paper_id: int) -> dict:
                 raise
             _checked("stop", "--time", str(STOP_KILL_SECONDS), named["runner"],
                      timeout=STOP_KILL_SECONDS + DOCKER_SECONDS)
-    return seal(profile, paper_id)
 
 
 @serialized
