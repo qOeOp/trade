@@ -18,7 +18,7 @@ from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
-from .release_host import (AGENT, IMAGE_REF, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
+from .release_host import (AGENT, IMAGE_REF, RELEASE_MEMORY_MIB, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
                            read_journal, revision, sync_directory)
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
@@ -219,7 +219,7 @@ class Release:
         self.retire_webs(previous)
         if not self.host.memory_available():
             raise HostCondition("insufficient candidate memory headroom; keep current release",
-                                "host memory below the 2 GiB a candidate Web needs; the release waits")
+                                f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
 
     def apply(self, target: dict) -> None:
         sha = target["revision"]

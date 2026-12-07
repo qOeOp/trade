@@ -97,6 +97,7 @@ class GateTests(unittest.TestCase):
     def setUp(self):
         self.daemon = mock.Mock(profile=SimpleNamespace(database="paper"))
         self.daemon.start.return_value = {"paper_id": 1}
+        self.daemon.runs.return_value = {"runs": [], "running": 0, "memory": {"room": 3584, "full": None}}
         self.server, self.port = server(self.daemon)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)

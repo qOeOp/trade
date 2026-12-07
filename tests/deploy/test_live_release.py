@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 from deploy.live_configuration import CONTROL
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release
+from deploy.release_host import RELEASE_MEMORY_MIB
 from deploy.release_host import AGENT, FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
 from tests.deploy._fakes import (A, B, C, D, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
@@ -86,8 +87,8 @@ class PairedReleaseTests(unittest.TestCase):
         self.host.memory_available = lambda: False
         before = dict(self.host.containers)
         self.release.apply(PAIR)  # a host condition: the version waits (doctor 20261122-31)
-        self.assertEqual(list(self.release.waits), [f"wait:host:{B}:host memory below the 2 GiB a candidate Web "
-                                                    "needs; the release waits"])
+        self.assertEqual(list(self.release.waits), [f"wait:host:{B}:host memory below the {RELEASE_MEMORY_MIB} MiB a "
+                                                    "handoff needs; the release waits"])
         self.assertEqual((self.host.disk, self.host.live, self.host.containers), (WEB + A, WEB + A, before))
         self.assertFalse(self.release.transaction.exists())
         self.release.recover()

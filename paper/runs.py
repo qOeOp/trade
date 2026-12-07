@@ -14,10 +14,12 @@ holds "paper", ledger/paper.py); the run is declared there before its containers
 end. Its working directory lives beside the Paper database's service
 (``<service>/paper/<database>/<paper_id>``) until it is sealed: the sealed files hold what a sealed run is
 read from. Sealing a sealed run again removes whatever of its containers, network or directory is still there.
-One run per source at a time. A run is admitted by memory, not by count (docs/plans/paper-admission-by-memory.zh.md):
-its containers' limits, sized by its contracts, are its reservation; this ledger's running reservations stay within
-the deployment's budget (TRADE_PAPER_MEMORY), and the host keeps RELEASE_MEMORY_MIB available after the new one: what a
-release needs before it starts a candidate (deploy/release_host.py), so starting a run never takes the host below it.
+One run per source at a time. A run is admitted by memory, not by count (docs/plans/paper-admission-by-memory.zh.md,
+docs/plans/derived-host-limits-20261208.zh.md): its containers' limits, sized by its contracts, are its reservation.
+The host derives the room for it: its available memory, less what a release handoff takes (RELEASE_MEMORY_MIB,
+deploy/release_host.py), what a Live daily comparison takes while a Live run runs and how much the Paper and Live
+containers already running may still grow (each one's limit less its use now). TRADE_PAPER_MEMORY, when set, also caps
+this ledger's reservations.
 """
 
 from __future__ import annotations
@@ -27,7 +29,6 @@ from collections.abc import Collection
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -42,26 +43,18 @@ from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
 from market.universe import selection
+from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, host_memory as _meminfo, live_reserve, mib, runner_memory,
+                          shortfall)
 from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
 
 
-# A runner's limit is its reservation: BASE + PER_CONTRACT per contract, rounded up to STEP (user's choice,
-# 2026-12-03; docs/plans/paper-admission-by-memory.zh.md §6). Pools of 209 and 518 contracts level at 814 and
-# 1 645 MiB on macOS once the native cache holds its 10 000 one-second marks and funding updates a contract (2.8
-# hours), and one-minute bars add about 1 MiB a contract within a week; a 21-contract run peaked at 596 MiB on the
-# release host (THP on). 576 MiB at 1 contract, 704 at 21, 2 240 at 209, 4 672 at 518. The egress proxy holds about
-# 20 MiB.
-RUNNER_BASE_MIB = 512
-RUNNER_PER_CONTRACT_MIB = 8
-RUNNER_STEP_MIB = 64
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
 # CPU the release host (Skylake vCPUs, single-threaded Python about 7 times slower than the Mac) finished none of 209
-# contracts (#4143).
+# contracts (#4143), so a runner never gets less than RUNNER_CPUS. Where the host can be read it gets its share of the
+# host's cores less one for the services, among the Paper and Live runners running with it (runner_cpus).
 RUNNER_CPUS = "2"
-EGRESS_MEMORY = "64m"
-BUDGET_ENV = "TRADE_PAPER_MEMORY"
-BUDGET_DEFAULT = "3584m"
-MEMINFO = Path("/proc/meminfo")
+LIVE_LABEL = "trade.live"  # live/host.py LABEL: a Live run's runner and egress
+USAGE_SECONDS = 30  # how long a listing reuses the containers' memory use; a start reads it afresh
 EGRESS_PORT = 3128
 TAIL_BYTES = 65536  # how much of a journal's end ends_refused reads
 STOP_SECONDS = 60  # the STOP file to SIGTERM: the runner cancels its orders and writes its summary
@@ -95,89 +88,111 @@ def _checked(*argv: str, timeout: float = DOCKER_SECONDS) -> str:
     return found.stdout.decode(errors="replace")
 
 
-def mib(size: str) -> int:
-    """A Docker size such as 512m or 3g, in MiB."""
-    if not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", size):
-        raise refuse("USAGE_ERROR", f"{size!r} is not a size such as 512m or 3g")
-    return int(size[:-1]) * (1024 if size[-1] == "g" else 1)
-
-
-def runner_memory(contracts: int) -> str:
-    """The runner's limit for a run of `contracts` contracts."""
-    need = RUNNER_BASE_MIB + RUNNER_PER_CONTRACT_MIB * contracts
-    return f"{-(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB}m"
-
-
-def budget() -> int:
-    """The deployment's paper memory budget in MiB (TRADE_PAPER_MEMORY, else BUDGET_DEFAULT)."""
-    return mib(os.environ.get(BUDGET_ENV) or BUDGET_DEFAULT)
-
-
-def _host_available() -> int | None:
-    """The host's MemAvailable in MiB, as the daemon's /proc shows it (a container sees its host's), or None
-    where there is none (a macOS shell, whose Docker runs in a VM: the budget alone applies)."""
-    try:
-        for line in MEMINFO.read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) // 1024
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
-
-
 def limits(names_: list[str]) -> int:
     """The memory limits of these containers together, in MiB."""
+    return sum(_limits(names_).values())
+
+
+def _limits(names_: list[str]) -> dict[str, int]:
+    """Each container's memory limit in MiB."""
     if not names_:
-        return 0
-    found = _checked("inspect", "--format", "{{.HostConfig.Memory}}", *names_)
-    return sum(int(value) for value in found.split()) // (1024 * 1024)
+        return {}
+    found = _checked("inspect", "--format", "{{.Name}} {{.HostConfig.Memory}}", *names_)
+    return {name.lstrip("/"): int(value) // (1024 * 1024) for name, value in (line.split() for line in found.splitlines() if line.strip())}
 
 
-def memory_state(present: list[dict], paused: Collection[int] = ()) -> dict:
-    """This ledger's paper memory in MiB, from its containers `present`: the budget, what its running containers and
-    those of its `paused` runs (paused_runs: their resume takes them back) reserve (their limits), the host's available memory and what it keeps (`headroom`), what a new run may reserve
-    (`free`), the least a run needs (`smallest`) and, when even that does not fit, why and what frees room (`full`,
-    as admit refuses it; the page shows it as is)."""
-    total = budget()
-    reserved = limits([item["name"] for item in present if item["running"] or item["paper_id"] in paused])
-    host = _host_available()
-    free = total - reserved if host is None else min(total - reserved, host - RELEASE_MEMORY_MIB)
+def host_runs() -> list[dict]:
+    """The Paper and Live containers running on the Docker host, of every ledger: {name, kind (paper or live), role}."""
+    found = _checked("ps", "--no-trunc", "--filter", "status=running", "--format", "{{json .}}")
+    result = []
+    for line in found.splitlines():
+        item = json.loads(line)
+        labels = dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair)
+        for kind, label in (("paper", LABEL), ("live", LIVE_LABEL)):
+            if f"{label}.role" in labels:
+                result.append({"name": item["Names"], "kind": kind, "role": labels[f"{label}.role"]})
+    return result
+
+
+_used: dict = {}
+
+
+def _usage(names_: list[str], fresh: bool) -> dict[str, int]:
+    """Each running container's memory use now in MiB (`docker stats`: without the inactive page cache); a listing
+    (`fresh` False) reuses a reading up to USAGE_SECONDS old."""
+    key = tuple(sorted(names_))
+    if not key:
+        return {}
+    if not fresh and _used.get("key") == key and time.monotonic() - _used["at"] < USAGE_SECONDS:
+        return _used["value"]
+    found = _checked("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *key)
+    value = {}
+    for line in found.splitlines():
+        if line.strip():
+            name, _, usage = line.partition(" ")
+            try:
+                value[name] = container.size_bytes(usage.split("/")[0]) // (1024 * 1024)
+            except ValueError as exc:
+                raise refuse("RUNTIME_UNAVAILABLE", f"docker stats printed {line!r}", missing=("docker",)) from exc
+    _used.update(key=key, at=time.monotonic(), value=value)
+    return value
+
+
+def memory_state(present: list[dict], paused: Collection[int] = (), fresh: bool = True) -> dict:
+    """This ledger's paper memory in MiB, from its containers `present` and the Paper and Live containers running on
+    the host: what this ledger's running containers and those of its `paused` runs (paused_runs: their resume takes
+    them back) reserve (their limits), the host's available memory, what a release handoff keeps (`headroom`), what a
+    Live daily comparison keeps (`live`), how much the running Paper and Live containers may still grow (`growth`),
+    what a new run may reserve (`free`), what this ledger's runs could reserve with every one stopped (`room`), the
+    manual cap (`budget`, TRADE_PAPER_MEMORY; BUDGET_DEFAULT where the host cannot be read), the least a run needs
+    (`smallest`) and, when even that does not fit, why and what frees room (`full`, as admit refuses it; the page
+    shows it as is)."""
+    mine = [item["name"] for item in present if item["running"] or item["paper_id"] in paused]
+    host = _meminfo()
+    cap = budget()
+    state: dict = {"budget": cap, "host_total": None, "host_available": None, "headroom": RELEASE_MEMORY_MIB,
+                   "live": 0, "growth": 0}
+    if host is None:
+        state["budget"] = cap if cap is not None else mib(BUDGET_DEFAULT)
+        reserved = limits(mine)
+        free, room = state["budget"] - reserved, state["budget"]
+    else:
+        running = host_runs()
+        names_ = sorted({*mine, *(item["name"] for item in running)})
+        caps = _limits(names_)
+        used = _usage([item["name"] for item in running], fresh)
+        reserved = sum(caps[name] for name in mine)
+        state["live"] = live_reserve([caps[item["name"]] for item in running
+                                      if item["kind"] == "live" and item["role"] == "runner"])
+        # A paused run uses nothing now and may take its whole limit back; a running container its limit less its use.
+        state["growth"] = sum(max(caps[name] - used.get(name, 0), 0) for name in names_)
+        state |= {"host_total": host["MemTotal"], "host_available": host["MemAvailable"]}
+        free = host["MemAvailable"] - RELEASE_MEMORY_MIB - state["live"] - state["growth"]
+        room = free + reserved  # with every run of this ledger stopped: their use and growth come back
+        if cap is not None:
+            free, room = min(free, cap - reserved), min(room, cap)
     smallest = mib(runner_memory(1)) + mib(EGRESS_MEMORY)
-    state = {"budget": total, "reserved": reserved, "host_available": host, "headroom": RELEASE_MEMORY_MIB,
-             "free": max(free, 0), "smallest": smallest}
+    state |= {"reserved": reserved, "free": max(free, 0), "room": max(room, 0), "smallest": smallest}
     return state | {"full": shortfall(smallest, state)}
 
 
-def shortfall(need: int, state: dict) -> str | None:
-    """Why a run that reserves `need` MiB does not fit the memory `state` (memory_state), and what frees room; None
-    when it fits."""
-    if need <= state["free"]:
-        return None
-    host = state["host_available"]
-    if host is not None and host - RELEASE_MEMORY_MIB < state["budget"] - state["reserved"]:
-        why = f"the host has {host} MiB available and keeps {RELEASE_MEMORY_MIB} MiB free"
-    else:
-        why = f"running and paused runs reserve {state['reserved']} of the {state['budget']} MiB paper budget"
-    room = float("inf") if host is None else host - RELEASE_MEMORY_MIB + state["reserved"]  # with every run stopped
-    if need <= min(room, state["budget"]):
-        then = "stop a run first"
-    else:
-        smallest = state["smallest"]
-        fix = []
-        if need > smallest and smallest <= min(room, state["budget"]):
-            fix.append("name fewer contracts")
-        grow = [f"raise {BUDGET_ENV}"] if need > state["budget"] else []  # a run this size needs every limit it
-        fix.append(" and ".join(grow + ["free host memory"] * (need > room)))  # exceeds raised, not just one
-        then = "stopping runs cannot free that much: " + " or ".join(fix)
-    return f"{why}; {then}"
-
-
 def admit(need: int, present: list[dict], paused: Collection[int] = ()) -> None:
-    """Refuses a run that would reserve `need` MiB beyond the budget or the host's headroom (memory_state)."""
+    """Refuses a run that would reserve `need` MiB beyond what the host derives for it (memory_state)."""
     state = memory_state(present, paused)
     if why := shortfall(need, state):
         raise refuse("PAPER_MEMORY_FULL", f"this run needs {need} MiB; {why}",
                      expected=f"at most {state['free']} MiB for a new run")
+
+
+def runner_cpus() -> str:
+    """A new runner's CPU limit: RUNNER_CPUS, or where the host can be read its share of the host's cores less one
+    among the Paper and Live runners running with it, whichever is more, at most every core."""
+    cores = os.cpu_count()
+    if _meminfo() is None or not cores:
+        return RUNNER_CPUS
+    runners = sum(1 for item in host_runs() if item["role"] == "runner")
+    share = min(cores, max(float(RUNNER_CPUS), (cores - 1) / (runners + 1)))
+    return f"{share:.2f}".rstrip("0").rstrip(".")
 
 
 # The runner takes its input start T itself, the first whole minute at least 30 s after it boots
@@ -354,7 +369,7 @@ def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_
     runner = container.paper_command(identity, [(directory / "inputs", "/inputs", True),
                                                 (directory / "out", container.REPORTS, False)], "engine.paper", argv,
                                      name=named["runner"], network=named["network"], memory=memory,
-                                     labels={**labels, f"{LABEL}.role": "runner"}, cpus=RUNNER_CPUS)
+                                     labels={**labels, f"{LABEL}.role": "runner"}, cpus=runner_cpus())
     _checked(*runner[1:])
     return named
 
@@ -730,4 +745,4 @@ def listing(profile: db.LedgerProfile) -> dict:
                      "total_return": seal_row.get("total_return"), "max_drawdown": seal_row.get("max_drawdown"),
                      "seal": row["seal"]})
     return {"runs": runs, "running": sum(1 for run in runs if run["state"] == "running"),
-            "memory": memory_state(present, paused_runs(profile, present))}
+            "memory": memory_state(present, paused_runs(profile, present), fresh=False)}

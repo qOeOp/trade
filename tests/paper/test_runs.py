@@ -15,8 +15,9 @@ import unittest
 from unittest import mock
 
 from deploy import release_host
+from runtime import container
 from ledger import db, strategies
-from paper import recovery, runs
+from paper import memory, recovery, runs
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
@@ -147,7 +148,8 @@ class DockerArgvTests(unittest.TestCase):
         docker = FakeDocker(self, [(["inspect", "--format", "{{.State.Running}}"], 0, "true\n")])
         row = {"paper_id": 7, "source_sha256": "s" * 64, "symbols": ["BTCUSDT"],
                "config": {"fees": {"maker": "0.0002", "taker": "0.0005"}, "leverage": "3"}}
-        with tempfile.TemporaryDirectory() as name, mock.patch.object(runs, "EGRESS_START_SECONDS", 0):
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(runs, "EGRESS_START_SECONDS", 0), \
+                mock.patch.object(runs, "runner_cpus", return_value="2"):
             for child in ("egress", "inputs", "out"):
                 (Path(name) / child).mkdir()
             self.assertEqual(runs._run_containers(IDENTITY, self.profile, row, "Fixture", Path(name), "576m", None),
@@ -170,87 +172,161 @@ class DockerArgvTests(unittest.TestCase):
 MEMBER = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 2 ** 63 - 1]]}}
 
 
-class AdmissionTests(unittest.TestCase):
-    def state(self, reserved: int, host: int | None, budget: str = "3g") -> dict:
-        with mock.patch.object(runs, "limits", return_value=reserved) as limits, \
-                mock.patch.object(runs, "_host_available", return_value=host), \
-                mock.patch.dict("os.environ", {runs.BUDGET_ENV: budget}):
-            found = runs.memory_state(RUNNING)
-        limits.assert_called_once_with(["a-runner", "a-egress"])
-        return found
+GIB = 1024
+# This ledger's run 1 (runner 2304, egress 64) and paused run 2 (runner 704); another ledger's Paper run and a Live run.
+LIMITS = {"a-runner": 2304, "a-egress": 64, "b-runner": 704, "other-runner": 704, "live-runner": 2048,
+          "live-egress": 256}
+HOST_RUNS = [{"name": "a-runner", "kind": "paper", "role": "runner"},
+             {"name": "a-egress", "kind": "paper", "role": "egress"}]
+LIVE_RUNS = [{"name": "live-runner", "kind": "live", "role": "runner"},
+             {"name": "live-egress", "kind": "live", "role": "egress"}]
 
-    def refused(self, need: int, reserved: int, host: int | None) -> str:
-        with mock.patch.object(runs, "limits", return_value=reserved), \
-                mock.patch.object(runs, "_host_available", return_value=host), \
-                mock.patch.dict("os.environ", {runs.BUDGET_ENV: "3g"}):
+
+class AdmissionTests(unittest.TestCase):
+    def state(self, available: int | None, used: dict | None = None, host_runs=HOST_RUNS, budget: str = "",
+              total: int = 7418, paused=()) -> dict:
+        meminfo = None if available is None else {"MemTotal": total, "MemAvailable": available}
+        used = {"a-runner": 1047, "a-egress": 25} if used is None else used
+        with mock.patch.object(runs, "_meminfo", return_value=meminfo), \
+                mock.patch.object(runs, "host_runs", return_value=host_runs), \
+                mock.patch.object(runs, "_limits", side_effect=lambda names: {name: LIMITS[name] for name in names}), \
+                mock.patch.object(runs, "_usage", side_effect=lambda names, fresh: {name: used.get(name, 0)
+                                                                                     for name in names}), \
+                mock.patch.dict("os.environ", {memory.BUDGET_ENV: budget}):
+            return runs.memory_state(RUNNING, paused)
+
+    def refused(self, need: int, *args, **kwargs) -> str:
+        state = self.state(*args, **kwargs)
+        with mock.patch.object(runs, "memory_state", return_value=state):
             caught = refused(runs.admit, need, RUNNING)
         self.assertEqual(caught.code, "PAPER_MEMORY_FULL")
+        self.assertTrue(caught.message.endswith(memory.shortfall(need, state)))
         return caught.message
 
     def test_a_runner_reserves_by_its_contracts_in_steps(self):
-        one, many = runs.mib(runs.runner_memory(1)), runs.mib(runs.runner_memory(21))
-        self.assertEqual((one % runs.RUNNER_STEP_MIB, many % runs.RUNNER_STEP_MIB), (0, 0))
+        one, many = memory.mib(memory.runner_memory(1)), memory.mib(memory.runner_memory(21))
+        self.assertEqual((one % memory.RUNNER_STEP_MIB, many % memory.RUNNER_STEP_MIB), (0, 0))
         self.assertGreater(many, one)
-        self.assertGreaterEqual(one, runs.RUNNER_BASE_MIB + runs.RUNNER_PER_CONTRACT_MIB)
+        self.assertGreaterEqual(one, memory.RUNNER_BASE_MIB + memory.RUNNER_PER_CONTRACT_MIB)
 
-    def test_free_memory_is_the_budget_less_running_limits_and_the_hosts_headroom(self):
-        self.assertEqual(self.state(1024, None)["free"], 2048)
-        self.assertEqual(self.state(1024, 2500)["free"], 2500 - release_host.RELEASE_MEMORY_MIB)
-        self.assertEqual(self.state(4096, 8000)["free"], 0)
-        self.assertEqual(self.state(0, None, "2g")["budget"], 2048)
+    def test_free_memory_is_available_less_the_handoff_the_live_comparison_and_what_running_runs_may_grow(self):
+        headroom = release_host.RELEASE_MEMORY_MIB
+        found = self.state(5118)
+        self.assertEqual(found["growth"], (2304 - 1047) + (64 - 25))
+        self.assertEqual((found["live"], found["reserved"]), (0, 2368))
+        self.assertEqual(found["free"], 5118 - headroom - found["growth"])
+        # a Live run adds what its daily comparison takes and what its containers may still grow
+        live = self.state(5118, {"a-runner": 1047, "a-egress": 25, "live-runner": 900, "live-egress": 30},
+                          HOST_RUNS + LIVE_RUNS)
+        self.assertEqual(live["live"], memory.live_reserve([2048]))
+        self.assertEqual(live["growth"], found["growth"] + (2048 - 900) + (256 - 30))
+        self.assertEqual(live["free"], 0)
+        # stopping this ledger's runs gives back their use and growth: what they reserve
+        self.assertEqual(found["room"], found["free"] + found["reserved"])
 
     def test_a_paused_runs_containers_stay_reserved_for_its_resume(self):
         """#4132: a paused run (runner stopped, the daemon will resume it) keeps its memory, so a start of another
         source cannot take what the resume needs."""
-        with mock.patch.object(runs, "limits", return_value=0) as limits, \
-                mock.patch.object(runs, "_host_available", return_value=None):
-            runs.memory_state(RUNNING, {2})
-        limits.assert_called_once_with(["a-runner", "a-egress", "b-runner"])
+        running, paused = self.state(5118), self.state(5118, paused={2})
+        self.assertEqual(paused["reserved"] - running["reserved"], 704)
+        self.assertEqual(running["free"] - paused["free"], 704, "it uses nothing now and may take its limit back")
 
-    def test_a_run_beyond_the_budget_or_the_headroom_is_refused_with_its_numbers(self):
-        self.assertIn("reserve 2560 of the 3072 MiB", self.refused(768, 2560, None))
-        self.assertIn("host has 1500 MiB available", self.refused(768, 0, 1500))
-        # what stopping every run cannot admit asks for fewer contracts, or a larger budget where the host has room
-        self.assertIn("stop a run first", self.refused(2048, 1024, 3500))
-        self.assertIn(f"name fewer contracts or raise {runs.BUDGET_ENV}", self.refused(4096, 0, None))
-        self.assertTrue(self.refused(3072, 0, 4763).endswith(
+    def test_the_manual_budget_only_caps_the_derived_room(self):
+        self.assertEqual(self.state(5118, budget="3g")["free"], 3072 - 2368)
+        self.assertEqual(self.state(16000, budget="64g")["free"], self.state(16000)["free"])
+        # without a host reading only the budget applies, BUDGET_DEFAULT when none is set
+        self.assertEqual(self.state(None)["free"], memory.mib(memory.BUDGET_DEFAULT) - 2368)
+        self.assertEqual(self.state(None, budget="4g")["free"], 4096 - 2368)
+
+    def test_the_live_reserve_is_the_measured_comparison_for_what_the_live_runner_holds(self):
+        self.assertEqual(memory.live_reserve([]), 0)
+        contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
+        stage = container.stage_peak(contracts, memory.LIVE_COMPARE_MONTHS * contracts, 0) / 2**20
+        self.assertGreaterEqual(memory.live_reserve([1024, 2048]), memory.SAFETY * (memory.LIVE_CHILD_PEAK_MIB + stage))
+        self.assertEqual(memory.live_reserve([2048]) % memory.RUNNER_STEP_MIB, 0)
+
+    def test_a_run_beyond_the_hosts_room_or_the_budget_is_refused_with_its_numbers(self):
+        headroom = release_host.RELEASE_MEMORY_MIB
+        message = self.refused(2304 + 64, 4000)
+        self.assertIn(f"the host has 4000 of 7418 MiB available; a release handoff keeps {headroom} MiB and running "
+                      f"Paper and Live containers may still grow 1296 MiB, which leaves {4000 - headroom - 1296} MiB",
+                      message)
+        self.assertTrue(message.endswith("stop a run first"), message)
+        with_live = self.refused(768, 5118, {}, HOST_RUNS + LIVE_RUNS)
+        self.assertIn(f", a Live daily comparison {memory.live_reserve([2048])} MiB", with_live)
+        self.assertIn("reserve 2368 of the 3072 MiB paper budget", self.refused(768, 16000, budget="3g"))
+        # what stopping every run cannot admit asks for fewer contracts, a larger budget or more host memory: each
+        # limit it exceeds, not just one (#4687)
+        self.assertTrue(self.refused(4096, 3000, budget="3g").endswith(
+            f"stopping runs cannot free that much: name fewer contracts or raise {memory.BUDGET_ENV} and free host memory"))
+        self.assertTrue(self.refused(4096, None).endswith(
+            f"stopping runs cannot free that much: name fewer contracts or raise {memory.BUDGET_ENV}"))
+        self.assertTrue(self.refused(4096, 5118).endswith("stop a run first"), "stopping run 1 gives back 2368 MiB")
+        self.assertTrue(self.refused(4096, 4000).endswith(
             "stopping runs cannot free that much: name fewer contracts or free host memory"))
-        # #4687: beyond both the budget and the host's room, freeing host memory alone still leaves the budget short
-        self.assertTrue(self.refused(4096, 0, 4763).endswith(
-            f"stopping runs cannot free that much: name fewer contracts or raise {runs.BUDGET_ENV} and free host memory"))
-        # the smallest run cannot be named smaller: only more host memory (or a larger budget) helps
-        smallest = runs.mib(runs.runner_memory(1)) + runs.mib(runs.EGRESS_MEMORY)
-        lacking = self.refused(smallest, 0, release_host.RELEASE_MEMORY_MIB + smallest - 1)
+        # the smallest run cannot be named smaller: only more host memory helps
+        smallest = memory.mib(memory.runner_memory(1)) + memory.mib(memory.EGRESS_MEMORY)
+        lacking = self.refused(smallest, headroom + smallest - 1, {}, [])
         self.assertTrue(lacking.endswith("stopping runs cannot free that much: free host memory"), lacking)
         self.assertNotIn("fewer contracts", lacking)
-        # the listing names the cause admit refuses the smallest run with (#4636: reserved beyond the budget, host short)
-        self.assertIsNone(self.state(1024, None)["full"])
-        self.assertTrue(self.refused(smallest, 3200, 1000).endswith(self.state(3200, 1000)["full"]))
-        with mock.patch.object(runs, "limits", return_value=0), \
-                mock.patch.object(runs, "_host_available", return_value=None):
-            runs.admit(768, RUNNING)
+        # the listing names the cause admit refuses the smallest run with
+        self.assertIsNone(self.state(5118)["full"])
+        self.assertTrue(self.refused(smallest, 2000).endswith(self.state(2000)["full"]))
 
     def test_an_admitted_run_leaves_the_host_what_a_release_needs(self):
-        # 2500 MiB available less a 768 MiB run leaves 1732 MiB: below what a release needs, so the run is refused.
-        self.assertIn("host has 2500 MiB available", self.refused(768, 0, 2500))
-        host = release_host.RELEASE_MEMORY_MIB + 768
-        with mock.patch.object(runs, "limits", return_value=0), \
-                mock.patch.object(runs, "_host_available", return_value=host):
-            runs.admit(768, RUNNING)
+        headroom = release_host.RELEASE_MEMORY_MIB
+        # this ledger's run 1 uses nothing yet: it may still grow its whole 2368 MiB
+        self.assertEqual(self.state(headroom + 2368 + 768, {})["free"], 768)
         with tempfile.TemporaryDirectory() as root:
             meminfo = Path(root) / "meminfo"
-            meminfo.write_text(f"MemAvailable:    {(host - 768) * 1024} kB\n")
+            meminfo.write_text(f"MemAvailable:    {headroom * 1024} kB\n")
             with mock.patch.object(release_host, "MEMINFO", meminfo):
                 self.assertTrue(object.__new__(release_host.DockerHost).memory_available())
+            meminfo.write_text(f"MemAvailable:    {(headroom - 1) * 1024} kB\n")
+            with mock.patch.object(release_host, "MEMINFO", meminfo):
+                self.assertFalse(object.__new__(release_host.DockerHost).memory_available())
 
-    def test_the_host_reading_is_meminfo_available_or_none(self):
+    def test_the_host_reading_is_meminfo_total_and_available_or_none(self):
         with tempfile.TemporaryDirectory() as root:
             meminfo = Path(root) / "meminfo"
-            meminfo.write_text("MemTotal:        7596168 kB\nMemAvailable:    4231492 kB\n")
-            with mock.patch.object(runs, "MEMINFO", meminfo):
-                self.assertEqual(runs._host_available(), 4132)
-            with mock.patch.object(runs, "MEMINFO", Path(root) / "absent"):
-                self.assertIsNone(runs._host_available())
+            meminfo.write_text("MemTotal:        7596168 kB\nMemFree:  1 kB\nMemAvailable:    4231492 kB\n")
+            with mock.patch.object(memory, "MEMINFO", meminfo):
+                self.assertEqual(memory.host_memory(), {"MemTotal": 7418, "MemAvailable": 4132})
+            meminfo.write_text("MemTotal:        7596168 kB\n")
+            with mock.patch.object(memory, "MEMINFO", meminfo):
+                self.assertIsNone(memory.host_memory())
+            with mock.patch.object(memory, "MEMINFO", Path(root) / "absent"):
+                self.assertIsNone(memory.host_memory())
+
+    def test_host_runs_usage_and_limits_read_docker(self):
+        answers = {"ps": "\n".join(json.dumps(item) for item in (
+                       {"Names": "trade-paper-x-1-runner", "Labels": "trade.paper.role=runner,trade.paper.id=1"},
+                       {"Names": "trade-live-r-runner", "Labels": "trade.live.run=r,trade.live.role=runner"},
+                       {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
+                   "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
+                   "inspect": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
+        with mock.patch.object(runs, "_checked", side_effect=lambda *argv: answers[argv[0]]) as checked:
+            self.assertEqual(runs.host_runs(), [{"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner"},
+                                                {"name": "trade-live-r-runner", "kind": "live", "role": "runner"}])
+            names = ["trade-paper-x-1-runner", "trade-live-r-runner"]
+            self.assertEqual(runs._usage(names, True), {"trade-paper-x-1-runner": 851, "trade-live-r-runner": 1536})
+            runs._usage(names, False)
+            self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 1, "a listing reuses it")
+            runs._usage(names, True)
+            self.assertEqual(sum(call.args[0] == "stats" for call in checked.call_args_list), 2, "a start does not")
+            self.assertEqual(runs._limits(names), {"trade-paper-x-1-runner": 2304, "trade-live-r-runner": 2048})
+
+    def test_a_runner_gets_its_share_of_the_hosts_cores_never_less_than_two(self):
+        cores = {"_meminfo": {"MemTotal": 1, "MemAvailable": 1}}
+        for count, running, expected in ((4, 0, "3"), (4, 1, "2"), (6, 0, "5"), (6, 1, "2.5"), (6, 3, "2"),
+                                         (16, 2, "5"), (2, 0, "2")):
+            with mock.patch.object(runs.os, "cpu_count", return_value=count), \
+                    mock.patch.object(runs, "_meminfo", return_value=cores["_meminfo"]), \
+                    mock.patch.object(runs, "host_runs", return_value=[{"role": "runner"}] * running + [
+                        {"role": "egress"}]):
+                self.assertEqual(runs.runner_cpus(), expected, (count, running))
+        with mock.patch.object(runs, "_meminfo", return_value=None):
+            self.assertEqual(runs.runner_cpus(), runs.RUNNER_CPUS)
 
 
 def docker(calls, network=False):
@@ -424,7 +500,7 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch.object(runs, "_terms", return_value={}), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
-                    "free": 0 if admit == "full" else 3584}), \
+                    "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
             runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
                                    pool=symbols is None)

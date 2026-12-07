@@ -13,7 +13,7 @@ Otherwise it rolls back to the previous controller, before the Web rolls back, a
 import os
 from pathlib import Path
 from .paper_host import PAPER, PaperHost
-from .release_host import ERROR_CLASS, RUNTIME_REF, WEB, durable_json, read_journal, revision, sync_directory
+from .release_host import ERROR_CLASS, RELEASE_MEMORY_MIB, RUNTIME_REF, WEB, durable_json, read_journal, revision, sync_directory
 from .refusals import DockerFailure, HostCondition, ReaderFailure
 
 
@@ -121,7 +121,7 @@ class PaperRelease:
             raise RuntimeError("Paper disk/live routes disagree")
         if not self.host.memory_available():
             raise HostCondition("insufficient memory for a standby Paper controller",
-                                "host memory below the 2 GiB a standby Paper controller needs; the release waits")
+                                f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
         runtime_source = self.host.pull(target["runtime"], RUNTIME_REF)
         self.source.require_runtime(runtime_source, sha)
         return {"candidate": candidate, "previous": previous}

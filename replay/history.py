@@ -60,9 +60,6 @@ from shared.refusals import refuse
 
 # Docker's own memory beside its containers' (the engine, the VM kernel on Docker Desktop), kept free of replays.
 MARGIN = 2**30
-UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40, "kB": 10**3, "MB": 10**6, "GB": 10**9,
-         "TB": 10**12}
-SIZE = re.compile(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*\Z")
 
 
 def _sharpe(conn: db.LedgerConnection, trial_id: int) -> float | None:
@@ -77,34 +74,19 @@ def engine_memory() -> tuple[int, int]:
                                check=True, timeout=60).stdout
         usage = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}"], capture_output=True,
                                text=True, check=True, timeout=60).stdout
-        held = 0
-        for line in usage.splitlines():
-            if line.strip():
-                found = SIZE.match(line.split("/")[0])
-                if found is None or found.group(2) not in UNITS:
-                    raise ValueError(f"unreadable container memory {line!r}")
-                held += int(float(found.group(1)) * UNITS[found.group(2)])
-        return int(total), held
+        return int(total), sum(container.size_bytes(line.split("/")[0]) for line in usage.splitlines() if line.strip())
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0, 0
 
 
-# A bars replay's peak stage memory, measured 2026-12-05 (docs/plans/history-width-20261205.zh.md): the native stage
-# peaks highest, at about CONTRACT_BYTES per contract it loads, CONTRACT_MONTH_BYTES per month a contract is in its
-# window and FILL_BYTES per fill (fitted on pool replays), and never below BASE_BYTES (a process's own, half again a
-# one-contract year's 0.33 GiB); a segment's stages are limited to HEADROOM times that.
-BASE_BYTES = 512 * 2**20
-CONTRACT_BYTES = 9_475 * 2**10
-CONTRACT_MONTH_BYTES = 592 * 2**10
-FILL_BYTES = 174 * 2**10
+# A segment's stages are limited to HEADROOM times their measured peak (runtime.container.stage_peak).
 HEADROOM = 2
 
 
 def reservation(contracts: int, contract_months: int, fills: int) -> int:
     """The memory limit of a bars replay's stages with `contracts` contracts, `contract_months` months of them in its
     window and `fills` fills: HEADROOM times the measured bound, at most runtime.container.STAGE_MEMORY_BYTES."""
-    bound = max(BASE_BYTES, CONTRACT_BYTES * contracts + CONTRACT_MONTH_BYTES * contract_months + FILL_BYTES * fills)
-    return min(container.STAGE_MEMORY_BYTES, HEADROOM * bound)
+    return min(container.STAGE_MEMORY_BYTES, HEADROOM * container.stage_peak(contracts, contract_months, fills))
 
 
 def _coverages(conn: db.LedgerConnection, items: list[dict]) -> dict[int, dict | None]:

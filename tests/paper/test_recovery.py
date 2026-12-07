@@ -12,7 +12,7 @@ from unittest import mock
 
 from engine import paper_checkpoint as checkpoint
 from ledger import db, paper as records
-from paper import recovery, runs
+from paper import memory, recovery, runs
 from shared.errors import Refusal
 from tests.ledger.dolt import BINARY, SKIP, Service
 from tests.helpers import refused
@@ -52,7 +52,7 @@ class ResumePolicyTests(unittest.TestCase):
                    mock.patch.object(runs, "_running", return_value=False),
                    mock.patch.object(runs, "containers", return_value=[]),
                    mock.patch.object(runs, "limits", return_value=768),
-                   mock.patch.object(runs, "_host_available", return_value=None),
+                   mock.patch.object(runs, "_meminfo", return_value=None),
                    mock.patch.object(runs, "_terms", side_effect=lambda market, commit, symbols: self.terms),
                    mock.patch.object(runs, "_docker", return_value=SimpleNamespace(returncode=0, stdout=json.dumps(
                        {"Image": self.row["image_ref"]}).encode())), mock.patch.object(runs, "_checked")]
@@ -166,7 +166,7 @@ class ResumePolicyTests(unittest.TestCase):
         self.assertEqual(len(runs.launches(self.root / "out/launches.jsonl")), runs.CRASH_RESTARTS)
 
     def test_a_resume_takes_back_its_memory_or_is_refused_before_docker(self):
-        with mock.patch.dict("os.environ", {runs.BUDGET_ENV: "512m"}):
+        with mock.patch.dict("os.environ", {memory.BUDGET_ENV: "512m"}):
             caught = refused(self.resume)
         self.assertEqual(caught.code, "PAPER_MEMORY_FULL")
         self.docker.assert_not_called()

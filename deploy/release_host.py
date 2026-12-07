@@ -43,9 +43,16 @@ SERVICE_REF = re.compile(r"ghcr\.io/qoeop/trade-service@sha256:[0-9a-f]{64}\Z")
 RUNTIME_REF = re.compile(r"ghcr\.io/qoeop/trade-runtime@sha256:[0-9a-f]{64}\Z")
 DOCKER_API_REF = re.compile(r"ghcr\.io/qoeop/trade-docker-api@sha256:[0-9a-f]{64}\Z")  # pinned in deploy/compose.yaml
 KEPT_RELEASES = 2  # per kind of container: the routed version and the previous good one, to return to by hand
-# A release needs this much MemAvailable before it starts a candidate (its Web's cap plus 512 MiB). Paper admission
-# keeps the same amount free after a new run's limit (paper/runs.py): starting a run never takes the host below it.
-RELEASE_MEMORY_MIB = 2048
+# A release needs this much MemAvailable before it starts a candidate, and Paper admission keeps it free after a new
+# run's limit (paper/runs.py): starting a run never takes the host below it. A handoff runs a candidate Web, Paper
+# control and Live control beside the routed ones, and a Live idle inspection (its own 256 MiB limit) during the
+# barrier. Their measured peaks, cgroup memory.peak since the v0.6.15 handoff on the release host (2026-12-08,
+# docs/plans/derived-host-limits-20261208.zh.md), times HANDOFF_SAFETY, not their limits: the limits are ceilings far
+# above what they hold (1536, 1024 and 768 MiB).
+HANDOFF_PEAK_MIB = {"web": 110, "paper control": 354, "live control": 587}
+HANDOFF_SAFETY = 1.5
+INSPECT_MIB = 256
+RELEASE_MEMORY_MIB = -(-int(HANDOFF_SAFETY * sum(HANDOFF_PEAK_MIB.values())) // 64) * 64 + INSPECT_MIB
 MEMINFO = Path("/proc/meminfo")
 
 

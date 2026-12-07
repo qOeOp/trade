@@ -45,7 +45,7 @@ from shared.errors import Refusal
 from shared.failures import FAILURES, failure_records
 from shared import profiles
 from shared.refusals import refuse
-from paper import compare, runs
+from paper import compare, memory, runs
 from paper.journal import Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks
 from replay import comparison
 from runtime import container
@@ -65,7 +65,7 @@ DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form wait
 MONTHS_SECONDS = 60
 COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
 # What a command line child gets of this process's environment: the docker client's and the product's own.
-CHILD_ENV = (*container.DOCKER_ENV, runs.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
+CHILD_ENV = (*container.DOCKER_ENV, memory.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
 # Docker writes this file into every container: there the daemon may listen beyond loopback.
 CONTAINER_MARK = Path("/.dockerenv")
@@ -526,7 +526,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values}
             try:
                 if url.path == f"{PREFIX}/health":
-                    self.json(200, {"ledger": daemon.profile.database, "memory_budget": runs.budget(),
+                    self.json(200, {"ledger": daemon.profile.database, "memory_budget": daemon.runs()["memory"]["room"],
                                     "runtime": daemon.runtime if isinstance(daemon.runtime, str) else None, "active": bool(daemon.active())})
                 elif url.path == f"{PREFIX}/runs":
                     self.json(200, listing(daemon.runs()))

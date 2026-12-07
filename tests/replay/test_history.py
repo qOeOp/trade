@@ -26,6 +26,7 @@ from market import lifecycle as market_lifecycle
 from registration import precheck
 from replay import entry, history, seams as replay_seams
 from report import graph, history as report_history, measures, runs, status
+from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
 from tests.registration.test_register import second_line
@@ -327,7 +328,7 @@ class DiscountTests(unittest.TestCase):
 class ReservationTests(unittest.TestCase):
     def test_a_segment_reserves_its_measured_bound_twice_over_at_most_a_stage_limit(self):
         mib = 2**20
-        with patch.multiple(history, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, CONTRACT_MONTH_BYTES=mib,
+        with patch.multiple(container, BASE_BYTES=100 * mib, CONTRACT_BYTES=5 * mib, CONTRACT_MONTH_BYTES=mib,
                             FILL_BYTES=mib // 4):
             self.assertEqual(history.reservation(10, 40, 400), history.HEADROOM * (50 + 40 + 100) * mib)
             self.assertEqual(history.reservation(1, 13, 0), history.HEADROOM * 100 * mib, "never below a process's own")
