@@ -869,6 +869,9 @@ class HttpTests(unittest.TestCase):
 STAND_IN = """import json, os, signal, sys, time
 from pathlib import Path
 what, mark = sys.argv[1], Path(sys.argv[-1])
+if sys.argv[1:3] == ["research", "history"]:  # held like any other read, priced as `research history`
+    what = "hold"
+    sys.argv[2] = sys.argv[3]
 if what == "hold":
     mine = mark / str(os.getpid())
     mine.touch()
@@ -943,6 +946,12 @@ class ProductReadsTests(unittest.TestCase):
         with mock.patch.object(serve, "LIGHT_READS", (("hold", "light"),)):
             answers = self.burst(product, [*heavy, ("hold", "light", str(self.marks))], 3)
         self.assertEqual(len(answers), 5)
+
+    def test_history_reads_run_one_at_a_time_in_the_production_container(self):
+        # #4821: two `research history` reads at once (767 MiB anon each) OOM-killed the production Web container.
+        product = serve.Product(self.root, "copy", memory=lambda: (1536 * MiB, 444 * MiB))
+        answers = self.burst(product, [("research", "history", str(n), str(self.marks)) for n in range(2)], 1)
+        self.assertEqual(sorted(answer["read"] for answer in answers), ["0", "1"])
 
     def test_one_read_runs_at_a_time_when_the_container_has_no_room_for_one(self):
         product = serve.Product(self.root, "copy", memory=lambda: (1024 * MiB, 900 * MiB))
