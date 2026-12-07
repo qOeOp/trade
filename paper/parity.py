@@ -107,7 +107,8 @@ class Gate:
             return  # a failure read back after a restart has no `at`: tried again at once
         if self.busy:
             return
-        free = runs.memory_state(runs.containers(self.owner.profile))["free"]
+        present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
+        free = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))["free"]
         with self.lock:
             if free < MIB:
                 self.known[paper_id] = {"state": "waiting", "boundary_ns": boundary, "at": time.time(),

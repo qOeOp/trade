@@ -91,6 +91,7 @@ class Scheduling(unittest.TestCase):
         patches = [mock.patch.object(parity.threading, "Thread",
                                      side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))),
                    mock.patch.object(parity.runs, "containers", return_value=[]),
+                   mock.patch.object(parity.runs, "paused_runs", return_value=set()),
                    mock.patch.object(parity.runs, "memory_state", return_value={"free": parity.MIB}),
                    mock.patch.object(parity.runs, "run_dir", return_value=self.root / "run")]
         for patch in patches:
@@ -139,6 +140,13 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((found["state"], found["failures"]), ("waiting", 1))
         self.check(D + DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1, "compared once memory allows")
+
+    def test_a_paused_runs_memory_counts_as_taken(self):
+        with mock.patch.object(parity.runs, "paused_runs", return_value={5}), \
+                mock.patch.object(parity.runs, "memory_state",
+                                  side_effect=lambda present, paused=frozenset(): {"free": parity.MIB - 1024 * len(paused)}):
+            self.check(D + parity.WAIT_NS)
+        self.assertEqual((self.calls, self.gate.of(3)["state"]), ([], "waiting"))
 
     def test_a_diverged_run_is_not_compared_again(self):
         self.answer = result([{"class": "run_only", "cause": "unexplained"}])
