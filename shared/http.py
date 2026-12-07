@@ -1,11 +1,46 @@
-"""What the product's small HTTP services share: one JSON reply and one trust check. Each service passes its own
-policy (the Host names it answers, the Sec-Fetch-Site values it refuses)."""
+"""What the product's small HTTP services share: a server that is quiet about clients going away, one JSON reply, one
+trust check and a client of a service on a Unix socket. Each service passes its own policy (the Host names it answers,
+the Sec-Fetch-Site values it refuses). Standard library only: the IDE's research graph service imports it."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
-from http.server import BaseHTTPRequestHandler
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
+import socket
+import sys
+
+
+class Server(ThreadingHTTPServer):
+    """A service's HTTP server: a client that goes away mid-request (a closed page or reset connection) is not an error,
+    so it prints no traceback."""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
+class UnixConnection(http.client.HTTPConnection):
+    """HTTP to the service listening on the Unix socket `path`, named `live-control` in the Host header; a socket that
+    does not connect is closed."""
+
+    def __init__(self, path: Path, timeout: float):
+        super().__init__("live-control", timeout=timeout)
+        self.path = path
+
+    def connect(self) -> None:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            connection.settimeout(self.timeout)
+            connection.connect(str(self.path))
+        except BaseException:
+            connection.close()
+            raise
+        self.sock = connection
 
 
 def encode(value) -> bytes:
