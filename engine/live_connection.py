@@ -287,6 +287,7 @@ def on_socket_state(session, event) -> None:
         close_entries(session, "disconnected", socket=key)
     elif event.state == SocketState.CONNECTED:
         state.connected[key] = now
+        state.notified.discard("lost:" + key)  # its next outage is a notice again
         if state.disconnected.pop(key, None) is not None and not state.disconnected:
             state.reconnected, state.bar_since_reconnect = now, False
             if "disconnected" in state.closed:
@@ -642,9 +643,9 @@ def orphans(session, cache, observed_ns: int) -> None:
     the run cannot warm up again while they stay. After ORPHAN_NS the user is told once; nothing cancels them and
     entries stay closed (the user, 2026-11-13)."""
     state = session.connection
-    left = [order for order in owned(cache.orders, session.manifest) if not order.is_closed]
-    if "bars_missing" not in state.closed or owned(cache.positions_open, session.manifest) or not left \
-            or not all(order.is_reduce_only for order in left):
+    left = "bars_missing" in state.closed and not owned(cache.positions_open, session.manifest) and \
+        owned(lambda strategy_id: pending_orders(cache, strategy_id), session.manifest)
+    if not left or not all(order.is_reduce_only for order in left):
         state.orphans_since = None
         state.notified.discard("orphans")
         return
