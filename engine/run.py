@@ -621,8 +621,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
 
 
 def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
-    """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end and then
-    the build delay past it; a shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
+    """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
+    shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
@@ -638,8 +638,7 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
             else:
                 following = event
                 break
-        last = chunk[-1].ts_init
-        end = last if following is not None else None
+        end = chunk[-1].ts_init if following is not None else None
         engine.add_data(chunk, None, False, True)
         engine.run(start, end, RUN_ID, True)
         engine.clear_data()
@@ -647,9 +646,6 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
         if SHUTDOWN or strategy_runtime.BREACHES:
             return consumed
         start = end
-    # The delayed build (engine.history.BUILD_DELAY_US) of the buckets that end at the minute of the last event (a
-    # one-minute bar is stamped 1 ms before it), which Paper and Live, whose clocks run on, deliver.
-    engine.run(last, -(-last // MINUTE_NS) * MINUTE_NS + history.BUILD_DELAY_US * 1000, RUN_ID, True)
     engine.end()
     return consumed
 
@@ -798,14 +794,11 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
         logging=LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False),
         # The history must fit the native cache, which keeps 10,000 bars per type by default.
         cache=CacheConfig(bar_capacity=history.bar_capacity(strategy.warmup)),
-        data_engine=DataEngineConfig(
-            time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
-            time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-            validate_data_sequence=account["validate_data_sequence"],
-            # Paper and Live build an aggregation this long after its bucket's end (engine.history), and rc7 stamps
-            # the bar then: the replay builds and stamps it as they do (#4825).
-            time_bars_build_delay=history.BUILD_DELAY_US,
-        ),
+        # Paper's and Live's build delay (engine.history): rc7 stamps an aggregated bar when it builds it (#4825).
+        data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
+                                     time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
+                                     validate_data_sequence=account["validate_data_sequence"],
+                                     time_bars_build_delay=history.BUILD_DELAY_US),
         risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
         # Declared history and aggregation warm-ups are requested from the export and the derived bars.
         catalogs=[DataCatalogConfig(path=str(path)) for path in

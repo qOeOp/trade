@@ -29,6 +29,7 @@ from tests.engine.test_stream import DAY, DAYS, END, MIN, START, contract
 from tests.helpers import READ_WAIT_S, refused
 
 NS = 10**6  # per millisecond
+DELAY_NS = history.BUILD_DELAY_US * 1000  # Paper's, Live's and the replay's aggregation build delay
 WARMED = '''
 from decimal import Decimal
 from nautilus_trader.model import BarType, OrderSide
@@ -306,13 +307,13 @@ class ReplayWarmupTests(unittest.TestCase):
         self.assertEqual(seen[2], ("start", at))
         self.assertFalse(any(event[0] == "bar" and event[2] < at for event in seen))
         # The first aggregated bars after T cover their whole buckets, minutes before T included; a native
-        # aggregation is stamped at its bucket's end, the history 1 ms before.
+        # aggregation is stamped the build delay after its bucket's end, the history 1 ms before it.
         source_minutes = minutes(self.rows[0])
         for period in ("15-MINUTE", "1-HOUR"):
             expected = next(bar for bar in warmup.derive(source_minutes, period, self.rows[0]["instrument_id"], 0)
                             if bar.ts_event > at)
             first = next(event for event in seen if event[0] == "bar" and f"-{period}-" in event[1])
-            self.assertEqual(first[2:], (expected.ts_event + NS, str(expected.open), str(expected.high), str(expected.low),
+            self.assertEqual(first[2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high), str(expected.low),
                                          str(expected.close), str(expected.volume)))
         self.assertFalse(any("warm-up first holds" in item for item in limitations))
 
@@ -358,7 +359,7 @@ class ReplayWarmupTests(unittest.TestCase):
             started = next(event[1] for event in seen if event[0] == "start")
             expected = next(bar for bar in warmup.derive(minutes(rows[0]), "1-HOUR", rows[0]["instrument_id"], 0)
                             if bar.ts_event > started)
-            self.assertEqual(hourly[0][2:], (expected.ts_event + NS, str(expected.open), str(expected.high),
+            self.assertEqual(hourly[0][2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high),
                                              str(expected.low), str(expected.close), str(expected.volume)))
             return started, len(hourly), limitations
 
