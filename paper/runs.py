@@ -408,10 +408,11 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
     with db.connect(profile, "reader") as conn:
         prior = records.paper_start_of(conn, op_id) if op_id else None
         if prior is not None:
-            if (prior["config"].get("candidate") != candidate or prior["config"]["leverage"] != leverage
-                    or prior["config"].get("scope") != scope or (symbols is not None and symbols != prior["symbols"])):
-                raise refuse("OP_ID_CONFLICT",
-                             "this start operation already names another candidate, leverage, contracts or way of choosing them")
+            asked = {"candidate": candidate, "leverage": leverage, "scope": scope, "duration_seconds": duration_seconds}
+            if ({key: prior["config"].get(key) for key in asked} != asked
+                    or (symbols is not None and symbols != prior["symbols"])):
+                raise refuse("OP_ID_CONFLICT", "this start operation already names another candidate, leverage, "
+                                               "duration, contracts or way of choosing them")
             return {"paper_id": prior["paper_id"], "candidate": prior["config"].get("candidate"),
                     "symbols": prior["symbols"], "image_ref": prior["image_ref"],
                     "write_status": "replayed", "directory": str(run_dir(profile, prior["paper_id"]))}

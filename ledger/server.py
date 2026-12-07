@@ -418,7 +418,11 @@ def create_service(root: Path, dolt: str) -> dict:
     if len(str(socket_path)) > SOCKET_LIMIT:
         raise refuse("LEDGER_START", f"the service socket path would exceed {SOCKET_LIMIT} bytes",
                      expected="a shorter service directory")
-    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
+        raise refuse("PATH_EXISTS", f"{root} exists, holds no service.json and is not an empty directory",
+                     missing=(str(root),), expected="a new or empty service directory")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    root.chmod(0o700)  # an empty directory made by another tool, such as mktemp -d, may be wider
     for name in ("data", "cfg", "home"):
         (root / name).mkdir(mode=0o700)
     port = free_port()

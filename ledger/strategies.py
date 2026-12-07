@@ -150,7 +150,8 @@ def publish_candidate(profile: db.LedgerProfile, source: bytes, strategy_id: str
         raise refuse("LINEAGE_INCOMPLETE", "a parent and its difference go together",
                      missing=("difference",) if difference is None else ("parent",))
     sha = hashlib.sha256(source).hexdigest()
-    payload = {"strategy_id": strategy_id, "source_sha256": sha, "entry_class": entry_class, "parent": parent}
+    payload = {"strategy_id": strategy_id, "source_sha256": sha, "entry_class": entry_class, "description": description,
+               "parent": parent, "difference": difference}
 
     def insert(conn, op):
         parent_sha = read_candidate(conn, parent)["source_sha256"] if parent is not None else None
@@ -168,8 +169,10 @@ def publish_candidate(profile: db.LedgerProfile, source: bytes, strategy_id: str
     def replay(conn, row):
         stored_parent = (name(candidate_by_sha(conn, row["parent_source_sha256"]))
                          if row["parent_source_sha256"] is not None else None)
-        if (row["strategy_id"], row["source_sha256"], row["entry_class"], stored_parent) != (
-                strategy_id, sha, entry_class, parent):
+        stored = {"strategy_id": row["strategy_id"], "source_sha256": row["source_sha256"],
+                  "entry_class": row["entry_class"], "description": row["description"], "parent": stored_parent,
+                  "difference": row["difference"]}
+        if stored != payload:
             raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another candidate",
                          missing=(row["op_id"],))
         return {"candidate": f"{row['strategy_id']}@{row['revision']}", "source_sha256": row["source_sha256"]}

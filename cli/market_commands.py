@@ -301,7 +301,7 @@ COMMANDS = [
         "LIFECYCLE_INPUT (not an announcement code, not a published announcement, no contract covered, or the "
         "manifest does not fit the market day); SOURCE_UNREACHABLE (an announcement did not answer 200); "
         "BUNDLE_EXISTS (different content; a correction belongs to a new market day); "
-        "MARKET_DAY_UNRESOLVED"),
+        "OP_ID_CONFLICT (--op-id names another bundle or content); MARKET_DAY_UNRESOLVED"),
          LEDGER, MARKET, MARKET_DAY,
          option("--notice-code", action="append", dest="notice_codes", default=[],
                 help="a Binance announcement code (32 hex digits) of a delisting or relaunch"),

@@ -124,5 +124,10 @@ class PublishTests(unittest.TestCase):
         first = self.publish(source("op owner"), "owner", op_id="publish:fixed")
         self.assertEqual(refused(self.publish, source("op thief"), "thief",
                                  op_id="publish:fixed").code, "OP_ID_CONFLICT")
+        for changed in ({"description": "another rule"},  # every stored field of the request counts (#4843)
+                        {"parent": first["candidate"], "difference": "why"}):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.code(source("op owner"), "owner", op_id="publish:fixed", **changed),
+                                 "OP_ID_CONFLICT")
         again = self.publish(source("op owner"), "owner", op_id="publish:fixed")
         self.assertEqual((again["candidate"], again["replayed"]), (first["candidate"], True))

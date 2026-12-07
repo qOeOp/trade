@@ -127,10 +127,16 @@ are left out (the export derives them)."""
     digests = evidence.digests(files)
     written = {"write_status": "not_written", "commit": None}
     if not check:
+        def replay(c, row):
+            if (row["bundle"], row["kind"], evidence.bundle_digests(c, row["bundle"])) != (bundle, "lifecycle", digests):
+                raise refuse("OP_ID_CONFLICT", f"operation {row['op_id']} already names another bundle or content",
+                             missing=(row["op_id"],))
+            return row
+
         with db.connect(profile, "writer") as conn:
             written = db.write(conn, "record_lifecycle", {"bundle": bundle, "files": digests}, "evidence_bundle",
                                lambda c, op: evidence.write_files(c, bundle, files, kind="lifecycle", op_id=op),
-                               op_id=op_id)
+                               replay, op_id=op_id)
     return {"bundle": bundle, "market_day": market_day, "extends": extends, "files": digests,
             "episodes": {symbol: len(items) for symbol, items in episodes.items()},
             "uncovered": found["uncovered"], "unused_notices": found["unused"],

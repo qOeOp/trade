@@ -167,6 +167,20 @@ class LedgerBaseTests(unittest.TestCase):
         self.assertEqual(refused(lambda: db.init("deep", "deep", deep, "isolated", dolt_binary=BINARY)).code,
                          "LEDGER_START")
         self.assertFalse(deep.exists())
+        left = self.service.root / "left"  # a directory with files but no service.json (#4842)
+        left.mkdir()
+        (left / "data").mkdir()
+        self.assertEqual(refused(lambda: db.init("left", "left", left, "isolated", dolt_binary=BINARY)).code,
+                         "PATH_EXISTS")
+        self.assertEqual([path.name for path in left.iterdir()], ["data"])
+
+    def test_init_takes_an_existing_empty_service_directory(self):
+        service = Service()
+        self.addCleanup(service.close)
+        service.service_root.mkdir(mode=0o755)  # as mktemp -d or an interrupted init leaves it (#4842)
+        service.ledger("empty")
+        self.assertTrue((service.service_root / "service.json").exists())
+        self.assertEqual(stat.S_IMODE(service.service_root.stat().st_mode), 0o700)
 
     def test_the_active_ledger_is_unique_and_lives_outside_temporary_roots(self):
         backup = self.service.root / "backup"
