@@ -207,7 +207,7 @@ def listing(config: configuration.Configuration, *, binding: release.Binding | N
 
 def _universe(config: configuration.Configuration, symbols: list[str]) -> bytes:
     """The membership file of `symbols` at the market's latest market day (market.universe.selection, as Paper
-    derives it): what engine.load.read_universe reads, frozen in the run's inputs."""
+    derives it): what engine.config.read_universe reads, frozen in the run's inputs."""
     from market.universe import selection
     try:
         _, membership, _ = selection({"root": str(config.market_root)}, None, symbols, time.time_ns())

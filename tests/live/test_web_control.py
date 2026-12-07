@@ -25,12 +25,28 @@ from tests.live.test_runs import EVIDENCE
 
 class FootprintTests(unittest.TestCase):
     def test_the_control_does_not_load_nautilus(self):
-        # The release host's long-lived `live serve`, as the Paper controller (#4902), with what preparing a launch
-        # imports late; a clean interpreter, since this suite imports Nautilus itself.
-        script = ("import live.serve, sys; from market import files, instrument, universe; import engine.membership; "
-                  "print('nautilus_trader' in sys.modules)")
-        loaded = subprocess.run([sys.executable, "-B", "-c", script], check=True, capture_output=True, text=True).stdout.strip()
-        self.assertEqual(loaded, "False")
+        # The release host's long-lived `live serve`, as the Paper controller (#4902): its import, then preparing a
+        # launch up to the pinned image (runs.prepare_locked reads the universe file). A clean interpreter, since this
+        # suite imports Nautilus itself.
+        prepare = (
+            "import json, os, pathlib, tempfile; from live import runs\n"
+            "class Reached(Exception): pass\n"
+            "def reached(*_a, **_k): raise Reached\n"
+            "runs._credentials = lambda *_a, **_k: 'binding'\n"
+            "runs._candidate = lambda *_a, **_k: {'source_sha256': '0' * 64}\n"
+            "runs.image.resolve = reached\n"
+            "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
+            "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
+            "try: runs.prepare_locked(root, 'run', None, '0' * 32, 's@1', ['BTCUSDT'], universe, root / 'c', 'image', "
+            "environment='demo', drawdown_brake='0.1', duration_seconds=None, memory='1g', leverage='3', "
+            "market_root=root, credential_ref='c', request_id='r')\n"
+            "except Reached: pass\n"
+            "else: raise SystemExit('preparation did not reach the image')\n")
+        for script in ("import live.serve\n", "import live.serve\n" + prepare):
+            with self.subTest(prepare=script != "import live.serve\n"):
+                loaded = subprocess.run([sys.executable, "-B", "-c", script + "import sys; print('nautilus_trader' in sys.modules)"],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+                self.assertEqual(loaded, "False")
 
 
 class UnixClient(http.client.HTTPConnection):
