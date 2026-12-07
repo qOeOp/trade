@@ -591,8 +591,8 @@ removed when it exits) that replays each run's previous day on the market direct
 A Live contract outside `TRADE_MARKET_ARGS` is never covered, so its comparison waits.
 
 The host's Web runs without the Market overview (`TRADE_IDE_OVERVIEW=0`): the Market page and the phone's Market tab
-are on the workstation's IDE only. The Live pages mark a running run's positions at its own venue's mark price, which
-the Live control reads from Binance's public `premiumIndex` every 10 seconds while a page shows its listing and
+are on the workstation's IDE only. The Live pages mark the positions of a run not yet ended at its own venue's mark price, which
+the Live control reads from Binance's public `premiumIndex` every 10 seconds while its listing is read and
 serves in `/api/live` ([`live/marks.py`](../../live/marks.py)).
 
 The release state holds that fixed private root (`LIVE_ROOT`), outside `TRADE_DATA`, the Paper directories and Git.

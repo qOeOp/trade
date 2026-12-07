@@ -4,7 +4,7 @@ import { PhoneTabs, type PhoneTabItem } from "../../ui/PhoneTabs";
 import { runsDot } from "../../model/runSnapshot";
 import { useAtom } from "../../state/atom";
 import { useLiveTrading } from "../../state/liveTrading";
-import { pricesWanted, useOverviewService } from "../../state/market";
+import { useOverviewService } from "../../state/market";
 import { usePaperRuns, usePaperService } from "../../state/paper";
 import { follow } from "../../state/paperStream";
 import { followReadings } from "../../state/researchReadings";
@@ -30,9 +30,8 @@ export function PhoneShell() {
   // (live.ts followGraph), and the Paper page names a run's line and targets from it.
   useEffect(() => {
     follow(null, null);
-    pricesWanted.set(true);
     followReadings(true);
-    return () => { pricesWanted.set(false); followReadings(false); };
+    return () => followReadings(false);
   }, []);
   const items: PhoneTabItem<PhoneTab>[] = [
     { id: "runs", icon: "tool.runs", label: NAMES.runs, dot },

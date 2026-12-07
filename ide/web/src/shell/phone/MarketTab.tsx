@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { PhoneHeading, PhoneTable, Side } from "../../ui/PhoneParts";
 import { HeatLegend } from "../../ui/HeatLegend";
@@ -15,7 +15,7 @@ import { liveHeld, paperHeld, type Held } from "../../model/runSnapshot";
 import { layout } from "../../model/treemap";
 import { ACTIVE } from "../../model/chain";
 import { useLiveTrading } from "../../state/liveTrading";
-import { useOverviewService, useSnapshot } from "../../state/market";
+import { marketTabShown, useOverviewService, useSnapshot } from "../../state/market";
 import { usePaperRuns } from "../../state/paper";
 import { pnlClass } from "../../theme/roles";
 import { PhoneTop } from "./PhoneTop";
@@ -49,6 +49,7 @@ function coinsOf(snapshot: Snapshot, traded: readonly string[]): Coin[] {
 /** The Market tab: the desktop Overview card's three rows, the prices of a few contracts with what the runs hold of
  *  them, and the sectors' heatmap. */
 export function MarketTab() {
+  useEffect(() => { marketTabShown.set(true); return () => marketTabShown.set(false); }, []);
   const service = useOverviewService(), snapshot = useSnapshot(), now = useNow(10_000);
   const live = useLiveTrading().view.runs.filter((r) => !r.ended), paper = (usePaperRuns()?.runs ?? []).filter((r) => ACTIVE.has(r.state));
   const yours = useMemo(() => [

@@ -1,9 +1,10 @@
 """Live's mark prices for the pages (live/marks.py): read only while a page asks, per environment, never stale."""
 
 import unittest
+from unittest.mock import patch
 
 from engine.live_errors import LiveRefusal
-from live import marks
+from live import marks, serve
 
 
 def listing(*runs):
@@ -25,10 +26,12 @@ class MarksTests(unittest.TestCase):
 
         self.marks = marks.Marks(read, clock=lambda: self.now, now_ns=lambda: 7)
 
-    def test_only_running_runs_are_marked_each_at_its_own_venue(self):
-        wanted = marks.wanted(listing(("live", "running", ["BTCUSDT"]), ("demo", "running", ["BTCUSDT"]),
-                                      ("live", "ended", ["ETHUSDT"]), ("demo", "prepared", ["SOLUSDT"])))
-        self.assertEqual(wanted, {"live": {"BTCUSDT"}, "demo": {"BTCUSDT"}})
+    def test_runs_not_ended_are_marked_each_at_its_own_venue(self):
+        wanted = marks.wanted(listing(("live", "running", ["BTCUSDT"]), ("demo", "interrupted", ["BTCUSDT"]),
+                                      ("live", None, ["SOLUSDT"]), ("live", "clean_stopped", ["ETHUSDT"]),
+                                      ("demo", "preflight_complete", ["XRPUSDT"])))
+        self.assertEqual(wanted, {"live": {"BTCUSDT", "SOLUSDT"}, "demo": {"BTCUSDT"}},
+                         "an interrupted run or one of unknown state may hold a position")
         self.assertEqual(self.marks.view(wanted), {"live": {}, "demo": {}}, "nothing read before a page asked")
         self.marks.refresh()
         self.assertEqual(self.marks.view(wanted), {"live": {"BTCUSDT": {"mark": "75000.1", "observed_ns": "7"}},
@@ -51,6 +54,15 @@ class MarksTests(unittest.TestCase):
         reads = len(self.reads)
         self.marks.refresh()
         self.assertEqual(len(self.reads), reads, "the page stopped asking: reads stop")
+
+    def test_the_listing_carries_the_marks_of_its_runs(self):
+        found = listing(("live", "running", ["BTCUSDT"]))
+        with patch("live.control.listing", lambda config, binding=None: dict(found)):
+            self.assertEqual(serve.read(None, "/api/live")["marks"], {}, "no serving control: no marks")
+            serve.read(None, "/api/live", prices=self.marks)
+            self.marks.refresh()
+            self.assertEqual(serve.read(None, "/api/live", prices=self.marks)["marks"],
+                             {"live": {"BTCUSDT": {"mark": "75000.1", "observed_ns": "7"}}})
 
 
 if __name__ == "__main__":

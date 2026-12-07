@@ -227,7 +227,7 @@ Live 准备时，在 `research_at`（研究账本头）读三样东西：候选�
 
 ### 实施记录
 
-- **S1**（2026-12-07）：Live 控制读 Binance 公开的 `premiumIndex`，在 `/api/live` 列表里带上在跑 run 的合约的标记价（`live/marks.py`），每个 run 按它自己的环境读，Demo run 用 Demo 的价格；只在页面读列表时每 10 秒读一次，60 秒没人看就停，超过 60 秒的价格不显示。桌面 `LiveHoldings`、`LiveStop` 和手机 `LivePage`、`RunCards`、`StopSheet` 改用它，不再读 `/api/overview/snapshot`。`deploy/entrypoint.sh` 加了 `TRADE_IDE_OVERVIEW` 开关，发布主机的 Web 设为 0：没有概览时 `/api/overview/` 返回 404，页面的 Market 按钮和手机 Market 页签随之不出现。发布探针去掉 `/api/overview/health`（路由后的 `/api/live` 探针已经覆盖价格来源），发布 tick 的 Web 健康通知改探 `/api/live`。预计释放概览 Node 的约 145–210 MiB 常驻，发布后实测。
+- **S1**（2026-12-07）：Live 控制读 Binance 公开的 `premiumIndex`，在 `/api/live` 列表里带上未结束的 run 的合约的标记价（`live/marks.py`；中断或未决的 run 也可能持仓），每个 run 按它自己的环境读，Demo run 用 Demo 的价格；只在有人读列表时（页面或发布 tick 的健康探针）每 10 秒读一次，60 秒没人看就停，超过 60 秒的价格不显示。桌面 `LiveHoldings`、`LiveStop` 和手机 `LivePage`、`RunCards`、`StopSheet` 改用它，不再读 `/api/overview/snapshot`。`deploy/entrypoint.sh` 加了 `TRADE_IDE_OVERVIEW` 开关，发布主机的 Web 设为 0：没有概览时 `/api/overview/` 返回 404，页面的 Market 按钮和手机 Market 页签随之不出现。发布探针去掉 `/api/overview/health`（路由后的 `/api/live` 探针已经覆盖价格来源），发布 tick 的 Web 健康通知改探 `/api/live`。预计释放概览 Node 的约 145–210 MiB 常驻，发布后实测。
 
 ## 9. 代价、风险与选项（问题 8）
 

@@ -1,7 +1,8 @@
-"""The mark prices of the contracts Live's running runs trade, for the pages' unrealised P&L and stop distances
-(docs/plans/remote-execution-plane-only-20261207.zh.md S1): Binance's public premiumIndex of each run's own
-environment, so a Demo run is marked at Demo's prices. The serving control reads them in its own thread, only while a
-page asks, and keeps them in memory; they are a glance, never the input of a check, an order or a record."""
+"""The mark prices of the contracts that Live's runs not yet ended trade, for the pages' unrealised P&L and stop
+distances (docs/plans/remote-execution-plane-only-20261207.zh.md S1): Binance's public premiumIndex of each run's own
+environment, so a Demo run is marked at Demo's prices. The serving control reads them in its own thread, only while its
+listing is read (a page, or the release tick's health probe), and keeps them in memory; they are a glance, never the
+input of a check, an order or a record."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import urllib.request
 
 from engine.live_errors import LiveRefusal
 from engine.live_venue import VENUES, BinanceReadOnly, _NoRedirect
+from live.runs import ENDED
 
 PREMIUM_INDEX = "/fapi/v1/premiumIndex"
 REFRESH_SECONDS = 10
@@ -41,11 +43,12 @@ def premium_index(environment: str) -> dict[str, str]:
 
 
 def wanted(listing: dict) -> dict[str, frozenset[str]]:
-    """The contracts of the listing's running runs, by environment."""
+    """The contracts of the listing's runs that have not ended, by environment: an interrupted or unresolved run, or
+    one whose state cannot be read now, may still hold a position."""
     found: dict[str, set[str]] = {}
     for run in listing.get("runs", []):
         environment = (run.get("config") or {}).get("environment")
-        if (run.get("host") or {}).get("state") == "running" and environment in VENUES:
+        if (run.get("host") or {}).get("state") not in ENDED and environment in VENUES:
             found.setdefault(environment, set()).update(run.get("symbols") or [])
     return {environment: frozenset(symbols) for environment, symbols in found.items()}
 

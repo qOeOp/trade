@@ -56,7 +56,7 @@ test("the phone opening while the first health read is out reads the snapshot at
   });
   const detecting = m.detectOverview();
   await Promise.resolve();
-  m.pricesWanted.set(true);
+  m.marketTabShown.set(true);
   release();
   await detecting;
   assert.ok(asked.includes("/api/overview/snapshot"), asked.join(", "));

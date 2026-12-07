@@ -105,7 +105,7 @@ import { loader } from "./load.mjs";
       "model/runSnapshot": { runsDot: () => undefined },
       "state/atom": { useAtom: (a) => a.get() },
       "state/liveTrading": { useLiveTrading: () => ({ view: { runs: [] } }) },
-      "state/market": { pricesWanted: { set() {} }, useOverviewService: () => "present" },
+      "state/market": { useOverviewService: () => "present" },
       "state/paper": { usePaperRuns: () => null, usePaperService: () => "absent" },
       "state/paperStream": { follow() {} },
       "state/researchReadings": { followReadings() {} },
