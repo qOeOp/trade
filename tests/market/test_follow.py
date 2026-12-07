@@ -538,7 +538,7 @@ class LoopTests(unittest.TestCase):
                 return {"at": now.isoformat(), "kinds": {}, "next_round": (now + timedelta(hours=1)).isoformat()}
 
             lines = []
-            with patch.object(follow, "run_round", side_effect=round_):
+            with patch.object(follow, "round_apart", side_effect=lambda *given: (round_(*given), given[3])):
                 last = follow.follow({}, scope(), Path(temp), path, report=lines.append,
                                      clock=lambda: clock[0], sleep=sleep, rounds=2)
             self.assertEqual(json.loads(path.read_text()), last)
@@ -556,7 +556,7 @@ class LoopTests(unittest.TestCase):
 
         def restart(path: Path, start: datetime) -> None:
             clock = iter([start, start + timedelta(seconds=follow.START_DELAY)])
-            with patch.object(follow, "run_round", side_effect=Killed), self.assertRaises(Killed):
+            with patch.object(follow, "round_apart", side_effect=Killed), self.assertRaises(Killed):
                 follow.follow({}, scope(), path.parent, path, clock=lambda: next(clock), sleep=lambda _: None)
             written = (start + timedelta(seconds=follow.START_DELAY)).timestamp()
             os.utime(path, (written, written))

@@ -635,11 +635,11 @@ def _left(path: Path, now: datetime) -> dict:
 
 
 def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=print, report=print,
-           clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None, apart: bool = False) -> dict:
+           clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
     """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one JSON
     line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
-    marks the last status running (running_since), which the IDE shows; `apart` runs each round in a process of its
-    own (round_apart). Stops last until the process restarts.
+    marks the last status running (running_since), which the IDE shows, and runs in a process of its own
+    (round_apart). Stops last until the process restarts.
     A restart keeps what _left() keeps of the last process's status, so a crash loop ages into check()'s stuck
     round instead of reading as a fresh first round for ever."""
     store._scope(scope.bar_symbols)
@@ -655,10 +655,7 @@ def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=p
             sleep(min(NAP, (until - now).total_seconds()))
         write_status(status_path, {**status, "at": status.get("at", now.isoformat()),
                                    "running_since": status.get("running_since", now.isoformat())})
-        if apart:
-            status, memory = round_apart(profile, scope, cache, memory, now, log)
-        else:
-            status = run_round(profile, scope, cache, memory, now, log)
+        status, memory = round_apart(profile, scope, cache, memory, now, log)
         write_status(status_path, status)
         report(json.dumps(status, separators=(",", ":"), ensure_ascii=False))
         done += 1

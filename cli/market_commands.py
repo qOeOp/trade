@@ -100,7 +100,7 @@ def market_follow(args):
                          metrics_pool=args.metrics_pool)
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
                          Path(args.status) if args.status else follow.default_status(), log=_market_log,
-                         report=lambda line: print(line, flush=True), apart=True)
+                         report=lambda line: print(line, flush=True))
 
 
 def market_lifecycle(args):
