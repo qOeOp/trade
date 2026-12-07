@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (CANDIDATE_HELP, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, PAPER, command,
+from cli.common import (CANDIDATE_HELP, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, OUTPUT, PAPER, command,
                         one_of, option)
 from engine.config import ACCOUNT_CONTRACT
 from ledger import db
@@ -164,7 +164,7 @@ COMMANDS = [
         "COMPARE_UNCOVERED (the market lacks the interval's minutes); NOT_TEMPORARY_PATH, PATH_EXISTS "
         "(--output); RUNTIME_UNAVAILABLE; REPLAY_TIMEOUT (--timeout-seconds); SOURCE_UNREACHABLE (--preliminary: "
         "REST refused, a rate limit included)"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
-         option("--output", required=True, help="new directory under the temporary root"),
+         OUTPUT,
          option("--timeout-seconds", type=float, help="stop the replay after this long"),
          option("--preliminary", action="store_true",
                 help="read the minutes, funding and metrics the market does not hold yet from Binance's public "

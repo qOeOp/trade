@@ -15,7 +15,7 @@ class WitnessAdviceTests(unittest.TestCase):
                                op_id=None, market=None, tsa_url=None)
         registered = {"registration_id": 2, "created_at": None, "ledger_commit": "c", "replayed": False,
                       "witness": {"status": status, "stamped_at": None, "error": None}}
-        with mock.patch.object(research_commands, "_research"), \
+        with mock.patch.object(research_commands, "research_profile"), \
                 mock.patch.object(research_commands, "_json_file", return_value={}), \
                 mock.patch.object(research_commands.profiles, "market"), \
                 mock.patch.object(validation, "validation_register", return_value=registered):

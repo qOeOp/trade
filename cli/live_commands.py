@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from cli.common import MARKET, MARKET_DAY, command, option
+from cli.common import MARKET, MARKET_DAY, OUTPUT, command, option
 from engine.live_errors import LiveRefusal
 from shared import profiles
 
@@ -186,7 +186,7 @@ COMMANDS = [
         "LIVE_RECORD_UNAVAILABLE; LIVE_IDENTITY_CHANGED; LIVE_COMPARE_EMPTY (no warm-up, no such trading start, no "
         "start observation or whole minute); COMPARE_UNCOVERED (the market lacks the run's minutes); "
         "LIVE_RUN_ID; NOT_TEMPORARY_PATH, PATH_EXISTS (--output); RUNTIME_UNAVAILABLE; REPLAY_TIMEOUT (--timeout-seconds)"), ROOT, RUN_ID, MARKET, MARKET_DAY,
-         option("--output", required=True, help="new directory under the temporary root"),
+         OUTPUT,
          option("--timeout-seconds", type=float, help="stop the replay after this long"),
          option("--segment", type=int, help="the run's Nth trading start (1 is the first; default the latest)"),
          option("--from", dest="since", type=compare_instant, help="sum the measures from this time (UTC)"),

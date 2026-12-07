@@ -12,9 +12,9 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, RUNTIME_DEFAULT_HELP, RUNTIME_HELP,
-                        _count, _json_file, _new_temporary, _regular_file, _utc_time, command, market_day, one_of,
-                        option, refusal_json)
+from cli.common import (AT, CANDIDATE_HELP, LEDGER, MARKET, MARKET_DAY, OP_ID, OUTPUT, RUNTIME_DEFAULT_HELP,
+                        RUNTIME_HELP, _count, _json_file, _new_temporary, _regular_file, _utc_time, command, market_day,
+                        one_of, option, refusal_json, research_profile)
 from cli.ledger_commands import ledger_export
 from cli.strategy_stub import STRATEGY_STUB, STUB_NAMES
 from ledger import db, evidence, judgments, lines, strategies
@@ -28,11 +28,6 @@ NOUNS = {"candidate": "candidates", "evidence": "Agent evidence bundles",
          "hypothesis": "registered hypotheses", "research": "research facts", "source": "independent source reviews",
          "validation": "out-of-sample validations"}
 CANDIDATE = option("--candidate", required=True, help=CANDIDATE_HELP)
-OUTPUT = option("--output", required=True, help="new directory under the temporary root")
-
-
-def _research(args) -> db.LedgerProfile:
-    return db.profile(args.ledger, holds="research")
 
 
 TEMPLATES = files("cli").joinpath("templates")
@@ -73,7 +68,7 @@ def _require_absent(source: Path, candidate: str) -> None:
 def candidate_publish(args):
     """One single-file UTF-8 source as a candidate, a root without --parent."""
     source = _regular_file(args.file)
-    published = strategies.publish_candidate(_research(args), source, args.strategy_id, args.entry_class,
+    published = strategies.publish_candidate(research_profile(args), source, args.strategy_id, args.entry_class,
                                              args.description, args.parent, args.difference, args.op_id)
     return {"candidate": published["candidate"], "source_sha256": published["source_sha256"], "parent": args.parent,
             "ledger_commit": published["ledger_commit"],
@@ -92,7 +87,7 @@ def _candidate_record(conn: db.LedgerConnection, row: Mapping, commit: str) -> d
 def candidate_show(args):
     """The candidate record at a ledger version, without its source bytes."""
     strategies.parse_ref(args.candidate)
-    with db.read_as_of(_research(args), args.at) as conn:
+    with db.read_as_of(research_profile(args), args.at) as conn:
         return _candidate_record(conn, strategies.read_candidate(conn, args.candidate), conn.resolved_commit)
 
 
@@ -101,7 +96,7 @@ def candidate_export(args):
     candidate = args.candidate
     _require_absent(paths.temporary_path(args.output, require_new=False), candidate)
     target = _new_temporary(args.output)
-    with db.read_as_of(_research(args), args.at) as conn:
+    with db.read_as_of(research_profile(args), args.at) as conn:
         row = strategies.read_candidate(conn, candidate)
         commit = conn.resolved_commit
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -146,14 +141,14 @@ def _candidate_new(args):
 def candidate_list(args):
     """Every candidate with its lineage and registration attempts (report.candidates)."""
     from report import candidates
-    return candidates.candidates(_research(args), args.at)
+    return candidates.candidates(research_profile(args), args.at)
 
 
 # evidence
 
 def evidence_add(args):
     """An Agent evidence bundle of files and an optional note (note.md)."""
-    with db.connect(_research(args), "writer") as conn:
+    with db.connect(research_profile(args), "writer") as conn:
         if not args.files and not args.note:
             raise refuse("EMPTY_EVIDENCE", "an evidence bundle needs files or a note", missing=("--file", "--note"))
         work = None
@@ -174,7 +169,7 @@ def evidence_add(args):
 def evidence_export(args):
     """A bundle's files, each hash recomputed, into a new temporary directory."""
     target = _new_temporary(args.output)
-    with db.read_as_of(_research(args), args.at) as conn:
+    with db.read_as_of(research_profile(args), args.at) as conn:
         loaded = evidence.load_bundle(conn, args.bundle)
         commit = conn.resolved_commit
     listed = []
@@ -216,7 +211,7 @@ def _subject(text: str) -> dict:
 
 def judgment_add(args):
     """One judgment (body from a UTF-8 file) and its subjects."""
-    profile = _research(args)
+    profile = research_profile(args)
     data = _regular_file(args.body, "JUDGMENT_BODY_UNREADABLE")
     try:
         text = data.decode("utf-8")
@@ -259,14 +254,14 @@ def _market_facts(market: dict):
 
 def line_list(args):
     from report import graph
-    return graph.line_list(_research(args), args.at, args.all, args.readings, args.full)
+    return graph.line_list(research_profile(args), args.at, args.all, args.readings, args.full)
 
 
 def line_select(args):
     """The user's research line (start candidate, pinned market day; the development period is the product's rule)
     and, when given, the user's targets for it."""
     from registration import precheck
-    profile, market = _research(args), profiles.market(args.market)
+    profile, market = research_profile(args), profiles.market(args.market)
     with db.connect(profile, "writer") as conn:
         selected = lines.select_line(conn, args.market_day, args.start, slug=args.slug, market=_market_facts(market),
                                      reviews=precheck.start_reviews, targets=_targets(args))
@@ -278,14 +273,14 @@ def line_select(args):
 
 
 def line_targets(args):
-    with db.connect(_research(args), "writer") as conn:
+    with db.connect(research_profile(args), "writer") as conn:
         line_id = None if args.default else lines.open_line(conn, args.line)["line_id"]
         return lines.set_targets(conn, line_id, args.max_drawdown, args.annual_return)
 
 
 def line_history(args):
     from replay import history
-    return history.run_history(_research(args), profiles.market(args.market), args.market_day, args.line, args.limit)
+    return history.run_history(research_profile(args), profiles.market(args.market), args.market_day, args.line, args.limit)
 
 
 def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dict) -> dict:
@@ -306,7 +301,7 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
 
 
 def _line_close(args):
-    return line_close(_research(args), args.line, _regular_file(args.summary, "LINE_SUMMARY_INVALID"),
+    return line_close(research_profile(args), args.line, _regular_file(args.summary, "LINE_SUMMARY_INVALID"),
                       profiles.market(args.market))
 
 
@@ -320,7 +315,7 @@ def _registration_fields() -> tuple[str, ...]:
 def registration_add(args):
     """Lock the registration body, test conditions, grid and execution identity."""
     from registration import register
-    profile = _research(args)
+    profile = research_profile(args)
     plan = _json_file(args.body, "REGISTRATION_INVALID")
     registered = register.register(profile, plan, args.runtime, profiles.market(args.market), list(args.runner_argv),
                                    [Path(item) for item in args.source or ()], args.line)
@@ -332,7 +327,7 @@ def registration_add(args):
 def hypothesis_compare(args):
     """The comparison report of a grid run with its registered control (report.compare)."""
     from report import comparison
-    return comparison.compare(_research(args), args.registration, args.trial_id, args.at)
+    return comparison.compare(research_profile(args), args.registration, args.trial_id, args.at)
 
 
 # research, source review
@@ -344,13 +339,13 @@ RUN_MEASURES = ("annual_return", "mark_max_drawdown", "sharpe_365", "sharpe_lo",
 
 def research_status(args):
     from report import status
-    return status.research_status(_research(args), args.at, args.line)
+    return status.research_status(research_profile(args), args.at, args.line)
 
 
 def research_state(args):
     from registration import seams
     from report import status
-    profile, current = _research(args), None
+    profile, current = research_profile(args), None
     if not args.without_image:
         with contextlib.suppress(Refusal):
             current = seams.current.resolve_runtime(None)["image_ref"]
@@ -360,45 +355,45 @@ def research_state(args):
 
 def research_runs(args):
     from report import status
-    return status.research_runs(_research(args), args.at, args.line, args.by, args.limit)
+    return status.research_runs(research_profile(args), args.at, args.line, args.by, args.limit)
 
 
 def research_history(args):
     from report import history
     named = None if args.market is None else profiles.market(args.market)
-    return history.research_history(_research(args), lambda: named or profiles.market(None), args.at, args.line)
+    return history.research_history(research_profile(args), lambda: named or profiles.market(None), args.at, args.line)
 
 
 def research_unchanged(args):
     from report import graph
-    return graph.unchanged_since(_research(args), args.line, args.since, args.at)
+    return graph.unchanged_since(research_profile(args), args.line, args.since, args.at)
 
 
 def research_counts(args):
     from report import graph
-    return graph.line_counts(_research(args), args.line, args.at)
+    return graph.line_counts(research_profile(args), args.line, args.at)
 
 
 def research_multiple_testing(args):
     from report import testing
-    return testing.line_testing(_research(args), args.line, args.at)
+    return testing.line_testing(research_profile(args), args.line, args.at)
 
 
 def research_graph(args):
     from report import graph
-    return graph.research_graph(_research(args), args.line, args.at, since=args.since, workers=args.workers,
+    return graph.research_graph(research_profile(args), args.line, args.at, since=args.since, workers=args.workers,
                                 comparisons=not args.without_comparisons, counts=not args.without_counts)
 
 
 def research_comparison(args):
     from report import graph
-    return graph.version_comparison(_research(args), args.registration, args.trial_id, args.at)
+    return graph.version_comparison(research_profile(args), args.registration, args.trial_id, args.at)
 
 
 def source_review(args):
     """An independent review of a candidate's native precheck on one runtime image."""
     from registration import precheck, seams
-    profile, candidate, runtime, precheck_trial = _research(args), args.candidate, args.runtime, args.trial_id
+    profile, candidate, runtime, precheck_trial = research_profile(args), args.candidate, args.runtime, args.trial_id
     with db.connect(profile, "reader") as conn:
         row = strategies.read_candidate(conn, candidate)
         try:
@@ -429,7 +424,7 @@ def validation_registration(args):
     """One out-of-sample registration, then its time witness."""
     from registration import validation
     from report import history
-    profile = _research(args)
+    profile = research_profile(args)
     registered = validation.validation_register(
         profile, args.candidate, _utc_time(args.window_start), _utc_time(args.window_end), args.universe_rule,
         args.market_day, _json_file(args.design, "DESIGN_INVALID"), args.retry_of, args.op_id,
@@ -447,7 +442,7 @@ def validation_registration(args):
 
 def validation_report(args):
     from report import comparison
-    return comparison.validation_report(_research(args), args.validation, args.at)
+    return comparison.validation_report(research_profile(args), args.validation, args.at)
 
 
 COMMANDS = [

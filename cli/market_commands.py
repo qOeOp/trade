@@ -6,20 +6,22 @@ from __future__ import annotations
 import argparse
 from datetime import date
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import re
 import sys
 
-from cli.common import LEDGER, MARKET, MARKET_DAY, OP_ID, _count, _new_temporary, command, option
+from cli.common import LEDGER, MARKET, MARKET_DAY, OP_ID, _count, _new_temporary, command, option, research_profile
 from ledger import db
 from shared import profiles
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 NOUNS = {"market": "market data"}
 MONTH = option("--month", required=True, help="UTC month, YYYY-MM")
-CACHE = option("--cache-root", help="download cache (default: trade-market-cache in the temporary directory)")
+CACHE = option("--cache-root", help="download cache directory (default: trade-market-cache in the temporary directory)")
 UNIVERSE_SYMBOLS = option("--symbols", nargs="+", help="contracts (default: the month's universe members)")
 
 
@@ -43,9 +45,10 @@ def _market_log(line: str) -> None:
 
 
 def _month_arg(value: str) -> date:
+    """_month_start as an argument type: a malformed month is a usage error."""
     try:
-        return date.fromisoformat(f"{value}-01") if re.fullmatch(r"\d{4}-\d{2}", value) else date.fromisoformat("")
-    except ValueError:
+        return _month_start(value)
+    except Refusal:
         raise argparse.ArgumentTypeError(f"{value!r} is not YYYY-MM") from None
 
 
@@ -71,29 +74,15 @@ def market_import(args):
                               args.symbols, log=_market_log)
 
 
-def market_import_quotes(args):
-    """One ended UTC month of best bid/ask inferred from the stored aggTrades (market.quotes.RULE); --symbols
-    defaults to the month's universe members."""
-    from market import quotes
-    first = _month_start(args.month)
-    return quotes.import_quotes(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
-                                log=_market_log)
-
-
-def market_import_trades(args):
-    """One ended UTC month of complete source aggTrades of each named contract, written at once."""
-    from market import aggtrades
-    first = _month_start(args.month)
-    return aggtrades.import_month(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
-                                  log=_market_log)
-
-
-def market_import_metrics(args):
-    """The days of one UTC month of open interest and long/short ratios not yet held, per contract."""
-    from market import metrics
-    first = _month_start(args.month)
-    return metrics.import_month(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
-                                log=_market_log)
+def _month_import(module: str, function: str = "import_month"):
+    """The handler of `market <verb> --month M`: market.<module>.<function> of the month's named (or member)
+    contracts."""
+    def run(args):
+        first = _month_start(args.month)
+        imports = getattr(importlib.import_module(f"market.{module}"), function)
+        return imports(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
+                       log=_market_log)
+    return run
 
 
 def market_follow(args):
@@ -118,7 +107,7 @@ def market_lifecycle(args):
     """The lifecycle evidence bundle lifecycle-<market_day> of a market day, from Binance's notices and the stored
     trades (registration.record_lifecycle)."""
     from registration import inputs
-    profile = db.profile(args.ledger, holds="research")
+    profile = research_profile(args)
     return inputs.record_lifecycle(profile, profiles.market(args.market), args.market_day, args.notice_codes,
                                    args.check, args.op_id)
 
@@ -201,10 +190,10 @@ COMMANDS = [
         "UNIVERSE_CHANGED (members differ from the stored ones); CONCURRENT_IMPORT (the lock is held, or a file "
         "changed under the import); CHECK_FAILED; DATA_TESTS_FAILED; CHECKSUM_MISMATCH, ARCHIVE_NOT_PUBLISHED, "
         "SOURCE_UNREACHABLE"), MARKET, MONTH,
-         option("--cache-root", help="download cache directory (default: trade-market-cache in the temporary directory)"),
+         CACHE,
          option("--workers", type=_count, default=4, help="parallel import processes (default: 4)"),
          option("--symbols", nargs="+", help="only these contracts (default: every eligible contract)")),
-    command(market_import_quotes, "market", "import-quotes", "import one ended month of best bid/ask inferred from the stored aggTrades",
+    command(_month_import("quotes", "import_quotes"), "market", "import-quotes", "import one ended month of best bid/ask inferred from the stored aggTrades",
          (
         "the month's universe members, each contract's newest stored terms, stored quotes and the stored aggTrades of "
         "the month and the day before it (import role, holding the import lock): every month, an earlier one included, "
@@ -220,9 +209,9 @@ COMMANDS = [
         "(the month has no members; import its bars or name --symbols); TERMS_UNKNOWN; TRADES_NOT_HELD (no aggTrades "
         "file of the month: market import-trades first); the first refused contract's refusal, naming the contracts "
         "written; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
-         option("--cache-root", help="download cache directory (default: trade-market-cache in the temporary directory)"),
+         CACHE,
          UNIVERSE_SYMBOLS),
-    command(market_import_trades, "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
+    command(_month_import("aggtrades"), "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
          (
         "one explicit ended month of one or more named contracts (import role, one worker process per contract written "
         "at once while this one holds the import lock); official daily aggTrades ZIPs and the eve, checksum-verified "
@@ -238,7 +227,7 @@ COMMANDS = [
         "SEQUENCE_GAP (within/between batches, days or eve); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
         "CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
          option("--symbols", required=True, nargs="+", help="USD-M perpetual contracts, written at once"), CACHE),
-    command(market_import_metrics, "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
+    command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
          "held, one file per contract", (
         "one explicit month of the named contracts (default: the month's universe members) and the days its file holds "
         "(import role, holding the import lock); official daily metrics ZIPs, checksum-verified under --cache-root",

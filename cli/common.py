@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ledger import db
 from shared import clock, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -81,6 +82,11 @@ def _utc_time(text: str) -> datetime:
 
 def _new_temporary(path: str) -> Path:
     return paths.temporary_path(path, require_new=True)
+
+
+def research_profile(args) -> db.LedgerProfile:
+    """The research ledger --ledger names (default: the active one)."""
+    return db.profile(args.ledger, holds="research")
 
 
 # Parser, command declarations and common options
@@ -163,6 +169,7 @@ PAPER = option("--ledger", help="Paper database profile file or name (default: t
 MARKET = option("--market", help="market profile file or name (default: the active market profile in the profile "
                                  "directory)")
 AT = option("--at", help="ledger commit or branch (default: the head)")
+OUTPUT = option("--output", required=True, help="new directory under the temporary root")
 OP_ID = option("--op-id", help="operation ID; the same ID and content again is a replay (default: derived from the "
                                "content)")
 
