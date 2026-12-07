@@ -285,6 +285,7 @@ class DoctorTests(unittest.TestCase):
         today = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         record.write_text(json.dumps([  # newest first, as gh lists them
             {"createdAt": today, "body": "- **Agent / model**: x\n- **Source / lens**: `user` (`journey`)\n"},
+            {"createdAt": today, "body": "Source / lens: doctor (gates/empty)\n"},  # ITEM/SCENARIO counts its item
             {"createdAt": today, "body": "Source: probe on the loopback venue"},  # said otherwise: unread
             {"createdAt": today, "body": "Source / lens: user-bot\n\n### Agent and model\n"},  # the bot's, no item
             {"createdAt": today, "body": "# An audit\n```doctor-coverage\n{}\n```"},  # a record, no finding
@@ -311,7 +312,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(found["objects"]["tests"].get("audits"), {})
         self.assertEqual(found.get("lenses"), {"gates": {"audits": 2, "shown": 1, "last_shown": "2026-12-01"}})
         self.assertEqual((found["sources"]["user"], found["sources"]["user-bot"]), (1, 1))
-        self.assertEqual(found["sources"]["items"], {"journey": 1})
+        self.assertEqual(found["sources"]["items"], {"journey": 1, "gates": 1})
         self.assertEqual(found["sources"]["unread"], 1)
         self.assertEqual(unread.get("records"), "unread: no network")
         self.assertIn("shop", unread["objects"])

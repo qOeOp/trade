@@ -410,8 +410,8 @@ def groups() -> dict[str, str]:
 
 
 # record.md's line naming who found a finding and with which item: `Source / lens: SOURCE (ITEM)`, as Markdown dresses
-# it; a finding of the user's bot may name no item.
-SOURCE = re.compile(r"^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)`?\))?", re.MULTILINE)
+# it, ITEM perhaps followed by `/SCENARIO`; a finding of the user's bot may name no item.
+SOURCE = re.compile(r"(?m)^[-*\s]*Source / lens\W*`?(doctor|attach|user-bot|user)`?(?:\s*\(`?([a-z]+)[^\s`)]*`?\))?")
 
 
 def records() -> tuple[list[tuple[str, dict]], list[tuple[str, str | None, str | None]]] | str:
