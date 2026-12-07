@@ -21,6 +21,8 @@ const fixtures = {
   "widgets/registry": { RENDERERS: { summary: { Component: empty } } },
   "shell/toolbar/LedgerWidget": { LedgerWidget: empty },
   "shell/toolbar/LineWidget": { LineWidget: empty },
+  "shell/toolbar/VersionWidget": { VersionWidget: empty },
+  "lib/plane": { executionPlane: () => false },
   "shell/toolbar/RecommendationWidget": { RecommendationWidget: empty },
   "shell/toolbar/SettingsMenu": { SettingsMenu: empty },
   "ui/hooks/useNow": { useNow: () => 0 },

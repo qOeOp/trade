@@ -9,6 +9,7 @@ import { liveApi, LiveApiError } from "../lib/liveTradingApi";
 import type { LiveCandidateDto, LiveEvidenceReadDto, LiveHistoryReadDto, LivePaperReadDto } from "../lib/liveTradingDto";
 import { polled } from "../lib/polled";
 import { useResearchLines } from "./researchLines";
+import { useLineReadings } from "./researchReadings";
 import { useAtom } from "./atom";
 import { useLiveTrading } from "./liveTrading";
 import { useLiveDraft } from "./liveWorkspace";
@@ -36,11 +37,14 @@ export function useLiveCanvas(): LiveCanvasView {
   return { run, version, view, actions, first, backtestAvailable: trial !== null, paperAvailable };
 }
 
-/** A Live candidate's research reading and the targets of its line, as the drawn research graph has them (null where
- *  it does not draw the candidate), for the launch page's target rows. */
+/** A Live candidate's research reading and the targets of its line, as the drawn research graph has them, or with no
+ *  graph the line list's reading of a recommended version (null where neither has one), for the launch page's target rows. */
 export function useLaunchReading(candidate: string | null): { reading: { annual_return: number | null; max_drawdown: number | null } | null; targets: Targets | null } {
-  const view = useView(), lineage = useWidget<LineageWidget>("lineage"), { lines } = useResearchLines();
-  const reading = candidate ? lineage?.nodes.find((node) => node.id === candidate)?.reading ?? null : null;
+  const view = useView(), lineage = useWidget<LineageWidget>("lineage"), { lines } = useResearchLines(), { lines: readings } = useLineReadings();
+  // Without a graph drawn (an execution-plane Web), a line's recommended version has its reading from the line list.
+  const recommended = candidate && !lineage ? Object.values(readings).find((r) => r?.recommended === candidate) ?? null : null;
+  const reading = candidate ? lineage?.nodes.find((node) => node.id === candidate)?.reading
+    ?? (recommended && { annual_return: recommended.annual_return, max_drawdown: recommended.max_drawdown }) ?? null : null;
   const targets = (candidate ? lineOf(lines, candidate)?.targets : null) ?? (reading ? lineage?.targets ?? view.targets : null) ?? null;
   return { reading, targets };
 }

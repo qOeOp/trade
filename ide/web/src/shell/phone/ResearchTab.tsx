@@ -12,7 +12,7 @@ import { useResearchLines } from "../../state/researchLines";
 import { Track } from "../../widgets/detail/ReadingsBoard";
 import { TextButton } from "../../ui/TextButton";
 import { startDialog, usePaperService } from "../../state/paper";
-import { usePaperBusy } from "./RunPaperSheet";
+import { usePaperBusy } from "../../state/paperBusy";
 import { PhoneTop } from "./PhoneTop";
 
 const Said = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <span className={ok ? "text-meets-fg" : "text-misses-fg"}>{ok ? yes : no}</span>;

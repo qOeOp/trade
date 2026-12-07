@@ -18,11 +18,6 @@ from deploy.paper_release import PaperRelease
 from deploy.release_host import AGENT, WEB, Config, DockerHost, revision, route_config, route_name
 from deploy.refusals import HostCondition
 
-# The keys of a `line list` entry DockerHost.lines reads besides `candidates` (graph.line_list), written out: the
-# release controller's tests run on the host's system Python, which cannot import the ledger.
-# tests/ledger/test_lines.py holds them within ledger.lines.LISTED.
-HOST_LINE_KEYS = ("name", "created_at")
-
 A, B, C, D = (letter * 40 for letter in "abcd")
 TARGET = {"revision": B, "image": "ghcr.io/qoeop/trade-ide@sha256:" + "e" * 64,
           "service": "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64,
@@ -158,9 +153,6 @@ class WebHost:
             assert (self.state / "transaction.json").exists(), "must journal before any Agent mutation"
         self.containers[name] = False
 
-    def lines(self, name, paper=True):
-        return ["active-paper-line"] if paper else ["newest-line"]
-
     def warm(self, name, protected, paper=True):
         if getattr(self, "on_warm", None):
             self.on_warm(name)
@@ -169,10 +161,9 @@ class WebHost:
         if self.fail == "protected" and name == WEB + B:
             raise RuntimeError("protected identity changed")
         self.readings.append(("warm", name, paper))
-        return self.lines(name, paper)
 
-    def health(self, name, lines, routed=False, paper=True):
-        self.readings.append(("health", name, tuple(lines), paper))
+    def health(self, name, routed=False, paper=True):
+        self.readings.append(("health", name, paper))
 
     def auth_denied(self):
         pass
@@ -188,7 +179,7 @@ class WebHost:
     def persist_route(self, name):
         self.disk = name
 
-    def observe(self, name, lines, protected):
+    def observe(self, name, protected):
         if getattr(self, "on_observe", None):
             self.on_observe()
         if self.fail == "observe":

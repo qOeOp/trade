@@ -32,7 +32,7 @@ test("with every row passing start opens; the contracts, leverage, brake and dur
     ["contracts", "leverage", "drawdown_brake", "duration_seconds"]);
   assert.ok(cols.flatMap((column) => column.rows).every((item) => item.editable || item.source), "every shown row says where its value comes from");
   assert.equal(row(cols, "candidate").value, "rsi@4");
-  assert.equal(row(cols, "candidate").source, "Version selected in the research graph");
+  assert.equal(row(cols, "candidate").source, "The version selected");
   assert.equal(row(cols, "contracts").source, "Last research replay of this candidate");
   assert.equal(row(cols, "duration_seconds").source, "", "a value the user types here needs no source line");
   assert.equal(row(cols, "duration_seconds").reason, null);
@@ -80,7 +80,7 @@ test("the candidate is the selected version: none selected, one Live cannot run,
   const counted = (cols) => cols[0].rows.filter((item) => item.required && item.mark !== "shown");
   assert.equal(counted(none).length, counted(columns(view())).length);
   assert.equal(row(columns(view()), "candidate").mark, "pass");
-  assert.match(row(none, "candidate").reason, /Select a version in the research graph/);
+  assert.match(row(none, "candidate").reason, /Select a version: in the research graph, or on the release host in the toolbar's Version/);
   assert.match(model.checkBlocker({ view: view(), source: null, edits: {}, environment: "live" }, true), /Select a version/);
   const absent = source(null, { read: "absent", sourceHash: null, entryClass: null, lastSymbols: null });
   const lone = row(columns(view(), null, { source: absent }), "source");

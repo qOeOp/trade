@@ -12,7 +12,7 @@ Missing installation metadata does not enable standalone execution. `python -m c
 the canonical `--root` and a run ID: `status` and `logs` only observe, `stop` only requests STOP; the paired
 controller performs host cleanup. Native account/order/position ownership is unchanged.
 
-As for Paper, the Live page chooses the run: the candidate is the version selected in the research graph, and the
+As for Paper, the Live page chooses the run: the candidate is the version selected in the research graph (on the release host, which draws none, in the toolbar's Version), and the
 contracts (default: its last research replay's) and leverage are typed there. Preparation reads the candidate at the
 research ledger's head, which becomes the run's `research_at` (kept in its manifest); a candidate absent there or whose
 source does not load is refused (`LIVE_SOURCE_MISSING`). The contracts' membership comes from the market directory

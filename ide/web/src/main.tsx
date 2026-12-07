@@ -7,6 +7,8 @@ import { readSetup, type Setup } from "./lib/setupApi";
 import { SIGN_IN, signedOut } from "./lib/transport";
 import { shared } from "./lib/shared";
 import { followGraph } from "./live";
+import { executionPlane, RESEARCH_ELSEWHERE } from "./lib/plane";
+import { researchLines } from "./state/researchLines";
 import type { DetailWidget, LineageWidget, View } from "./model/types";
 import { detectAgentService } from "./state/agent";
 import { firstRun } from "./state/firstRun";
@@ -79,7 +81,17 @@ async function begin(): Promise<void> {
   if (needed() && shown === null) ask();
 }
 
-void begin();
+/** An execution-plane Web (the release host) draws no research graph and has no first start: the page opens on Runs,
+ *  its versions are the line index's (the toolbar's Version, a phone's Run paper…), and the editor says where research
+ *  is read instead. The address's version is selected once the index holds it. */
+function serveExecution(): void {
+  status(RESEARCH_ELSEWHERE);
+  if (!phoneNow()) showRunsPage();
+  const known = () => initSelection(new Set(researchLines.get().lines.flatMap((l) => l.candidates)), selection.get());
+  researchLines.subscribe(() => { if (researchLines.get().loaded) known(); });
+}
+
+if (executionPlane()) serveExecution(); else void begin();
 void detectAgentService();
 void detectPaperService();
 void detectMarketImport();

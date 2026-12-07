@@ -1291,6 +1291,31 @@ class SetupForwardTests(unittest.TestCase):
         self.assertEqual(self.call("POST", serve.SETUP, b"{}", server=self.without, **{"Sec-Fetch-Site": "same-origin"}).status, 404)
 
 
+class ExecutionPlaneTests(unittest.TestCase):
+    """The release host's Web (--execution-plane) refuses the research graph and its reads in words, draws nothing, and
+    still lists the lines and their recommendations for picking a version to run."""
+
+    def setUp(self):
+        self.hub = serve.Hub(FakeProduct(), "build", poll=0.05)
+        threading.Thread(target=self.hub.work, daemon=True).start()
+        self.server = started(self, serve.handler(self.hub, frozenset({"here:1"}), research="http://127.0.0.1:9",
+                                                  execution=True))
+
+    def test_research_reads_are_refused_and_lines_and_readings_answer(self):
+        for path in sorted(serve.RESEARCH_READS) + ["/api/view?line=line", "/api/research/sync"]:
+            with self.subTest(path=path):
+                answer = ask(self, self.server, "GET", path)
+                self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
+        sync = ask(self, self.server, "POST", "/api/research/sync", b"{}", **{"Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(sync.status, 409)
+        for path in ("/api/lines", "/api/readings"):
+            self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
+        page = ask(self, self.server, "GET", "/").read().decode()
+        self.assertIn('<meta name="trade-plane" content="execution">', page)
+        self.assertNotIn("trade-research-sync", page, "no Sync DoltHub on the release host")
+        self.assertEqual(self.hub.product.drawn, [])
+
+
 class MalformedAnswerTests(unittest.TestCase):
     """A service that answers something other than HTTP (or stops inside an answer) is a 502, or a short answer, not a
     dropped connection (#3691)."""

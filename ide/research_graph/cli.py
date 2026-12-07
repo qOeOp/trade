@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--overview", help="URL of the Market page's data service (ide/overview) that /api/overview/ GETs go to")
     command.add_argument("--market-import", help="status file of the market-import service (market follow) that "
                                                  "/api/market-import answers")
+    command.add_argument("--execution-plane", action="store_true",
+                         help="serve Paper, Live, the line list and its recommendations only: the research graph and the "
+                              "reads behind it answer RESEARCH_ON_WORKSTATION (the release host)")
     command.add_argument("--dev-assets", help="URL of a Vite dev server of ide/web on loopback (npm run dev): the page and "
                                              "its modules come from it, with hot updates; serve must be on loopback too")
     args = parser.parse_args(argv)
@@ -65,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.serve(serve.Product(product, args.ledger, args.market), build, args.host, args.port, args.hosts, args.agent,
                 args.paper, Path(args.market_import) if args.market_import else None, args.overview, args.research,
                 args.setup, live_socket=args.live_socket, live_router=args.live_router, version=version,
-                dev_assets=args.dev_assets)
+                dev_assets=args.dev_assets, execution=args.execution_plane)
     return 0
 
 

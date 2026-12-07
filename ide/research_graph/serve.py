@@ -26,7 +26,7 @@ Every other product read (a trial's report, a version's comparison, a line's sta
 bars, the market directory's contracts, read once per UTC day) is kept by what it was read for in one cache of at most `KEPT` bytes of JSON, least recently used dropped first,
 and the ledger's state `/api/about` gives (`ledger service status`) for the head for up to `STATUS_SECONDS`.
 A head whose history does not continue the one read before (the old head is not in its log: the ledger was replaced) drops every view, failure and read kept for the old history's commits.
-Nothing is written anywhere.
+With --execution-plane (the release host) the graph and every read behind it answer RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
 
 With an agent URL (the trade IDE's chat service, `ide/agent`), requests under `/api/agent/`
 pass the same Host and cross-site checks and are then forwarded to it as they are, the answer
@@ -106,6 +106,9 @@ GZIP_FROM = 1024  # below this an answer gains little from compressing
 PAPER_TOKEN = "X-Trade-Paper-Token"
 OVERVIEW = "/api/overview/"
 SETUP = "/api/setup/"
+# What an execution-plane Web (the release host) refuses: the graph and every read behind it, and the mirror's sync.
+RESEARCH_READS = frozenset({"/api/view", "/api/events", "/api/history", "/api/trial", "/api/comparison", "/api/state", "/api/testing", "/api/bars"})
+ELSEWHERE = {"code": "RESEARCH_ON_WORKSTATION", "message": "this host serves Paper and Live only; research is read in the workstation IDE"}
 DEV = "/"  # with --dev-assets: what is not the page or under /api/ goes to the Vite dev server
 # What the product's reads other than graphs may keep in memory, as the JSON a page is sent, least recently used dropped first.
 KEPT = 64 * 2**20
@@ -742,7 +745,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             status: Path | None = None, overview: str | None = None,
             research: str | None = None, setup: str | None = None, *,
             live_socket: Path | None = None, live_router: str | None = None,
-            dev_assets: str | None = None) -> type[BaseHTTPRequestHandler]:
+            dev_assets: str | None = None, execution: bool = False) -> type[BaseHTTPRequestHandler]:
     if (live_socket is None) != (live_router is None):
         raise ValueError("Live needs both its private socket and trusted router name")
     token = secrets.token_urlsafe(24)
@@ -751,7 +754,9 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
         """The page with the metas only this service puts in it."""
         if paper or research or setup or live_socket:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
-        if research:
+        if execution:
+            page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
+        elif research:
             page = page.replace(b"</head>", b'<meta name="trade-research-sync" content="enabled"></head>', 1)
         return page
 
@@ -889,8 +894,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
         def forward(self, prefix: str) -> None:
             """The request to the service under `prefix` as it is, its answer streamed back until it ends."""
-            if prefix not in targets:
-                self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
+            if prefix not in targets or execution and prefix == RESEARCH:
+                self.refuse(*((409, ELSEWHERE) if execution and prefix == RESEARCH else (404, _failure("NOT_FOUND", urlsplit(self.path).path))))
                 return
             target, limit, absent = targets[prefix]
             if prefix in (PAPER, RESEARCH, SETUP) and self.command != "GET" and (
@@ -978,6 +983,9 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.forward(DEV)
                 return
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values and values[0]}
+            if execution and url.path in RESEARCH_READS:
+                self.json(409, ELSEWHERE)
+                return
             if url.path == "/":
                 self.show_page()
                 return
@@ -1110,11 +1118,11 @@ def serve(product: Product, build: str, host: str, port: int, hosts: list[str],
           agent: str | None = None, paper: str | None = None, status: Path | None = None,
           overview: str | None = None, research: str | None = None, setup: str | None = None, *,
           live_socket: Path | None = None, live_router: str | None = None, version: str | None = None,
-          dev_assets: str | None = None) -> None:
+          dev_assets: str | None = None, execution: bool = False) -> None:
     hub = Hub(product, build, mirror=mirror_head(research) if research else None, version=version, released=Released())
     server = Server((host, port), handler(hub, frozenset(hosts or [f"127.0.0.1:{port}", f"localhost:{port}"]), agent, paper,
-                                          status, overview, research, setup,
-                                          live_socket=live_socket, live_router=live_router, dev_assets=dev_assets))
+                                          status, overview, research, setup, live_socket=live_socket,
+                                          live_router=live_router, dev_assets=dev_assets, execution=execution))
     for target in (hub.watch, hub.work, hub.work):
         threading.Thread(target=target, daemon=True).start()
     print(f"research graph of {product.ledger} at http://127.0.0.1:{port}/", file=sys.stderr, flush=True)

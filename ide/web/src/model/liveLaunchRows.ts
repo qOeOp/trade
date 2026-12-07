@@ -29,7 +29,7 @@ export const targetRow = (selected: boolean, label: string, got: number | null, 
   id: label, label, value: got === null ? null : percent(got), source: "Research reading of this candidate", editable: false, required: false,
   mark: got === null || want == null ? "shown" : (higher ? got >= want : got <= want) ? "pass" : "fail",
   reason: !selected ? "Shown once a version is selected." : want == null ? "Your line has no target set. Shown only; it does not block starting."
-    : got === null ? `Target ${higher ? "at least" : "at most"} ${percent(want)}. No research reading of this candidate in the graph drawn.`
+    : got === null ? `Target ${higher ? "at least" : "at most"} ${percent(want)}. No research reading of this candidate to show.`
     : `Target ${higher ? "at least" : "at most"} ${percent(want)}, read over the development period. Shown only: the closing history test decides.`,
 });
 

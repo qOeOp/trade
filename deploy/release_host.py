@@ -241,10 +241,9 @@ path,domain,host=sys.argv[1:]
 try:
  with urllib.request.urlopen(urllib.request.Request("http://"+host+":8765"+path,headers={"Host":domain}),timeout=15) as r:
   d=json.load(r)
-  if path=="/api/lines": out={"status":r.status,"lines":d["lines"]}
+  if path=="/api/lines": out={"status":r.status,"lines":len(d["lines"]) if isinstance(d.get("lines"),list) else None}
   elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")}} for x in d["runs"]]}
   elif path=="/api/about": l=d.get("ledger"); out={"status":r.status,"version":d.get("version"),"ledger":l and {k:l.get(k) for k in ("unpublished","behind_seconds","diverged")}}
-  elif path.startswith("/api/view"): out={"status":r.status,"ready":r.status==200 and bool(d.get("widgets")),"state":d.get("state")}
   elif path=="/api/agent/agents": out={"status":r.status,"valid":isinstance(d,list)}
   else: out={"status":r.status,"ok":d.get("ok",True)}
 except urllib.error.HTTPError as e:
@@ -600,6 +599,9 @@ class DockerHost:
                 "--research=http://ledger:8769",
                 "--agent=http://agent:8766",
                 f"--allow-host={self.config.domain}",
+                # Research is read in the workstation IDE: this Web refuses the graph and its reads, and serves Paper,
+                # Live and the version picker's line list (docs/plans/remote-execution-plane-only-20261207.zh.md).
+                "--execution-plane",
             ]
             if live_socket is not None:
                 args += ["--live-socket=/run/trade-live/control.sock", "--live-router=ide-router"]
@@ -649,55 +651,33 @@ class DockerHost:
             raise ReaderFailure("routed Web" if routed else "Web", path, answered(value))
         return value
 
-    def lines(self, name: str, paper: bool = True) -> list[str]:
-        """The research lines a candidate draws before it serves: those of active Paper runs (unless `paper` is False,
-        PaperRelease.serving), else the newest. Empty on a ledger with no line yet: there is no graph to warm."""
-        lines = self.answer(name, "/api/lines")["lines"]
-        if not lines:
-            return []
-        active = [
-            run["candidate"]
-            for run in (self.answer(name, "/api/paper/runs")["runs"] if paper else [])
-            if run["state"] in {"running", "stopping", "ended", "unsealed"}
-        ]
-        found = {line["name"] for line in lines if any(candidate in line["candidates"] for candidate in active)}
-        return sorted(found or {max(lines, key=lambda line: line["created_at"])["name"]})
-
-    def health(self, name: str, lines: list[str], routed: bool = False, live: bool = True, paper: bool = True) -> None:
+    def health(self, name: str, routed: bool = False, live: bool = True, paper: bool = True) -> None:
         """`live` False leaves out /api/live: a caller holding the Live account lock (Live barrier) would wait on
-        itself there, since the listing reads under that lock (live/state.py reading). `paper`: `lines`."""
+        itself there, since the listing reads under that lock (live/state.py reading). `paper` False leaves out
+        /api/paper/health: a routed Paper controller that cannot stay up on its own (PaperRelease.serving). /api/lines
+        shows the Web reads the research mirror its version picker lists (it serves no research graph to warm)."""
         self.agent()
         for path in [
             *(["/api/paper/health"] if paper else []),
             "/api/agent/health",
             "/api/agent/agents",
+            "/api/lines",
             *(["/api/live"] if routed and live else []),
         ]:
-            if not (value := self.answer(name, path, routed)).get("ok", value.get("valid", True)):
+            value = self.answer(name, path, routed)
+            if not (value["lines"] is not None if path == "/api/lines" else value.get("ok", value.get("valid", True))):
                 raise ReaderFailure("routed Web" if routed else "Web", path, "not ok")
-        from urllib.parse import quote
 
-        for line in lines:
-            if not self.probe(name, f"/api/view?line={quote(line)}", routed).get("ready"):
-                raise RuntimeError("candidate research graph is still warming")
-
-    def warm(self, name: str, protected: dict, paper: bool = True) -> list[str]:
-        lines: list[str] = []
-
+    def warm(self, name: str, protected: dict, paper: bool = True) -> None:
         def guard() -> None:
             self.ensure_protected(protected)
             if not self.inspect(name)["running"]:
                 raise RuntimeError("candidate stopped before readiness")
 
-        def check() -> list[str]:
-            lines[:] = lines or self.lines(name, paper)
-            self.health(name, lines, paper=paper)
-            return lines
+        until_ready(lambda: self.health(name, paper=paper), WARM_SECONDS, PROBE_SECONDS, guard,
+                    (RuntimeError, ValueError, KeyError))
 
-        return until_ready(check, WARM_SECONDS, PROBE_SECONDS, guard,
-                           (RuntimeError, ValueError, KeyError))
-
-    def observe(self, name: str, lines: list[str], protected: dict) -> None:
+    def observe(self, name: str, protected: dict) -> None:
         before = {
             run["id"]: run["last"]
             for run in self.answer(name, "/api/paper/runs", routed=True)["runs"]
@@ -706,7 +686,7 @@ class DockerHost:
         deadline = time.monotonic() + self.config.observe_seconds
         while True:
             self.ensure_protected(protected)
-            self.health(name, lines, routed=True)
+            self.health(name, routed=True)
             if self.live_route() != name:
                 raise RuntimeError("loaded route changed during observation")
             self.auth_denied()
