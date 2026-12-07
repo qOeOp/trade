@@ -81,13 +81,16 @@ def write(path: Path, lines: list[dict], tail: str = "") -> None:
 class FootprintTests(unittest.TestCase):
     def test_the_controller_loads_neither_nautilus_nor_the_markets_readers(self):
         # Measured in the release image: Nautilus held ~62 MiB of the idle controller, pyarrow, numpy and pandas
-        # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself.
-        # The 15 s seal pass's check for a run's new months (runs.months_due) included.
-        script = ("import pathlib, sys, paper.serve; paper.runs.months_due({'root': '/'}, pathlib.Path('/'), '2026-11'); "
-                  "print(sorted(m for m in sys.modules if m in HEAVY))").replace(
-            "HEAVY", repr({"nautilus_trader", "pyarrow", "numpy", "pandas"}))
-        loaded = subprocess.run([sys.executable, "-B", "-c", script], check=True, capture_output=True, text=True).stdout
-        self.assertEqual(loaded.strip(), "[]")
+        # (the market's readers) more (#4901). A clean interpreter, since this suite imports them itself; then the 15 s
+        # seal pass's check for a run's new months (runs.months_due).
+        heavy = repr({"nautilus_trader", "pyarrow", "numpy", "pandas"})
+        for script in ("import paper.serve", "import pathlib, paper.serve; paper.runs.months_due({'root': '/'}, "
+                                             "pathlib.Path('/'), '2026-11')"):
+            with self.subTest(script=script):
+                loaded = subprocess.run([sys.executable, "-B", "-c", f"{script}; import sys; "
+                                         f"print(sorted(m for m in sys.modules if m in {heavy}))"],
+                                        check=True, capture_output=True, text=True).stdout
+                self.assertEqual(loaded.strip(), "[]")
 
 
 class GateTests(unittest.TestCase):
@@ -156,6 +159,12 @@ class GateTests(unittest.TestCase):
                 clock[0] += serve.MONTHS_SECONDS
                 daemon.write_months(run)
             self.assertEqual([call.args for call in daemon.cli.call_args_list], [("months", "--paper-id", "4")] * 2)
+            # A market directory that is not there is said once, as the in-process read did (MARKET_UNREACHABLE).
+            with mock.patch.object(serve.profiles, "market", return_value={"root": str(Path(root) / "gone")}), \
+                    mock.patch.object(runs, "run_dir", return_value=directory), redirect_stderr(io.StringIO()) as said:
+                daemon.write_months(run)
+                daemon.write_months(run)
+            self.assertEqual(said.getvalue().count("MARKET_UNREACHABLE"), 1)
 
     def test_a_length_that_is_not_plain_digits_is_refused_before_the_daemon(self):
         oversized = b'{"x": "' + b"a" * serve.BODY_LIMIT + b'"}'  # -1 would read it all, past BODY_LIMIT

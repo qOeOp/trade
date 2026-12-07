@@ -297,7 +297,10 @@ def months_due(market: dict, directory: Path, after: str) -> list[str]:
     universe_month/<YYYY-MM>.parquet a month) and the run's folder has no month file of: what `paper months` may
     write, once the latest market day holds them. Read from file names, without loading the market's readers."""
     from engine.membership import MONTHS
-    held = {path.stem for path in (Path(market["root"]) / "universe_month").glob("*.parquet")}
+    root = Path(market.get("root") or "")
+    if not market.get("root") or not root.is_dir():
+        raise refuse("MARKET_UNREACHABLE", f"the market directory {root} does not exist", missing=(str(root),))
+    held = {path.stem for path in (root / "universe_month").glob("*.parquet")}
     written = {path.stem for path in (directory / "inputs" / MONTHS).glob("*.json")}
     return sorted(month for month in held - written if month > after)
 

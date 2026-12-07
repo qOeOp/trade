@@ -60,7 +60,9 @@ STREAM_SECONDS = 1.0
 HEARTBEAT_SECONDS = 15.0
 CLI_SECONDS = 900
 DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form waits on it
-MONTHS_SECONDS = 300  # between `paper months` of the same months due that the market day does not hold yet
+# Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
+# metrics behind the bars): how much later a month file can come than the market day that holds it
+MONTHS_SECONDS = 60
 COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
 # What a command line child gets of this process's environment: the docker client's and the product's own.
 CHILD_ENV = (*container.DOCKER_ENV, runs.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
