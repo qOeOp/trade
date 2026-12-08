@@ -205,15 +205,27 @@ def _ledger_init(args):
     return ledger_init(args.name, args.kind, args.service_root, args.backup_root, args.holds)
 
 
+SERVICE_PORT = 13330
+# The options of `ledger service` each action reads; any other given is refused, not ignored.
+SERVICE_OPTIONS = {"start": ("ledger",), "stop": ("ledger",), "status": ("ledger",), "check": ("ledger", "controllers"),
+                   "run": ("service_root", "data_dir", "backup_root", "credentials", "research_origin", "port",
+                           "readers", "controllers", "setup")}
+
+
 def _ledger_service(args):
     from ledger import service
+    unread = [name for names in SERVICE_OPTIONS.values() for name in names
+              if name not in SERVICE_OPTIONS[args.action] and getattr(args, name) is not None]
+    if unread:
+        raise refuse("USAGE_ERROR", f"ledger service {args.action} reads no "
+                                    f"{', '.join(sorted({'--' + name.replace('_', '-') for name in unread}))}")
     if args.action == "check":
         return service.check(db.profile(args.ledger, holds=None), args.controllers)  # each database its own schema
     if args.action == "run":
         if not (args.service_root and args.data_dir and args.backup_root):
             raise refuse("USAGE_ERROR", "ledger service run needs --service-root, --data-dir and --backup-root")
         return service.run(args.service_root, args.data_dir, args.backup_root, args.credentials, args.research_origin,
-                           args.port, args.readers, args.setup, args.controllers)
+                           SERVICE_PORT if args.port is None else args.port, args.readers, args.setup, args.controllers)
     return ledger_service(db.profile(args.ledger, holds=None), args.action)  # a profile of either content
 
 
@@ -311,7 +323,7 @@ COMMANDS = [
          option("--backup-root", type=Path, help="run: the directory holding each database's backup"),
          option("--credentials", type=Path, help="run: a `dolt login` ~/.dolt holding the DoltHub key"),
          option("--research-origin", help="run: on first start, the DoltHub repository the ledger is cloned from, or, when it is empty, published to; its main is the ledger in use, and each earlier line's ledger is kept as the branch of its name (v0.<minor>, from 1.0 v<major>)"),
-         option("--port", type=int, default=13330, help="run: the port to listen on (default: 13330)"),
+         option("--port", type=int, help=f"run: the port to listen on (default: {SERVICE_PORT})"),
          option("--readers", type=Path, help="run: a directory for the reader-only service.json of "
                 "containers that only read"),
          option("--controllers", type=Path, help="run: a directory for the Paper controller's service.json "

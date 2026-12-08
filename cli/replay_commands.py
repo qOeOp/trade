@@ -52,6 +52,11 @@ def replay_report(profile, trial_id: int | None, directory: str | None, at: str 
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
     from report import runs
     if directory is not None and trial_id is None:
+        given = [flag for flag, value in (("--review", review), ("--reproduction", reproduction),
+                                          ("--reproduction-trial", reproduction_trial), ("--tables", tables),
+                                          ("--exposures", exposures), ("--at", at)) if value]
+        if given:
+            raise refuse("USAGE_ERROR", f"{', '.join(given)} read a sealed run: give its --trial-id with --directory")
         return {"source": "directory", **runs.directory_report(Path(directory), account=account)}
     if trial_id is None:
         raise refuse("USAGE_ERROR", "give --trial-id or --directory")

@@ -505,6 +505,20 @@ class CommandTests(unittest.TestCase):
         empty.mkdir()
         env = {"TRADE_LEDGER_HOME": str(self.tmp / "no-profiles")}
         self.refused("NATIVE_SUMMARY_MISSING", "replay", "report", "--directory", str(empty), env=env)
+        # an option a command does not read is refused, never ignored (#4969, #4970, #4971)
+        for flags in (("--review", str(self.tmp / "review")), ("--tables",), ("--exposures",), ("--at", "main"),
+                      ("--reproduction", str(empty)), ("--reproduction-trial", "1")):
+            with self.subTest(flags=flags):
+                self.refused("USAGE_ERROR", "replay", "report", "--directory", str(empty), *flags, env=env)
+        for argv in (("stop", "--ledger", "no-such-profile", "--port", "9999"),
+                     ("status", "--ledger", "no-such-profile", "--service-root", str(empty)),
+                     ("start", "--ledger", "no-such-profile", "--controllers", str(empty)),
+                     ("check", "--ledger", "no-such-profile", "--setup", "x:1"),
+                     ("run", "--ledger", "no-such-profile", "--service-root", str(empty), "--data-dir", str(empty),
+                      "--backup-root", str(empty))):
+            with self.subTest(argv=argv):
+                self.refused("USAGE_ERROR", "ledger", "service", *argv, env=env)
+        self.refused("USAGE_ERROR", "paper", "defaults", "--ledger", "no-such-profile", "--candidate", "a@1", env=env)
         for argv in (("--trial-id", "1"), ("--trial-id", "1", "--directory", str(empty)), ()):
             self.refused("LEDGER_UNKNOWN", "replay", "report", *argv, env=env)
         # a ledger with no history trials has no line to plan on a market's days, so it needs no market profile

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -33,15 +34,15 @@ def _jsonable(value):
         return str(value)
     if isinstance(value, Path):
         return str(value)
-    if isinstance(value, float) and value != value:
-        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None  # JSON (RFC 8259) has no NaN or infinity
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
 
 
 def _print(stream, value) -> None:
-    stream.write(json.dumps(_jsonable(value), ensure_ascii=False, indent=2, sort_keys=False) + "\n")
+    stream.write(json.dumps(_jsonable(value), ensure_ascii=False, indent=2, sort_keys=False, allow_nan=False) + "\n")
     stream.flush()
 
 

@@ -137,6 +137,7 @@ class GateTests(unittest.TestCase):
         self.assertIsNone(daemon.last_config("a@1"))
         self.assertEqual(daemon.cli.call_args.args, ("defaults", "--candidate", "a@1", "--research-ledger", "r",
                                                      "--market", "m"))
+        self.assertIs(daemon.cli.call_args.kwargs["paper"], False, "defaults reads no Paper database (#4971)")
 
     def test_a_running_runs_months_are_written_by_a_child_only_once_the_market_has_one_it_lacks(self):
         with tempfile.TemporaryDirectory() as root:
