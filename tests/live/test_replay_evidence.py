@@ -309,7 +309,8 @@ class EvidenceReadAheadTests(unittest.TestCase):
                 patch.object(runs, "replay_evidence", return_value=found) as read:
             evidence.check(self.config)
             evidence.check(self.config)  # found stays: the research commit and image are fixed
-        self.assertEqual([call.args[3] for call in read.call_args_list], [["BTCUSDT"], ["BTCUSDT", "ETHUSDT"]])
+        # #5000: the never-answered key goes before the unknown one due again
+        self.assertEqual([call.args[3] for call in read.call_args_list], [["BTCUSDT", "ETHUSDT"], ["BTCUSDT"]])
         self.assertEqual(evidence.view(self.KEY), {"state": "found", "tolerance": str(EVIDENCE_TOLERANCE),
                                                    "replays": [{"trial_id": 7, "starting_balance_usdt": "1000"}]})
 
