@@ -300,6 +300,10 @@ class ImportTests(unittest.TestCase):
                          [[opened, opened + DAY - 1, f"{close / 10**series.PRICE_SCALE:.8f}"]
                           for opened, close in zip(daily["ts_open"][-2:].tolist(), daily["close"][-2:].tolist(), strict=True)],
                          "Binance's own daily LAST klines, each stamped on its close")
+        first = int(daily["ts_open"][0])  # #5124: a page before the first kline is empty and names the next one
+        early = read.stored_bars(self.profile, market_day, "BTCUSDT", "LAST", "1d", read._iso(first - 5 * DAY),
+                                 read._iso(first + DAY), 2)
+        self.assertEqual((early["bars"]["count"], early["next_start"]), (0, read._iso(first - 3 * DAY)))
         earlier = read.stored_bars(self.profile, self.market_days[FEB], "BTCUSDT", "LAST", "1m", "2025-03-02T00:00:00Z",
                                    "2025-03-02T00:05:00Z", None)
         self.assertEqual((earlier["bars"]["count"], earlier["funding"]["count"]), (0, 0))
@@ -1184,7 +1188,8 @@ class KlineTests(unittest.TestCase):
         # Live's warm-up reads, and counted when, built from part of the trades, it differs from the minutes too.
         self.found.rest[("LAST", "BTCUSDT")] = moved
         reading = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
-        self.assertEqual((reading["rows"], reading["source_rows"]["rest"], reading["unlike_minutes"]), (31, 1, 1))
+        self.assertEqual((reading["rows"], reading["source_rows"], reading["unlike_minutes"], reading["checked"]),
+                         (31, {"monthly": 30, "daily": 0, "rest": 1}, 1, 30))  # #5126: each kline counted once
         self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["high"].to_pylist()[3], 201 * 10**8)
 
     def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
@@ -1226,6 +1231,20 @@ class KlineTests(unittest.TestCase):
                                         "source_rows": {"monthly": 0, "daily": 0, "rest": 0}})
         self.assertEqual((report["1h"]["rows"], report["1h"]["source_rows"]),
                          (2, {"monthly": 0, "daily": 2, "rest": 0}))
+
+    def test_a_window_no_kline_archive_holds_yet_is_rests(self):
+        """#5121: early in a month no archive of the interval is out yet; REST gives its klines."""
+        early = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(FEB), day_ms(FEB) + 2 * self.HOUR)]
+        found = Exchange(server_time=day_ms(FEB) + 2 * self.HOUR)
+        found.contract("BTCUSDT", onboard=day_ms(JAN))
+        found.rest[("LAST", "BTCUSDT")] = early
+        found.rest[("MARK", "BTCUSDT")] = minutes(day_ms(FEB), day_ms(FEB) + 2 * self.HOUR, mark=True)
+        with serving(found):
+            store.import_month(self.profile, FEB, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+            report = klines.import_month(self.profile, FEB, self.cache, ["1h"], ["BTCUSDT"],
+                                         log=lambda line: None)["per_symbol"]["BTCUSDT"]["intervals"]["1h"]
+        self.assertEqual((report["rows"], report["checked"], report["source_rows"]),
+                         (2, 2, {"monthly": 0, "daily": 0, "rest": 2}))
 
 
 class NoSourceTests(unittest.TestCase):
@@ -1459,3 +1478,34 @@ class PlaceholderTests(unittest.TestCase):
         held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
+
+    def test_an_extension_settles_only_its_new_minutes(self):
+        """#5122: a placeholder at the open month's newest day's first minute has a stored neighbour before it; the
+        extension keeps that minute as stored instead of refusing MONTH_EXISTS on REST's copy of it."""
+        found = Exchange(server_time=day_ms(date(2025, 1, 3)))
+        incident = day_ms(date(2025, 1, 2))
+        symbols = ("AAAUSDT", "BTCUSDT", "DDDUSDT")
+        for symbol in symbols:
+            found.contract(symbol, onboard=day_ms(date(2024, 12, 1)))
+            traded = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), incident + DAY)]
+            found.rest[("LAST", symbol)] = [(*row[:5], "4.0", *row[6:]) if incident - MINUTE <= row[0] <= incident
+                                            else row for row in traded]
+
+        def publish(day: date) -> None:  # the day's archives, once it has ended
+            for symbol in symbols:
+                held = [(*row[:5], "0", *row[6:]) if row[0] == incident else (*row[:5], "1.5", *row[6:])
+                        for row in minutes(day_ms(day), day_ms(day) + DAY)]
+                found.klines("daily", "LAST", symbol, day.isoformat(), held)
+                found.klines("daily", "MARK", symbol, day.isoformat(), minutes(day_ms(day), day_ms(day) + DAY,
+                                                                               mark=True))
+        profile, cache = directory(self.addCleanup), tempdir(self.addCleanup, prefix="market-cache-")
+        publish(JAN)
+        with serving(found), on(date(2025, 1, 2)):
+            store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
+        publish(date(2025, 1, 2))
+        before = rows(profile, "bar", list(symbols), incident - MINUTE, incident)
+        with serving(found), on(date(2025, 1, 3)):
+            store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
+        self.assertEqual(rows(profile, "bar", list(symbols), incident - MINUTE, incident), before)
+        self.assertEqual([row["volume"] for row in rows(profile, "bar", list(symbols), incident, incident + MINUTE)
+                          .to_pylist() if row["price_type"] == "LAST"], [40_000] * 3)

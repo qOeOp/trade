@@ -368,6 +368,16 @@ class EvictTests(unittest.TestCase):
         follow.evict(self.cache, {"trades": {"BTCUSDT": {JAN, MAR, APR}}, "metrics": {}, "bars": {}})
         self.assertEqual(self.left(), {key + suffix for key in keys[:3] for suffix in ("", ".CHECKSUM")})
 
+    def test_a_longer_intervals_kline_archive_stays_until_its_klines_are_held(self):
+        """#5126: the bars holding a month whole do not hold its 15m klines."""
+        key = f"{sources.UM}/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-01.zip"
+        self.cached(key)
+        listing = {"trades": {}, "metrics": {}, "bars": {JAN: FEB, FEB: date(2025, 2, 28)}}
+        follow.evict(self.cache, listing, lambda month: {"BTCUSDT": {"1h": 0}})
+        self.assertEqual(self.left(), {key, key + ".CHECKSUM"})
+        follow.evict(self.cache, listing, lambda month: {"BTCUSDT": {"15m": 0}} if month == JAN else {})
+        self.assertEqual(self.left(), set())
+
 
 class SpendTests(unittest.TestCase):
     def test_each_month_imported_drops_its_archives_before_the_next_one_downloads(self):

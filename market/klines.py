@@ -126,14 +126,20 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         step = files.KLINE_INTERVALS[interval]
         end = after // step * step
         own = stored.filter(pc.equal(stored.column("interval"), interval))
-        table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, False, False, interval)
+        # Resumed: the stored minutes show it traded this month, so a window no archive holds yet is REST's (#5121).
+        table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, True, False, interval, with_source=True)
+        taken = dict(zip(table["open_time"].to_pylist(), table["source"].to_pylist(), strict=True)) \
+            if table.num_rows else {}
         bars, _ = store.bar_rows(table, symbol, "LAST") if table.num_rows else (store._empty_bars(), 0)
 
         def rest(a: int, b: int, interval: str = interval) -> dict[str, np.ndarray]:
             answered = series._rest("LAST", symbol, a, b, False, interval)
             return store.bar_rows(answered, symbol, "LAST")[0] if answered.num_rows else store._empty_bars()
         reading = check(label, interval, bars, minutes, step, rest)
-        used = {**used, "rest": used.get("rest", 0) + reading.pop("settled")}
+        used = dict(used)
+        for opened in reading.pop("settled"):  # REST's now, no longer the archive's (#5126)
+            used[series.SOURCES[taken[opened]]] -= 1
+            used["rest"] += 1
         _same_as_stored(label, interval, own, bars)
         new = int(np.count_nonzero(bars["ts_open"] > (pc.max(own.column("ts_open")).as_py() if own.num_rows else -1)))
         kept.append(_rows(symbol, interval, bars))
@@ -168,8 +174,9 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     `rest(start_ms, end_ms)`: public REST's klines of the interval. An archive kline that differs is replaced in
     `klines` by REST's, SOURCE_CONFLICT only when REST holds none (#5095: on Binance incident days the archives of
     longer intervals hold the placeholders the minute archives held; REST gives what Paper's and Live's warm-up
-    reads). `settled` counts them, `unlike_minutes` those of them whose REST kline still differs from the minutes:
-    on some of those days Binance's REST kline is built from part of the trades its own minutes hold."""
+    reads). `settled` lists their opens, `unlike_minutes` counts those of them whose REST kline still differs from the
+    minutes: on some of those days Binance's REST kline is built from part of the trades its own minutes hold.
+    `checked` counts the klines over every minute that end equal in price to them (#5126)."""
     derived = series.derive_bars(minutes, step)
     opens = series.buckets(np.asarray(minutes["ts_open"], np.int64), step)
     counts = dict(zip(*np.unique(opens, return_counts=True), strict=True))
@@ -187,7 +194,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
         checked += 1
         if any(int(klines[name][k]) != int(derived[name][i]) for name in PRICES):
             differs.append(ts)
-    settled, unlike = 0, 0
+    settled, unlike = [], 0
     if differs and rest is not None:
         runs: list[list[int]] = []
         for opened in differs:
@@ -204,7 +211,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
         for ts, row in answered.items():
             for name in series.COLUMNS:
                 klines[name][rows[ts]] = row[name]
-            settled += 1
+            settled.append(ts)
             unlike += any(row[name] != int(derived[name][index[ts]]) for name in PRICES)
         differs = [ts for ts in differs if ts not in answered]
     if differs:
@@ -213,7 +220,7 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
     held_klines = set(klines["ts_open"].tolist())
     missing = sum(1 for ts in derived["ts_open"].tolist() if ts not in held_klines
                   and ts + step <= int(minutes["ts_open"][-1]) + MINUTE)
-    return {"checked": checked, "unchecked": unchecked, "without_minutes": without, "missing": missing,
+    return {"checked": checked - unlike, "unchecked": unchecked, "without_minutes": without, "missing": missing,
             "settled": settled, "unlike_minutes": unlike}
 
 

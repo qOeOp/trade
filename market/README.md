@@ -331,7 +331,7 @@ The replay entry exports the pinned market day for the replay window: per contra
 `export.json` (format `market-coverage-v1`, the coverage facts, terms source and approximation, and
 the pieces) and one Catalog per piece with the stored 1-minute LAST bars, one MARK price update per
 1-minute MARK bar, funding updates, Binance's own LAST klines of every interval the market holds that close by the
-window's end (`{id}-{P}-LAST-EXTERNAL`: the declared histories; not streamed, not counted), and the piece's lifecycle
+window's end (`{id}-{P}-LAST-EXTERNAL`: the warm-up histories, and the window's klines a replay streams for the periods a strategy declares; not counted), and the piece's lifecycle
 events. Without a lifecycle the one piece is the contract
 itself (`SYMBOL-PERP.BINANCE`, Catalog in the contract directory); with a lifecycle bundle each
 episode is piece n (`SYMBOL-E<n>-PERP.BINANCE`, Catalog in `episode-<n>/`), holding only the minutes

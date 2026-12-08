@@ -602,7 +602,7 @@ def _export_episode(job: dict, path: Path) -> dict:
                   "quote": quotes,
                   "funding": write_funding(root, str(iid), piece["funding"]),
                   "instrument_close": 0, "instrument_status": 0}
-        for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted: only minutes stream
+        for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted; a replay streams the declared periods'
             write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, files.KLINE_INTERVALS[interval],
                        precision, max(size_increment, needed_decimals(own["volume"], series.VOLUME_SCALE)))
         if trades is not None:  # only on request, so an export without trades keeps its receipt bytes

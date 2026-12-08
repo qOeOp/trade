@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from datetime import date, datetime, timedelta, UTC
 from decimal import Decimal
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -142,10 +143,13 @@ def stored_bars(profile: dict, at: str | None, symbol: str, price_type: str, tim
     instrument.terms(market, market_day, symbol)
     if timeframe != "1m":
         held = klines.stored(market, market_day, symbol, stop)
-        if timeframe not in held:
+        if timeframe not in held and not any(  # a page before the first kline is empty, not refused (#5124)
+                pc.any(pc.equal(batch.column("interval"), timeframe)).as_py()
+                for batch in files.read_table(market, market_day, "kline", [symbol])):
             raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market holds no {timeframe} klines of {symbol} through {market_day}",
                          missing=(timeframe,))
-        bars = {name: values[held[timeframe]["ts_open"] >= start_ms] for name, values in held[timeframe].items()}
+        own = held.get(timeframe) or {name: np.empty(0, np.int64) for name in series.COLUMNS}
+        bars = {name: values[own["ts_open"] >= start_ms] for name, values in own.items()}
     else:
         bars = coverage.read_bars(market, market_day, symbol, price_type, start_ms, stop)
     rows = [[opened, opened + step - 1, *(_scaled(value, series.PRICE_SCALE) for value in prices),

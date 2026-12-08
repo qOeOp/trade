@@ -156,7 +156,8 @@ def _prepare(job: dict) -> dict:
     for price_type in ("LAST", "MARK"):
         table, gaps, used = series.stitch_series(cache, symbol, price_type, job["start"], end,
                                                  job["resumed"][price_type], trading,
-                                                 placeholders=job["placeholders"] if price_type == "LAST" else None)
+                                                 placeholders=job["placeholders"] if price_type == "LAST" else None,
+                                                 settled_from=held)
         report["gaps"][price_type], report["source_rows"][price_type] = gaps, used
         if (price_type == "LAST" and job["earlier"] and not table.num_rows
                 and not any(count for count, _ in job["stored"].values())):

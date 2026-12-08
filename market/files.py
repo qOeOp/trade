@@ -729,9 +729,10 @@ def recorded_rules(root: Path) -> set[str]:
 
 def stale(root: Path, rule: str, line: str) -> bool:
     """Whether a cutover into version line `line`, whose universe rule is `rule`, builds the market directory `root`
-    anew: its members were recorded under another rule, or `line` is REBUILT_LINE and it holds members."""
+    anew: its members were recorded under another rule, or `line` is REBUILT_LINE and it holds members or bars (a
+    market of one bar month records no members yet, #5125)."""
     recorded = recorded_rules(root)
-    return bool(recorded - {rule}) or (line == REBUILT_LINE and bool(recorded))
+    return bool(recorded - {rule}) or (line == REBUILT_LINE and (bool(recorded) or any((root / "bar").glob("*.parquet"))))
 
 
 # A new market

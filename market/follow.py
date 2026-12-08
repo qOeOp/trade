@@ -13,6 +13,7 @@ from __future__ import annotations
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time as day_time, timedelta
+import functools
 import json
 import multiprocessing
 from pathlib import Path
@@ -502,11 +503,13 @@ def _bars_done(through: dict[date, date], month: date) -> bool:
     return through.get(month) == after and after in through
 
 
-def _spent(kind: str, symbol: str, day: str, listing: dict) -> bool:
+def _spent(kind: str, symbol: str, day: str, listing: dict, interval: str | None = None,
+           kline_held=lambda month: {}) -> bool:
     """Whether the stored market already holds what an archive of `kind` for `day` (YYYY-MM or YYYY-MM-DD) gives, so
     that no later import reads it: a metrics day held; an aggTrades day of a held month, the last one only once the
     month after is held too (its import reads it as the eve), so a hole's archives and its eve stay for its retry; a
-    bars archive of a month the bars hold through its end once the month after has begun."""
+    bars archive of a month the bars hold through its end once the month after has begun, a kline archive of a longer
+    `interval` only once the contract's klines of it are held there too (`kline_held(month)`: klines.held, #5126)."""
     month = date.fromisoformat(day[:7] + "-01")
     if kind == "metrics":
         return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
@@ -514,10 +517,12 @@ def _spent(kind: str, symbol: str, day: str, listing: dict) -> bool:
         held = listing["trades"].get(symbol, set())
         last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)
         return month in held and (not last or clock.next_month(month) in held)
-    return _bars_done(listing["bars"], month)
+    if not _bars_done(listing["bars"], month):
+        return False
+    return kind != "klines" or interval in (None, "1m") or interval in kline_held(month).get(symbol, {})
 
 
-def evict(cache: Path, listing: dict) -> int:
+def evict(cache: Path, listing: dict, kline_held=lambda month: {}) -> int:
     """Drop from the cache each archive (and its .CHECKSUM) whose data the market holds and no later import reads
     (`_spent`); the bytes freed. A month imported again (a re-download, a hole filled) downloads them again."""
     freed = 0
@@ -531,9 +536,10 @@ def evict(cache: Path, listing: dict) -> int:
             name = path.name.removesuffix(".CHECKSUM")
             if not name.endswith(".zip") or not path.is_file():
                 continue
-            symbol = path.relative_to(folder).parts[0]
             try:
-                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing)
+                symbol, *interval = path.relative_to(folder).parts[:-1]
+                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing,
+                               interval[0] if interval else None, kline_held)
             except ValueError:  # not an archive name this cache writes
                 continue
             if spent:
@@ -620,7 +626,9 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
         """Drop the archives the market now holds (evict) after each import, so a round catching up many months never
         holds them all."""
         try:
-            if freed := evict(cache, _listings(profile, scope)):
+            market = files.open_market(profile, "reader")
+            if freed := evict(cache, _listings(profile, scope), functools.cache(
+                    lambda month: klines.held(market, None, month))):
                 log(f"archive cache: dropped {freed} bytes the market holds")
         except Exception as exc:  # the cache is a working copy: a failure to drop it never fails the round
             log(f"archive cache: {exc}")
