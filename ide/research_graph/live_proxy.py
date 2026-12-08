@@ -16,7 +16,7 @@ import socket
 from typing import Any
 from urllib.parse import urlsplit
 
-from shared.http import UnixConnection
+from shared.http import UnixConnection, body_length
 
 
 PREFIX = "/api/live"
@@ -65,13 +65,9 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
         refuse(403, "FORBIDDEN", "Live actions must come from this page.",
                renew=handler.headers.get("Sec-Fetch-Site") == "same-origin")
         return
-    lengths = handler.headers.get_all("Content-Length", [])
+    declared = (handler.headers.get("Content-Length") or "").strip()
     try:
-        if handler.headers.get("Transfer-Encoding") or len(lengths) > 1:
-            raise ValueError
-        if lengths and (not lengths[0].isascii() or not lengths[0].isdigit()):
-            raise ValueError
-        length = int(lengths[0]) if lengths else 0
+        length = body_length(handler)
         if handler.command == "GET" and length:
             raise ValueError
     except ValueError:
@@ -80,7 +76,7 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
     if length > MAX_BODY:
         refuse(413, "LIVE_REQUEST", "The Live request is too large.")
         return
-    if handler.command == "POST" and not lengths:
+    if handler.command == "POST" and not declared:
         refuse(411, "LIVE_REQUEST", "A Live action requires a content length.")
         return
     body = handler.rfile.read(length) if length else None
