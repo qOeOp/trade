@@ -252,13 +252,13 @@ class Attribution(unittest.TestCase):
         group = result["groups"][0]
         self.assertEqual((group["cause"], group["evidence"]["unknown_bars"]), ("late_bar", 1))
 
-    def test_an_aggregated_bar_the_source_received_late_explains_a_difference(self):
-        """Re-judge C-142 (doctor 20261114-30): after a host sleep rc7's aggregation timer leaves every aggregated bar
-        late while the one-minute bars arrive on time. The run records a late_aggregate row (engine.realtime); the
-        comparison derives its bucket's end and attributes the difference to it (user 2026-11-21, 「批准」)."""
-        five = f"{BTC}-5-MINUTE-LAST-INTERNAL"
+    def test_a_kline_the_source_received_late_explains_a_difference(self):
+        """Re-judge C-142 (doctor 20261114-30): a kline longer than a minute can reach the source late while the
+        one-minute bars arrive on time. The run records a late_aggregate row (engine.realtime); the comparison derives
+        its bucket's end and attributes the difference to it (user 2026-11-21, 「批准」)."""
+        five = f"{BTC}-5-MINUTE-LAST-EXTERNAL"
         end = START + 4 * MINUTE  # 17:30, the 5-minute bucket's end before the group's decision
-        late = {"kind": "late_aggregate", "bar_type": five, "ts_event": end + 5 * 10**9, "wall_ns": end + 90 * 10**9}
+        late = {"kind": "late_aggregate", "bar_type": five, "ts_event": end - 10**6, "wall_ns": end + 90 * 10**9}
         market = [{"kind": "bar", **bar(i), "ts_init": close_of(i) + 10**7} for i in range(40)]
         market += [sent(i) for i in range(40)]
         archive = {"BTCUSDT": archived(40)}
@@ -588,9 +588,8 @@ class Warmup(unittest.TestCase):
         self.assertFalse(comparison.warmup({BTC: {FUNDING: journaled}}, {"BTCUSDT": {FUNDING: archived}})["BTCUSDT"]["same"])
         self.assertEqual(rerun.history_start(at, {BTC: {FUNDING: journaled}}),
                          stored[0][0] * 10**6 // MINUTE * MINUTE)
-        # #4217: whatever it received, the replay exports T's day, where every declared aggregation's bucket at T
-        # starts (the run does not record them), so its warm-up feeds the same minutes as Paper's and Live's.
-        self.assertEqual(rerun.history_start(at + 7 * MINUTE, {}), (at + 7 * MINUTE) // (1440 * MINUTE) * (1440 * MINUTE))
+        # Without a one-minute or funding history the replay starts at T: a longer period's klines are Binance's own.
+        self.assertEqual(rerun.history_start(at + 7 * MINUTE, {}), at + 7 * MINUTE)
 
 
 class Replay(unittest.TestCase):

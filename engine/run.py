@@ -444,6 +444,7 @@ DATA_DIRECTORIES = {"Bar": "bars", "MarkPriceUpdate": "mark_prices", "QuoteTick"
                     "Metrics": "metrics"}
 RUN_ID = "r1-native-replay"
 SESSION_WINDOW_NS = 86_400 * 10**9  # one day of every contract's minutes in memory at a time
+SLOTS = 16  # a stream type's order slots: one per bar period (engine.warmup.PERIODS)
 
 
 def _files(row: dict, kind: str) -> list[str]:
@@ -547,9 +548,10 @@ def _metrics_events(row: dict):
                 yield CustomData(data_type, Metrics(instrument_id, **item))
 
 
-def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
+def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, periods: tuple[str, ...] = ()):
     """Every input event of the replay in BacktestNode's order, streamed (see above); `start` and `end`
-    bound the exported events' ts_init. Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
+    bound the exported events' ts_init. A contract's bars of one ts_init come one-minute first, then Binance's klines of
+    the declared `periods`, the shorter first (Paper and Live hold a kline for its minute: engine.paper_session). Exported quotes are streamed only with `quotes` (a QUOTE_EXECUTION
     source): in the bar environment they would move the venue's book between bars. Exported trades are
     streamed for every contract whose receipt counts them (the entry's --trade-ticks), each as custom data
     (trade_data_type): the venue never sees them, so they move no book and fill no order. Exported metrics
@@ -558,12 +560,11 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
     bars, order, small, files = {}, {}, [], []
     wrapped: dict = {}
     for index, row in enumerate(rows):
-        base = index * len(STREAM_TYPES)
-        instrument_id = row["instrument_id"]
-        bar_type = BarType.from_str(f"{instrument_id}-{EXECUTION_BAR_MINUTES}-MINUTE-LAST-EXTERNAL")
-        bars[bar_type] = base + STREAM_TYPES.index("Bar")
+        base, instrument_id = index * len(STREAM_TYPES), row["instrument_id"]
+        for rank, period in enumerate(sorted({f"{EXECUTION_BAR_MINUTES}-MINUTE", *periods}, key=warmup.period_ns)):
+            bars[warmup.bar_type(instrument_id, period)] = (base + STREAM_TYPES.index("Bar")) * SLOTS + rank
         for kind in ("MarkPriceUpdate", "QuoteTick", "TradeTick"):
-            order[kind, instrument_id] = base + STREAM_TYPES.index(kind)
+            order[kind, instrument_id] = (base + STREAM_TYPES.index(kind)) * SLOTS
         kinds = [("Bar", NautilusDataType.Bar), ("MarkPriceUpdate", NautilusDataType.MarkPriceUpdate)]
         if quotes:
             kinds.append(("QuoteTick", NautilusDataType.QuoteTick))
@@ -571,14 +572,14 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
             kinds.append(("TradeTick", NautilusDataType.TradeTick))
         for kind, native in kinds:
             for path in _files(row, kind):
-                if kind == "Bar" and unquote(Path(path).parent.name) != str(bar_type):
-                    continue  # daily bars are history (engine.warmup), never replayed (names are %-encoded)
+                if kind == "Bar" and BarType.from_str(unquote(Path(path).parent.name)) not in bars:
+                    continue  # klines of an undeclared period, never replayed (names are %-encoded)
                 bounds = _bounds(path)
                 if bounds is not None:
                     files.append((native, path, *bounds))
         if "metrics" in row["counts"]:
-            small.append(_keyed(_metrics_events(row), base + STREAM_TYPES.index("Metrics")))
-        small.extend(_keyed(_small_events(row, kind), base + STREAM_TYPES.index(kind))
+            small.append(_keyed(_metrics_events(row), (base + STREAM_TYPES.index("Metrics")) * SLOTS))
+        small.extend(_keyed(_small_events(row, kind), (base + STREAM_TYPES.index(kind)) * SLOTS)
                      for kind in ("FundingRateUpdate", "InstrumentStatus", "InstrumentClose"))
     pending = heapq.merge(*small, key=lambda item: item[:3])  # each source is in file (ts_init) order
     following = next(pending, None)
@@ -599,6 +600,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False):
     group, ts = [], None
     for event in _windowed(files, start, end):
         at = event.ts_init
+        if type(event) is Bar and bars[event.bar_type] % SLOTS and not start <= at < end:
+            continue  # a kline before the window is a warm-up history's (engine.warmup.klines_held)
         if at != ts:
             if group:
                 yield from flush(group, ts)
@@ -695,22 +698,20 @@ def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
     """[(row, T)] of the contracts that get an instance, and the limitations.
 
     A contract whose lifecycle meets the window gets one at the first whole minute T from the later of the trade start
-    and its listing at which its WARMUP's histories are adjacent (engine.warmup, `stamps`), each aggregation's bucket
-    at T starts in the export and its funding settlements are known (`settled`, the export's); else none.
+    and its listing at which its WARMUP's histories are adjacent (engine.warmup, `stamps`) and its funding settlements are known (`settled`, the export's); else none.
     """
     planned, limitations, waiting = [], [], 0
-    needed = any(count or period != "1-MINUTE" for period, count in strategy.warmup) or strategy.funding > 0
+    needed = any(count for _, count in strategy.warmup) or strategy.funding > 0
     for row in rows:
         episode = row["episode"]
         if not episode_active(episode, window.trade_start_ns, window.end_ns):
             continue
-        earliest = max(window.trade_start_ns, low := (episode or {}).get("start_ns") or 0)
+        earliest = max(window.trade_start_ns, (episode or {}).get("start_ns") or 0)
         end = trading_end(episode, window.end_ns)
         ready = warmup.funding_start([update.ts_event for update in (settled or {}).get(str(row["instrument_id"]), [])],
                                      strategy.funding)
-        opens = max(window.start_ns, low, warmup.first_open(row.get("piece")))  # the export's first minute
         found = None if ready is None else warmup.first_start(stamps.get(str(row["instrument_id"]), {}), strategy.warmup,
-                                                              max(earliest, ready), end, opens)
+                                                              max(earliest, ready), end)
         if found is None:
             waiting += needed
             limitations.append(f"{row['symbol']}: its declared warm-up {declared_text(strategy)} never holds in the "
@@ -794,13 +795,11 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         logging=LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False),
         # The history must fit the native cache, which keeps 10,000 bars per type by default.
         cache=CacheConfig(bar_capacity=history.bar_capacity(strategy.warmup)),
-        # Paper's and Live's build delay (engine.history): rc7 stamps an aggregated bar when it builds it (#4825).
         data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                      time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-                                     validate_data_sequence=account["validate_data_sequence"],
-                                     time_bars_build_delay=history.BUILD_DELAY_US),
+                                     validate_data_sequence=account["validate_data_sequence"]),
         risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
-        # Declared history and aggregation warm-ups are requested from the export.
+        # Declared histories are requested from the export.
         catalogs=[DataCatalogConfig(path=str(row["catalog_path"])) for row in rows] if strategy.warmup else [],
     ))
     add_venue(engine, fee_model(rows), account)
@@ -841,7 +840,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     observer = capital_observer(tuple(str(row["instrument_id"]) for row in rows), output_dir / report.EXPOSURES,
                                 tuple(str(row["instrument_id"]) for row in rows if row["episode"] is not None))
     engine.add_actor(observer)
-    stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes=quotes), account["chunk_size"])
+    periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
+    stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes, periods), account["chunk_size"])
     found = strategy_runtime.breaches()
     if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
@@ -852,10 +852,11 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)
     result = engine.get_result()
     skipped = () if quotes else ("quote",)
-    expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped) for row in rows)
+    expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped)
+                              for row in rows) + warmup.klines_held(rows, periods, window.start_ns, window.end_ns)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
-                                             f"hold {expected_iterations}")
+                                             f"and its declared klines hold {expected_iterations}")
     strategies = {row["coin"]: strategy_runtime.STRATEGIES.get(str(row["instrument_id"])) for row in rows}
     finished = Replay(engine, result, observer, trade_start_by_strategy)
     finished.observer.finish(finished.cache)

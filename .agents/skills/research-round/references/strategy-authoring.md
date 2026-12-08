@@ -35,7 +35,7 @@ header template, the entry class, the two hooks and a sizing helper.
 ## Entry class and configuration
 
 - Declare the history the file needs before its first decision as `WARMUP = {period: bars}`, per
-  Binance kline period (`1-MINUTE` and the periods below); a period it only aggregates to has 0
+  Binance kline period (`1-MINUTE` and the periods below); a period it only subscribes to has 0
   bars. Each instance starts once every declared history holds. `on_historical_bars` then receives
   each history once, every bar stamped 1 ms before its bucket ends, and only after that `on_start`
   runs, where the file subscribes; it sees nothing earlier and cannot order before. `"FUNDING": n`
@@ -79,31 +79,25 @@ header template, the entry class, the two hooks and a sizing helper.
   trailing stop needs an initial trigger price, or replay and Paper deny it (`MARKET_PRICE_UNAVAILABLE`). The restored orders are working before `on_start`: find a position's with
   `cache.position_id(order)` (after a recovery `orders_for_position` lists only filled orders), and
   do not submit its stop again, which breaches the stop rule below. A resume past a bucket end of a
-  declared aggregation hands the aggregated bars it missed (also those of another contract of the run
-  it subscribed to) to `on_bar` after `on_start`, before any live bar; an order sent on one ends the
+  declared period hands the klines it missed (also those of another contract of the run it
+  subscribed to) to `on_bar` after `on_start`, before any live bar; an order sent on one ends the
   run if it is a MARKET order, `close_position`, on another contract or a trailing stop without an
   activation price, or if its contract's close at that bar's end or the minutes up to the resume
   reached it (a trailing stop: its activation price). Meanwhile the clock reads the resume
-  time and the cache already holds the later missed bars: decide from the bar handed in and saved
-  state.
+  time and the cache holds none of the missed klines: decide from the bar handed in and saved state.
 
 ## Causal clock
 
 - Replay, Paper and Live serve 1-minute LAST bars (`{instrument_id}-1-MINUTE-LAST-EXTERNAL`), MARK
   updates and funding updates, never quotes, books or index prices (`SUBSCRIPTION_OUTSIDE_CONTRACT`);
-  trades and metrics need their runner arguments (below). Aggregate natively by subscribing to
-  `{instrument_id}-<N>-<UNIT>-LAST-INTERNAL@1-MINUTE-EXTERNAL` for a period `WARMUP` declares (3, 5,
-  15, 30 MINUTE; 1, 2, 4, 6, 8, 12 HOUR; 1 DAY); the aggregated bars arrive as
-  `{instrument_id}-<N>-<UNIT>-LAST-INTERNAL` (the subscription type's `.standard()`), stamped under
-  a minute after the bucket's end in replay, Paper and Live alike, the first one whole: its bucket
-  is `(ts_event - 60 s) // period` (a day: `(ts_event - 60_000_000_000) // DAY_NS`), never
-  `ts_event - 1`. The warm-up
-  history of the same period arrives as `{instrument_id}-<N>-<UNIT>-LAST-EXTERNAL`, a different bar
-  type with the same `bar_type.spec`: route bars by instrument and `spec`, so that neither is dropped.
-- A timer and data at one instant: in replay a whole-minute timer runs after that minute's bar
-  (stamped 1 ms earlier); in Paper and Live it runs first, on the wall clock (the bar comes about
-  0.1 s later). An aggregated bar comes after both. Set a cancel timer between bars, 30 s after
-  the minute the last bar that may fill ends.
+  trades and metrics need their runner arguments (below). For a period `WARMUP` declares (3, 5,
+  15, 30 MINUTE; 1, 2, 4, 6, 8, 12 HOUR; 1 DAY) subscribe to Binance's own klines,
+  `{instrument_id}-<N>-<UNIT>-LAST-EXTERNAL`, the warm-up history's type; native `INTERNAL`
+  aggregation is refused. Every bar is stamped 1 ms before its bucket ends: `ts_event // period`
+  is its bucket.
+- At a bucket's close replay, Paper and Live hand a contract's minute bar, then its klines closing
+  with it, the shorter first, then the timers, funding and metrics due then. Set a cancel timer
+  between bars, 30 s after the minute the last bar that may fill ends.
 - Every input used to decide whether, how much or at what price to submit (signals, quantity
   inputs, specification-check prices, equity and account state included) must come from a
   completed event strictly earlier than submission; in replay a timestamp's MARK arrives before its

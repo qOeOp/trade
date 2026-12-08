@@ -20,7 +20,7 @@ from nautilus_trader.model import (BarType, FundingRateUpdate, InstrumentId, Mar
                                    TriggerType)
 from nautilus_trader.trading import Strategy
 
-from engine import (history, klines, order_rules, paper, paper_journal, paper_recorder,
+from engine import (boundary, history, klines, order_rules, paper, paper_journal, paper_recorder,
                     paper_session, paper_source, realtime, warmup_read, warmup_venue)
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
@@ -48,7 +48,7 @@ class HoldTests(unittest.TestCase):
     def setUp(self):
         self.now = [DAY]
         paper_start(self)
-        clock = SimpleNamespace(timestamp_ns=lambda: self.now[0])
+        clock = SimpleNamespace(timestamp_ns=lambda: self.now[0], set_time_alert_ns=mock.Mock())
         for patch in (mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)),
                       mock.patch.object(paper.strategy_runtime, "execution_failure"),
                       mock.patch.dict(paper.strategy_runtime.STRATEGIES, clear=True)):
@@ -73,7 +73,7 @@ class HoldTests(unittest.TestCase):
 
     @staticmethod
     def bar(at: int, kind: str = "BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL"):
-        return SimpleNamespace(bar_type=kind, ts_init=at)
+        return SimpleNamespace(bar_type=kind, ts_event=at, ts_init=at)
 
     def test_data_callbacks_run_at_the_next_dispatch_in_their_order_and_one_that_raises_stops_none(self):
         seen: list = []
@@ -99,6 +99,22 @@ class HoldTests(unittest.TestCase):
         btc._paper_held.clear()
         self.assertEqual((btc._paper_held, eth._paper_held), ([], []))
 
+    def test_a_kline_held_for_its_minute_waits_for_the_fills_of_an_order_sent_on_the_minute(self):
+        """engine.boundary hands a close's minute and kline together; Paper still gives the kline a later dispatch, as a
+        replay's venue fills an order sent on the minute before the kline."""
+        seen: list = []
+        btc = self.source(seen)
+        close, ran = 1000 * 5 * MINUTE_NS, []
+        for period, step in (("1-MINUTE", MINUTE_NS), ("5-MINUTE", 5 * MINUTE_NS)):
+            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", 0)
+            boundary._state(btc)["came"][f"{IID}-{period}-LAST-EXTERNAL"] = close - step  # each came before
+        for at, period in ((1, "5-MINUTE"), (2, "1-MINUTE"), (3, "1-MINUTE"), (4, "1-MINUTE")):
+            ended = close + (at - 2) * MINUTE_NS if at > 2 else close
+            btc.on_bar(SimpleNamespace(bar_type=f"{IID}-{period}-LAST-EXTERNAL", ts_event=ended - 1_000_000,
+                                       ts_init=at))
+            ran.append([at for _, _, at in seen[sum(map(len, ran)):]])
+        self.assertEqual(ran, [[], [], [2], [1, 3]], "the minute, then at the next dispatch its kline")
+
     def test_a_repeated_or_revised_bar_never_reaches_the_source_twice(self):
         # Binance may push a closed kline again (audit loopback s10_dup_live): the source would decide twice on one bar.
         seen: list = []
@@ -112,13 +128,13 @@ class HoldTests(unittest.TestCase):
                          [{"bar_type": str(kind), "after_ns": MINUTE_NS, "received_ns": MINUTE_NS},
                           {"bar_type": str(kind), "after_ns": MINUTE_NS, "received_ns": 0}])
 
-    def test_an_aggregated_bar_the_source_receives_late_is_journalled(self):
-        # Re-judge C-142 (user 2026-11-21, 「批准」): after a host sleep rc7's aggregation timer leaves every aggregated
-        # bar late; the journal's late_aggregate row lets `paper compare` attribute what the source decided on it.
+    def test_a_kline_the_source_receives_late_is_journalled(self):
+        # Re-judge C-142 (user 2026-11-21, 「批准」): a kline longer than a minute the source receives late gets a
+        # late_aggregate row, which lets `paper compare` attribute what the source decided on it.
         btc, written = self.source([]), []
-        kind = BarType.from_str("BTCUSDT-PERP.BINANCE-15-MINUTE-LAST-INTERNAL")
+        kind = BarType.from_str("BTCUSDT-PERP.BINANCE-15-MINUTE-LAST-EXTERNAL")
         end = DAY + 15 * MINUTE_NS
-        stamped = end + paper.history.BUILD_DELAY_US * 1000
+        stamped = end - 1_000_000  # Binance's kline, 1 ms before its close
         late = end + realtime.AGGREGATE_LATE_NS
         minute = BarType.from_str("BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
         rows = realtime.MarketRows(lambda kind, **fields: written.append((kind, fields)))
@@ -599,6 +615,22 @@ class PauseTests(unittest.TestCase):
         session.before_stop.assert_called_once()
         handle.stop.assert_called_once()
         self.cancel.assert_not_called()
+
+    def test_a_pause_waits_for_a_bar_or_event_held_for_its_close(self):
+        """Session.cut refuses while engine.boundary holds something, so the pause waits for it."""
+        self.source.__dict__["_boundary"] = {"bars": {MINUTE_NS: [(object(), None)]}, "events": []}
+        session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
+                                  supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
+                                  due=mock.Mock(return_value=None))
+        handle = self.recorder.handle
+        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+            paper_journal.request_stop("SIGTERM")
+            self.recorder.on_stop_timer(None)
+            self.recorder.on_stop_timer(None)
+            handle.stop.assert_not_called()
+            self.source.__dict__["_boundary"]["bars"].clear()
+            self.recorder.on_stop_timer(None)
+        handle.stop.assert_called_once()
 
     def test_a_pause_waits_for_a_declared_aggregations_bar_due_now(self):
         """The final cut cannot be published while a bucket ended and its bar has not reached the source

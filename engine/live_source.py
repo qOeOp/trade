@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
-from engine import delisting, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
+from engine import boundary, delisting, metrics, strategy as strategy_runtime, unsent, warmup_read, warmup_venue
 from engine.live_venue import VENUES
 from engine.cadence import Cadence
 from engine.config import EXECUTION_BAR_MINUTES, Refusal as ContractRefusal, read_regular_file, read_universe
@@ -30,11 +30,11 @@ def source_for_run(manifest: dict) -> LoadedStrategy:
 
 class LiveClock(strategy_runtime.GuardedClock):
     def _guard(self, api, callback):
-        guarded = super()._guard(api, callback)
+        guarded = boundary.timer(self._instance, super()._guard(api, callback))
         return lambda *args, **kwargs: None if self._instance._live.observe_stop_intent() else guarded(*args, **kwargs)
 
 
-class _LiveConfigured(warmup_venue.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
+class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
     config: Any
     _runner_orders_allowed: Any  # engine.order_rules.OrderRules, after this class in the source's bases
     _runner_submit_held: Any
@@ -331,7 +331,7 @@ def _own_denial(method, hook):
 def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str = "engine.live") -> dict:
     """One instance of the source per contract of the run, each trading only its own (the user, 2026-11-13): symbol ->
     instance. Instances coordinate through state the source shares between them, as in a replay."""
-    callbacks = strategy_runtime.guarded_callbacks(loaded.strategy_class)
+    callbacks = boundary.callbacks(strategy_runtime.guarded_callbacks(loaded.strategy_class))
     funding = callbacks.get("on_funding_rate")
     # The settlement of T's hour reaches the source as the stream's would, past the cadence (engine.history, step 6).
     callbacks["_runner_reads_funding"] = funding is not None

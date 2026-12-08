@@ -59,7 +59,7 @@ class Probe(Strategy):
 
     def on_start(self):
         self.minute = BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL")
-        self.quarter = BarType.from_str(f"{self.iid}-15-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL")
+        self.quarter = BarType.from_str(f"{self.iid}-15-MINUTE-LAST-EXTERNAL")
         self.subscribe_bars(self.minute)
         self.subscribe_bars(self.quarter)
         self.subscribe_mark_prices(self.iid)
@@ -122,7 +122,7 @@ class Probe(Strategy):
             if not self.cache.positions_open(instrument_id=self.iid, strategy_id=self.strategy_id) \
                     and not self.working():
                 self.enter(self.close * Decimal("0.999"), qty=Decimal("2"), time_in_force=TimeInForce.GTD,
-                           expire_time=bar.ts_event + 900_000_000_000)
+                           expire_time=bar.ts_event + 1_000_000 + 900_000_000_000)
             return
         self.n += 1
         if self.n % 41 == 0:
@@ -222,9 +222,19 @@ def series(seed, minutes):
     return bars
 
 
+def quarters(bars, minutes=15):
+    """Binance's klines of `minutes` of the same minutes, as the export writes them beside the minutes."""
+    first = np.unique(bars["ts_open"] // (minutes * MIN), return_index=True)[1]
+    last = np.r_[first[1:], len(bars["ts_open"])] - 1
+    return {"ts_open": bars["ts_open"][first] // (minutes * MIN) * (minutes * MIN), "open": bars["open"][first],
+            "close": bars["close"][last], "high": np.maximum.reduceat(bars["high"], first),
+            "low": np.minimum.reduceat(bars["low"], first), "volume": np.add.reduceat(bars["volume"], first)}
+
+
 def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0, quotes=False, margins=None,
              trades=False, metrics=False):
-    """One contract's export as market.export_episode lays it out: an episode is piece 1 in episode-1/. With
+    """One contract's export as market.export_episode lays it out, Binance's 15-minute klines of its minutes included:
+    an episode is piece 1 in episode-1/. With
     `quotes`, two best bid/ask states a minute (at the minute's low, then at its high); `margins` writes the
     instrument with those (initial, maintenance) rates, as the runner applies the quote environment's; with
     `trades`, three aggregate trades a minute at 1.00, far below every quote: two in the millisecond of the first
@@ -244,6 +254,8 @@ def contract(root, symbol, minutes, funding, episode=None, seed=0, observed_at=0
               "mark": export.write_marks(store, iid, bars, MIN, 8),
               "funding": export.write_funding(catalog_path, str(iid),
                                               [(at, Decimal("0.0001")) for at in sorted(funding)])}
+    if len(minutes):  # not counted: the replay streams a kline only for a period its source declares
+        export.write_bars(store, f"{iid}-15-MINUTE-LAST-EXTERNAL", quarters(bars), 15 * MIN, 2, 3)
     if quotes:
         tick = 10**6  # 0.01 at scale 8
         rows = []
@@ -328,7 +340,9 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
             data.append(BacktestDataConfig(data_type=NautilusDataType.QuoteTick, catalog_path=path, instrument_id=iid))
         data += [BacktestDataConfig(data_type=NautilusDataType.FundingRateUpdate, catalog_path=path, instrument_id=iid),
                  BacktestDataConfig(data_type=NautilusDataType.Bar, catalog_path=path, instrument_id=iid,
-                                    bar_types=[f"{iid}-1-MINUTE-LAST-EXTERNAL"])]
+                                    bar_types=[f"{iid}-1-MINUTE-LAST-EXTERNAL", *(
+                                        f"{iid}-{period}-LAST-EXTERNAL" for period, _ in loaded.warmup
+                                        if period != "1-MINUTE")])]
         for key, kind in (("instrument_status", "InstrumentStatus"), ("instrument_close", "InstrumentClose")):
             if row["counts"].get(key):
                 data.append(BacktestDataConfig(data_type=getattr(NautilusDataType, kind), catalog_path=path,
@@ -357,8 +371,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
             if loaded.warmup else [],
             data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                          time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-                                         validate_data_sequence=account["validate_data_sequence"],
-                                         time_bars_build_delay=run.history.BUILD_DELAY_US),
+                                         validate_data_sequence=account["validate_data_sequence"]),
             risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"])),
         chunk_size=chunk, dispose_on_completion=False)
     node = BacktestNode([config])
@@ -525,6 +538,37 @@ class MetricsWatcher(Strategy):
 
 
 class StreamTests(unittest.TestCase):
+    def test_a_contracts_minute_comes_before_its_klines_closing_with_it_the_shorter_first(self):
+        """docs/plans/venue-klines-20261208.zh.md, 5: Paper and Live hold their klines to this order (engine.boundary);
+        an undeclared period's klines and those before the window (warm-up histories) are not streamed."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            every = np.arange(DAYS * 1440)
+            contract(root / "market", "AAAUSDT", every, [START + 8 * 3_600_000], seed=1)
+            rows = read_market(root / "market", ["AAAUSDT"], "c" * 32, START * 10**6, END * 10**6)
+            iid = rows[0]["instrument_id"]
+            hours = quarters(series(1, np.arange(-1440, DAYS * 1440)), 60)  # from a day before the window
+            export.write_bars(ParquetDataCatalog(str(rows[0]["catalog_path"])), f"{iid}-1-HOUR-LAST-EXTERNAL", hours,
+                              60 * MIN, 2, 3)
+            self.assertEqual(run.warmup.klines_held(rows, ("1-HOUR",), START * 10**6, END * 10**6), DAYS * 24)
+            found: dict[int, list[str]] = {}
+            for periods in (("1-HOUR", "15-MINUTE"), ()):
+                found = {}
+                for event in run.market_events(rows, START * 10**6, END * 10**6, periods=periods):
+                    name = type(event).__name__
+                    found.setdefault(event.ts_init, []).append(
+                        str(event.bar_type).split("-")[-4] + str(event.bar_type).split("-")[-3][0]
+                        if name == "Bar" else name)
+                eight = (START + 8 * 3_600_000) * 10**6
+                if periods:
+                    self.assertEqual(found[eight - 10**6], ["MarkPriceUpdate", "1M", "15M", "1H"])
+                    self.assertEqual(found[eight + 15 * MIN * 10**6 - 10**6], ["MarkPriceUpdate", "1M", "15M"])
+                    self.assertEqual(found[eight], ["FundingRateUpdate"])  # after the bars closing at its hour
+                    self.assertEqual([sum(names.count(name) for names in found.values()) for name in ("15M", "1H")],
+                                     [DAYS * 96, DAYS * 24])
+                else:
+                    self.assertEqual(found[eight - 10**6], ["MarkPriceUpdate", "1M"])
+
     def test_runner_keeps_trusted_start_when_source_mutates_its_own_start(self):
         from engine.audit import audit
         from engine.report import write_native_reports
@@ -615,7 +659,8 @@ class StreamTests(unittest.TestCase):
                                      finished.observer.lifecycle)}
             exposures = [gzip.decompress((root / side / "exposures.csv.gz").read_bytes()).decode().splitlines()
                          for side in ("node", "stream")]
-        expected = sum(sum(row["counts"].values()) for row in rows)
+            klines = run.warmup.klines_held(rows, ("15-MINUTE",), window.start_ns, window.end_ns)  # beside the minutes
+        expected = sum(sum(row["counts"].values()) for row in rows) + klines
         self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
         self.assertTrue(node["fills"] and any(item[0] == "close" for item in node["seen"]["CCCUSDT-E1-PERP.BINANCE"]))
         for key in ("orders", "fills", "positions", "account", "seen", "observer"):

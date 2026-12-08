@@ -12,7 +12,7 @@ from typing import Any, cast
 from nautilus_trader.common import DataActor
 from nautilus_trader.model import BarType, Currency, InstrumentId, Money, Price, Venue
 
-from engine import delisting, paper_terms, strategy as strategy_runtime
+from engine import boundary, delisting, paper_terms, strategy as strategy_runtime
 from engine import paper_checkpoint as checkpoint, protection
 from engine.order_rules import OrderRules, unclosed
 from engine.paper_redis import CacheUnavailable
@@ -256,9 +256,10 @@ class Recorder(DataActor):
             return
         # A pause keeps the working orders but waits for those in flight: Sandbox `stop()` refuses the commands still
         # queued, and a checkpoint cannot hold an order the venue has not answered (engine.paper_session.unrestorable).
-        # It also waits for the bar of a declared aggregation's bucket that has ended: the final cut cannot be published
-        # before that bar reached the source (engine.paper_session.Session.due).
-        pending = (any(strategy._paper_held for strategy in strategy_runtime.STRATEGIES.values())
+        # It also waits for the kline of a declared period whose bucket has ended, and for what engine.boundary holds:
+        # the final cut cannot be published before they reached the source (engine.paper_session.Session.due).
+        pending = (any(strategy._paper_held or boundary.pending(strategy)
+                       for strategy in strategy_runtime.STRATEGIES.values())
                    or bool(paper_terms.QUEUE) or any(in_flight(order) for order in unclosed(self.cache, {}))
                    or bool(session.ready and session.due(self.cache, time.time_ns()))
                    ) if pausing() else open_orders

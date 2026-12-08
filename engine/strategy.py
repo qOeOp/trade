@@ -53,8 +53,8 @@ def metrics_data_type(instrument_id) -> DataType:
 
 
 
-# What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): one-minute LAST EXTERNAL bars and
-# their native LAST aggregations to periods Binance also publishes, MARK, funding, instrument status and close, and the
+# What a source may subscribe to (docs/plans/r1-runtime-contract-20261110.zh.md, 4): Binance's LAST klines, one-minute
+# and of each period its WARMUP declares, as EXTERNAL bars (docs/plans/venue-klines-20261208.zh.md), MARK, funding, instrument status and close, and the
 # custom trades and metrics a replay streams. Quotes, books, index prices, option data and native trades exist in
 # none of replay, Paper and Live alike, nor do instrument updates, signals, topics or socket states a source
 # could act on, so the run is refused once the current chunk (replay) or tick (Paper) ends,
@@ -66,24 +66,20 @@ NOT_SERVED = {"TradeTick": "TRADES_NOT_SERVED", "Metrics": "METRICS_NOT_SERVED"}
 SERVED: dict[str, set[str]] = {kind: set() for kind in NOT_SERVED}  # the instrument IDs this run streams it for
 OUTSIDE = "SUBSCRIPTION_OUTSIDE_CONTRACT"
 BREACHES: list[tuple[str, str]] = []  # (refusal code, what the source did)
-MINUTE_BARS = re.compile(r"(?P<iid>.+)-1-MINUTE-LAST-EXTERNAL")
-AGGREGATED_BARS = re.compile(r"(?P<iid>.+)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-INTERNAL@1-MINUTE-EXTERNAL")
+KLINE_BARS = re.compile(r"(?P<iid>.+?)-(?P<period>\d+-(MINUTE|HOUR|DAY))-LAST-EXTERNAL")
 # The native subscriptions the contract serves as asked; Subscriptions checks bars and data itself and refuses
 # native trades. Every other native subscribe_* and request_* of the installed Strategy is refused (_refused), so a
 # Nautilus upgrade that adds one adds a refusal, not a gap. History arrives only through WARMUP (engine.warmup).
 SERVED_SUBSCRIPTIONS = frozenset({"subscribe_mark_prices", "subscribe_funding_rates", "subscribe_instrument_status",
                                   "subscribe_instrument_close"})
-# Per strategy ID: the periods its WARMUP declares (engine.warmup), the aggregations it may subscribe to.
+# Per strategy ID: the periods its WARMUP declares (engine.warmup), the Binance klines it may subscribe to.
 DECLARED: dict[str, frozenset[str]] = {}
 
 
 def contract_bar_type(bar_type, periods=frozenset()) -> bool:
-    """A one-minute LAST EXTERNAL bar type, or its LAST-INTERNAL aggregation to one of `periods` (WARMUP's keys)."""
-    text = str(bar_type)
-    if MINUTE_BARS.fullmatch(text):
-        return True
-    found = AGGREGATED_BARS.fullmatch(text)
-    return found is not None and found["period"] in periods and found["period"] != "1-MINUTE"
+    """Binance's one-minute LAST kline, or its LAST kline of one of `periods` (WARMUP's keys), as an EXTERNAL bar type."""
+    found = KLINE_BARS.fullmatch(str(bar_type))
+    return found is not None and (found["period"] == "1-MINUTE" or found["period"] in periods)
 
 
 def declare(source, warmup) -> None:
@@ -119,8 +115,8 @@ class Subscriptions:
     def subscribe_bars(self, bar_type, *args, **kwargs):
         identity = str(Strategy.strategy_id.__get__(self, type(self)))
         if not contract_bar_type(bar_type, DECLARED.get(identity, frozenset())):
-            return self._runner_breach(OUTSIDE, f"{identity}: subscribe_bars {bar_type}; bars are 1-MINUTE-LAST-"
-                                                "EXTERNAL or its LAST-INTERNAL aggregation to a period WARMUP declares")
+            return self._runner_breach(OUTSIDE, f"{identity}: subscribe_bars {bar_type}; bars are Binance's LAST "
+                                                "klines, 1-MINUTE or a period WARMUP declares, as -LAST-EXTERNAL")
         return super().subscribe_bars(bar_type, *args, **kwargs)  # type: ignore[misc]
 
     def subscribe_data(self, data_type, *args, **kwargs):

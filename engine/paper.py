@@ -20,8 +20,8 @@ corrects where it can:
   settlement of a T on a settlement hour is read from Binance's funding-rate history and given after on_start when
   Binance stamped it after T, as the replay streams it (engine.history).
 - An instance starts at T, the first whole minute at least half a minute after the runner starts (engine.warmup_venue):
-  its declared WARMUP history and the minutes that warm its aggregations are read from Binance's public klines into
-  a temporary Catalog and served as a replay serves them, so its first aggregated bars are complete.
+  its declared WARMUP history is read from Binance's public klines into a temporary Catalog and served as a replay
+  serves it; it then subscribes to Binance's klines of the periods it declares, as a replay streams the export's.
 - No trades are streamed (orders match bars, so a mid-bar trade signal would see the bar's end); a strategy
   subscribing to trades stops the run with ``TRADES_NOT_SERVED``. Metrics of the run's contracts are read from
   Binance's public REST at a replay's stamps and values (engine.metrics).
@@ -40,7 +40,7 @@ taker rates the run is given (``--maker-fee``, ``--taker-fee``: the market's ass
 reads from its export receipts).
 
 Its own record is ``<output>/events.jsonl``: the market rows Live's evidence pack holds too (engine.realtime.MarketRows:
-one-minute bars, late aggregated bars, the warm-up digests, Binance's time for each closed one-minute kline and its
+one-minute bars, late klines of longer periods, the warm-up digests, Binance's time for each closed one-minute kline and its
 side connection's state, the metrics rows), data gaps, socket state, orders, positions, funding
 settlements, the account totals once a minute (at the next minute's first mark, its open positions valued at the
 minute's last mark, as a replay values a minute at its MARK bar's close), and protection gaps. ``<output>/state.json`` holds the latest
@@ -57,11 +57,10 @@ in flight to be answered, then publishes a checkpoint holding the working orders
 (engine.paper_session.unrestorable), no timer and completed callbacks can publish a native checkpoint. A dirty or
 incomplete point refuses recovery and retains its original journal; no new account is substituted. A recovery refused
 before it is ready (one whose interruption may have touched a restored order, engine.paper_session.touched, or whose
-back-filled aggregated bars led the source to an order the interruption may have touched,
+back-filled klines led the source to an order the interruption may have touched,
 engine.paper_session.Session.submitted) journals a ``refusal`` and stops as a pause does, leaving the restored orders
-as they were; it is then sealed. A recovery that crossed a bucket boundary of a declared aggregation hands the source
-the aggregated bars it missed, built by the native aggregator from Binance's minutes, after its on_start and before
-any live data (engine.paper_session.Session.backfill).
+as they were; it is then sealed. A recovery that crossed a bucket boundary of a declared period hands the source
+Binance's klines it missed, after its on_start and before any live data (engine.paper_session.Session.backfill).
 
 A source without the protocol is held, as Live holds (docs/plans/paper-recovery-open-orders-20261117.zh.md): SIGTERM/
 SIGINT while a position is open pauses it the same way and publishes a checkpoint of the native cache alone (a flat

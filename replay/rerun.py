@@ -168,12 +168,10 @@ def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> 
     {period: digest}}) lie in it: the opening of the first one-minute bar of a 1-MINUTE history, as the replay reads it
     from the window's minutes (engine.run.history_stamps), and the minute of the first funding settlement, as the
     replay reads settlements from its window (engine.run.funding_settlements); every longer period's history is
-    Binance's own klines, which the export holds from the contract's start. It is never later than the start of `start`'s UTC day, the earliest bucket
-    holding `start` of any aggregation (every period divides a day): the run did not record the aggregations its
-    source declares, whose warm-ups Paper and Live fed the minutes of that bucket before `start` (engine.history), and
-    a replay whose window lacks them defers the source's start (engine.run.plan_instances)."""
-    from engine.warmup import FUNDING, PERIODS, bucket_start
-    first = bucket_start(start, "1-DAY")
+    Binance's own klines, which the export holds from the contract's start, and so is the kline of a bucket holding
+    `start` (docs/plans/venue-klines-20261208.zh.md)."""
+    from engine.warmup import FUNDING, PERIODS
+    first = start
     for periods in received.values():
         for period, got in periods.items():
             count = int((got or {}).get("bars") or 0)

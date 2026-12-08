@@ -430,8 +430,10 @@ class SubscriptionTests(unittest.TestCase):
             "quotes": lambda s: s.subscribe_quotes(INSTRUMENT_ID),
             "index prices": lambda s: s.subscribe_index_prices(INSTRUMENT_ID),
             "book depth": lambda s: s.subscribe_book_depth(INSTRUMENT_ID),
-            "weekly bars": lambda s: s.subscribe_bars(BarType.from_str(
-                f"{INSTRUMENT_ID}-1-WEEK-LAST-INTERNAL@1-MINUTE-EXTERNAL")),
+            "weekly bars": lambda s: s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-1-WEEK-LAST-EXTERNAL")),
+            # a declared period built from the minutes rather than Binance's klines
+            "aggregated bars": lambda s: s.subscribe_bars(BarType.from_str(
+                f"{INSTRUMENT_ID}-15-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL")),
             "mid bars": lambda s: s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-MID-EXTERNAL")),
             "native trades": lambda s: s.subscribe_trades(INSTRUMENT_ID),
             "instrument request": lambda s: s.request_instrument(INSTRUMENT_ID),  # #4917: not on a hand-kept list
@@ -444,8 +446,8 @@ class SubscriptionTests(unittest.TestCase):
 
     def test_contract_bars_mark_and_funding_are_served(self):
         def subscribe(s):
-            s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-15-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL"))
-            s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-1-DAY-LAST-INTERNAL@1-MINUTE-EXTERNAL"))
+            s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-15-MINUTE-LAST-EXTERNAL"))
+            s.subscribe_bars(BarType.from_str(f"{INSTRUMENT_ID}-1-DAY-LAST-EXTERNAL"))
             s.subscribe_mark_prices(INSTRUMENT_ID)
             s.subscribe_funding_rates(INSTRUMENT_ID)
         breaches, _ = replay({"start": subscribe})

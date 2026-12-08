@@ -30,7 +30,6 @@ from tests.engine.helpers import READ_WAIT_S
 from tests.helpers import refused
 
 NS = 10**6  # per millisecond
-DELAY_NS = history.BUILD_DELAY_US * 1000  # Paper's, Live's and the replay's aggregation build delay
 WARMED = '''
 from decimal import Decimal
 from nautilus_trader.model import BarType, OrderSide
@@ -64,8 +63,7 @@ class Warmed(Strategy):
         if "FUNDING" in self.WARMUP:
             self.subscribe_funding_rates(self.iid)
         for period in (period for period in self.WARMUP if period != "FUNDING"):
-            self.subscribe_bars(BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL" if period == "1-MINUTE" else
-                                                 f"{self.iid}-{period}-LAST-INTERNAL@1-MINUTE-EXTERNAL"))
+            self.subscribe_bars(BarType.from_str(f"{self.iid}-{period}-LAST-EXTERNAL"))
         ON_START
 
     def on_bar(self, bar):
@@ -286,9 +284,6 @@ class ReplayWarmupTests(unittest.TestCase):
         contract(self.root / "market", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1)
         self.rows = read_market(self.root / "market", ["AAAUSDT"], "c" * 32, START * NS, END * NS)
         self.universe = {"AAAUSDT": ((0, 10**20),)}
-        # Binance's own quarter-hour klines of the same minutes, as the export writes them from the market
-        ParquetDataCatalog(str(self.rows[0]["catalog_path"])).write_bars(
-            aggregate(minutes(self.rows[0]), "15-MINUTE", self.rows[0]["instrument_id"], 0))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -303,7 +298,9 @@ class ReplayWarmupTests(unittest.TestCase):
 
     def test_each_history_arrives_once_adjacent_before_on_start_and_the_first_aggregated_bars_are_whole(self):
         loaded = source(self.root, {"1-MINUTE": 30, "15-MINUTE": 8, "1-HOUR": 0})
-        start = START + 3 * 3_600_000 + 7 * MIN  # inside a quarter and an hour: both aggregations need warming
+        ParquetDataCatalog(str(self.rows[0]["catalog_path"])).write_bars(
+            aggregate(minutes(self.rows[0]), "1-HOUR", self.rows[0]["instrument_id"], 0))
+        start = START + 3 * 3_600_000 + 7 * MIN  # inside a quarter and an hour
         seen, limitations = self.replay(loaded, start)
         at = start * NS
         histories = [event for event in seen if event[0] == "history"]
@@ -316,14 +313,13 @@ class ReplayWarmupTests(unittest.TestCase):
         self.assertEqual(seen.index(next(event for event in seen if event[0] == "start")), 2)
         self.assertEqual(seen[2], ("start", at))
         self.assertFalse(any(event[0] == "bar" and event[2] < at for event in seen))
-        # The first aggregated bars after T cover their whole buckets, minutes before T included; a native
-        # aggregation is stamped the build delay after its bucket's end, the history 1 ms before it.
+        # The first klines after T are Binance's whole buckets, minutes before T included, stamped as the history's.
         source_minutes = minutes(self.rows[0])
         for period in ("15-MINUTE", "1-HOUR"):
             expected = next(bar for bar in aggregate(source_minutes, period, self.rows[0]["instrument_id"], 0)
                             if bar.ts_event > at)
             first = next(event for event in seen if event[0] == "bar" and f"-{period}-" in event[1])
-            self.assertEqual(first[2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high), str(expected.low),
+            self.assertEqual(first[2:], (expected.ts_event, str(expected.open), str(expected.high), str(expected.low),
                                          str(expected.close), str(expected.volume)))
         self.assertFalse(any("warm-up first holds" in item for item in limitations))
 
@@ -341,55 +337,12 @@ class ReplayWarmupTests(unittest.TestCase):
         self.assertEqual(refused(self.replay, source(self.root, {"1-DAY": 2}), START + 3_600_000,
                                  error=Refusal).code, "WARMUP_INSUFFICIENT")
 
-    def test_an_aggregation_warms_on_the_minutes_of_its_bucket_the_export_holds_or_the_start_waits_for_them(self):
-        """#4217: a warm-up request for a span the export's Catalog does not cover is never answered (rc7 asks the
-        venue's client), and the aggregation then gives no bar for the whole run. A window opening on the bucket
-        (a paper or live compare's, replay.rerun.history_start) warms it whole; one opening inside it, or a listing
-        inside it, waits for the next bucket."""
-        loaded = source(self.root, {"1-HOUR": 0})
-        hour = START + 3_600_000
-
-        def replay(opens, at, missing=0):
-            """`missing`: the export's first minutes the market lacks (market/README.md allows missing minutes)."""
-            market = self.root / f"from-{opens}-{missing}"
-            first = (opens - START) // MIN + missing
-            contract(market, "AAAUSDT", np.arange(first, DAYS * 1440), [], seed=1)
-            receipt = market / "AAAUSDT" / "export.json"
-            written = json.loads(receipt.read_text())
-            written["pieces"][0]["first_bar_ns"] = (START + (first + 1) * MIN) * NS - NS
-            receipt.write_text(json.dumps(written | {"start_ns": opens * NS}))
-            rows = read_market(market, ["AAAUSDT"], "c" * 32, opens * NS, END * NS)
-            output = self.root / f"out-from-{opens}-{missing}"
-            output.mkdir()
-            window = parse_window(utc_text(opens * NS), utc_text(at * NS), utc_text(END * NS))
-            finished, strategies, limitations = run.replay(rows, window, loaded, self.universe, output)
-            finished.engine.dispose()
-            seen = strategies["AAA"].seen
-            hourly = [event for event in seen if event[0] == "bar" and "-1-HOUR-" in event[1]]
-            started = next(event[1] for event in seen if event[0] == "start")
-            expected = next(bar for bar in aggregate(minutes(rows[0]), "1-HOUR", rows[0]["instrument_id"], 0)
-                            if bar.ts_event > started)
-            self.assertEqual(hourly[0][2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high),
-                                             str(expected.low), str(expected.close), str(expected.volume)))
-            return started, len(hourly), limitations
-
-        # every hour from the start but the one closing at the window's end
-        self.assertEqual(replay(hour, hour + 7 * MIN), ((hour + 7 * MIN) * NS, DAYS * 24 - 2, []))
-        started, count, limitations = replay(START + 30 * MIN, START + 30 * MIN)
-        self.assertEqual((started, count), (hour * NS, DAYS * 24 - 2))
-        self.assertTrue(any("warm-up first holds at 2026-01-01T01:00:00Z" in item for item in limitations), limitations)
-        # The export's first minute, not its window, bounds what a request is answered with.
-        started, count, limitations = replay(hour, hour + 7 * MIN, missing=1)
-        self.assertEqual((started, count), ((hour + 3_600_000) * NS, DAYS * 24 - 3))
-        self.assertTrue(any("warm-up first holds at 2026-01-01T02:00:00Z" in item for item in limitations), limitations)
-        # A contract listed inside a bucket starts at the next one; a window too short for one is refused.
-        listed = {**self.rows[0], "episode": {"start_ns": (START + 9 * 3_600_000) * NS, "events": []}}
+    def test_a_period_declared_without_history_needs_no_warm_up(self):
+        """Its live bars are Binance's whole klines: an instance starts at its listing or the trading start."""
+        listed = {**self.rows[0], "episode": {"start_ns": (START + 9 * 3_600_000 + 7 * MIN) * NS, "events": []}}
         whole = parse_window(utc_text(START * NS), None, utc_text(END * NS))
         self.assertEqual(run.plan_instances([listed], whole, source(self.root, {"4-HOUR": 0}), {})[0][0][1],
-                         (START + 12 * 3_600_000) * NS)
-        short = parse_window(utc_text((START + 30 * MIN) * NS), None, utc_text((START + 50 * MIN) * NS))
-        self.assertEqual(refused(run.plan_instances, self.rows, short, loaded, {}, error=Refusal).code,
-                         "WARMUP_INSUFFICIENT")
+                         (START + 9 * 3_600_000 + 7 * MIN) * NS)
 
     def test_the_funding_history_arrives_before_on_start_and_the_start_waits_for_it(self):
         settlements = [START + hour * 3_600_000 for hour in range(0, 48, 8)]
@@ -478,7 +431,7 @@ class ReplayWarmupTests(unittest.TestCase):
                 "self.request_bars(BarType.from_str(f'{self.iid}-1-MINUTE-LAST-EXTERNAL'))")),
              "SUBSCRIPTION_OUTSIDE_CONTRACT", "declare history in WARMUP"),
             (source(self.root, {"15-MINUTE": 0}, on_start=(
-                "self.subscribe_bars(BarType.from_str(f'{self.iid}-5-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL'))")),
+                "self.subscribe_bars(BarType.from_str(f'{self.iid}-5-MINUTE-LAST-EXTERNAL'))")),
              "SUBSCRIPTION_OUTSIDE_CONTRACT", "a period WARMUP declares"),
         )
         for loaded, code, text in cases:
@@ -579,34 +532,32 @@ class FetchTests(unittest.TestCase):
             answers, settled, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, get)
             planned = history.requests(at, self.DECLARED)
             self.assertEqual([(role, period) for role, period, _, _ in planned],
-                             [("warm", "15-MINUTE"), ("warm", "1-DAY"), ("history", "1-MINUTE"),
-                              ("history", "15-MINUTE")])
-            for (role, period, first, last), found in zip(planned, answers, strict=True):
-                step = warmup.period_ns("1-MINUTE" if role == "warm" else period)
-                self.assertEqual([bar.ts_event for bar in found], list(range(first, last + 1, step)))
+                             [("history", "1-MINUTE"), ("history", "15-MINUTE")])
+            for (_, period, first, last), found in zip(planned, answers, strict=True):
+                self.assertEqual([bar.ts_event for bar in found], list(range(first, last + 1, warmup.period_ns(period))))
             catalog = ParquetDataCatalog(root)
-            self.assertEqual(len(catalog.query_bars([f"{IID}-1-MINUTE-LAST-EXTERNAL"])), 7)
+            self.assertEqual(len(catalog.query_bars([f"{IID}-1-MINUTE-LAST-EXTERNAL"])), 3)
             self.assertEqual(len(catalog.query_bars([f"{IID}-15-MINUTE-LAST-EXTERNAL"])), 2)
 
-    def test_a_paper_recovery_back_filling_warms_from_the_bucket_of_its_cut_and_its_history_ends_before_it(self):
-        """docs/plans/paper-recovery-open-orders-20261117.zh.md: the native aggregator builds the buckets the
-        interruption completed from the minutes since the bucket the checkpoint was cut in; the source knew the history
-        before that bucket."""
+    def test_a_paper_recovery_back_fills_binance_s_klines_since_its_cut_and_its_history_ends_before_it(self):
+        """docs/plans/venue-klines-20261208.zh.md: a recovery reads the klines of the buckets the interruption completed,
+        closing from the end of the bucket its checkpoint was cut in through T, and the minutes since that bucket; the
+        source knew the history before that bucket."""
         day = 1_767_225_600_000 * NS
-        at, cut_bucket = day + 37 * 60_000 * NS, day  # T in the third quarter, the cut in the first
+        minute = 60_000 * NS
+        at, cut_bucket = day + 37 * minute, day  # T in the third quarter, the cut in the first
         since = {"15-MINUTE": cut_bucket}
         planned = history.requests(at, self.DECLARED, since)
-        # a warm-up's first is its first minute's ts_event, as a history's is its first bar's (#4217)
-        self.assertEqual(planned, [("warm", "15-MINUTE", cut_bucket + 60_000 * NS - NS, at - NS),
-                                   ("warm", "1-DAY", day + 60_000 * NS - NS, at - NS),
-                                   ("history", "1-MINUTE", *warmup.history_range(at, "1-MINUTE", 3)),
-                                   ("history", "15-MINUTE", *warmup.history_range(cut_bucket, "15-MINUTE", 2))])
-        self.assertEqual(history.requests(at, self.DECLARED)[0], ("warm", "15-MINUTE", day + 31 * 60_000 * NS - NS,
-                                                                  at - NS))
+        self.assertEqual(planned, [("history", "1-MINUTE", *warmup.history_range(at, "1-MINUTE", 3)),
+                                   ("history", "15-MINUTE", *warmup.history_range(cut_bucket, "15-MINUTE", 2)),
+                                   ("backfill", "15-MINUTE", cut_bucket + 15 * minute - NS, at - NS),
+                                   ("minutes", "1-MINUTE", cut_bucket + minute - NS, at - NS)])
+        self.assertEqual([role for role, *_ in history.requests(at, self.DECLARED)], ["history", "history"])
         with tempfile.TemporaryDirectory() as root:
             answers, _, _ = warmup_read.fetch(IID, at, self.DECLARED, (2, 3), Path(root), None, binance()[0], since=since)
-        self.assertEqual([bar.ts_event for bar in answers[0]], list(range(cut_bucket + 60_000 * NS - NS, at, 60_000 * NS)))
-        self.assertEqual([bar.ts_event for bar in answers[3]], [cut_bucket - 15 * 60_000 * NS - NS, cut_bucket - NS])
+        self.assertEqual([bar.ts_event for bar in answers[1]], [cut_bucket - 15 * minute - NS, cut_bucket - NS])
+        self.assertEqual([bar.ts_event for bar in answers[2]], [cut_bucket + 15 * minute - NS, cut_bucket + 30 * minute - NS])
+        self.assertEqual([bar.ts_event for bar in answers[3]], list(range(cut_bucket + minute - NS, at, minute)))
 
     def test_a_pre_read_leaves_t_only_the_bars_closed_since_and_changes_no_answer(self):
         """docs/plans/paced-two-phase-warmup-20261203.zh.md: what the pre-read holds and what T reads are made bars
@@ -616,10 +567,9 @@ class FetchTests(unittest.TestCase):
         # (declared, T, seconds before T it pre-reads, its reads, the first open of each read T then makes, the
         # requests prime bounds)
         for declared, at, before, reads, asks, primed in (
-                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 3),
-                # the cut 10:34 holds 5-minute bars to the one that opened 10:25; the minutes of T's bucket are new
-                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 35 * 60_000 * NS, day + 30 * 60_000 * NS],
-                 0),
+                (self.DECLARED, day + 7 * 60_000 * NS, 45, 2, [day + 6 * 60_000 * NS], 1),
+                # the cut 10:34 holds 5-minute bars to the one that opened 10:25; T reads the one that opened 10:30
+                ((("5-MINUTE", 3),), day + 36 * 60_000 * NS, 70, 1, [day + 30 * 60_000 * NS], 0),
                 # #4222: a one-minute history alone bounds prime's read by its first bar's close, not its open
                 ((("1-MINUTE", 3),), day + 7 * 60_000 * NS, 45, 1, [day + 6 * 60_000 * NS], 1)):
             found = []
@@ -665,9 +615,6 @@ class FetchTests(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             actor.on_historical_bars(closing(*range(at - 6 * minute, at - minute + 1, minute)))
             subscribe.assert_not_called()
-            actor.pending[str(kind)] = [(at - 6 * minute - NS, at - NS, None, source, "15-MINUTE")]
-            actor.on_historical_bars(closing(*range(at - 6 * minute, at + 1, minute)))  # the warm-up's, not prime's
-            source._warming_warmed.assert_called_once_with("15-MINUTE")
             subscribe.assert_not_called()
             actor.on_historical_bars(closing(at - 2 * minute, at - minute))
             subscribe.assert_called_once_with(kind)
@@ -736,7 +683,7 @@ class FetchTests(unittest.TestCase):
             state = history.STATES[sid]
             state.update(requested=True, thread=mock.Mock(), received={("history", "1-MINUTE"): ["bar"]},
                          delivered={"1-MINUTE": ["bar"]},
-                         expected={("history", "1-MINUTE"): ["bar"], ("warm", "15-MINUTE"): ["minute"]})
+                         expected={("history", "1-MINUTE"): ["bar"], ("backfill", "15-MINUTE"): ["kline"]})
             source._warming_state = lambda state=state: state  # type: ignore[method-assign]
             source._warming_clock = mock.Mock  # type: ignore[method-assign]
             source._warming_begin = lambda state=state: seen.append(dict(state["delivered"]))  # type: ignore[method-assign]
@@ -748,7 +695,7 @@ class FetchTests(unittest.TestCase):
         first = history.STATES["R1-BTCUSDT"]
         self.assertEqual(seen, [{"1-MINUTE": ["bar"]}])
         self.assertEqual((first["received"], first["delivered"], first["thread"]), ({}, {}, None))
-        self.assertEqual(first["expected"], {("warm", "15-MINUTE"): ["minute"]})
+        self.assertEqual(first["expected"], {("backfill", "15-MINUTE"): ["kline"]})
         self.assertTrue(warmup_read.PREREAD and warmup_read.PRIMED and warmup_read.TABLE.held)  # the other contract reads them
         with warmup_read.TABLE.lock:  # a failed instance's funding read still running: the node's thread does not wait
             sources[1]._warming_complete()

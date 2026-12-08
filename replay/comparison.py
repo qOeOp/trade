@@ -22,7 +22,7 @@ entry side, nearest entry decision first, within PAIR_NS; inside a pair the entr
 in the order they were sent, so a scale-out's second target meets the other side's second target.
 
 Each group's first difference since its contract's previous agreeing group takes its cause from what the product
-knows, in this order (user 2026-11-12): a live bar missing, a live bar late, an aggregated bar the source received
+knows, in this order (user 2026-11-12): a live bar missing, a live bar late, a longer kline the source received
 late (user 2026-11-21), a live bar unlike the archive's, a
 warm-up unlike the archive's (while the difference falls within the warm-up's reach), contract terms or fee rates
 unlike the replay's, a lone group at the window's end, Live's entry gate, a Paper run held after an interruption
@@ -41,9 +41,8 @@ engine.kline_events): only the run's own delay (user 2026-11-18). A bar with no 
 time: it counts as the side connection's gap, with the reason, when that connection was down then (its kline_socket
 lines), else as unknown.
 
-An aggregated bar is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its bucket's
-end (the run's late_aggregate rows, engine.realtime.MarketRows): rc7 closes a time bar on a monotonic-clock timer, which a
-host sleep or VM pause leaves behind (doctor 20261114-30), while the one-minute bars keep arriving on time.
+A kline longer than a minute is late when the source received it more than engine.realtime.AGGREGATE_LATE_NS after its
+close (the run's late_aggregate rows, engine.realtime.MarketRows).
 
 A first difference also carries, over the same span, the early bars of its contract with the largest lead (a live bar
 the run's clock stamped before its close: that clock was behind the venue's), its unknown bars and those in a gap of the side connection with the reasons, and the bars Binance
@@ -428,13 +427,12 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
 
 
 def late_aggregates(rows: Iterable[Mapping], start: int, end: int) -> dict[str, list[tuple[int, str, int]]]:
-    """Per contract, the aggregated bars its source received late (late_aggregate rows) whose bucket ends in (start,
-    end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
-    from engine.history import bucket_end  # Nautilus, loaded where a comparison runs, not by paper serve (FORMAT)
+    """Per contract, the klines longer than a minute its source received late (late_aggregate rows) whose bucket ends
+    in (start, end]: [(bucket end, bar type, ns from the bucket's end to receipt)], by bucket end."""
     found: dict[str, list[tuple[int, str, int]]] = {}
     for row in rows:
-        closed = bucket_end(row["bar_type"], row["ts_event"])
-        if closed is not None and start < closed <= end:
+        closed = row["ts_event"] + 1_000_000  # a kline's ts_event is 1 ms before its close
+        if start < closed <= end:
             found.setdefault(symbol_of(row["bar_type"]), []).append((closed, row["bar_type"], row["wall_ns"] - closed))
     return {symbol: sorted(items) for symbol, items in found.items()}
 

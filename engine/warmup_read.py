@@ -143,7 +143,7 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
     """Read the bars of every request at `at` from Binance's klines into `catalog`, each bar type once over the
     span its requests cover, and (`funding` declared or `follow`) the settlements: the last `funding` at or before `at`
     and the one of `at`'s hour (see settlements); returns each request's bars and both. WARMUP_INSUFFICIENT when
-    Binance lacks a declared history or the minutes of a bucket. `since`: see requests. `base`: the REST origin
+    Binance lacks a declared history. `since`: see requests. `base`: the REST origin
     (engine.klines.bars). `prime`: see prime; the one-minute bars it wrote are not written again."""
     since = since or {}
     planned = requests(at, declared, since)
@@ -163,10 +163,10 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
         written[period] = found
     answers = []
     for role, period, first, last in planned:
-        found = [bar for bar in written["1-MINUTE" if role == "warm" else period] if first <= bar.ts_event <= last]
-        count = dict(declared)[period]
-        if role == "history" and not warmup.adjacent([bar.ts_event for bar in found], since.get(period, at), period,
-                                                     count):
+        found = [bar for bar in written[period] if first <= bar.ts_event <= last]
+        count = dict(declared)[period] if role == "history" else (last - first) // warmup.period_ns(period) + 1
+        if role != "minutes" and not warmup.adjacent([bar.ts_event for bar in found], last + warmup.MILLISECOND_NS,
+                                                     period, count):
             raise Refusal("WARMUP_INSUFFICIENT", f"{instrument_id}: Binance holds {len(found)} of the {count} adjacent "
                                                  f"{period} bars that end at {utc(last)}")
         answers.append(found)
@@ -174,13 +174,11 @@ def fetch(instrument_id, at: int, declared, precisions: tuple[int, int], catalog
 
 
 def spans(planned) -> dict[str, tuple[int, int]]:
-    """Each bar type read for `planned` (requests) and the span of ts_event its requests cover: a warm-up's minutes
-    are read as the one-minute type."""
+    """Each bar type read for `planned` (requests) and the span of ts_event its requests cover."""
     found: dict[str, tuple[int, int]] = {}
-    for role, period, first, last in planned:
-        source = "1-MINUTE" if role == "warm" else period
-        low, high = found.get(source, (first, last))
-        found[source] = (min(low, first), max(high, last))
+    for _, period, first, last in planned:
+        low, high = found.get(period, (first, last))
+        found[period] = (min(low, first), max(high, last))
     return found
 
 
@@ -217,8 +215,7 @@ def _prime(instrument_id, at: int, planned, precisions: tuple[int, int], catalog
     written into `catalog` and held for fetch; returns each request's [first, last] so bounded, in `planned`'s order.
     None written when Binance has no such minute."""
     cut = at - MINUTE_NS - warmup.MILLISECOND_NS
-    ranges = [(first, min(last, cut)) for role, period, first, last in planned
-              if (role == "warm" or period == "1-MINUTE") and first <= cut]
+    ranges = [(first, min(last, cut)) for _, period, first, last in planned if period == "1-MINUTE" and first <= cut]
     if not ranges:
         return []
     first = min(low for low, _ in ranges)  # a history's bound is a bar's ts_event; the read starts at its open

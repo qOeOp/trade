@@ -15,12 +15,10 @@ source's on_start and on_historical_bars aside. At T the runner:
    probe: first answered 2 to 4 s after the settlement, while other answers still lacked it until 21 s after). A source
    that reads funding (on_funding_rate) starting on a whole hour has that history read too, declared or not, for the
    settlement of T's hour (step 6);
-2. has WarmupActor warm each declared aggregation with the one-minute bars of the bucket T falls in,
-   [floor(T, P), T), so that the first aggregated bar the source sees is complete; these responses go to the actor.
-   A Paper recovery that crossed a bucket boundary of P (`since`, engine.paper_session.Session) warms from the start of
-   the bucket its checkpoint was cut in instead: the native aggregator builds the buckets completed since, which rc7
-   puts only into the cache (engine.paper_session.Session.backfill hands them to the source);
-3. requests each declared history for the source (engine.warmup.history_range), for such a P at that bucket's start;
+2. (nothing: a period's live bars are Binance's own klines, whole whenever T falls in their bucket);
+3. requests each declared history for the source (engine.warmup.history_range); a Paper recovery that crossed a
+   bucket boundary of P (`since`, engine.paper_session.Session) ends it before the bucket its checkpoint was cut in, and
+   engine.paper_session.Session.backfill hands the source Binance's klines of the buckets closed since;
 4. checks every response: the requested bars, ascending and adjacent, and (Paper and Live) exactly the bars written;
 5. hands each history to the source's on_historical_bars once and the funding settlements (a replay's from its export,
    engine.warmup.funding_history) to its on_historical_funding_rates once, then runs its on_start (`_warming_begin`);
@@ -46,19 +44,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from nautilus_trader.common import CacheConfig, DataActor
-from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
 
 from engine import order_rules, warmup
 from engine.config import MINUTE_NS
 
 SECOND_NS = 1_000_000_000
-# Paper and Live close a time bar on a timer at its bucket's end, but Binance's last minute of the bucket can arrive
-# later (174 ms in the 2026-11-11 Paper trial, which dropped it): the aggregation waits this long (microseconds),
-# and rc7 stamps the bar that much after the bucket's end. A replay builds with the same delay (engine.run).
-# Published sources take a bar's bucket from ts_event - 60 s (research-round's strategy authoring), so the delay stays
-# under one minute; any change of it is breaking for strategies and needs a changelog.d entry.
-BUILD_DELAY_US = 5_000_000
 HOUR_NS = 3600 * SECOND_NS
 DAY_NS = 24 * HOUR_NS
 
@@ -70,22 +61,9 @@ ACTORS: list[WarmupActor] = []
 CLEARS: list[Callable[[], None]] = []
 
 
-def aligned_step(bar_type: str) -> int | None:
-    """The step of an internally aggregated time bar type the hour (steps under an hour) or the day divides; None
-    for any other bar type: only those buckets align."""
-    kind = BarType.from_str(bar_type)
-    if kind.is_externally_aggregated() or not kind.spec.is_time_aggregated():
-        return None
-    step = kind.spec.get_interval_ns()
-    return step if step < HOUR_NS and HOUR_NS % step == 0 or step >= HOUR_NS and DAY_NS % step == 0 else None
-
-
-def bucket_end(bar_type: str, stamped: int) -> int | None:
-    """The end of the bucket an aggregated time bar of `bar_type` stamped `stamped` closes: the one its stamp, less
-    the build delay, falls in, so a timer that slipped is judged by the bucket it should have closed (None: no aligned
-    bucket, aligned_step)."""
-    step = aligned_step(bar_type)
-    return None if step is None else (stamped - BUILD_DELAY_US * 1000) // step * step
+def kline_end(bar) -> int | None:
+    """The close of a Binance kline longer than a minute (its ts_event is 1 ms before it); None for a minute bar."""
+    return None if str(bar.bar_type).endswith("-1-MINUTE-LAST-EXTERNAL") else bar.ts_event + warmup.MILLISECOND_NS
 
 
 def clear() -> None:
@@ -100,28 +78,28 @@ def utc(ns: int) -> datetime:
 
 
 def requests(at: int, declared, since: dict[str, int] | None = None) -> list[tuple[str, str, int, int]]:
-    """(role, period, first, last) of every request at `at`: "warm" for the one-minute bars of an aggregation's
-    current bucket, "history" for a declared history; `first` and `last` bound the requested ts_event, a warm-up's
-    `first` its bucket's first minute's (a replay's export Catalog covers ts_event from its first minute's on, and rc7
-    asks the venue's client, which a replay lacks, for a requested span before that: the request is never answered).
-    `since` maps an aggregation a Paper recovery back-fills to the start of the bucket its checkpoint was cut in: its
-    warm-up starts there and its history ends just before it."""
+    """(role, period, first, last) of every read at `at`: "history" for a declared history, the only role requested
+    from the engine; `first` and `last` bound the ts_event read. `since` maps a period a Paper recovery back-fills to
+    the start of the bucket its checkpoint was cut in: its history ends just before it, "backfill" reads its klines
+    closing from that bucket's end through `at`, and "minutes" the one-minute bars from the earliest such bucket on,
+    which the back-fill checks an order against (engine.paper_session.Session.submitted)."""
     since = since or {}
-    found = [("warm", period, since.get(period, warmup.bucket_start(at, period)) + MINUTE_NS - warmup.MILLISECOND_NS,
-              at - warmup.MILLISECOND_NS)
-             for period, _ in declared if period != "1-MINUTE" and (period in since
-                                                                    or warmup.bucket_start(at, period) < at)]
-    found.extend(("history", period, *warmup.history_range(since.get(period, at), period, count))
-                 for period, count in declared if count)
+    found = [("history", period, *warmup.history_range(since.get(period, at), period, count))
+             for period, count in declared if count]
+    found += [("backfill", period, start + warmup.period_ns(period) - warmup.MILLISECOND_NS, at - warmup.MILLISECOND_NS)
+              for period, start in since.items()]
+    if since:
+        found.append(("minutes", "1-MINUTE", min(since.values()) + MINUTE_NS - warmup.MILLISECOND_NS,
+                      at - warmup.MILLISECOND_NS))
     return found
 
 
 def release(state: dict) -> None:
     """Drop what a completed warm-up no longer reads, held otherwise for the whole run (#4267, a replay's too: #4790): its
-    histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. The
-    warm minutes stay: a Paper recovery's back-fill checks against them (engine.paper_session.Session.backfill)."""
+    histories, which the source and its journal (`_warming_begin`) have had, its settlements and its read's answer. A
+    Paper recovery's back-fill reads (`requests`) stay for its back-fill (engine.paper_session.Session.backfill)."""
     state.update(received={}, delivered={}, settlements=None, thread=None,
-                 expected={key: bars for key, bars in state["expected"].items() if key[0] == "warm"})
+                 expected={key: bars for key, bars in state["expected"].items() if key[0] != "history"})
 
 
 def _same(found, expected) -> bool:
@@ -153,7 +131,7 @@ class Warming:
         Catalog and reads the settlements (Paper and Live; see engine.warmup_read.fetch); a replay gives the `settlements` of its export
         instead. `follows`: the Paper or Live source reads funding (on_funding_rate). `reads`: `fetch` reads at T even
         without a request (a Paper recovery's interruption klines, engine.paper_session.Session.read_downtime).
-        `since`: the aggregations a Paper recovery back-fills (see requests)."""
+        `since`: the periods whose klines a Paper recovery back-fills (see requests)."""
         order_rules.WARMING.add(str(strategy_id))
         order_rules.CONTRACTS[str(strategy_id)] = instrument_id
         STATES[str(strategy_id)] = {
@@ -188,19 +166,15 @@ class Warming:
         self._warming_mark(state, "requested")
         instrument_id = state["instrument_id"]
         for index, (role, period, _, _) in enumerate(planned):
-            # A replay does not wait for its aggregation warm-ups: its responses arrive in stream order.
-            if role == "history" or answers is not None:
+            if role == "history":
                 state["pending"].add((role, period))
             if answers is not None:
                 state["expected"][(role, period)] = answers[index]
         if ACTORS:
             ACTORS[0].follow(self, instrument_id, state["at"])
-        for role, period, first, last in planned:
-            if role == "warm":
-                ACTORS[0].warm(self, instrument_id, period, first, last, state["expected"].get((role, period)))
-            else:
-                Strategy.request_bars(self, warmup.bar_type(instrument_id, period),  # type: ignore[arg-type]
-                                      start=utc(first), end=utc(last))
+        for _, period, first, last in (request for request in planned if request[0] == "history"):
+            Strategy.request_bars(self, warmup.bar_type(instrument_id, period),  # type: ignore[arg-type]
+                                  start=utc(first), end=utc(last))
         if not state["pending"]:
             self._warming_complete()
 
@@ -230,12 +204,6 @@ class Warming:
         if not state["pending"]:
             self._warming_complete()
         return None
-
-    def _warming_warmed(self, period: str) -> None:
-        state = self._warming_state()
-        state["pending"].discard(("warm", period))
-        if state["requested"] and not state["pending"] and not state["done"]:
-            self._warming_complete()
 
     def _warming_complete(self) -> None:
         state = self._warming_state()
@@ -293,37 +261,12 @@ class Warming:
 
 
 class WarmupActor(DataActor):
-    """Warms each declared aggregation at its instance's T with the one-minute bars of the bucket T falls in; the
-    responses come here, never to the source. Paper and Live also check the first live minute after T
-    (engine.warmup_venue.WarmupActor)."""
+    """Paper and Live check the first live minute after T here (engine.warmup_venue.WarmupActor); a replay's does
+    nothing."""
 
     def __init__(self, config=None):
         super().__init__()
         ACTORS.append(self)
-        self.pending: dict[str, list[tuple]] = {}  # one-minute bar type: (first, last, expected, source, period)
-
-    def warm(self, source, instrument_id, period: str, first: int, last: int, expected) -> None:
-        minute = warmup.bar_type(instrument_id, "1-MINUTE")
-        self.pending.setdefault(str(minute), []).append((first, last, expected, source, period))
-        self.request_bars(minute, start=utc(first), end=utc(last), params={
-            "bar_types": [str(warmup.aggregated_type(instrument_id, period))], "update_subscriptions": True,
-            "skip_first_non_full_bar": False})
-
-    def on_historical_bars(self, bars) -> None:
-        if not bars:
-            return
-        stamps = [bar.ts_event for bar in bars]
-        queue = self.pending.get(str(bars[0].bar_type), [])
-        for index, (first, last, expected, source, period) in enumerate(queue):
-            if expected is not None and _same(bars, expected) or expected is None and (
-                    stamps == sorted(set(stamps)) and first <= stamps[0] and stamps[-1] <= last):
-                del queue[index]
-                return source._warming_warmed(period)
-        if queue:
-            first, last, expected, source, period = queue.pop(0)
-            source._warming_stop("WARMUP_NOT_ADJACENT", f"{bars[0].bar_type}: the {period} warm-up answered "
-                                 f"{len(bars)} bars, not the minutes of [{utc(first)}, {utc(last)}]"
-                                 + (" as written" if expected is not None else ""))
 
     def follow(self, source, instrument_id, at: int) -> None:
         """Paper and Live check the first live minute after T (engine.warmup_venue.WarmupActor); a replay does not."""

@@ -39,7 +39,7 @@ from nautilus_trader.model import ClientId, OrderStatus, PositionSide, TimeInFor
 from nautilus_trader.common import SocketState
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, live_observation, realtime
+from engine import delisting, live_observation
 from engine.live_errors import LiveRefusal as Refusal
 from engine.config import symbol_of
 from engine.live_records import contract as contract_id, journal, keep, owned, pending_orders, strategy_ids
@@ -305,12 +305,6 @@ def bar(session, bar) -> bool:
     source must not see, or it decides twice on one bar. A replay never repeats a bar, so this keeps parity."""
     try:
         kind, step = str(bar.bar_type), bar.bar_type.spec.get_interval_ns()
-        if not bar.bar_type.is_externally_aggregated():
-            if realtime.late_aggregate(bar, time.time_ns()):
-                # The source would decide on a stale bucket; only a restart's fresh timers and warm-up (rewarm) put
-                # the aggregation back on time. The bar's late_aggregate row (engine.realtime) holds its timing.
-                close_entries(session, "bars_missing", bar_type=kind, received_ns=bar.ts_event)
-            return False
     except Exception:
         return False
     state = session.connection
