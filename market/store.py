@@ -172,7 +172,7 @@ def _prepare(job: dict) -> dict:
         old = bars["ts_open"] < held
         if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
             report["placeholders_unsettled"] = int(np.count_nonzero(
-                series._flat(table) & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
+                series._flat(table) & ~rest & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
         if job["held"] is not None:
             n = int(np.count_nonzero(old))  # a prefix: the views let a kept minute stay as stored in `bars`
             report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()},
@@ -443,8 +443,10 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                               "per_symbol": {}}
     prepared: dict[str, str] = {}
     settlements: list[tuple[str, int, str]] = []
-    # One worker prepares in this process; more prepare in a process pool (speed only, same result).
-    size = min(workers, len(jobs))
+    # One worker prepares in this process; more prepare in a process pool (speed only, same result). The members this
+    # import does not take are read for the placeholders only when it prepares a contract, in the same pool.
+    detected = detected if jobs else []
+    size = min(workers, len(jobs) + len(detected))
     pool = ProcessPoolExecutor(size, initializer=pace,
                                initargs=(sources.REST_INTERVAL * size, sources.FUNDING_INTERVAL * size)) \
         if size > 1 else None
