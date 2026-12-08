@@ -272,8 +272,9 @@ imports above and nothing else. Without `--symbols` it keeps bars only. Each rou
   missing between stored ones is `MONTH_INVALID`, which stops the bars. On a month's first day, once the month before
   is complete, the round writes the new month's members alone;
 - **klines:** every bar month, oldest first, each contract's intervals due: 15m to 1d and every other interval held
-  anywhere, through its stored minutes as the round began. A month whose import would be refused again (a source conflict, a stored kline
-  the sources now contradict) is skipped until the process restarts;
+  anywhere, through its stored minutes as the round began. An interval whose import of a contract's month would be refused again (a
+  source conflict, a stored kline the sources now contradict) is skipped for that month until the process restarts;
+  the contract's other intervals are still imported;
 - **metrics:** the named contracts' days from `--metrics-from` still missing, and those of every other followed
   contract (above) from the day after its last, so another import never pins the latest day. With `--metrics-pool`,
   also each member of the newest stored month that is neither named nor followed yet, from that month's first day:
