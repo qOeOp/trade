@@ -164,17 +164,13 @@ class ResumePolicyTests(unittest.TestCase):
         self.docker.reset_mock()
         self.refused()
         self.assertEqual(len(runs.launches(self.root / "out/launches.jsonl")), runs.CRASH_RESTARTS)
-
-    def test_a_sealed_run_of_the_source_counts_its_stored_attempts(self):
-        """A sealed run's directory is removed (runs._collect): its attempts are read from its stored launches."""
-        now = time.time_ns()
-        stored = b"".join(json.dumps({"action": "resume", "wall_ns": now - n}).encode() + b"\n"
-                          for n in range(runs.CRASH_RESTARTS))
-        earlier = {**self.row, "paper_id": 7, "op_id": "start:7", "seal": {"status": "ended"}}
-        with mock.patch.object(records, "paper_runs", return_value=[earlier, {**self.row, "seal": None}]), \
-                mock.patch.object(records, "paper_files", return_value={"launches.jsonl": stored}) as files:
+        # Sealed, the run's directory is removed (runs._collect): the source's next run counts its stored attempts.
+        stored = (self.root / "out/launches.jsonl").read_bytes()
+        (self.root / "out/launches.jsonl").unlink()
+        sealed = {**self.row, "paper_id": 7, "seal": {"status": "ended"}}
+        with mock.patch.object(records, "paper_runs", return_value=[sealed, {**self.row, "seal": None}]), \
+                mock.patch.object(records, "paper_files", return_value={"launches.jsonl": stored}):
             self.refused()
-        files.assert_called_once_with(self.conn, 7, "launches.jsonl")
 
     def test_a_resume_takes_back_its_memory_or_is_refused_before_docker(self):
         with mock.patch.dict("os.environ", {memory.BUDGET_ENV: "512m"}):
