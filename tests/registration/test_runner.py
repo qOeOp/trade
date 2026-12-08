@@ -33,6 +33,15 @@ class RunnerTests(unittest.TestCase):
                                                 "--symbols"])
         self.assertEqual((caught.code, caught.missing), ("USAGE_ERROR", ()))
         self.assertIn("--help", caught.expected)
+        # refused before anything is exported (#4961)
+        window = ["--start", "2026-01-01T00:00:00Z", "--end", "2026-02-01T00:00:00Z", "--universe", "pool"]
+        self.assertEqual(refused(runner.runner_inputs, [*window, "--output", "/tmp/x"]).code, "RUNNER_OPTION_RESERVED")
+        for start, trade_start, end in (("2026-02-01T00:00:00Z", "2026-01-01T00:00:00Z", "2026-03-01T00:00:00Z"),
+                                        ("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z", "2026-02-01T00:00:00Z")):
+            with self.subTest(start=start, trade_start=trade_start, end=end):
+                caught = refused(runner.runner_inputs, ["--start", start, "--trade-start", trade_start, "--end", end,
+                                                        "--universe", "pool"])
+                self.assertEqual(caught.code, "WINDOW_INVALID")
         # one unsplit string, as an unquoted shell variable gives
         caught = refused(runner.runner_inputs, ["--start 2025-12-31T00:00:00Z --end 2026-02-01T00:00:00Z"])
         self.assertEqual(caught.code, "USAGE_ERROR")
