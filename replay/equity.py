@@ -64,7 +64,8 @@ class Places(Mapping[str, int]):
     otherwise reads them again (#4966)."""
 
     def __init__(self, run_bars: Iterable[Mapping]):
-        self._bars, self._places = run_bars, None
+        self._bars: Iterable[Mapping] = run_bars
+        self._places: dict[str, int] | None = None
 
     def _read(self) -> dict[str, int]:
         if self._places is None:
