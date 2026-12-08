@@ -19,7 +19,6 @@ from collections.abc import Iterator, Mapping
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -33,7 +32,7 @@ import time
 from engine.config import RUNTIME_CONTRACT
 from ledger import db, execution, lines, metrics, problems, strategies, trials
 from ledger.coverage import FORMAT as COVERAGE_FORMAT
-from shared import paths
+from shared import files, paths
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck as source_precheck, register
@@ -104,13 +103,8 @@ class StageLog:
 def _write_json(path: Path, value) -> None:
     """Write whole or not at all: a process killed while writing leaves the previous file (replay.watchdog reads
     the process record after a kill)."""
-    partial = path.with_name(path.name + ".partial")
-    with partial.open("w", encoding="utf-8") as stream:
-        json.dump(value, stream, ensure_ascii=False, indent=2, sort_keys=True, default=str)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(partial, path)
+    encoded = (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n").encode("utf-8")
+    files.atomic_write(path, encoded)
 
 
 def _read_json(path: Path):
