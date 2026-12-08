@@ -337,10 +337,14 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(compare.run_journal, "published_settlements", return_value={}), \
                 mock.patch.object(entry, "replay_unrecorded", side_effect=replayed), \
                 mock.patch("paper.runs.ledger_key", return_value="k"), \
-                mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked:
+                mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
+                mock.patch("replay.seams.current") as docker:
             profile = object()
             found = compare.compare(profile, {}, None, 7, Path(name) / "out")
-            locked.assert_called_once_with(profile, "paper-compare-7")  # one comparison of a run at a time (#5081)
+            # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
+            locked.assert_called_once_with(profile, "paper-compare-7")
+            self.assertEqual([call.args for call in docker.stop.call_args_list],
+                             [("trade-paper-compare-k-7-native",), ("trade-paper-compare-k-7-audit",)])
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 

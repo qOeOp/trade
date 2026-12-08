@@ -157,8 +157,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     from market import files, instrument
     from paper import runs
     from paper.recovery import operation
+    from replay import seams
     # One comparison of a run at a time, whichever process asks (serve, the CLI, Live): its stages have one name.
     with operation(profile, f"paper-compare-{paper_id}"):
+        name = f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}"
+        for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
+            seams.current.stop(f"{name}-{stage}")
         with db.connect(profile, "reader") as conn:
             row = records.read_paper_run(conn, paper_id)
             seal = records.seal_of(conn, paper_id)
@@ -191,7 +195,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
             start, end,
             row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-            output, f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}", timeout, existing=preliminary)
+            output, name, timeout, existing=preliminary)
         result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id,
                   "candidate": row["config"]["candidate"], "source_sha256": row["source_sha256"],
                   "image_ref": row["image_ref"], "market_day": market_day,
