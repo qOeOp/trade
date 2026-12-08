@@ -489,8 +489,10 @@ class WriterTests(unittest.TestCase):
             made, record = instrument.build_instrument(symbol, {**terms, **changed}, precision,
                                                        f"{symbol}-PERP.BINANCE", on_grid=on_grid)
             return str(made.price_increment), made.price_precision, record["price_precision_widened"]
-        self.assertEqual(build(3), ("0.001", 3, True))
+        # On the tick's grid the tick is written at the precision the history needs, never widened
+        self.assertEqual(build(3), ("0.100", 3, False))
         self.assertEqual(build(2), ("0.10", 2, False))
+        self.assertEqual(build(2, price_increment="0.1"), ("0.10", 2, False))
         # 2021 BTCUSDT prices sit on the 0.01 grid: same decimals as the current 0.10, a different grid
         self.assertEqual(build(2, on_grid=False), ("0.01", 2, True))
         self.assertEqual(build(2, on_grid=False, price_increment="0.01"), ("0.01", 2, False))
