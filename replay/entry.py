@@ -608,7 +608,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         except Refusal as exc:
             with db.connect(ledger, "writer") as conn:
                 stored = conn.one("SELECT trial_id, status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
-                commit = db.head_commit(conn)  # the refused capture's seal is the newest commit this read sees
+                added = conn.rows("SELECT to_commit FROM dolt_diff_run WHERE to_trial_id = %s AND diff_type = 'added' "
+                                  "LIMIT 1", (trial_id,))  # the commit that sealed the refused capture's run
+            commit = added[0][0] if added else None
             if exc.code != "EXECUTION_CAPTURE_LIMIT" or stored is None:
                 raise
             print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
