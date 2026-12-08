@@ -96,7 +96,10 @@ that costs.
 - **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
   A minute two sources both hold must agree on every field, except a minute the monthly and daily archives
   hold differently: it is public REST's when REST gives one of the two rows (`SOURCE_CONFLICT` when it gives
-  neither or cannot answer). Minutes no source holds stay missing and are reported.
+  neither or cannot answer). Minutes no source holds stay missing and are reported. A placeholder minute is public
+  REST's too: a minute at which at least a fifth of the month's liquid contracts (flat in under 1% of their
+  minutes) hold a flat zero-volume LAST row in the archives is an exchange incident's, and each contract flat there
+  takes REST's row, whatever the archives agree on (#5096); a contract REST no longer knows keeps the archive's.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change; a
   contract that left exchangeInfo before its first import gets `inferred` increments. `max_quantity` is
   `LOT_SIZE`'s cap (limit orders), `max_market_quantity` `MARKET_LOT_SIZE`'s (market orders; the order rules hold
@@ -381,6 +384,16 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   2023-10 and 2023-11 under this rule took 3 minutes a month for 241 contracts; 2023-10 came out byte-identical
   and 2023-11 differed in 198 rows, all of 2023-11-10. Stored markets keep those rows until #5095. Klines of a
   longer interval keep the old order (monthly archive, daily archives only where it lacks a day): not measured.
+- Placeholder minutes are found across contracts, before any contract is prepared (#5096). On some incident days
+  both 1-minute archives hold minutes with trades as flat zero-volume rows, the same minutes in every contract,
+  while REST holds the trades. Measured on 2026-12-08: of 3,357 LAST hours whose stored minutes differ from the 1h
+  archive, 1,516 differ from REST (1,148 series-days, 378 contracts, 14,180 minutes of which 11,876 flat
+  zero-volume), on 2025-01-29, 2025-01-14, 2024-10-28 and 2023-11-14. At those minutes all liquid contracts are
+  flat; in 2024-06 and 2026-07 at most 8% are at any minute, so a normal month asks REST nothing. The 1h archive
+  is no arbiter: in those hours it equals REST's only 875 times in 1,516. MARK has no volume to show a placeholder.
+  Rebuilding 2025-01 under this rule (399 contracts, 8 minutes) found 21 placeholder minutes; the file differed
+  from the stored one in 7,072 LAST rows, all of 2025-01-14 and 2025-01-29, and 131 of them sampled across 12
+  contracts equal REST's.
 - The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,

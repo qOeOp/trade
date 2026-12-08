@@ -180,15 +180,86 @@ def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step
     return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in at]), 2)]
 
 
+def _flat(table: pa.Table) -> np.ndarray:
+    """Rows that are flat (high equal to low) with zero volume: what Binance's archives hold for a minute without
+    trades, and on some incident days for minutes with trades (#5096)."""
+    if not table.num_rows:
+        return np.zeros(0, bool)
+    return (pc.equal(pc.cast(table["volume"], pa.float64()), 0.0).to_numpy(zero_copy_only=False)
+            & pc.equal(pc.cast(table["high"], pa.float64()), pc.cast(table["low"], pa.float64()))
+            .to_numpy(zero_copy_only=False))
+
+
+def _replaced(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, placeholders: np.ndarray,
+              rest) -> list[pa.Table]:
+    """The parts with each flat zero-volume minute at a placeholder minute (`placeholders`, from
+    `placeholder_minutes`) replaced by public REST's row, which Paper and Live received; a minute REST does not hold
+    keeps the archive row."""
+    table = _merge(parts, start_ms, end_ms, label)
+    opens = table["open_time"].to_numpy()
+    at = opens[_flat(table) & np.isin(opens, placeholders)]
+    if not len(at):
+        return parts
+    runs: list[list[int]] = []
+    for opened in at.tolist():
+        if runs and runs[-1][1] == opened:
+            runs[-1][1] = opened + MINUTE
+        else:
+            runs.append([opened, opened + MINUTE])
+    wanted = set(at.tolist())
+    answered = [row for a, b in runs for row in rest(a, b).to_pylist() if row["open_time"] in wanted]
+    if not answered:
+        return parts
+    drop = pa.array([row["open_time"] for row in answered], pa.int64())
+    kept = [part.filter(pc.invert(pc.is_in(part["open_time"], value_set=drop))) for part in parts]
+    return [*kept, _tagged(rows_table([tuple(row.values()) for row in answered]), 2)]
+
+
+def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -> dict:
+    """market.flat_minutes: of one contract's LAST minutes in [start_ms, end_ms) as its monthly and daily archives
+    hold them (no REST asked), the first and last held minute, the count held and the flat zero-volume minutes."""
+    kind = sources.KIND_OF["LAST"]
+    parts = [_tagged(archive_table(path, period, *_bounds(period)), 0) for period, path in sources.monthly_archives(
+        archive_cache, kind, symbol, "1m", clock.month_names(start_ms, end_ms)).items()]
+    parts += [_tagged(archive_table(path, day, *_bounds(day)), 1)
+              for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(start_ms, end_ms)).items()]
+    table, same, _ = _held_twice(parts, start_ms, end_ms)
+    keep = np.ones(table.num_rows, bool)
+    keep[same + 1] = False
+    table = table.filter(pa.array(keep))
+    opens = table["open_time"].to_numpy()
+    return {"symbol": symbol, "first": int(opens[0]) if len(opens) else None,
+            "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)]}
+
+
+PLACEHOLDER_SHARE = 0.2  # incident minutes measured 100% of the liquid contracts flat, ordinary months at most 8%
+LIQUID_SHARE = 0.01  # a contract flat in fewer than 1% of its held minutes trades every minute in ordinary times
+
+
+def placeholder_minutes(found: list[dict]) -> np.ndarray:
+    """market.placeholder_minutes: the minutes at which at least PLACEHOLDER_SHARE of the liquid contracts holding
+    them (`flat_minutes` of each, flat in fewer than LIQUID_SHARE of their minutes) are flat with zero volume: an
+    exchange incident's placeholders, not a market without trades (#5096)."""
+    liquid = [item for item in found if item["held"] and len(item["flat"]) < LIQUID_SHARE * item["held"]]
+    if not liquid:
+        return np.empty(0, np.int64)
+    times, counts = np.unique(np.concatenate([item["flat"] for item in liquid]), return_counts=True)
+    firsts, lasts = np.sort([item["first"] for item in liquid]), np.sort([item["last"] for item in liquid])
+    holding = np.searchsorted(firsts, times, "right") - np.searchsorted(lasts, times, "left")
+    return times[counts >= PLACEHOLDER_SHARE * holding]
+
+
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
-                  trading: bool, interval: str = "1m") -> tuple[pa.Table, list[tuple[int, int]], dict]:
+                  trading: bool, interval: str = "1m", placeholders: np.ndarray | None = None
+                  ) -> tuple[pa.Table, list[tuple[int, int]], dict]:
     """market.stitch_series: (kline table, gap intervals, rows taken per source) of one series of `interval` in
     [start_ms, end_ms).
 
     `resumed`: start_ms continues stored minutes, so gaps count from it; otherwise from the first minute
     any source holds. `trading`: the contract still trades, so minutes up to end_ms are expected;
     otherwise up to the last minute any source holds. The edges outside the held minutes are asked of
-    every source too: a listing or delisting month answers nothing there and reports no gap.
+    every source too: a listing or delisting month answers nothing there and reports no gap. `placeholders`: the
+    month's placeholder minutes (`placeholder_minutes`); a flat zero-volume minute there is public REST's.
     """
     if price_type not in PRICE_TYPES:
         raise refuse("PRICE_TYPE_UNKNOWN", f"price type {price_type!r} is neither LAST nor MARK",
@@ -221,6 +292,9 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         add_days(_days(start_ms, end_ms))
         parts[:] = _settled(parts, start_ms, end_ms, label, step,
                             lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
+        if placeholders is not None and len(placeholders):
+            parts[:] = _replaced(parts, start_ms, end_ms, label, placeholders,
+                                 lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
     else:
         add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label, step)

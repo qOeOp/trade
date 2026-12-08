@@ -1400,3 +1400,29 @@ class EpisodeExportTests(unittest.TestCase):
             found[name] = (piece["price_precision"], piece["price_precision_widened"], str(made.price_increment))
         self.assertEqual(found, {"first-day": (2, True, "0.01"), "both-days": (2, True, "0.01"),
                                  "after-the-off-minute": (2, False, "0.10")})
+
+
+class PlaceholderTests(unittest.TestCase):
+    """#5096: a minute most liquid contracts' archives hold flat with zero volume is an incident's placeholder."""
+
+    def test_an_import_takes_a_placeholder_minute_of_every_contract_from_rest(self):
+        found = Exchange(server_time=day_ms(FEB))
+        incident = day_ms(date(2025, 1, 14)) + 13 * 60 * MINUTE
+        symbols = ("AAAUSDT", "BTCUSDT", "DDDUSDT")
+        for symbol in symbols:
+            found.contract(symbol)
+            traded = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), day_ms(FEB))]  # a trade a minute
+            found.klines("monthly", "LAST", symbol, "2025-01",
+                         [(*row[:5], "0", *row[6:]) if row[0] == incident else row for row in traded])
+            found.klines("monthly", "MARK", symbol, "2025-01", minutes(day_ms(JAN), day_ms(FEB), mark=True))
+            found.funding_month(symbol, "2025-01", [(at + 3, "0.0001") for at in range(day_ms(JAN), day_ms(FEB),
+                                                                                        EIGHT_HOURS)])
+            found.rest[("LAST", symbol)] = [(*row[:5], "4.0", *row[6:]) if row[0] == incident else row
+                                            for row in traded]
+        profile, cache = directory(self.addCleanup), tempdir(self.addCleanup, prefix="market-cache-")
+        with serving(found):
+            result = store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
+        self.assertEqual(result["source_rows"]["rest"], 3)
+        held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
+        self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
+                         [("LAST", 40_000), ("MARK", 0)] * 3)

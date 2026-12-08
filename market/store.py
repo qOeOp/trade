@@ -148,6 +148,18 @@ def prepare(job: dict) -> dict:
         raise refuse(exc.code, f"{job['symbol']}: {exc.message}", missing=(job["symbol"], *exc.missing)) from exc
 
 
+def flat(job: dict) -> dict | None:
+    """One contract's LAST archives in the month, for the month's placeholder minutes (series.flat_minutes); None
+    for a contract no source holds."""
+    try:
+        if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
+                Path(job["cache"]), job["symbol"], job["start"], job["end"], job["onboard"], job["trading"]):
+            return None
+        return series.flat_minutes(Path(job["cache"]), job["symbol"], job["start"], job["end"])
+    except Refusal as exc:
+        raise refuse(exc.code, f"{job['symbol']}: {exc.message}", missing=(job["symbol"], *exc.missing)) from exc
+
+
 def pace(rest: float, funding: float) -> None:
     """A pool worker's REST intervals: the process's request budget shared among the pool's workers."""
     sources.REST_INTERVAL, sources.FUNDING_INTERVAL = rest, funding
@@ -165,7 +177,8 @@ def _prepare(job: dict) -> dict:
     batches, last = [], None
     for price_type in ("LAST", "MARK"):
         table, gaps, used = series.stitch_series(cache, symbol, price_type, job["start"], end,
-                                                 job["resumed"][price_type], trading)
+                                                 job["resumed"][price_type], trading,
+                                                 placeholders=job["placeholders"] if price_type == "LAST" else None)
         report["gaps"][price_type], report["source_rows"][price_type] = gaps, used
         if price_type == "LAST":
             last = table
@@ -438,6 +451,13 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                                initargs=(sources.REST_INTERVAL * size, sources.FUNDING_INTERVAL * size)) \
         if size > 1 else None
     try:
+        # The month's placeholder minutes span contracts (#5096): found before any contract is prepared.
+        found = list(pool.map(flat, jobs)) if pool is not None else [flat(job) for job in jobs]
+        placeholders = series.placeholder_minutes([item for item in found if item is not None])
+        if len(placeholders):
+            log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
+        for job in jobs:
+            job["placeholders"] = placeholders
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
             if pool is not None else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):

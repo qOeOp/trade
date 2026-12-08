@@ -220,6 +220,38 @@ class StitchTests(unittest.TestCase):
         assert_refused(self, "SOURCE_CONFLICT", series.stitch_series, self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY,
                        False, True)
 
+    def test_a_flat_minute_at_a_placeholder_minute_is_the_one_rest_gives(self):
+        # #5096: on 2025-01-14 both of Binance's archives hold BTCUSDT 13:32 flat with zero volume; REST holds trades.
+        day = minutes(T0, T0 + DAY)
+        placeholder, quiet = [row[0] for row in day if row[5] == "0"][:2]  # both flat with zero volume
+        traded = (placeholder, "100.10", "100.40", "100.00", "100.20", "3.5", placeholder + MINUTE - 1, "0")
+        self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03", day)
+        self.exchange.rest[("LAST", "BTCUSDT")] = [traded if row[0] == placeholder else row for row in day]
+        table, gaps, used = series.stitch_series(self.cache, "BTCUSDT", "LAST", T0, T0 + DAY, False, True,
+                                                 placeholders=np.array([placeholder, T0 + 3 * MINUTE]))
+        rows = {row["open_time"]: row for row in table.to_pylist()}
+        self.assertEqual((rows[placeholder]["high"], rows[placeholder]["volume"]), ("100.40", "3.5"))
+        self.assertEqual(rows[quiet]["volume"], "0")  # a minute without trades elsewhere stays the archive's
+        self.assertEqual((gaps, used), ([], {"monthly": 1439, "daily": 0, "rest": 1}))
+        # A delisted contract REST no longer knows keeps the archive's row.
+        self.exchange.klines("monthly", "LAST", "GONEUSDT", "2025-03", day)
+        table, _, used = series.stitch_series(self.cache, "GONEUSDT", "LAST", T0, T0 + DAY, False, False,
+                                              placeholders=np.array([placeholder]))
+        self.assertEqual((table.num_rows, used["rest"]), (1440, 0))
+
+    def test_placeholder_minutes_are_flat_in_a_fifth_of_the_liquid_contracts_holding_them(self):
+        def held(flat, first=T0, last=T0 + DAY - MINUTE, count=1440):
+            return {"first": first, "last": last, "held": count, "flat": np.array(flat, np.int64)}
+        incident, lone = T0 + 60 * MINUTE, T0 + 90 * MINUTE
+        found = [held([incident]), held([incident, lone]), held([]), held([]), held([]),
+                 held([incident], first=T0 + 30 * MINUTE),
+                 held([incident, lone]), held([]), held([]),
+                 held(list(range(T0, T0 + 100 * MINUTE, MINUTE)))]  # illiquid: flat in 7% of its minutes
+        # incident: 4 of the 9 liquid contracts; lone: 2 of 9, more than a fifth; a listing after it does not hold it.
+        self.assertEqual(series.placeholder_minutes(found).tolist(), [incident, lone])
+        self.assertEqual(series.placeholder_minutes(found[:2] + [held([]) for _ in range(9)]).tolist(), [])  # 2 of 11
+        self.assertEqual(series.placeholder_minutes([]).tolist(), [])
+
     def test_a_backfilled_month_asks_every_source_for_its_edges(self):
         march = minutes(T0, T0 + 3 * DAY)
         self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03", march[1440:])  # the monthly file lacks day 1
