@@ -86,6 +86,18 @@ class SourceTests(unittest.TestCase):
         assert_refused(self, "SOURCE_SHAPE", sources.monthly_archives, self.cache, "klines", "BTCUSDT", "1m",
                        ["2025-3"])
 
+    def test_an_archive_listed_without_its_checksum_is_not_published(self):
+        # XVGUSDT's markPriceKlines of 2025-01-06: the zip answers, its .CHECKSUM 404.
+        self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-02", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-01", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-02", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.unchecked |= {key for key in self.exchange.archives if "2025-03-02" in key or "2025-02." in key}
+        months = ["2024-12", "2025-01", "2025-02", "2025-03"]  # more than three: found by one listing
+        self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", months)), ["2025-03"])
+        self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", ["2025-02"])), [])
+        self.assertEqual(list(sources.daily_archives(self.cache, "klines", "BTCUSDT", ["2025-03-01", "2025-03-02"])),
+                         ["2025-03-01"])
+
     def test_a_listing_entry_without_a_key_refuses(self):
         months = ["2024-12", "2025-01", "2025-02", "2025-03"]  # more than three: found by one listing
         self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", months)), ["2025-03"])
@@ -189,6 +201,24 @@ class StitchTests(unittest.TestCase):
         self.assertEqual(used, {"monthly": 2 * 1440, "daily": 1430, "rest": 5})
         self.assertEqual(table["open_time"].to_pylist(), sorted(table["open_time"].to_pylist()))
         self.assertEqual(table.column_names, list(sources.COLUMNS))
+
+    def test_a_minute_the_archives_hold_differently_is_the_one_rest_gives(self):
+        # #5091: on 2023-11-10 Binance's monthly archive of BTCUSDT was wrong, on 2023-11-14 its daily one; REST
+        # agreed with the right one both times.
+        march = minutes(T0, T0 + 2 * DAY)
+        wrong = lambda row: (row[0], *row[1:5], "0.001", *row[6:])  # noqa: E731
+        self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03",
+                             [wrong(row) if T0 + 60 * MINUTE <= row[0] < T0 + 70 * MINUTE else row for row in march])
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-01",
+                             [wrong(row) if T0 + 80 * MINUTE <= row[0] < T0 + 85 * MINUTE else row for row in march[:1440]])
+        self.exchange.rest[("LAST", "BTCUSDT")] = march
+        table, gaps, used = series.stitch_series(self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY, False, True)
+        self.assertEqual((gaps, used), ([], {"monthly": 2 * 1440 - 15, "daily": 0, "rest": 15}))
+        self.assertEqual(table["volume"].to_pylist(), [row[5] for row in march])
+        self.exchange.rest[("LAST", "BTCUSDT")] = [(*row[:5], "0.002", *row[6:]) if row[0] == T0 + 82 * MINUTE else row
+                                                   for row in march]  # neither archive's row
+        assert_refused(self, "SOURCE_CONFLICT", series.stitch_series, self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY,
+                       False, True)
 
     def test_a_backfilled_month_asks_every_source_for_its_edges(self):
         march = minutes(T0, T0 + 3 * DAY)

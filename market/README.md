@@ -93,9 +93,10 @@ that costs.
   minutes, from the same sources as the minutes. Each kline whose bucket holds every minute must have the open, high,
   low and close those minutes give (`SOURCE_CONFLICT` otherwise); volume is not compared (Binance's archives disagree
   on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
-- **Sources, stitched invisibly.** Monthly archives, daily archives for months without one and for
-  days a monthly archive lacks, then public REST for what no archive holds yet. A minute two sources
-  both hold must agree on every field. Minutes no source holds stay missing and are reported.
+- **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
+  A minute two sources both hold must agree on every field, except a minute the monthly and daily archives
+  hold differently: it is public REST's when REST gives one of the two rows (`SOURCE_CONFLICT` when it gives
+  neither or cannot answer). Minutes no source holds stay missing and are reported.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change; a
   contract that left exchangeInfo before its first import gets `inferred` increments. `max_quantity` is
   `LOT_SIZE`'s cap (limit orders), `max_market_quantity` `MARKET_LOT_SIZE`'s (market orders; the order rules hold
@@ -367,6 +368,19 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
 
 ## Decisions and measurements
 
+- Both 1-minute archives are read for every day, and REST settles a minute they disagree on (#5091). Binance's
+  monthly and daily archives disagree rarely and either one can be wrong; REST, which gives what Paper and Live
+  receive, gave the right row each time. Measured on 2026-12-08 against the Mac's active market (2020-01 to
+  2026-10): every stored LAST and MARK series on 15 exchange-incident days and 58 random days (33,000
+  series-days) compared minute by minute with the daily archives; and all 44,081 stored series-months compared
+  hour by hour with the 1h archives, the 15,281 series-days that flagged then compared minute by minute (an hour
+  comparison misses a difference that leaves the hour unchanged, as 2023-11-14's). Only BTCUSDT and STEEMUSDT
+  LAST disagreed: on 2023-11-10 the stored monthly archive was wrong in about 100 minutes of 08:00 to 17:00
+  (BTCUSDT's day volume 263,429.955 instead of 299,373.892); on 2023-11-14 the daily archive held five flat
+  zero-volume minutes from 11:38 that the monthly archive, the 1h archive and REST hold as trades. Rebuilding
+  2023-10 and 2023-11 under this rule took 3 minutes a month for 241 contracts; 2023-10 came out byte-identical
+  and 2023-11 differed in 198 rows, all of 2023-11-10. Stored markets keep those rows until #5095. Klines of a
+  longer interval keep the old order (monthly archive, daily archives only where it lacks a day): not measured.
 - The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
