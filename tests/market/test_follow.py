@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import aggtrades, files, follow, metrics, quotes, sources, store
+from market import aggtrades, files, follow, klines, metrics, quotes, sources, store
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -77,6 +77,26 @@ class KlineDueTests(unittest.TestCase):
                          {"BTCUSDT": ["1d"], "ETHUSDT": ["1h", "1d"], "SOLUSDT": ["1h", "1d"]})
         # A contract imported at this end already (its minutes stop earlier) is not asked again.
         self.assertEqual(follow.kline_due(held, ["ETHUSDT"], ["1h"], end, {"ETHUSDT": end}), {})
+
+    def test_a_conflict_of_one_interval_skips_that_interval_and_keeps_the_others(self):
+        """BTCUSDT's stored minutes of 2023-11-10 16:00 differ from Binance's hour (#5091): its 1d klines still import."""
+        calls = []
+
+        def import_month(profile, month, cache, intervals, symbols, log):
+            calls.append(list(intervals))
+            if "4h" in intervals:
+                raise refusal("SOURCE_CONFLICT")
+            return {"per_symbol": {"BTCUSDT": {"intervals": {interval: {"rows": 1} for interval in intervals}}}}
+        memory, kinds = follow.Memory(), {}
+        with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
+                patch.object(follow.klines, "bar_contracts", return_value=["BTCUSDT"]), \
+                patch.object(follow.klines, "import_month", side_effect=import_month):
+            follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
+            self.assertEqual((len(calls), calls[1:]), (10, [[interval] for interval in klines.PREPARED]))
+            self.assertEqual(memory.skipped, {("klines", "BTCUSDT 4h"): [JAN]})
+            self.assertEqual((kinds["1d"]["rows"], kinds["4h"]["rows"]), (1, 0))
+            follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
+        self.assertEqual(len(calls), 10)  # imported at this end already: not asked again
 
     def test_the_prepared_intervals_and_any_held_one_are_kept(self):
         self.assertEqual(follow.kline_intervals({JAN: {"BTCUSDT": {"5m": 0}}}),
