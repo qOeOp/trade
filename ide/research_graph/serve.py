@@ -87,7 +87,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 import zlib
 
-from shared.http import Server, body_length
+from shared.http import Server, body_length, trusted
 
 from . import layout
 from .pinned import Pinned
@@ -882,8 +882,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             navigation = (self.command == "GET" and urlsplit(self.path).path == "/"
                           and self.headers.get("Sec-Fetch-Mode") == "navigate"
                           and self.headers.get("Sec-Fetch-Dest") == "document")
-            if self.headers.get("Host") not in hosts or (
-                    self.headers.get("Sec-Fetch-Site") == "cross-site" and not navigation):
+            if not trusted(self, hosts, () if navigation else ("cross-site",)):
                 self.refuse(403, _failure("FORBIDDEN", "requests come from the page itself"))
                 return False
             return True
