@@ -30,7 +30,8 @@ import time
 import urllib.request
 
 from . import generation
-from .images import CHANNELS, admitted, architecture_of, channel_source, records, resolve, withheld, write_env, write_file
+from .images import (CHANNELS, admitted, architecture_of, channel_source, env_line, records, resolve, withheld, write_env,
+                     write_file)
 from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, runner_names, schema_check
 from .release_host import Registry
 
@@ -70,16 +71,8 @@ class Docker:
 
 
 def read_env(path: Path) -> dict[str, str]:
-    """KEY=VALUE lines of a compose env file, one level of quotes removed."""
-    values = {}
-    for line in path.read_text().splitlines():
-        key, equals, value = line.partition("=")
-        if equals and not key.lstrip().startswith("#"):
-            value = value.strip()
-            if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-            values[key.strip()] = value
-    return values
+    """The keys and values of a compose env file (images.env_line)."""
+    return dict(found for line in path.read_text().splitlines() if (found := env_line(line)) is not None)
 
 
 def runners(docker: Docker) -> list[str]:

@@ -14,6 +14,7 @@ environment, a log or the output. A selected Demo version already holding that k
 """
 
 import argparse
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ import sys
 import time
 
 from .live_configuration import LOCAL, READER, RUNTIME, SOCKET_CLIENT, local_snapshot
+from .images import env_line
 from .release_host import READERS, UNPRIVILEGED, durable_json
 from .update import NETWORK, Docker, read_env
 
@@ -47,24 +49,22 @@ def demo_key(text: str, source: Path) -> tuple[str, str]:
     """The two Demo names of `source`'s `text` alone; no other line's value is kept, a production key's included."""
     found: dict[str, str] = {}
     for line in text.splitlines():
-        name, equals, value = line.strip().removeprefix("export ").partition("=")
-        name = name.strip()
-        if not equals or name not in NAMES:
+        name, value = env_line(line) or ("", "")
+        if name not in NAMES:
             continue
         if name in found:
             raise RuntimeError(f"{source} names {name} twice")
-        value = value.strip()
-        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
         found[name] = value
     if any(not found.get(name) for name in NAMES):
         raise RuntimeError(f"{source} names no nonempty {' and '.join(NAMES)}")
     return found[NAMES[0]], found[NAMES[1]]
 
 
-def install(directory: Path, values: dict[str, str]) -> tuple[Path, bool]:
+def install(directory: Path, values: dict[str, str], retire: Callable[[], None]) -> Path:
     """The control's snapshot, reader profiles, socket directory and custody root with its account lock (created once,
-    never repaired); returns the snapshot and whether it was (re)written."""
+    never repaired); returns the snapshot. Before the snapshot changes it calls `retire`, which removes the control of
+    the old one (it would refuse every effect: authority.Local), so no control ever runs against a snapshot it did
+    not start with, an interrupted update's retry included (#5020)."""
     if not directory.is_absolute() or directory.resolve() != directory:
         raise RuntimeError(f"{directory} must be an absolute path without symlinks")
     runtime, market = values.get("TRADE_RUNTIME_IMAGE", ""), Path(values["TRADE_DATA"]) / "market"
@@ -84,11 +84,11 @@ def install(directory: Path, values: dict[str, str]) -> tuple[Path, bool]:
     value = {"format": LOCAL, "root": str(root), "research_ledger": str(directory / READER),
              "market_root": str(market), "runtime": runtime, "socket": str(socket / "control.sock")}
     file = directory / "configuration.json"
-    changed = not file.exists() or json.loads(file.read_text()) != value
-    if changed:
+    if not file.exists() or json.loads(file.read_text()) != value:
+        retire()
         durable_json(file, value, mode=0o600)
     local_snapshot(file)
-    return file, changed
+    return file
 
 
 def command(file: Path) -> list[str]:
@@ -114,21 +114,23 @@ def run_args(name: str, service: str, file: Path) -> list[str]:
             service, *command(file)]
 
 
-def start(docker: Docker, name: str, service: str, file: Path, changed: bool) -> None:
-    """Keep a running control of this image, command and snapshot; replace any other of this name, and one whose
-    snapshot `changed` (it would refuse every effect: authority.Local), its runs staying in the root for the new
-    control's maintenance."""
+def remove(docker: Docker, name: str) -> None:
+    """Stop and remove the control `name`, if any; its runs stay in the root for the next control's maintenance."""
+    if docker.result("container", "inspect", name).returncode == 0:
+        docker("stop", "--time", "30", name)
+        docker("rm", name)
+
+
+def start(docker: Docker, name: str, service: str, file: Path) -> None:
+    """Keep a control of this image and command (`install` removed one of an older snapshot); replace any other."""
     found = docker.inspect("container", [name]) if docker.result("container", "inspect", name).returncode == 0 else []
     if found:
         item = found[0]
-        same = not changed and item["Config"]["Image"] == service and item["Config"]["Cmd"] == command(file)
-        if same and item["State"]["Running"]:
+        if item["Config"]["Image"] == service and item["Config"]["Cmd"] == command(file):
+            if not item["State"]["Running"]:
+                docker("start", name)
             return
-        if same:
-            docker("start", name)
-            return
-        docker("stop", "--time", "30", name)
-        docker("rm", name)
+        remove(docker, name)
     # The socket's volume private (0700), as the listener requires of its directory.
     docker("run", "--rm", "--user", "0:0", "--mount", f"type=volume,src={name}-socket,dst=/socket",
            "--entrypoint", "chmod", service, "0700", "/socket")
@@ -206,9 +208,7 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     directory = args.state or Path(values["TRADE_DATA"]) / "live-demo"
     file = directory / "configuration.json"
     if args.action == "down":
-        if docker.result("container", "inspect", args.name).returncode == 0:
-            docker("stop", "--time", "30", args.name)
-            docker("rm", args.name)
+        remove(docker, args.name)
         docker("volume", "rm", "--force", args.name + "-socket")
         print(json.dumps({"name": args.name, "state": "removed"}))
         return 0
@@ -227,8 +227,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         return code
     keys = args.keys or main_checkout() / ".env"
     key = demo_key(keys.read_text(), keys)  # before anything starts: a missing key starts nothing
-    file, changed = install(directory, values)
-    start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file, changed)
+    file = install(directory, values, lambda: remove(docker, args.name))
+    start(docker, args.name, values["TRADE_SERVICE_IMAGE"], file)
     saved = save_key(docker, args.name, file, ready(docker, args.name, file), key)
     print(json.dumps({"name": args.name, "configuration": str(file), **saved}))
     return 0

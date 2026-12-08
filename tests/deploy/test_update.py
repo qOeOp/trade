@@ -165,11 +165,14 @@ class PaperTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, f"Paper controller {PAPER} did not list its runs \\(KeyError\\)"):
             open_runs(docker, PAPER)
 
-    def test_env_values_lose_one_level_of_quotes(self):
+    def test_env_values_are_read_as_compose_reads_them(self):
         with tempfile.TemporaryDirectory() as directory:
             env = Path(directory) / ".env"
-            env.write_text("# TRADE_DATA=/no\nTRADE_DATA='/d'\nTRADE_MARKET_ARGS=\"--bars-from 2020-01\"\n")
-            self.assertEqual(read_env(env), {"TRADE_DATA": "/d", "TRADE_MARKET_ARGS": "--bars-from 2020-01"})
+            # #5019: an `export` prefix and an unquoted value's comment, as compose accepts them
+            env.write_text("# TRADE_DATA=/no\nexport TRADE_DATA='/d' # data\nTRADE_MARKET_ARGS=\"--bars-from 2020-01\"\n"
+                           "TRADE_UID=501 # me\nTRADE_DOMAIN=a#b\n")
+            self.assertEqual(read_env(env), {"TRADE_DATA": "/d", "TRADE_MARKET_ARGS": "--bars-from 2020-01",
+                                             "TRADE_UID": "501", "TRADE_DOMAIN": "a#b"})
 
 
 class CleanTests(unittest.TestCase):

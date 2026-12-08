@@ -46,8 +46,8 @@ class LocalAuthorityTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
-        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
-                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
+        self.file = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                               "TRADE_RUNTIME_IMAGE": RUNTIME}, lambda: None)
         self.scope = authority.from_file(self.file, None)
         self.root = self.scope.root
         clear = patch.object(inventory, "require_clear", lambda root: None)
@@ -139,19 +139,35 @@ class LauncherTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ld-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name).resolve()
-        self.file, _ = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
-                                                                  "TRADE_RUNTIME_IMAGE": RUNTIME})
+        self.file = live_demo.install(self.work / "live-demo", {"TRADE_DATA": str(self.work),
+                                                               "TRADE_RUNTIME_IMAGE": RUNTIME}, lambda: None)
 
-    def test_a_rewritten_snapshot_replaces_the_running_control(self):
+    def test_the_control_of_an_older_snapshot_is_removed_before_the_snapshot_changes(self):
         values = {"TRADE_DATA": str(self.work), "TRADE_RUNTIME_IMAGE": RUNTIME}
-        self.assertEqual(live_demo.install(self.work / "live-demo", values), (self.file, False))
-        file, changed = live_demo.install(self.work / "live-demo", {**values, "TRADE_RUNTIME_IMAGE": RUNTIME[:-1] + "c"})
-        self.assertTrue(changed)
-        running = [{"Config": {"Image": SERVICE, "Cmd": live_demo.command(file)}, "State": {"Running": True}}]
+        retired = []
+
+        def retire():
+            retired.append(json.loads(self.file.read_text())["runtime"])  # the snapshot is still the old one
+
+        self.assertEqual(live_demo.install(self.work / "live-demo", values, retire), self.file)
+        self.assertEqual(retired, [])
+        newer = {**values, "TRADE_RUNTIME_IMAGE": RUNTIME[:-1] + "c"}
+        write = live_demo.durable_json
+
+        def interrupted(path, value, **kwargs):
+            if path == self.file:
+                raise OSError("interrupted")  # after the old control was retired, before the snapshot changed
+            write(path, value, **kwargs)
+
+        with patch.object(live_demo, "durable_json", side_effect=interrupted), self.assertRaises(OSError):
+            live_demo.install(self.work / "live-demo", newer, retire)
+        self.assertEqual(live_demo.install(self.work / "live-demo", newer, retire), self.file)
+        self.assertEqual(retired, [RUNTIME, RUNTIME], "a retry after an interruption retires again")
+        self.assertEqual(live_demo.install(self.work / "live-demo", newer, retire), self.file)
+        self.assertEqual(len(retired), 2)
         docker = FakeDocker([])
-        with patch.object(docker, "inspect", return_value=running):
-            live_demo.start(docker, "n", SERVICE, file, changed)
-        self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm", "run", "run"])
+        live_demo.remove(docker, "n")
+        self.assertEqual([argv[1] for argv, _ in docker.calls], ["container", "stop", "rm"])
 
     def test_only_the_two_demo_names_are_read(self):
         keys = Path("/nonexistent/.env")  # only named in messages: the launcher reads the file, demo_key parses it
