@@ -53,8 +53,9 @@ def _remove(name: str) -> bool:
 
     Docker's OOMKilled alone misses kills: on a hosted runner (Docker 29.4.2, containerd 2.4.2, cgroup v2) 18 of 120
     stages killed at a 64m limit ended with exit code 137 and OOMKilled false, still false 2 s later (#5105). Nothing
-    else SIGKILLs a stage's container while its client waits (replay.watchdog acts only once this process is gone),
-    so an exited container's 137 is a kill at its limit too."""
+    in the product SIGKILLs a stage's container while its client waits (its own stops remove it, and replay.watchdog
+    acts only once this process is gone), so an exited container's 137 is a kill at its limit too; an operator's
+    `docker stop` (python as PID 1 ignores SIGTERM) reads the same way."""
     try:
         state = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}} {{.State.Status}} "
                                 "{{.State.ExitCode}}", name], capture_output=True, text=True, check=False, timeout=60)
