@@ -519,8 +519,9 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     failed = files.data_tests(market, universe.RULE)
     if failed:
         raise refuse("DATA_TESTS_FAILED", f"the import fails {', '.join(failed)}", missing=tuple(failed))
-    # Bars last: the market's newest day comes from them.
-    files.place(market, [item for item in (*member_files, funding_file, terms_file, bar_file) if item is not None])
+    # Members after the funding and terms a market day they unlock reads, bars last: the market's newest day comes from
+    # them, and a month's last day from the next month's members.
+    files.place(market, [item for item in (funding_file, terms_file, *member_files, bar_file) if item is not None])
     return {"universe_rule": universe.RULE, "scope": scope or "all", "through": clock.ms_day(end_ms).isoformat(),
             "instruments_appended": len(appended_terms), "funding_rows": totals["funding_rows"],
             "universe_members": members, "gaps": dict(sorted(totals["gaps"].items())),
@@ -766,6 +767,8 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
         for index, job in enumerate(jobs):
             try:
                 found = futures[index].result() if futures is not None else write(job)
+                # A worker wrote it: the lock removes it unless it is placed
+                market.pending[found["written"].relative] = found["written"]
                 files.place(market, [found["written"]])
             except Exception as exc:  # the other contracts go on; raised below
                 failed = failed or (job["symbol"], exc)
@@ -774,7 +777,7 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
             log(f"{job['symbol']}: {found['written'].relative}")
     finally:
         if pool is not None:
-            pool.shutdown(wait=False, cancel_futures=True)
+            pool.shutdown(wait=True, cancel_futures=True)  # no worker writes past the lock
     if failed is not None:
         symbol, error = failed
         reraise_naming(error, symbol, list(done))

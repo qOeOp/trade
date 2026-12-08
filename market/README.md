@@ -43,7 +43,7 @@ market profile. What each deployment keeps, its contracts and first months, is i
 
 Every file is written beside its place, every row checked, and renamed into it; if another hand changed the file
 since the import read it, the import is `CONCURRENT_IMPORT`. One import changing several files places them in the order
-universe, funding, terms, bars, so a crash can only hold the market day back.
+funding, terms, universe, bars, so a crash can only hold the market day back.
 A rule (the trade codec, the quote rule, the universe rule) is a constant in the code: changing one means deleting the
 derived files and importing them again, never mixing two rules in a table.
 

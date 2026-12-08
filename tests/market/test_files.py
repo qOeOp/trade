@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import files, universe
+from market import files, store, universe
 from shared import clock
 from shared.errors import Refusal
 from tests.helpers import tempdir
@@ -307,6 +307,20 @@ class Refusals(Directory):
             with self.refusal("CONCURRENT_IMPORT"):
                 files.place(market, [first, second])
         self.assertEqual((self.root / "quote" / "2025-01" / "BTCUSDT.parquet").read_bytes(), before)
+
+    def test_a_contract_file_a_worker_wrote_and_the_import_could_not_place_is_removed(self):
+        target = self.root / "quote" / "2025-01" / "BTCUSDT.parquet"
+
+        def write(job):  # a worker's market, as store.contract_files' pool runs it
+            written = files.write_file(store.worker_market(job), "quote", JAN_1, job["symbol"],
+                                       [quotes(job["symbol"], [JAN])])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"another writer")
+            return {"written": written, "result": {}}
+        market = self.importer()
+        with files.lock(market), self.refusal("CONCURRENT_IMPORT"):
+            store.contract_files(market, [{"root": str(self.root), "symbol": "BTCUSDT"}], write, 1, lambda line: None)
+        self.assertEqual(list(self.root.rglob(".*.tmp")), [])
 
     def test_a_file_read_before_it_changed_is_checked_from_the_read(self):
         self.write([("quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN])])])
