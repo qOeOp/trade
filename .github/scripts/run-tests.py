@@ -48,7 +48,6 @@ SKIPPED_ELSEWHERE = {
     "tests.live_loopback.test_contracts": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_held": "runtime-image.yml (the execution image's Redis)",
     "tests.live_loopback.test_unsent_cancel": "runtime-image.yml (the execution image's Redis)",
-    "tests.replay.test_stage_command": "runtime-image.yml (the replay image, on its Docker host)",
 }
 
 

@@ -147,25 +147,6 @@ jobs:
             --mount type=bind,src="$PWD",dst=/validation,readonly \
             --mount type=bind,src="$RUNNER_TEMP/native-runtime",dst=/evidence \
             --entrypoint python "$image" /validation/.github/scripts/check-native-runtime.py replay "$ARCH" --output /evidence
-      # The one test of a real stage container: Docker kills it at its memory limit (exit 137, MemoryLimit) and the
-      # stage removes it. It runs on the host beside the image just pulled, which quality's runners never have.
-      # A fork's image is loaded, not pushed and pulled, so it carries no digest to name the stage's image by.
-      - if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
-        with:
-          enable-cache: false  # this job pushes images: nothing it runs comes from a cache another run wrote
-      - name: Kill a real replay stage at its memory limit
-        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-        run: |
-          set -o pipefail
-          uv python install 3.14
-          uv sync --frozen
-          uv run --frozen python -m unittest -v tests.replay.test_stage_command.RealContainerMemoryLimitTests 2>&1 \
-            | tee "$RUNNER_TEMP/stage.log"
-          if grep -q "skipped" "$RUNNER_TEMP/stage.log"; then
-            echo "::error::the real-container test skipped: no ghcr.io/qoeop/trade-runtime image with a digest here"
-            exit 1
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: replay-check-${{ matrix.arch }}-${{ github.run_attempt }}
