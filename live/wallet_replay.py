@@ -97,7 +97,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
             stored = metrics.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
         recorded, argv = runner_argv(stored, starting_balance)
-        replayed = entry.replay_unrecorded({"holds": "market", "root": str(market_root)}, recorded.get("market_day"),
+        replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
                                            attempt / "replay", "trade-live-wallet-stage",
                                            research=profile)

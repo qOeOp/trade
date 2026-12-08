@@ -219,7 +219,7 @@ class CompareOneTests(unittest.TestCase):
         self.held = unittest.mock.Mock(return_value=None)
 
     def compare(self, profile, market, at, paper_id, output):
-        self.assertEqual((market, at), ({"holds": "market", "root": "/market"}, None), "the archive, never REST")
+        self.assertEqual((market, at), ({"name": "live", "holds": "market", "root": "/market"}, None), "the archive, never REST")
         self.assertTrue(str(output).startswith(str(self.root / reconcile.TMP)))
         if isinstance(self.outcome, Exception):
             raise self.outcome

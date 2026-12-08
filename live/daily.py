@@ -26,7 +26,7 @@ import time
 from engine.config import utc_text
 from engine.live_errors import LiveRefusal
 from ledger import metrics
-from live import runs, state
+from live import admission, runs, state
 from shared import clock
 from shared.errors import Refusal
 
@@ -285,7 +285,7 @@ def run(root: Path, market_root: Path, today: str) -> dict:
         if not held:
             return {"state": "busy", "runs": {}}
         _clean()
-        market = {"holds": "market", "root": str(market_root)}
+        market = admission.market(market_root)
         found = {}
         with working(root, TMP, "day-") as attempt:
             for run_id in listed:

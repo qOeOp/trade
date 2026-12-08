@@ -17,6 +17,7 @@ from unittest import mock
 
 from engine.live_venue import MANIFEST_FORMAT
 from live import compare, daily, state
+from registration import seams
 from shared import clock
 from shared.refusals import refuse
 from tests.live.test_compare import MINUTE, RESTART, START, Pack, restart
@@ -174,7 +175,9 @@ class Pass(unittest.TestCase):
                 mock.patch.object(daily.subprocess, "run", docker):
             found = daily.run(self.root, Path("/market"), TODAY)
         self.assertEqual(found, {"state": "done", "runs": {"run-a": "done"}})
-        self.assertEqual(seen["market"], {"holds": "market", "root": "/market"})
+        self.assertEqual(seen["market"]["root"], "/market")
+        self.assertEqual(seen["market"].get("name"), "live")  # the replay's export reads its name (#5026)
+        seams.Market(seen["market"])
         self.assertEqual(Path(seen["temporary"]), Path(seen["output"]))
         self.assertEqual(Path(seen["output"]).parent, (self.root / daily.TMP).resolve())
         self.assertFalse(seen["leftover"])
