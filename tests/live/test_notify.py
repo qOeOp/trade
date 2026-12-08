@@ -214,6 +214,8 @@ class Sending(Base):
                                       "side": "LONG", "quantity": "0.001"}])]
         self.tick(DAY + 22 * HOUR)  # baseline on 2026-11-09
         self.facts[0]["orders"] = [fill("t1", DAY + 23 * HOUR), fill("t2", DAY + 23 * HOUR + 1)]
+        # the whole journal's count (views.run_view), not the latest rows shown (#5001)
+        self.facts[0]["daily_fills"] = {"2026-11-09": 202}
         before = self.tick(DAY + 24 * HOUR - 10**9)
         self.assertEqual(len(before.texts()), 2)
         after = self.tick(DAY + 24 * HOUR + 5 * 10**9).texts()
@@ -221,7 +223,7 @@ class Sending(Base):
         self.assertIn("Live daily summary for 2026-11-09 (UTC)", after[0])
         self.assertIn("Wallet: 100.5 USDT, observed 2026-11-08 23:00 UTC by run run-a", after[0])
         self.assertIn("Open positions (no recorded close): run-a BTCUSDT-PERP.BINANCE LONG 0.001", after[0])
-        self.assertIn("Fills: 2", after[0])
+        self.assertIn("Fills: 202", after[0])
         self.assertEqual(self.tick(DAY + 25 * HOUR).calls, [])
 
     def test_a_demo_run_is_named_demo_and_summarised_apart_from_the_real_account(self):
@@ -230,6 +232,7 @@ class Sending(Base):
                       run("run-d", account={"usdt_wallet": "5000", "observed_ns": str(DAY - HOUR)}, **demo)]
         self.tick(DAY + 22 * HOUR)  # baseline on 2026-11-09
         self.facts[1]["orders"] = [fill("t1", DAY + 23 * HOUR)]
+        self.facts[1]["daily_fills"] = {"2026-11-09": 1}
         self.assertEqual(self.tick(DAY + 24 * HOUR - 10**9).texts(),
                          ["Demo run run-d (example) fill: BUY 0.001 BTCUSDT-PERP.BINANCE at 75000."])
         [summary] = self.tick(DAY + 24 * HOUR + 5 * 10**9).texts()
@@ -391,7 +394,8 @@ class Sending(Base):
         ended = {"host": {"state": "clean_stopped", "mode": "run", "exit_code": 0}, "custody": {"archived": True},
                  "terminal": {"observed_ns": str(DAY + 2 * HOUR)}}
         compared = {"day": "2026-11-09", "state": "done"}
-        self.facts = [run("run-a", orders=[fill("t1", DAY + HOUR)], compare=compared, **ended),
+        self.facts = [run("run-a", orders=[fill("t1", DAY + HOUR)], daily_fills={"2026-11-09": 1}, compare=compared,
+                          **ended),
                       run("run-b", account={"usdt_wallet": "99", "observed_ns": str(DAY + HOUR)}, compare=compared,
                           **ended)]
         self.tick(DAY + 3 * HOUR)
