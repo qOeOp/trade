@@ -102,10 +102,27 @@ def native(registry: Registry, reference: str, pattern, architecture: str, revis
     return f"{repository}@{child}", source
 
 
+def env_line(line: str) -> tuple[str, str] | None:
+    """The key and value of one line of a compose env file, as Compose reads it: an `export ` prefix, one level of
+    quotes and an unquoted value's ` #` comment removed; None for a blank or comment line."""
+    key, equals, value = line.strip().removeprefix("export ").partition("=")
+    if not equals or key.lstrip().startswith("#"):
+        return None
+    value = value.strip()
+    if value[:1] in ("'", '"'):
+        closing = value.find(value[0], 1)
+        value = value[1:closing] if closing > 0 else value
+    else:
+        for space in (" #", "\t#"):
+            value = value.split(space, 1)[0]
+        value = value.strip()
+    return key.strip(), value
+
+
 def write_env(path: Path, values: dict) -> None:
     """Replace these keys in one step and leave every other line as it is."""
     lines = path.read_text().splitlines() if path.exists() else []
-    kept = [line for line in lines if line.split("=", 1)[0].strip() not in values]
+    kept = [line for line in lines if (found := env_line(line)) is None or found[0] not in values]
     write_file(path, "\n".join([*kept, *(f"{key}={value}" for key, value in values.items())]) + "\n")
 
 

@@ -150,10 +150,10 @@ class WriteEnvTests(unittest.TestCase):
     def test_replaces_its_keys_and_keeps_every_other_line(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
-            path.write_text("TRADE_UID=1\n# a note\nTRADE_IDE_IMAGE=old\nTRADE_DATA=/x\n")
+            path.write_text("TRADE_UID=1\n# a note\nexport TRADE_IDE_IMAGE=old # pinned\nTRADE_DATA=/x\n")
             path.chmod(0o640)
             write_env(path, {"TRADE_IDE_IMAGE": "new", "TRADE_SERVICE_IMAGE": "svc"})
-            self.assertEqual(path.read_text(),
+            self.assertEqual(path.read_text(),  # #5019: an `export` line is the same key, not left beside the new one
                              "TRADE_UID=1\n# a note\nTRADE_DATA=/x\nTRADE_IDE_IMAGE=new\nTRADE_SERVICE_IMAGE=svc\n")
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
             self.assertEqual([item.name for item in Path(directory).iterdir()], [".env"])
