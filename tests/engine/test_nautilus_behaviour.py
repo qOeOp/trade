@@ -9,7 +9,8 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
   the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted).
 - `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (the replay,
-  Paper and Live build their aggregations with history.BUILD_DELAY_US).
+  Paper and Live build their aggregations with history.BUILD_DELAY_US), which stays under the minute that sources
+  subtract to take a bar's bucket.
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -278,6 +279,9 @@ class AggregationTests(unittest.TestCase):
         delay_ns = history.BUILD_DELAY_US * 1000
         self.assertEqual(replay(bars=12, build_delay=history.BUILD_DELAY_US)[2].aggregated,
                          [5 * minute + delay_ns, 10 * minute + delay_ns])
+        # Published sources key a bar's bucket as (ts_event - 60 s) // period: a delay of a minute or more would file
+        # every bar one bucket late in all of them, and published sources cannot be edited.
+        self.assertTrue(0 <= delay_ns < minute)
 
 
 class MarginTests(unittest.TestCase):

@@ -137,7 +137,7 @@ delivery not done by T + 45 s is `WARMUP_TIMEOUT`; no order can go out before th
 refuses the run and Live stops it. A live aggregation closes on a timer, but the bucket's last Binance minute
 arrives after the bucket's end (up to 0.47 s in 84 minutes of trials), so Paper and Live build it 5 s later
 (`history.BUILD_DELAY_US`), and rc7 stamps it then, at the bucket's end plus 5 s. A replay builds and stamps it
-the same.
+the same. Sources take a bar's bucket from `ts_event - 60 s`, so the delay stays under one minute (a test holds it).
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
