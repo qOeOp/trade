@@ -16,7 +16,7 @@ class Pinned:
         self.size = 0
         self.pending: dict[tuple, Future[bytes]] = {}
 
-    def get(self, key: tuple, read: Callable[[], dict]) -> bytes:
+    def get(self, key: tuple, read: Callable[[], object]) -> bytes:
         with self.lock:
             if key in self.values:
                 self.values.move_to_end(key)

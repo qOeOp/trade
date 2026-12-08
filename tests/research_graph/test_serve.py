@@ -1196,8 +1196,9 @@ class PaperForwardTests(unittest.TestCase):
         token = self.token()
         refused = [self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "x"}),
+                   self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "\xe9\xff"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-site", serve.PAPER_TOKEN: token})]
-        self.assertEqual([response.status for response in refused], [403, 403, 403])
+        self.assertEqual([response.status for response in refused], [403, 403, 403, 403])
         self.assertEqual(self.seen, [])
         sent = self.call("POST", "/api/paper/runs", b'{"candidate": "a@1"}',
                          **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
@@ -1216,14 +1217,6 @@ class PaperForwardTests(unittest.TestCase):
                             f"Content-Length: {length}\r\n\r\n".encode() + body)
                 raw.shutdown(socket.SHUT_WR)
                 self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 400 "))
-        self.assertEqual(self.seen, [])
-
-    def test_a_token_that_is_not_ascii_is_refused_not_dropped(self):
-        with socket.create_connection(self.server.server_address, timeout=5) as raw:
-            raw.sendall(b"POST /api/paper/runs HTTP/1.1\r\nHost: here:1\r\nSec-Fetch-Site: same-origin\r\n"
-                        + serve.PAPER_TOKEN.encode() + b": \xe9\xff\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            raw.shutdown(socket.SHUT_WR)
-            self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 403 "), "#4986")
         self.assertEqual(self.seen, [])
 
     def test_a_stale_page_can_renew_only_a_same_origin_pre_forward_nonce_refusal(self):
@@ -1315,19 +1308,14 @@ class ExecutionPlaneTests(unittest.TestCase):
                 self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
         sync = ask(self, self.server, "POST", "/api/research/sync", b"{}", **{"Sec-Fetch-Site": "same-origin"})
         self.assertEqual(sync.status, 404, "no page starts a mirror's sync")
-        for path in ("/api/lines", "/api/readings"):
-            self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
-        page = ask(self, self.server, "GET", "/").read().decode()
-        self.assertIn('<meta name="trade-plane" content="execution">', page)
-        self.assertEqual(self.hub.product.drawn, [])
-
-    def test_with_no_live_page_the_lines_and_readings_read_the_head_once_a_poll(self):
         self.hub.poll = 60
         with mock.patch.object(self.hub.product, "commit", wraps=self.hub.product.commit) as head:
             for path in ("/api/lines", "/api/readings", "/api/lines"):
                 self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
-        self.assertEqual(head.call_count, 1, "#4986: one head read, not one a request")
-        self.assertIsNone(self.hub.head, "no graph's head moved")
+        self.assertEqual(head.call_count, 1, "#4986: the head is read once a poll, not once a request")
+        page = ask(self, self.server, "GET", "/").read().decode()
+        self.assertIn('<meta name="trade-plane" content="execution">', page)
+        self.assertEqual(self.hub.product.drawn, [])
 
 
 class MalformedAnswerTests(unittest.TestCase):

@@ -415,7 +415,6 @@ class Hub:
         self.refreshing = threading.Lock()
         self.head: str | None = None
         self.checked = 0.0
-        self.read_head: tuple[str, float] | None = None  # the head a read with no live page read last, and when
         self.fault: dict | None = None  # the last failed head read; cleared by a good one
         self.views: OrderedDict[ViewKey, CompletedView] = OrderedDict()  # completion order, not access order
         self.failed: dict[ViewKey, dict] = {}
@@ -543,20 +542,6 @@ class Hub:
             except (OSError, ValueError):
                 pass
         return self.product.commit()
-
-    def latest(self) -> str:
-        """The head a read of the lines or readings is at, drawing nothing: the one a live page keeps fresh, else the
-        one such a read read last while at most `poll` seconds old, else read now (a phone follows no graph)."""
-        with self.lock:
-            now = time.monotonic()
-            if self.head is not None and now - self.checked <= self.poll:
-                return self.head
-            if self.read_head is not None and now - self.read_head[1] <= self.poll:
-                return self.read_head[0]
-        head = self._head()
-        with self.lock:
-            self.read_head = head, time.monotonic()
-        return head
 
     def refresh(self, wait: bool = False) -> None:
         """Read the head and, when it moved, fetch every open live page's graph at it."""
@@ -1032,8 +1017,10 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
+                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read once a poll, drawing nothing
+                        fresh = hub.head if time.monotonic() - hub.checked <= hub.poll else None
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, at or hub.latest()), JSON)
+                    self.send(200, hub.kept(read, at or fresh or json.loads(hub.reads.get(("head", int(time.monotonic() // hub.poll)), hub._head))), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)
