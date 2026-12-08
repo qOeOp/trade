@@ -20,6 +20,7 @@ class JudgmentTests(unittest.TestCase):
         cls.addClassCleanup(cls.service.close)
         cls.profile = cls.service.ledger("judgments")
         strategies.publish_candidate(cls.profile, source("a"), "a", "Fixture", "root")
+        strategies.publish_candidate(cls.profile, source("b"), "b", "Fixture", "root")
         with db.connect(cls.profile, "writer") as conn:
             cls.before_line = db.head_commit(conn)
             line = select_line(conn, "a@1", "a-root", source("a"))
@@ -27,6 +28,10 @@ class JudgmentTests(unittest.TestCase):
             cls.registration = grid_point(conn, cls.line_id, source("a"))
             cls.trial = trials.open_trial(conn, "research", sha(source("a")), RUNTIME, coverage(), window(),
                                           context(source("a")), binder(cls.line_id, cls.registration))
+            other = select_line(conn, "b@1", "b-root", source("b"))["line_id"]
+            cls.other_registration = grid_point(conn, other, source("b"))
+            cls.other_trial = trials.open_trial(conn, "research", sha(source("b")), RUNTIME, coverage(), window(),
+                                                context(source("b")), binder(other, cls.other_registration))
             cls.head = db.head_commit(conn)
 
     def add(self, kind="interpretation", **overrides):
@@ -87,6 +92,9 @@ class JudgmentTests(unittest.TestCase):
                               ({"role": "about", "trial_id": 999_999}, "SUBJECT_UNKNOWN"),
                               ({"role": "about", "registration_id": 999_999}, "SUBJECT_UNKNOWN"),
                               ({"role": "about", "registration_id": str(self.registration)}, "SUBJECT_UNKNOWN"),
+                              # another line's records lift no gate of this line's (#4982)
+                              ({"role": "about", "trial_id": self.other_trial["trial_id"]}, "SUBJECT_UNKNOWN"),
+                              ({"role": "about", "registration_id": self.other_registration}, "SUBJECT_UNKNOWN"),
                               ({"role": "about"}, "SUBJECT_UNKNOWN"),
                               ({"role": "about", "candidate": "a@1", "trial_id": 1}, "SUBJECT_UNKNOWN"),
                               ({"role": "recommended", "trial_id": self.trial["trial_id"]}, "SUBJECT_ROLE_MISMATCH"),
