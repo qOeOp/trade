@@ -114,13 +114,11 @@ def audit_record(capture: Mapping) -> dict:
     return {"ran": audit is not None, "findings": list(audit.get("findings") or []) if audit else []}
 
 
-def report_of(conn: db.LedgerConnection, trial_id: int, *, loaded: Mapping | None = None) -> dict:
-    """The single-run report of one run on an open (pinned) connection; `loaded` is the run's metrics.load_run, for
-    a caller that reads it for more than this report."""
-    loaded = metrics.load_run(conn, trial_id) if loaded is None else loaded
-    facts = measures.facts_of(loaded)
+def report_of(conn: db.LedgerConnection, trial_id: int) -> dict:
+    """The single-run report of one run on an open (pinned) connection."""
+    facts = measures.run_facts(conn, trial_id)
     run, trial, sealed = facts["run"], facts["trial"], facts["sealed"]
-    value = availability.assess(conn, _row(run, trial), loaded=loaded)
+    value = availability.assess(conn, _row(run, trial))
     catalogue = duties.measure_catalogue()
     output = {"trial_id": run["trial_id"], "status": run["status"],
               "purpose": trial["purpose"], "source_sha256": trial["source_sha256"],
@@ -155,7 +153,7 @@ def run_report(ledger, trial_id: int, at: str | None = None) -> dict:
     """The single-run report of a sealed run at a ledger version (default: the research head). A
     version where the run has economic evidence that the head no longer gives says so in limitations."""
     profile = db.profile(ledger)
-    with db.read_as_of(profile, at) as conn:
+    with db.read_as_of(profile, at) as conn, db.reusing_pinned_reads():  # the run read once for facts and availability
         output = report_of(conn, trial_id)
     if at is None or not output["availability"]["economic_evidence_available"]:
         return output
@@ -285,14 +283,13 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
     the run's kept directory), and null_reasons (by table name, why each of those native tables is
     None and the step that fills it)."""
     profile = db.profile(ledger)
-    with db.read_as_of(profile, at) as conn:
-        loaded = metrics.load_run(conn, trial_id)
-        facts = measures.facts_of(loaded)
+    with db.read_as_of(profile, at) as conn, db.reusing_pinned_reads():  # the run read once for facts and availability
+        facts = measures.run_facts(conn, trial_id)
         run, trial = facts["run"], facts["trial"]
         if run["status"] != "passed":
             raise refuse("RUN_NOT_PASSED", f"run {trial_id} is {run['status']}", missing=(str(trial_id),),
                          expected="a passed sealed run")
-        value = availability.require(conn, _row(run, trial), loaded=loaded)
+        value = availability.require(conn, _row(run, trial))
         commit = db.head_commit(conn)
     limitations = list(value["limitations"])
     summary = {"period_start_utc": str(facts["trade_start_ns"]), "period_end_utc": str(facts["trade_end_ns"])}

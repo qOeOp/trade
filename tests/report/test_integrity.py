@@ -5,9 +5,11 @@ children of a); the tests run in order and the later ones tamper with it. Never 
 
 from __future__ import annotations
 
+import contextlib
 import unittest
 from unittest.mock import patch
 
+from cli import replay_commands
 from ledger import db, metrics, problems, strategies
 from registration import availability, precheck, register, seams as registration_seams
 from replay import entry
@@ -138,19 +140,36 @@ class IntegrityTests(unittest.TestCase):
             self.profile, "SELECT registration_id FROM validation_registration WHERE op_id = %s", (op,))
         return registration_id
 
+    @contextlib.contextmanager
+    def reads(self):
+        """The trial IDs of the runs read from the ledger inside the block (metrics.load_runs, which load_run reads
+        through)."""
+        loads: list[int] = []
+        real = metrics.load_runs
+
+        def counted(conn, trial_ids, *args, **kwargs):
+            trial_ids = list(trial_ids)
+            loads.extend(trial_ids)
+            return real(conn, trial_ids, *args, **kwargs)
+        with patch.object(metrics, "load_runs", counted):
+            yield loads
+
+    def test_1b_a_report_a_comparison_and_their_tables_read_each_run_once(self):
+        """#4952: facts, availability, the annual-return interval and the tables share one read of a run."""
+        trial_id, control = self.runs["ab"]["trial_id"], self.runs["a"]["trial_id"]
+        with self.reads() as loads:
+            replay_commands.replay_report(self.profile, trial_id, None, None, True, None, None, False, False)
+        self.assertEqual(loads, [trial_id])
+        with self.reads() as loads:
+            comparison.compare(self.profile, self.registrations["ab"], trial_id)
+        self.assertEqual(sorted(loads), sorted([trial_id, control]))
+
     def test_2_each_out_of_sample_member_is_tested_by_its_own_registered_design(self):
         registered = self.world.plan(self.registrations["base"])["comparison"]
         designs = [{**registered, "seed": 3}, {**registered, "seed": 29, "block_days": 3}]
         first = self.out_of_sample("a", designs[0], "v:a", bind=True)
         self.out_of_sample("b", designs[1], "v:b", bind=True)
-        loads: list[int] = []
-        real_load = metrics.load_run
-
-        def counted(conn, trial_id):
-            loads.append(trial_id)
-            return real_load(conn, trial_id)
-
-        with patch.object(metrics, "load_run", counted):
+        with self.reads() as loads:
             found = comparison.validation_report(self.profile, first)
         self.assertEqual(sorted(loads), sorted({*loads}), "each bound run is read once")
         with db.read_as_of(self.profile) as conn:

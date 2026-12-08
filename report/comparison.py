@@ -366,10 +366,9 @@ def gather(conn: db.LedgerConnection, plan: Mapping, trial_id: int, *, checker: 
         comparability.check_comparable(records[side], execution)
     checker = availability.check_identity() if checker is None else checker
     reviews = precheck.review_records(conn) if reviews is None else reviews
-    loaded = {side: metrics.load_run(conn, records[side]["trial_id"]) for side in ("candidate", "control")}
-    qualified = {side: availability.require(conn, records[side], checker=checker, records=reviews, loaded=loaded[side])
+    qualified = {side: availability.require(conn, records[side], checker=checker, records=reviews)
                  for side in ("candidate", "control")}
-    facts = {side: measures.facts_of(loaded[side]) for side in ("candidate", "control")}
+    facts = {side: measures.run_facts(conn, records[side]["trial_id"]) for side in ("candidate", "control")}
     series = {side: trade_window_series(facts[side], side) for side in ("candidate", "control")}
     check_clocks(series["control"], series["candidate"])
     return {"plan": plan, "body": body, "registered_at": registered_at, "candidate": candidate, "control": control,
@@ -387,7 +386,7 @@ def compare(profile, registration_id: int, trial_id: int, at: str | None = None,
     predictions, for a caller that shows those alone.
     `checker` and `reviews` are gather's, for a caller comparing many runs at the commit `at`."""
     revision = checker["product_commit"] if checker is not None else availability.report_revision()
-    with db.read_as_of(db.profile(profile), at) as conn:
+    with db.read_as_of(db.profile(profile), at) as conn, db.reusing_pinned_reads():  # each run read once
         plan = register.load_registration(conn, registration_id)
         if plan["control_trial_id"] is None:
             candidate = _grid_run(conn, registration_id, trial_id)
@@ -452,16 +451,14 @@ def _bound(conn: db.LedgerConnection, registration_id: int) -> tuple[dict | None
             "bound_at": trial["created_at"]}, run
 
 
-def _single_of(conn: db.LedgerConnection, run: Mapping | None, design: dict, family_size: int, *,
-               loaded: Mapping | None = None) -> tuple[dict | None, str | None]:
-    """The single-series test of a bound run, or None and why; `loaded` is the run's metrics.load_run when read."""
+def _single_of(conn: db.LedgerConnection, run: Mapping | None, design: dict, family_size: int) -> tuple[dict | None,
+                                                                                                          str | None]:
     if run is None or run["status"] != "passed":
         return None, "the bound replay has no passed run"
-    loaded = metrics.load_run(conn, run["trial_id"]) if loaded is None else loaded
-    value = availability.assess(conn, run, loaded=loaded)
+    value = availability.assess(conn, run)
     if not value["economic_evidence_available"]:
         return None, "the bound run has no economic evidence"
-    facts = measures.facts_of(loaded)
+    facts = measures.run_facts(conn, run["trial_id"])
     try:
         series = trade_window_series(facts, "validation")
         return single([item for _, item, _ in series], design, family_size), None
@@ -474,7 +471,7 @@ def validation_report(profile, registration_id: int, at: str | None = None) -> d
     bound run's single-run measures behind the qualification view, the single-series test, Holm's
     correction across the registrations of the same window and universe rule, and every
     out-of-sample registration of the same candidate; no verdict."""
-    with db.read_as_of(db.profile(profile), at) as conn:
+    with db.read_as_of(db.profile(profile), at) as conn, db.reusing_pinned_reads():  # each run read once
         row = conn.one("SELECT * FROM validation_registration WHERE registration_id = %s", (registration_id,))
         if row is None:
             raise refuse("REGISTRATION_UNKNOWN", f"no validation registration {registration_id} on this version",
@@ -525,8 +522,7 @@ def validation_report(profile, registration_id: int, at: str | None = None) -> d
             if run is None:
                 limitations.append("UNFINISHED: the bound replay stored no run")
             else:
-                loaded = metrics.load_run(conn, run["trial_id"])
-                report = runs.report_of(conn, run["trial_id"], loaded=loaded)
+                report = runs.report_of(conn, run["trial_id"])
                 output["availability"] = report["availability"]
                 limitations.extend(report["limitations"])  # the run's sealed and availability limitations
                 output["metrics"] = None if report["headline"] is None else {
@@ -535,7 +531,7 @@ def validation_report(profile, registration_id: int, at: str | None = None) -> d
                     "exposures_table": {"reader": "report.tables", "trial_id": run["trial_id"], "exposures": True,
                                         "needs": "the directory and trial ID replay.reproduce returns (a verified "
                                                  "reproduction)"}}
-                output["single"], why = _single_of(conn, run, design, family_size, loaded=loaded)
+                output["single"], why = _single_of(conn, run, design, family_size)
                 if why:
                     limitations.append(f"NO_SINGLE_TEST: {why}")
         members = []
