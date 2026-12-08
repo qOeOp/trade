@@ -481,9 +481,8 @@ class Daemon:
                 # Held after an interruption, and its positions without a working stop (user 2026-11-17: keep it
                 # held, notify at once): derived from the journal, not stored.
                 since = journal.derived("held_since", lambda lines, held=journal.fell.held: compare.held_since(lines, held))
-                run["held_since"] = since
+                run["held_since"], run["parity"] = since, parity.shown(self.parity.of(run["paper_id"]))
                 run["unprotected"] = journal.derived("unprotected", lambda lines, since=since: unprotected(lines, since))
-                run["parity"] = parity.shown(self.parity.of(run["paper_id"]))
         found["starting"] = sorted(self.starting)
         self.listed = (time.monotonic(), found)
         return found
