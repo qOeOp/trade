@@ -100,7 +100,7 @@ def container_identity(root: Path, run_id: str, directory: Path, manifest: dict,
     runtime = manifest["runtime"]
     names = resource_names(root, run_id)
     pinned = inspect("image", runtime["image_ref"])
-    network_created = next((row for row in reversed(state.events(directory / "lifecycle.jsonl"))
+    network_created = next((row for row in reversed(state.since_removal(directory))
                             if row["event"] == "network_created"), None)
     network_id = network_created.get("network_id") if network_created else None
     expected_networks = {names["network"]: network_identity(names["network"], run_id, network_id)}
