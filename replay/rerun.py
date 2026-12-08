@@ -12,7 +12,7 @@ from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
 from replay.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
-from shared import paths
+from shared import clock, paths
 from shared.refusals import refuse
 
 
@@ -192,6 +192,15 @@ def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> 
     return first
 
 
+def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int) -> int:
+    """The memory limit of the stages of a replay of `contracts` contracts over [first_ns, end_ns) with about `fills`
+    fills: a research replay's of that size (replay.history.reservation), not the workstation's whole stage limit
+    (#4929)."""
+    from replay import history
+    months = len(clock.month_names(first_ns // MILLISECOND_NS, end_ns // MILLISECOND_NS))
+    return history.reservation(contracts, contracts * months, fills)
+
+
 def _refusals(output: Path) -> set[str]:
     """The codes of the runtime failures a replay directory recorded (engine.execution_failure)."""
     from ledger import problems
@@ -241,10 +250,11 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
 def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Mapping[str, list[list]], source: bytes,
                        entry_class: str, image_ref: str, symbols: list[str], start: int, end: int, leverage: str,
                        starting_balance: str, output: Path, name: str,
-                       timeout: float | None, existing: bool = False, memory: int | None = None) -> tuple[Path, dict, dict]:
+                       timeout: float | None, existing: bool = False) -> tuple[Path, dict, dict]:
     """(the new temporary directory, the replay's status, the comparison): the run's source replayed into
-    `output`/replay on the warm-up the run received, and `run` compared with it against the `archived` minutes, the
-    contract terms at `market_day`, the warm-up and metrics the archive gives and the fees the market assumes."""
+    `output`/replay on the warm-up the run received, its stages limited as a replay of its contracts, window and the
+    run's fills (stage_memory), and `run` compared with it against the `archived` minutes, the contract terms at
+    `market_day`, the warm-up and metrics the archive gives and the fees the market assumes."""
     from market import files, instrument
     opened = files.open_market(market, "reader")
     replay_terms = {symbol: instrument.terms(opened, market_day, symbol) for symbol in symbols}
@@ -264,6 +274,8 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     if not existing:  # a preliminary comparison made its directory for its market (replay.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
+    memory = stage_memory(len(symbols), history_start(start, received), end,
+                          sum(event.get("type") == "OrderFilled" for event in run.get("events") or []))
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
                                        leverage, starting_balance, output / "replay", name, timeout, received, memory)
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,

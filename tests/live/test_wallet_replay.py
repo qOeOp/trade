@@ -116,8 +116,8 @@ class WalletReplayTests(unittest.TestCase):
         from pathlib import Path
         import tempfile
         from ledger import db, metrics, strategies
-        from live import compare, daily, state
-        from replay import entry
+        from live import daily, state
+        from replay import entry, rerun
         from shared import clock
         root = Path(tempfile.mkdtemp())
         window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
@@ -128,14 +128,15 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
                 patch.object(metrics, "load_run", lambda *_: stored), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
-                patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01"},
-                                                                     ["--symbols", "AUSDT", "BUSDT", "--leverage", "3"])), \
+                patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01",
+                                                                      "symbols": ["AUSDT", "BUSDT"]},  # a pool's, too
+                                                                     ["--universe", "pool", "--leverage", "3"])), \
                 patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
         # Two contracts over two months with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
         self.assertEqual(replayed.call_args.kwargs["memory"],
-                         compare.stage_memory(2, clock.moment_ns(window["input_start"]),
+                         rerun.stage_memory(2, clock.moment_ns(window["input_start"]),
                                               clock.moment_ns(window["trade_end"]), 40))
 
     def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
