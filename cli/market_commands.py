@@ -290,8 +290,9 @@ COMMANDS = [
         "--status marked running at the start and rewritten after every "
         "round",
         "nothing until stopped; one JSON line per round on stdout, as written to --status: at, last_closed_day, "
-        "kinds {bars {scope}, metrics, quotes, trades {contract}, klines {interval, * for the whole kind}: state (caught_up, waiting, lagging: still missing "
-        "3 days after it closed, stopped, unknown), refusal, retry, rows; bars through; metrics "
+        "kinds {bars {scope}, metrics, quotes, trades {contract}, klines {interval, * for the whole kind}: state "
+        "(caught_up, waiting, lagging: still missing 3 days after it closed, stopped, unknown), refusal, retry, rows; "
+        "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
         "process restarts); quotes and trades next_month, skipped, filled}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
