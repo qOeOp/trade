@@ -94,10 +94,11 @@ def build_instrument(symbol: str, terms: dict, price_precision: int, native_id: 
         raise refuse("UNSUPPORTED_QUOTE", f"{symbol} does not settle in {QUOTE}", missing=(symbol,))
     usdt = Currency.from_str(QUOTE)
     base_currency = Currency.from_str(symbol.removesuffix(QUOTE))
-    # A current tick of 0.10 shares its decimals with history on the 0.01 grid; Nautilus skips any fill
-    # off the instrument's grid, so prices off the terms' grid take the finest step their precision allows
-    as_written = on_grid and decimals(terms["price_increment"]) == price_precision
-    increment = terms["price_increment"] if as_written else format(Decimal(1).scaleb(-price_precision), "f")
+    # On the terms' grid the instrument trades on their tick, written at the price precision (a tick of 0.1 over
+    # history needing two decimals is 0.10). Nautilus skips any fill off the instrument's grid, so prices off it take
+    # the finest step their precision allows: a current tick of 0.10 over history on the 0.01 grid steps 0.01.
+    quantum = Decimal(1).scaleb(-price_precision)
+    increment = format(Decimal(terms["price_increment"]).quantize(quantum) if on_grid else quantum, "f")
     size = terms["size_increment"]
 
     def optional(key, kind):
