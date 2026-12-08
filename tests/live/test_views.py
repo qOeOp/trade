@@ -156,6 +156,11 @@ class LiveViewTests(LiveViewFixture):
         self.native("position", native={"type": "PositionClosed", "position_id": "old", "signed_qty": 0})
         order("stop", "OrderInitialized", order_side="SELL", order_type="STOP_MARKET", trigger_price="3000")
         order("stop", "OrderAccepted")
+        order("limit", "OrderInitialized", order_side="BUY", order_type="LIMIT", quantity="0.002")
+        order("limit", "OrderFilled", last_qty="0.001")  # filled in part: still working at Binance
+        order("whole", "OrderInitialized", order_side="BUY", order_type="LIMIT", quantity="0.002")
+        order("whole", "OrderFilled", last_qty="0.001")
+        order("whole", "OrderFilled", last_qty="0.001")
         self.native("position", native={"type": "PositionOpened", "position_id": "eth", "signed_qty": 0.1})
         for n in range(6):
             order(f"o{n}", "OrderInitialized", order_side="BUY")
@@ -166,7 +171,8 @@ class LiveViewTests(LiveViewFixture):
             views._READS.clear()
             result = views.run_view(self.root, self.run_id)
         self.assertEqual([(row.get("client_order_id"), row["event_type"]) for row in result["orders"]],
-                         [("stop", "OrderInitialized"), ("stop", "OrderAccepted"), ("o4", "OrderCanceled"),
+                         [("stop", "OrderInitialized"), ("stop", "OrderAccepted"), ("limit", "OrderInitialized"),
+                          ("limit", "OrderFilled"), ("o4", "OrderCanceled"),
                           ("o5", "OrderInitialized"), ("o5", "OrderCanceled")])
         self.assertEqual(result["orders"][0]["order_type"], "STOP_MARKET")
         self.assertEqual([(row["position_id"], row["event_type"]) for row in result["positions"]],

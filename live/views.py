@@ -147,7 +147,8 @@ class _Read:
     number: int
     kept: list
     latest: dict
-    entities: dict  # each order or position not ended yet: its latest row and the latest carrying each SHOWN fact
+    entities: dict  # each order or position not ended yet: its latest row and the latest carrying each SHOWN fact,
+    # and an order's quantity filled so far
     fills: dict  # fills per UTC day of their ts_event, each counted once, in the whole journal
 
 
@@ -172,7 +173,7 @@ def _journal(path: Path, stream, info):
         if stream.read(len(last.tail)) == last.tail:
             read = _Read(last.identity, last.size, last.digest.copy(), last.tail, last.number, list(last.kept),
                          {key: deque(queue, maxlen=MAX_MINUTES) for key, queue in last.latest.items()},
-                         {key: dict(facts) for key, facts in last.entities.items()}, dict(last.fills))
+                         {key: {**facts, "": dict(facts[""])} for key, facts in last.entities.items()}, dict(last.fills))
     if read is None:
         stream.seek(0)
         read = _Read((info.st_dev, info.st_ino), 0, hashlib.sha256(), b"", 0, [], {}, {}, {})
@@ -201,7 +202,7 @@ def _journal(path: Path, stream, info):
         while len(_READS) > READS_KEPT:  # the least recently read journal goes first
             del _READS[next(iter(_READS))]
     kept = {number: row for number, row in read.kept + [item for queue in read.latest.values() for item in queue]
-            + [item for facts in read.entities.values() for item in facts.values()]}
+            + [item for entity in read.entities.values() for item in entity[""].values()]}
     return read.size, read.digest.copy(), sorted(kept.items(), key=lambda item: item[0]), dict(read.fills)
 
 
@@ -221,13 +222,27 @@ def _entity(read: _Read, row: dict) -> None:
     if not isinstance(owner, str):
         return
     key = (row["run_id"], row["event"], owner)
-    if native.get("type") in ENDED:
-        read.entities.pop(key, None)
-        return
-    facts = read.entities.setdefault(key, {})
+    entity = read.entities.setdefault(key, {"": {}, "filled": Decimal(0)})
     for fact in ("", *SHOWN):
         if fact == "" or fact in native:
-            facts[fact] = (read.number, row)
+            entity[""][fact] = (read.number, row)
+    if _ended(native.get("type"), entity, _number(native.get("last_qty")),
+              _number(entity[""].get("quantity", (0, {}))[1].get("native", {}).get("quantity"))):
+        read.entities.pop(key, None)
+
+
+def _number(value) -> Decimal | None:
+    parsed = _decimal(value)
+    return Decimal(parsed) if parsed is not None else None
+
+
+def _ended(event_type, entity: dict, last_qty: Decimal | None, quantity: Decimal | None) -> bool:
+    """Whether an order's or position's latest event ends it. A fill ends an order only once its fills reach its
+    quantity: a limit order filled in part still works at Binance. Without both quantities a fill ends it."""
+    if event_type != "OrderFilled":
+        return event_type in ENDED
+    entity["filled"] += last_qty or 0
+    return last_qty is None or quantity is None or entity["filled"] >= quantity
 
 
 def _row(line: bytes) -> dict:
@@ -340,6 +355,8 @@ def _native_rows(rows, sample: _Sample, kind: str):
     allowed = ORDER_EVENTS if kind == "order" else POSITION_EVENTS
     owner = "client_order_id" if kind == "order" else "position_id"
     latest: dict[str, dict[str, int]] = {}
+    ended: dict[str, bool] = {}
+    filled: dict[str, dict] = {}
     result = []
     for index, row in enumerate(rows):
         native = row.get("native")
@@ -370,10 +387,14 @@ def _native_rows(rows, sample: _Sample, kind: str):
         # are event rows; never sum fills or synthesize current order/position state.
         result.append(item)
         if item.get(owner) is not None:
-            latest.setdefault(item[owner], {}).update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
+            found = latest.setdefault(item[owner], {})
+            found.update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
+            quantity = result[found["quantity"]].get("quantity") if "quantity" in found else None
+            ended[item[owner]] = _ended(item["event_type"], filled.setdefault(item[owner], {"filled": Decimal(0)}),
+                                        _number(item.get("last_qty")), _number(quantity))
     # A run never ends: an order or position not ended keeps, beyond the last rows, its latest row and the latest
     # carrying each fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none.
-    kept = {i for found in latest.values() if result[found[""]]["event_type"] not in ENDED for i in found.values()}
+    kept = {i for name, found in latest.items() if not ended[name] for i in found.values()}
     return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i in kept]
 
 
