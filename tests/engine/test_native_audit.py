@@ -17,7 +17,7 @@ import pandas as pd
 
 from engine.audit import audit, audit_main, event_report_findings, live_fill_changes, uncovered_intervals
 from engine.protection import ALLOWANCE_NS as BAR_NS
-from tests.helpers import write_csv
+from tests.engine.helpers import write_csv
 
 
 START = "2026-01-01 00:00:00+00:00"

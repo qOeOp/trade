@@ -27,7 +27,8 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_patch, paper_start, refused
+from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_patch, paper_start
+from tests.helpers import refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
 

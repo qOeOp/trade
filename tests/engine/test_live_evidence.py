@@ -29,7 +29,7 @@ from engine.strategy import Metrics, metrics_data_type
 from tests.engine import test_fill_model as fixture
 from tests.engine.test_live import SOURCE
 from tests.engine.test_live_venue import MARKET_DAY
-from tests.helpers import READ_WAIT_S
+from tests.engine.helpers import READ_WAIT_S
 
 MINUTE_NS = 60_000_000_000
 HOUR_NS = 3600 * 10**9

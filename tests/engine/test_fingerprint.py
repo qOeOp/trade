@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from engine.compare import report_fingerprint
-from tests.helpers import write_csv
+from tests.engine.helpers import write_csv
 
 
 DAY1, DAY2 = 1736294400000000000, 1736380800000000000
