@@ -27,10 +27,17 @@ function map(answer: Answer): void {
   else readings.set({ ...readings.get(), error: body?.message ?? (answer ? `HTTP ${answer.status}` : "The page's server did not answer.") });  // the last ones stay
 }
 
-let poll: Poll | null = null;
-/** Reads now and every 10 s while the page is visible and `on` was the last said. */
+let poll: Poll | null = null, followers = 0;
+/** Reads now and every 10 s while the page is visible and someone follows: each `true` adds a follower and reads now,
+ *  each `false` removes one, and the poll stops only when none is left (the phone's shell and its Run paper sheet
+ *  both follow, #4985). */
 export function followReadings(on: boolean): void {
-  if (!on) poll?.stop();
-  else if (poll) void poll.read();
+  if (!on) {
+    followers = Math.max(0, followers - 1);
+    if (followers === 0) poll?.stop();
+    return;
+  }
+  followers += 1;
+  if (poll) void poll.read();
   else poll = polled("/api/readings", 10_000, map);
 }
