@@ -1,4 +1,4 @@
--- Research ledger schema, generation 2 (ledger.db.SCHEMA_VERSION). Applied once by `ledger.init` on the
+-- Research ledger schema, generation 3 (ledger.db.SCHEMA_VERSION). Applied once by `ledger.init` on the
 -- research branch. Until 1.0 a later schema starts a new ledger and migrates no data (AGENTS.md); within a
 -- generation a changed reading is recomputed by reseal.
 --
@@ -319,7 +319,6 @@ CREATE TABLE trial_capture (
   -- shape; no run row holds it.
   table_hashes JSON NULL,
   op_id VARCHAR(160) NOT NULL UNIQUE,
-  created_at DATETIME(6) NOT NULL,
   FOREIGN KEY (trial_id) REFERENCES trial (trial_id),
   CHECK ((native_state = 'exited') = (native_exit_code IS NOT NULL)),
   CHECK (audit_state IS NOT NULL OR audit_exit_code IS NULL),
@@ -457,7 +456,6 @@ CREATE TRIGGER research_registration_created BEFORE INSERT ON research_registrat
 CREATE TRIGGER validation_registration_created BEFORE INSERT ON validation_registration FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER trial_created BEFORE INSERT ON trial FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER source_review_created BEFORE INSERT ON source_review FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
-CREATE TRIGGER trial_capture_created BEFORE INSERT ON trial_capture FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER judgment_created BEFORE INSERT ON judgment FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 -- A run's seal order and time come from the server.
 CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET
