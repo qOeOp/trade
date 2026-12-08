@@ -291,3 +291,21 @@ test("the readings' head moves the line index there, which is how a phone (no gr
     assert.deepEqual(read, wanted, search || "a page at the head");
   }
 });
+
+test("the readings poll stops only when its last follower leaves (#4985)", async () => {
+  const { createContext } = await import("node:vm");
+  const calls = [];
+  const { followReadings } = await loader({ context: createContext({ window: { location: { search: "" } }, URLSearchParams }), sources: ["state/researchReadings"], stubs: {
+    "lib/polled": { polled: () => { calls.push("start"); return { read: () => { calls.push("read"); }, stop: () => { calls.push("stop"); } }; } },
+    "state/atom": { atom: (value) => ({ get: () => value, set: (next) => { value = next; } }), useAtom: empty },
+    "state/researchLines": { readResearchLines: () => Promise.resolve() },
+  } }).namespace("state/researchReadings.ts");
+  followReadings(true);   // the phone's shell
+  followReadings(true);   // its Run paper sheet opens
+  followReadings(false);  // and closes
+  assert.deepEqual(calls, ["start", "read"], "the shell still follows");
+  followReadings(false);
+  followReadings(false);  // a stray stop never goes below none
+  followReadings(true);
+  assert.deepEqual(calls, ["start", "read", "stop", "stop", "read"]);
+});
