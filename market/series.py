@@ -126,15 +126,11 @@ def _held_twice(parts: list[pa.Table], start_ms: int, end_ms: int) -> tuple[pa.T
 def _merge(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int = MINUTE) -> pa.Table:
     """One sorted run without duplicates in [start_ms, end_ms); a kline held twice must agree on every field.
     Parts carry a `source` column; of equal duplicates the earlier source is kept."""
-    table, same, differ = _held_twice(parts, start_ms, end_ms)
-    if len(same):
-        if differ:
-            differs = sorted(differ)
-            raise refuse("SOURCE_CONFLICT", f"{label}: sources disagree at open_time {differs[:5]}",
-                         missing=tuple(str(item) for item in differs[:5]))
-        keep = np.ones(table.num_rows, bool)
-        keep[same + 1] = False
-        table = table.filter(pa.array(keep))
+    table, differ = _once(parts, start_ms, end_ms)
+    if differ:
+        differs = sorted(differ)
+        raise refuse("SOURCE_CONFLICT", f"{label}: sources disagree at open_time {differs[:5]}",
+                     missing=tuple(str(item) for item in differs[:5]))
     if table.num_rows:
         opens = table["open_time"].to_numpy()
         bad = (table["close_time"].to_numpy() != opens + step - 1) | (opens % step != 0)
@@ -155,40 +151,99 @@ def _rest(price_type: str, symbol: str, start_ms: int, end_ms: int, trading: boo
         raise
 
 
-def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest) -> list[pa.Table]:
-    """The archive parts with each kline the monthly and daily archives hold differently (#5091: either one can be
-    wrong) replaced by public REST's row, which must equal one of the two: REST gives what Paper and Live receive.
-    SOURCE_CONFLICT when REST holds neither."""
-    _, _, differ = _held_twice(parts, start_ms, end_ms)
-    if not differ:
+def _once(parts: list[pa.Table], start_ms: int, end_ms: int) -> tuple[pa.Table, dict]:
+    """The parts as one sorted table, a kline held twice kept once (the earlier source's), and the klines held
+    differently (`_held_twice`)."""
+    table, same, differ = _held_twice(parts, start_ms, end_ms)
+    keep = np.ones(table.num_rows, bool)
+    keep[same + 1] = False
+    return table.filter(pa.array(keep)), differ
+
+
+def _flat(table: pa.Table) -> np.ndarray:
+    """Rows that are flat (high equal to low) with zero volume: what Binance's archives hold for a minute without
+    trades, and on some incident days for minutes with trades (#5096)."""
+    if not table.num_rows:
+        return np.zeros(0, bool)
+    return (pc.equal(pc.cast(table["volume"], pa.float64()), 0.0).to_numpy(zero_copy_only=False)
+            & pc.equal(pc.cast(table["high"], pa.float64()), pc.cast(table["low"], pa.float64()))
+            .to_numpy(zero_copy_only=False))
+
+
+def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest,
+             placeholders: np.ndarray | None = None) -> list[pa.Table]:
+    """The archive parts with the klines public REST settles replaced by its row, which Paper and Live receive: one
+    the monthly and daily archives hold differently (#5091: either one can be wrong), where REST must equal one of
+    the two (SOURCE_CONFLICT when it holds neither), and a flat zero-volume one at a placeholder minute (#5096,
+    `placeholder_minutes`), which keeps the archive row when REST holds none."""
+    table, differ = _once(parts, start_ms, end_ms)
+    opens = table["open_time"].to_numpy()
+    flat = opens[_flat(table) & np.isin(opens, placeholders if placeholders is not None else [])].tolist()
+    wanted = {*differ, *flat}
+    at = sorted(wanted)
+    if not at:
         return parts
     runs: list[list[int]] = []
-    at = sorted(differ)
     for opened in at:
         if runs and runs[-1][1] == opened:
             runs[-1][1] = opened + step
         else:
             runs.append([opened, opened + step])
-    answered = {row["open_time"]: row for a, b in runs for row in rest(a, b).to_pylist()}
-    unsettled = [opened for opened in at if opened not in answered or not any(_same_row(answered[opened], row)
-                                                                            for row in differ[opened])]
+    answered = {row["open_time"]: row for a, b in runs for row in rest(a, b).to_pylist() if row["open_time"] in wanted}
+    unsettled = [opened for opened in sorted(differ) if opened not in answered
+                 or not any(_same_row(answered[opened], row) for row in differ[opened])]
     if unsettled:
         raise refuse("SOURCE_CONFLICT", f"{label}: the monthly and daily archives disagree and REST holds neither at "
                      f"open_time {unsettled[:5]}", missing=tuple(str(item) for item in unsettled[:5]))
-    drop = pa.array(at, pa.int64())
+    if not answered:
+        return parts
+    drop = pa.array(sorted(answered), pa.int64())
     kept = [part.filter(pc.invert(pc.is_in(part["open_time"], value_set=drop))) for part in parts]
-    return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in at]), 2)]
+    return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in sorted(answered)]), 2)]
+
+
+def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -> dict:
+    """market.flat_minutes: of one contract's LAST minutes in [start_ms, end_ms) as its monthly and daily archives
+    hold them (no REST asked), the first and last held minute, the count held and the flat zero-volume minutes."""
+    kind = sources.KIND_OF["LAST"]
+    parts = [_tagged(archive_table(path, period, *_bounds(period)), 0) for period, path in sources.monthly_archives(
+        archive_cache, kind, symbol, "1m", clock.month_names(start_ms, end_ms)).items()]
+    parts += [_tagged(archive_table(path, day, *_bounds(day)), 1)
+              for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(start_ms, end_ms)).items()]
+    table, _ = _once(parts, start_ms, end_ms)
+    opens = table["open_time"].to_numpy()
+    return {"symbol": symbol, "first": int(opens[0]) if len(opens) else None,
+            "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)]}
+
+
+PLACEHOLDER_SHARE = 0.2  # incident minutes measured 100% of the liquid contracts flat, ordinary months at most 8%
+LIQUID_SHARE = 0.01  # a contract flat in fewer than 1% of its held minutes trades every minute in ordinary times
+
+
+def placeholder_minutes(found: list[dict]) -> np.ndarray:
+    """market.placeholder_minutes: the minutes at which at least PLACEHOLDER_SHARE of the liquid contracts holding
+    them (`flat_minutes` of each, flat in fewer than LIQUID_SHARE of their minutes) are flat with zero volume: an
+    exchange incident's placeholders, not a market without trades (#5096)."""
+    liquid = [item for item in found if item["held"] and len(item["flat"]) < LIQUID_SHARE * item["held"]]
+    if not liquid:
+        return np.empty(0, np.int64)
+    times, counts = np.unique(np.concatenate([item["flat"] for item in liquid]), return_counts=True)
+    firsts, lasts = np.sort([item["first"] for item in liquid]), np.sort([item["last"] for item in liquid])
+    holding = np.searchsorted(firsts, times, "right") - np.searchsorted(lasts, times, "left")
+    return times[counts >= PLACEHOLDER_SHARE * holding]
 
 
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
-                  trading: bool, interval: str = "1m") -> tuple[pa.Table, list[tuple[int, int]], dict]:
+                  trading: bool, interval: str = "1m", placeholders: np.ndarray | None = None
+                  ) -> tuple[pa.Table, list[tuple[int, int]], dict]:
     """market.stitch_series: (kline table, gap intervals, rows taken per source) of one series of `interval` in
     [start_ms, end_ms).
 
     `resumed`: start_ms continues stored minutes, so gaps count from it; otherwise from the first minute
     any source holds. `trading`: the contract still trades, so minutes up to end_ms are expected;
     otherwise up to the last minute any source holds. The edges outside the held minutes are asked of
-    every source too: a listing or delisting month answers nothing there and reports no gap.
+    every source too: a listing or delisting month answers nothing there and reports no gap. `placeholders`: the
+    month's placeholder minutes (`placeholder_minutes`); a flat zero-volume minute there is public REST's.
     """
     if price_type not in PRICE_TYPES:
         raise refuse("PRICE_TYPE_UNKNOWN", f"price type {price_type!r} is neither LAST nor MARK",
@@ -220,7 +275,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         # Both minute archives, every day: on some days one of them is wrong, and REST settles which (#5091).
         add_days(_days(start_ms, end_ms))
         parts[:] = _settled(parts, start_ms, end_ms, label, step,
-                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
+                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval), placeholders)
     else:
         add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label, step)
