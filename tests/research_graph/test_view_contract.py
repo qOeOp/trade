@@ -9,14 +9,12 @@ import copy
 import json
 from pathlib import Path
 import re
-import sys
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ide"))
+from research_graph import layout
+from tests.research_graph.test_research_graph import GRAPH
 
-from research_graph import layout  # noqa: E402
-from tests.research_graph.test_research_graph import GRAPH  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 TYPES = ROOT / "ide" / "web" / "src" / "model" / "types.ts"
 WIDGETS = {"summary": "SummaryWidget", "lineage": "LineageWidget", "progress": "ProgressWidget",
