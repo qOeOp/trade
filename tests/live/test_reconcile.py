@@ -196,7 +196,6 @@ class ReconciliationTests(unittest.TestCase):
         self.assertEqual((len(started), started[0].is_alive()), (1, False), "one check, which answered both")
         self.assertEqual([self.reconciliation.view(key)["state"] for key in (first, second)], ["reconciled"] * 2)
 
-
     def test_a_newly_asked_key_is_answered_before_keys_due_again(self):
         """#5000: every answered key is due again at each read; a key asked now must not wait behind them."""
         order = []
@@ -209,6 +208,7 @@ class ReconciliationTests(unittest.TestCase):
         asked.view("new")
         asked.check(self.config)
         self.assertEqual(order, ["new", "older-still", "old"])
+
 
 class CompareOneTests(unittest.TestCase):
     """live paper-compare, the comparison container's command: one run, its own working directory, removed after."""
