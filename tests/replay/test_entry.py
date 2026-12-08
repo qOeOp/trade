@@ -78,6 +78,18 @@ class StagingTests(unittest.TestCase):
                        {"identity": {"export_content_sha256": "d" * 64}}, list(RUNNER_ARGV), None, 1, market={})
         self.assertEqual(bound.get("build_revision"), "b" * 40)
 
+    def test_a_failed_json_write_keeps_the_previous_file_and_leaves_no_temporary(self):
+        """#5041: _write_json delegates to shared.files.atomic_write so a failed write cleans up its temporary
+        and a successful write fsyncs the parent directory."""
+        workdir = tempdir(self.addCleanup)
+        path = workdir / "process.json"
+        with patch.object(os, "fsync", wraps=os.fsync) as fsync:
+            entry._write_json(path, {"stage": "old"})
+        self.assertEqual(fsync.call_count, 2)
+        with patch.object(os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            entry._write_json(path, {"stage": "new"})
+        self.assertEqual((json.loads(path.read_text("utf-8")), os.listdir(workdir)), ({"stage": "old"}, ["process.json"]))
+
 
 class ProblemTests(unittest.TestCase):
     """Invalidity reasons come from exit codes, files and structured fields, each listed on its own."""
