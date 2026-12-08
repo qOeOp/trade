@@ -111,6 +111,13 @@ class CaptureTests(LedgerCase):
         self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, EXITED, DONE)),
                          "BUNDLE_EXISTS")
 
+    def test_a_capture_sealed_without_table_hashes_is_no_replay_of_one_with_them(self):
+        workdir = self.workdir({"native.stdout.txt": b"ran\n", problems.FINGERPRINT_RESULT: b'{"fills": "a"}'})
+        trial_id = self.trial(workdir)
+        self.seal(trial_id, workdir)
+        self.assertEqual(self.refused(lambda: execution.seal_capture(self.conn, trial_id, workdir, EXITED, DONE,
+                                                                     table_hashes=True)), "BUNDLE_EXISTS")
+
     def test_a_batched_read_refuses_only_the_trial_whose_stored_bytes_fail_their_hash(self):
         kept, broken = (self.workdir({"native.stdout.txt": text}) for text in (b"kept\n", b"broken\n"))
         kept_id, broken_id = self.trial(kept), self.trial(broken)

@@ -161,7 +161,7 @@ def delete_paper_run(profile: db.LedgerProfile, paper_id: int) -> dict:
             raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed; stop or seal it first",
                          missing=(str(paper_id),))
         (count,), = c.rows("SELECT COUNT(*) FROM paper_file WHERE paper_id = %s", (paper_id,))
-        for table in ("paper_file", "paper_seal", "paper_run"):
+        for table in db.PAPER_DELETED:
             c.rows(f"DELETE FROM {table} WHERE paper_id = %s", (paper_id,))
         return {"files_deleted": count}
 

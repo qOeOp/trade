@@ -203,9 +203,6 @@ class Recorder(DataActor):
         session = paper_journal.SESSION
         record_kline_events()
         self._protection()
-        if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
-            with session.callback():
-                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(session.refused))
         if not STOP.is_set():
             try:
                 session.backend.health()
@@ -215,8 +212,6 @@ class Recorder(DataActor):
                 journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
                 request_stop("PAPER_CACHE_UNAVAILABLE")
                 return  # the next tick runs the stop sequence
-        if self.delisting and session.ready and not STOP.is_set():
-            self.delisting.tick(lambda source, status: source._status_handed(status))
         if not session.ready and not STOP.is_set() and (
                 session.refused or time.monotonic() >= session.restore_deadline):
             # A refusal by the disk stops the run as the journal's failure (paper_journal.disk), not out of the timer.
@@ -231,6 +226,11 @@ class Recorder(DataActor):
             journal("refusal", code=code, subscriptions=subscriptions)
             request_stop(code)
             return  # the next tick runs the stop sequence
+        if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
+            with session.callback():
+                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(session.refused))
+        if self.delisting and session.ready and not STOP.is_set():
+            self.delisting.tick(lambda source, status: source._status_handed(status))
         if session.held and session.ready and not STOP.is_set() and not self.cache.positions_open():
             request_stop("HELD_FLAT")  # the held run's positions are closed: it ends (engine.paper_session, held)
             return  # the next tick runs the stop sequence, which cancels what is left

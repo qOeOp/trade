@@ -287,9 +287,12 @@ def _ledger_tables(cursor, database: str, accounts: dict, holds: str = "research
     ledger_accounts(cursor, database, accounts, holds)
 
 
+PAPER_DELETED = ("paper_file", "paper_seal", "paper_run")  # in the order `paper delete` removes a run's rows
+
+
 def ledger_accounts(cursor, database: str, accounts: dict, holds: str = "research") -> None:
     """The writer and reader accounts of a database, their grants and the writer's branch. A Paper
-    database's writer may also DELETE (`paper delete` removes a sealed run's records)."""
+    database's writer may also DELETE from the tables `paper delete` removes a sealed run's records from."""
     writer, reader = accounts["writer"]["user"], accounts["reader"]["user"]
     cursor.execute(f"CREATE USER '{writer}'@'%%' IDENTIFIED BY %s", (accounts["writer"]["password"],))
     cursor.execute(f"CREATE USER '{reader}'@'%%' IDENTIFIED BY %s", (accounts["reader"]["password"],))
@@ -297,7 +300,9 @@ def ledger_accounts(cursor, database: str, accounts: dict, holds: str = "researc
     # replaceable reading per run (Dolt 2.7.2 grants per table, not per column); no database-wide EXECUTE (it
     # would allow reset, tagging and branching), only DOLT_COMMIT by name. Known limit (measured on Dolt 2.7.2):
     # DOLT_COMMIT itself still accepts --amend and --date from the writer; `ledger review` finds it.
-    cursor.execute(f"GRANT SELECT, INSERT{', DELETE' if holds == 'paper' else ''} ON `{database}`.* TO '{writer}'@'%'")
+    cursor.execute(f"GRANT SELECT, INSERT ON `{database}`.* TO '{writer}'@'%'")
+    for table in PAPER_DELETED if holds == "paper" else ():
+        cursor.execute(f"GRANT DELETE ON `{database}`.{table} TO '{writer}'@'%'")
     cursor.execute(f"GRANT UPDATE ON `{database}`.ledger_head TO '{writer}'@'%'")
     if holds == "research":
         cursor.execute(f"GRANT UPDATE ON `{database}`.run_reading TO '{writer}'@'%'")
@@ -549,8 +554,9 @@ def sql_error(exc: pymysql.MySQLError, operation_id: str | None = None, statemen
 
 
 def _commit_of(conn: LedgerConnection, table: str, op_id: str, key: str = "op_id") -> str | None:
-    found = conn.rows(f"SELECT to_commit FROM `dolt_diff_{table}` WHERE `to_{key}` = %s AND diff_type = 'added' "
-                      "LIMIT 1", (op_id,))
+    # added by an INSERT, or modified by an UPDATE that wrote the operation ID (trials.reseal_reading)
+    found = conn.rows(f"SELECT to_commit FROM `dolt_diff_{table}` WHERE `to_{key}` = %s AND diff_type IN ('added', "
+                      "'modified') LIMIT 1", (op_id,))
     return found[0][0] if found else None
 
 

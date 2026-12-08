@@ -635,27 +635,29 @@ class PauseTests(unittest.TestCase):
 
     def test_an_entry_waiting_when_the_recovery_is_refused_is_not_sent(self):
         """Once the recovery is refused nothing more is sent (engine.paper_session.Session.submitted): the tick that
-        journals the refusal sends no entry whose terms read is done either."""
-        for why in ("an order cannot wait for T", None):
-            with self.subTest(why):
+        journals the refusal sends no entry whose terms read is done either, nor one that finds the cache dead or a
+        contract breached (#5014)."""
+        cases = (("an order cannot wait for T", None, None, ["refusal", "entry_not_sent", "stop_requested"]),
+                 (None, CacheUnavailable("gone"), None, ["refusal"]),
+                 (None, None, ("TRADES_NOT_SERVED", ["R1"]), ["refusal"]),
+                 (None, None, None, []))
+        for why, dead, breach, journalled in cases:
+            with self.subTest(why or dead or breach):
                 paper_journal.STOP.clear()
-                session = SimpleNamespace(backend=mock.Mock(), ready=not why, refused=why, held=False,
-                                          supported=True, holding=False, saved={"sources": {}}, callback=nullcontext, try_cut=mock.Mock())
+                session = SimpleNamespace(backend=mock.Mock(**{"health.side_effect": dead}), ready=not why, refused=why,
+                                          held=False, supported=True, holding=False, saved={"sources": {}},
+                                          callback=nullcontext, try_cut=mock.Mock())
                 send = mock.Mock()
                 entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock())
                 entry.reading.changed = []
                 entry.reading.done.set()
                 with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
+                        mock.patch.object(paper.strategy_runtime, "breaches", return_value=breach), \
                         mock.patch.object(paper.checkpoint, "dirty"):
                     self.recorder.on_stop_timer(None)
-                kinds = [call.args[0] for call in journal.call_args_list]
-                if why:
-                    send.assert_not_called()
-                    self.assertEqual(kinds, ["entry_not_sent", "refusal", "stop_requested"])
-                else:
-                    send.assert_called_once_with()
-                    self.assertEqual(kinds, [])
+                self.assertEqual([call.args[0] for call in journal.call_args_list], journalled)
+                self.assertEqual(send.call_count, 0 if why or dead or breach else 1)
 
     def test_a_stop_cancels_past_the_gate_on_the_sources_commands(self):
         """A STOP that comes before a refused back-fill's refusal is journalled still cancels: the runner's cancel is
