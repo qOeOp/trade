@@ -72,7 +72,7 @@ def prepare(*args, scope, **kwargs):
     from live import runs
     with scope.serialized(args[0]) as root:
         scope.admit_locked(root)
-        bound = inspect.signature(runs.prepare_locked).bind(root, *args[1:], **kwargs).arguments
+        bound = inspect.signature(runs.stage).bind(root, *args[1:], **kwargs).arguments
         prior = runs.prepared_locked(root, bound["run_id"], bound["request_id"], bound["candidate"], bound["symbols"],
                                      bound["credential_ref"], **{name: bound[name] for name in (
                                          "environment", "drawdown_brake", "duration_seconds", "memory", "leverage")})

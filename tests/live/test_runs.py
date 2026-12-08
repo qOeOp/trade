@@ -727,7 +727,7 @@ class LiveCustodyTests(LiveFixture):
             self.prepare_patches(stack, self.ORIGIN)
             with patch.object(state, "write_new", side_effect=crash), self.assertRaises(SystemExit):
                 self.again()
-            directory, staging = state.directory(self.root, "conflict"), self.root / "staging" / "conflict"
+            directory, [staging] = state.directory(self.root, "conflict"), list((self.root / "staging").iterdir())
             self.assertFalse(os.path.lexists(directory))  # nothing a listing, release check or launch reads
             self.assertTrue((staging / "inputs" / "strategy.py").exists())
             manifest = self.again()

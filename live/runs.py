@@ -425,7 +425,7 @@ def prepared_locked(root: Path, run_id: str, request_id: str, candidate: str, sy
     return prior
 
 
-def _clear_staging(staging: Path) -> None:
+def clear_staging(staging: Path) -> None:
     """A preparation that stopped before it was published left only inputs: no secret, nothing started."""
     if not os.path.lexists(staging):
         return
@@ -436,22 +436,38 @@ def _clear_staging(staging: Path) -> None:
 
 
 def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
-                    symbols: list[str], universe: bytes, credentials: Path, runtime: str, *,
-                    environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
-                    leverage: str, market_root: Path, credential_ref: str, request_id: str,
-                    rescaled: Callable = lambda *_: []) -> dict:
+                   symbols: list[str], universe: bytes, credentials: Path, runtime: str, **settings) -> dict:
+    """stage and publish_locked under one account lock."""
+    staging = stage(root, run_id, research, research_at, candidate, symbols, universe, credentials, runtime, **settings)
+    try:
+        return publish_locked(root, run_id, staging, credentials)
+    finally:
+        clear_staging(staging)
+
+
+def _staging(root: Path, run_id: str, request_id: str) -> Path:
+    """One request's staging of one run: concurrent preparations of the same run never share one."""
+    return state.private_directory(root / "staging") / f"{run_id}.{hashlib.sha256(request_id.encode()).hexdigest()[:16]}"
+
+
+def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
+          symbols: list[str], universe: bytes, credentials: Path, runtime: str, *,
+          environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
+          leverage: str, market_root: Path, credential_ref: str, request_id: str,
+          rescaled: Callable = lambda *_: []) -> Path:
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
     research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
     run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Everything is written
-    under staging/<run_id>, then renamed into runs/ whole: a preparation cut short is redone by the same request. The
-    control checked the request (configuration.run_config, configuration.symbols) and that no run of `run_id` was
-    published (prepared_locked) under the same account lock."""
+    under the request's staging directory, which publish_locked renames into runs/ whole: a preparation cut short is
+    redone by the same request. Its reads of the ledger, Docker and the control's replays (minutes) take no account
+    lock (#4995): the control checked the request (configuration.run_config, configuration.symbols) and found no run of
+    `run_id` published (prepared_locked), and checks that again under the lock before it publishes."""
     config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
     if not db.COMMIT_HASH.fullmatch(research_at):
         raise state.fail("LIVE_RESEARCH_COMMIT", "Live requires the exact full research commit")
     binding = _credentials(credentials)
-    staging = state.private_directory(root / "staging") / run_id
-    _clear_staging(staging)
+    staging = _staging(root, run_id, request_id)
+    clear_staging(staging)
     try:
         for part in (staging, staging / "inputs", staging / "out", staging / "egress"):
             state.private_directory(part)
@@ -484,14 +500,25 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
         state.append(staging / "lifecycle.jsonl", "prepared", run_id, request_id=request_id,
                      credential_ref=credential_ref)
     except Exception:
-        _clear_staging(staging)
+        clear_staging(staging)
         raise
+    return staging
+
+
+def publish_locked(root: Path, run_id: str, staging: Path, credentials: Path) -> dict:
+    """Rename a staged run into runs/ under the account lock, once no run of `run_id` is published (the caller's
+    prepared_locked) and `credentials`, the environment's selected key read again now, is still the one staged."""
+    manifest = state.read(staging / "inputs" / "manifest.json")
+    _credentials(credentials, manifest["credential_binding"])
     directory = state.directory(root, run_id)
     if not os.path.lexists(directory.parent):
         state.private_directory(directory.parent)
     os.rename(staging, directory)
     state.fsync_parent(staging)
     state.fsync_parent(directory)
+    for other in staging.parent.iterdir():  # other requests' stagings of this run: it is published
+        if other.name.partition(".")[0] == run_id:
+            clear_staging(other)
     return manifest
 
 

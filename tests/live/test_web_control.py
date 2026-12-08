@@ -264,6 +264,34 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertEqual(terms.call_args_list[-1].args, (Path("/unused-market"), ["BTCUSDT"]))
             self.assertEqual(list((self.root / "staging").iterdir()), [])
 
+    def test_a_prepare_reads_the_ledger_and_docker_while_stop_can_take_the_account_lock(self):
+        # #4995: a preparation's reads (minutes) hold no lock STOP waits for; it publishes under the lock.
+        _, saved = self.execute("credential_save", None, {
+            "request_id": "save-unlocked-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
+        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
+                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        body = {"request_id": "prepare-unlocked-one", "run_id": "unlocked", "candidate": "example@2",
+                "symbols": ["BTCUSDT"], "credential_ref": saved["data"]["credential_ref"],
+                "config": dict(configuration.DEFAULTS)}
+        taken = []
+
+        def inspect_runtime(*_):
+            with state.existing(self.root, exclusive=True, blocking=False):
+                taken.append(True)
+            return {}
+        with ExitStack() as stack:
+            self.fake_research(stack, self.origin(), identity)
+            stack.enter_context(patch.object(runs.image, "inspect_runtime", side_effect=inspect_runtime))
+            refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "short of its targets")
+            with patch.object(runs.admission, "unfalsified", side_effect=refusal):
+                status, refused_body = self.execute("prepare", None, {**body, "request_id": "prepare-unlocked-two"})
+            self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
+            status, prepared = self.execute("prepare", None, body)
+        self.assertEqual(status, 200, prepared)
+        self.assertEqual(taken, [True, True])
+        self.assertTrue((state.directory(self.root, "unlocked") / "inputs" / "manifest.json").exists())
+        self.assertEqual(list((self.root / "staging").iterdir()), [])
+
     def test_private_command_uses_fixed_argv_and_stdin_only_and_discards_raw_errors(self):
         fake = {"request_id": "save-command-one", "environment": "live", "api_key": "sentinel-key", "api_secret": "sentinel-secret"}
         completed = type("Completed", (), {"returncode": 1, "stdout": b"", "stderr": b"secret-sentinel"})()

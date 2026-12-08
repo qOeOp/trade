@@ -252,15 +252,39 @@ def _rescaled(config: configuration.Configuration, ref: str, leverage: str):
     return lambda source_sha256, symbols: wallet_replay.ask(config, ref, source_sha256, symbols, leverage)
 
 
-def _prepare(config: configuration.Configuration, root: Path, body: dict, request_id: str) -> None:
-    """Prepare body's run: the candidate at the research head, the chosen contracts, their membership and the run
-    settings, frozen in its manifest. Sent again, a published run is returned as it is (runs.prepared_locked), never
-    read again at a new head."""
+def _stage(config: configuration.Configuration, body: dict, request_id: str) -> Path | None:
+    """Stage body's run before the account lock (runs.stage): the candidate at the research head, the chosen contracts,
+    their membership and the run settings, frozen in its manifest; its reads take minutes and STOP never waits for them
+    (#4995). None when a run of that ID is already published."""
+    settings = {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
+    run_id, ref, candidate, symbols = body["run_id"], body["credential_ref"], body["candidate"], body["symbols"]
+    with state.existing(config.root) as root:  # shared: names the run and its key only
+        if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
+            return None
+        path = credentials.prepare_path_locked(root, settings["environment"], ref)
+    research = _profile(config)
+    with db.read_as_of(research) as reader:
+        research_at = reader.resolved_commit
+    return runs.stage(root, run_id, research, research_at, candidate, symbols, _universe(config, symbols), path,
+                      config.runtime, **settings, market_root=config.market_root, request_id=request_id,
+                      credential_ref=ref, rescaled=_rescaled(config, candidate, settings["leverage"]))
+
+
+def _prepare(config: configuration.Configuration, root: Path, body: dict, request_id: str,
+             staged: Path | Exception | None) -> None:
+    """Publish body's run staged before the lock (`staged`, or the refusal staging met, raised only after the
+    request's own checks), unless it was published already: sent again, a published run is returned as it is
+    (runs.prepared_locked), never read again at a new head. Staged nothing, it is staged here, under the lock."""
     settings = {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
     run_id, ref, candidate, symbols = body["run_id"], body["credential_ref"], body["candidate"], body["symbols"]
     if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
         return
+    if isinstance(staged, Exception):
+        raise staged
     path = credentials.prepare_path_locked(root, settings["environment"], ref)
+    if staged is not None:
+        runs.publish_locked(root, run_id, staged, path)
+        return
     research = _profile(config)
     with db.read_as_of(research) as reader:
         research_at = reader.resolved_commit
@@ -271,13 +295,13 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
 
 
 def _operation(config: configuration.Configuration, action: str, target: dict, body: dict, root: Path,
-               request_id: str) -> None:
+               request_id: str, staged: Path | Exception | None = None) -> None:
     if action == "credential_save":
         credentials.save_locked(root, target["environment"], target["credential_ref"], body["api_key"], body["api_secret"])
     elif action == "credential_remove":
         credentials.remove_locked(root, target["environment"], target["credential_ref"])
     elif action == "prepare":
-        _prepare(config, root, body, request_id)
+        _prepare(config, root, body, request_id, staged)
     elif action == "stop":
         runs.stop_locked(root, target["run_id"])
     else:
@@ -424,14 +448,24 @@ def execute(config: configuration.Configuration, action: str, target: str | None
         else:
             raise configuration.fail()
         scope = authority.retained(config, binding)
-        # One account lock around the check, the admission and the effect: a request sent twice at once runs once.
-        with scope.serialized(config.root) as root:
-            _require_unused(root, request_id, action, subject)
-            if action != "stop":  # STOP stays available during a release handover
-                scope.admit_locked(root)
-            if scope.demo_only:
-                _require_demo(root, action, subject, body)
-            _operation(config, action, subject, body, root, request_id)
+        staged: Path | Exception | None = None
+        if action == "prepare" and (not scope.demo_only or body["config"]["environment"] == "demo"):
+            try:
+                staged = _stage(config, body, request_id)
+            except Exception as exc:  # reported after the checks below, as a preparation under the lock would be
+                staged = exc
+        try:
+            # One account lock around the check, the admission and the effect: a request sent twice at once runs once.
+            with scope.serialized(config.root) as root:
+                _require_unused(root, request_id, action, subject)
+                if action != "stop":  # STOP stays available during a release handover
+                    scope.admit_locked(root)
+                if scope.demo_only:
+                    _require_demo(root, action, subject, body)
+                _operation(config, action, subject, body, root, request_id, staged)
+        finally:
+            if isinstance(staged, Path):
+                runs.clear_staging(staged)  # not published: nothing of it is kept
         return (202 if action in LAUNCHES else 200), {
             "ok": True, "data": {"request_id": request_id, "action": action, **subject}}
     except Exception as exc:
