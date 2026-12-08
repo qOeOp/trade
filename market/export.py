@@ -667,13 +667,15 @@ def exporter_sha256() -> str:
 
 def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms: int, optional: tuple[str, ...]) -> str:
     """The hash of the path, size and modification time of the files an export of `symbols` at `market_day` before
-    `end_ms` reads: a month filled in later changes what a market day holds, and the stat is all this costs. Of bar an
+    `end_ms` reads, and the universe months it lists in export.json (every one at the market day): a month filled in later
+    changes what a market day holds, and the stat is all this costs. Of bar an
     export reads every file through the market day (contract_history, trade_halts), so those after `end_ms` count too,
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
     row held before (store._import), so no import changes what the market day reads of it."""
     stops = {table: min(files.day_end(table, market_day), end_ms)
              for table in ("instrument", "bar", "funding", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
+    stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
     stats = []
     for table, stop in stops.items():
         for entry in files.entries(market, table, symbols, None, stop):

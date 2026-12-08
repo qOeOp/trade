@@ -357,6 +357,22 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(export.export_episode(job), done["receipts"]["BTCUSDT"])
         self.assertEqual((read.count(files.BAR), read.count(files.UNIVERSE_MONTH)), (1, 0))
 
+    def test_the_cache_key_covers_every_universe_month_the_market_day_reads(self):
+        root = tempdir(self.addCleanup, prefix="market-export-key-")
+        (root / "universe_month").mkdir()
+        market = files.open_market({"root": str(root)}, "reader")
+
+        def key() -> str:
+            return export.files_read(market, "2025-03-31", ["BTCUSDT"], day_ms(FEB), ())
+        empty = key()
+        (root / "universe_month" / "2025-05.parquet").touch()  # after the market day's next day
+        self.assertEqual(key(), empty)
+        for month in ("2025-01", "2025-04"):  # before the window's end, and the month of the market day's next day
+            with self.subTest(month=month):
+                before = key()
+                (root / "universe_month" / f"{month}.parquet").touch()
+                self.assertNotEqual(key(), before)
+
     def test_the_cache_key_covers_whole_bar_months_after_the_window_but_not_the_one_the_market_day_is_inside(self):
         root = tempdir(self.addCleanup, prefix="market-export-key-")
         (root / "bar").mkdir()
