@@ -443,8 +443,9 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                               "per_symbol": {}}
     prepared: dict[str, str] = {}
     settlements: list[tuple[str, int, str]] = []
-    # One worker prepares in this process; more prepare in a process pool (speed only, same result). The members this
-    # import does not take are read for the placeholders only when it prepares a contract, in the same pool.
+    # One worker prepares in this process, as does a lone prepared contract; more prepare in a process pool (speed
+    # only, same result). The members this import does not take are read for the placeholders only when it prepares
+    # a contract, in the same pool.
     detected = detected if jobs else []
     size, asking = min(workers, len(jobs) + len(detected)), max(1, min(workers, len(jobs)))  # detection asks no REST
     pool = ProcessPoolExecutor(size, initializer=pace,
@@ -465,7 +466,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         for job in jobs:
             job["placeholders"], job["restated"], job["kept"] = placeholders, now, np.setdiff1d(before, now)
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
-            if pool is not None else (prepare(job) for job in jobs)
+            if pool is not None and asking > 1 else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
             symbol = report["symbol"]
             _compare_funding(symbol, stored_funding.get(symbol, {}), report["funding_reread"], label)

@@ -9,6 +9,7 @@ exchange's decimal strings here; `market.store` scales them exactly. Every marke
 
 from __future__ import annotations
 
+import atexit
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
@@ -80,6 +81,13 @@ def _drop(host: str) -> None:
     connection = getattr(_LOCAL, "connections", {}).pop(host, None)
     if connection is not None:
         connection.close()
+
+
+@atexit.register
+def _close() -> None:
+    """A process (the CLI's, an import's pool worker) closes its kept-alive connections as it exits."""
+    for host in list(getattr(_LOCAL, "connections", {})):
+        _drop(host)
 
 
 def _get(url: str, path: Path | None = None, patient: bool = True) -> bytes:

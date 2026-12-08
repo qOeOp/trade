@@ -1007,7 +1007,8 @@ class LaterImportTests(unittest.TestCase):
         """A round of bars alone, at noon of `day`, once every archive it asks for is out."""
         scope = follow.Scope([], JAN, JAN, JAN, JAN, bar_symbols=["BTCUSDT"])
         with serving(found), on(day), patch.object(follow, "_bars_ready", return_value=True), \
-                patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
+                patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
+                patch.object(store, "ProcessPoolExecutor", worker_pool):  # members outside the scope are read there
             return follow.run_round(profile, scope, self.cache, follow.Memory(),
                                     datetime(day.year, day.month, day.day, 12, tzinfo=UTC), lambda line: None)
 
@@ -1131,8 +1132,8 @@ class LaterImportTests(unittest.TestCase):
         profile, cache = directory(self.addCleanup), Path(tempfile.mkdtemp(prefix="market-cache-"))
         self.addCleanup(shutil.rmtree, cache, True)
         with serving(exchange()), patch.object(sources, "REST_INTERVAL", 0.001), \
-                patch.object(sources, "FUNDING_INTERVAL", 0.002):
-            for month in (JAN, FEB):  # one job: no pool, whatever the workers
+                patch.object(sources, "FUNDING_INTERVAL", 0.002), patch.object(store, "ProcessPoolExecutor", worker_pool):
+            for month in (JAN, FEB):  # one job: prepared here (the other members are read in the pool)
                 store.import_month(profile, month, cache, 4, ["BTCUSDT"], log=lambda line: None)
             self.assertEqual((sources.REST_INTERVAL, sources.FUNDING_INTERVAL), (0.001, 0.002))
 
