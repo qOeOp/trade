@@ -78,6 +78,10 @@ TRAILING = ("TRAILING_STOP_MARKET", "TRAILING_STOP_LIMIT")
 # A running cut takes at most this share of the runner's loop: one that took d seconds is tried again d * (CUT_SHARE -
 # 1) seconds after it ended, so a cheap cut still comes every second and a large pool's does not hold the loop (#4782).
 CUT_SHARE = 10
+# A running cut deferred this long (seconds) without a published checkpoint is logged; a shorter one is not. The first
+# attempt after a minute bar often finds a callback still pending and the next one publishes; logging each of those put
+# one identical line a minute in the runner log, all the Paper page shows of it (#5037).
+DEFER_SHOWN_S = 60
 
 
 def _name(value) -> str | None:
@@ -233,6 +237,8 @@ class Session:
         self.starts: list = []
         self.expected_starts = 0
         self.error: str | None = None
+        self.deferred_at: float | None = None  # the monotonic time of the first deferral since the last published cut
+        self.shown: str | None = None  # the deferral last logged since then (DEFER_SHOWN_S)
         self.pause_error: str | None = None
         self.refused: str | None = None  # why the start was refused before it was ready (a settlement, the account, touched, backfill)
         self.downtime: dict[str, list] = {}  # contract: the one-minute klines of the interruption (read_downtime)
@@ -542,11 +548,13 @@ class Session:
         began = time.monotonic()
         if began < self.next_cut:
             return
-        self.cut_now(cache)
+        self.cut_now(cache, began)
         ended = time.monotonic()
         self.next_cut = ended + (ended - began) * (CUT_SHARE - 1)
 
-    def cut_now(self, cache) -> None:
+    def cut_now(self, cache, now: float | None = None) -> None:
+        """A cut, published or deferred. A running cut (`now`: when it began) logs a deferral once it has lasted
+        DEFER_SHOWN_S, and then once per reason; the pause's final cut logs its own at once."""
         if not (self.backend.root / "dirty").exists() or not self.ready:
             return
         try:
@@ -562,11 +570,21 @@ class Session:
             found = str(exc if isinstance(exc, checkpoint.Refusal) else checkpoint.fail(
                 f"the native checkpoint failed: {type(exc).__name__}: {exc}"))
         else:
-            self.error = None
+            if self.shown and now is not None:
+                print(f"Paper checkpoint published after {now - cast(float, self.deferred_at):.0f} s deferred",
+                      flush=True)
+            self.error = self.deferred_at = self.shown = None
             return
-        if found != self.error:
-            print(f"Paper checkpoint deferred: {found}", flush=True)
-            self.error = found
+        self.error = found
+        if now is None:
+            shown = found != self.shown
+        else:
+            self.deferred_at = now if self.deferred_at is None else self.deferred_at
+            shown = found != self.shown and now - self.deferred_at >= DEFER_SHOWN_S
+        if shown:
+            since = "" if now is None else f" for {now - cast(float, self.deferred_at):.0f} s"
+            print(f"Paper checkpoint deferred{since}: {found}", flush=True)
+            self.shown = found
 
     def final_cut(self, cache, signal: bool) -> None:
         """The pause's last cut, after the node stopped. The daemon resumes only a pause that leaves a clean checkpoint

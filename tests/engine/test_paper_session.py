@@ -121,20 +121,43 @@ class SessionTests(unittest.TestCase):
 
     def test_an_error_from_the_native_cache_defers_the_cut_and_never_escapes_the_timer(self):
         """A killed cache child gives RuntimeError: broken pipe. Out of the timer callback it stopped rc7's dispatch for
-        good (finding 20261114-34); it is a deferred cut, reported once per message."""
+        good (finding 20261114-34); it is a deferred cut, logged once it has lasted DEFER_SHOWN_S, once per message."""
         session = self.session()
         (session.backend.root / "dirty").write_bytes(b"")
         session.backend.snapshot.side_effect = RuntimeError("broken pipe")
-        self.enterContext(mock.patch.object(paper_session.time, "monotonic", lambda: 0.0))  # cuts that take no time
+        clock = [0.0]
+        self.enterContext(mock.patch.object(paper_session.time, "monotonic", lambda: clock[0]))  # cuts that take no time
         with mock.patch("builtins.print") as shown:
             session.try_cut(None)
+            clock[0] = paper_session.DEFER_SHOWN_S
             session.try_cut(None)
-        self.assertEqual(session.error, "PAPER_RECOVERY_UNAVAILABLE: the native checkpoint failed: "
-                                        "RuntimeError: broken pipe")
-        shown.assert_called_once()
-        session.backend.snapshot.side_effect = None
-        session.try_cut(None)
+            session.try_cut(None)
+            self.assertEqual(session.error, "PAPER_RECOVERY_UNAVAILABLE: the native checkpoint failed: "
+                                            "RuntimeError: broken pipe")
+            shown.assert_called_once()
+            session.backend.snapshot.side_effect = None
+            session.try_cut(None)
         self.assertIsNone(session.error, "a cut that succeeds again clears the deferral")
+        self.assertIn("published after", shown.call_args.args[0])
+
+    def test_a_deferral_the_next_attempt_clears_is_not_logged(self):
+        """#5037: a callback still pending at the first attempt after a minute bar, published by the next, put one
+        identical line a minute in the runner log; the deferral is still the final cut's reason while it lasts."""
+        session = self.session()
+        (session.backend.root / "dirty").write_bytes(b"")
+        clock = [0.0]
+        self.enterContext(mock.patch.object(paper_session.time, "monotonic", lambda: clock[0]))
+        with mock.patch("builtins.print") as shown:
+            for minute in range(3):
+                clock[0] = minute * 60.0
+                session.backend.snapshot.side_effect = RuntimeError("pending")
+                session.try_cut(None)
+                self.assertIn("pending", session.error)
+                clock[0] += 1
+                session.backend.snapshot.side_effect = None
+                session.try_cut(None)
+                self.assertIsNone(session.error)
+        shown.assert_not_called()
 
     def test_a_running_cut_takes_at_most_its_share_of_the_loop(self):
         """#4782: a cut that took d seconds is tried again d * (CUT_SHARE - 1) seconds after it ended; the pause's
