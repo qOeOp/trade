@@ -220,9 +220,9 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
     a difference the stored rows are read to name the minutes (#5122): a LAST minute at a placeholder of the month now
     or the minute on either side (`job["restated"]`) is the reread one where public REST gave it (`rest`), as an import
-    of the month at once stores it, and stays as stored where the archive's flat placeholder is all REST left; one only
-    an earlier import's placeholders settled (`job["kept"]`) stays as stored, never the archive's placeholder again.
-    Any other difference (an archive row trading at a minute that turned a placeholder) refuses. The count restated."""
+    of the month at once stores it; one only an earlier import's placeholders settled (`job["kept"]`) stays as stored,
+    never the archive's placeholder again. Any other difference refuses (an archive row where REST answers nothing, as
+    for a delisted contract, or one trading at a minute that turned a placeholder). The count restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
@@ -237,9 +237,8 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
         differs = stored["ts_open"][at]
         last = price_type == "LAST"
         now = np.isin(differs, job["restated"]) & last
-        flat = (reread["volume"][at] == 0) & (reread["high"][at] == reread["low"][at])
         restated = now & rest[at]
-        kept = ((now & ~rest[at] & flat) | np.isin(differs, job["kept"])) & last
+        kept = np.isin(differs, job["kept"]) & last
         times = differs[~restated & ~kept].tolist()
         if not times:
             for name in series.COLUMNS:
