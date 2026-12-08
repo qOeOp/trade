@@ -12,7 +12,6 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
-import io
 import json
 from pathlib import Path
 import re
@@ -22,8 +21,6 @@ import urllib.parse
 import xml.etree.ElementTree as ElementTree
 import zipfile
 
-import pyarrow as pa
-import pyarrow.csv as pcsv
 
 from engine.config import SYMBOL
 from shared.errors import Refusal
@@ -42,8 +39,6 @@ STEP_MS = {"1m": MINUTE, "1d": DAY}
 KLINE_COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume",
                  "count", "taker_buy_volume", "taker_buy_quote_volume", "ignore")
 COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_time")
-KLINE_SCHEMA = pa.schema([("open_time", pa.int64()), *((name, pa.string()) for name in COLUMNS[1:6]),
-                          ("close_time", pa.int64())])
 # Binance publishes a day's archive the next day: a missing day that closed fewer days ago than this may be late or
 # briefly unreachable, so market.follow tries it every round.
 SETTLE_DAYS = 3
@@ -335,7 +330,7 @@ def daily_archives(cache_root: Path, kind: str, symbol: str, days: list[str]) ->
     return dict(zip([period(key) for key in keys], fetch_all(cache_root, keys), strict=True))
 
 
-def _csv(path: Path) -> bytes:
+def csv_bytes(path: Path) -> bytes:
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         if len(names) != 1:
@@ -343,40 +338,10 @@ def _csv(path: Path) -> bytes:
         return archive.read(names[0])
 
 
-def archive_table(path: Path, period: str, low: int, high: int) -> pa.Table:
-    """An archive's klines as (open_time, open, high, low, close, volume, close_time), prices and volumes as the
-    exchange's decimal strings; refused SOURCE_SHAPE unless every row is a closed one-minute kline inside the
-    archive's own month or day `period`, [low, high) (checked before any trimming to a window, so a file in other
-    units or of another period is never silently dropped)."""
-    raw = _csv(path)
-    header = raw.startswith(b"open_time")
-    try:
-        table = pcsv.read_csv(io.BytesIO(raw), read_options=pcsv.ReadOptions(
-            column_names=None if header else list(KLINE_COLUMNS)),
-            convert_options=pcsv.ConvertOptions(include_columns=list(COLUMNS),
-                                                column_types={field.name: field.type for field in KLINE_SCHEMA}))
-    except pa.ArrowInvalid as exc:
-        raise refuse("SOURCE_SHAPE", f"{path}: rows do not parse as klines ({exc})", missing=(str(path),)) from exc
-    table = table.select(list(COLUMNS)).cast(KLINE_SCHEMA)
-    opens, closes = table["open_time"].to_numpy(), table["close_time"].to_numpy()
-    bad = (opens < low) | (opens >= high) | (opens % MINUTE != 0) | (closes != opens + MINUTE - 1)
-    if bad.any():
-        at = int(opens[int(bad.argmax())])
-        raise refuse("SOURCE_SHAPE", f"{path.name}: the row at {at} is no closed one-minute kline of {period}",
-                     missing=(str(path.name),))
-    return table
-
-
-def rows_table(rows: list[tuple]) -> pa.Table:
-    """REST kline rows (same tuple shape as archive rows) as a kline table."""
-    return pa.table([pa.array([row[index] for row in rows], field.type) for index, field in enumerate(KLINE_SCHEMA)],
-                    schema=KLINE_SCHEMA)
-
-
 def funding_rows(path: Path) -> list[tuple[int, str]]:
     """(funding_time, rate) of a monthly fundingRate archive (calc_time, interval hours, rate)."""
     rows = []
-    for line in _csv(path).decode().splitlines():
+    for line in csv_bytes(path).decode().splitlines():
         if not line or line.startswith("calc_time"):
             continue
         cells = line.split(",")

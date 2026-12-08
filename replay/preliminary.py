@@ -85,7 +85,7 @@ def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetche
             fetched.setdefault(symbol, {})[price_type] = {"from": utc_text(low * MS) if rows else None,
                                                           "bars": len(rows)}
             for month, part in _by_month(rows, lambda row: row[0]).items():
-                bars, _ = store.bar_rows(sources.rows_table(part), symbol, price_type)
+                bars, _ = store.bar_rows(series.rows_table(part), symbol, price_type)
                 new.setdefault(month, []).append(store.bar_batch(symbol, price_type, bars))
     return [_whole(market, "bar", month, None, batches) for month, batches in sorted(new.items())]
 
