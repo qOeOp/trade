@@ -218,27 +218,26 @@ class Follow:
         self.present: dict[str, tuple[str, dict]] | None = None  # `followers`, while no move began
         self.wanted: dict[str, dict] | None = None  # the version's `definitions`, once read
 
-    def paper_quiet(self, web: str) -> set[int] | None:
+    def paper_quiet(self, web: str) -> bool:
         """No Paper operation is in progress, read through the routed Web: no run is starting, stopping, or ended
         or unsealed and so about to be resumed or sealed. Open runs and their containers are allowed (the user,
         2026-11-16, 「放宽」): runners never reach the ledger, and what the controller does with an open run across a
-        restart either fails before any effect or replays, and is retried every 15 s. The runs that already carry a
-        recovery failure; None when an operation is in progress or the listing is unreadable."""
+        restart either fails before any effect or replays, and is retried every 15 s. False also when the listing is
+        unreadable."""
         try:
             listed = self.host.probe(web, "/api/paper/runs", routed=True)
-            if listed["starting"] or any(run["state"] in PAPER_OPERATIONS for run in listed["runs"]):
-                return None
-            return {run["id"] for run in listed["runs"] if run["recovery"]}
+            return not listed["starting"] and not any(run["state"] in PAPER_OPERATIONS for run in listed["runs"])
         except (RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired):
-            return None
+            return False
 
-    def recovered(self, web: str, before: set[int]) -> None:
-        """Wait a while for recovery failures that appeared during the move to clear: a run that ended while the
-        ledger restarted fails to resume or seal until the controller's next round, and the tick's notices would
-        report it as a run that could not resume. One that stays is reported; it does not undo the move."""
+    def recovered(self, web: str) -> None:
+        """Wait a while for recovery failures that appeared during the move to clear (none was there before it: a run
+        with one is ended or unsealed, which `paper_quiet` waits for): a run that ended while the ledger restarted
+        fails to resume or seal until the controller's next round, and the tick's notices would report it as a run
+        that could not resume. One that stays is reported; it does not undo the move."""
         def cleared() -> None:
             runs = self.host.probe(web, "/api/paper/runs", routed=True)["runs"]
-            if any(run["recovery"] and run["id"] not in before for run in runs):
+            if any(run["recovery"] for run in runs):
                 raise RuntimeError("a Paper recovery failed during the service move")
 
         try:
@@ -281,7 +280,7 @@ class Follow:
             moving.append((name, container, healthy, found["image"]))
         if not moving:
             return
-        if self.paper_quiet(active) is None:
+        if not self.paper_quiet(active):
             print("The compose services wait until no Paper operation is in progress", flush=True)
             return
         self.present = None  # what follows may recreate them: the settled and drift checks read them again
@@ -291,40 +290,39 @@ class Follow:
                 self.host.pull(image, DOCKER_API_REF)  # this repository and amd64, built from an earlier commit
             elif image != running and VARIABLES.get(name) == SERVICE_IMAGE:
                 self.host.pull(image, SERVICE_REF, sha)
-        before = self.hold(active, active, None, lambda held, route: self.move(active, route, moving, wanted, files,
+        if self.hold(active, active, None, lambda held, route: self.move(active, route, moving, wanted, files,
                                                                                  env, held),
                            lambda busy: print(f"{busy}; the compose services wait until Live is idle" if busy else
-                                              "A Paper operation began; the compose services wait", flush=True))
-        if before is not None:
-            self.recovered(active, before)
+                                              "A Paper operation began; the compose services wait", flush=True)):
+            self.recovered(active)
 
     def hold(self, owner: str, live: str, service: str | None, body: Callable, busy: Callable,
-             skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> set[int] | None:
+             skip: Callable[[], bool] = lambda: False, runners: Callable[[], list] = list) -> bool:
         """Run `body(held, controller)` under the class's conditions (no `runners` either; `live` names the Web whose
-        Live configuration inspects it) and return `paper_quiet` read before it through `owner` (unread with `skip()`);
-        otherwise call `busy` with the LiveBusy, or None for Paper, and return None."""
+        Live configuration inspects it), `paper_quiet` read before it through `owner` (unread with `skip()`), and
+        return True; otherwise call `busy` with the LiveBusy, or None for Paper, and return False."""
         paper = self.release.paper().host
         controller = paper.disk_route()
         paper.switch(controller, "all")  # new Paper writes wait; normalize below, or recover() after a crash
         try:
-            before: set[int] | None = set()
+            quiet = True
             if not skip():
                 with paper.barrier(paper.inspect(controller)["image"]) as drained:
                     drained()  # a lifecycle operation that passed before the freeze has finished
                 time.sleep(PAPER_LISTING_SECONDS)
-                before = self.paper_quiet(owner)
-            if before is None or runners():
+                quiet = self.paper_quiet(owner)
+            if not quiet or runners():
                 busy(None)
-                return None
+                return False
             with self.release.live.barrier(live, service, idle=True) as held:
                 held()
                 body(held, controller)
         except LiveBusy as error:
             busy(error)
-            return None
+            return False
         finally:
             paper.normalize()
-        return before
+        return True
 
     def move(self, web: str, controller: str, moving: list, wanted: dict, files: list[str], env: dict[str, str],
              held) -> None:
