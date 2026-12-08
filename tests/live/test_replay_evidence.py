@@ -51,7 +51,7 @@ class ReplayEvidenceTests(LiveFixture):
         described = lambda identity, _: CODE if identity["image_ref"] == IDENTITY["image_ref"] else evidence_code
         with patch("live.runs.read_universe"), \
                 patch.object(runs.image, "resolve",
-                             side_effect=lambda ref: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
+                             side_effect=lambda ref, **_: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=described), \
                 patch.object(runs.image, "require_main_build"):
             return prepare(self.root, run_id, self.world.profile, db.head_commit(self.world.conn),
@@ -63,7 +63,7 @@ class ReplayEvidenceTests(LiveFixture):
     def read_ahead(self, leverage: str = "3") -> list[dict]:
         """runs.replay_evidence, which the page shows before preparing, on the same images as prepare."""
         with patch.object(runs.image, "resolve",
-                          side_effect=lambda ref: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
+                          side_effect=lambda ref, **_: IDENTITY if ref == IDENTITY["image_ref"] else {"image_ref": ref}), \
                 patch.object(runs.image, "inspect_runtime", side_effect=lambda identity, _: CODE):
             return runs.replay_evidence(self.world.profile, db.head_commit(self.world.conn),
                                         hashlib.sha256(self.candidate["source"]).hexdigest(), ["AAAUSDT"], IDENTITY["image_ref"],

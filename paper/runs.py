@@ -469,7 +469,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
                          f"{candidate} does not declare Paper recovery (its source never names "
                          f"{', '.join(unnamed)}), so a release, host restart or stall would end or hold its run",
                          missing=tuple(unnamed))
-        identity = image.resolve(runtime or image.EXECUTION)
+        identity = image.resolve(runtime or image.EXECUTION, execution=True)
         present = containers(profile)
         paused = paused_runs(profile, present)
         if _source_running(present, runnable["source_sha256"]) or any(
