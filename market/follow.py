@@ -116,17 +116,20 @@ def missing(held: set[date], first: date, today: date, unpublished=()) -> dict[d
     return found
 
 
-def _fetched(cache: Path, symbol: str, days: list[date], today: date, memory: Memory) -> bool:
+def _fetched(cache: Path, symbol: str, days: list[date], today: date, memory: Memory) -> tuple[bool, bool]:
     """Download the published archives of `days` into the cache outside the import lock, so that retries and
-    back-off never hold it; import_month then reads them from the cache. Whether any is published. A day closed
-    longer ago than sources.SETTLE_DAYS with no archive is not asked for again until the process restarts."""
-    published = False
+    back-off never hold it; import_month then reads them from the cache. (whether any is published, whether one is
+    not yet but may still be). A day closed longer ago than sources.SETTLE_DAYS with no archive is not asked for again
+    until the process restarts."""
+    published = waiting = False
     for day in days:
         if sources.published(cache, sources.metrics_key(symbol, day.isoformat())) is not None:
             published = True
         elif (today - day).days > sources.SETTLE_DAYS:
             memory.unpublished.add((symbol, day))
-    return published
+        else:
+            waiting = True
+    return published, waiting
 
 
 def _passed(memory: Memory, symbol: str) -> set[date]:
@@ -178,8 +181,8 @@ def _bars(profile: dict, listing: dict, scope: Scope, cache: Path, today: date, 
                                                                log=log)["universe_members"]
             return
         members = listing["members"].get(month) or listing["members"].get(max(listing["members"], default=None))
-        if not _bars_ready(cache, scope.bar_symbols or members or [], end - timedelta(days=1)) and \
-                end - timedelta(days=1) >= today - timedelta(days=LAG_DAYS):
+        if end - timedelta(days=1) >= today - timedelta(days=LAG_DAYS) and \
+                not _bars_ready(cache, scope.bar_symbols or members or [], end - timedelta(days=1)):
             return
         found = store.import_month(profile, month, cache, symbols=scope.bar_symbols, log=log)
         entry["rows"] += found["rows"] + found["funding_rows"]
@@ -552,15 +555,18 @@ def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: dat
             continue
         left = missing(held_metrics[symbol], first, today, _passed(memory, symbol))
         for month, days in left.items():
+            waiting = False
             try:
-                if not _fetched(cache, symbol, days, today, memory):
-                    continue
-                found = metrics.import_month(profile, month, cache, [symbol], log=log, first=first)
-                kinds["metrics"][symbol]["rows"] += found["rows"]
-            except Exception as exc:
-                if _stop("metrics", symbol, exc, memory):
-                    break
-                kinds["metrics"][symbol]["retry"] = _refusal(exc)
+                published, waiting = _fetched(cache, symbol, days, today, memory)
+                if published:
+                    found = metrics.import_month(profile, month, cache, [symbol], log=log, first=first)
+                    kinds["metrics"][symbol]["rows"] += found["rows"]
+            except Exception as exc:  # stopped, or retried next round: the later months wait either way
+                if not _stop("metrics", symbol, exc, memory):
+                    kinds["metrics"][symbol]["retry"] = _refusal(exc)
+                break
+            if waiting:  # the later months wait for it, as the days after it in its month do (metrics._import)
+                break
     holes_due = memory.holes_tried != _month(today)
     for step, kind in [(_monthly, kind) for kind in MONTHLY] + [(_holes, kind) for kind in MONTHLY if holes_due]:
         if listing is None or "*" in memory.stopped:

@@ -373,6 +373,12 @@ class BarsTests(unittest.TestCase):
         late = FEB + timedelta(days=follow.LAG_DAYS + 1)
         self.assertEqual(self.run_bars(date(2025, 1, 10), late), [JAN])
 
+    def test_only_a_day_closed_within_lag_days_asks_for_its_daily_archives(self):
+        asked: list[date] = []
+        with patch.object(follow, "_bars_ready", side_effect=lambda cache, symbols, day: asked.append(day) or False):
+            self.assertEqual(self.run_bars(date(2025, 1, 10), date(2025, 3, 10)), [JAN, FEB])
+        self.assertEqual(asked, [date(2025, 3, 9)])
+
     def test_a_months_first_day_imports_its_members_once(self):
         self.assertEqual(self.run_bars(FEB, FEB), [FEB])
         self.assertEqual(self.run_bars(FEB, FEB, members={JAN: ["BTCUSDT"], FEB: ["BTCUSDT"]}), [])
@@ -407,7 +413,7 @@ class RoundOrderTests(unittest.TestCase):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
                 patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
-                patch.object(follow, "_fetched", return_value=False), patch.object(follow, "_holes") as holes:
+                patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes
 
@@ -687,7 +693,7 @@ class RoundTests(unittest.TestCase):
                          {"BTCUSDT": ("caught_up", 31 * 288), "ETHUSDT": ("caught_up", 288)})
         self.assertEqual(sorted(plain), ["ETHUSDT"])
 
-    def test_each_contract_imports_its_own_days_across_the_month_end(self):
+    def test_each_contract_imports_its_own_days_and_an_unsettled_month_end_holds_the_next_month_back(self):
         profile = self.market()
         # Feb 3: BTCUSDT has Jan 31, Feb 1 and 2; ETHUSDT's Jan 31 is not out, its February days are.
         days = {"BTCUSDT": [date(2025, 1, 31), FEB, date(2025, 2, 2)], "ETHUSDT": [FEB, date(2025, 2, 2)]}
@@ -695,17 +701,18 @@ class RoundTests(unittest.TestCase):
             status = self.round(profile, follow.Memory(), at(date(2025, 2, 3)))
         btc, eth = status["contracts"]["BTCUSDT"], status["contracts"]["ETHUSDT"]
         self.assertEqual((btc["state"], btc["rows"], btc["missing_days"]), ("caught_up", 864, 0))
-        self.assertEqual((eth["state"], eth["rows"], eth["missing_from"]), ("waiting", 576, "2025-01-31"))
+        # Jan 31 may still be published: February waits, as the days after it in its month would.
+        self.assertEqual((eth["state"], eth["rows"], eth["missing_from"]), ("waiting", 0, "2025-01-31"))
         self.assertEqual(status["next_round"], (at(date(2025, 2, 3)) + follow.HOURLY).isoformat())
         stored = read(profile, "metrics")["symbol"].to_pylist()
-        self.assertEqual([stored.count(symbol) for symbol in ("BTCUSDT", "ETHUSDT")], [33 * 288, 32 * 288])
-        # A day later nothing is out: no import call (and so no lock); both wait for Feb 3, and ETHUSDT's Jan 31,
-        # now older than sources.SETTLE_DAYS, is listed and not asked for again.
-        with serving(Exchange(START)), patch.object(follow.metrics, "import_month") as imported:
+        self.assertEqual([stored.count(symbol) for symbol in ("BTCUSDT", "ETHUSDT")], [33 * 288, 30 * 288])
+        # A day later ETHUSDT's Jan 31, now older than sources.SETTLE_DAYS, is listed and not asked for again, and its
+        # February days land; both wait for Feb 3.
+        with serving(self.exchange(days)):
             later = self.round(profile, follow.Memory(), at(date(2025, 2, 4)))
-            imported.assert_not_called()
-        self.assertEqual((later["contracts"]["BTCUSDT"]["state"], later["contracts"]["ETHUSDT"]["state"],
-                          later["contracts"]["ETHUSDT"]["unpublished"]), ("waiting", "waiting", ["2025-01-31"]))
+        btc, eth = later["contracts"]["BTCUSDT"], later["contracts"]["ETHUSDT"]
+        self.assertEqual((btc["state"], btc["rows"], eth["state"], eth["rows"], eth["unpublished"]),
+                         ("waiting", 0, "waiting", 576, ["2025-01-31"]))
 
     def test_a_held_lock_retries_and_a_content_refusal_stops_only_its_contract_until_restart(self):
         profile = self.market()
@@ -731,11 +738,13 @@ class RoundTests(unittest.TestCase):
         profile = self.market(("BTCUSDT",))
         stopped = follow.Memory()
         lost = refusal("MARKET_UNREACHABLE")
-        with serving(self.exchange({"BTCUSDT": [FEB]})), patch.object(follow.metrics, "import_month",
-                                                                          side_effect=lost):
+        with serving(self.exchange({"BTCUSDT": [date(2025, 1, 31), FEB]})), patch.object(follow.metrics, "import_month",
+                                                                          side_effect=lost) as imported:
             status = self.round(profile, stopped, at(date(2025, 2, 2)), ("BTCUSDT",))
         btc = status["contracts"]["BTCUSDT"]
         self.assertEqual((btc["retry"]["code"], btc["state"], stopped.stopped), ("MARKET_UNREACHABLE", "waiting", {}))
+        # January is retried next round: February waits for it, as it would for an unsettled day
+        self.assertEqual(imported.call_count, 1)
 
     def test_a_contract_new_to_the_scope_starts_at_the_first_day_and_an_unreadable_market_waits(self):
         profile = self.market(("BTCUSDT",))
