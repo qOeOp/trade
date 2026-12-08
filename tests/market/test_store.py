@@ -951,6 +951,23 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual(done["through"], "2025-03-20")
         self.assertTrue(rows(profile, "funding").equals(whole))
 
+    def test_an_import_places_the_funding_and_terms_before_the_members_and_the_bars_last(self):
+        # A crash between two renames holds the market day back: members unlock a month's last day, whose market day
+        # reads the terms observed the next day, and the bars move the newest day.
+        profile, found, _ = self.database()
+        for item in found.info:
+            if item["symbol"] == "BTCUSDT":
+                item["filters"][0]["tickSize"] = "0.10"
+        placed, place = [], files.place
+
+        def record(market, written):
+            written = list(written)
+            placed.append([item.relative.split("/")[0] for item in written])
+            place(market, written)
+        with serving(found), on(date(2025, 3, 10)), patch.object(files, "place", record):
+            store.import_month(profile, MAR, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+        self.assertEqual(placed, [["funding", "instrument.parquet", "universe_month", "bar"]])
+
     def follow_round(self, profile: dict, found: Exchange, day: date) -> dict:
         """A round of bars alone, at noon of `day`, once every archive it asks for is out."""
         scope = follow.Scope([], JAN, JAN, JAN, JAN, bar_symbols=["BTCUSDT"])
