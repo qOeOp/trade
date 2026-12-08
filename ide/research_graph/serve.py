@@ -1,4 +1,4 @@
-"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (standard library only).
+"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (the standard library and `shared.http`).
 
 The page is the web renderer's built page: it reads `/api/view` and follows
 `/api/events` (Server-Sent Events). The product is reached only through its command line, `ledger
@@ -8,7 +8,7 @@ review readings (`/api/state`, at a full ledger commit), `replay report --tables
 page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timeframe 1d` for a contract's
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
 profile given or the active one), `market coverage` for the contracts the market directory holds bars of
-(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package. Product processes start only while
+(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package but `shared.http`. Product processes start only while
 the container's memory has room for their peak (`HEAVY` for a read of research data, `HISTORY` for `research history`,
 `LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
@@ -415,6 +415,7 @@ class Hub:
         self.refreshing = threading.Lock()
         self.head: str | None = None
         self.checked = 0.0
+        self.read_head: tuple[str, float] | None = None  # the head a read with no live page read last, and when
         self.fault: dict | None = None  # the last failed head read; cleared by a good one
         self.views: OrderedDict[ViewKey, CompletedView] = OrderedDict()  # completion order, not access order
         self.failed: dict[ViewKey, dict] = {}
@@ -542,6 +543,20 @@ class Hub:
             except (OSError, ValueError):
                 pass
         return self.product.commit()
+
+    def latest(self) -> str:
+        """The head a read of the lines or readings is at, drawing nothing: the one a live page keeps fresh, else the
+        one such a read read last while at most `poll` seconds old, else read now (a phone follows no graph)."""
+        with self.lock:
+            now = time.monotonic()
+            if self.head is not None and now - self.checked <= self.poll:
+                return self.head
+            if self.read_head is not None and now - self.read_head[1] <= self.poll:
+                return self.read_head[0]
+        head = self._head()
+        with self.lock:
+            self.read_head = head, time.monotonic()
+        return head
 
     def refresh(self, wait: bool = False) -> None:
         """Read the head and, when it moved, fetch every open live page's graph at it."""
@@ -901,7 +916,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             target, limit, absent = targets[prefix]
             if prefix in (PAPER, SETUP) and self.command != "GET" and (
                     self.headers.get("Sec-Fetch-Site") != "same-origin"
-                    or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, ""), token)):
+                    or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, "").encode(), token.encode())):
                 # A same-origin page may still hold the previous release's nonce. Only this
                 # pre-forward rejection can renew it; upstream refusals must never be retried.
                 self.refuse(403, _failure("FORBIDDEN", "actions come from the page itself"),
@@ -1017,10 +1032,8 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
-                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read now, drawing nothing
-                        fresh = hub.head if time.monotonic() - hub.checked <= hub.poll else None
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, at or fresh or hub._head()), JSON)
+                    self.send(200, hub.kept(read, at or hub.latest()), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)

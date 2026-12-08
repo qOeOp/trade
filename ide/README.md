@@ -2,7 +2,7 @@
 
 The trade IDE: a local page onto the research. Its first view is the research graph.
 
-Draws one research line as a graph. Layout and the service use the standard library, checking uses jsonschema;
+Draws one research line as a graph. Layout uses the standard library and the service also the product's `shared.http`, checking uses jsonschema;
 building the page needs node and npm:
 
 ```bash
@@ -15,9 +15,9 @@ node ide/overview/src/main.ts [--host=127.0.0.1] [--port=8768]
 ## Service
 
 `ide.py serve` serves one ledger's graph as a page that follows the ledger
-(`research_graph/serve.py`, standard library only). It runs the product's command line (`ledger
+(`research_graph/serve.py`, the standard library and `shared.http`). It runs the product's command line (`ledger
 sql` for the head, `research graph --at=<hash> --without-comparisons --without-counts` for a graph, `research counts` for its summary's
-trial counts at each commit it is served at, `research comparison` for the one version a page opens, under `/api/comparison?registration=&trial_id=&at=`, `research state --without-image` for the line menu, under `/api/state?line=&at=`, `research multiple-testing` for the shown backtest's deflated Sharpe range, under `/api/testing?line=&at=`) and imports no product package. The page keeps a
+trial counts at each commit it is served at, `research comparison` for the one version a page opens, under `/api/comparison?registration=&trial_id=&at=`, `research state --without-image` for the line menu, under `/api/state?line=&at=`, `research multiple-testing` for the shown backtest's deflated Sharpe range, under `/api/testing?line=&at=`) and imports no product package but `shared.http`. The page keeps a
 comparison's answer in the browser, by build and commit. The
 page is the web renderer's page: it reads `/api/view?line=&since=&at=` (200 a view,
 202 a state, 503 the failure while no head can be read; a refused graph reaches the page as an
@@ -319,13 +319,13 @@ is chunked on word boundaries and translated paragraph by paragraph to retain it
 | `model/` | view types, semantics (roles, predictions, targets), the view context, the lineage tree | lib |
 | `icons/` | the icon registry (Lucide), `Icon`, `RoleMark`, `PredictionMark` | theme, model |
 | `state/` | small atoms: hover linking, focus requests, axis, crosshair, selection (mirrored in `#<version>`), theme, shell | lib, model |
-| `components/` | every control and shared view part (`IconButton`, `Tip`, `DataTable`, `ReadingBadge`, `VersionLine`, ...) | theme, icons, lib, model, state |
+| `ui/` | every control and shared view part (`IconButton`, `Tip`, `DataTable`, `ReadingBadge`, `VersionLine`, ...) | theme, icons, lib, model, state |
 | `widgets/` | one renderer per view-model widget type (`registry.ts`) | the above |
 | `shell/` | the window: islands, toolbar, status bar, command palette | the above and widgets |
 
 `npm run check` runs `tsc`, the lineage geometry regression tests (`npm test`), and `scripts/check-rules.mjs`, which fails the build on: a colour literal outside
 `tokens.css`, `var(--…)` in TypeScript outside `roles.ts` (role classes and `v()` instead), `<svg>` outside icons and the
-chart widgets, a `<button>` or colour inline style outside `components/`, arbitrary `text-[…]`/`rounded-[…]` classes,
+chart widgets, a `<button>` or colour inline style outside `ui/`, arbitrary `text-[…]`/`rounded-[…]` classes,
 storage outside `lib/storage.ts`, an import against the table above, a file over 20 KiB, data hues that differ from
 the validated set.
 

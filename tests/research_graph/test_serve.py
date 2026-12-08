@@ -1218,6 +1218,14 @@ class PaperForwardTests(unittest.TestCase):
                 self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 400 "))
         self.assertEqual(self.seen, [])
 
+    def test_a_token_that_is_not_ascii_is_refused_not_dropped(self):
+        with socket.create_connection(self.server.server_address, timeout=5) as raw:
+            raw.sendall(b"POST /api/paper/runs HTTP/1.1\r\nHost: here:1\r\nSec-Fetch-Site: same-origin\r\n"
+                        + serve.PAPER_TOKEN.encode() + b": \xe9\xff\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            raw.shutdown(socket.SHUT_WR)
+            self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 403 "), "#4986")
+        self.assertEqual(self.seen, [])
+
     def test_a_stale_page_can_renew_only_a_same_origin_pre_forward_nonce_refusal(self):
         token = self.token()
         stale = self.call("POST", "/api/paper/runs", b'{"op_id":"original"}',
@@ -1312,6 +1320,14 @@ class ExecutionPlaneTests(unittest.TestCase):
         page = ask(self, self.server, "GET", "/").read().decode()
         self.assertIn('<meta name="trade-plane" content="execution">', page)
         self.assertEqual(self.hub.product.drawn, [])
+
+    def test_with_no_live_page_the_lines_and_readings_read_the_head_once_a_poll(self):
+        self.hub.poll = 60
+        with mock.patch.object(self.hub.product, "commit", wraps=self.hub.product.commit) as head:
+            for path in ("/api/lines", "/api/readings", "/api/lines"):
+                self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
+        self.assertEqual(head.call_count, 1, "#4986: one head read, not one a request")
+        self.assertIsNone(self.hub.head, "no graph's head moved")
 
 
 class MalformedAnswerTests(unittest.TestCase):
