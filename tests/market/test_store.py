@@ -1457,6 +1457,11 @@ class EpisodeExportTests(unittest.TestCase):
 class PlaceholderTests(unittest.TestCase):
     """#5096: a minute most liquid contracts' archives hold flat with zero volume is an incident's placeholder."""
 
+    def setUp(self):
+        few = patch.object(series, "MIN_LIQUID", 3)  # a cross-section of the few contracts these months list
+        few.start()
+        self.addCleanup(few.stop)
+
     def test_an_import_takes_a_placeholder_minute_of_every_contract_from_rest(self):
         found = Exchange(server_time=day_ms(FEB))
         incident = day_ms(date(2025, 1, 14)) + 13 * 60 * MINUTE
@@ -1478,6 +1483,15 @@ class PlaceholderTests(unittest.TestCase):
         held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
+        alone = directory(self.addCleanup)  # #5131: one contract's import reads the month's members for them
+        with serving(found):
+            store.import_month(alone, JAN, cache, 1, ["BTCUSDT"], log=lambda line: None)
+        self.assertEqual(rows(alone, "bar", ["BTCUSDT"]), rows(profile, "bar", ["BTCUSDT"]))
+        self.assertEqual(result["placeholders_unsettled"], 0)
+        found.rest[("LAST", "DDDUSDT")] = []  # #5132: REST answers nothing; the archive's placeholder stays, counted
+        with serving(found):
+            gone = store.import_month(directory(self.addCleanup), JAN, cache, 1, ["DDDUSDT"], log=lambda line: None)
+        self.assertEqual(gone["placeholders_unsettled"], 1)
 
     def test_an_extension_settles_placeholders_and_keeps_what_earlier_imports_settled(self):
         """#5122: a placeholder at the new day's first minute makes the stored minute before it its neighbour, which

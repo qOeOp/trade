@@ -149,7 +149,7 @@ def _prepare(job: dict) -> dict:
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
     report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None,
-              "restated": 0}
+              "restated": 0, "placeholders_unsettled": 0}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -170,6 +170,9 @@ def _prepare(job: dict) -> dict:
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
+        if price_type == "LAST" and table.num_rows:  # a placeholder REST answers nothing of keeps the archive's (#5132)
+            report["placeholders_unsettled"] = int(np.count_nonzero(
+                series._flat(table) & np.isin(bars["ts_open"], job["placeholders"]) & ~old))
         if job["held"] is not None:
             n = int(np.count_nonzero(old))  # a prefix: the views let a kept minute stay as stored in `bars`
             report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()},
@@ -392,12 +395,15 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
 
     observed, listed = sources.rest_exchange_info()
     by_symbol = items = {item["symbol"]: item for item in listed}
-    candidates = scope if scope is not None else sorted(
-        {item["symbol"] for item in listed} | set(sources.archive_symbols()))
+    everyone = sorted({item["symbol"] for item in listed} | set(sources.archive_symbols()))
+    candidates = scope if scope is not None else everyone
     seen = _terms_history(market)
     stored_terms = {symbol: rows[-1] for symbol, rows in seen.items()}
     classified = {symbol: universe.contract_in_month(symbol, seen.get(symbol, []), by_symbol.get(symbol), month)
-                  for symbol in candidates}
+                  for symbol in sorted({*candidates, *everyone})}
+    # Placeholders are a cross-section of every eligible contract, whichever ones this import takes (#5131).
+    members = sorted(symbol for symbol, item in classified.items() if item["eligible"])
+    classified = {symbol: classified[symbol] for symbol in candidates}
     excluded = {symbol: item["reason"] for symbol, item in sorted(classified.items()) if not item["eligible"]}
     eligible = sorted(symbol for symbol, item in classified.items() if item["eligible"])
     onboard = {item["symbol"]: item["onboard_date"] for item in listed}
@@ -414,23 +420,25 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             if not _same_terms(stored_terms.get(symbol), observed_terms):
                 appended_terms.append((symbol, observed, observed_terms))
 
-    jobs = []
+    jobs: list[dict] = []
+    detected: list[dict] = []  # members this import does not take: read only for the placeholders
     stored_bars: dict[tuple[str, str], tuple[int, str]] = {}
     if start_ms < end_ms:  # a month on its first day: members only
         stored_bars = _stored_bars(market, start_ms, held_ms) if held_ms is not None else {}
         resumed = _present(market, start_ms - MINUTE, start_ms)
         empty = (0, hashlib.sha256().hexdigest())
-        for symbol in eligible:
+        for symbol in members:
             item = by_symbol.get(symbol)
-            jobs.append({"symbol": symbol, "cache": str(cache), "work": str(work), "start": start_ms, "end": end_ms,
-                         "held": held_ms, "root": str(market.root),
-                         "stored": {kind: stored_bars.get((symbol, kind), empty) for kind in ("LAST", "MARK")},
-                         "resumed": {kind: (symbol, kind) in resumed for kind in ("LAST", "MARK")},
-                         "earlier": symbol in earlier, "trading": item is not None and item["status"] == "TRADING",
-                         "onboard": onboard.get(symbol)})
+            (jobs if symbol in eligible else detected).append({
+                "symbol": symbol, "cache": str(cache), "work": str(work), "start": start_ms, "end": end_ms,
+                "held": held_ms, "root": str(market.root),
+                "stored": {kind: stored_bars.get((symbol, kind), empty) for kind in ("LAST", "MARK")},
+                "resumed": {kind: (symbol, kind) in resumed for kind in ("LAST", "MARK")},
+                "earlier": symbol in earlier, "trading": item is not None and item["status"] == "TRADING",
+                "onboard": onboard.get(symbol)})
     stored_funding = _stored_funding(market, start_ms, held_ms) if held_ms is not None and jobs else {}
 
-    totals: dict[str, Any] = {"funding_rows": 0, "rounded_volumes": 0, "gaps": {},
+    totals: dict[str, Any] = {"funding_rows": 0, "rounded_volumes": 0, "placeholders_unsettled": 0, "gaps": {},
                               "source_rows": {name: 0 for name in series.SOURCES}, 
                               "per_symbol": {}}
     prepared: dict[str, str] = {}
@@ -442,7 +450,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         if size > 1 else None
     try:
         # The month's placeholder minutes span contracts (#5096): found before any contract is prepared.
-        found = list(pool.map(flat, jobs)) if pool is not None else [flat(job) for job in jobs]
+        found = list((pool.map if pool is not None else map)(flat, [*jobs, *detected]))
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
@@ -465,6 +473,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             rows = sum(report["rows"].values())
             totals["funding_rows"] += len(report["funding"])
             totals["rounded_volumes"] += report["rounded_volumes"]
+            totals["placeholders_unsettled"] += report["placeholders_unsettled"]
             for used in report["source_rows"].values():
                 for name, value in used.items():
                     totals["source_rows"][name] += value
@@ -475,7 +484,9 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
                                             "source_rows": report["source_rows"]}
             log(f"[{count}/{len(jobs)}] {symbol}: {rows} bars, {len(report['funding'])} funding, prepared "
                 f"{report['seconds']}s" + (f", {report['restated']} stored placeholder minutes restated"
-                                           if report["restated"] else ""))
+                                           if report["restated"] else "")
+                + (f", {report['placeholders_unsettled']} placeholder minutes REST left as the archive's"
+                   if report["placeholders_unsettled"] else ""))
     finally:
         if pool is not None:
             pool.shutdown(wait=False, cancel_futures=True)
@@ -510,7 +521,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             "instruments_appended": len(appended_terms), "funding_rows": totals["funding_rows"],
             "universe_members": members, "gaps": dict(sorted(totals["gaps"].items())),
             "source_rows": totals["source_rows"], "excluded": excluded,
-            "rounded_volumes": totals["rounded_volumes"],
+            "rounded_volumes": totals["rounded_volumes"], "placeholders_unsettled": totals["placeholders_unsettled"],
             "per_symbol": dict(sorted(totals["per_symbol"].items())),
             "universe_filled": {f"{key:%Y-%m}": value for key, value in filled.items()}}
 
