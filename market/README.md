@@ -402,6 +402,13 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   Rebuilding 2025-01 under this rule (399 contracts, 8 minutes) found 21 placeholder minutes; the file differed
   from the stored one in 7,072 LAST rows, all of 2025-01-14 and 2025-01-29, and 131 of them sampled across 12
   contracts equal REST's.
+- The minute on each side of a placeholder run and the longer klines of incident days are REST's (#5095). Rebuilding
+  2023-11, 2024-10 and 2025-01 under #5091 and #5096 alone, `market import-klines` of 15m to 1d refused 18, 1,492 and
+  990 contract-interval-months: the 1m archives hold the run's neighbours with part of their trades (212 of 231
+  contracts at 2023-11-14 11:38 and 11:42), the longer archives hold the placeholders, and on 2024-10-28 Binance's REST
+  15m to 4h klines are built from part of the trades its own REST minutes hold (1000BONKUSDT 20:15: volume 4,307,924
+  against 26,146,625). With REST's klines stored, 7 stay refused, all of contracts REST no longer knows; 2,780 stored
+  klines differ from the minutes (`unlike_minutes`). The v0.7 cutover builds every market anew.
 - The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,

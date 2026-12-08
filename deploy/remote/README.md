@@ -138,7 +138,8 @@ the version reads the new ledger. The tick after removes every other archive it 
 generation's stays. Each of these ticks pauses Paper's writes while it works, and the tick that archives holds the
 same conditions as above; one step per tick keeps each tick within the release unit's start timeout. The market
 directory stays as it is, unless its members were recorded under another universe rule than the version's (a rule is
-raised only with a new line): then the archive takes its contents but the lock as well, and market import, started
+raised only with a new line) or the version's line is the one whose import stores held months differently
+(`market/files.py` `REBUILT_LINE`, v0.7; a host that skips that line keeps its market): then the archive takes its contents but the lock as well, and market import, started
 even if it was stopped, builds it anew from `TRADE_MARKET_ARGS`; until it has, Paper refuses windows the market does not cover. The tick after the cutover releases the version as any other; until
 then the routed earlier version cannot read the new ledger.
 

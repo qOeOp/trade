@@ -129,7 +129,7 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         if low >= end:
             kept.append(own)
             report["intervals"][interval] = {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
-                                             "missing": 0}
+                                             "missing": 0, "unlike_minutes": 0}
             continue
         table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, False, False, interval)
         bars, _ = store.bar_rows(table, symbol, "LAST") if table.num_rows else (store._empty_bars(), 0)
@@ -147,7 +147,9 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
     if report["rows"]:
         merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in files.KLINE.key]).combine_chunks()
         files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
-    log(f"{label}: {report['rows']} klines of {', '.join(intervals)}")
+    unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
+    log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
+        + (f", {unlike} of them public REST's unlike the minutes" if unlike else ""))
     return report
 
 

@@ -206,14 +206,17 @@ def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step
 
 
 def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -> dict:
-    """market.flat_minutes: of one contract's LAST minutes in [start_ms, end_ms) as its monthly and daily archives
-    hold them (no REST asked), the first and last held minute, the count held and the flat zero-volume minutes."""
+    """market.flat_minutes: of one contract's LAST minutes in [start_ms, end_ms) and the minute on each side (a run of
+    placeholders there makes the window's first or last minute its neighbour; read from the daily archives) as its
+    monthly and daily archives hold them (no REST asked), the first and last held minute, the count held and the flat
+    zero-volume minutes."""
     kind = sources.KIND_OF["LAST"]
+    low, high = start_ms - MINUTE, end_ms + MINUTE
     parts = [_tagged(archive_table(path, period, *_bounds(period)), 0) for period, path in sources.monthly_archives(
         archive_cache, kind, symbol, "1m", clock.month_names(start_ms, end_ms)).items()]
     parts += [_tagged(archive_table(path, day, *_bounds(day)), 1)
-              for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(start_ms, end_ms)).items()]
-    table, _ = _once(parts, start_ms, end_ms)
+              for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(low, high)).items()]
+    table, _ = _once(parts, low, high)
     opens = table["open_time"].to_numpy()
     return {"symbol": symbol, "first": int(opens[0]) if len(opens) else None,
             "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)]}
