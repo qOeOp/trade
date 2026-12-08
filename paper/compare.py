@@ -156,44 +156,53 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
     `output`/market; the result says so (`data_source` rest, `preliminary`)."""
     from market import files, instrument
     from paper import runs
-    with db.connect(profile, "reader") as conn:
-        row = records.read_paper_run(conn, paper_id)
-        seal = records.seal_of(conn, paper_id)
-        if seal is None:
-            raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed", missing=(str(paper_id),))
-        candidate = records.read_source(conn, row["source_sha256"])
-        lines = _journal(conn, paper_id)
-    start, end = window(lines, seal)
-    symbols = list(row["symbols"])
-    opened = files.open_market(market, "reader")
-    read = run_journal.Reading.of(lines)  # one pass for the settlements' positions and the published ones
-    settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
-    del read
-    run = shared.run_record(lines, **parts(
-        lines, settled,
-        # Each contract's terms at the run's market day, and the account's one rate on each.
-        {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
-        {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
-        held_since(lines)))
-    fetched = None
-    if preliminary:
-        from replay import preliminary as rest
-        output = paths.temporary_path(output)
-        output.mkdir(mode=0o700, parents=True)
-        market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
-                                       bool(run["metrics"]), output / "market")
-        at = None
-    market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
-    output, replayed, compared = rerun.replay_and_compare(
-        run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
-        start, end,
-        row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
-        output, f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}", timeout, existing=preliminary)
-    result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id, "candidate": row["config"]["candidate"],
-              "source_sha256": row["source_sha256"], "image_ref": row["image_ref"], "market_day": market_day,
-              "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
-              "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
-              "replay": replayed, **compared}
-    (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str), encoding="utf-8")
-    return {"path": str(output / "comparison.json"), "data_source": result["data_source"], "summary": result["summary"],
-            "replay": result["replay"]}
+    from paper.recovery import operation
+    from replay import seams
+    # One comparison of a run at a time, whichever process asks (serve, the CLI, Live): its stages have one name.
+    with operation(profile, f"paper-compare-{paper_id}"):
+        name = f"trade-paper-compare-{runs.ledger_key(profile)}-{paper_id}"
+        for stage in ("native", "audit"):  # under the lock only a killed comparison of this run left them
+            seams.current.stop(f"{name}-{stage}")
+        with db.connect(profile, "reader") as conn:
+            row = records.read_paper_run(conn, paper_id)
+            seal = records.seal_of(conn, paper_id)
+            if seal is None:
+                raise refuse("PAPER_RUN_ACTIVE", f"paper run {paper_id} is not sealed", missing=(str(paper_id),))
+            candidate = records.read_source(conn, row["source_sha256"])
+            lines = _journal(conn, paper_id)
+        start, end = window(lines, seal)
+        symbols = list(row["symbols"])
+        opened = files.open_market(market, "reader")
+        read = run_journal.Reading.of(lines)  # one pass for the settlements' positions and the published ones
+        settled = run_journal.settlements(read, run_journal.published_settlements(read, seal.get("stopped_ns")))
+        del read
+        run = shared.run_record(lines, **parts(
+            lines, settled,
+            # Each contract's terms at the run's market day, and the account's one rate on each.
+            {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
+            {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
+            held_since(lines)))
+        fetched = None
+        if preliminary:
+            from replay import preliminary as rest
+            output = paths.temporary_path(output)
+            output.mkdir(mode=0o700, parents=True)
+            market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
+                                           bool(run["metrics"]), output / "market")
+            at = None
+        market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
+        output, replayed, compared = rerun.replay_and_compare(
+            run, market, market_day, archived, candidate["source"], candidate["entry_class"], row["image_ref"], symbols,
+            start, end,
+            row["config"]["leverage"], ACCOUNT_CONTRACT["starting_balance_usdt"],
+            output, name, timeout, existing=preliminary)
+        result = {"format": shared.FORMAT, "kind": "paper", "paper_id": paper_id,
+                  "candidate": row["config"]["candidate"], "source_sha256": row["source_sha256"],
+                  "image_ref": row["image_ref"], "market_day": market_day,
+                  "window": {"start": utc_text(start), "end": utc_text(end)}, "fees": row["config"].get("fees"),
+                  "data_source": "rest" if preliminary else "archive", "preliminary": fetched,
+                  "replay": replayed, **compared}
+        (output / "comparison.json").write_text(json.dumps(result, indent=2, sort_keys=True, default=str),
+                                                encoding="utf-8")
+        return {"path": str(output / "comparison.json"), "data_source": result["data_source"],
+                "summary": result["summary"], "replay": result["replay"]}

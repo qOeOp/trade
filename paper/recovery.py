@@ -6,7 +6,7 @@ coordinate the macOS CLI with the daemon in Docker's Linux VM.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import wraps
 import hashlib
 import json
@@ -17,6 +17,7 @@ import time
 
 from ledger import db
 from shared.files import atomic_write
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -45,7 +46,8 @@ def operation(profile: db.LedgerProfile, part: str = "paper-lifecycle"):
             yield conn
         finally:
             LOCAL.held = held
-            conn.rows("SELECT RELEASE_LOCK(%s)", (name,))
+            with suppress(Refusal):  # a lost connection: the server released the lock with its session
+                conn.rows("SELECT RELEASE_LOCK(%s)", (name,))
 
 
 def serialized(function):
