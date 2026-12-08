@@ -78,8 +78,8 @@ that costs.
   observation, is classified anew from the month it lists in (`universe.contract_in_month`); a month the two
   contracts share is imported only when both are eligible, and a month that is not imported has no member of that symbol. A premarket contract stays excluded when it graduates.
   The months before a non-coin's `onboardDate` (an equity with a coin's old symbol) are an earlier contract's,
-  classified by name and imported where it has LAST minutes; its terms are `inferred` from its own trades, and
-  replays of its bars use them.
+  classified by name and imported where it has LAST minutes; replays of its bars use terms `inferred` from them
+  (below).
   A change to what the rule admits raises its name, and only with a new version line: a directory's stored members
   keep the name they were computed under, and a deployment's cutover builds a directory of another rule anew
   (`deploy/generation.py`). v2 (0.6.0) took the earlier contracts of reused symbols and classifies each month by
@@ -100,8 +100,12 @@ that costs.
   REST's too: a minute at which at least a fifth of the month's liquid contracts (flat in under 1% of their
   minutes) hold a flat zero-volume LAST row in the archives is an exchange incident's, and each contract flat there
   takes REST's row, whatever the archives agree on (#5096); a contract REST no longer knows keeps the archive's.
-- **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change; a
-  contract that left exchangeInfo before its first import gets `inferred` increments. `max_quantity` is
+- **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change, and nothing
+  else. A coin exchangeInfo no longer lists (it left before its first import, or an equity took its symbol) trades on
+  `inferred` increments computed at use from its first stored month of LAST minutes: the most decimals any price and
+  volume needs (`instrument.inferred`; a later month could reflect a tick change, and a backfill of
+  earlier months recomputes them). Its universe months count it from its minutes, and `universe_members_have_terms`
+  accepts a member with stored terms or LAST minutes on a member month's eve. `max_quantity` is
   `LOT_SIZE`'s cap (limit orders), `max_market_quantity` `MARKET_LOT_SIZE`'s (market orders; the order rules hold
   every market-type order to it, entries and reduce-only exits). A nullable column a file predates reads as null, so rows observed before
   `max_market_quantity` existed hold no cap.

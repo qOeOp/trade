@@ -185,7 +185,7 @@ COMMANDS = [
         "stored months whose look-back it completes), each table's whole file written and renamed into place after "
         "data_tests, bars last",
         "month, universe_rule, scope, through, instruments_appended, funding_rows, universe_members, gaps, "
-        "source_rows, excluded, inferred_terms, rounded_volumes, per_symbol (each prepared contract: "
+        "source_rows, excluded, rounded_volumes, per_symbol (each prepared contract: "
         "rows (new bars), bars (by price type), funding, source_rows), universe_filled (a backfill: the stored months it "
         "gave members), rows (all contracts' new bars), market_day, seconds; progress lines on stderr",
         "MONTH_INVALID (the first import takes any closed month; after that only the latest month, to extend "
@@ -373,8 +373,9 @@ coverage[].metrics: open interest and long/short ratios (market import-metrics):
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).
 coverage[].terms: the terms row a replay of the market day trades on for the whole window, the latest
-observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info or
-inferred), price_increment, size_increment, min_quantity, max_quantity (LOT_SIZE), max_market_quantity
+observed at the market day (CURRENT_SNAPSHOT_APPROXIMATION): observed_at, terms_source (exchange_info, or
+inferred: computed from the first stored month of a coin exchangeInfo no longer lists, observed at its first minute),
+price_increment, size_increment, min_quantity, max_quantity (LOT_SIZE), max_market_quantity
 (MARKET_LOT_SIZE; null when not observed), min_notional, min_price,
 max_price (null for inferred terms)."""),
     command(market_bars, "market", "bars", "one contract's stored bars and funding at a market day", (

@@ -81,15 +81,6 @@ def scaled(column, scale: int, label: str, *, float_tails: bool = False) -> tupl
     return _int64(rounded, label), int(pc.sum(changed).as_py() or 0)
 
 
-def significant_decimals(column) -> int:
-    """The most decimals any value needs, ignoring trailing zeros."""
-    column = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
-    if not len(column):
-        return 0
-    fraction = pc.extract_regex(column, r"^[^.]*(?:\.(?P<d>\d*))?$").field("d")
-    return int(pc.max(pc.utf8_length(pc.utf8_rtrim(pc.fill_null(fraction, ""), "0"))).as_py() or 0)
-
-
 def bar_rows(table: pa.Table, symbol: str, price_type: str) -> tuple[dict[str, np.ndarray], int]:
     """A stitched minute table as integer bar columns {ts_open, open, high, low, close, volume} and the
     count of float-tail volumes rounded."""
@@ -109,16 +100,6 @@ def bar_rows(table: pa.Table, symbol: str, price_type: str) -> tuple[dict[str, n
 
 # Terms
 
-def inferred_terms(last: pa.Table) -> dict:
-    """Increments of a contract absent from exchangeInfo: the most decimals its trades used."""
-    price = max(significant_decimals(last[name]) for name in ("open", "high", "low", "close"))
-    volume = last["volume"].combine_chunks()
-    size = significant_decimals(pc.filter(volume, pc.less(pc.utf8_length(volume), 17)))
-    return {"terms_source": "inferred", "price_increment": format(Decimal(1).scaleb(-price), "f"),
-            "size_increment": format(Decimal(1).scaleb(-size), "f"),
-            **{name: None for name in instrument.TERMS[2:]}, "classification": None}
-
-
 def listed_terms(item: dict) -> dict:
     return {"terms_source": "exchange_info", **{name: item[name] for name in instrument.TERMS},
             "classification": {"contract_type": item["contract_type"], "quote_asset": item["quote_asset"],
@@ -129,9 +110,7 @@ def listed_terms(item: dict) -> dict:
 def _same_terms(stored: dict | None, terms: dict) -> bool:
     if stored is None:
         return False
-    found = stored["classification"]
-    return (stored["terms_source"] == terms["terms_source"]
-            and (None if found is None else json.loads(found)) == terms["classification"]
+    return (json.loads(stored["classification"]) == terms["classification"]
             and all(str(stored[name]) == str(terms[name]) if terms[name] is not None else stored[name] is None
                     for name in instrument.TERMS))
 
@@ -169,24 +148,22 @@ def _prepare(job: dict) -> dict:
     started = time.monotonic()
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
-    report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "terms": None,
-              "bars": None}
+    report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
-    batches, last = [], None
+    batches = []
     for price_type in ("LAST", "MARK"):
         table, gaps, used = series.stitch_series(cache, symbol, price_type, job["start"], end,
                                                  job["resumed"][price_type], trading,
                                                  placeholders=job["placeholders"] if price_type == "LAST" else None)
         report["gaps"][price_type], report["source_rows"][price_type] = gaps, used
-        if price_type == "LAST":
-            last = table
-            if job["earlier"] and not table.num_rows and not any(count for count, _ in job["stored"].values()):
-                # An earlier contract's month has its trades: Binance publishes marks and funding of a contract about
-                # to list from before its onboard time, and those are not the earlier contract's. A month that already
-                # holds its rows goes on.
-                return _nothing(report)
+        if (price_type == "LAST" and job["earlier"] and not table.num_rows
+                and not any(count for count, _ in job["stored"].values())):
+            # An earlier contract's month has its trades: Binance publishes marks and funding of a contract about to
+            # list from before its onboard time, and those are not the earlier contract's. A month that already holds
+            # its rows goes on.
+            return _nothing(report)
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
@@ -195,8 +172,6 @@ def _prepare(job: dict) -> dict:
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
-    if job["terms"] is None and last is not None and last.num_rows:
-        report["terms"] = inferred_terms(last)
     if batches:
         path = Path(job["work"]) / f"{symbol.encode().hex()}.arrow"
         with pa.OSFile(str(path), "wb") as sink, pa.ipc.new_file(sink, files.BAR.schema) as writer:
@@ -429,18 +404,15 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         empty = (0, hashlib.sha256().hexdigest())
         for symbol in eligible:
             item = by_symbol.get(symbol)
-            coins = universe.coin_rows(symbol, seen.get(symbol, []))
-            terms = listed_terms(item) if item is not None else coins[-1] if coins else None
             jobs.append({"symbol": symbol, "cache": str(cache), "work": str(work), "start": start_ms, "end": end_ms,
                          "held": held_ms, "root": str(market.root),
                          "stored": {kind: stored_bars.get((symbol, kind), empty) for kind in ("LAST", "MARK")},
                          "resumed": {kind: (symbol, kind) in resumed for kind in ("LAST", "MARK")},
                          "earlier": symbol in earlier, "trading": item is not None and item["status"] == "TRADING",
-                         "onboard": onboard.get(symbol),
-                         "terms": {key: terms[key] for key in ("price_increment", "size_increment")} if terms else None})
+                         "onboard": onboard.get(symbol)})
     stored_funding = _stored_funding(market, start_ms, held_ms) if held_ms is not None and jobs else {}
 
-    totals: dict[str, Any] = {"funding_rows": 0, "rounded_volumes": 0, "gaps": {}, "inferred_terms": [],
+    totals: dict[str, Any] = {"funding_rows": 0, "rounded_volumes": 0, "gaps": {},
                               "source_rows": {name: 0 for name in series.SOURCES}, 
                               "per_symbol": {}}
     prepared: dict[str, str] = {}
@@ -466,9 +438,6 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             if report["bars"]:
                 prepared[symbol] = report["bars"]
             settlements += [(symbol, at, rate) for at, rate in report["funding"]]
-            if report["terms"]:
-                appended_terms.append((symbol, observed, report["terms"]))
-                totals["inferred_terms"].append(symbol)
             rows = sum(report["rows"].values())
             totals["funding_rows"] += len(report["funding"])
             totals["rounded_volumes"] += report["rounded_volumes"]
@@ -515,7 +484,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     return {"universe_rule": universe.RULE, "scope": scope or "all", "through": clock.ms_day(end_ms).isoformat(),
             "instruments_appended": len(appended_terms), "funding_rows": totals["funding_rows"],
             "universe_members": members, "gaps": dict(sorted(totals["gaps"].items())),
-            "source_rows": totals["source_rows"], "excluded": excluded, "inferred_terms": sorted(totals["inferred_terms"]),
+            "source_rows": totals["source_rows"], "excluded": excluded,
             "rounded_volumes": totals["rounded_volumes"],
             "per_symbol": dict(sorted(totals["per_symbol"].items())),
             "universe_filled": {f"{key:%Y-%m}": value for key, value in filled.items()}}
@@ -572,8 +541,7 @@ def instrument_batch(rows: list[tuple[str, int, dict]]) -> pa.RecordBatch:
     columns = [[symbol for symbol, _, _ in rows], [at for _, at, _ in rows],
                [terms["terms_source"] for _, _, terms in rows]]
     columns += [[None if terms[name] is None else str(terms[name]) for _, _, terms in rows] for name in instrument.TERMS]
-    columns.append([None if terms["classification"] is None else json.dumps(terms["classification"], sort_keys=True)
-                    for _, _, terms in rows])
+    columns.append([json.dumps(terms["classification"], sort_keys=True) for _, _, terms in rows])
     schema = files.INSTRUMENT.schema
     return pa.RecordBatch.from_arrays([pa.array(values, field.type) for values, field in zip(columns, schema, strict=True)],
                                       schema=schema)
@@ -643,10 +611,11 @@ def _terms_history(market: files.Market) -> dict[str, list[dict]]:
     return {symbol: sorted(rows, key=lambda row: row["observed_at"]) for symbol, rows in found.items()}
 
 
-def trading_days(market: files.Market, symbols: list[str], low: date, high: date) -> dict[str, set[date]]:
-    """Each contract's UTC days in [low, high) with at least one traded one-minute LAST bar."""
-    found: dict[str, set[date]] = {symbol: set() for symbol in symbols}
-    if not symbols:
+def trading_days(market: files.Market, symbols: list[str] | None, low: date, high: date) -> dict[str, set[date]]:
+    """Each contract's UTC days in [low, high) with at least one traded one-minute LAST bar; with `symbols` None, of
+    every contract that has one."""
+    found: dict[str, set[date]] = {symbol: set() for symbol in symbols or ()}
+    if symbols is not None and not symbols:
         return found
     for batch in files.scan(market, None, "bar", symbols, clock.day_ms(low), clock.day_ms(high)):
         traded = batch.filter(pc.and_(pc.equal(batch.column("price_type"), "LAST"),
@@ -654,7 +623,7 @@ def trading_days(market: files.Market, symbols: list[str], low: date, high: date
         days = pa.table({"symbol": traded.column("symbol"),
                          "day": pc.divide(traded.column("ts_open"), DAY)}).group_by(["symbol", "day"]).aggregate([])
         for symbol, day in zip(days.column("symbol").to_pylist(), days.column("day").to_pylist(), strict=True):
-            found[symbol].add(date(1970, 1, 1) + timedelta(days=int(day)))
+            found.setdefault(symbol, set()).add(date(1970, 1, 1) + timedelta(days=int(day)))
     return found
 
 
@@ -680,8 +649,9 @@ def _universe(market: files.Market, month: date, first_month: date,
     """The universe of `month` alone: (members, members to write). Stored months cannot change
     (bars only extend, and a month's look-back lies before it), so only the imported month is computed;
     importing it again must give the stored members (UNIVERSE_CHANGED otherwise). The first month has
-    none: no history before it is held. Its candidates are the contracts the import classifies eligible in it
-    (universe.contract_in_month; `items` are exchangeInfo's contracts by symbol)."""
+    none: no history before it is held. Its candidates are the contracts with stored terms or traded in its look-back
+    that the import classifies eligible in it (universe.contract_in_month; `items` are exchangeInfo's contracts by
+    symbol)."""
     first = _first_members(first_month)
     stored = _members(market, month)
     if month < first:
@@ -689,10 +659,10 @@ def _universe(market: files.Market, month: date, first_month: date,
             raise refuse("UNIVERSE_CHANGED", f"{month:%Y-%m} has stored members before the second imported month",
                          missing=(f"{month:%Y-%m}",))
         return [], []
-    classes = [universe.contract_in_month(symbol, rows, items.get(symbol), month)
-               for symbol, rows in sorted(_terms_history(market).items())]
-    symbols = [item["symbol"] for item in classes if item["eligible"]]
-    days = trading_days(market, symbols, month - timedelta(days=universe.LISTED_DAYS), month)
+    seen = _terms_history(market)
+    days = trading_days(market, None, month - timedelta(days=universe.LISTED_DAYS), month)
+    classes = [universe.contract_in_month(symbol, seen.get(symbol, []), items.get(symbol), month)
+               for symbol in sorted(set(seen) | set(days))]
     computed = set(universe.monthly_universe(classes, days, month))
     if stored and computed != stored:
         raise refuse("UNIVERSE_CHANGED", f"{month:%Y-%m} recomputes to other members than stored: "
