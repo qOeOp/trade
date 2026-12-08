@@ -31,11 +31,17 @@ class Docker(DockerHost):
         self.modules = MODULES if modules is None else modules
         self.labels = {"org.opencontainers.image.source": SOURCE, "org.opencontainers.image.revision": revision}
         self.calls: list[tuple] = []
+        self.mounts: list[str] = []  # the bind mount sources of the host's containers
 
     def docker(self, *args, check=True, timeout=120):
         self.calls.append(args)
         if args[0] in {"pull", "rm"}:
             return ""
+        if args == ("ps", "-aq"):
+            return "container-id\n" if self.mounts else ""
+        if args[0] == "inspect":
+            assert args[-1] == "container-id"
+            return "".join(f"{source}\n" for source in self.mounts)
         if args[:2] == ("image", "inspect"):
             return json.dumps({"Architecture": "amd64", "Config": {"Labels": self.labels}, "RepoDigests": [args[-1]]})
         if args[0] == "create":
@@ -81,9 +87,21 @@ class HandOffTests(unittest.TestCase):
         installed = self.controls / B / "deploy"
         self.assertEqual({path.name: path.read_text() for path in installed.iterdir()}, MODULES)
         self.assertEqual(sorted(path.name for path in self.controls.iterdir()), [A, B, CURRENT])
-        self.assertEqual(docker.verbs(), ["pull", "image inspect", "rm", "create", "cp", "rm"])
+        self.assertEqual(docker.verbs(), ["ps", "pull", "image inspect", "rm", "create", "cp", "rm"])
         self.assertNotIn("start", [call[0] for call in docker.calls])
         self.assertIn(("create", "--name", EXTRACTOR, "--network", "none", SERVICE, "true"), docker.calls)
+
+    def test_a_control_a_container_still_mounts_a_file_from_is_kept_until_none_does(self):
+        # #5017: edge and oauth2 mount the Caddyfile and OAuth2 settings of the version that last moved them.
+        self.install(A)
+        (self.controls / C).mkdir()
+        docker = Docker(self.state)
+        docker.mounts = [f"{self.controls / C}/deploy/remote/Caddyfile", f"{self.state}/data", "/etc/hosts"]
+        hand_off(docker, TARGET, A)
+        self.assertEqual(sorted(path.name for path in self.controls.iterdir()), [A, B, C, CURRENT])
+        docker.mounts, docker.labels["org.opencontainers.image.revision"] = [], A
+        hand_off(docker, {**TARGET, "revision": A}, B)
+        self.assertEqual(sorted(path.name for path in self.controls.iterdir()), [A, B, CURRENT])
 
     def test_an_image_whose_labels_differ_from_admission_is_refused(self):
         self.install(A)
@@ -94,7 +112,7 @@ class HandOffTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "differs from admission"):
             hand_off(docker, TARGET, A)
         self.assertEqual(self.current(), A)
-        self.assertEqual(docker.verbs(), ["pull", "image inspect"] * 2)
+        self.assertEqual(docker.verbs(), ["ps", "pull", "image inspect"] * 2)
         self.assertFalse((self.controls / B).exists())
 
     def test_a_control_that_does_not_import_with_the_host_python_is_not_switched_to(self):
@@ -144,7 +162,7 @@ class TickTests(unittest.TestCase):
     def test_a_settled_tick_hands_a_different_admitted_revision_its_own_control_and_releases_nothing(self):
         self.assertTrue(self.tick(A))
         self.assertEqual(os.readlink(self.state / CONTROLS / CURRENT), B)
-        self.assertEqual(self.docker.verbs(), ["pull", "image inspect", "rm", "create", "cp", "rm"])
+        self.assertEqual(self.docker.verbs(), ["ps", "pull", "image inspect", "rm", "create", "cp", "rm"])
         self.assertFalse((self.state / "router").exists())
         self.assertFalse((self.state / "profiles").exists(), "the host is prepared by the control that runs next")
         self.github.choose.assert_not_called()

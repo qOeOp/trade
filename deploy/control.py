@@ -40,6 +40,23 @@ def running(state: Path, code: Path = Path(__file__)) -> str | None:
     return None
 
 
+def mounted(host: DockerHost, controls: Path) -> set[str]:
+    """The control directories some container, running or stopped, bind mounts a file from: edge's Caddyfile and
+    oauth2's settings come from the version that last moved them (deploy/services.py), which may be older than the
+    control handing over. A restart mounts them again, so they are kept until no container names them."""
+    containers = host.docker("ps", "-aq").split()
+    if not containers:
+        return set()
+    sources = host.docker("inspect", "--format",
+                          '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}', *containers)
+    names = set()
+    for line in sources.splitlines():
+        for root in {controls, controls.resolve()}:
+            if line.startswith(f"{root}/"):
+                names.add(line.removeprefix(f"{root}/").split("/", 1)[0])
+    return names
+
+
 def hand_off(host: DockerHost, target: dict, current: str | None, python: str = sys.executable) -> None:
     """Install the control code of `target`'s service image as `control/<revision>` and point `current` at it.
     Nothing it does touches a route or a release container; a failure leaves `current` where it was."""
@@ -51,6 +68,7 @@ def hand_off(host: DockerHost, target: dict, current: str | None, python: str = 
     if os.path.islink(controls / CURRENT) and os.readlink(controls / CURRENT) == sha:
         print(f"Release control {sha} is already current", flush=True)  # the installer run again
         return
+    keep = {CURRENT, sha, current or "", *mounted(host, controls)}  # before any change: a failure changes nothing
     host.pull(service, SERVICE_REF, sha)  # amd64, this repository, this revision, the admitted digest
     controls.mkdir(mode=0o700, exist_ok=True)
     staged = controls / f"{sha}.new"
@@ -79,8 +97,8 @@ def hand_off(host: DockerHost, target: dict, current: str | None, python: str = 
     link.symlink_to(sha)
     link.replace(controls / CURRENT)
     sync_directory(controls)
-    for path in controls.iterdir():  # keep the new control and the one handing over, which is still running
-        if path.name not in {CURRENT, sha, current or ""}:
+    for path in controls.iterdir():  # keep the new control, the one handing over, which is still running, and mounted ones
+        if path.name not in keep:
             if path.is_symlink() or not path.is_dir():
                 path.unlink()
             else:
