@@ -507,7 +507,7 @@ class CommandTests(unittest.TestCase):
         self.refused("NATIVE_SUMMARY_MISSING", "replay", "report", "--directory", str(empty), env=env)
         # an option a command does not read is refused, never ignored (#4969, #4970, #4971)
         for flags in (("--review", str(self.tmp / "review")), ("--tables",), ("--exposures",), ("--at", "main"),
-                      ("--reproduction", str(empty)), ("--reproduction-trial", "1")):
+                      ("--reproduction", str(empty)), ("--reproduction-trial", "0")):
             with self.subTest(flags=flags):
                 self.refused("USAGE_ERROR", "replay", "report", "--directory", str(empty), *flags, env=env)
         for argv in (("stop", "--ledger", "no-such-profile", "--port", "9999"),

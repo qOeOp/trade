@@ -210,7 +210,6 @@ class Daemon:
     # Writes: the command line
 
     def cli(self, *argv: str, timeout: float = CLI_SECONDS, paper: bool = True) -> dict:
-        """One `paper` command; `paper` names the Paper database (--ledger), which every command but defaults reads."""
         command = [sys.executable, "-m", "cli.main", "paper", *argv,
                    *(["--ledger", self.ledger] if self.ledger and paper else [])]
         env = {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
