@@ -98,6 +98,22 @@ class KlineDueTests(unittest.TestCase):
             follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, kinds)
         self.assertEqual(len(calls), 10)  # imported at this end already: not asked again
 
+    def test_a_month_without_minutes_skips_every_interval_at_once(self):
+        """BARS_NOT_HELD refuses before any interval: it is not met again interval by interval, nor in a later round."""
+        calls = []
+
+        def import_month(profile, month, cache, intervals, symbols, log):
+            calls.append(list(intervals))
+            raise refusal("BARS_NOT_HELD")
+        memory = follow.Memory()
+        with patch.object(follow.files, "open_market"), patch.object(follow.klines, "held", return_value={}), \
+                patch.object(follow.klines, "bar_contracts", return_value=["BTCUSDT"]), \
+                patch.object(follow.klines, "import_month", side_effect=import_month):
+            for _ in range(2):
+                follow._klines({}, {"bars": {JAN: FEB}}, Path("."), memory, lambda line: None, {})
+        self.assertEqual(calls, [list(klines.PREPARED)])
+        self.assertEqual(memory.skipped, {("klines", f"BTCUSDT {interval}"): [JAN] for interval in klines.PREPARED})
+
     def test_the_prepared_intervals_and_any_held_one_are_kept(self):
         self.assertEqual(follow.kline_intervals({JAN: {"BTCUSDT": {"5m": 0}}}),
                          ["5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"])

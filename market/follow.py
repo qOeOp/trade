@@ -197,7 +197,7 @@ def _bars(profile: dict, listing: dict, scope: Scope, cache: Path, today: date, 
 # Binance's own klines: every contract month the bars hold, each interval due
 
 # Refusals of one contract's month that its next import would meet again (a source error, a stored kline the sources now
-# contradict, no minutes): the month is skipped until the process restarts, the others go on.
+# contradict, no minutes): the refused intervals of that month are skipped until the process restarts, the others go on.
 KLINE_SKIP = frozenset({"SOURCE_CONFLICT", "SOURCE_SHAPE", "MONTH_EXISTS", "SCALE_LOSS", "BARS_NOT_HELD", "CHECK_FAILED"})
 
 
@@ -225,15 +225,13 @@ def kline_due(held: dict[str, dict[str, int]], contracts: list[str], intervals: 
 
 
 def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kinds: dict, spend=lambda: None) -> None:
-    """Every contract month the bars hold, oldest first, gets its due intervals (kline_due). A refusal of one contract's
-    month that would recur (KLINE_SKIP) is met again interval by interval, and skips only the intervals it refuses
-    alone (a source conflict of the hour keeps the day); one a later round outlives leaves it to that round; any other
-    stops the klines."""
+    """Every contract month the bars hold, oldest first, gets its due intervals (kline_due). A refusal of a contract's
+    month that would recur (KLINE_SKIP) is met again interval by interval and skips only those it refuses alone (an
+    hour's source conflict keeps the day); one a later round outlives leaves it to that round; any other stops them."""
     market = files.open_market(profile, "reader")
     held = {month: klines.held(market, None, month) for month in listing["bars"]}
     intervals = kline_intervals(held)
-    for interval in intervals:
-        kinds.setdefault(interval, {"rows": 0, "left": 0})
+    kinds.update({interval: {"rows": 0, "left": 0} for interval in intervals if interval not in kinds})
     for month, first_unheld in sorted(listing["bars"].items()):
         whole = first_unheld == clock.next_month(month)
         contracts = memory.bar_contracts.get(month) if whole else None
@@ -247,19 +245,17 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
         due = kline_due(held[month], contracts, intervals, end_ms, through)
         for symbol, wanted in due.items():
             parts, left = [[interval for interval in wanted if f"{symbol} {interval}" not in skipped]], False
-            while parts:
-                part = parts.pop(0)
-                if not part:
-                    continue
+            while parts and (part := parts.pop(0)):  # a single interval is never empty
                 try:
                     found = klines.import_month(profile, month, cache, part, [symbol], log=log)
                 except Exception as exc:
-                    if getattr(exc, "code", None) in KLINE_SKIP:
-                        if len(part) > 1:  # which interval it refuses: each alone
+                    if (code := getattr(exc, "code", None)) in KLINE_SKIP:
+                        if len(part) > 1 and code != "BARS_NOT_HELD":  # which interval it refuses: each alone
                             parts.extend([interval] for interval in part)
                             continue
-                        memory.skipped.setdefault(("klines", f"{symbol} {part[0]}"), []).append(month)
-                        log(f"klines {symbol} {part[0]} {month:%Y-%m} skipped: {_refusal(exc)}")
+                        for interval in part:  # one interval, or every one without minutes (BARS_NOT_HELD)
+                            memory.skipped.setdefault(("klines", f"{symbol} {interval}"), []).append(month)
+                        log(f"klines {symbol} {' '.join(part)} {month:%Y-%m} skipped: {_refusal(exc)}")
                         continue
                     action = sort("klines", exc)
                     if action == "retry":
@@ -269,8 +265,7 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                             start = clock.day_ms(month) if latest is None else latest + files.KLINE_INTERVALS[interval]
                             missing = clock.ms_day(start).isoformat()
                             kinds[interval]["left"] += 1
-                            kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or missing,
-                                                                  missing)
+                            kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or missing, missing)
                         continue
                     memory.stopped["*" if action == "all" else ("klines", "*")] = _refusal(exc)
                     return
