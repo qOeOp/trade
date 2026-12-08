@@ -148,7 +148,8 @@ def _prepare(job: dict) -> dict:
     started = time.monotonic()
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
-    report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None}
+    report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "bars": None,
+              "restated": 0}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -168,7 +169,8 @@ def _prepare(job: dict) -> dict:
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
         if job["held"] is not None:
-            _compare_bars(job, price_type, {name: values[old] for name, values in bars.items()})
+            restated = _compare_bars(job, price_type, {name: values[old] for name, values in bars.items()})
+            report["restated"] += restated
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
@@ -210,13 +212,15 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
     return np.column_stack([np.asarray(bars[name], dtype="<i8") for name in series.COLUMNS]).tobytes()
 
 
-def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> None:
+def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> int:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
-    a difference the stored rows are read to name the minutes."""
+    a difference the stored rows are read to name the minutes. A LAST minute the archives hold flat with zero volume,
+    or the minute on either side of one, is the reread one: its placeholder settlement depends on the minutes
+    around it, which an extension adds (#5122); the count of those restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
-        return
+        return 0
     market = files.open_market({"root": job["root"]}, "reader")
     found = [batch.filter(pc.equal(batch.column("price_type"), price_type)) for batch in files.read_table(
         market, None, "bar", [job["symbol"]], job["start"], job["held"])]
@@ -224,8 +228,12 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
               for name in series.COLUMNS}
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
     if not times:
-        differs = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
-        times = stored["ts_open"][differs].tolist()
+        differs = stored["ts_open"][np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0)]
+        flat = job["flat"] if price_type == "LAST" else np.empty(0, np.int64)
+        candidates = np.concatenate([flat - MINUTE, flat, flat + MINUTE])
+        times = differs[~np.isin(differs, candidates)].tolist()
+        if not times:
+            return len(differs)
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
@@ -428,8 +436,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
-        for job in jobs:
-            job["placeholders"] = placeholders
+        for job, item in zip(jobs, found, strict=True):
+            job["placeholders"], job["flat"] = placeholders, item["flat"] if item is not None else np.empty(0, np.int64)
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
             if pool is not None else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
@@ -450,7 +458,8 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             totals["per_symbol"][symbol] = {"rows": rows, "bars": report["rows"], "funding": len(report["funding"]),
                                             "source_rows": report["source_rows"]}
             log(f"[{count}/{len(jobs)}] {symbol}: {rows} bars, {len(report['funding'])} funding, prepared "
-                f"{report['seconds']}s")
+                f"{report['seconds']}s" + (f", {report['restated']} stored placeholder minutes restated"
+                                           if report["restated"] else ""))
     finally:
         if pool is not None:
             pool.shutdown(wait=False, cancel_futures=True)

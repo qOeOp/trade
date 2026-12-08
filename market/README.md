@@ -257,7 +257,10 @@ order, but a replay of an earlier month needs its bars and members, so backfill 
 
 The current month imported again is stitched whole: its stored part is reread from the sources and
 compared with the stored rows (bars field by field, funding settlement by settlement), any difference
-is `MONTH_EXISTS`, and the month's file is written again with the tail added. The data tests run once, before the bars
+is `MONTH_EXISTS`, and the month's file is written again with the tail added. A LAST minute the archives hold flat
+with zero volume, and the minute on either side of one, are the exception: their placeholder settlement depends on the
+minutes around them, which the tail adds, so the reread row replaces the stored one (`restated` in the contract's log
+line), as an import of the whole month at once would store it (#5122). The data tests run once, before the bars
 take their place (`files.data_tests`); a failure is `DATA_TESTS_FAILED` naming the tests.
 
 Two sources' rows of one minute must agree at the stored scale (`1.50` and `1.5` agree). Funding is
