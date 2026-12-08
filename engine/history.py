@@ -56,6 +56,8 @@ SECOND_NS = 1_000_000_000
 # Paper and Live close a time bar on a timer at its bucket's end, but Binance's last minute of the bucket can arrive
 # later (174 ms in the 2026-11-11 Paper trial, which dropped it): the aggregation waits this long (microseconds),
 # and rc7 stamps the bar that much after the bucket's end. A replay builds with the same delay (engine.run).
+# Published sources take a bar's bucket from ts_event - 60 s (research-round's strategy authoring), so the delay stays
+# under one minute; any change of it is breaking for strategies and needs a changelog.d entry.
 BUILD_DELAY_US = 5_000_000
 HOUR_NS = 3600 * SECOND_NS
 DAY_NS = 24 * HOUR_NS
