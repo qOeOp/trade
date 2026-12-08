@@ -18,12 +18,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import coverage, export, files, follow, history, instrument, lifecycle, read, series, sources, store, universe
+from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, read, series, sources, store,
+                    universe)
 from shared.errors import Refusal
 from registration import inputs
 from shared import clock
 from tests.market.directory import directory, forged, read as rows, seed
-from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, serving, worker_pool
+from tests.market.exchange import DAY, MINUTE, Exchange, day_ms, minutes, native, serving, worker_pool
 from tests.helpers import assert_refused, refused, tempdir
 
 
@@ -57,7 +58,6 @@ def exchange() -> Exchange:
                 mark = [row for row in mark if not gap[0] <= row[0] < gap[1]]
             found.klines("monthly", "MARK", symbol, period, mark)
             found.funding_month(symbol, period, [(at + 3, "0.0001") for at in range(start, end, EIGHT_HOURS)])
-        found.rest[("LAST1d", symbol)] = minutes(low, high)
     return found
 
 
@@ -86,7 +86,6 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(first["excluded"], {"BTCDOMUSDT": "index", "USDCUSDT": "stablecoin"})
         self.assertEqual(first["inferred_terms"], ["CCCUSDT"])
         self.assertEqual(first["rows"], 2 * (31 * 1440 + 12 * 1440 + 31 * 1440))
-        self.assertEqual(first["derived_findings"], {})  # derived daily bars equal the exchange's
         assert_refused(self, "MARKET_EMPTY", read.freshness, self.profile, self.market_days[JAN])
         # Each month's last day waits for the next month's members, which these imports leave unwritten.
         self.assertEqual(self.market_days, {month: (clock.next_month(month) - timedelta(days=2)).isoformat()
@@ -793,7 +792,6 @@ class LaterImportTests(unittest.TestCase):
         found.klines("monthly", "LAST", "CCCUSDT", "2025-03", minutes(low, day_ms(APR)))
         found.klines("monthly", "MARK", "CCCUSDT", "2025-03", minutes(low, day_ms(APR), mark=True))
         found.funding_month("CCCUSDT", "2025-03", [(at + 3, "0.0001") for at in range(low, day_ms(APR), EIGHT_HOURS)])
-        found.rest[("LAST1d", "CCCUSDT")] = minutes(low, day_ms(APR))
         with serving(found):
             return store.import_month(profile, MAR, self.cache, 1, ["BBBUSDT", "BTCUSDT", "CCCUSDT"],
                                       log=lambda line: None)
@@ -822,7 +820,6 @@ class LaterImportTests(unittest.TestCase):
         found.contract("DDDUSDT", onboard=low, contract_type="TRADIFI_PERPETUAL", underlying="EQUITY")
         found.klines("monthly", "MARK", "DDDUSDT", "2025-02", minutes(low - 8 * DAY, day_ms(MAR), mark=True))
         found.funding_month("DDDUSDT", "2025-02", [(low - 8 * DAY, "0.0001")])
-        found.rest[("LAST1d", "CCCUSDT")] = minutes(low, day_ms(APR))  # REST serves the equity alone
         with serving(found):
             first, second, third = (store.import_month(profile, month, self.cache, 1, scope, log=lambda line: None)
                                     for month in (JAN, FEB, MAR))
@@ -831,7 +828,7 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual((second["per_symbol"]["DDDUSDT"]["rows"], second["per_symbol"]["DDDUSDT"]["funding"]), (0, 0))
         self.assertEqual((first["per_symbol"]["CCCUSDT"]["rows"], second["per_symbol"]["CCCUSDT"]["rows"]),
                          (2 * 31 * 1440, 2 * 9 * 1440))
-        self.assertEqual((first["inferred_terms"], second["gaps"], first["derived_findings"]), (["CCCUSDT"], {}, {}))
+        self.assertEqual((first["inferred_terms"], second["gaps"]), (["CCCUSDT"], {}))
         self.assertEqual(second["universe_members"], ["BTCUSDT", "CCCUSDT"])
         self.assertEqual(third["universe_members"], ["BBBUSDT", "BTCUSDT"])
         self.assertEqual(rows(profile, "instrument", ["CCCUSDT"])["terms_source"].to_pylist(), ["inferred", "exchange_info"])
@@ -846,7 +843,6 @@ class LaterImportTests(unittest.TestCase):
         for kind in ("LAST", "MARK"):
             found.klines("monthly", kind, "CCCUSDT", "2025-02", minutes(day_ms(FEB), day_ms(MAR), mark=kind == "MARK"))
         found.funding_month("CCCUSDT", "2025-02", [(at + 3, "0.0001") for at in range(day_ms(FEB), day_ms(MAR), EIGHT_HOURS)])
-        found.rest[("LAST1d", "CCCUSDT")] = minutes(day_ms(JAN), day_ms(MAR))
         with serving(found):
             for month in (JAN, FEB):
                 store.import_month(profile, month, self.cache, 1, ["BBBUSDT", "BTCUSDT", "CCCUSDT"], log=lambda line: None)
@@ -1118,6 +1114,75 @@ class LaterImportTests(unittest.TestCase):
             self.assertEqual((sources.REST_INTERVAL, sources.FUNDING_INTERVAL), (0.001, 0.002))
 
 
+class KlineTests(unittest.TestCase):
+    """Binance's own klines of BTCUSDT's January, imported over its stored minutes: one file holding every interval,
+    each kline over whole minutes checked in price against them."""
+
+    HOUR = 3_600_000
+
+    def setUp(self):
+        self.found = Exchange(server_time=day_ms(FEB))
+        self.found.contract("BTCUSDT", onboard=day_ms(JAN))
+        # Every minute traded: Binance's untraded minute repeats the close, which the stand-in's walking price does not.
+        self.minutes = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), day_ms(FEB))]
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", self.minutes)
+        self.found.klines("monthly", "MARK", "BTCUSDT", "2025-01", minutes(day_ms(JAN), day_ms(FEB), mark=True))
+        for interval, step in (("1d", DAY), ("1h", self.HOUR)):
+            self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", native(self.minutes, step), interval)
+        self.profile = directory(self.addCleanup)
+        self.cache = tempdir(self.addCleanup, prefix="market-cache-")
+        with serving(self.found):
+            store.import_month(self.profile, JAN, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+
+    def imported(self, intervals, month=JAN) -> dict:
+        with serving(self.found):
+            return klines.import_month(self.profile, month, self.cache, intervals, ["BTCUSDT"], log=lambda line: None)
+
+    def test_a_month_holds_each_interval_once_and_a_second_import_adds_nothing(self):
+        first = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
+        self.assertEqual(first["intervals"]["1d"] | {"source_rows": None},
+                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0,
+                          "source_rows": None})
+        second = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
+        self.assertEqual((second["rows"], second["intervals"]["1d"]["rows"]), (31 * 24, 0))
+        stored = rows(self.profile, "kline", ["BTCUSDT"])
+        self.assertEqual(sorted(set(zip(stored["interval"].to_pylist(), stored["symbol"].to_pylist(), strict=True))),
+                         [("1d", "BTCUSDT"), ("1h", "BTCUSDT")])
+        self.assertEqual(len(stored["ts_open"]), 31 + 31 * 24)
+        self.assertEqual(self.imported(["1h"])["rows"], 0)
+        self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
+                         {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
+
+    def test_a_kline_whose_price_differs_from_the_stored_minutes_is_refused(self):
+        wrong = native(self.minutes, DAY)
+        wrong[3] = (wrong[3][0], wrong[3][1], "200.00", *wrong[3][3:])  # another high
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
+        assert_refused(self, "SOURCE_CONFLICT", self.imported, ["1d"])
+        self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["ts_open"].to_pylist(), [])
+
+    def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
+        other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", other, "1d")
+        self.assertEqual(self.imported(["1d"])["rows"], 31)
+        self.assertEqual(set(rows(self.profile, "kline", ["BTCUSDT"])["volume"].to_pylist()), {10_000})  # 1.0 x 10^4
+
+    def test_stored_klines_the_sources_now_contradict_refuse_the_import(self):
+        self.imported(["1d"])
+        wrong = native(self.minutes, DAY)
+        wrong[0] = (*wrong[0][:5], "9.0", *wrong[0][6:])
+        self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
+        shutil.rmtree(self.cache / "data", ignore_errors=True)
+        for path in self.cache.rglob("*"):
+            if path.is_file():
+                path.unlink()
+        assert_refused(self, "MONTH_EXISTS", self.imported, ["1d"])
+
+    def test_no_minutes_and_unknown_intervals_are_refused(self):
+        assert_refused(self, "BARS_NOT_HELD", self.imported, ["1d"], FEB)
+        for intervals in (["1m"], ["1w"], ["1d", "1d"], []):
+            assert_refused(self, "USAGE_ERROR", self.imported, intervals)
+
+
 class NoSourceTests(unittest.TestCase):
     def test_a_month_no_source_holds_asks_no_source_but_its_monthly_archives(self):
         """NEWUSDT onboards after January; RELUSDT was relisted after it, but its January archives are imported;
@@ -1130,7 +1195,6 @@ class NoSourceTests(unittest.TestCase):
             found.klines("monthly", "MARK", symbol, "2025-01", minutes(day_ms(JAN), day_ms(FEB), mark=True))
             found.funding_month(symbol, "2025-01", [(at + 3, "0.0001") for at in range(day_ms(JAN), day_ms(FEB),
                                                                                          EIGHT_HOURS)])
-            found.rest[("LAST1d", symbol)] = minutes(day_ms(JAN), day_ms(FEB))
         profile, cache = directory(self.addCleanup), Path(tempfile.mkdtemp(prefix="market-cache-"))
         self.addCleanup(shutil.rmtree, cache, True)
         with serving(found):

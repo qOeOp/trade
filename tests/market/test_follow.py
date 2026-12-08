@@ -69,6 +69,20 @@ class MonthTests(unittest.TestCase):
         self.assertEqual(follow.bar_months({JAN: FEB, MAR: APR}, JAN, date(2025, 5, 3)), (FEB, MAR))
 
 
+class KlineDueTests(unittest.TestCase):
+    def test_an_interval_is_due_until_its_latest_kline_closes_at_the_minutes_end(self):
+        hour, end = 3_600_000, day_ms(FEB)
+        held = {"BTCUSDT": {"1h": end - hour, "1d": end - 2 * 86_400_000}, "ETHUSDT": {"1h": end - 2 * hour}}
+        self.assertEqual(follow.kline_due(held, ["BTCUSDT", "ETHUSDT", "SOLUSDT"], ["1h", "1d"], end, {}),
+                         {"BTCUSDT": ["1d"], "ETHUSDT": ["1h", "1d"], "SOLUSDT": ["1h", "1d"]})
+        # A contract imported at this end already (its minutes stop earlier) is not asked again.
+        self.assertEqual(follow.kline_due(held, ["ETHUSDT"], ["1h"], end, {"ETHUSDT": end}), {})
+
+    def test_the_prepared_intervals_and_any_held_one_are_kept(self):
+        self.assertEqual(follow.kline_intervals({JAN: {"BTCUSDT": {"5m": 0}}}),
+                         ["5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"])
+
+
 class MonthlyTests(unittest.TestCase):
     """Quotes and aggTrades by closed month, with the archive downloads and the importers stood in for."""
 
@@ -412,7 +426,7 @@ class RoundOrderTests(unittest.TestCase):
     def run_round(self, memory, bars=None, monthly_=None, now=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
-                patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
+                patch.object(follow, "_klines"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
                 patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes

@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, quote, metrics
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, quote, metrics, kline
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock
 
@@ -26,6 +26,7 @@ import re
 import tempfile
 from typing import Literal
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -66,6 +67,13 @@ BAR = Table(_schema(
     ("symbol", STRING, False), ("price_type", STRING, False), ("ts_open", INT, False), ("open", INT, False),
     ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
     ("symbol", "price_type", "ts_open"), "ts_open")
+# Binance's own LAST klines of the intervals longer than a minute, one file per contract and month (market.klines).
+KLINE = Table(_schema(
+    ("symbol", STRING, False), ("interval", STRING, False), ("ts_open", INT, False), ("open", INT, False),
+    ("high", INT, False), ("low", INT, False), ("close", INT, False), ("volume", INT, False)),
+    ("symbol", "interval", "ts_open"), "ts_open", "contract")
+KLINE_INTERVALS = {"3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000,
+                   "4h": 14_400_000, "6h": 21_600_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000}
 FUNDING = Table(_schema(
     ("symbol", STRING, False), ("funding_time", INT, False), ("rate", pa.decimal128(20, 10), False)),
     ("symbol", "funding_time"), "funding_time")
@@ -89,7 +97,7 @@ TRADE_SCALE = 8  # agg_trade price and quantity, and the quotes inferred from th
 
 # The tables this code reads and writes; a table with no file reads as empty.
 TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH, "quote": QUOTE,
-          "agg_trade": AGG_TRADE, "metrics": METRICS}
+          "agg_trade": AGG_TRADE, "metrics": METRICS, "kline": KLINE}
 
 
 def _zero(kind):
@@ -115,6 +123,16 @@ def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
                 ("low > 0 and low <= open, close <= high", ordered),
                 ("volume >= 0", pc.greater_equal(volume, 0)),
                 ("price_type = LAST or volume = 0", pc.or_(pc.equal(c("price_type"), "LAST"), pc.equal(volume, 0)))]
+    if table == "kline":
+        low, high, open_, close, volume = (c(name) for name in ("low", "high", "open", "close", "volume"))
+        ordered = pc.and_(pc.and_(pc.greater(low, 0), pc.less_equal(low, open_)), pc.less_equal(low, close))
+        ordered = pc.and_(pc.and_(ordered, pc.greater_equal(high, open_)), pc.greater_equal(high, close))
+        steps = np.array([KLINE_INTERVALS.get(name, 0) for name in c("interval").to_pylist()], np.int64)
+        opens = c("ts_open").to_numpy(zero_copy_only=False)
+        return [(f"interval in ({', '.join(KLINE_INTERVALS)})", pa.array(steps > 0)),
+                ("ts_open on its interval's grid", pa.array(opens % np.where(steps > 0, steps, 1) == 0)),
+                ("low > 0 and low <= open, close <= high", ordered),
+                ("volume >= 0", pc.greater_equal(volume, 0))]
     if table == "funding":
         rate = c("rate")
         return [("-1 < rate < 1", pc.and_(pc.greater(rate, pa.scalar(Decimal(-1), rate.type)),

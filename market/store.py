@@ -158,7 +158,7 @@ def _prepare(job: dict) -> dict:
     symbol, cache, end, trading = job["symbol"], Path(job["cache"]), job["end"], job["trading"]
     held = job["held"] if job["held"] is not None else job["start"]  # stored before this: compared, never written
     report = {"symbol": symbol, "rows": {}, "gaps": {}, "source_rows": {}, "rounded_volumes": 0, "terms": None,
-              "derived_findings": None, "bars": None}
+              "bars": None}
     if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
             cache, symbol, job["start"], end, job["onboard"], trading):  # nothing to stitch: no REST asked
         return _nothing(report)
@@ -176,8 +176,6 @@ def _prepare(job: dict) -> dict:
                 return _nothing(report)
         bars, rounded = bar_rows(table, symbol, price_type) if table.num_rows else (_empty_bars(), 0)
         report["rounded_volumes"] += rounded
-        if price_type == "LAST" and table.num_rows:
-            report["derived_findings"] = _derived_findings(symbol, bars, job, trading)
         old = bars["ts_open"] < held
         if job["held"] is not None:
             _compare_bars(job, price_type, {name: values[old] for name, values in bars.items()})
@@ -243,32 +241,6 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
-
-
-def _derived_findings(symbol: str, bars: dict, job: dict, trading: bool) -> list[dict] | None:
-    """market.check_derived of the month's derived daily LAST bars against the exchange's native daily
-    klines over the whole days held; None when the exchange no longer serves the contract (REST serves
-    only the contract now listed under its symbol)."""
-    first = -(-int(bars["ts_open"][0]) // DAY) * DAY
-    last = (int(bars["ts_open"][-1]) + MINUTE) // DAY * DAY
-    if first >= last:
-        return []
-    keep = (bars["ts_open"] >= first) & (bars["ts_open"] < last)
-    derived = series.derive_bars({name: values[keep] for name, values in bars.items()})
-    try:
-        rows = sources.rest_klines("LAST", symbol, "1d", first, last)
-    except Refusal as exc:
-        if exc.code == "SOURCE_UNKNOWN_SYMBOL" and not trading:
-            return None
-        raise
-    if not rows and job["earlier"]:
-        return None
-    native = bar_rows(series.rows_table([(*row[:6], row[0] + MINUTE - 1) for row in rows]), symbol, "LAST")[0] \
-        if rows else _empty_bars()
-    terms = job["terms"] or {}
-    price = instrument.decimals(terms["price_increment"]) if terms.get("price_increment") else series.PRICE_SCALE
-    size = instrument.decimals(terms["size_increment"]) if terms.get("size_increment") else series.VOLUME_SCALE
-    return series.check_derived(derived, native, price, size)
 
 
 HOUR = 3_600_000
@@ -456,7 +428,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     stored_funding = _stored_funding(market, start_ms, held_ms) if held_ms is not None and jobs else {}
 
     totals: dict[str, Any] = {"funding_rows": 0, "rounded_volumes": 0, "gaps": {}, "inferred_terms": [],
-                              "source_rows": {name: 0 for name in series.SOURCES}, "derived_findings": {},
+                              "source_rows": {name: 0 for name in series.SOURCES}, 
                               "per_symbol": {}}
     prepared: dict[str, str] = {}
     settlements: list[tuple[str, int, str]] = []
@@ -486,8 +458,6 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             gaps = {key: value for key, value in report["gaps"].items() if value}
             if gaps:
                 totals["gaps"][symbol] = gaps
-            if report["derived_findings"]:
-                totals["derived_findings"][symbol] = report["derived_findings"]
             totals["per_symbol"][symbol] = {"rows": rows, "bars": report["rows"], "funding": len(report["funding"]),
                                             "source_rows": report["source_rows"]}
             log(f"[{count}/{len(jobs)}] {symbol}: {rows} bars, {len(report['funding'])} funding, prepared "
@@ -526,7 +496,7 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
             "instruments_appended": len(appended_terms), "funding_rows": totals["funding_rows"],
             "universe_members": members, "gaps": dict(sorted(totals["gaps"].items())),
             "source_rows": totals["source_rows"], "excluded": excluded, "inferred_terms": sorted(totals["inferred_terms"]),
-            "rounded_volumes": totals["rounded_volumes"], "derived_findings": dict(sorted(totals["derived_findings"].items())),
+            "rounded_volumes": totals["rounded_volumes"],
             "per_symbol": dict(sorted(totals["per_symbol"].items())),
             "universe_filled": {f"{key:%Y-%m}": value for key, value in filled.items()}}
 

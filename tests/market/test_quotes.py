@@ -209,7 +209,6 @@ def exchange(gap: bool = True) -> Exchange:
     found.klines("monthly", "LAST", "BTCUSDT", "2025-01", minutes(start, end))
     found.klines("monthly", "MARK", "BTCUSDT", "2025-01", minutes(start, end, mark=True))
     found.funding_month("BTCUSDT", "2025-01", [(at + 3, "0.0001") for at in range(start, end, EIGHT_HOURS)])
-    found.rest[("LAST1d", "BTCUSDT")] = minutes(start, end)
     identity = 1
     origin = day_ms(date(2024, 12, 31))
     for at in range(origin, day_ms(MAR), DAY):
