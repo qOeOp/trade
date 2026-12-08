@@ -446,9 +446,9 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
     # One worker prepares in this process; more prepare in a process pool (speed only, same result). The members this
     # import does not take are read for the placeholders only when it prepares a contract, in the same pool.
     detected = detected if jobs else []
-    size = min(workers, len(jobs) + len(detected))
+    size, asking = min(workers, len(jobs) + len(detected)), max(1, min(workers, len(jobs)))  # detection asks no REST
     pool = ProcessPoolExecutor(size, initializer=pace,
-                               initargs=(sources.REST_INTERVAL * size, sources.FUNDING_INTERVAL * size)) \
+                               initargs=(sources.REST_INTERVAL * asking, sources.FUNDING_INTERVAL * asking)) \
         if size > 1 else None
     try:
         # The month's placeholder minutes span contracts (#5096): found before any contract is prepared.
