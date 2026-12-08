@@ -51,7 +51,12 @@ class LiveReleaseMetadataTests(unittest.TestCase):
 
     def test_transaction_keeps_only_previous_maintenance_even_after_persist(self):
         candidate = release.Binding(self.directory, NEW)
-        durable_json(self.transaction, JOURNAL)
+        for journal in (JOURNAL, {"candidate": NEW, "previous": OLD}):  # with and without a pre-S3 Agent (#4991)
+            with self.subTest(journal=journal):
+                self._previous_keeps_maintenance(candidate, journal)
+
+    def _previous_keeps_maintenance(self, candidate, journal):
+        durable_json(self.transaction, journal)
         for route in (OLD, NEW):
             durable_json(self.route, route_config(route))
             self.refused()
@@ -63,8 +68,8 @@ class LiveReleaseMetadataTests(unittest.TestCase):
         self.refused(maintenance=True)
 
     def test_corrupt_ambiguous_missing_and_nonregular_metadata_are_unavailable(self):
-        for value in ({"candidate": NEW}, {**JOURNAL, "unexpected": 1}, {"candidate": NEW, "previous": OLD},
-                      {**JOURNAL, "agent_before": None}, {**JOURNAL, "previous": NEW}, {**JOURNAL, "candidate": NEW + "-x"}):
+        for value in ({"candidate": NEW}, {**JOURNAL, "unexpected": 1}, {"previous": OLD, "agent_before": JOURNAL["agent_before"]},
+                      {**JOURNAL, "agent_before": None}, {**JOURNAL, "agent_before": NEW}, {**JOURNAL, "previous": NEW}, {**JOURNAL, "candidate": NEW + "-x"}):
             with self.subTest(value=value):
                 durable_json(self.transaction, value)
                 self.refused()

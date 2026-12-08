@@ -86,10 +86,12 @@ def _transaction(binding: Binding) -> dict | None:
         if os.path.lexists(path):
             raise ValueError("unavailable release transaction") from None
         return None
-    if (set(value) != {"candidate", "previous", "agent_before"}
+    # deploy.release.Release.journal: `agent_before` only when the release stops a version before S3's Agent.
+    if (not {"candidate", "previous"} <= set(value) <= {"candidate", "previous", "agent_before"}
             or not _web(value["candidate"]) or not _web(value["previous"]) or value["candidate"] == value["previous"]):
         raise ValueError("unknown release transaction")
-    _sha(value["agent_before"], release_host.AGENT)
+    if "agent_before" in value:
+        _sha(value["agent_before"], release_host.AGENT)
     return value
 
 
