@@ -767,8 +767,6 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
         for index, job in enumerate(jobs):
             try:
                 found = futures[index].result() if futures is not None else write(job)
-                # A worker wrote it: the lock removes it unless it is placed
-                market.pending[found["written"].relative] = found["written"]
                 files.place(market, [found["written"]])
             except Exception as exc:  # the other contracts go on; raised below
                 failed = failed or (job["symbol"], exc)

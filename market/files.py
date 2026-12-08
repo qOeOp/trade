@@ -533,9 +533,10 @@ def lock(market: Market) -> Iterator[None]:
         market.locked = True
         yield
     finally:
+        if market.locked:  # this import's, its workers' included
+            for leftover in market.root.rglob(".*.tmp"):
+                leftover.unlink(missing_ok=True)
         market.locked = False
-        for written in market.pending.values():
-            Path(written.temporary).unlink(missing_ok=True)
         market.pending = {}
         handle.close()
 
