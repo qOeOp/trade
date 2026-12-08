@@ -477,18 +477,48 @@ class LiveCustodyTests(LiveFixture):
         self.assertFalse(runs.restarts_due(self.directory, now))
 
     def test_a_running_runs_key_is_checked_hourly_and_each_failure_and_recovery_journalled_once(self):
-        from live import control
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from live import control, serve
         control._KEY_CHECKED.pop(self.run_id, None)
         refused = LiveRefusal("LIVE_KEY_IP_UNRESTRICTED", "no restriction")  # a timed run, as any other
-        with patch.object(control.credentials, "run_path_locked", return_value=self.credentials):
-            self.key_limits.side_effect = refused
+        free, scopes, states = [], [], []
+
+        @contextmanager
+        def mutation(*, maintenance):
+            scopes.append(maintenance)
+            with state.existing(self.root, exclusive=True):
+                yield self.root
+
+        def observe(*_):  # the run trades unless a test step stops it during the read
+            return {"state": states.pop(0) if states else "running", "mode": "run"}
+
+        def check(now):  # serve.maintain_existing itself, on this one run
+            with patch.object(serve.time, "monotonic", return_value=now):
+                serve.maintain_existing(SimpleNamespace(root=self.root, market_root=self.root))
+
+        def read(*_):  # #4995: STOP can take the account lock while Binance is read
+            with state.existing(self.root, exclusive=True, blocking=False):
+                free.append(True)
+            if refusing:
+                raise refused
+        with patch.object(control.credentials, "run_path_locked", return_value=self.credentials), \
+                patch.object(serve.runs, "listed", return_value=[self.run_id]), \
+                patch.object(serve.authority, "retained", return_value=SimpleNamespace(mutation=mutation)), \
+                patch.object(serve.runs, "observe_locked", side_effect=observe), \
+                patch.object(serve.runs, "write_months_locked"):
+            self.key_limits.side_effect, refusing = read, True
             for now in (0.0, 10.0, 3600.0):  # the second is within the hour: no read
-                control.check_key_locked(self.root, self.run_id, now)
+                check(now)
             self.assertEqual(self.key_limits.call_count, 2)
             self.key_limits.assert_called_with(self.credentials, "live")
-            self.key_limits.side_effect = None
-            control.check_key_locked(self.root, self.run_id, 7200.0)
-            control.check_key_locked(self.root, self.run_id, 10800.0)
+            self.assertEqual(set(scopes), {True}, "maintenance's own scope, as every other maintenance step")
+            refusing = False
+            states[:] = ["running", "stopped"]  # stopped while its key was read: nothing journalled, read again
+            check(7200.0)
+            check(7200.0)
+            check(10800.0)
+        self.assertEqual(free, [True] * 5)
         rows = [(row["event"], row.get("code")) for row in state.events(self.directory / "lifecycle.jsonl")
                 if row["event"] in runs.KEY_EVENTS]
         self.assertEqual(rows, [("key_check_failed", "LIVE_KEY_IP_UNRESTRICTED"), ("key_check_passed", None)])

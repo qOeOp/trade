@@ -283,6 +283,7 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
     for run_id in runs.listed(config.root):
         try:
             scope = authority.retained(config, binding)
+            due = False
             with scope.mutation(maintenance=True) as root:
                 observed = runs.observe_locked(root, run_id)
                 if observed["state"] in ("running", "interrupted") and observed.get("mode") == "run":
@@ -293,9 +294,15 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
                 if observed["state"] == "interrupted":
                     control.restart_interrupted_locked(root, run_id, time.time_ns())
                 elif observed["state"] == "running" and observed["mode"] == "run":
-                    control.check_key_locked(root, run_id, time.monotonic())
+                    due = control.key_check_due(run_id, time.monotonic())
                 elif observed["state"] != "running":
                     runs.maintain_locked(root, run_id)
+            if due:  # read outside the lock, journalled under it if the run still trades (control.read_key)
+                code = control.read_key(config.root, run_id)
+                with scope.mutation(maintenance=True) as root:
+                    observed = runs.observe_locked(root, run_id)
+                    if observed["state"] == "running" and observed["mode"] == "run":
+                        control.check_key_locked(root, run_id, time.monotonic(), code)
         except Exception:
             pass  # Unknown remains retained; the next pass tries again.
 

@@ -350,20 +350,33 @@ def restart_interrupted_locked(root: Path, run_id: str, now_ns: int) -> dict | N
 _KEY_CHECKED: dict[str, float] = {}  # run ID -> monotonic time of this control's latest check of its key
 
 
-def check_key_locked(root: Path, run_id: str, now: float) -> None:
-    """While a run trades, read its key's permissions every key.CHECK_SECONDS (design §3.9). A key that can withdraw,
-    lost its IP restriction or cannot be read is journalled (`key_check_failed`, once per cause) and the user told; the
-    run goes on, since stopping it would close its positions. A later pass is journalled once (`key_check_passed`)."""
-    if now - _KEY_CHECKED.get(run_id, float("-inf")) < key.CHECK_SECONDS:
+def key_check_due(run_id: str, now: float) -> bool:
+    return now - _KEY_CHECKED.get(run_id, float("-inf")) >= key.CHECK_SECONDS
+
+
+def read_key(root: Path, run_id: str) -> str | None:
+    """A running run's key read for check_key_locked: the refusal's code, None when it passed. Its round trips to
+    Binance (minutes on a stalled network) are made with no account lock, which STOP waits for (#4995); a shared lock
+    names the file only. The check refuses nothing, so it may journal what this read found."""
+    try:
+        with state.existing(root):
+            path = credentials.run_path_locked(root, run_id, "run")
+            environment = runs.read_manifest(root, run_id)[1]["config"]["environment"]
+        key.require_limits(path, environment)
+    except LiveRefusal as exc:
+        return exc.code
+    return None
+
+
+def check_key_locked(root: Path, run_id: str, now: float, code: str | None) -> None:
+    """While a run trades, read its key's permissions every key.CHECK_SECONDS (design §3.9; read_key). A key that can
+    withdraw, lost its IP restriction or cannot be read is journalled (`key_check_failed`, once per cause) and the user
+    told; the run goes on, since stopping it would close its positions. A later pass is journalled once
+    (`key_check_passed`)."""
+    if not key_check_due(run_id, now):
         return
     _KEY_CHECKED[run_id] = now
     directory = state.directory(root, run_id)
-    try:
-        key.require_limits(credentials.run_path_locked(root, run_id, "run"),
-                           runs.read_manifest(root, run_id)[1]["config"]["environment"])
-        code = None
-    except LiveRefusal as exc:
-        code = exc.code
     last = next((row for row in reversed(state.events(directory / "lifecycle.jsonl"))
                  if row["event"] in runs.KEY_EVENTS), None)
     failed = last is not None and last["event"] == "key_check_failed"
