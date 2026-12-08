@@ -23,6 +23,7 @@ from pathlib import Path
 
 from engine.config import RUNTIME_CONTRACT, config_sha256
 from ledger import coverage, db, execution, metrics, problems, evidence
+from runtime.identity import IDENTITY_FIELDS, pinned_identity
 from shared import paths
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -137,7 +138,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
         raise refuse("BINDING_NOT_ALLOWED", f"a {purpose} replay takes no registration binder")
     if purpose not in UNBOUND and binder is None:
         raise refuse("BINDING_REQUIRED", f"a {purpose} replay needs its registration binder", missing=("binder",))
-    identity = execution.pinned_identity(runtime_identity)
+    identity = pinned_identity(runtime_identity)
     if identity is None or not isinstance(runtime_identity.get("inspection"), Mapping) \
             or not runtime_identity["inspection"]:
         raise refuse("RUNTIME_NOT_PINNED", "the runtime image must be pinned by digest and carry its probe inspection",
@@ -335,7 +336,7 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
             raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run",
                          missing=(str(trial_id),)) from exc
         raise
-    identity = {field: start["runtime_identity"][field] for field in execution.IDENTITY_FIELDS}
+    identity = {field: start["runtime_identity"][field] for field in IDENTITY_FIELDS}
     reasons = problems.capture_problems(capture, trial["source_sha256"], identity, config_sha256(dict(config)),
                                         files)
     reasons += [problems.reason(item["code"], item.get("message") or item["code"], item.get("locator"))

@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYERS = (
     ("deploy",),
     ("shared", "engine"),
+    ("runtime",),
     ("market",),
     ("ledger",),
-    ("runtime",),
     ("registration",),
     ("report",),
     ("replay",),

@@ -41,7 +41,7 @@ from registration import runner as registration_runner, seams as registration_se
 from registration import validation as registration_validation
 from replay import seams
 from runtime import container
-from runtime.identity import LAYOUT
+from runtime.identity import IDENTITY_FIELDS, LAYOUT
 
 
 COVERAGE = problems.COVERAGE
@@ -121,7 +121,7 @@ def _read_json(path: Path):
 
 
 def _identity4(identity: Mapping) -> dict:
-    return {key: identity[key] for key in execution.IDENTITY_FIELDS}
+    return {key: identity[key] for key in IDENTITY_FIELDS}
 
 
 def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research,

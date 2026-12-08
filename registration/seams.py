@@ -15,7 +15,7 @@ from datetime import date
 import functools
 from pathlib import Path
 
-from ledger.execution import IDENTITY_FIELDS
+from runtime.identity import IDENTITY_FIELDS
 from shared import paths
 from shared.errors import Refusal
 from shared.refusals import refuse
