@@ -664,7 +664,7 @@ def history_stamps(rows: list[dict], window: Window, strategy: LoadedStrategy) -
     """Per contract, the ts_event of each period's bars a declared history can come from (engine.warmup): the
     export's one-minute bars of the window and Binance's own klines of each longer period. A contract piece holding no
     kline of a period gets none (a limitation); KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it."""
-    needed = [period for period, count in strategy.warmup if count]
+    needed = [period for period, count in strategy.warmup if count or period != "1-MINUTE"]  # a kline subscribed alone too
     found: dict[str, dict] = {}
     for row in rows:
         catalog, instrument_id = ParquetDataCatalog(str(row["catalog_path"])), row["instrument_id"]

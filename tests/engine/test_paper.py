@@ -48,7 +48,7 @@ class HoldTests(unittest.TestCase):
     def setUp(self):
         self.now = [DAY]
         paper_start(self)
-        clock = SimpleNamespace(timestamp_ns=lambda: self.now[0], set_time_alert_ns=mock.Mock())
+        clock = SimpleNamespace(timestamp_ns=lambda: self.now[0], set_time_alert_ns=mock.Mock(), cancel_timer=mock.Mock())
         for patch in (mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)),
                       mock.patch.object(paper.strategy_runtime, "execution_failure"),
                       mock.patch.dict(paper.strategy_runtime.STRATEGIES, clear=True)):
@@ -105,9 +105,8 @@ class HoldTests(unittest.TestCase):
         seen: list = []
         btc = self.source(seen)
         close, ran = 1000 * 5 * MINUTE_NS, []
-        for period, step in (("1-MINUTE", MINUTE_NS), ("5-MINUTE", 5 * MINUTE_NS)):
-            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", 0)
-            boundary._state(btc)["came"][f"{IID}-{period}-LAST-EXTERNAL"] = close - step  # each came before
+        for period in ("1-MINUTE", "5-MINUTE"):  # subscribed just before the close
+            boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
         for at, period in ((1, "5-MINUTE"), (2, "1-MINUTE"), (3, "1-MINUTE"), (4, "1-MINUTE")):
             ended = close + (at - 2) * MINUTE_NS if at > 2 else close
             btc.on_bar(SimpleNamespace(bar_type=f"{IID}-{period}-LAST-EXTERNAL", ts_event=ended - 1_000_000,

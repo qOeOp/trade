@@ -107,6 +107,12 @@ class LoadRefusalTests(unittest.TestCase):
         self.assertIn("DDDUSDT", str(found))
         self.assertIn("`market import-klines --month YYYY-MM --intervals 1d` for each month from 2025-06 through 2026-01",
                       str(found))
+        # A period subscribed without history (count 0) is checked too: Paper and Live would receive its klines.
+        alone = SimpleNamespace(warmup=(("1-MINUTE", 0), ("1-DAY", 0)), funding=0)
+        found = refused(run.history_stamps, [none], window, alone, error=config.Refusal)
+        self.assertEqual(found.code, "KLINE_INTERVAL_NOT_HELD")
+        self.assertIn("`market import-klines --month YYYY-MM --intervals 1d` for each month from 2026-01", str(found))
+        self.assertEqual(set(run.history_stamps([later], window, alone)[str(later["instrument_id"])]), {"1-DAY"})
 
     def test_mark_timestamps_count_distinct_stamps_and_refuse_a_missing_file(self):
         rows = [catalog(self.root, np.arange(0, 30)), catalog(self.root, np.arange(20, 50), symbol="BBBUSDT")]
