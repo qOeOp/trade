@@ -36,3 +36,11 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(refused(profiles.market, "research").code, "LEDGER_KIND")
         self.write("rootless", {"name": "rootless", "holds": "market", "kind": "isolated"})
         self.assertEqual(refused(profiles.market, "rootless").code, "LEDGER_KIND")
+
+    def test_two_active_markets_or_a_dangling_link_are_refused_not_chosen(self):
+        self.write("a", {"name": "a", "holds": "market", "kind": "active", "root": "/srv/a"})
+        self.write("b", {"name": "b", "holds": "market", "kind": "active", "root": "/srv/b"})
+        self.assertEqual(refused(profiles.market, None).code, "LEDGER_UNKNOWN")
+        (self.home / "gone.json").symlink_to(self.home / "nowhere.json")
+        self.assertEqual(refused(profiles.new_file, "gone").code, "PROFILE_EXISTS")
+

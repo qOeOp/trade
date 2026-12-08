@@ -20,8 +20,9 @@ WRITE_STATUSES: tuple[str, ...] = get_args(WriteStatus)
 
 
 class Refusal(Exception):
-    """A coded refusal; `as_dict()` is what a command prints before it exits nonzero. Malformed arguments are
-    programming errors (ValueError)."""
+    """A coded refusal. `as_dict()` is its stored form (a capture-size refusal's recovery material) and leaves out
+    `next_actions`, which a command or service adds to what it prints. Malformed arguments are programming errors
+    (ValueError)."""
 
     def __init__(self, code: str, message: str, missing: tuple[str, ...] = (),
                  write_status: WriteStatus = "not_written",
