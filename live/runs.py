@@ -204,12 +204,6 @@ def _release_reason(root: Path, run_id: str, launch: dict) -> str | None:
                  and row["observed_ns"] >= launch["observed_ns"]), None)
 
 
-def since_removal(directory: Path) -> list[dict]:
-    events = host_events(directory)
-    last = max((index for index, row in enumerate(events) if row["event"] == "recycled"), default=-1)
-    return events[last + 1:]
-
-
 def recycled(directory: Path) -> dict | None:
     """The record of a removal that still describes the run; a later launch starts over."""
     for row in reversed(host_events(directory)):
@@ -271,7 +265,7 @@ def _recycle(root: Path, run_id: str, directory: Path, result: str, launch: dict
                 state.replace(_log_file(directory, name), (output.stdout + output.stderr).encode())
             # Recorded first: a removal cut short is finished later and never leaves a run that looks unended.
             state.append(directory / "lifecycle.jsonl", "recycled", run_id, state=result, exit_code=exit_code)
-        elif since_removal(directory):
+        elif state.since_removal(directory):
             # Resources made by a start that never launched: without a new record they would look still present.
             state.append(directory / "lifecycle.jsonl", "recycled", run_id, state=recorded["state"],
                          exit_code=recorded["exit_code"])
@@ -539,7 +533,7 @@ def require_confirmed_locked(root: Path, run_id: str, source_sha256: str) -> Non
 
 def _network(root: Path, run_id: str, directory: Path, manifest: dict) -> dict:
     names = host_runtime.resource_names(root, run_id)
-    events = since_removal(directory)
+    events = state.since_removal(directory)
     network_created = next((row for row in reversed(events) if row["event"] == "network_created"), None)
     network_id = network_created.get("network_id") if network_created else None
     network = host_runtime.network_identity(names["network"], run_id, network_id)
@@ -594,7 +588,7 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
         reconciled(manifest)
     _credentials(credentials, manifest["credential_binding"])
     recorded = recycled(directory)
-    if recorded and recorded["state"] in REPEATABLE and not since_removal(directory):
+    if recorded and recorded["state"] in REPEATABLE and not state.since_removal(directory):
         # A removal cut short must not leave old resources for this launch to adopt unrecorded.
         host_runtime.remove_resources(root, run_id, host_runtime.owned_containers(root, run_id))
     active = active_run(root)
@@ -617,10 +611,14 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
                 and not _interrupted(directory, latest, actual):
             raise state.fail("LIVE_RESTART_REQUIRES_RECONCILIATION",
                              "only an interrupted Live run starts again; after not_armed, prepare a new run-id")
-        # Before the slot, removed or not (#4235): an ended run's state must not become this launch's.
-        if mode != "run" and (recorded["state"] if recorded else settled_state(root, run_id, latest)
-                              or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE:
-            raise state.fail("LIVE_RUN_MISSING", "this run has ended; prepare a new run-id")
+        # Before the slot, removed or not (#4235): an ended run's state must not become this launch's, nor a preflight
+        # (which comes before a first start) the latest launch of a started run that may hold the slot and exposure
+        # (#4994: interrupted or unresolved, whose restart and unresolved notice it would end).
+        if mode != "run" and (mode == "preflight" and any(row.get("mode") not in {None, "preflight"}
+                                                          for row in host_events(directory))
+                              or (recorded["state"] if recorded else settled_state(root, run_id, latest)
+                                  or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE):
+            raise state.fail("LIVE_RUN_MISSING", "this run was started or has ended; prepare a new run-id")
     if mode == "reconcile" and not os.path.lexists(directory / "out" / "armed.json"):
         # Checked here too: a released run must not take the slot back only to be refused by its runner.
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")

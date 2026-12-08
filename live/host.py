@@ -91,20 +91,24 @@ def runner_args(mode: str) -> list[str]:
 
 def container_identity(root: Path, run_id: str, directory: Path, manifest: dict, name: str, role: str, *,
                mode: str | None = None, credentials_path: str | None = None,
-               container_id: str | None = None, bridged: bool = True) -> dict | None:
-    """Verify the full retained resource before reading it or issuing a lifecycle action. `bridged` False: an egress
-    whose creation was interrupted before it joined Docker's bridge."""
+               container_id: str | None = None, bridged: bool | None = True) -> dict | None:
+    """Verify the full retained resource before reading it or issuing a lifecycle action. `bridged` None: an egress
+    not recorded since the run's last removal (egress_created) may be one whose creation was interrupted before it
+    joined Docker's bridge, which its next start finishes (retained_egress); else it must have joined it."""
     found = inspect("container", name)
     if found is None:
         return None
     runtime = manifest["runtime"]
     names = resource_names(root, run_id)
     pinned = inspect("image", runtime["image_ref"])
-    network_created = next((row for row in reversed(state.events(directory / "lifecycle.jsonl"))
+    network_created = next((row for row in reversed(state.since_removal(directory))
                             if row["event"] == "network_created"), None)
     network_id = network_created.get("network_id") if network_created else None
     expected_networks = {names["network"]: network_identity(names["network"], run_id, network_id)}
     if role == "egress":
+        if bridged is None:
+            bridged = "bridge" in ((found.get("NetworkSettings") or {}).get("Networks") or {}) or any(
+                row["event"] == "egress_created" for row in state.since_removal(directory))
         if bridged:
             expected_networks["bridge"] = network_identity("bridge", None)
         expected_mounts = {"/reports": (str((directory / "egress").resolve()), True)}
@@ -164,7 +168,7 @@ def retained_egress(root: Path, run_id: str, directory: Path, manifest: dict, na
     partial = inspect("container", name) if container_id is None else None
     if partial and "bridge" not in ((partial.get("NetworkSettings") or {}).get("Networks") or {}):
         verified = container_identity(root, run_id, directory, manifest, name, "egress",
-                                      container_id=partial.get("Id"), bridged=False)
+                                      container_id=partial.get("Id"), bridged=None)
         if verified is None:
             raise state.fail("LIVE_DOCKER_UNAVAILABLE", "the interrupted egress container cannot be verified")
         if not verified["State"].get("Running"):

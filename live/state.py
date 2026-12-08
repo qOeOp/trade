@@ -156,6 +156,13 @@ def events(path: Path) -> list[dict]:
         raise fail("LIVE_JOURNAL_UNAVAILABLE", "the Live journal is incomplete; retain it for reconciliation") from exc
 
 
+def since_removal(directory: Path) -> list[dict]:
+    """A run's lifecycle rows after its latest removal (`recycled`): only these describe its current resources."""
+    rows = events(directory / "lifecycle.jsonl")
+    last = max((index for index, row in enumerate(rows) if row["event"] == "recycled"), default=-1)
+    return rows[last + 1:]
+
+
 @contextmanager
 def serialized(root: Path):
     root = private_directory(root)

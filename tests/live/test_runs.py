@@ -903,6 +903,46 @@ class LiveCustodyTests(LiveFixture):
                 self.assertEqual(actions, [*([] if running else [("start", "c" * 64)]),
                                            ("network", "connect", "bridge", "c" * 64)])
 
+    def test_an_unbridged_egress_not_yet_recorded_is_this_runs_own_for_the_account_inventory(self):
+        # #4992: what host.retained_egress finishes at the next start must not wedge the account before it.
+        from live import inventory
+        names = host_runtime.resource_names(self.root, self.run_id)
+        resources = self.inspected("egress")
+        found = resources[("container", names["egress"])]
+        found["NetworkSettings"]["Networks"].pop("bridge")
+        with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])):
+            inventory._verified(self.root, self.run_id, "egress", found)
+            state.append(self.directory / "lifecycle.jsonl", "egress_created", self.run_id, container_id="c" * 64)
+            with self.assertRaises(LiveRefusal):  # a recorded egress off the bridge is not its declared identity
+                inventory._verified(self.root, self.run_id, "egress", found)
+
+    def test_a_network_after_a_removal_is_read_without_the_removed_ones_identity(self):
+        # #4993: identities read only what the last removal left, as _network does: a network a launch cut short
+        # created after it is never checked against the removed one.
+        names = host_runtime.resource_names(self.root, self.run_id)
+        state.append(self.directory / "lifecycle.jsonl", "network_created", self.run_id, network_id="f" * 64)
+        state.append(self.directory / "lifecycle.jsonl", "recycled", self.run_id, state="interrupted")
+        state.append(self.directory / "lifecycle.jsonl", "stop_requested", self.run_id)
+        resources = self.inspected("egress", running=True)
+        with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])), \
+                patch.object(host_runtime, "checked", side_effect=AssertionError("nothing is created")):
+            runs._network(self.root, self.run_id, self.directory, self.manifest)
+            self.assertIsNotNone(host_runtime.container_identity(
+                self.root, self.run_id, self.directory, self.manifest, names["egress"], "egress"))
+
+    def test_a_started_run_takes_no_preflight(self):
+        # #4994: a preflight would become the latest launch of a run that may hold the slot and exposure.
+        self.launch_record("run")
+        state.write_new(self.directory / "out" / "armed.json", b"{}")
+        resources = self.inspected(running=False)
+        resources[("container", "runner")]["State"]["ExitCode"] = 137  # interrupted: killed, armed, no ending
+        with patch.object(host_runtime, "docker", side_effect=self.docker_view(resources, [])), \
+                patch.object(host_runtime, "checked", side_effect=AssertionError("nothing is started")):
+            self.assertEqual(runs.observe_locked(self.root, self.run_id)["state"], "interrupted")
+            self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "preflight", scope=self.scope,
+                                     error=LiveRefusal).code, "LIVE_RUN_MISSING")
+        self.assertEqual(runs.latest_launch(self.directory)["mode"], "run")
+
     def test_fresh_runner_is_verified_and_its_actual_id_is_retained(self):
         names = host_runtime.resource_names(self.root, self.run_id)
         resources = self.inspected(mode="preflight")
@@ -1092,7 +1132,7 @@ class LiveRecycleTests(LiveFixture):
         self.assertIn(names["egress"], host.containers)
         self.status(host)
         self.assertEqual(set(host.containers), set())
-        self.assertEqual(runs.since_removal(self.directory), [])
+        self.assertEqual(state.since_removal(self.directory), [])
         with patch.object(host_runtime, "docker", side_effect=host):
             runs._network(self.root, self.run_id, self.directory, self.manifest)
         self.assertIn(names["egress"], host.containers)
@@ -1208,7 +1248,7 @@ class LiveRecycleTests(LiveFixture):
             runs._network(self.root, self.run_id, self.directory, self.manifest)
         self.assertEqual(set(host.containers), {names["egress"]})
         self.assertIn(names["network"], host.networks)
-        created = [row["event"] for row in runs.since_removal(self.directory)]
+        created = [row["event"] for row in state.since_removal(self.directory)]
         self.assertEqual(created, ["network_created", "egress_created"])
 
     def test_a_preflight_on_a_run_that_holds_the_slot_keeps_everything(self):

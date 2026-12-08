@@ -47,7 +47,8 @@ def _verified(root: Path, run_id: str, role: str, found: dict) -> None:
                        if row.get("event") == "launch_requested" and row.get("container") == name), None)
         actual = runs.inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     else:
-        actual = host_runtime.container_identity(root, run_id, directory, manifest, name, "egress")
+        # one cut short before it joined the bridge is this run's, which its next start finishes (#4992)
+        actual = host_runtime.container_identity(root, run_id, directory, manifest, name, "egress", bridged=None)
     if actual is None or actual.get("Id") != found.get("Id"):
         raise _unavailable()
 

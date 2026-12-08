@@ -149,7 +149,7 @@ def _in_use(root: Path, item: tuple[str, Path, dict, list[dict], str], active: s
     if recycled and recycled.get("state") in runs.ENDED:
         return False  # Original cleanup verified all retained runners before recording this fact.
     # Recycling verified and removed the runners launched before it (live.release.idle_locked reads the same window).
-    launches = [row for row in runs.since_removal(directory) if row.get("event") == "launch_requested"]
+    launches = [row for row in state.since_removal(directory) if row.get("event") == "launch_requested"]
     for launch in launches:
         actual = runs.inspect_runner(root, run_id, directory, manifest, launch)
         if (actual is None or actual["State"].get("Status") != "exited"
