@@ -210,8 +210,7 @@ class Daemon:
     # Writes: the command line
 
     def cli(self, *argv: str, timeout: float = CLI_SECONDS, paper: bool = True) -> dict:
-        command = [sys.executable, "-m", "cli.main", "paper", *argv,
-                   *(["--ledger", self.ledger] if self.ledger and paper else [])]
+        command = [sys.executable, "-m", "cli.main", "paper", *argv, *(["--ledger", self.ledger] if self.ledger and paper else [])]
         env = {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
         try:
             done = subprocess.run(command, cwd=self.product, capture_output=True, text=True, timeout=timeout,
