@@ -38,6 +38,47 @@ def codes(reasons) -> list[str]:
     return [reason["code"] for reason in reasons]
 
 
+class StagingTests(unittest.TestCase):
+    """What stage_trial and seal hand on before any container: no left-behind directory, the whole identity."""
+
+    def test_a_refused_trial_leaves_no_working_directory(self):
+        """#4967: explore, precheck and reproduce stage into a new --output; a refusal of the trial's write removes it,
+        so the same --output can be given again."""
+        workdir = tempdir(self.addCleanup) / "output"
+
+        def prepare(directory, *args):
+            directory.mkdir()
+            (directory / "source").mkdir()
+            return b"", [], []
+
+        with patch.object(entry, "_prepare", prepare), patch.object(entry.db, "connect"), \
+                patch.object(entry.trials, "open_trial", side_effect=refuse("OUT_OF_SAMPLE_RESERVED", "reserved")):
+            caught = refused(entry.stage_trial, None, workdir, "explore", {"source": b"", "entry_class": "S",
+                                                                         "source_sha256": "e" * 64},
+                             dict(IDENTITY), {}, {}, [], {})
+        self.assertEqual((caught.code, workdir.exists()), ("OUT_OF_SAMPLE_RESERVED", False))
+
+    def test_a_validation_binder_keeps_the_images_build_revision(self):
+        """#4959: the main-build check of a validation reads the revision label; without it every real validation
+        replay refused RUNTIME_NOT_MAIN."""
+        identity = {**IDENTITY, "build_revision": "b" * 40}
+        bound = {}
+
+        def stage(ledger, workdir, purpose, revision, ident, inspection, inputs, runner_argv, window, binder):
+            bound.update(binder.identity)
+            raise RuntimeError("bound")
+
+        with registration_seams.use(resolve_runtime=lambda ref: dict(identity),
+                                    inspect_runtime=lambda ident, argv, inputs: {"effective_config": None}), \
+                patch.object(entry.metrics, "product_commit"), patch.object(entry.trials, "comparable_config_sha256"), \
+                patch.object(entry.registration_inputs, "export_fingerprint",
+                             return_value={"export_content_sha256": "d" * 64}), \
+                patch.object(entry, "stage_trial", stage), self.assertRaises(RuntimeError):
+            entry.seal(None, {"source": b"", "entry_class": "S", "source_sha256": "e" * 64}, identity["image_ref"],
+                       {"identity": {"export_content_sha256": "d" * 64}}, list(RUNNER_ARGV), None, 1, market={})
+        self.assertEqual(bound.get("build_revision"), "b" * 40)
+
+
 class ProblemTests(unittest.TestCase):
     """Invalidity reasons come from exit codes, files and structured fields, each listed on its own."""
 

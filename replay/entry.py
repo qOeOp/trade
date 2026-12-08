@@ -124,6 +124,13 @@ def _identity4(identity: Mapping) -> dict:
     return {key: identity[key] for key in IDENTITY_FIELDS}
 
 
+def _built(identity: Mapping) -> dict:
+    """The runtime identity with the image's build revision when it has one: a trial records it, and a validation's
+    main-build check reads it (#4959)."""
+    return {**_identity4(identity), **({"build_revision": identity["build_revision"]}
+                                       if identity.get("build_revision") else {})}
+
+
 def _export(market, at: str | None, runner_argv: list[str], fresh: bool, research,
             membership_end: int | None = None) -> tuple[dict, dict]:
     """(runner inputs {window, selection, lifecycle_bundle}, exported inputs) of one replay."""
@@ -168,15 +175,19 @@ def stage_trial(ledger: db.LedgerProfile, workdir: Path, purpose: str, revision:
                 binder: trials.Binder | None = None) -> tuple[int, list[str], list[tuple[Path, str, bool]]]:
     """Stage `workdir` for the source of `revision` (source, entry_class, source_sha256), then write the trial,
     its binding and its start receipt in one commit (ledger.open_trial); returns (trial ID, runner argv, runner
-    mounts) for `execute`, which may start only after this returns."""
-    coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"], revision["source_sha256"],
-                                      identity, inspection, inputs, runner_argv)
-    runtime = {**_identity4(identity), **({"build_revision": identity["build_revision"]}
-                                          if identity.get("build_revision") else {}), "inspection": dict(inspection)}
-    with db.connect(ledger, "writer") as conn:
-        opened = trials.open_trial(conn, purpose, revision["source_sha256"], runtime, coverage, window,
-                                   {"argv": list(argv), "workdir": str(workdir), "source_bytes": revision["source"]},
-                                   binder)
+    mounts) for `execute`, which may start only after this returns. `workdir` is new: a refusal before the trial is
+    written removes it, so the same --output may be given again (#4967)."""
+    try:
+        coverage, argv, mounts = _prepare(workdir, revision["source"], revision["entry_class"],
+                                          revision["source_sha256"], identity, inspection, inputs, runner_argv)
+        with db.connect(ledger, "writer") as conn:
+            opened = trials.open_trial(conn, purpose, revision["source_sha256"],
+                                       {**_built(identity), "inspection": dict(inspection)}, coverage, window,
+                                       {"argv": list(argv), "workdir": str(workdir),
+                                        "source_bytes": revision["source"]}, binder)
+    except BaseException:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
     return opened["trial_id"], argv, mounts
 
 
@@ -458,7 +469,6 @@ def explore(ledger: db.LedgerProfile, market, at: str | None, strategy_file: Pat
     output = paths.temporary_path(output)
     if not isinstance(strategy_class, str) or not strategy_class.isidentifier():
         raise refuse("ENTRY_CLASS_INVALID", f"{strategy_class!r} is not one Python class name")
-    registration_runner.require_unreserved(list(runner_argv))
     _check_window(ledger, market, at, line, runner_argv)
     source = Path(strategy_file).read_bytes()
     revision = {"source": source, "entry_class": strategy_class, "source_sha256": hashlib.sha256(source).hexdigest()}
@@ -486,7 +496,6 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
     with db.connect(ledger, "reader") as conn:
         revision = strategies.read_candidate(conn, candidate)
     output = paths.temporary_path(output)
-    registration_runner.require_unreserved(list(runner_argv))
     _check_window(ledger, market, at, line, runner_argv)
     window = registration_runner.runner_inputs(list(runner_argv))["window"]
     trading_days = (window["end"] - window["trade_start"]) / (86_400 * 10**9)
@@ -528,7 +537,6 @@ def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime
     if (registration is None) == (validation is None):
         raise refuse("REGISTRATION_REQUIRED", "give exactly one of a research or a validation registration",
                      expected="registration xor validation")
-    registration_runner.require_unreserved(list(runner_argv))
     if output is not None:
         output = paths.temporary_path(output)
     if validation is not None:
@@ -599,7 +607,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         else:
             assert validation is not None  # REGISTRATION_REQUIRED above refuses neither or both
             purpose = "validation"
-            binder = registration_validation.validation_binder(validation, source_sha256, _identity4(identity),
+            binder = registration_validation.validation_binder(validation, source_sha256, _built(identity),
                                                                inspection, market=market)
         trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                              runner_argv, runner["window"], binder)
