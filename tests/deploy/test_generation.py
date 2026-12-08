@@ -296,11 +296,14 @@ class GenerationTests(unittest.TestCase):
         self.assertIn("a schema change needs a new line", self.release.waits[f"wait:generation:{B}:schema"])
 
     def test_a_mirror_that_has_not_fetched_its_line_waits(self):
-        self.paper.unread = {}
-        self.docker.where = {"remote": BASE, "tracked": [], "line": None, "head": HEAD}
-        self.assertTrue(self.generation.due(TARGET, A, lambda: True))
-        self.assertUntouched()
-        self.assertIn(f"wait:generation:{B}:mirror", self.release.waits)
+        for unread in ({}, {"research": "2"}):  # #5018: a schema change is not judged before the line is known
+            with self.subTest(unread=unread):
+                self.setUp()
+                self.paper.unread = unread
+                self.docker.where = {"remote": BASE, "tracked": [], "line": None, "head": HEAD}
+                self.assertTrue(self.generation.due(TARGET, A, lambda: True))
+                self.assertUntouched()
+                self.assertEqual(list(self.release.waits), [f"wait:generation:{B}:mirror"])
 
     def test_a_mirror_of_another_repository_fails_the_tick_and_changes_nothing(self):
         self.paper.unread = {}

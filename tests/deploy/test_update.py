@@ -425,6 +425,11 @@ class CutoverTests(unittest.TestCase):
         with redirect_stdout(output):
             self.assertEqual(self.cutover.assess(self.running, check=True)[1], "unpublished")
         self.assertNotIn(PUBLISH, self.docker.calls, "--check publishes nothing")
+        self.docker.unread = {"research"}
+        with redirect_stdout(output):  # #5018: no schema change is called one within the line before it is known
+            self.assertEqual(self.cutover.assess(self.running, check=True), ({"research": "2"}, "unpublished"))
+        self.docker.unread = set()
+        self.assertIn("checked once the ledger has published", output.getvalue())
         self.assertEqual(self.cutover.assess(self.running), ({}, "same"))
         self.assertIn(PUBLISH, self.docker.calls)
         self.docker.tracked, self.docker.published = [], False
