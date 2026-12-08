@@ -5,7 +5,6 @@ memory, what a Live daily comparison takes, and why a run does not fit. paper.ru
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
 
 from runtime import container
@@ -24,15 +23,18 @@ RUNNER_STEP_MIB = 64
 EGRESS_MEMORY = "64m"
 BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose Docker runs in a VM)
-MEMINFO = Path("/proc/meminfo")
 # A Live daily comparison (live/daily.py) runs while a Live run runs: a child container of the control's image, which
-# replays the run in a stage container. The child is not measured yet, so it counts at its hard limit
-# (LIVE_CHILD_MIB, live/daily.py MEMORY; docs/plans/derived-host-limits-20261208.zh.md); the stage as
-# runtime.container.stage_peak measured, times SAFETY, for as many contracts as the Live runner's limit holds by
-# runner_memory's model and LIVE_COMPARE_MONTHS months of them.
-LIVE_CHILD_MIB = 2048
+# replays the run in a stage container, both from each trading start's warm-up (#5082). The child counts at the limit
+# the Live control gives it, runtime.container.compare_child_mib of the days since the earliest warm-up it replays,
+# which the runner's trade.live.since label carries until COMPARE_CARRY_DAYS after its trade.live.created (later only
+# the runner's own starts count; live/host.py); a runner without readable labels counts LIVE_UNKNOWN_DAYS
+# (docs/plans/derived-host-limits-20261208.zh.md). The stage as runtime.container.stage_peak measured, times SAFETY,
+# for as many contracts as the Live runner's limit holds by runner_memory's model and a month of them for each month
+# of that age, at least LIVE_COMPARE_MONTHS.
+LIVE_UNKNOWN_DAYS = 365
 LIVE_COMPARE_MONTHS = 3
 SAFETY = 1.5
+DAY_NS = 86_400 * 10**9
 
 
 def mib(size: str) -> int:
@@ -54,24 +56,29 @@ def budget() -> int | None:
     return mib(value) if value else None
 
 
-def host_memory() -> dict[str, int] | None:
-    """The host's MemTotal and MemAvailable in MiB, as the daemon's /proc shows them (a container sees its host's), or
-    None where there is none (a macOS shell, whose Docker runs in a VM: BUDGET_DEFAULT alone applies)."""
-    try:
-        found = {line.split(":")[0]: int(line.split()[1]) // 1024 for line in MEMINFO.read_text().splitlines()
-                 if line.startswith(("MemTotal:", "MemAvailable:"))}
-    except (OSError, ValueError, IndexError):
+def live_age(since: str | None, created: str | None, now_ns: int) -> int | None:
+    """The days a Live runner's daily comparison replays, from its trade.live.since and trade.live.created labels
+    (live/host.py); None when they cannot be read."""
+    if since is None or created is None or not since.isdigit() or not created.isdigit():
         return None
-    return found if len(found) == 2 else None
+    start = int(since) if now_ns - int(created) < container.COMPARE_CARRY_DAYS * DAY_NS else int(created)
+    return max(0, now_ns - start) // DAY_NS + 1
 
 
-def live_reserve(live_runner_limits: list[int]) -> int:
-    """What a Live daily comparison takes in MiB while any of these Live runners runs (LIVE_CHILD_MIB)."""
-    if not live_runner_limits:
-        return 0
-    contracts = max(0, max(live_runner_limits) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
-    stage = container.stage_peak(contracts, LIVE_COMPARE_MONTHS * contracts, 0) // 2**20
-    return -(-(LIVE_CHILD_MIB + int(SAFETY * stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
+def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int, bool]:
+    """(what a Live daily comparison takes in MiB while any of these Live runners (limit, Docker labels) runs: its
+    child for the longest replay and its stage; whether a runner's labels could not be read, counting
+    LIVE_UNKNOWN_DAYS)."""
+    if not live_runners:
+        return 0, False
+    contracts = max(0, max(limit for limit, _ in live_runners) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
+    ages = [live_age(labels.get("trade.live.since"), labels.get("trade.live.created"), now_ns)
+            for _, labels in live_runners]
+    days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
+    months = max(LIVE_COMPARE_MONTHS, -(-days // 30) + 1)
+    stage = container.stage_peak(contracts, months * contracts, 0) // 2**20
+    need = container.compare_child_mib(days) + int(SAFETY * stage)
+    return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
 
 
 def shortfall(need: int, state: dict) -> str | None:
@@ -83,6 +90,8 @@ def shortfall(need: int, state: dict) -> str | None:
     left = None if host is None else host - state["headroom"] - state["live"] - state["growth"]
     if left is not None and (cap is None or left < cap - state["reserved"]):
         live = f", a Live daily comparison {state['live']} MiB" if state["live"] else ""
+        if state.get("live_age_unknown"):
+            live += f" (a Live runner without a readable start counts {LIVE_UNKNOWN_DAYS} days old)"
         why = (f"the host has {host} of {state['host_total']} MiB available; a release handoff keeps "
                f"{state['headroom']} MiB{live} and running Paper and Live containers may still grow "
                f"{state['growth']} MiB, which leaves {max(left, 0)} MiB")

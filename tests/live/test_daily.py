@@ -16,6 +16,7 @@ import unittest
 from unittest import mock
 
 from engine.live_venue import MANIFEST_FORMAT
+from runtime import container
 from live import compare, daily, state
 from registration import seams
 from shared import clock
@@ -165,7 +166,7 @@ class Pass(unittest.TestCase):
         leftover.mkdir(parents=True)
         seen = {}
 
-        def compared(root, market, run_id, today, output):
+        def compared(root, market, run_id, today, output, blocked):
             seen.update(run_id=run_id, market=market, output=output, temporary=tempfile.gettempdir(),
                         leftover=leftover.exists())
             return {"day": "2026-11-11", "state": "done"}
@@ -233,8 +234,19 @@ class Container(unittest.TestCase):
     def test_outside_a_container_the_control_starts_nothing(self):
         with mock.patch.object(daily, "CONTAINER_MARK", Path("/nonexistent")), \
                 mock.patch.object(daily.subprocess, "run") as docker:
-            self.assertIsNone(daily.launch(Path("/r"), Path("/m"), 0))
+            self.assertIsNone(daily.launch(Path("/r"), Path("/m"), 0, {}))
         docker.assert_not_called()
+
+
+class ReplayedFrom(unittest.TestCase):
+    def test_a_comparison_replays_every_trading_start_reaching_into_its_window(self):
+        day = daily.DAY_NS
+        events = [{"event": "connecting", "observed_ns": 0}, {"event": "warmup", "at_ns": 10 * day},
+                  {"event": "connecting", "observed_ns": 100 * day}, {"event": "warmup", "at_ns": 100 * day + 5}]
+        self.assertEqual(compare.replayed_from(events, 99 * day, 106 * day), 10 * day, "the first ran into it")
+        self.assertEqual(compare.replayed_from(events, 114 * day, 121 * day), 100 * day + 5, "it ended before")
+        self.assertEqual(compare.replayed_from(events, 0, 50 * day), 10 * day, "a later start is not replayed")
+        self.assertEqual(compare.replayed_from([], 0, 110 * day), 110 * day)
 
 
 class Needed(unittest.TestCase):
@@ -287,6 +299,24 @@ class Needed(unittest.TestCase):
         self.launched()
         self.assertEqual(self.hours(), 3)  # 00:30, 01:00, 02:00
         self.assertEqual(self.started[0][-6:], ["--root", str(self.root), "--market-root", "/market", "--today", TODAY])
+
+    def test_the_container_is_sized_by_the_earliest_warm_up_it_replays(self):
+        directory = self.launched()
+        first = clock.day_ns(date.fromisoformat(TODAY)) + 30 * 60 * 10**9  # the first look that starts one
+        start = compare.segments({"events": compare._lines(directory / "out" / "events.jsonl")})[0]["start"]
+        days = (first - start) // daily.DAY_NS + 1
+        with mock.patch.object(daily, "room_mib", return_value=None, create=True):
+            self.assertEqual(self.hours(), 3)
+        argv = self.started[0]
+        self.assertEqual(argv[argv.index("--memory") + 1], f"{container.compare_child_mib(days)}m")
+
+    def test_a_host_without_room_for_it_fails_the_day_by_name_and_starts_no_container(self):
+        directory = self.launched()
+        with mock.patch.object(daily, "room_mib", return_value=512, create=True):
+            self.assertEqual(self.hours(), 0)
+        record = daily.read_record(directory)
+        self.assertEqual((record["state"], record["code"], record["failures"]), ("failed", "LIVE_COMPARE_MEMORY", 1))
+        self.assertFalse((self.root / daily.TMP).exists(), "a blocked day replays nothing")
 
     def test_a_record_final_for_the_day_starts_none_and_one_waiting_still_does(self):
         directory = self.launched()

@@ -141,6 +141,13 @@ def segments(pack: Mapping) -> list[dict]:
     return found
 
 
+def replayed_from(events: list[dict], since: int, bound: int) -> int:
+    """The earliest warm-up a comparison of [since, bound) replays from: each trading start that began before `bound`
+    and whose process ran past `since` replays from its own (as live.daily's week); `bound` when there is none."""
+    return min((item["start"] for item in segments({"events": events}) if item["start"] < bound
+                and (item["until"] is None or item["until"] > since)), default=bound)
+
+
 def segment(pack: Mapping, number: int | None) -> tuple[dict, dict]:
     """(segment `number` (1 is the first; None the latest) as a pack of its own, {number, of}): its process's journal
     lines and evidence rows, the orders it initialized, and each minute's result since its process began."""

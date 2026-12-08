@@ -43,7 +43,8 @@ from shared.refusals import Refusal, refuse
 from runtime import container, image
 from engine import paper_checkpoint as checkpoint
 from market.universe import outside, selection
-from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, host_memory as _meminfo, live_reserve, mib, runner_memory,
+from runtime.container import host_memory as _meminfo
+from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
                           shortfall)
 from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
 
@@ -102,7 +103,7 @@ def _limits(names_: list[str]) -> dict[str, int]:
 
 
 def host_runs() -> list[dict]:
-    """The Paper and Live containers running on the Docker host, of every ledger: {name, kind (paper or live), role}."""
+    """The Paper and Live containers running on the Docker host, of every ledger: {name, kind (paper or live), role, labels}."""
     found = _checked("ps", "--no-trunc", "--filter", "status=running", "--format", "{{json .}}")
     result = []
     for line in found.splitlines():
@@ -110,7 +111,7 @@ def host_runs() -> list[dict]:
         labels = dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair)
         for kind, label in (("paper", LABEL), ("live", LIVE_LABEL)):
             if f"{label}.role" in labels:
-                result.append({"name": item["Names"], "kind": kind, "role": labels[f"{label}.role"]})
+                result.append({"name": item["Names"], "kind": kind, "role": labels[f"{label}.role"], "labels": labels})
     return result
 
 
@@ -162,8 +163,8 @@ def memory_state(present: list[dict], paused: Collection[int] = (), fresh: bool 
         caps = _limits(names_)
         used = _usage([item["name"] for item in running], fresh)
         reserved = sum(caps[name] for name in mine)
-        state["live"] = live_reserve([caps[item["name"]] for item in running
-                                      if item["kind"] == "live" and item["role"] == "runner"])
+        state["live"], state["live_age_unknown"] = live_reserve([(caps[item["name"]], item.get("labels") or {}) for item in running
+                                                                 if item["kind"] == "live" and item["role"] == "runner"], time.time_ns())
         # A paused run uses nothing now and may take its whole limit back; a running container its limit less its use.
         state["growth"] = sum(max(caps[name] - used.get(name, 0), 0) for name in names_)
         state |= {"host_total": host["MemTotal"], "host_available": host["MemAvailable"]}
