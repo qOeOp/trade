@@ -209,6 +209,22 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
     return {**value, "image_config_digest": actual.get("Id"), "platform": platform}
 
 
+def declared_warmup(identity: dict, source: bytes, entry_class: str) -> list[str]:
+    """The kline periods `source`'s WARMUP declares, read by the image `identity` names with its own loader, as a replay
+    on it reads them (container.DECLARED_WARMUP): a period declared with no history included, which a run's warm-up
+    record does not hold."""
+    identity = validate_identity(identity)
+    name = f"runtime-warmup-{os.getpid()}-{time.time_ns()}"
+    with tempfile.TemporaryDirectory(prefix="trade-warmup-") as directory:
+        (Path(directory) / "strategy.py").write_bytes(source)
+        value = _in_image(container.declared_warmup_command(identity, Path(directory), entry_class,
+                                                            hashlib.sha256(source).hexdigest(), name=name),
+                          name, identity["image_ref"])
+    if not isinstance(value, list) or not all(isinstance(period, str) for period in value):
+        raise _probe_invalid("returned no WARMUP periods")
+    return value
+
+
 def _in_image(command: list[str], name: str, reference: str):
     """The JSON one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts
     as unavailable."""

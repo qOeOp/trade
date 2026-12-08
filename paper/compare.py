@@ -187,8 +187,9 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             from replay import preliminary as rest
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
+            intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"])
             market, fetched = rest.overlay(market, symbols, rerun.history_start(start, run["warmup"]), end,
-                                           bool(run["metrics"]), output / "market", rerun.kline_intervals(run["warmup"]))
+                                           bool(run["metrics"]), output / "market", intervals)
             at = None
         market_day, archived = rerun.archive(market, at, symbols, start, end, "COMPARE_UNCOVERED")
         output, replayed, compared = rerun.replay_and_compare(

@@ -21,7 +21,8 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-# Runtime (runtime.resolve, runtime.inspect_runtime, runtime.require_ci_build, runtime.require_main_build)
+# Runtime (runtime.resolve, runtime.inspect_runtime, runtime.declared_warmup, runtime.require_ci_build,
+# runtime.require_main_build)
 
 
 def _resolve_runtime(reference: str | None) -> dict:
@@ -36,6 +37,11 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) ->
     argv, mounts = runner.container_runner_args(list(runner_argv), inputs)
     # The membership's bytes enter the configuration; the probe reads the market so an unreadable export refuses here.
     return image.inspect_runtime({key: identity[key] for key in IDENTITY_FIELDS}, argv, mounts)
+
+
+def _declared_warmup(identity: dict, source: bytes, entry_class: str) -> list[str]:
+    from runtime import image
+    return image.declared_warmup({key: identity[key] for key in IDENTITY_FIELDS}, source, entry_class)
 
 
 def _build_identity(identity: dict) -> dict:
@@ -159,6 +165,7 @@ def coverage(market, market_day: str) -> dict:
 class Seams:
     resolve_runtime: Callable[[str | None], dict]
     inspect_runtime: Callable[[dict, list[str], Mapping], dict]
+    declared_warmup: Callable[[dict, bytes, str], list[str]]
     require_ci_build: Callable[[dict, dict], str]
     require_main_build: Callable[[dict, dict], str]
     checkout: Callable[[], Path]
@@ -169,7 +176,7 @@ class Seams:
     qualification_assess: Callable[..., dict] | None
 
 
-DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime,
+DEFAULT = Seams(resolve_runtime=_resolve_runtime, inspect_runtime=_inspect_runtime, declared_warmup=_declared_warmup,
                 require_ci_build=_require_ci_build, require_main_build=_require_main_build, checkout=_checkout,
                 market=Market, qualification_require=None, qualification_assess=None)
 current = DEFAULT

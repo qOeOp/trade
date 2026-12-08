@@ -183,12 +183,12 @@ def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> 
     return first
 
 
-def kline_intervals(received: Mapping[str, Mapping[str, Mapping]]) -> tuple[str, ...]:
-    """Binance's names of the periods longer than a minute whose histories the run `received`: the klines a replay of
-    it reads."""
-    from engine.warmup import FUNDING, INTERVALS
-    return tuple(sorted({INTERVALS[period] for periods in received.values() for period in periods
-                         if period not in (FUNDING, "1-MINUTE")}))
+def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[str, ...]:
+    """The intervals of the source's WARMUP periods over a minute, read on its image: the klines its replay streams."""
+    from engine.warmup import INTERVALS
+    from registration import seams as s
+    return tuple(sorted(INTERVALS[period] for period in s.current.declared_warmup(
+        s.current.resolve_runtime(image_ref), source, entry_class) if period != "1-MINUTE"))
 
 
 def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int) -> int:

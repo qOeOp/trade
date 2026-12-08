@@ -168,6 +168,28 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
             "-c", DECLARED_SOURCE_PATHS]
 
 
+# Prints, as JSON, the periods the WARMUP of the source at argv[1] (class argv[2], sha256 argv[3]) declares, as the image's
+# own loader reads it (engine.load.load_strategy, which a replay runs): a preliminary comparison fetches their klines.
+# What the source prints while it loads goes to stderr.
+DECLARED_WARMUP = ("import contextlib, json, pathlib, sys; from engine.load import load_strategy\n"
+                   "with contextlib.redirect_stdout(sys.stderr):\n"
+                   "    loaded = load_strategy(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3])\n"
+                   "print(json.dumps([period for period, _ in loaded.warmup]))")
+SOURCE_MOUNT = "/strategy"
+
+
+def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, source_sha256: str, *,
+                            name: str) -> list[str]:
+    """The docker run argument list printing the WARMUP periods of `source_dir`/strategy.py (DECLARED_WARMUP), isolated
+    as the probe is, its directory mounted read-only, removed on exit."""
+    identity = validate_identity(identity)
+    if any(not isinstance(value, str) for value in (entry_class, source_sha256)):
+        raise refuse("ARGV_INVALID", "every container argument must be a string")
+    return [*_docker_run(identity, [(source_dir, SOURCE_MOUNT, True)], False,
+                         [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
+            "-c", DECLARED_WARMUP, f"{SOURCE_MOUNT}/strategy.py", entry_class, source_sha256]
+
+
 # Prints, as JSON, the sha256 of each engine/*.py file the image holds (an execution image copies every one of its build
 # revision's; runtime.image.require_main_build compares them for Live).
 EXECUTION_SOURCES = ("import hashlib, json, pathlib, engine; root = pathlib.Path(engine.__file__).parent; "

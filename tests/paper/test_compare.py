@@ -15,6 +15,7 @@ import tempfile
 import unittest
 
 from paper import compare
+from registration import seams as registration_seams
 from replay import comparison as shared, equity, rerun
 from tests.helpers import refused
 
@@ -302,7 +303,7 @@ class Compare(unittest.TestCase):
 class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
-    def compared_run(self, events_written: bool) -> tuple[list[str], dict]:
+    def compared_run(self, events_written: bool, preliminary: bool = False) -> tuple[list[str], dict]:
         import json
         from unittest import mock
         from replay import entry
@@ -325,7 +326,12 @@ class InputTests(unittest.TestCase):
                         stream.write(json.dumps(event) + "\n")
             return {"path": str(output), "status": "passed", "problems": []}
 
+        overlay = mock.Mock(return_value=({}, {"data_source": "rest"}))
         with tempfile.TemporaryDirectory() as name, \
+                mock.patch("replay.preliminary.overlay", overlay), \
+                registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref},
+                                       declared_warmup=lambda identity, source, entry_class: [
+                                           "1-MINUTE", "4-HOUR", "1-HOUR", "1-DAY"]), \
                 mock.patch.object(compare.db, "connect"), \
                 mock.patch.object(compare.records, "read_paper_run", return_value=row), \
                 mock.patch.object(compare.records, "seal_of", return_value={}), \
@@ -341,7 +347,8 @@ class InputTests(unittest.TestCase):
                 mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
                 mock.patch("replay.seams.current") as docker:
             profile = object()
-            found = compare.compare(profile, {}, None, 7, Path(name) / "out")
+            found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary)
+            self.overlaid = overlay.call_args
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
             locked.assert_called_once_with(profile, "paper-compare-7")
             self.assertEqual([call.args for call in docker.stop.call_args_list],
@@ -358,6 +365,9 @@ class InputTests(unittest.TestCase):
         # Binance's klines, which the export holds from the contract's start.
         self.assertEqual(argv[argv.index("--start") + 1], "2026-10-25T17:21:00Z")
         self.assertEqual((result["summary"]["same"], len(result["groups"])), (1, 1))
+        # #5128: a preliminary market holds the klines of every period the source declares, 4-HOUR with no history too
+        self.compared_run(True, preliminary=True)
+        self.assertEqual(self.overlaid.args[-1], ("1d", "1h", "4h"))
 
     def test_the_comparison_reads_the_archives_marks_for_the_papers_equity(self):
         from unittest import mock
