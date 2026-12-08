@@ -6,7 +6,7 @@ from unittest import mock
 from nautilus_trader.model import BarType
 from nautilus_trader.trading import Strategy
 
-from engine import boundary, strategy as strategy_runtime, warmup
+from engine import boundary, strategy as strategy_runtime
 
 MINUTE, HOUR = 60_000_000_000, 3_600_000_000_000
 AAA, BBB = "AAAUSDT-PERP.BINANCE", "BBBUSDT-PERP.BINANCE"
@@ -18,15 +18,12 @@ def kline(period: str, close: int, iid: str = AAA):
 
 
 class Source:
-    def __init__(self, *kinds: str, since: int = 0, silent: tuple[str, ...] = ()):
-        """Each type's close before CLOSE came, but those `silent` never came."""
+    def __init__(self, *kinds: str, since: int = CLOSE - 1):
+        """Subscribed at `since`: by default each type's first close after it is CLOSE."""
         self.seen: list[str] = []
-        for kind in ("AAA 1-MINUTE", *kinds, *silent):
+        for kind in ("AAA 1-MINUTE", *kinds):
             iid, period = kind.split()
-            bar_type = BarType.from_str(f"{iid}USDT-PERP.BINANCE-{period}-LAST-EXTERNAL")
-            boundary.subscribed(self, bar_type, since)
-            if kind not in silent:
-                boundary._state(self)["came"][str(bar_type)] = CLOSE - warmup.period_ns(period)
+            boundary.subscribed(self, BarType.from_str(f"{iid}USDT-PERP.BINANCE-{period}-LAST-EXTERNAL"), since)
 
     def deliver(self, source, value):
         self.seen.append(str(value.bar_type)[:3] + " " + str(value.bar_type).split("BINANCE-")[1].removesuffix(
@@ -45,7 +42,8 @@ class Source:
 class BoundaryTests(unittest.TestCase):
     def setUp(self):
         self.alerts: dict = {}
-        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: self.alerts.setdefault(at, callback))
+        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: self.alerts.setdefault(at, callback),
+                                cancel_timer=lambda name: self.alerts.pop(int(name.removeprefix("boundary-"))))
         for patch in (mock.patch.dict(strategy_runtime.STRATEGIES, {AAA: object(), BBB: object()}, clear=True),
                       mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock))):
             patch.start()
@@ -97,15 +95,33 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(source.seen, ["timer"])
         self.assertFalse(boundary.pending(source))
 
-    def test_a_type_whose_close_before_did_not_come_is_not_waited_for(self):
-        source = Source("BBB 1-HOUR", silent=("BBB 4-HOUR",))  # BBB went silent at CLOSE; it never sent a 4 h kline
+    def test_the_first_close_after_a_subscription_waits_for_each_type(self):
+        source = Source("AAA 1-HOUR", "AAA 4-HOUR")  # subscribed just now: its warm-up history held the close before
+        source.funding(CLOSE)
         source.bar(kline("1-MINUTE", CLOSE))
-        self.fire(CLOSE + MINUTE)
-        self.assertEqual(source.seen, ["AAA 1-MINUTE"])
-        boundary._state(source)["came"][f"{AAA}-1-MINUTE-LAST-EXTERNAL"] = CLOSE + HOUR - MINUTE
-        source.bar(kline("1-MINUTE", CLOSE + HOUR))  # the next hour's close: BBB's hour at CLOSE never came
-        self.assertEqual(source.seen[-1], "AAA 1-MINUTE")
-        self.assertEqual(self.alerts, {})
+        source.bar(kline("4-HOUR", CLOSE))
+        self.assertEqual(source.seen, [])
+        source.bar(kline("1-HOUR", CLOSE))
+        self.assertEqual(source.seen, ["AAA 1-MINUTE", "AAA 1-HOUR", "AAA 4-HOUR", "funding"])
+
+    def test_a_close_handed_before_its_alert_cancels_it(self):
+        source = Source("AAA 1-HOUR")
+        source.bar(kline("1-MINUTE", CLOSE))
+        self.assertEqual(list(self.alerts), [CLOSE + MINUTE])
+        source.bar(kline("1-HOUR", CLOSE))
+        self.assertEqual((source.seen, self.alerts), (["AAA 1-MINUTE", "AAA 1-HOUR"], {}))
+
+    def test_a_type_whose_close_before_did_not_come_is_not_waited_for(self):
+        source = Source("AAA 1-HOUR", "BBB 1-HOUR")
+        source.bar(kline("1-MINUTE", CLOSE))
+        source.bar(kline("1-HOUR", CLOSE))
+        self.fire(CLOSE + MINUTE)  # BBB went silent: its hour at CLOSE never comes
+        self.assertEqual(source.seen, ["AAA 1-MINUTE", "AAA 1-HOUR"])
+        for minute in range(1, 60):
+            source.bar(kline("1-MINUTE", CLOSE + minute * MINUTE))
+        source.bar(kline("1-MINUTE", CLOSE + HOUR))
+        source.bar(kline("1-HOUR", CLOSE + HOUR))  # the next hour's close does not wait for BBB
+        self.assertEqual((source.seen[-2:], self.alerts), (["AAA 1-MINUTE", "AAA 1-HOUR"], {}))
 
     def test_what_closed_before_the_subscription_and_a_back_fill_wait_for_nothing(self):
         source = Source("AAA 1-HOUR", since=CLOSE)
