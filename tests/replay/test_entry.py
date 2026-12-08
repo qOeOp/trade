@@ -310,7 +310,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_a_terminated_unrecorded_replay_stops_its_container(self):
         """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""
-        escaped, stopped = [], []
+        escaped, stopped, limits = [], [], []
         previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
 
@@ -324,10 +324,42 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         with patch.object(entry, "_export", return_value=({}, None)), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
-                seams.use(container_command=lambda *args, **kwargs: ["stand-in"], run=terminate, stop=stopped.append), \
+                seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
+                          run=terminate, stop=stopped.append), \
                 self.assertRaises(SystemExit):
-            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare")
+            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare",
+                                    memory=3 * 2**30)
         self.assertEqual((escaped, stopped), ([], ["compare-native"]))
+        self.assertEqual(limits, [3 * 2**30])  # the caller's stage limit (#4929)
+
+    def test_an_unrecorded_stage_killed_below_the_whole_limit_is_replayed_again_at_it(self):
+        """#4929: a comparison's stage gets a sized limit; one killed at it is replayed once at the whole limit."""
+        limits, outputs = [], []
+
+        def prepare(output, *_):
+            output.mkdir(parents=True)
+            outputs.append(output.name)
+            return None, [], []
+
+        def killed_once(command, stdout, stderr, timeout):
+            if len(limits) == 1:
+                raise seams.MemoryLimit(137)
+            return 0
+        with patch.object(entry, "_export", return_value=({}, None)), \
+                patch.object(entry, "_prepare", side_effect=prepare), \
+                patch.object(entry, "_reports_complete", return_value=False), \
+                patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
+                seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
+                          run=killed_once):
+            with contextlib.suppress(Refusal):  # without the second try the refusal ends it after one limit
+                entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("sized"), "compare",
+                                        memory=3 * 2**30)
+            with seams.use(run=lambda *_: (_ for _ in ()).throw(seams.MemoryLimit(137))):
+                caught = refused(entry.replay_unrecorded, {}, None, b"", "S", "image", [],
+                                 self.world.output("whole"), "compare")  # at the whole limit: refused, once
+        self.assertEqual(limits, [3 * 2**30, None, None])
+        self.assertEqual(outputs[1], outputs[0] + "-full")
+        self.assertEqual(caught.code, "STAGE_MEMORY_LIMIT")
 
     def test_a_stage_killed_at_its_memory_limit_is_sealed_and_refused_by_its_code(self):
         run = seams.current.run

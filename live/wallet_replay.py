@@ -29,6 +29,7 @@ import threading
 from engine.live_errors import LiveRefusal
 from ledger import db
 from live import admission, configuration, daily, reconcile, state
+from shared import clock
 from shared.errors import Refusal
 
 TMP = "wallet-replay-tmp"
@@ -86,7 +87,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
     `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
     from ledger import metrics, strategies
-    from replay import entry
+    from replay import entry, rerun
     from report import runs as report_runs
     starting_balance = balance(starting_balance)
     profile = db.LedgerProfile.from_json(state.read(research_ledger))
@@ -97,10 +98,17 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
             stored = metrics.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
         recorded, argv = runner_argv(stored, starting_balance)
+        # Its stages limited as a replay of the contracts its inputs held (a pool's members, too) over its window with
+        # its sealed fills; a run whose contracts or fills cannot be read gets the whole stage limit.
+        fills = ((stored.get("run", {}).get("fingerprints") or {}).get("fills") or {}).get("rows")
+        contracts, trial = recorded.get("symbols"), stored["trial"]
+        memory = (rerun.stage_memory(len(contracts), clock.moment_ns(trial["input_start"]),
+                                     clock.moment_ns(trial["trade_end"]), fills)
+                  if isinstance(contracts, list) and contracts and type(fills) is int else None)
         replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
                                            attempt / "replay", "trade-live-wallet-stage",
-                                           research=profile)
+                                           research=profile, memory=memory)
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
         except Refusal:  # reports that cannot be read leave the outcome to the audit
