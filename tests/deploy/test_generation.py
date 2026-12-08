@@ -23,7 +23,8 @@ from deploy.generation import ARCHIVE, JOURNAL, MOUNTED, VOLUME, Generation, Ori
 from deploy.live_host import LiveBusy
 from deploy.paper_host import PAPER
 from deploy.release_host import LEDGER, MARKET_IMPORT, WEB, Config
-from market import universe
+from ledger import publish
+from market import files, universe
 from tests.deploy._fakes import run_archive, version_image
 
 A, B = "a" * 40, "b" * 40
@@ -776,17 +777,20 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in (data / "archive" / name / "market").iterdir()),
                              ["bar", "universe_month"])
 
-    def test_a_market_of_the_version_rule_or_without_members_stays(self):
-        for rule in (universe.RULE, None):
-            with self.subTest(rule=rule), tempfile.TemporaryDirectory() as directory:
+    def test_a_market_of_the_version_rule_or_without_members_stays_but_in_the_line_that_rebuilds_it(self):
+        # #5095: the line whose import stores held months differently builds every market anew.
+        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, files.REBUILT_LINE, False),
+                                  (universe.RULE, files.REBUILT_LINE, True)):
+            with self.subTest(rule=rule, line=line), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(publish, "LINE", line):
                 data = Path(directory)
                 fill(data)
                 if rule:
                     (data / "market/universe_month").mkdir()
                     pq.write_table(pa.table({"universe_rule": [rule]}), data / "market/universe_month/2020-02.parquet")
                 run_archive(data, "20261123T000000Z-" + B[:12])
-                self.assertTrue((data / "market/bar/2020-01.parquet").exists())
-                self.assertFalse((data / "archive" / ("20261123T000000Z-" + B[:12]) / "market").exists())
+                self.assertEqual((data / "market/bar/2020-01.parquet").exists(), not taken)
+                self.assertEqual((data / "archive" / ("20261123T000000Z-" + B[:12]) / "market").exists(), taken)
 
 
 if __name__ == "__main__":

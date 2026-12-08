@@ -714,11 +714,24 @@ def data_tests(market: Market, rule: str) -> list[str]:
     return failed
 
 
+# The version line whose cutover builds every deployment's market directory anew, whatever its universe rule: raised to
+# a new line whose import stores months a market already holds differently (#5095: v0.7 stitches 1-minute klines from
+# both archives with REST settling them, #5091 and #5096). A deployment that skips this line keeps its market.
+REBUILT_LINE = "v0.7"
+
+
 def recorded_rules(root: Path) -> set[str]:
     """The universe rules the market directory `root` recorded its monthly members under (none while it has none), read
     without a profile or the lock: a deployment's cutover asks before it archives a directory of another rule."""
     return {rule for path in sorted((root / "universe_month").glob("*.parquet"))
             for rule in pq.read_table(path, columns=["universe_rule"]).column("universe_rule").to_pylist()}
+
+
+def stale(root: Path, rule: str, line: str) -> bool:
+    """Whether a cutover into version line `line`, whose universe rule is `rule`, builds the market directory `root`
+    anew: its members were recorded under another rule, or `line` is REBUILT_LINE and it holds members."""
+    recorded = recorded_rules(root)
+    return bool(recorded - {rule}) or (line == REBUILT_LINE and bool(recorded))
 
 
 # A new market

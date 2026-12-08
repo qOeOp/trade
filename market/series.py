@@ -174,11 +174,14 @@ def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step
              placeholders: np.ndarray | None = None) -> list[pa.Table]:
     """The archive parts with the klines public REST settles replaced by its row, which Paper and Live receive: one
     the monthly and daily archives hold differently (#5091: either one can be wrong), where REST must equal one of
-    the two (SOURCE_CONFLICT when it holds neither), and a flat zero-volume one at a placeholder minute (#5096,
-    `placeholder_minutes`), which keeps the archive row when REST holds none."""
+    the two (SOURCE_CONFLICT when it holds neither), a flat zero-volume one at a placeholder minute (#5096,
+    `placeholder_minutes`) and any one at the minute before or after a run of them, which the archives hold with part
+    of its trades (#5095); a kline REST holds none of keeps the archive row."""
     table, differ = _once(parts, start_ms, end_ms)
     opens = table["open_time"].to_numpy()
-    flat = opens[_flat(table) & np.isin(opens, placeholders if placeholders is not None else [])].tolist()
+    held = placeholders if placeholders is not None else np.empty(0, np.int64)
+    edges = np.setdiff1d(np.concatenate([held - MINUTE, held + MINUTE]), held)
+    flat = opens[(_flat(table) & np.isin(opens, held)) | np.isin(opens, edges)].tolist()
     wanted = {*differ, *flat}
     at = sorted(wanted)
     if not at:

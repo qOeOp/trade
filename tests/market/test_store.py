@@ -1172,12 +1172,23 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(klines.held(files.open_market(self.profile, "reader"), None, JAN),
                          {"BTCUSDT": {"1d": day_ms(FEB) - DAY, "1h": day_ms(FEB) - self.HOUR}})
 
-    def test_a_kline_whose_price_differs_from_the_stored_minutes_is_refused(self):
+    def test_a_kline_whose_price_differs_from_the_stored_minutes_is_rests_or_refused(self):
         wrong = native(self.minutes, DAY)
         wrong[3] = (wrong[3][0], wrong[3][1], "200.00", *wrong[3][3:])  # another high
         self.found.klines("monthly", "LAST", "BTCUSDT", "2025-01", wrong, "1d")
-        assert_refused(self, "SOURCE_CONFLICT", self.imported, ["1d"])
+        assert_refused(self, "SOURCE_CONFLICT", self.imported, ["1d"])  # REST holds no kline
         self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["ts_open"].to_pylist(), [])
+        moved = [(*row[:2], "201.00", *row[3:]) if row[0] == day_ms(JAN) + 3 * DAY + 60_000 else row
+                 for row in self.minutes]
+        self.found.rest[("LAST", "BTCUSDT")] = moved  # REST's kline differs from the stored minutes too
+        assert_refused(self, "SOURCE_CONFLICT", self.imported, ["1d"])
+        # #5095: on Binance incident days the archive kline holds a placeholder and REST's kline the minutes' trades.
+        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
+        found = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
+        self.assertEqual((found["rows"], found["source_rows"]["rest"]), (31, 1))
+        self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["high"].to_pylist()[3],
+                         max(int(round(float(row[2]) * 10**8)) for row in self.minutes
+                             if day_ms(JAN) + 3 * DAY <= row[0] < day_ms(JAN) + 4 * DAY))
 
     def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
         other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]
@@ -1429,7 +1440,7 @@ class PlaceholderTests(unittest.TestCase):
         profile, cache = directory(self.addCleanup), tempdir(self.addCleanup, prefix="market-cache-")
         with serving(found):
             result = store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
-        self.assertEqual(result["source_rows"]["rest"], 3)
+        self.assertEqual(result["source_rows"]["rest"], 3 * 3)  # each contract: the placeholder and its two neighbours
         held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
