@@ -263,7 +263,7 @@ def _derived_findings(symbol: str, bars: dict, job: dict, trading: bool) -> list
         raise
     if not rows and job["earlier"]:
         return None
-    native = bar_rows(sources.rows_table([(*row[:6], row[0] + MINUTE - 1) for row in rows]), symbol, "LAST")[0] \
+    native = bar_rows(series.rows_table([(*row[:6], row[0] + MINUTE - 1) for row in rows]), symbol, "LAST")[0] \
         if rows else _empty_bars()
     terms = job["terms"] or {}
     price = instrument.decimals(terms["price_increment"]) if terms.get("price_increment") else series.PRICE_SCALE

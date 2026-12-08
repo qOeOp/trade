@@ -12,20 +12,24 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+import io
 from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
+import pyarrow.csv as pcsv
 
 from market import sources
-from market.sources import DAY, KLINE_SCHEMA, MINUTE
+from market.sources import DAY, MINUTE
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 COLUMNS = ("ts_open", "open", "high", "low", "close", "volume")
+KLINE_SCHEMA = pa.schema([("open_time", pa.int64()), *((name, pa.string()) for name in sources.COLUMNS[1:6]),
+                          ("close_time", pa.int64())])
 PRICE_SCALE, VOLUME_SCALE = 8, 4  # the stored integer scales; sources agree at these
 _QUANTA = {name: Decimal(1).scaleb(-(VOLUME_SCALE if name == "volume" else PRICE_SCALE))
            for name in ("open", "high", "low", "close", "volume")}
@@ -125,7 +129,7 @@ def _merge(parts: list[pa.Table], start_ms: int, end_ms: int, label: str) -> pa.
 def _rest(price_type: str, symbol: str, start_ms: int, end_ms: int, trading: bool) -> pa.Table:
     """Public REST minutes; a contract no longer trading may be unknown to REST, which then has none."""
     try:
-        return sources.rows_table(sources.rest_klines(price_type, symbol, "1m", start_ms, end_ms))
+        return rows_table(sources.rest_klines(price_type, symbol, "1m", start_ms, end_ms))
     except Refusal as exc:
         if exc.code == "SOURCE_UNKNOWN_SYMBOL" and not trading:
             return KLINE_SCHEMA.empty_table()
@@ -155,7 +159,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
     kind = sources.KIND_OF[price_type]
     months = clock.month_names(start_ms, end_ms)
     monthly = sources.monthly_archives(archive_cache, kind, symbol, "1m", months)
-    parts = [_tagged(sources.archive_table(path, period, *_bounds(period)), 0) for period, path in monthly.items()]
+    parts = [_tagged(archive_table(path, period, *_bounds(period)), 0) for period, path in monthly.items()]
     fetched: set[str] = set()
 
     def add_days(days: list[str]) -> None:
@@ -163,7 +167,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         fetched.update(wanted)
         if wanted:
             found = sources.daily_archives(archive_cache, kind, symbol, wanted)
-            parts.extend(_tagged(sources.archive_table(path, day, *_bounds(day)), 1) for day, path in found.items())
+            parts.extend(_tagged(archive_table(path, day, *_bounds(day)), 1) for day, path in found.items())
 
     add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label)
@@ -298,3 +302,35 @@ def check_derived(derived: dict, native: dict, price_precision: int, size_precis
     findings += [{"ts_open": int(ts), "kind": "bucket_only_native", "field": None, "derived_value": None,
                   "native_value": None} for ts in native["ts_open"] if int(ts) not in seen]
     return sorted(findings, key=lambda item: (item["ts_open"], item["kind"], item["field"] or ""))
+
+
+# Klines as Arrow tables
+
+def archive_table(path: Path, period: str, low: int, high: int) -> pa.Table:
+    """An archive's klines as (open_time, open, high, low, close, volume, close_time), prices and volumes as the
+    exchange's decimal strings; refused SOURCE_SHAPE unless every row is a closed one-minute kline inside the
+    archive's own month or day `period`, [low, high) (checked before any trimming to a window, so a file in other
+    units or of another period is never silently dropped)."""
+    raw = sources.csv_bytes(path)
+    header = raw.startswith(b"open_time")
+    try:
+        table = pcsv.read_csv(io.BytesIO(raw), read_options=pcsv.ReadOptions(
+            column_names=None if header else list(sources.KLINE_COLUMNS)),
+            convert_options=pcsv.ConvertOptions(include_columns=list(sources.COLUMNS),
+                                                column_types={field.name: field.type for field in KLINE_SCHEMA}))
+    except pa.ArrowInvalid as exc:
+        raise refuse("SOURCE_SHAPE", f"{path}: rows do not parse as klines ({exc})", missing=(str(path),)) from exc
+    table = table.select(list(sources.COLUMNS)).cast(KLINE_SCHEMA)
+    opens, closes = table["open_time"].to_numpy(), table["close_time"].to_numpy()
+    bad = (opens < low) | (opens >= high) | (opens % MINUTE != 0) | (closes != opens + MINUTE - 1)
+    if bad.any():
+        at = int(opens[int(bad.argmax())])
+        raise refuse("SOURCE_SHAPE", f"{path.name}: the row at {at} is no closed one-minute kline of {period}",
+                     missing=(str(path.name),))
+    return table
+
+
+def rows_table(rows: list[tuple]) -> pa.Table:
+    """REST kline rows (same tuple shape as archive rows) as a kline table."""
+    return pa.table([pa.array([row[index] for row in rows], field.type) for index, field in enumerate(KLINE_SCHEMA)],
+                    schema=KLINE_SCHEMA)

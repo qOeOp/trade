@@ -7,6 +7,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 import shutil
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -27,7 +29,7 @@ def klines(rows):
     """Archive-shaped rows: (open_time, open, high, low, close, volume)."""
     return pa.table([pa.array([row[0] for row in rows], pa.int64()),
                      *(pa.array([row[i] for row in rows], pa.string()) for i in range(1, 6)),
-                     pa.array([row[0] + MINUTE - 1 for row in rows], pa.int64())], schema=sources.KLINE_SCHEMA)
+                     pa.array([row[0] + MINUTE - 1 for row in rows], pa.int64())], schema=series.KLINE_SCHEMA)
 
 
 def bars(rows):
@@ -43,6 +45,13 @@ class SourceTests(unittest.TestCase):
         serving_context = serving(self.exchange)
         serving_context.__enter__()
         self.addCleanup(serving_context.__exit__, None, None, None)
+
+    def test_the_sources_paper_and_live_read_published_funding_through_load_no_arrow(self):
+        # A clean interpreter: this suite imports pyarrow itself.
+        loaded = subprocess.run([sys.executable, "-B", "-c", "import market.sources, sys; "
+                                 "print(sorted(m for m in sys.modules if m in ('pyarrow', 'numpy')))"],
+                                check=True, capture_output=True, text=True).stdout
+        self.assertEqual(loaded.strip(), "[]")
 
     def test_an_archive_is_checked_against_its_checksum_and_cached(self):
         key = f"{sources.UM}/monthly/klines/BTCUSDT/1m/BTCUSDT-1m-2025-03.zip"
