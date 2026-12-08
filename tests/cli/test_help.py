@@ -93,7 +93,7 @@ class UsageRefusalTests(unittest.TestCase):
 
     def test_a_result_prints_as_json_with_binary_values_as_their_length_and_nan_as_null(self):
         out = io.StringIO()
-        result = {"rows": [[b"\x00\x01", 1.5, float("nan"), None, 2, Decimal("0.10"), "é"]]}
+        result = {"rows": [[b"\x00\x01", 1.5, float("nan"), None, 2, Decimal("0.10"), "é", float("inf"), float("-inf")]]}
         dispatch = main._dispatch
 
         def parsed(args, runner_argv):
@@ -102,7 +102,8 @@ class UsageRefusalTests(unittest.TestCase):
         with contextlib.redirect_stdout(out), mock.patch.object(main, "_dispatch", parsed):
             self.assertEqual(main.main(["ledger", "export"]), 0)
         self.assertIn('"é"', out.getvalue())  # not escaped
-        self.assertEqual(json.loads(out.getvalue()), {"rows": [[{"bytes": 2}, 1.5, None, None, 2, "0.10", "é"]]})
+        self.assertEqual(json.loads(out.getvalue(), parse_constant=lambda name: self.fail(f"{name} is no JSON")),
+                         {"rows": [[{"bytes": 2}, 1.5, None, None, 2, "0.10", "é", None, None]]})
 
     def test_a_count_option_takes_one_and_refuses_less(self):
         args, _ = main.build_parser().parse_known_args(["market", "import", "--month", "2024-01", "--workers", "1"])

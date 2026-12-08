@@ -203,8 +203,8 @@ class Daemon:
 
     # Writes: the command line
 
-    def cli(self, *argv: str, timeout: float = CLI_SECONDS) -> dict:
-        command = [sys.executable, "-m", "cli.main", "paper", *argv, *(["--ledger", self.ledger] if self.ledger else [])]
+    def cli(self, *argv: str, timeout: float = CLI_SECONDS, paper: bool = True) -> dict:
+        command = [sys.executable, "-m", "cli.main", "paper", *argv, *(["--ledger", self.ledger] if self.ledger and paper else [])]
         env = {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
         try:
             done = subprocess.run(command, cwd=self.product, capture_output=True, text=True, timeout=timeout,
@@ -443,7 +443,7 @@ class Daemon:
     def last_config(self, candidate: str) -> dict | None:
         """runs.defaults, read by `paper defaults` in a child (the market's readers stay out of the controller)."""
         return self.cli("defaults", "--candidate", candidate, "--research-ledger", self.research, *self.market_args(),
-                        timeout=DEFAULTS_SECONDS)["last"]
+                        timeout=DEFAULTS_SECONDS, paper=False)["last"]
 
     def journal(self, paper_id: int) -> Journal:
         journal = self.journals.setdefault(paper_id, Journal())

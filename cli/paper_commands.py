@@ -173,7 +173,7 @@ COMMANDS = [
         "last: {trial_id, symbols (those the current month's universe holds), outside (the rest)}, or null without "
         "a research replay",
         "UNKNOWN_CANDIDATE; MARKET_UNREACHABLE; MARKET_EMPTY; UNIVERSE_NOT_COVERING_WINDOW"),
-         PAPER, MARKET, CANDIDATE,
+         MARKET, CANDIDATE,
          option("--research-ledger", help="the research ledger the candidate is read from (default: the active one)")),
     command(paper_compare, "paper", "compare", "replay a sealed paper run on the archive and compare it group by group",
          (
