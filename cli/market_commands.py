@@ -185,7 +185,9 @@ COMMANDS = [
         "stored months whose look-back it completes), each table's whole file written and renamed into place after "
         "data_tests, bars last",
         "month, universe_rule, scope, through, instruments_appended, funding_rows, universe_members, gaps, "
-        "source_rows, excluded, rounded_volumes, per_symbol (each prepared contract: "
+        "source_rows, excluded, rounded_volumes, placeholders_unsettled (new LAST minutes at a placeholder that keep the "
+        "archive's flat row: public REST answers nothing of them, e.g. a contract it no longer knows), per_symbol (each "
+        "prepared contract: "
         "rows (new bars), bars (by price type), funding, source_rows), universe_filled (a backfill: the stored months it "
         "gave members), rows (all contracts' new bars), market_day, seconds; progress lines on stderr",
         "MONTH_INVALID (the first import takes any closed month; after that only the latest month, to extend "

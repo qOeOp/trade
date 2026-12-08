@@ -255,10 +255,12 @@ class StitchTests(unittest.TestCase):
         incident, lone = T0 + 60 * MINUTE, T0 + 90 * MINUTE
         found = [held([incident]), held([incident, lone]), held([]), held([]), held([]),
                  held([incident], first=T0 + 30 * MINUTE),
-                 held([incident, lone]), held([]), held([]),
+                 held([incident, lone]), held([]), held([]), held([]),
                  held(list(range(T0, T0 + 100 * MINUTE, MINUTE)))]  # illiquid: flat in 7% of its minutes
-        # incident: 4 of the 9 liquid contracts; lone: 2 of 9, more than a fifth; a listing after it does not hold it.
+        # incident: 4 of the 10 liquid contracts; lone: 2 of 10, a fifth; a listing after it does not hold it.
         self.assertEqual(series.placeholder_minutes(found).tolist(), [incident, lone])
+        # #5131: fewer than MIN_LIQUID liquid contracts are no cross-section, whatever share of them is flat.
+        self.assertEqual(series.placeholder_minutes(found[:1] + found[2:9]).tolist(), [])
         self.assertEqual(series.placeholder_minutes(found[:2] + [held([]) for _ in range(9)]).tolist(), [])  # 2 of 11
         self.assertEqual(series.placeholder_minutes([]).tolist(), [])
 

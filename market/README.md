@@ -103,7 +103,11 @@ that costs.
   minutes) hold a flat zero-volume LAST row in the archives is an exchange incident's, and each contract flat there
   takes REST's row, whatever the archives agree on (#5096), as does every contract at the minute before and after a
   run of them, which the archives hold with part of its trades (#5095); a contract REST no longer knows keeps the
-  archive's.
+  archive's, counted in `placeholders_unsettled` (#5132). The cross-section is every contract eligible in the month,
+  whichever ones the import takes, and a minute fewer than 10 liquid contracts hold has no placeholder (#5131): a
+  `--symbols` import stores what an import of every contract does, and for that it downloads every eligible
+  contract's LAST minute archives of the month (about 400 contracts' monthly or daily files), not only its own,
+  and its cross-section is whole once every member's archive of those days is out.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change, and nothing
   else. A coin exchangeInfo no longer lists (it left before its first import, or an equity took its symbol) trades on
   `inferred` increments computed at use from its first stored month of LAST minutes: the most decimals any price and

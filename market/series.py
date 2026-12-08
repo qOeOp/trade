@@ -227,19 +227,20 @@ def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -
 
 PLACEHOLDER_SHARE = 0.2  # incident minutes measured 100% of the liquid contracts flat, ordinary months at most 8%
 LIQUID_SHARE = 0.01  # a contract flat in fewer than 1% of its held minutes trades every minute in ordinary times
+MIN_LIQUID = 10  # fewer liquid contracts holding a minute are no cross-section: an outage is not told from a pause
 
 
 def placeholder_minutes(found: list[dict]) -> np.ndarray:
     """market.placeholder_minutes: the minutes at which at least PLACEHOLDER_SHARE of the liquid contracts holding
-    them (`flat_minutes` of each, flat in fewer than LIQUID_SHARE of their minutes) are flat with zero volume: an
-    exchange incident's placeholders, not a market without trades (#5096)."""
+    them (`flat_minutes` of each, flat in fewer than LIQUID_SHARE of their minutes, at least MIN_LIQUID of them, #5131)
+    are flat with zero volume: an exchange incident's placeholders, not a market without trades (#5096)."""
     liquid = [item for item in found if item["held"] and len(item["flat"]) < LIQUID_SHARE * item["held"]]
     if not liquid:
         return np.empty(0, np.int64)
     times, counts = np.unique(np.concatenate([item["flat"] for item in liquid]), return_counts=True)
     firsts, lasts = np.sort([item["first"] for item in liquid]), np.sort([item["last"] for item in liquid])
     holding = np.searchsorted(firsts, times, "right") - np.searchsorted(lasts, times, "left")
-    return times[counts >= PLACEHOLDER_SHARE * holding]
+    return times[(counts >= PLACEHOLDER_SHARE * holding) & (holding >= MIN_LIQUID)]
 
 
 def placeholders_through(found: list[dict], end_ms: int) -> np.ndarray:
