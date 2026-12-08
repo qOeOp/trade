@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import csv
 from datetime import datetime
+from functools import cached_property
 from decimal import ROUND_HALF_EVEN, Decimal
 import gzip
 from pathlib import Path
@@ -57,6 +58,27 @@ def price_places(run_bars: Iterable[Mapping]) -> dict[str, int]:
     for line in run_bars:
         found.setdefault(symbol_of(line["instrument_id"]), set()).add(len(line["close"].partition(".")[2]))
     return {symbol: places.pop() for symbol, places in found.items() if len(places) == 1}
+
+
+class Places(Mapping[str, int]):
+    """price_places of the run's bars, read when first asked for: only a minute equity_differences cannot explain
+    otherwise reads them again (#4966)."""
+
+    def __init__(self, run_bars: Iterable[Mapping]):
+        self._bars = run_bars
+
+    @cached_property
+    def _places(self) -> dict[str, int]:
+        return price_places(self._bars)
+
+    def __getitem__(self, symbol: str) -> int:
+        return self._places[symbol]
+
+    def __iter__(self):
+        return iter(self._places)
+
+    def __len__(self) -> int:
+        return len(self._places)
 
 
 def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Mapping[str, Mapping[int, Decimal]],

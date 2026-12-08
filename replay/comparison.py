@@ -65,7 +65,7 @@ from engine.config import instrument_id, symbol_of, utc_text
 from engine.kline_events import LATE_NS, received
 from ledger import metrics
 from replay.rows import Contracts, Sent
-from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, amount, equity_differences, price_places,
+from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
                            replay_equity)
 
 
@@ -83,6 +83,7 @@ METRICS_VISIBLE_NS = 5 * MINUTE_NS  # a metrics row reaches the source 5 minutes
 # bars(), except `published_late`: the live bars Binance sent more than LATE_NS after their close (its `sent`).
 BAR_KINDS = ("missing", "late", "late_aggregate", "unknown", "side_down", "published_late", "early", "differing")
 METRIC_KINDS = ("missing", "late", "differing")
+CAUSAL_BAR_KINDS = ("missing", "late", "late_aggregate", "differing")  # the bar kinds a group's cause and `first` read
 STAGES = ("decision", "fill", "fee", "funding")  # a group's first difference is looked for in this order
 FINAL = {"OrderFilled": "filled", "OrderCanceled": "canceled", "OrderExpired": "expired",
          "OrderRejected": "rejected", "OrderDenied": "denied"}
@@ -631,10 +632,9 @@ def attribute(compared: list[dict], found: Mapping[str, dict], warmed: Mapping[s
                 {kind: item[kind].closes if isinstance(item[kind], Sent) else sorted(item[kind]) for kind in kinds}
                 for item, kinds in ((listed_in, ("missing", "late", "late_aggregate", "unknown", "side_down", "early", "differing", "sent")), (rows, METRIC_KINDS)))
         bars, metric_rows = sorted_closes[symbol, after]
-        evidence: dict = {f"{kind}_bars": len(_within(bars[kind], since, last))
-                          for kind in ("missing", "late", "late_aggregate", "differing")}
+        evidence: dict = {f"{kind}_bars": len(_within(bars[kind], since, last)) for kind in CAUSAL_BAR_KINDS}
         evidence |= {f"{kind}_metrics": len(_within(metric_rows[kind], since, last)) for kind in METRIC_KINDS}
-        listed = [at for item in (bars, metric_rows) for kind in METRIC_KINDS
+        listed = [at for item, kinds in ((bars, CAUSAL_BAR_KINDS), (metric_rows, METRIC_KINDS)) for kind in kinds
                   for at in _within(item[kind], since, last)]
         evidence["first"] = utc_text(min(listed)) if listed else None
         warm = warmed.get(symbol)
@@ -792,7 +792,7 @@ def compare(run: Mapping, replay_events: list[dict] | None, archive: Mapping[str
     gaps = [abs(value - replayed[minute]) for minute, value in run_equity if minute in replayed]
     summary["equity_max_difference"] = str(max(gaps)) if gaps else None
     explained = equity_differences(run_equity, replayed, compared, run.get("taken") or {}, run.get("paused") or (),
-                                   archived_marks, price_places(run_bars))
+                                   archived_marks, Places(run_bars))
     # The list stops at LISTED; the count is complete.
     equity["differences"] = explained[:LISTED]
     summary["equity_unexplained_minutes"] = sum(item["cause"] == "unexplained" for item in explained)

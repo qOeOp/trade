@@ -271,6 +271,8 @@ class Attribution(unittest.TestCase):
                 group = result["groups"][0]
                 self.assertEqual((group["cause"], group["look_ahead_suspect"]), (cause, cause == "unexplained"))
                 self.assertEqual(group["evidence"]["late_aggregate_bars"], int(cause == "late_aggregate"))
+                self.assertEqual(group["evidence"]["first"], utc_text(end) if cause == "late_aggregate" else None,
+                                 "the late bucket is the group's first input defect (#4964)")
         self.assertEqual(result["inputs"]["BTCUSDT"]["bars"]["late_aggregate"],
                          [{"bar_type": five, "bucket_end": utc_text(end + 10 * MINUTE), "late_ms": "90000"}])
 

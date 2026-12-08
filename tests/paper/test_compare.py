@@ -358,6 +358,18 @@ class InputTests(unittest.TestCase):
             self.assertEqual(rerun.archive_marks({}, "2026-10-25", "BTCUSDT", START, START + MINUTE),
                              {START: Decimal("0.93241752")})
         self.assertEqual(stored.call_args.args[3], "MARK")
+        # read when a minute needs them, once per contract; the run's price places too (#4966)
+        with mock.patch.object(rerun, "archive_marks", return_value={START: Decimal(1)}) as read_marks:
+            marks = rerun.Marks({}, "d", ["BTCUSDT", "ETHUSDT"], START, START + MINUTE)
+            self.assertEqual((read_marks.call_count, sorted(marks)), (0, ["BTCUSDT", "ETHUSDT"]))
+            self.assertEqual((marks["BTCUSDT"][START], marks.get("BTCUSDT")[START], marks.get("XRPUSDT")),
+                             (Decimal(1), Decimal(1), None))
+            self.assertEqual(read_marks.call_count, 1)
+        bars = mock.MagicMock()
+        bars.__iter__.return_value = iter([{"instrument_id": "BTCUSDT-PERP.BINANCE", "close": "1.50"}])
+        places = equity.Places(bars)
+        self.assertEqual(bars.__iter__.call_count, 0)
+        self.assertEqual(("BTCUSDT" in places, places["BTCUSDT"], bars.__iter__.call_count), (True, 2, 1))
 
     def test_a_replay_without_order_events_has_no_order_comparison(self):
         _, result = self.compared_run(False)
@@ -381,7 +393,10 @@ class InputTests(unittest.TestCase):
         with mock.patch.object(read, "stored_bars", return_value={"market_day": "c" * 32, "bars": {"rows": rows}}) as stored:
             commit, found = rerun.archive({}, None, ["BTCUSDT"], START, START + 3 * MINUTE,
                                            "COMPARE_UNCOVERED")
+            self.assertEqual(stored.call_args_list[0].args[5], shared.utc_text(START + 2 * MINUTE),
+                             "the coverage check reads the last minute alone (#4966)")
             self.assertEqual((commit, dict(found)), ("c" * 32, {"BTCUSDT": rows}))
+            self.assertEqual(stored.call_count, 2, "then the comparison reads the contract's minutes once")
         self.assertIs(stored.call_args.kwargs.get("funding"), False)
 
 
