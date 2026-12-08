@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 from engine.live_stop import MODES
 from runtime import container
@@ -210,9 +211,12 @@ def egress_command(manifest: dict, directory: Path, run_id: str, names: dict[str
 
 def runner_command(manifest: dict, directory: Path, run_id: str, credentials: Path, mode: str, runner: str,
                    names: dict[str, str]) -> list[str]:
+    # since: when the run's journal began, so a recreated runner carries the same; Paper's admission sizes the Live
+    # daily comparison from it (runtime.container.compare_child_mib, #5028).
+    since = state.since(directory) or time.time_ns()
     return container.live_command(
         manifest["runtime"], [(directory / "inputs", "/inputs", True), (directory / "out", "/reports", False),
                               (credentials.absolute(), "/run/secrets/binance.json", True)],
         "engine.live", runner_args(mode),
         name=runner, network=names["network"], memory=manifest["config"]["memory"],
-        labels={f"{LABEL}.run": run_id, f"{LABEL}.role": "runner"})
+        labels={f"{LABEL}.run": run_id, f"{LABEL}.role": "runner", f"{LABEL}.since": str(since)})

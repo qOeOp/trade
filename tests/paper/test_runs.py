@@ -218,7 +218,7 @@ class AdmissionTests(unittest.TestCase):
         # a Live run adds what its daily comparison takes and what its containers may still grow
         live = self.state(5118, {"a-runner": 1047, "a-egress": 25, "live-runner": 900, "live-egress": 30},
                           HOST_RUNS + LIVE_RUNS)
-        self.assertEqual(live["live"], memory.live_reserve([2048]))
+        self.assertEqual(live["live"], memory.live_reserve([(2048, None)], 0))
         self.assertEqual(live["growth"], found["growth"] + (2048 - 900) + (256 - 30))
         self.assertEqual(live["free"], 0)
         # stopping this ledger's runs gives back their use and growth: what they reserve
@@ -238,14 +238,24 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(self.state(None)["free"], memory.mib(memory.BUDGET_DEFAULT) - 2368)
         self.assertEqual(self.state(None, budget="4g")["free"], 4096 - 2368)
 
-    def test_the_live_reserve_is_the_measured_comparison_for_what_the_live_runner_holds(self):
-        self.assertEqual(memory.live_reserve([]), 0)
+    def test_the_live_reserve_is_the_comparison_the_live_control_sizes_for_the_oldest_runs_age(self):
+        day = memory.DAY_NS
+        now = 400 * day
+        reserve = lambda runners: memory.live_reserve(runners, now)  # noqa: E731
+        young, old = str(now - 7 * day), str(now - 119 * day)  # 8 and 120 days, as live.daily counts them
+        self.assertEqual(reserve([]), 0)
         contracts = (2048 - memory.RUNNER_BASE_MIB) // memory.RUNNER_PER_CONTRACT_MIB
-        stage = container.stage_peak(contracts, memory.LIVE_COMPARE_MONTHS * contracts, 0) / 2**20
-        self.assertGreaterEqual(memory.live_reserve([1024, 2048]), memory.LIVE_CHILD_MIB + memory.SAFETY * stage)
-        self.assertEqual(memory.live_reserve([2048]) % memory.RUNNER_STEP_MIB, 0)
-        from live import daily
-        self.assertEqual(memory.LIVE_CHILD_MIB, memory.mib(daily.MEMORY), "the child counts at its hard limit")
+        stage = container.stage_peak(contracts, 5 * contracts, 0) / 2**20  # 120 days: 5 months
+        self.assertGreaterEqual(reserve([(1024, young), (2048, old)]),
+                                container.compare_child_mib(120) + memory.SAFETY * stage)
+        self.assertGreater(reserve([(2048, old)]), reserve([(2048, young)]))
+        self.assertEqual(reserve([(2048, young)]) % memory.RUNNER_STEP_MIB, 0)
+        # a runner without a readable label counts a year old, never below the old 2 GiB cap
+        year = reserve([(2048, str(now - (memory.LIVE_UNKNOWN_DAYS - 1) * day))])
+        for label in (None, "", "x"):
+            self.assertEqual(reserve([(2048, label)]), year)
+            self.assertEqual(reserve([(2048, young), (2048, label)]), year)
+        self.assertGreaterEqual(container.compare_child_mib(memory.LIVE_UNKNOWN_DAYS), memory.LIVE_CHILD_MIB)
 
     def test_a_run_beyond_the_hosts_room_or_the_budget_is_refused_with_its_numbers(self):
         headroom = release_host.RELEASE_MEMORY_MIB
@@ -255,7 +265,8 @@ class AdmissionTests(unittest.TestCase):
                       message)
         self.assertTrue(message.endswith("stop a run first"), message)
         with_live = self.refused(768, 5118, {}, HOST_RUNS + LIVE_RUNS)
-        self.assertIn(f", a Live daily comparison {memory.live_reserve([2048])} MiB", with_live)
+        self.assertIn(f", a Live daily comparison {memory.live_reserve([(2048, None)], 0)} MiB (a Live runner without "
+                      f"a readable start counts {memory.LIVE_UNKNOWN_DAYS} days old)", with_live)
         self.assertIn("reserve 2368 of the 3072 MiB paper budget", self.refused(768, 16000, budget="3g"))
         # what stopping every run cannot admit asks for fewer contracts, a larger budget or more host memory: each
         # limit it exceeds, not just one (#4687)
@@ -303,13 +314,15 @@ class AdmissionTests(unittest.TestCase):
     def test_host_runs_usage_and_limits_read_docker(self):
         answers = {"ps": "\n".join(json.dumps(item) for item in (
                        {"Names": "trade-paper-x-1-runner", "Labels": "trade.paper.role=runner,trade.paper.id=1"},
-                       {"Names": "trade-live-r-runner", "Labels": "trade.live.run=r,trade.live.role=runner"},
+                       {"Names": "trade-live-r-runner",
+                        "Labels": "trade.live.run=r,trade.live.role=runner,trade.live.since=5"},
                        {"Names": "trade-ide-ledger-1", "Labels": "com.docker.compose.service=ledger"})) + "\n",
                    "stats": "trade-paper-x-1-runner 851.3MiB / 2.188GiB\ntrade-live-r-runner 1.5GiB / 2GiB\n",
                    "inspect": "/trade-paper-x-1-runner 2415919104\n/trade-live-r-runner 2147483648\n"}
         with mock.patch.object(runs, "_checked", side_effect=lambda *argv: answers[argv[0]]) as checked:
-            self.assertEqual(runs.host_runs(), [{"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner"},
-                                                {"name": "trade-live-r-runner", "kind": "live", "role": "runner"}])
+            self.assertEqual(runs.host_runs(), [
+                {"name": "trade-paper-x-1-runner", "kind": "paper", "role": "runner", "since": None},
+                {"name": "trade-live-r-runner", "kind": "live", "role": "runner", "since": "5"}])
             names = ["trade-paper-x-1-runner", "trade-live-r-runner"]
             self.assertEqual(runs._usage(names, True), {"trade-paper-x-1-runner": 851, "trade-live-r-runner": 1536})
             runs._usage(names, False)

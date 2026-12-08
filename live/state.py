@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 import fcntl
+import itertools
 import json
 import os
 from pathlib import Path
@@ -136,6 +137,22 @@ def append_row(path: Path, row: dict) -> None:
         stream.flush()
         os.fsync(stream.fileno())
     fsync_parent(path)
+
+
+def since(directory: Path) -> int | None:
+    """When a run's journal (out/events.jsonl) begins, in ns, or None before it has a line: the first line's time.
+    Reads only the first lines, so a long run's journal costs nothing here."""
+    try:
+        descriptor = os.open(directory / "out" / "events.jsonl", os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as stream:
+            for line in itertools.islice(stream, 16):
+                row = json.loads(line)
+                found = row.get("observed_ns", row.get("at_ns")) if isinstance(row, dict) else None
+                if type(found) is int:
+                    return found
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def events(path: Path) -> list[dict]:

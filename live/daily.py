@@ -41,7 +41,7 @@ FINAL = frozenset({"done", "failed", "empty"})
 SEGMENT_SECONDS = 3600  # each trading start's replay (replay.entry stops its stage containers after it)
 CONTAINER_SECONDS = 6 * 3600  # the control stops a comparison container still running after this
 WAKE_NS = 30 * 60 * 10**9  # after the market's daily import round (market/follow.py WAKE)
-MEMORY = "2g"  # the comparison container: a 209-contract 8-day segment peaked at 1502 MiB (#5028)
+MEMORY = "2g"  # a wallet replay's or Paper comparison's child container; a daily one's grows with its runs' age (#5028)
 CPUS = "1"
 LISTED = 20
 STAGE_PREFIX = "trade-live-compare-"
@@ -159,8 +159,10 @@ def _pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[
     return target, previous
 
 
-def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path) -> dict | None:
-    """Compare one run's day Y and return its new record, or None when it has nothing new to compare."""
+def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
+                blocked: str | None = None) -> dict | None:
+    """Compare one run's day Y and return its new record, or None when it has nothing new to compare; `blocked`: the
+    code the day fails with instead."""
     from live import compare
     try:
         status = runs.observe(root, run_id)
@@ -186,6 +188,8 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path)
     fresh = max(clock.day_ns(date.fromisoformat(done_day)) + DAY_NS, since) if done_day else since  # decisions not reported before
     base = {"day": day, "attempted_ns": time.time_ns(), "done": done_day,
             "window": {"from": utc_text(since), "to": utc_text(bound)}}
+    if blocked is not None:
+        return {**base, "state": "failed", "code": blocked, "failures": streak + 1}
     _write(root, run_id, {**base, "state": "running", "failures": streak})
     try:
         segments, unexplained, market_day, week = _week(root, market, run_id, pack, since, bound, fresh, output)
@@ -247,16 +251,17 @@ def working(root: Path, name: str, prefix: str):
         shutil.rmtree(attempt, ignore_errors=True)
 
 
-def needed(root: Path, today: int) -> bool:
-    """Whether a comparison container would have anything to do (`today` the day's start): some run of this version
-    that was started (a `launch_requested`) has a day its compare.json does not hold as final. A host that never
-    traded starts none; a run that cannot be read is left to the container, which says so."""
+def needed(root: Path, today: int) -> list[str]:
+    """The runs a comparison container would compare (`today` the day's start): those of this version that were
+    started (a `launch_requested`) and have a day their compare.json does not hold as final. A host that never
+    traded has none; a run that cannot be read is left to the container, which says so."""
     from live import compare
     try:
         with state.existing(Path(root)) as root:
             listed = runs.listed(root)
     except LiveRefusal:
-        return False  # no initialized root: no run
+        return []  # no initialized root: no run
+    found = []
     for run_id in listed:
         directory = state.directory(root, run_id)
         try:
@@ -270,43 +275,68 @@ def needed(root: Path, today: int) -> bool:
                 continue
             events = compare._lines(directory / "out" / "events.jsonl")
             if _pending(directory, {"events": events}, status, today) is not None:
-                return True
+                found.append(run_id)
         except Exception:
-            return True
-    return False
+            found.append(run_id)
+    return found
 
 
-def run(root: Path, market_root: Path, today: str) -> dict:
-    """live compare-daily: one pass over the account's runs; {state, runs: {run_id: record state}}."""
+def child_mib(root: Path, run_ids: list[str], now: int) -> int:
+    """The daily comparison container's memory limit in MiB: as for the oldest of `run_ids` by its journal's first
+    line (state.since), each trading start being replayed from its warm-up."""
+    days = [(now - since) // DAY_NS + 1 for run_id in run_ids
+            if (since := state.since(state.directory(Path(root), run_id))) is not None]
+    from runtime.container import compare_child_mib
+    return compare_child_mib(max(days, default=0))
+
+
+def room_mib() -> int | None:
+    """What the host can give a comparison container now in MiB: its available memory less a release handoff's
+    (RELEASE_MEMORY_MIB); None where the host cannot be read (a macOS shell, whose Docker runs in a VM)."""
+    from deploy.release_host import RELEASE_MEMORY_MIB
+    from paper.memory import host_memory
+    host = host_memory()
+    return None if host is None else host["MemAvailable"] - RELEASE_MEMORY_MIB
+
+
+def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -> dict:
+    """live compare-daily: one pass over the account's runs; {state, runs: {run_id: record state}}. `blocked`: the
+    code each run's day fails with instead, compared by no replay and with no working directory (`launch`)."""
     root = Path(root).expanduser().absolute()
     with state.existing(root) as root:
         listed = runs.listed(root)
+    market = admission.market(market_root)
+    found: dict[str, str] = {}
+
+    def each(output: Path) -> None:
+        for run_id in listed:
+            try:
+                record = compare_run(root, market, run_id, clock.day_ns(date.fromisoformat(today)), output, blocked)
+                if record is not None:
+                    _write(root, run_id, record)
+                    found[run_id] = record["state"]
+            except Exception:
+                found[run_id] = "unreadable"  # never a reason to skip the others
     with state.lock(root / LOCK, blocking=False) as held:
         if not held:
             return {"state": "busy", "runs": {}}
-        _clean()
-        market = admission.market(market_root)
-        found = {}
-        with working(root, TMP, "day-") as attempt:
-            for run_id in listed:
-                try:
-                    record = compare_run(root, market, run_id, clock.day_ns(date.fromisoformat(today)), attempt)
-                    if record is not None:
-                        _write(root, run_id, record)
-                        found[run_id] = record["state"]
-                except Exception:
-                    found[run_id] = "unreadable"  # never a reason to skip the others
+        if blocked is not None:
+            each(root / TMP)  # never written: a blocked day replays nothing
+        else:
+            _clean()
+            with working(root, TMP, "day-") as attempt:
+                each(attempt)
     return {"state": "done", "runs": found}
 
 
-def launch_argv(container: dict, prefix: str, command: list[str]) -> list[str]:
+def launch_argv(container: dict, prefix: str, command: list[str], memory: str = MEMORY) -> list[str]:
     """`docker run` of a comparison container running `python -m cli.main *command`: this control's image, user,
     groups, capabilities, security options, network and mounts (--volumes-from), with its own memory and CPU limits,
     named `prefix`-<random>, removed when it exits."""
     config, host = container["Config"], container["HostConfig"]
     argv = ["docker", "run", "--rm", "--init", "--name", f"{prefix}-{secrets.token_hex(6)}",
             "--volumes-from", container["Id"], "--network", host["NetworkMode"],
-            "--memory", MEMORY, "--memory-swap", MEMORY, "--cpus", CPUS]
+            "--memory", memory, "--memory-swap", memory, "--cpus", CPUS]
     if config.get("User"):
         argv += ["--user", config["User"]]
     for group in host.get("GroupAdd") or []:
@@ -336,14 +366,14 @@ def tick(root: Path, market_root: Path, now: int, last: int | None) -> int | Non
     if not due(now, last):
         return last
     try:
-        if needed(root, now - now % DAY_NS):
-            launch(root, market_root, now)
+        if found := needed(root, now - now % DAY_NS):
+            launch(root, market_root, now, found)
     except Exception:
         pass  # the run's record says what the comparison found; the next hour tries again
     return now
 
 
-def child(prefix: str, command: list[str]) -> subprocess.CompletedProcess | None:
+def child(prefix: str, command: list[str], memory: str = MEMORY) -> subprocess.CompletedProcess | None:
     """Run `python -m cli.main *command` in a comparison container of this control's image (launch_argv) and wait for
     it, stopping it after CONTAINER_SECONDS (TimeoutExpired). Outside a container (the control run by hand) it runs
     nothing: None."""
@@ -352,7 +382,7 @@ def child(prefix: str, command: list[str]) -> subprocess.CompletedProcess | None
         return None
     found = json.loads(subprocess.run(["docker", "inspect", "--type", "container", identity], capture_output=True,
                                       text=True, timeout=60, check=True).stdout)[0]
-    argv = launch_argv(found, prefix, command)
+    argv = launch_argv(found, prefix, command, memory)
     try:
         return subprocess.run(argv, capture_output=True, text=True, timeout=CONTAINER_SECONDS, check=False)
     except subprocess.TimeoutExpired:
@@ -361,7 +391,14 @@ def child(prefix: str, command: list[str]) -> subprocess.CompletedProcess | None
         raise
 
 
-def launch(root: Path, market_root: Path, now: int) -> None:
-    """One comparison container (child), waited for."""
+def launch(root: Path, market_root: Path, now: int, run_ids: list[str]) -> None:
+    """One comparison container (child) for `run_ids`, waited for, its memory limit sized by their age (child_mib).
+    When the host cannot give it that much, no container starts: each run's day fails LIVE_COMPARE_MEMORY instead of
+    the container being killed at a limit the host never had."""
+    need, today = child_mib(root, run_ids, now), metrics.utc_day(now)
+    room = room_mib()
+    if room is not None and need > room:
+        run(root, market_root, today, blocked="LIVE_COMPARE_MEMORY")
+        return
     child("trade-live-daily", ["live", "compare-daily", "--root", str(root), "--market-root", str(market_root),
-                               "--today", metrics.utc_day(now)])
+                               "--today", today], f"{need}m")

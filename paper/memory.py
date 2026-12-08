@@ -26,13 +26,17 @@ BUDGET_ENV = "TRADE_PAPER_MEMORY"
 BUDGET_DEFAULT = "3584m"  # where the host cannot be read (a macOS shell, whose Docker runs in a VM)
 MEMINFO = Path("/proc/meminfo")
 # A Live daily comparison (live/daily.py) runs while a Live run runs: a child container of the control's image, which
-# replays the run in a stage container. The child is not measured yet, so it counts at its hard limit
-# (LIVE_CHILD_MIB, live/daily.py MEMORY; docs/plans/derived-host-limits-20261208.zh.md); the stage as
-# runtime.container.stage_peak measured, times SAFETY, for as many contracts as the Live runner's limit holds by
-# runner_memory's model and LIVE_COMPARE_MONTHS months of them.
+# replays the run in a stage container, both from the run's warm-up (#5082). The child counts at the limit the Live
+# control gives it, runtime.container.compare_child_mib of the run's age, which the runner's trade.live.since label
+# carries (live/host.py); a runner without a readable one counts LIVE_UNKNOWN_DAYS old, and never below
+# LIVE_CHILD_MIB (docs/plans/derived-host-limits-20261208.zh.md). The stage as runtime.container.stage_peak measured,
+# times SAFETY, for as many contracts as the Live runner's limit holds by runner_memory's model and a month of them
+# for each month of that age, at least LIVE_COMPARE_MONTHS.
 LIVE_CHILD_MIB = 2048
+LIVE_UNKNOWN_DAYS = 365
 LIVE_COMPARE_MONTHS = 3
 SAFETY = 1.5
+DAY_NS = 86_400 * 10**9
 
 
 def mib(size: str) -> int:
@@ -65,13 +69,27 @@ def host_memory() -> dict[str, int] | None:
     return found if len(found) == 2 else None
 
 
-def live_reserve(live_runner_limits: list[int]) -> int:
-    """What a Live daily comparison takes in MiB while any of these Live runners runs (LIVE_CHILD_MIB)."""
-    if not live_runner_limits:
+def live_age(since: str | None, now_ns: int) -> int | None:
+    """A Live runner's run's age in days from its trade.live.since label (live/host.py), None when unreadable."""
+    if since is None or not since.isdigit():
+        return None
+    return max(0, now_ns - int(since)) // DAY_NS + 1
+
+
+def live_reserve(live_runners: list[tuple[int, str | None]], now_ns: int) -> int:
+    """What a Live daily comparison takes in MiB while any of these Live runners (limit, trade.live.since label)
+    runs: its child at the oldest run's limit (unknown ages counting LIVE_UNKNOWN_DAYS) and its stage."""
+    if not live_runners:
         return 0
-    contracts = max(0, max(live_runner_limits) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
-    stage = container.stage_peak(contracts, LIVE_COMPARE_MONTHS * contracts, 0) // 2**20
-    return -(-(LIVE_CHILD_MIB + int(SAFETY * stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
+    contracts = max(0, max(limit for limit, _ in live_runners) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
+    ages = [live_age(since, now_ns) for _, since in live_runners]
+    days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
+    child = container.compare_child_mib(days)
+    if None in ages:
+        child = max(child, LIVE_CHILD_MIB)
+    months = max(LIVE_COMPARE_MONTHS, -(-days // 30) + 1)
+    stage = container.stage_peak(contracts, months * contracts, 0) // 2**20
+    return -(-(child + int(SAFETY * stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
 
 
 def shortfall(need: int, state: dict) -> str | None:
@@ -83,6 +101,8 @@ def shortfall(need: int, state: dict) -> str | None:
     left = None if host is None else host - state["headroom"] - state["live"] - state["growth"]
     if left is not None and (cap is None or left < cap - state["reserved"]):
         live = f", a Live daily comparison {state['live']} MiB" if state["live"] else ""
+        if state.get("live_age_unknown"):
+            live += f" (a Live runner without a readable start counts {LIVE_UNKNOWN_DAYS} days old)"
         why = (f"the host has {host} of {state['host_total']} MiB available; a release handoff keeps "
                f"{state['headroom']} MiB{live} and running Paper and Live containers may still grow "
                f"{state['growth']} MiB, which leaves {max(left, 0)} MiB")

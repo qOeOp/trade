@@ -1350,3 +1350,25 @@ class LiveMonthFileTests(LiveFixture):
             self.assertEqual(runs.write_months_locked(self.root, self.run_id, self.root / "market",
                                                       self.at("2026-12-02")), [])
         self.assertEqual(self.month_files.call_count, 2)
+
+
+class RunnerSinceLabel(unittest.TestCase):
+    """Paper's admission sizes the Live daily comparison by a runner's trade.live.since (#5028)."""
+
+    def test_a_runner_carries_when_its_runs_journal_began_however_often_it_is_recreated(self):
+        directory = Path(tempfile.mkdtemp())
+        (directory / "out").mkdir()
+        labels: list[dict] = []
+        manifest = {"runtime": {}, "config": {"memory": "2g"}}
+
+        def command(*args, **kwargs):
+            labels.append(kwargs["labels"])
+            return []
+        with patch.object(host_runtime.container, "live_command", side_effect=command):
+            host_runtime.runner_command(manifest, directory, "run-a", Path("/c"), "run", "r", {"network": "n"})
+            (directory / "out" / "events.jsonl").write_text(
+                '{"event": "started", "observed_ns": 7}\n{"event": "warmup", "at_ns": 9}\n')
+            for _ in range(2):
+                host_runtime.runner_command(manifest, directory, "run-a", Path("/c"), "run", "r", {"network": "n"})
+        self.assertGreater(int(labels[0]["trade.live.since"]), 7, "before its journal: when it is created")
+        self.assertEqual([item["trade.live.since"] for item in labels[1:]], ["7", "7"])

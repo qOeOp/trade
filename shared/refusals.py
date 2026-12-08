@@ -454,6 +454,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Paper and Live comparison (paper/compare.py, live/compare.py)
     "PAPER_COMPARE_EMPTY": ("Compare a run that received at least one bar.",),
     "LIVE_COMPARE_EMPTY": ("Compare a run whose source started and received at least one minute.",),
+    "LIVE_COMPARE_MEMORY": ("Free host memory (stop or pause Paper runs) before the next day's comparison; a run's daily "
+                            "comparison needs more the older the run is (#5082).",),
     "COMPARE_UNCOVERED": ("Import the run's month with `market import --month YYYY-MM` over the market's "
                           "contract scope once its days are archived, then compare at the new market day.",),
 }
