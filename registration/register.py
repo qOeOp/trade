@@ -226,8 +226,9 @@ def _parent_failed(conn: db.LedgerConnection, source_sha256: str) -> bool:
     return bool(runs)
 
 
-def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None, execution: Mapping,
+def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None, execution: Mapping | None,
                    binding: bool) -> None:
+    """Without `execution` (before the export), every check but the control run's comparability."""
     control = plan["control_trial_id"]
     if parent is None:
         if control is not None:
@@ -245,7 +246,8 @@ def _check_lineage(conn: db.LedgerConnection, plan: Mapping, parent: dict | None
                            "rationale.local")
         return
     run = control_trial(conn, control)
-    comparability.check_comparable(run, execution)
+    if execution is not None:
+        comparability.check_comparable(run, execution)
     (seams.current.qualification_require or availability.require)(conn, run)
 
 
@@ -454,13 +456,9 @@ def _cited_review(plan: Mapping, point: Mapping) -> int:
     return review
 
 
-def _check_before_export(conn: db.LedgerConnection, plan: Mapping, points: list[dict], given: set[str],
-                         window: Mapping, image_digest: str, line: Mapping, retry: bool) -> None:
-    """The checks of validate that need neither the market export nor the image probe's configuration, so that a
-    refusal of the ledger's records does not wait minutes for a pool's export first; validate runs them again in the
-    write. `given`: the source bundles the registration writes itself. `retry`: check the retry chain too, whose
-    trials change after a write; without it a registration already written may be replayed."""
-    body = plan["body"]
+def _check_sources(conn: db.LedgerConnection, body: Mapping, given: frozenset[str] = frozenset()) -> None:
+    """SOURCES_REQUIRED unless every cited source bundle is in the ledger or `given` (the bundles the registration
+    writes itself), and rationale.external cites at least one."""
     if body["rationale"]["external"].strip() and not body["sources"]:
         raise refuse("SOURCES_REQUIRED", "rationale.external cites work without a source original",
                      missing=("sources",))
@@ -468,12 +466,37 @@ def _check_before_export(conn: db.LedgerConnection, plan: Mapping, points: list[
     if absent:
         raise refuse("SOURCES_REQUIRED", "cited source bundles are not in the ledger: " + ", ".join(absent),
                      missing=tuple(absent))
+
+
+def _stored(conn: db.LedgerConnection, rows: list[dict], plan: Mapping, points: list[dict]) -> bool:
+    """Whether one of the line's registrations `rows` is this plan: its body, retry_of, control and grid with its cited
+    reviews; registering it again replays it."""
+    grid = {(point["source_sha256"], plan["prechecks"].get(point["candidate"])) for point in points}
+    return any(db.json_column(row["body"]) == plan["body"] and row["retry_of"] == plan["retry_of"]
+               and row["control_trial_id"] == plan["control_trial_id"]
+               and set(conn.rows("SELECT source_sha256, source_review_id FROM registration_grid_point "
+                                 "WHERE registration_id = %s", (row["registration_id"],))) == grid for row in rows)
+
+
+def _check_before_export(conn: db.LedgerConnection, plan: Mapping, points: list[dict], parent: dict | None,
+                         given: frozenset[str], window: Mapping, image: Mapping, line: Mapping, fresh: bool) -> None:
+    """The checks of validate that need neither the market export nor the image probe's configuration, so that a
+    refusal of the ledger's records does not wait minutes for a pool's export first; validate runs them again in the
+    write. `given`: the source bundles the registration writes itself; `image`: the resolved runtime. `fresh`: the
+    line stores no registration of this plan (_stored), so check the records that change after a write too (the
+    lineage, the cited reviews and the retry chain); without it a registration already written may be replayed
+    (#4962)."""
+    _check_sources(conn, plan["body"], given)
     _check_window({"trade_start": trials.utc(window["trade_start"]), "trade_end": trials.utc(window["end"])}, line)
-    for point in points:
-        _cited_review(plan, point)
-    if retry:
-        _check_retry(conn, _retry_chain(conn, plan.get("retry_of")), {**plan, "points": points},
-                     {"image_digest": image_digest}, before_export=True)
+    reviews = [_cited_review(plan, point) for point in points]
+    if not fresh:
+        return
+    _check_lineage(conn, plan, parent, None, binding=False)
+    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
+    for point, review in zip(points, reviews, strict=True):
+        precheck.require_precheck(conn, review, point["source_sha256"], {"image_ref": image["image_ref"]}, columns=())
+    _check_retry(conn, _retry_chain(conn, plan.get("retry_of")), {**plan, "points": points},
+                 {"image_digest": image["image_digest"]}, before_export=True)
 
 
 def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, binding: bool, line: Mapping,
@@ -483,9 +506,7 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     {candidate, source_sha256, review_id, precheck_trial}. Read only. `exclude` is the registration being bound:
     its earlier attempts are not exposures of the grid."""
     points, parent, _ = _check_plan(conn, plan)
-    absent = [bundle for bundle in plan["body"]["sources"] if not _bundle_exists(conn, bundle)]
-    if absent:
-        raise _invalid("source bundles are not in the ledger: " + ", ".join(absent), *absent)
+    _check_sources(conn, plan["body"])
     chain = _retry_chain(conn, plan.get("retry_of"))
     _check_lineage(conn, plan, parent, execution, binding)
     _check_window(execution, line)
@@ -605,16 +626,16 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     with db.connect(profile, "writer") as conn:
         held = lines.open_line(conn, line)
         lines.require_not_closing(conn, held["line_id"])
-        points, _, _ = _check_plan(conn, plan)
+        points, parent, _ = _check_plan(conn, plan)
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
-        stored_bodies = [(db.json_column(stored), retry) for stored, retry in conn.rows(
-            "SELECT body, retry_of FROM research_registration WHERE line_id = %s", (held["line_id"],))]
-        if not any(stored == plan["body"] for stored, _ in stored_bodies):
+        stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
+                                 "WHERE line_id = %s", (held["line_id"],))
+        if not any(db.json_column(row["body"]) == plan["body"] for row in stored_rows):
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref)
         parsed = runner.runner_inputs(list(runner_argv))
-        _check_before_export(conn, plan, points, {name for name, _ in sources}, parsed["window"],
-                             identity["image_digest"], held, (plan["body"], plan["retry_of"]) not in stored_bodies)
+        _check_before_export(conn, plan, points, parent, frozenset(name for name, _ in sources), parsed["window"],
+                             identity, held, not _stored(conn, stored_rows, plan, points))
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
@@ -636,11 +657,6 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
         payload = {"line_id": held["line_id"], "plan": plan, "execution": stored}
 
         def insert(c, op):
-            absent = [name for name in body["sources"] if name not in {item for item, _ in sources}
-                      and not _bundle_exists(c, name)]
-            if absent:
-                raise refuse("SOURCES_REQUIRED", "cited source bundles are not in the ledger: " + ", ".join(absent),
-                             missing=tuple(absent))
             for name, files in sources:
                 if not _bundle_exists(c, name):  # named by its content: an existing one is this one
                     evidence.write_files(c, name, files, kind="source")

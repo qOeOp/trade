@@ -196,13 +196,15 @@ def read_review(conn: db.LedgerConnection, review_id) -> dict:
     return found[0]
 
 
-def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: str, identity: Mapping) -> int:
+def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: str, identity: Mapping,
+                     columns: tuple[str, ...] = PRECHECK_COLUMNS) -> int:
     """The precheck trial ID when the review and its native capture bind this source, the image, market
     commit, lifecycle and comparable configuration of `identity`, and both passed; any mismatch is a refusal:
     a review of the precheck reviews the configuration it ran. Any failed review of the cited precheck, or of
     another precheck of the source on any image, fails it too (api, causal and readiness judge the source, not one
     run or runtime), and so do the reviews of a source with the same code (same_code), except an activity-only
-    failure a later traded precheck on its image resolved (review_activity.resolved)."""
+    failure a later traded precheck on its image resolved (review_activity.resolved). `columns`: the identity's
+    PRECHECK_COLUMNS compared (none before the export, when the identity holds only the image)."""
     record = read_review(conn, review_id)
     trial = trial_identity(conn, record["trial_id"])
     digest = digest_of(identity.get("image_ref"))
@@ -212,7 +214,7 @@ def require_precheck(conn: db.LedgerConnection, review_id: int, source_sha256: s
     if not execution.completed_cleanly(_capture(conn, trial["trial_id"])):
         raise refuse("SOURCE_PRECHECK_FAILED", f"precheck trial {trial['trial_id']} did not complete cleanly",
                      missing=(f"trial {trial['trial_id']}",))
-    differs = [key for key in PRECHECK_COLUMNS if trial[key] != identity.get(key)]
+    differs = [key for key in columns if trial[key] != identity.get(key)]
     if differs:
         raise refuse("SOURCE_PRECHECK_REQUIRED", f"precheck trial {trial['trial_id']} used other inputs or "
                                                  "configuration: " + ", ".join(differs), missing=tuple(differs))
