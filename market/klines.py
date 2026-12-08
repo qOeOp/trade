@@ -127,6 +127,7 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
     stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), files.KLINE.schema)
     kept = [stored.filter(pc.invert(pc.is_in(stored.column("interval"), pa.array(intervals))))]
     report: dict = {"rows": 0, "intervals": {}}
+    restated = 0
     after = int(minutes["ts_open"][-1]) + MINUTE  # the end of the last stored minute
     for interval in intervals:
         step = files.KLINE_INTERVALS[interval]
@@ -141,35 +142,44 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         def rest(a: int, b: int, interval: str = interval) -> dict[str, np.ndarray]:
             answered = series._rest("LAST", symbol, a, b, False, interval)
             return store.bar_rows(answered, symbol, "LAST")[0] if answered.num_rows else store._empty_bars()
+        archived = {name: values.copy() for name, values in bars.items()}
         reading = check(label, interval, bars, minutes, step, rest)
         used = dict(used)
-        for opened in reading.pop("settled"):  # REST's now, no longer the archive's (#5126)
+        settled = reading.pop("settled")
+        for opened in settled:  # REST's now, no longer the archive's (#5126)
             used[series.SOURCES[taken[opened]]] -= 1
             used["rest"] += 1
-        _same_as_stored(label, interval, own, bars)
+        restated += _same_as_stored(label, interval, own, bars, archived, set(settled))
         new = int(np.count_nonzero(bars["ts_open"] > (pc.max(own.column("ts_open")).as_py() if own.num_rows else -1)))
         kept.append(_rows(symbol, interval, bars))
         report["intervals"][interval] = {"rows": new, **reading, "source_rows": used}
         report["rows"] += new
-    if report["rows"]:
+    if report["rows"] or restated:
         merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in files.KLINE.key]).combine_chunks()
         files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
     unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
     log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
-        + (f", {unlike} of them public REST's unlike the minutes" if unlike else ""))
+        + (f", {unlike} of them public REST's unlike the minutes" if unlike else "")
+        + (f", {restated} stored ones restated" if restated else ""))
     return report
 
 
-def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np.ndarray]) -> None:
-    """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise)."""
-    if not own.num_rows:
-        return
+def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np.ndarray],
+                    archived: dict[str, np.ndarray], settled: set[int]) -> int:
+    """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise), but for one stored as
+    the archive gives it that public REST settles now (`settled`): the minutes under it were restated (#5122), and REST's
+    replaces it. The count of those."""
     index = {int(ts): i for i, ts in enumerate(bars["ts_open"])}
+    restated = 0
     for row in own.to_pylist():
         i = index.get(row["ts_open"])
-        if i is None or any(int(bars[name][i]) != row[name] for name in series.COLUMNS[1:]):
+        if i is not None and row["ts_open"] in settled and all(
+                int(archived[name][i]) == row[name] for name in series.COLUMNS[1:]):
+            restated += 1
+        elif i is None or any(int(bars[name][i]) != row[name] for name in series.COLUMNS[1:]):
             raise refuse("MONTH_EXISTS", f"{label} {interval}: the sources now differ from the stored kline at "
                                          f"{row['ts_open']}", missing=(label, str(row["ts_open"])))
+    return restated
 
 
 def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray],

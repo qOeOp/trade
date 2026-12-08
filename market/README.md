@@ -257,7 +257,15 @@ order, but a replay of an earlier month needs its bars and members, so backfill 
 
 The current month imported again is stitched whole: its stored part is reread from the sources and
 compared with the stored rows (bars field by field, funding settlement by settlement), any difference
-is `MONTH_EXISTS`, and the month's file is written again with the tail added. The data tests run once, before the bars
+is `MONTH_EXISTS`, and the month's file is written again with the tail added. Placeholder settlement depends on the
+minutes the tail adds (#5122): a LAST minute at a placeholder of the month now, or the minute on either side of one,
+takes the reread row public REST gave (`restated` in the contract's log line), as an import of the whole month at once
+stores it. One only an earlier import's placeholders settled (those an import through any stored day
+finds, `series.placeholders_through`) stays as stored, REST's row, never the archive's placeholder again. Any other
+difference is `MONTH_EXISTS`, among them an archive row where REST answers nothing (a delisted contract) and one with
+trades at a minute REST settled as a placeholder's neighbour that the added days make a placeholder itself. A stored kline over a restated minute follows: one stored as the archive gives it
+that public REST settles now (`check`) is replaced by REST's on the next `market import-klines`; any other
+difference from a stored kline is `MONTH_EXISTS`. The data tests run once, before the bars
 take their place (`files.data_tests`); a failure is `DATA_TESTS_FAILED` naming the tests.
 
 Two sources' rows of one minute must agree at the stored scale (`1.50` and `1.5` agree). Funding is

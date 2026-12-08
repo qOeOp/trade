@@ -1478,3 +1478,59 @@ class PlaceholderTests(unittest.TestCase):
         held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
+
+    def test_an_extension_settles_placeholders_and_keeps_what_earlier_imports_settled(self):
+        """#5122: a placeholder at the new day's first minute makes the stored minute before it its neighbour, which
+        REST settles for every contract, EEEUSDT that trades there too; the extension restates it instead of refusing
+        MONTH_EXISTS, and a stored day's settled placeholder stays settled. When the new day's untraded minutes make
+        the contracts illiquid (`quiet`), no minute is a placeholder any more: the stored REST rows stay as stored, in
+        the extension after it too."""
+        earlier, incident = day_ms(JAN) + 12 * 60 * MINUTE, day_ms(date(2025, 1, 2))
+        symbols, everyone = ("AAAUSDT", "BTCUSDT", "DDDUSDT"), ["AAAUSDT", "BTCUSDT", "DDDUSDT", "EEEUSDT"]
+        settled = lambda at: earlier - MINUTE <= at <= earlier + MINUTE or incident - MINUTE <= at <= incident
+        for quiet in (False, True):
+            with self.subTest(quiet=quiet):
+                found = Exchange(server_time=day_ms(date(2025, 1, 4)))
+                for symbol in everyone:
+                    found.contract(symbol, onboard=day_ms(date(2024, 12, 1)))
+                    found.rest[("LAST", symbol)] = [  # REST's settled minutes hold the trades the archives lack
+                        (row[0], row[1], f"{float(row[2]) + 5 * (row[0] >= incident - MINUTE):.2f}", *row[3:5], "4.0",
+                         *row[6:]) if settled(row[0])
+                        else (*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), incident + 2 * DAY)]
+
+                def publish(day: date) -> None:  # the day's archives, once it has ended
+                    for symbol in everyone:
+                        flat = {earlier, incident} if symbol != "EEEUSDT" else set()
+                        flat |= {at for at in range(incident, incident + 2 * DAY, 24 * MINUTE)} if quiet and flat else set()
+                        held = [(*row[:5], "0" if row[0] in flat else "1.5", *row[6:])
+                                for row in minutes(day_ms(day), day_ms(day) + DAY)]
+                        found.klines("daily", "LAST", symbol, day.isoformat(), held)
+                        found.klines("daily", "MARK", symbol, day.isoformat(),
+                                     minutes(day_ms(day), day_ms(day) + DAY, mark=True))
+                profile, cache = directory(self.addCleanup), tempdir(self.addCleanup, prefix="market-cache-")
+                publish(JAN)
+                with serving(found), on(date(2025, 1, 2)):
+                    store.import_month(profile, JAN, cache, 1, everyone, log=lambda line: None)
+                    klines.import_month(profile, JAN, cache, ["1d"], everyone, log=lambda line: None)
+                before = rows(profile, "bar", everyone, day_ms(JAN), incident)
+                publish(date(2025, 1, 2))
+                once, refused = directory(self.addCleanup), None
+                with serving(found), on(date(2025, 1, 3)):
+                    try:  # the klines over a restated minute are REST's too
+                        store.import_month(profile, JAN, cache, 1, everyone, log=lambda line: None)
+                        klines.import_month(profile, JAN, cache, ["1d"], everyone, log=lambda line: None)
+                    except Refusal as exc:
+                        refused = exc.code
+                    store.import_month(once, JAN, cache, 1, everyone, log=lambda line: None)
+                    klines.import_month(once, JAN, cache, ["1d"], everyone, log=lambda line: None)
+                self.assertEqual(refused, None)
+                if quiet:
+                    publish(date(2025, 1, 3))
+                    with serving(found), on(date(2025, 1, 4)):
+                        store.import_month(profile, JAN, cache, 1, everyone, log=lambda line: None)
+                    self.assertEqual(rows(profile, "bar", everyone, day_ms(JAN), incident), before)
+                    continue
+                self.assertEqual(rows(profile, "bar", everyone), rows(once, "bar", everyone))
+                self.assertEqual(rows(profile, "kline", everyone), rows(once, "kline", everyone))
+                self.assertEqual([row["volume"] for row in rows(profile, "bar", list(symbols), earlier, incident + MINUTE)
+                                  .to_pylist() if row["price_type"] == "LAST" and settled(row["ts_open"])], [40_000] * 12)

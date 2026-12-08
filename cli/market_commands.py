@@ -249,7 +249,8 @@ COMMANDS = [
         "MONTH_INVALID (the month has not begun); USAGE_ERROR (an interval that is not 3m, 5m, 15m, 30m, 1h, 2h, "
         "4h, 6h, 8h, 12h or 1d, or one named twice); EMPTY_SYMBOLS; BARS_NOT_HELD (no LAST minutes of the month, or of a "
         "named contract); SOURCE_CONFLICT (a kline over every minute differs in open, high, low or close from those "
-        "minutes and public REST holds none, or two sources disagree); MONTH_EXISTS (a stored kline differs from the sources now); SOURCE_SHAPE; "
+        "minutes and public REST holds none, or two sources disagree); MONTH_EXISTS (a stored kline differs from the sources "
+        "now, but for an archive kline public REST settles now because its minutes were restated, #5122); SOURCE_SHAPE; "
         "SCALE_LOSS; the first refused contract's refusal, naming the contracts written; MARKET_EMPTY; "
         "CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
          option("--intervals", required=True, nargs="+", help="Binance kline intervals: 3m 5m 15m 30m 1h 2h 4h 6h 8h "

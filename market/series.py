@@ -208,8 +208,9 @@ def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step
 def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -> dict:
     """market.flat_minutes: of one contract's LAST minutes in [start_ms, end_ms) and the minute on each side (a run of
     placeholders there makes the window's first or last minute its neighbour; read from the daily archives) as its
-    monthly and daily archives hold them (no REST asked), the first and last held minute, the count held and the flat
-    zero-volume minutes."""
+    monthly and daily archives hold them (no REST asked), the first and last held minute, the count held, the flat
+    zero-volume minutes, and the count held before each UTC midnight in the window (`before_day`, for
+    `placeholders_through`)."""
     kind = sources.KIND_OF["LAST"]
     low, high = start_ms - MINUTE, end_ms + MINUTE
     parts = [_tagged(archive_table(path, period, *_bounds(period)), 0) for period, path in sources.monthly_archives(
@@ -218,8 +219,10 @@ def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -
               for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(low, high)).items()]
     table, _ = _once(parts, low, high)
     opens = table["open_time"].to_numpy()
+    midnights = np.arange(start_ms - start_ms % DAY + DAY, end_ms + 1, DAY)
     return {"symbol": symbol, "first": int(opens[0]) if len(opens) else None,
-            "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)]}
+            "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)],
+            "before_day": dict(zip(midnights.tolist(), np.searchsorted(opens, midnights).tolist(), strict=True))}
 
 
 PLACEHOLDER_SHARE = 0.2  # incident minutes measured 100% of the liquid contracts flat, ordinary months at most 8%
@@ -237,6 +240,18 @@ def placeholder_minutes(found: list[dict]) -> np.ndarray:
     firsts, lasts = np.sort([item["first"] for item in liquid]), np.sort([item["last"] for item in liquid])
     holding = np.searchsorted(firsts, times, "right") - np.searchsorted(lasts, times, "left")
     return times[counts >= PLACEHOLDER_SHARE * holding]
+
+
+def placeholders_through(found: list[dict], end_ms: int) -> np.ndarray:
+    """The placeholder minutes an import of the window ending at the midnight `end_ms` found (`placeholder_minutes` of
+    the `flat_minutes` cut there): an open month's earlier imports, which its extension keeps as they settled them."""
+    cut = []
+    for item in found:
+        held = item["before_day"].get(end_ms, 0)
+        if held:
+            opened = item["flat"] < end_ms
+            cut.append({**item, "held": held, "last": min(item["last"], end_ms - MINUTE), "flat": item["flat"][opened]})
+    return placeholder_minutes(cut)
 
 
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
