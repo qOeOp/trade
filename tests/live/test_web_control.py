@@ -26,7 +26,7 @@ from tests.live.test_runs import EVIDENCE
 class FootprintTests(unittest.TestCase):
     def test_the_control_does_not_load_nautilus(self):
         # The release host's long-lived `live serve`, as the Paper controller (#4902): its import, then preparing a
-        # launch up to the pinned image (runs.prepare_locked reads the universe file). A clean interpreter, since this
+        # launch up to the pinned image (runs.stage reads the universe file). A clean interpreter, since this
         # suite imports Nautilus itself.
         prepare = (
             "import json, os, pathlib, tempfile; from live import runs\n"
@@ -37,7 +37,7 @@ class FootprintTests(unittest.TestCase):
             "runs.image.resolve = reached\n"
             "root = pathlib.Path(tempfile.mkdtemp()); os.chmod(root, 0o700)\n"
             "universe = json.dumps({'membership': {'BTCUSDT': [[0, 1]]}}).encode()\n"
-            "try: runs.prepare_locked(root, 'run', None, '0' * 32, 's@1', ['BTCUSDT'], universe, root / 'c', 'image', "
+            "try: runs.stage(root, 'run', None, '0' * 32, 's@1', ['BTCUSDT'], universe, root / 'c', 'image', "
             "environment='demo', drawdown_brake='0.1', duration_seconds=None, memory='1g', leverage='3', "
             "market_root=root, credential_ref='c', request_id='r')\n"
             "except Reached: pass\n"
@@ -263,6 +263,53 @@ class LiveWebControlTests(unittest.TestCase):
             self.assertTrue((state.directory(self.root, "again") / "inputs" / "manifest.json").exists())
             self.assertEqual(terms.call_args_list[-1].args, (Path("/unused-market"), ["BTCUSDT"]))
             self.assertEqual(list((self.root / "staging").iterdir()), [])
+
+    def test_a_prepare_reads_the_ledger_and_docker_while_stop_can_take_the_account_lock(self):
+        # #4995: a preparation's reads (minutes) hold no lock STOP waits for; it publishes under the lock.
+        _, saved = self.execute("credential_save", None, {
+            "request_id": "save-unlocked-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
+        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
+                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        body = {"request_id": "prepare-unlocked-one", "run_id": "unlocked", "candidate": "example@2",
+                "symbols": ["BTCUSDT"], "credential_ref": saved["data"]["credential_ref"],
+                "config": dict(configuration.DEFAULTS)}
+        taken = []
+
+        def inspect_runtime(*_):
+            with state.existing(self.root, exclusive=True, blocking=False):
+                taken.append(True)
+            return {}
+        with ExitStack() as stack:
+            self.fake_research(stack, self.origin(), identity)
+            stack.enter_context(patch.object(runs.image, "inspect_runtime", side_effect=inspect_runtime))
+            refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "short of its targets")
+            with patch.object(runs.admission, "unfalsified", side_effect=refusal):
+                status, refused_body = self.execute("prepare", None, {**body, "request_id": "prepare-unlocked-two"})
+            self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))
+            status, prepared = self.execute("prepare", None, body)
+        self.assertEqual(status, 200, prepared)
+        self.assertEqual(taken, [True, True])
+        self.assertTrue((state.directory(self.root, "unlocked") / "inputs" / "manifest.json").exists())
+        self.assertEqual(list((self.root / "staging").iterdir()), [])
+
+    def test_a_prepare_sent_again_while_the_first_stages_is_prepared_once(self):
+        # Both attempts stage apart, without the lock; the first to publish wins and the other returns its run.
+        _, saved = self.execute("credential_save", None, {
+            "request_id": "save-twice-one", "environment": "live", "api_key": "fake-key", "api_secret": "fake-secret"})
+        identity = {"image_ref": self.config.runtime, "image_digest": "sha256:" + "b" * 64,
+                    "platform": "linux/amd64", "runtime_contract": RUNTIME_CONTRACT}
+        body = {"request_id": "prepare-twice-one", "run_id": "twice", "candidate": "example@2",
+                "symbols": ["BTCUSDT"], "credential_ref": saved["data"]["credential_ref"],
+                "config": dict(configuration.DEFAULTS)}
+        with ExitStack() as stack:
+            self.fake_research(stack, self.origin(), identity)
+            first = control._stage(self.config, body, body["request_id"])  # still on its way to the lock
+            status, again = self.execute("prepare", None, body)
+            self.assertEqual(status, 200, again)
+            with state.existing(self.root, exclusive=True) as root:
+                control._prepare(self.config, root, body, body["request_id"], first)
+        self.assertEqual([row["event"] for row in runs.host_events(state.directory(self.root, "twice"))], ["prepared"])
+        self.assertEqual(list((self.root / "staging").iterdir()), [])
 
     def test_private_command_uses_fixed_argv_and_stdin_only_and_discards_raw_errors(self):
         fake = {"request_id": "save-command-one", "environment": "live", "api_key": "sentinel-key", "api_secret": "sentinel-secret"}

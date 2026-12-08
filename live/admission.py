@@ -1,4 +1,4 @@
-"""Live admission's research checks that preparation (live.runs.prepare_locked) makes, and the replay code a replay
+"""Live admission's research checks that preparation (live.runs.stage) makes, and the replay code a replay
 or Paper run must share with the execution image to back a run."""
 
 from __future__ import annotations
