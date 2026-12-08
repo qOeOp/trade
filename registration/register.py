@@ -478,44 +478,28 @@ def _stored(conn: db.LedgerConnection, rows: list[dict], plan: Mapping, points: 
                                  "WHERE registration_id = %s", (row["registration_id"],))) == grid for row in rows)
 
 
-def _check_before_export(conn: db.LedgerConnection, plan: Mapping, points: list[dict], parent: dict | None,
-                         given: frozenset[str], window: Mapping, image: Mapping, line: Mapping, fresh: bool) -> None:
-    """The checks of validate that need neither the market export nor the image probe's configuration, so that a
-    refusal of the ledger's records does not wait minutes for a pool's export first; validate runs them again in the
-    write. `given`: the source bundles the registration writes itself; `image`: the resolved runtime. `fresh`: the
-    line stores no registration of this plan (_stored), so check the records that change after a write too (the
-    lineage, the cited reviews and the retry chain); without it a registration already written may be replayed
-    (#4962)."""
-    _check_sources(conn, plan["body"], given)
-    _check_window({"trade_start": trials.utc(window["trade_start"]), "trade_end": trials.utc(window["end"])}, line)
-    reviews = [_cited_review(plan, point) for point in points]
-    if not fresh:
-        return
-    _check_lineage(conn, plan, parent, None, binding=False)
-    precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
-    for point, review in zip(points, reviews, strict=True):
-        precheck.require_precheck(conn, review, point["source_sha256"], {"image_ref": image["image_ref"]}, columns=())
-    _check_retry(conn, _retry_chain(conn, plan.get("retry_of")), {**plan, "points": points},
-                 {"image_digest": image["image_digest"]}, before_export=True)
-
-
 def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, binding: bool, line: Mapping,
-             exclude: int | None = None) -> list[dict]:
+             exclude: int | None = None, given: frozenset[str] = frozenset()) -> list[dict]:
     """Every check of a registration `plan` {body, control_trial_id, comparison, retry_of, grid (references),
     prechecks (review_id by reference)} against its execution identity and its line's record; the grid points
     {candidate, source_sha256, review_id, precheck_trial}. Read only. `exclude` is the registration being bound:
-    its earlier attempts are not exposures of the grid."""
+    its earlier attempts are not exposures of the grid. Before the export (`execution` holds only the image and the
+    window, #4962) every check but those of the export and the configuration; `given`: the source bundles the
+    registration writes itself."""
+    before_export = "export_sha256" not in execution
     points, parent, _ = _check_plan(conn, plan)
-    _check_sources(conn, plan["body"])
+    _check_sources(conn, plan["body"], given)
     chain = _retry_chain(conn, plan.get("retry_of"))
-    _check_lineage(conn, plan, parent, execution, binding)
+    _check_lineage(conn, plan, parent, None if before_export else execution, binding)
     _check_window(execution, line)
     precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read
     for point in points:
         point["review_id"] = review = _cited_review(plan, point)
-        point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution)
-    transitions = _check_retry(conn, chain, {**plan, "points": points}, execution)
-    _check_exposure(conn, execution, points, chain, exclude, transitions)
+        point["precheck_trial"] = precheck.require_precheck(conn, review, point["source_sha256"], execution,
+                                                            () if before_export else precheck.PRECHECK_COLUMNS)
+    transitions = _check_retry(conn, chain, {**plan, "points": points}, execution, before_export)
+    if not before_export:
+        _check_exposure(conn, execution, points, chain, exclude, transitions)
     return points
 
 
@@ -626,7 +610,7 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
     with db.connect(profile, "writer") as conn:
         held = lines.open_line(conn, line)
         lines.require_not_closing(conn, held["line_id"])
-        points, parent, _ = _check_plan(conn, plan)
+        points, _, _ = _check_plan(conn, plan)
         # Before the export and the probe too; the same body again is left to the write, which may replay it.
         stored_rows = conn.dicts("SELECT registration_id, body, retry_of, control_trial_id FROM research_registration "
                                  "WHERE line_id = %s", (held["line_id"],))
@@ -634,8 +618,11 @@ def register(profile: db.LedgerProfile, body, runtime_ref: str | None, market, r
             require_line_records(conn, held["line_id"], plan["retry_of"])
         identity = seams.current.resolve_runtime(runtime_ref)
         parsed = runner.runner_inputs(list(runner_argv))
-        _check_before_export(conn, plan, points, parent, frozenset(name for name, _ in sources), parsed["window"],
-                             identity, held, not _stored(conn, stored_rows, plan, points))
+        if not _stored(conn, stored_rows, plan, points):  # the write replays a stored one, whatever changed since
+            validate(conn, plan, {"image_ref": identity["image_ref"], "image_digest": identity["image_digest"],
+                                  "trade_start": trials.utc(parsed["window"]["trade_start"]),
+                                  "trade_end": trials.utc(parsed["window"]["end"])}, False, held,
+                     given=frozenset(name for name, _ in sources))
         exported = registration_inputs.market_inputs(market, held["market_day"], parsed["window"],
                                                      parsed["selection"], parsed.get("lifecycle_bundle"), True, profile,
                                                      **parsed["tracks"])
