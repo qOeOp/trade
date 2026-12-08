@@ -263,7 +263,10 @@ kline/<YYYY-MM>/<symbol>.parquet    symbol, interval, ts_open, open, high, low, 
 - 导出缓存的键（`market/export.py:714-715`）今天不含周期，登记那边（`registration/seams.py:123`）也不传周期。实现时
   定为一律导出市场里有的全部周期：导出在宿主上、在读策略之前运行，不知道 WARMUP。缓存键已含 `kline` 文件的大小和
   修改时间（`files_read`），导入一个周期后不会用到旧的导出。声明了市场没有的周期，由回放（`run.history_stamps`）
-  拒绝 `KLINE_INTERVAL_NOT_HELD`，消息写出从哪个月到哪个月要跑的 `market import-klines` 命令。
+  拒绝 `KLINE_INTERVAL_NOT_HELD`，消息写出从哪个月到哪个月要跑的 `market import-klines` 命令；只在本次回放没有一个
+  合约有这个周期的 K 线时拒绝。单个合约分片没有（上市或恢复交易不到一个周期），照旧给一条限制，不拒绝整次回放。
+  升级后市场里还没有 K 线，要等 `market follow` 把预备的周期按月从旧到新补完（全市场约 4–5 小时），其间 IDE 的
+  日线图和声明这些周期的回放都拒绝。
 - 策略怎样声明：不变，仍是 `WARMUP = {period: bars}`。改的是它能订阅的类型：`{iid}-{P}-LAST-EXTERNAL`（P 为
   WARMUP 的键、Binance 的周期）。`engine/strategy.py` 的 `contract_bar_type` 接受它，不再接受同周期的
   `-LAST-INTERNAL@1-MINUTE-EXTERNAL`（`SUBSCRIPTION_OUTSIDE_CONTRACT`）。历史和实时同一个 bar 类型，技能里“按

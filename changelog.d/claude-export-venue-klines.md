@@ -5,4 +5,8 @@
   history's volume is Binance's own. A declared period the market does not hold is `KLINE_INTERVAL_NOT_HELD`, naming
   the `market import-klines` to run. The export receipt no longer counts `daily` bars. `market bars --timeframe`
   reads any stored kline interval (3m to 1d) instead of derived daily bars. Inside the window the subscription is
-  unchanged: the engine still aggregates the minutes (docs/plans/venue-klines-20261208.zh.md, step 3).
+  unchanged: the engine still aggregates the minutes (docs/plans/venue-klines-20261208.zh.md, step 3). A contract
+  whose export holds no kline of a declared period (listed or resumed less than a period before the end) gets a
+  limitation as before. Upgrade: a market holds no klines until `market follow` imports the prepared intervals (15m
+  to 1d) for every bar month, oldest first (measured about 4 to 5 hours for a full market); until then the IDE's
+  daily chart and a replay declaring one of those periods refuse `KLINE_INTERVAL_NOT_HELD`.

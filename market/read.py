@@ -143,7 +143,7 @@ def stored_bars(profile: dict, at: str | None, symbol: str, price_type: str, tim
     if timeframe != "1m":
         held = klines.stored(market, market_day, symbol, stop)
         if timeframe not in held:
-            raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market holds no {timeframe} klines of {symbol}",
+            raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market holds no {timeframe} klines of {symbol} through {market_day}",
                          missing=(timeframe,))
         bars = {name: values[held[timeframe]["ts_open"] >= start_ms] for name, values in held[timeframe].items()}
     else:
