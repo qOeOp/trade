@@ -1478,37 +1478,3 @@ class PlaceholderTests(unittest.TestCase):
         held = rows(profile, "bar", list(symbols), incident, incident + MINUTE)
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
-
-    def test_an_extension_keeps_the_stored_days_settled_minutes(self):
-        """#5122: the extension of an open month settles placeholders and their neighbours only in its new days. A
-        stored day's settled minutes stay as stored, though the archives hold them flat; the minute before a placeholder
-        at the new day's first minute stays as stored too, though REST holds another."""
-        found = Exchange(server_time=day_ms(date(2025, 1, 3)))
-        earlier, incident = day_ms(JAN) + 12 * 60 * MINUTE, day_ms(date(2025, 1, 2))
-        symbols = ("AAAUSDT", "BTCUSDT", "DDDUSDT")
-        settled = lambda at: earlier - MINUTE <= at <= earlier + MINUTE or incident - MINUTE <= at <= incident
-        for symbol in symbols:
-            found.contract(symbol, onboard=day_ms(date(2024, 12, 1)))
-            found.rest[("LAST", symbol)] = [(*row[:5], "4.0" if settled(row[0]) else "1.5", *row[6:])
-                                            for row in minutes(day_ms(JAN), incident + DAY)]
-
-        def publish(day: date) -> None:  # the day's archives, once it has ended
-            for symbol in symbols:
-                held = [(*row[:5], "0" if row[0] in (earlier, incident) else "1.5", *row[6:])
-                        for row in minutes(day_ms(day), day_ms(day) + DAY)]
-                found.klines("daily", "LAST", symbol, day.isoformat(), held)
-                found.klines("daily", "MARK", symbol, day.isoformat(), minutes(day_ms(day), day_ms(day) + DAY,
-                                                                               mark=True))
-        profile, cache = directory(self.addCleanup), tempdir(self.addCleanup, prefix="market-cache-")
-        publish(JAN)
-        with serving(found), on(date(2025, 1, 2)):
-            store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
-        publish(date(2025, 1, 2))
-        before = rows(profile, "bar", list(symbols), day_ms(JAN), incident)
-        self.assertEqual([row["volume"] for row in rows(profile, "bar", list(symbols), earlier, earlier + MINUTE)
-                          .to_pylist() if row["price_type"] == "LAST"], [40_000] * 3)
-        with serving(found), on(date(2025, 1, 3)):
-            store.import_month(profile, JAN, cache, 1, list(symbols), log=lambda line: None)
-        self.assertEqual(rows(profile, "bar", list(symbols), day_ms(JAN), incident), before)
-        self.assertEqual([row["volume"] for row in rows(profile, "bar", list(symbols), incident, incident + MINUTE)
-                          .to_pylist() if row["price_type"] == "LAST"], [40_000] * 3)

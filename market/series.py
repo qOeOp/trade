@@ -171,18 +171,17 @@ def _flat(table: pa.Table) -> np.ndarray:
 
 
 def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest,
-             placeholders: np.ndarray | None = None, settled_from: int = 0) -> list[pa.Table]:
+             placeholders: np.ndarray | None = None) -> list[pa.Table]:
     """The archive parts with the klines public REST settles replaced by its row, which Paper and Live receive: one
     the monthly and daily archives hold differently (#5091: either one can be wrong), where REST must equal one of
     the two (SOURCE_CONFLICT when it holds neither), a flat zero-volume one at a placeholder minute (#5096,
     `placeholder_minutes`) and any one at the minute before or after a run of them, which the archives hold with part
-    of its trades (#5095), from `settled_from` on (#5122: an open month's stored minutes stay as stored); a kline REST
-    holds none of keeps the archive row."""
+    of its trades (#5095); a kline REST holds none of keeps the archive row."""
     table, differ = _once(parts, start_ms, end_ms)
     opens = table["open_time"].to_numpy()
     held = placeholders if placeholders is not None else np.empty(0, np.int64)
     edges = np.setdiff1d(np.concatenate([held - MINUTE, held + MINUTE]), held)
-    flat = opens[((_flat(table) & np.isin(opens, held)) | np.isin(opens, edges)) & (opens >= settled_from)].tolist()
+    flat = opens[(_flat(table) & np.isin(opens, held)) | np.isin(opens, edges)].tolist()
     wanted = {*differ, *flat}
     at = sorted(wanted)
     if not at:
@@ -242,7 +241,7 @@ def placeholder_minutes(found: list[dict]) -> np.ndarray:
 
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
                   trading: bool, interval: str = "1m", placeholders: np.ndarray | None = None,
-                  settled_from: int = 0, with_source: bool = False) -> tuple[pa.Table, list[tuple[int, int]], dict]:
+                  with_source: bool = False) -> tuple[pa.Table, list[tuple[int, int]], dict]:
     """market.stitch_series: (kline table, gap intervals, rows taken per source) of one series of `interval` in
     [start_ms, end_ms).
 
@@ -250,10 +249,8 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
     any source holds. `trading`: the contract still trades, so minutes up to end_ms are expected;
     otherwise up to the last minute any source holds. The edges outside the held minutes are asked of
     every source too: a listing or delisting month answers nothing there and reports no gap. `placeholders`: the
-    month's placeholder minutes (`placeholder_minutes`); a flat zero-volume minute there is public REST's, as is any at
-    the minute on each side of a run of them, from `settled_from` on (the first minute an extension adds to an open
-    month: the minutes stored before it were settled when they were imported and stay so, #5122). `with_source`: the
-    table keeps each row's source, its index in SOURCES.
+    month's placeholder minutes (`placeholder_minutes`); a flat zero-volume minute there is public REST's.
+    `with_source`: the table keeps each row's source, its index in SOURCES.
     """
     if price_type not in PRICE_TYPES:
         raise refuse("PRICE_TYPE_UNKNOWN", f"price type {price_type!r} is neither LAST nor MARK",
@@ -285,7 +282,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         # Both minute archives, every day: on some days one of them is wrong, and REST settles which (#5091).
         add_days(_days(start_ms, end_ms))
         parts[:] = _settled(parts, start_ms, end_ms, label, step,
-                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval), placeholders, settled_from)
+                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval), placeholders)
     else:
         add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label, step)

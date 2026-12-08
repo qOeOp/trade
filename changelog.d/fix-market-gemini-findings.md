@@ -1,6 +1,3 @@
-- Fix (market): extending the open month settles placeholder minutes and their neighbours only from its first new
-  minute, so a placeholder at a new day's first minute no longer refuses `MONTH_EXISTS` on the stored minute before
-  it and halts bars in `market follow` (#5122).
 - Fix (market): `market import-klines` takes a window no kline archive holds yet from public REST instead of storing
   nothing (#5121); a kline REST settles is counted under `rest` only, and `checked` leaves out `unlike_minutes`, as
   `--help` says (#5126).
