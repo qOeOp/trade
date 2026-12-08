@@ -10,7 +10,7 @@ from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OP_ID, RUNTIM
                         _json_file, _regular_file, _utc_time, command, market_day, one_of, option, refusal_json,
                         research_profile)
 from cli.ledger_commands import ledger_export
-from ledger import db, lines, strategies
+from ledger import db, lines
 from shared import profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -195,28 +195,21 @@ def research_comparison(args):
 def source_review(args):
     """An independent review of a candidate's native precheck on one runtime image."""
     from registration import precheck, seams
-    profile, candidate, runtime, precheck_trial = research_profile(args), args.candidate, args.runtime, args.trial_id
-    with db.connect(profile, "reader") as conn:
-        row = strategies.read_candidate(conn, candidate)
-        try:
-            identity = seams.current.resolve_runtime(runtime)
-        except Refusal as exc:
-            raise refuse("RUNTIME_UNRESOLVED", f"{runtime} does not resolve to an image digest ({exc.code})",
-                         missing=(str(runtime),)) from exc
-        trial = conn.one(f"SELECT purpose, source_sha256, {db.IMAGE_DIGEST} FROM trial WHERE trial_id = %s", (precheck_trial,))
-    if trial is None or (trial["purpose"], trial["source_sha256"], trial["image_digest"]) != (
-            "precheck", row["source_sha256"], identity["image_digest"]):
-        raise refuse("PRECHECK_NOT_FOUND", f"trial {precheck_trial} is no precheck of {candidate} on "
-                                           f"{identity['image_ref']}", missing=(str(precheck_trial),))
-    review_items = _json_file(args.items, "REVIEW_INVALID")
-    body = {"trial_id": precheck_trial, "verdict": args.verdict,
-            **{name: review_items.get(name) for name in precheck.ITEMS}}
-    extra = sorted(set(review_items) - set(precheck.ITEMS))
-    if extra:
-        raise refuse("REVIEW_INVALID", "the review items hold unknown fields: " + ", ".join(extra), missing=tuple(extra))
-    recorded = precheck.record_review(profile, body, args.reviewer)
-    return {"review_id": recorded["review_id"], "candidate": candidate, "source_sha256": recorded["source_sha256"],
-            "image_digest": recorded["image_digest"], "precheck_trial": precheck_trial, "verdict": args.verdict,
+    runtime = args.runtime
+    try:
+        identity = seams.current.resolve_runtime(runtime)
+    except Refusal as exc:
+        raise refuse("RUNTIME_UNRESOLVED", f"{runtime} does not resolve to an image digest ({exc.code})",
+                     missing=(str(runtime),)) from exc
+    items = _json_file(args.items, "REVIEW_INVALID")
+    if {"trial_id", "verdict"} & set(items):  # the options name them; the file holds the items alone
+        raise refuse("REVIEW_INVALID", "the review items name trial_id or verdict, which the options give",
+                     missing=tuple(sorted({"trial_id", "verdict"} & set(items))))
+    body = {**items, "trial_id": args.trial_id, "verdict": args.verdict}
+    recorded = precheck.record_review(research_profile(args), body, args.reviewer, candidate=args.candidate,
+                                      image_digest=identity["image_digest"])
+    return {"review_id": recorded["review_id"], "candidate": args.candidate, "source_sha256": recorded["source_sha256"],
+            "image_digest": recorded["image_digest"], "precheck_trial": args.trial_id, "verdict": args.verdict,
             "ledger_commit": recorded["ledger_commit"], "replayed": recorded["replayed"]}
 
 

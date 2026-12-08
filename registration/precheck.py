@@ -24,7 +24,7 @@ from collections.abc import Iterable, Mapping
 from datetime import timedelta
 import hashlib
 
-from ledger import db, execution, problems, review_activity
+from ledger import db, execution, problems, review_activity, strategies
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import reproduction
@@ -251,10 +251,12 @@ def _check_body(body) -> None:
         raise invalid("the verdict is passed exactly when every item is passed", "verdict")
 
 
-def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str) -> dict:
+def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, candidate: str | None = None,
+                  image_digest: str | None = None) -> dict:
     """Append an independent source review of one precheck trial as a source_review row; one commit. A passed
     review needs a precheck that completed cleanly (execution.completed_cleanly): one that did not shows no running
-    source."""
+    source. With `candidate` and `image_digest` (what the reviewer read and ran), the trial must be a precheck of
+    that candidate's source on that image (PRECHECK_NOT_FOUND)."""
     _check_body(body)
     if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 100:
         raise refuse("REVIEW_INVALID", "the reviewer is a nonempty name of at most 100 characters",
@@ -263,6 +265,13 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str) -> dic
     payload = {"trial_id": trial_id, "verdict": body["verdict"], **{item: dict(body[item]) for item in ITEMS},
                "reviewer": reviewer}
     with db.connect(ledger, "writer") as conn:
+        if candidate is not None:
+            source = strategies.read_candidate(conn, candidate)["source_sha256"]
+            found = reproduction.trial_record(conn, trial_id) if isinstance(trial_id, int) else None
+            if found is None or (found["purpose"], found["source_sha256"], found["image_digest"]) != (
+                    "precheck", source, image_digest):
+                raise refuse("PRECHECK_NOT_FOUND", f"trial {trial_id} is no precheck of {candidate} on {image_digest}",
+                             missing=(str(trial_id),))
         trial = trial_identity(conn, trial_id)
         captured = execution.read_capture(conn, trial_id)
         if trial["purpose"] != "precheck" or captured["status"] != "captured":

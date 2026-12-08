@@ -330,6 +330,11 @@ class CommandTests(unittest.TestCase):
         self.refused("PRECHECK_NOT_FOUND", "source", "review", *ledger, "--candidate", "fixture@1", "--runtime",
                      "stand-in:main", "--trial-id", str(explored["trial_id"]), "--verdict", "passed",
                      "--items", self.review_items("items-x.json"), "--reviewer", "reviewer-b")
+        voting = self.write("items-v.json", {**json.loads(Path(self.review_items("items-y.json")).read_text()),
+                                             "verdict": "failed"})
+        self.refused("REVIEW_INVALID", "source", "review", *ledger, "--candidate", "fixture@1", "--runtime",
+                     "stand-in:main", "--trial-id", str(explored["trial_id"]), "--verdict", "passed",
+                     "--items", voting, "--reviewer", "reviewer-b")  # the file's verdict is not silently replaced
         root_body = self.write("root-body.json", self.body("fixture@1", root_review))
         registered = self.ok("registration", "add", *ledger, "--body", root_body, "--", *RUNNER)
         self.assertEqual((registered["grid_points"], registered["line"], registered["replayed"]),
