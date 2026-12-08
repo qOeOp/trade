@@ -366,7 +366,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
     for registry in (strategy_runtime.STRATEGIES, strategy_runtime.DECLARED, run.OBSERVERS, run.history.STATES,
                      run.history.ACTORS, order_rules.WARMING):
         registry.clear()
-    planned, _ = run.plan_instances(rows, window, loaded, run.history_stamps(rows, window, loaded, output))
+    planned, _ = run.plan_instances(rows, window, loaded, run.history_stamps(rows, window, loaded))
     if any(period != "1-MINUTE" for period, _ in loaded.warmup):
         node.add_actor_from_config(config.id, ImportableActorConfig(
             actor_path="engine.history:WarmupActor", config_path="tests.engine.test_stream:NoConfig", config={}))
@@ -615,7 +615,7 @@ class StreamTests(unittest.TestCase):
                                      finished.observer.lifecycle)}
             exposures = [gzip.decompress((root / side / "exposures.csv.gz").read_bytes()).decode().splitlines()
                          for side in ("node", "stream")]
-        expected = sum(sum(value for key, value in row["counts"].items() if key != "daily") for row in rows)
+        expected = sum(sum(row["counts"].values()) for row in rows)
         self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
         self.assertTrue(node["fills"] and any(item[0] == "close" for item in node["seen"]["CCCUSDT-E1-PERP.BINANCE"]))
         for key in ("orders", "fills", "positions", "account", "seen", "observer"):
@@ -655,7 +655,7 @@ class StreamTests(unittest.TestCase):
                 liquidations = [row for row in fills.to_dict("records") if str(row["client_order_id"]).startswith("LIQUIDATION")]
             finally:
                 finished.engine.dispose()
-            expected = sum(sum(value for key, value in row["counts"].items() if key != "daily") for row in rows)
+            expected = sum(sum(row["counts"].values()) for row in rows)
             self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
             self.assertTrue(liquidations, "the levered short was not liquidated on these inputs")
             for key in ("orders", "fills", "positions", "account", "seen"):
@@ -697,7 +697,7 @@ class StreamTests(unittest.TestCase):
             finally:
                 finished.engine.dispose()
             seen = {row["coin"]: strategies[row["coin"]].seen for row in rows}
-        self.assertEqual(iterations, sum(sum(value for key, value in row["counts"].items() if key != "daily")
+        self.assertEqual(iterations, sum(sum(row["counts"].values())
                                          for row in rows))
         second = 10**9
         for row in rows:
@@ -738,7 +738,7 @@ class StreamTests(unittest.TestCase):
                                      error=Refusal)
                 self.assertEqual(caught.code, "TRADES_NOT_SERVED")
                 self.assertIn(named, str(caught))
-                total = sum(sum(v for k, v in row["counts"].items() if k != "daily") for row in rows)
+                total = sum(sum(row["counts"].values()) for row in rows)
                 self.assertEqual(len(consumed), 1)
                 self.assertTrue(1000 <= consumed[0] < total)
 
@@ -769,7 +769,7 @@ class StreamTests(unittest.TestCase):
                              error=Refusal)
             self.assertEqual(caught.code, "METRICS_MISSING")
             self.assertIn("CCCUSDT 2026-01", str(caught))
-        self.assertEqual(iterations, sum(sum(value for key, value in row["counts"].items() if key != "daily")
+        self.assertEqual(iterations, sum(sum(row["counts"].values())
                                          for row in rows))
         for row in rows:
             found = [event for event in seen[row["coin"]] if event[0] == "metrics"]

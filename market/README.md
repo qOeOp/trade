@@ -13,7 +13,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
 | `universe.py` | the rule `usdt-perp-listed30d-v2`: classification, monthly members, membership paths |
 | `store.py` | `import_month` (one month's files; after the latest month or just before the earliest), exact scaling, what the importers share (`import_contracts`) |
-| `history.py` | what an export takes from each contract's whole stored history (daily warm-up, price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
+| `history.py` | what an export takes from each contract's whole stored history (price grid divisors, first and last bars), one read of each bar month file for all the exported contracts, and where a contract's stored trades halt and stop (`trade_halts`) |
 | `export.py` | per-contract Catalogs (one per lifecycle episode), the native names and the bar, mark, funding, quote, trade and metrics writers |
 | `lifecycle.py` | lifecycle manifests (`native-lifecycle-v1`) checked against a market day, and their native events written into a Catalog |
 | `notices.py` | a lifecycle manifest built from Binance's official announcements against the stored trades' halts, every clock by fixed rules (`market lifecycle`) |
@@ -85,10 +85,10 @@ that costs.
   (`deploy/generation.py`). v2 (0.6.0) took the earlier contracts of reused symbols and classifies each month by
   the contract that traded then (#3505, #3977).
 - **Bars.** Only 1-minute LAST and MARK of eligible contracts; prices are integers x 10^8, volumes
-  x 10^4 (`series.PRICE_SCALE`, `series.VOLUME_SCALE`). The daily warm-up bars are derived at export (`series.derive_bars`); a strategy aggregates any other timeframe natively from the 1-minute bars.
+  x 10^4 (`series.PRICE_SCALE`, `series.VOLUME_SCALE`). A strategy's longer periods come from Binance's own klines (below).
 - **Binance's own klines.** LAST klines of 3m to 1d (`kline`, one file per contract month holding every interval
-  imported for it, `market.klines`), as Binance gives them and as Paper and Live receive them; they are to replace the
-  bars the export and the strategies derive (docs/plans/venue-klines-20261208.zh.md). `market import-klines --month
+  imported for it, `market.klines`), as Binance gives them and as Paper and Live receive them; the export writes them as
+  the declared histories (docs/plans/venue-klines-20261208.zh.md). `market import-klines --month
   YYYY-MM --intervals 15m 1h ...` imports a month's klines of the named intervals through each contract's stored
   minutes, from the same sources as the minutes. Each kline whose bucket holds every minute must have the open, high,
   low and close those minutes give (`SOURCE_CONFLICT` otherwise); volume is not compared (Binance's archives disagree
@@ -239,8 +239,8 @@ in it are what a crashed backfill left and must equal the rows it computes (`MON
 it becomes the first month. A stored month whose look-back it completes (the month after a 31-day backfill) gets its
 members now (`universe_filled` in the result) if it had none for want of history, and otherwise must give the stored
 ones. Imported back month by month, the directory ends with the rows a forward import from that month gives; only the
-terms' observation times differ. A replay moved to a later market day gets a longer daily warm-up (the export derives it
-from a contract's first stored minute). Quotes (`market import-quotes`) are imported per contract and month in any
+terms' observation times differ. A replay moved to a later market day gets longer kline histories (the export reads them from a
+contract's first stored kline). Quotes (`market import-quotes`) are imported per contract and month in any
 order, but a replay of an earlier month needs its bars and members, so backfill the bars first.
 
 The current month imported again is stitched whole: its stored part is reread from the sources and
@@ -318,8 +318,9 @@ the status is older than 26 hours; skipped months are not.
 The replay entry exports the pinned market day for the replay window: per contract a receipt
 `export.json` (format `market-coverage-v1`, the coverage facts, terms source and approximation, and
 the pieces) and one Catalog per piece with the stored 1-minute LAST bars, one MARK price update per
-1-minute MARK bar, funding updates, the daily LAST bars derived from every complete UTC day before
-the window's end, and the piece's lifecycle events. Without a lifecycle the one piece is the contract
+1-minute MARK bar, funding updates, Binance's own LAST klines of every interval the market holds that close by the
+window's end (`{id}-{P}-LAST-EXTERNAL`: the declared histories; not streamed, not counted), and the piece's lifecycle
+events. Without a lifecycle the one piece is the contract
 itself (`SYMBOL-PERP.BINANCE`, Catalog in the contract directory); with a lifecycle bundle each
 episode is piece n (`SYMBOL-E<n>-PERP.BINANCE`, Catalog in `episode-<n>/`), holding only the minutes
 complete inside it; a span of trading of a listed contract that its bundle leaves out (`notices.notice_episodes`: no notice gives its start or end) is piece n too, with a derived episode from its first traded minute up to its stop (`export.listed_spans`, from the same `history.trade_halts` that numbered the spans). A contract no bundle lists whose last traded minute (LAST volume above zero) of everything stored
@@ -332,7 +333,7 @@ the market day falls inside it holds nothing when the window ends before it: eac
 and refuses to change a row it held. Two stored trades at least 7 days apart (`history.trade_halts`; missing minutes
 count as untraded) end one span of trading and start the next (`export.trading_spans`). A window that meets several
 spans exports them as numbered pieces (`SYMBOL-E<n>-PERP.BINANCE`), each but the last ending with a derived CLOSE, each
-starting its daily warm-up with its own span; a window that meets one keeps the contract's name. After such a halt
+starting its klines with its own span; a window that meets one keeps the contract's name. After such a halt
 entries wait for the next UTC month (`engine.load.episode_membership`). `market bars` and the replay a Paper or Live
 run is compared with (`split_halts=False`) keep stored bars unsplit, as the run traded them. A non-ASCII coin is spelled by its UTF-8 bytes in the native ID. MARK updates are
 written at the precision their prices need (Binance mark prices carry 8 decimals).
@@ -357,10 +358,9 @@ the stricter form as well.
 
 `market bars --symbol S [--price-type LAST|MARK] [--timeframe 1m|1d] --start T --end T [--market-day C]
 [--limit N | --output FILE]` gives a source reviewer the prices a replay of market day C reads, without a
-trial or an exposure: the stored 1-minute LAST or MARK bars, or the daily LAST bars the export
-derives (whole UTC days only), and the funding settlements of the interval, each bar with the time
+trial or an exposure: the stored 1-minute LAST or MARK bars, or Binance's own LAST klines of a longer interval (on its grid only), and the funding settlements of the interval, each bar with the time
 the Catalog delivers it (`ts_event_ms`, its close). It reads through the exporter's own functions
-(`read_bars`, `daily_bars`, `read_funding`) at the exact market day, prints at most
+(`read_bars`, `klines.stored`, `read_funding`) at the exact market day, prints at most
 `--limit` bar periods (default 1440) with `next_start` for the rest, or writes the whole interval to
 a new JSON file under the temporary root. It writes nothing and never publishes. `ledger sql` stays
 refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contract.
@@ -371,16 +371,17 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
   hashes) is never stored. Caches today: inferred quotes, universe members.
-- Binance's own higher-period klines are to replace the daily bars the export derives from minutes.
+- Binance's own higher-period klines are the declared histories a replay exports; no timeframe is derived from the
+  minutes at export.
 - Fees, margins, instrument IDs and listing dates are not stored: they are exporter assumptions
   recorded in the receipt or are derived.
 - The pinned Nautilus has no Python writer for `FundingRateUpdate`: the exporter writes the Catalog's
   own layout for it, which `ParquetDataCatalog.query` reads; status and close events go through the
   Catalog's writers, and the runner's count check ([`engine/README.md`](../engine/README.md)) covers both. Recheck them
   on a Nautilus upgrade.
-- What an export takes from a contract's whole history (the daily warm-up, the price grid, the first and last stored
-  bars) comes from one read of each `bar` month file for all the exported contracts at once (`contract_history`),
-  each worker deriving one file's days: a file holds every contract and whole UTC days. Read once per contract
+- What an export takes from a contract's whole history (the price grid, the first and last stored bars) comes from
+  one read of each `bar` month file for all the exported contracts at once (`contract_history`): a file holds every
+  contract. Read once per contract
   instead, a 259-contract pool export of 7 days at market day 2026-10-30 took 1065 s with 4 workers; read once per
   file, 80 s, byte for byte the same export (one contract: 21 s, 8 s). The export
   cache key includes the exporter's source hash and the path, size and modification time of the files it reads.

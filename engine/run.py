@@ -14,7 +14,6 @@ import importlib.metadata
 import json
 import os
 import sys
-import tempfile
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -137,7 +136,7 @@ class StrategyInputs:
 
 class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
     """Construct the source's entry class from the runner's inputs; nothing strategy-specific. At T the runner
-    warms the source from the export and its derived bars (engine.history) and then runs its on_start."""
+    warms the source from the export (engine.history) and then runs its on_start."""
 
     _source_constructor_args: tuple[tuple, dict]
     _runner_warmup: tuple[tuple[str, int], ...]
@@ -658,31 +657,37 @@ def funding_settlements(rows: list[dict], strategy: LoadedStrategy) -> dict[str,
     return {str(row["instrument_id"]): _small_events(row, "FundingRateUpdate") for row in rows}
 
 
-def history_stamps(rows: list[dict], window: Window, strategy: LoadedStrategy, directory: Path) -> dict[str, dict]:
+def history_stamps(rows: list[dict], window: Window, strategy: LoadedStrategy) -> dict[str, dict]:
     """Per contract, the ts_event of each period's bars a declared history can come from (engine.warmup): the
-    export's one-minute bars of the window and daily bars, and the other periods derived from those minutes into the
-    Catalog at `directory`."""
+    export's one-minute bars of the window and Binance's own klines of each longer period. A contract piece holding no
+    kline of a period gets none (a limitation); KLINE_INTERVAL_NOT_HELD when no contract holds one: the market lacks it."""
     needed = [period for period, count in strategy.warmup if count]
     found: dict[str, dict] = {}
     for row in rows:
         catalog, instrument_id = ParquetDataCatalog(str(row["catalog_path"])), row["instrument_id"]
         stamps: dict[str, list[int]] = {}
-        minutes = None
         for period in needed:
-            if period == "1-DAY":
-                bars = catalog.query_bars([str(warmup.bar_type(instrument_id, period))])
-            else:
-                if minutes is None:
-                    minutes = sorted((bar for bar in catalog.query_bars(
-                        [str(warmup.bar_type(instrument_id, "1-MINUTE"))], start=window.start_ns, end=window.end_ns)),
-                        key=lambda bar: bar.ts_event)
-                bars = minutes if period == "1-MINUTE" else warmup.derive(minutes, period, instrument_id,
-                                                                          window.start_ns)
-                if period != "1-MINUTE" and bars:
-                    ParquetDataCatalog(str(directory)).write_bars(bars)
+            minute = period == "1-MINUTE"
+            bars = catalog.query_bars([str(warmup.bar_type(instrument_id, period))],
+                                      start=window.start_ns if minute else None, end=window.end_ns if minute else None)
             stamps[period] = sorted(bar.ts_event for bar in bars)
         found[str(instrument_id)] = stamps
+    for period in needed:
+        if period != "1-MINUTE" and rows and not any(own[period] for own in found.values()):
+            raise Refusal("KLINE_INTERVAL_NOT_HELD", kline_import_text(
+                ", ".join(sorted({row["symbol"] for row in rows})), period, window, dict(strategy.warmup)[period]))
     return found
+
+
+def kline_import_text(symbol: str, period: str, window: Window, count: int) -> str:
+    """What a replay lacks and the import that gives it: the months from the first bar of the declared history at the
+    trading start through the window's end."""
+    interval = warmup.INTERVALS[period]
+    first = warmup.history_range(window.trade_start_ns, period, count)[0] + warmup.MILLISECOND_NS - warmup.period_ns(
+        period)  # the open of the history's first bar
+    return (f"the export holds no {period} kline of {symbol}: the market does not hold the {interval} interval; "
+            f"run `market import-klines --month YYYY-MM --intervals {interval}` for each month from {utc_text(first)[:7]} "
+            f"through {utc_text(window.end_ns - 1)[:7]} (once held, market follow keeps it for every bar month)")
 
 
 def plan_instances(rows: list[dict], window: Window, strategy: LoadedStrategy,
@@ -777,12 +782,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
     trading month of an active contract must hold exported metrics. Returns (Replay, instances by coin,
     limitations)."""
-    with tempfile.TemporaryDirectory(prefix="warmup-") as derived:
-        return _replay(rows, window, strategy, pool, output_dir, account, metrics, Path(derived))
-
-
-def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived: Path):
-    stamps = history_stamps(rows, window, strategy, derived)
+    stamps = history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
     # Keep the trusted plan outside source instances: their attributes and diagnostics are mutable.
@@ -800,9 +800,8 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
                                      validate_data_sequence=account["validate_data_sequence"],
                                      time_bars_build_delay=history.BUILD_DELAY_US),
         risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
-        # Declared history and aggregation warm-ups are requested from the export and the derived bars.
-        catalogs=[DataCatalogConfig(path=str(path)) for path in
-                  [*(row["catalog_path"] for row in rows), derived]] if strategy.warmup else [],
+        # Declared history and aggregation warm-ups are requested from the export.
+        catalogs=[DataCatalogConfig(path=str(row["catalog_path"])) for row in rows] if strategy.warmup else [],
     ))
     add_venue(engine, fee_model(rows), account)
     rates = (account["initial_margin_rate"], account["maintenance_margin_rate"])
@@ -852,7 +851,7 @@ def _replay(rows, window, strategy, pool, output_dir, account, metrics, derived:
         raise Refusal(code, "; ".join(subscriptions[:5]) + (
             f"; and {len(subscriptions) - 5} more" if len(subscriptions) > 5 else "") + hint)
     result = engine.get_result()
-    skipped = ("daily",) if quotes else ("daily", "quote")
+    skipped = () if quotes else ("quote",)
     expected_iterations = sum(sum(value for key, value in row["counts"].items() if key not in skipped) for row in rows)
     if result.iterations != expected_iterations:
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "

@@ -245,6 +245,8 @@ REFUSALS: dict[str, str] = {
     # engine.warmup, engine.history and engine.mark_timestamps
     "WARMUP_NOT_ADJACENT": "A declared WARMUP history is not its number of adjacent bars, the last 1 ms before the "
                            "start's bucket of its period, or Paper's or Live's first minute does not follow the start.",
+    "KLINE_INTERVAL_NOT_HELD": "A declared WARMUP period has no Binance kline in the export: the market does not hold "
+                               "that interval for the contract (market import-klines).",
     "WARMUP_INSUFFICIENT": "No contract's declared WARMUP history is adjacent at any start in the window, or Binance's "
                            "klines or funding-rate history hold too little of it for a Paper or Live start.",
     "WARMUP_TIMEOUT": "Paper or Live could not fetch or deliver the declared WARMUP history within 45 seconds of the "

@@ -7,9 +7,8 @@ contract when no lifecycle is given (the Catalog sits in the contract directory)
 contracts). A Catalog holds the instrument, the stored one-minute LAST bars and one MARK price update
 per one-minute MARK bar of the window, one QuoteTick per stored best bid/ask state (both sizes the
 instrument's max quantity: no depth is modeled; none when the terms have no max quantity or no quotes are
-stored), funding updates at their settlement times, the complete UTC
-daily LAST bars derived from the minutes before the window's end (the daily warm-up) and the
-episode's window events. `export.json`, written last, marks a complete export; a cache entry is
+stored), funding updates at their settlement times, Binance's own LAST klines of every interval held, closed by
+the window's end, from the piece's start (the declared histories; market.klines) and the episode's window events. `export.json`, written last, marks a complete export; a cache entry is
 keyed by market day, window, lifecycle evidence and the path, size and modification time of the market files read (a
 month filled in later changes what a market day holds), and a missing or partial one is exported again. The
 receipt keeps the funding settlements' count and bounds, not their times: those stay in the pinned
@@ -37,7 +36,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from engine.config import EXECUTION_BAR_MINUTES, SYMBOL
-from market import coverage, files, history, instrument, lifecycle, series, universe
+from market import coverage, files, history, instrument, klines, lifecycle, series, universe
 from market.sources import DAY, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -120,10 +119,10 @@ def split_episodes(symbol: str, episodes: list[dict] | None, series_: dict, star
 
 def trading_spans(symbol: str, halts: list[tuple[int, int]], stop: int | None, start_ns: int, end_ns: int
                   ) -> tuple[list[dict], list[tuple[int, int | None]]]:
-    """market.trading_spans: (derived episodes, the daily warm-up cut of each piece) of a contract no bundle lists, from
+    """market.trading_spans: (derived episodes, the kline cut of each piece) of a contract no bundle lists, from
     where its stored trades halted and resumed before the window's end and where they are halted at it
     (market.trade_halts). Only the spans of trading that meet the window [start_ns, end_ns) become pieces: one
-    stays the contract itself, several are numbered in time order. A span's daily warm-up starts with the span."""
+    stays the contract itself, several are numbered in time order. A span's klines start with the span."""
     edges = [0, *(resumed for _, resumed in halts)]
     # A resumption in the window's last minute ends the span `stop` names: the newest span has traded since.
     ends: list[int | None] = [*(stopped for stopped, _ in halts), stop if stop is not None and stop > edges[-1] else None]
@@ -558,8 +557,8 @@ def _export_episode(job: dict, path: Path) -> dict:
     symbol, market_day, start_ns, end_ns = job["symbol"], job["market_day"], job["start_ns"], job["end_ns"]
     start, end = start_ns // 1_000_000, end_ns // 1_000_000
     market = files.open_market(job["profile"], "reader")
-    stored = job.get("history") or history.contract_history(
-        market, market_day, {symbol: job.get("cuts") or history.daily_cuts(job.get("episodes"))}, start, end)[symbol]
+    stored = job.get("history") or history.contract_history(market, market_day, [symbol], start)[symbol]
+    cuts = job.get("cuts") or history.piece_cuts(job.get("episodes"))
     terms = instrument.terms(market, market_day, symbol, any(first is not None for first, _ in stored["edges"].values()))
     bars = coverage.read_series(market, market_day, symbol, start, end)
     raw: dict[str, Any]
@@ -571,14 +570,12 @@ def _export_episode(job: dict, path: Path) -> dict:
     facts = coverage.coverage_facts(market_day, symbol, start, end, raw["last"], raw["mark"], raw["funding"],
                                     stored["edges"], months)
     split = split_episodes(symbol, job.get("episodes"), raw, start_ns, end_ns)
-    # Every complete UTC day before the window's end, inside the piece (daily_cuts): a contract listed late starts
-    # once its warm-up holds.
-    dailies = stored["daily"]
+    venue = klines.stored(market, market_day, symbol, end)  # each piece's own: piece_cuts
     places, grid = price_grid(stored, terms["price_increment"])
     precision = price_precision(terms["price_increment"], places, grid)
     size_increment = instrument.decimals(terms["size_increment"])
     pieces, record = [], None
-    for piece, daily in zip(split, dailies, strict=True):
+    for piece, (cut_low, cut_high) in zip(split, cuts, strict=True):
         last, mark = piece["last"], piece["mark"]
         made, record = instrument.build_instrument(symbol, terms, precision, piece["instrument_id"], on_grid=grid)
         if piece["episode"] is not None:
@@ -604,9 +601,10 @@ def _export_episode(job: dict, path: Path) -> dict:
                   "mark": write_marks(catalog, iid, mark, MINUTE, mark_precision),
                   "quote": quotes,
                   "funding": write_funding(root, str(iid), piece["funding"]),
-                  "daily": write_bars(catalog, f"{iid}-1-DAY-LAST-EXTERNAL", daily, DAY, precision,
-                                      max(size_increment, needed_decimals(daily["volume"], series.VOLUME_SCALE))),
                   "instrument_close": 0, "instrument_status": 0}
+        for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted: only minutes stream
+            write_bars(catalog, f"{iid}-{klines.PERIODS[interval]}-LAST-EXTERNAL", own, files.KLINE_INTERVALS[interval],
+                       precision, max(size_increment, needed_decimals(own["volume"], series.VOLUME_SCALE)))
         if trades is not None:  # only on request, so an export without trades keeps its receipt bytes
             counts["trade"] = trades
         if metrics is not None:  # likewise
@@ -653,7 +651,7 @@ def default_cache() -> Path:
 ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
 EXPORTER_FILES = ("market/coverage.py", "market/export.py", "market/history.py", "market/instrument.py",
-                  "market/lifecycle.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
+                  "market/klines.py", "market/lifecycle.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
                   "market/files.py", "uv.lock")
 
 
@@ -674,7 +672,7 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
     but for the month the market day falls inside: each day's import writes that file again, and it refuses to change a
     row held before (store._import), so no import changes what the market day reads of it."""
     stops = {table: min(files.day_end(table, market_day), end_ms)
-             for table in ("instrument", "bar", "funding", *optional)}
+             for table in ("instrument", "bar", "funding", "kline", *optional)}
     stops["bar"] = max(stops["bar"], clock.day_ms(clock.ms_day(files.day_end("bar", market_day)).replace(day=1)))
     stops["universe_month"] = files.day_end("universe_month", market_day)  # every member month, whatever the end
     stats = []
@@ -777,13 +775,13 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     symbol = job["symbol"]
                     if symbol in (episodes or {}):
                         job["episodes"] = listed_spans(symbol, (episodes or {})[symbol], halted.get(symbol, []))
-                        job["cuts"] = history.daily_cuts(job["episodes"])
+                        job["cuts"] = history.piece_cuts(job["episodes"])
                     else:
                         job["episodes"], job["cuts"] = trading_spans(symbol, halts.get(symbol, []), stops.get(symbol),
                                                                      start_ns, end_ns)
                 # One read of each bar file for every contract (a file holds them all), not one per contract.
-                stored = history.contract_history(market, market_day, {job["symbol"]: job["cuts"] for job in jobs},
-                                                  start_ns // 1_000_000, end_ns // 1_000_000, pool)
+                stored = history.contract_history(market, market_day, [job["symbol"] for job in jobs],
+                                                  start_ns // 1_000_000, pool)
                 for job in jobs:
                     job["history"] = stored[job["symbol"]]
                 for receipt in pool.map(export_episode, jobs):

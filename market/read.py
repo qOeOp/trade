@@ -6,7 +6,7 @@ the previous day's, minus one. The basket weighs equally the members of the day'
 return that day (a member that stops trading drops out after its last return). Members are the
 contracts the market directory holds that meet the universe rule: every eligible contract by default; a
 deployment that narrows the directory (`--bar-symbols`) narrows the basket to that list. Stored bars are the
-exporter's own reads (`market.read_bars`, `market.daily_bars`, `market.read_funding`) at a pinned
+exporter's own reads (`market.read_bars`, `market.stored_klines`, `market.read_funding`) at a pinned
 market day, each bar with the time the Catalog stamps it. Only the market directory is read; nothing here
 knows the ledger or the strategy.
 """
@@ -21,7 +21,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import coverage, files, history, instrument, series, universe
+from market import coverage, files, instrument, klines, series, universe
 from market.sources import DAY as DAY_MS, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -111,7 +111,7 @@ def daily_returns(profile: dict, market_day: str, universe_rule: str | None, sta
 
 BAR_COLUMNS = ("ts_open_ms", "ts_event_ms", "open", "high", "low", "close", "volume")
 FUNDING_COLUMNS = ("funding_time_ms", "rate")
-STEPS = {"1m": MINUTE, "1d": DAY_MS}
+STEPS = {"1m": MINUTE, **files.KLINE_INTERVALS}
 
 
 def _iso(ms: int) -> str:
@@ -125,23 +125,27 @@ def _scaled(value: int, scale: int) -> str:
 def stored_bars(profile: dict, at: str | None, symbol: str, price_type: str, timeframe: str, start: str, end: str,
                 limit: int | None, *, funding: bool = True) -> dict:
     """market.stored_bars: one contract's stored bars in [start, end) at the market day `at` names, as the
-    exporter reads them: one-minute LAST or MARK bars, or the complete UTC daily LAST bars derived from
-    the stored minutes (the export's daily warm-up), with the funding settlements of the same interval
+    exporter reads them: one-minute LAST or MARK bars, or Binance's own LAST klines of a longer interval
+    (market.klines), with the funding settlements of the same interval
     (without `funding`, the bars alone). With `limit`, at most that many bar periods from `start`;
     `next_start` then names where the rest begins."""
     start_ms, end_ms = coverage._ms(start), coverage._ms(end)
     coverage._interval(start_ms, end_ms)
     step = STEPS[timeframe]
-    if timeframe == "1d" and (start_ms % DAY_MS or end_ms % DAY_MS):
-        raise refuse("INTERVAL_INVALID", f"[{start}, {end}) is not whole UTC days", missing=("start", "end"))
-    if timeframe == "1d" and price_type != "LAST":
-        raise refuse("INTERVAL_INVALID", f"daily bars are LAST bars, not {price_type}", missing=("price_type",))
+    if timeframe != "1m" and (start_ms % step or end_ms % step):
+        raise refuse("INTERVAL_INVALID", f"[{start}, {end}) is not on the {timeframe} grid", missing=("start", "end"))
+    if timeframe != "1m" and price_type != "LAST":
+        raise refuse("INTERVAL_INVALID", f"{timeframe} klines are LAST bars, not {price_type}", missing=("price_type",))
     stop = end_ms if limit is None else min(end_ms, start_ms + limit * step)
     market = files.open_market(profile, "reader")
     market_day = files.resolve_day(market, at)
     instrument.terms(market, market_day, symbol)
-    if timeframe == "1d":
-        bars = history.daily_bars(market, market_day, symbol, start_ms, None, stop)
+    if timeframe != "1m":
+        held = klines.stored(market, market_day, symbol, stop)
+        if timeframe not in held:
+            raise refuse("KLINE_INTERVAL_NOT_HELD", f"the market holds no {timeframe} klines of {symbol} through {market_day}",
+                         missing=(timeframe,))
+        bars = {name: values[held[timeframe]["ts_open"] >= start_ms] for name, values in held[timeframe].items()}
     else:
         bars = coverage.read_bars(market, market_day, symbol, price_type, start_ms, stop)
     rows = [[opened, opened + step - 1, *(_scaled(value, series.PRICE_SCALE) for value in prices),

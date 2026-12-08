@@ -300,8 +300,7 @@ class CommandTests(unittest.TestCase):
         written = json.loads(Path(whole["output"]).read_text(encoding="utf-8"))
         self.assertEqual((len(written["bars"]["rows"]), written["bars"]["rows"][:1440], written["funding"]["count"]),
                          (2880, page["bars"]["rows"], 6))
-        daily = self.ok(*bars, "--timeframe", "1d")
-        self.assertEqual([row[:2] for row in daily["bars"]["rows"]], [[jan, jan + DAY - 1], [jan + DAY, jan + 2 * DAY - 1]])
+        self.refused("KLINE_INTERVAL_NOT_HELD", *bars, "--timeframe", "1d")  # this market imported no klines
         self.refused("PATH_EXISTS", *bars, "--output", whole["output"])
         self.refused("NOT_TEMPORARY_PATH", *bars, "--output", str(NOT_TEMPORARY / "bars.json"))
         self.refused("INTERVAL_INVALID", *bars, "--timeframe", "1d", "--price-type", "MARK")

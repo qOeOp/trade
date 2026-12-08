@@ -74,6 +74,8 @@ class ImportTests(unittest.TestCase):
         cls.scope = ["BBBUSDT", "BTCDOMUSDT", "BTCUSDT", "CCCUSDT", "USDCUSDT"]
         with serving(cls.exchange):
             cls.results = {month: cls.imported(month) for month in (JAN, FEB, MAR)}
+            for month in (JAN, FEB, MAR):
+                klines.import_month(cls.profile, month, cls.cache, ["1d"], log=lambda line: None)
         cls.market_days = {month: result["market_day"] for month, result in cls.results.items()}
 
     @classmethod
@@ -91,7 +93,8 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.market_days, {month: (clock.next_month(month) - timedelta(days=2)).isoformat()
                                         for month in (JAN, FEB, MAR)})
         root = Path(self.profile["root"])
-        self.assertEqual(sorted(path.relative_to(root).as_posix() for path in root.rglob("*.parquet")),
+        self.assertEqual(sorted(path.relative_to(root).as_posix() for path in root.rglob("*.parquet")
+                                if not path.relative_to(root).as_posix().startswith("kline/")),
                          ["bar/2025-01.parquet", "bar/2025-02.parquet", "bar/2025-03.parquet",
                           "funding/2025-01.parquet", "funding/2025-02.parquet", "funding/2025-03.parquet",
                           "instrument.parquet", "universe_month/2025-02.parquet", "universe_month/2025-03.parquet"])
@@ -196,7 +199,7 @@ class ImportTests(unittest.TestCase):
                                                "2025-03-20T00:00:00Z", None)
         self.assertEqual(sorted(read_files), ["bar/2025-01.parquet", "bar/2025-02.parquet", "bar/2025-03.parquet"])
         market, at = files.open_market(self.profile, "reader"), found["market_day"]
-        stored = history.contract_history(market, at, {symbol: [(0, None)] for symbol in symbols}, start, end)
+        stored = history.contract_history(market, at, symbols, start)
         for facts in found["coverage"]:
             symbol = facts["symbol"]
             whole = coverage.coverage_facts(
@@ -282,7 +285,7 @@ class ImportTests(unittest.TestCase):
                                  "2025-03-03T00:00:00Z", None)
         market = files.open_market(self.profile, "reader")
         minutes_ = coverage.read_bars(market, market_day, "BTCUSDT", "LAST", day, day + DAY)
-        daily = history.daily_bars(market, market_day, "BTCUSDT", 0, None, day + DAY)
+        daily = klines.stored(market, market_day, "BTCUSDT", day + DAY)["1d"]
         self.assertEqual(([row[0] for row in whole["bars"]["rows"]], whole["next_start"]),
                          (minutes_["ts_open"].tolist(), None))
         self.assertEqual(whole["funding"]["rows"], [[day + 3 + EIGHT_HOURS * k, "0.0001"] for k in range(3)])
@@ -295,7 +298,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([[row[0], row[1], row[5]] for row in days["bars"]["rows"]],
                          [[opened, opened + DAY - 1, f"{close / 10**series.PRICE_SCALE:.8f}"]
                           for opened, close in zip(daily["ts_open"][-2:].tolist(), daily["close"][-2:].tolist(), strict=True)],
-                         "the Catalog's daily LAST bars, each stamped on its close")
+                         "Binance's own daily LAST klines, each stamped on its close")
         earlier = read.stored_bars(self.profile, self.market_days[FEB], "BTCUSDT", "LAST", "1m", "2025-03-02T00:00:00Z",
                                    "2025-03-02T00:05:00Z", None)
         self.assertEqual((earlier["bars"]["count"], earlier["funding"]["count"]), (0, 0))
@@ -345,8 +348,7 @@ class ImportTests(unittest.TestCase):
         market = files.open_market(self.profile, "reader")
         job = {"profile": self.profile, "market_day": day, "symbol": "BTCUSDT", "start_ns": start, "end_ns": end,
                "path": str(root / "one" / "BTCUSDT"), "include_quotes": False, "months": [FEB, MAR],
-               "history": history.contract_history(market, day, {"BTCUSDT": [(0, None)]}, start // 10**6,
-                                                   end // 10**6)["BTCUSDT"]}
+               "history": history.contract_history(market, day, ["BTCUSDT"], start // 10**6)["BTCUSDT"]}
         read, batches = [], files.file_batches
 
         def reading(data, table, *args, **kwargs):
@@ -398,7 +400,7 @@ class ImportTests(unittest.TestCase):
         done = export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, root=root)
         receipt = done["receipts"]["BTCUSDT"]
         piece, = receipt["pieces"]
-        self.assertEqual(piece["counts"], {"last": 2880, "mark": 2880, "quote": 0, "funding": 6, "daily": 61,
+        self.assertEqual(piece["counts"], {"last": 2880, "mark": 2880, "quote": 0, "funding": 6,
                                            "instrument_close": 0, "instrument_status": 0})
         self.assertEqual((piece["instrument_id"], piece["catalog_dir"], piece["price_precision"],
                           piece["mark_precision"], receipt["timeframe"]), ("BTCUSDT-PERP.BINANCE", "", 2, 8, "1m"))
@@ -416,15 +418,15 @@ class ImportTests(unittest.TestCase):
         os.utime(stored, ns=(moment + 1, moment + 1))  # a file read changed since: filling a month changes what a market day holds
         self.assertEqual(export.export_catalogs(self.profile, None, ["BTCUSDT"], start, end, root=root)["exported"], 1)
         os.utime(stored, ns=(moment, moment))
-        market = files.open_market(self.profile, "reader")  # streamed file by file, the same daily bars
-        whole = coverage.read_bars(market, self.market_days[MAR], "BTCUSDT", "LAST", 0, end // 10**6)
-        streamed = history.daily_bars(market, self.market_days[MAR], "BTCUSDT", 0, None, end // 10**6)
-        derived = series.derive_bars(whole)
-        keep = derived["ts_open"] + DAY <= end // 10**6
-        self.assertEqual({k: v.tolist() for k, v in streamed.items()}, {k: v[keep].tolist() for k, v in derived.items()})
+        from nautilus_trader.persistence import ParquetDataCatalog
+        market = files.open_market(self.profile, "reader")  # Binance's daily klines closed by the window's end
+        stored = klines.stored(market, self.market_days[MAR], "BTCUSDT", end // 10**6)["1d"]
+        days = ParquetDataCatalog(done["root"] + "/BTCUSDT").query_bars(["BTCUSDT-PERP.BINANCE-1-DAY-LAST-EXTERNAL"])
+        self.assertEqual([bar.ts_event for bar in days], [(opened + DAY - 1) * 10**6 for opened in stored["ts_open"]])
+        self.assertEqual((len(days), days[-1].close.as_double()), (61, stored["close"][-1] / 10**series.PRICE_SCALE))
         rows = read_market(Path(done["root"]), ["BTCUSDT"], self.market_days[MAR], start, end)
         streamed = list(run.market_events(rows, start, end))
-        self.assertEqual(len(streamed), 2880 + 2880 + 6)  # the daily warm-up bars are not streamed
+        self.assertEqual(len(streamed), 2880 + 2880 + 6)  # the klines are not streamed
         self.assertEqual([type(event).__name__ for event in streamed].count("FundingRateUpdate"), 6)
         first_mark = next(event for event in streamed if type(event).__name__ == "MarkPriceUpdate")
         self.assertEqual(str(first_mark.value), f"{100 + (day_ms(MAR) // MINUTE) % 997 / 100:.2f}345678")
@@ -558,6 +560,7 @@ class HaltTests(unittest.TestCase):
         with serving(found):
             for month in (JAN, FEB, MAR):
                 done = store.import_month(cls.profile, month, cache, 1, ["BTCUSDT", "CCCUSDT"], log=lambda line: None)
+                klines.import_month(cls.profile, month, cache, ["1d"], log=lambda line: None)
         cls.day = done["market_day"]
         # the first traded minute: every 7th LAST minute does not trade, the stop's last minute included
         traded = [row[0] for row in minutes(day_ms(JAN), DELISTED) if row[5] != "0"]
@@ -569,6 +572,13 @@ class HaltTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, done["root"], True)
         self.assertIsNone(done["receipts"]["BTCUSDT"]["pieces"][0]["episode"])
         return done, done["receipts"]["CCCUSDT"]["pieces"]
+
+    @staticmethod
+    def days(done: dict, piece: dict) -> int:
+        """The daily klines exported into one piece's Catalog."""
+        from nautilus_trader.persistence import ParquetDataCatalog
+        catalog = ParquetDataCatalog(str(Path(done["root"]) / "CCCUSDT" / piece["catalog_dir"]))
+        return len(catalog.query_bars([f"{piece['instrument_id']}-1-DAY-LAST-EXTERNAL"]))
 
     def test_a_halt_inside_the_window_splits_the_contract(self):
         from engine.load import derived_instruments, read_market
@@ -583,8 +593,10 @@ class HaltTests(unittest.TestCase):
         self.assertEqual(derived_instruments(pieces), {first, second})
         rows = read_market(Path(done["root"]), ["CCCUSDT"], self.day, ns(FEB), ns(date(2025, 3, 20)))
         self.assertEqual([str(row["instrument_id"]) for row in rows], [first, second])
-        # the second's daily warm-up holds its own days only: 5..19 March
-        self.assertEqual(pieces[1]["counts"]["daily"], 15)
+        # the second's daily klines are its own days only: 5..19 March
+        from nautilus_trader.persistence import ParquetDataCatalog
+        days = ParquetDataCatalog(str(rows[1]["catalog_path"])).query_bars([f"{second}-1-DAY-LAST-EXTERNAL"])
+        self.assertEqual(len(days), 15)
         for broken in (pieces[::-1], pieces[1:], [pieces[0], {**pieces[1], "episode": {
                 **pieces[1]["episode"], "start_ns": self.stop * 1_000_000}}], [{**pieces[0], "episode": {
                 **pieces[0]["episode"], "events": []}}, pieces[1]]):
@@ -634,12 +646,12 @@ class HaltTests(unittest.TestCase):
                 ("after it, the same month", date(2025, 3, 10), date(2025, 3, 20),
                  lifecycle.derived_episode("CCCUSDT", name, None, self.start * 1_000_000))):
             with self.subTest(label):
-                _, (piece,) = self.exported(start, end)
+                done, (piece,) = self.exported(start, end)
                 self.assertEqual((piece["index"], piece["instrument_id"], piece["episode"]), (None, name, episode))
                 self.assertEqual(derived_instruments([piece]), {name} if episode else set())
                 if episode and episode["start_ns"]:
                     self.assertGreaterEqual(piece["first_bar_ns"], episode["start_ns"])
-                    self.assertEqual(piece["counts"]["daily"], 15)
+                    self.assertEqual(self.days(done, piece), 15)
 
     def test_the_replay_a_run_is_compared_with_keeps_the_contract_whole(self):
         done = export.export_catalogs(self.profile, self.day, ["CCCUSDT"], ns(FEB), ns(date(2025, 3, 20)), fresh=True,
@@ -647,7 +659,7 @@ class HaltTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, done["root"], True)
         piece, = done["receipts"]["CCCUSDT"]["pieces"]
         self.assertEqual((piece["instrument_id"], piece["episode"]), ("CCCUSDT-PERP.BINANCE", None))
-        self.assertGreater(piece["counts"]["daily"], 15 + 40)
+        self.assertGreater(HaltTests.days(done, piece), 15 + 40)
 
     def test_a_resumption_at_a_month_start_waits_whatever_the_window_start(self):
         feb, halt = day_ms(FEB), [(day_ms(FEB) + 5 * DAY, day_ms(MAR))]

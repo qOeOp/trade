@@ -92,11 +92,11 @@ the window, so T waits until the window holds n of them. Paper and Live read the
 funding-rate history (`fapi/v1/fundingRate`, no credential), which answers the monthly archives' settlement times,
 millisecond jitter included, and rates; fewer than n is `WARMUP_INSUFFICIENT`.
 
-- Daily bars come from the export and one-minute bars from the window's export.
-- The other periods are derived from the window's minutes by the market's daily rule: open of the first
-  traded minute, high and low over the traded minutes, close of the last, volume summed. Their history
-  therefore starts at `--start`. A native aggregation opens at its first minute's open and spans every minute,
-  so it can differ from a derived bar on a bucket that opens with untraded minutes.
+- One-minute bars come from the window's export. Every longer period's history is Binance's own klines of that
+  period (`{id}-{P}-LAST-EXTERNAL`), which the export holds from the contract's start (market import-klines); a
+  declared period with no kline in the export is `KLINE_INTERVAL_NOT_HELD`, naming the import to run. A native
+  aggregation opens at its first minute's open and spans every minute, so it can differ from Binance's kline on a
+  bucket that opens with untraded minutes.
 - For each declared aggregation, an actor feeds the native aggregator the minutes of [floor(T, P), T), so the
   first aggregated bar the source sees covers its whole bucket. A native aggregation is stamped at the end of its
   bucket. rc7 answers a replay's request only from the export's first minute on (it asks the venue's client, which a

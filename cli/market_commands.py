@@ -379,17 +379,18 @@ inferred), price_increment, size_increment, min_quantity, max_quantity (LOT_SIZE
 max_price (null for inferred terms)."""),
     command(market_bars, "market", "bars", "one contract's stored bars and funding at a market day", (
         "bar, funding and instrument at --market-day (reader), through the exporter's own reads "
-        "(market.read_bars, market.daily_bars, market.read_funding)",
+        "(market.read_bars, market.stored_klines, market.read_funding)",
         "nothing in any database; with --output, one new file under the temporary root",
         "market_day, symbol, price_type, timeframe, interval {start, end, ms}, next_start, bars {columns, count, rows}, "
         "funding {columns, count, rows}, output",
-        "INTERVAL_INVALID (not UTC whole minutes, start not before end; 1d: not whole UTC days or MARK); UNKNOWN_SYMBOL "
+        "INTERVAL_INVALID (not UTC whole minutes, start not before end; a kline interval: off its grid or MARK); "
+        "KLINE_INTERVAL_NOT_HELD (the market holds no klines of the interval for the contract); UNKNOWN_SYMBOL "
         "(no such contract at the market day); MARKET_DAY_UNRESOLVED; NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"), MARKET, MARKET_DAY,
          option("--symbol", required=True, help="one Binance symbol such as BTCUSDT"),
          option("--price-type", choices=("LAST", "MARK"), default="LAST",
-                help="LAST trade bars or MARK price bars (default: LAST; 1d is LAST only)"),
-         option("--timeframe", choices=("1m", "1d"), default="1m",
-                help="1m stored minutes or 1d derived daily bars (default: 1m)"),
+                help="LAST trade bars or MARK price bars (default: LAST; a kline interval is LAST only)"),
+         option("--timeframe", choices=("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"),
+                default="1m", help="1m stored minutes or Binance's own klines of a longer interval (default: 1m)"),
          option("--start", required=True, help="interval start, UTC ISO-8601 with Z"),
          option("--end", required=True, help="interval end (exclusive), UTC ISO-8601 with Z"),
          option("--limit", type=_count, default=1440,
@@ -397,10 +398,9 @@ max_price (null for inferred terms)."""),
          option("--output", help="new JSON file under the temporary root for the whole interval"),
          epilog="""The source reviewer's price read: no trial, no exposure. Prices and volumes are decimals at the
 stored scale. ts_event_ms is when the Catalog delivers the bar to a strategy: its close, ts_open_ms
-plus the period minus 1 ms. 1m MARK bars become one mark price per minute at that close. 1d bars are
-the Catalog's daily LAST bars, the complete UTC days derived from the stored minutes, which a
-strategy whose WARMUP declares 1-DAY receives before its trading start; inside the window the engine
-aggregates the minutes natively, stamped on close. Funding rows are the settlements in the same interval, each
+plus the period minus 1 ms. 1m MARK bars become one mark price per minute at that close. A longer
+interval reads Binance's own LAST klines (market import-klines), the Catalog's bars of that period, which a
+strategy whose WARMUP declares the period receives as its history. Funding rows are the settlements in the same interval, each
 delivered at its funding_time_ms. Without --output at most --limit bar periods from --start are
 returned and next_start names where the rest begins (null when the interval is complete); with
 --output the whole interval goes to the file, rows included, and the printed result keeps only the
