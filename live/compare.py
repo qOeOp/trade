@@ -4,7 +4,8 @@
 The run is read from its private directory: the source and manifest it was prepared with (inputs/), its journal
 (out/events.jsonl: the warm-up's T, the account observation it started from, its position events and each minute's
 result) and its evidence pack (out/evidence/: the market rows its source received, in Paper's
-journal format (engine.realtime.MarketRows), and the native reports of its last process). The replay runs that source on the run's image over the minutes the
+journal format (engine.realtime.MarketRows), and the native reports each process wrote when it stopped; a process
+that wrote none has its orders from the journal). The replay runs that source on the run's image over the minutes the
 source received, warmed at the same T, on the run's contracts at its leverage, starting from the USDT wallet the
 run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
 records never leave the private root (AGENTS.md).
@@ -91,7 +92,7 @@ def _reports(evidence: Path) -> Path | None:
 
 def read_pack(directory: Path) -> dict:
     """{manifest, source, events (the journal), market (the evidence rows, a Market), reports (path or None), orders
-    (native order events)} of one Live run."""
+    (native order events: the newest reports' and those of the processes that began after them)} of one Live run."""
     inputs, out = directory / "inputs", directory / "out"
     try:
         manifest = json.loads((inputs / "manifest.json").read_text(encoding="utf-8"))
@@ -102,11 +103,17 @@ def read_pack(directory: Path) -> dict:
         raise state.fail("LIVE_IDENTITY_CHANGED", "the captured source does not match the manifest")
     events = _lines(out / "events.jsonl")
     reports = _reports(out / EVIDENCE)
+    later = 0  # the first journal line of the processes the newest reports do not hold: all of them without any
+    orders = []
     if reports is not None and (reports / ORDER_EVENTS).is_file():
         with gzip.open(reports / ORDER_EVENTS) as stream:
             orders = [json.loads(raw) for raw in stream]
-    else:  # no process wrote its reports: the order events its source received
-        orders = [row["native"] for row in events if row.get("event") == "order" and isinstance(row.get("native"), dict)]
+        written = int(reports.name.split("-", 1)[1])  # a process writes its reports when it stops
+        later = next((i for i, row in enumerate(events) if row.get("event") == "connecting"
+                      and isinstance(row.get("observed_ns"), int) and row["observed_ns"] > written), len(events))
+    # A process that began after them (still running, or killed before it wrote its own): the order events its source
+    # received (#4997).
+    orders += [row["native"] for row in events[later:] if row.get("event") == "order" and isinstance(row.get("native"), dict)]
     return {"manifest": manifest, "source": source, "events": events, "market": Market(out / EVIDENCE / MARKET),
             "reports": reports, "orders": orders, "out": out}
 
