@@ -7,6 +7,7 @@ needs it."""
 from __future__ import annotations
 
 from datetime import date
+import hashlib
 import itertools
 import json
 import os
@@ -171,7 +172,10 @@ class Pass(unittest.TestCase):
                         leftover=leftover.exists())
             return {"day": "2026-11-11", "state": "done"}
 
-        docker = mock.Mock(return_value=mock.Mock(stdout="trade-live-compare-run-a-1a2b\nother\n"))
+        key = lambda root: hashlib.sha256(str(root).encode()).hexdigest()[:10]  # noqa: E731
+        own = f"trade-live-compare-{key(self.root.absolute())}-run-a-1a2b"
+        other = f"trade-live-compare-{key(self.root / 'other')}-run-a-3c4d"  # another Live root's, never removed
+        docker = mock.Mock(return_value=mock.Mock(stdout=f"{own}\n{other}\nother\n"))
         with mock.patch.object(daily, "compare_run", side_effect=compared), \
                 mock.patch.object(daily.subprocess, "run", docker):
             found = daily.run(self.root, Path("/market"), TODAY)
@@ -184,7 +188,7 @@ class Pass(unittest.TestCase):
         self.assertFalse(seen["leftover"])
         self.assertFalse(Path(seen["output"]).exists())
         removed = [call.args[0] for call in docker.call_args_list if call.args[0][:2] == ["docker", "rm"]]
-        self.assertEqual(removed, [["docker", "rm", "trade-live-compare-run-a-1a2b"]])
+        self.assertEqual(removed, [["docker", "rm", own]])
         self.assertEqual(json.loads((self.root / "runs" / "run-a" / daily.RECORD).read_text())["state"], "done")
 
     def test_a_second_pass_while_one_holds_the_lock_does_nothing(self):

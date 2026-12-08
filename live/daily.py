@@ -44,7 +44,6 @@ WAKE_NS = 30 * 60 * 10**9  # after the market's daily import round (market/follo
 MEMORY = "2g"  # a wallet replay's or Paper comparison's child container; a daily one's grows with its runs' age (#5028)
 CPUS = "1"
 LISTED = 20
-STAGE_PREFIX = "trade-live-compare-"
 CONTAINER_MARK = Path("/.dockerenv")
 
 
@@ -214,14 +213,16 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
 
 # The comparison container
 
-def _clean() -> None:
-    """Under the lock: the stage containers a stopped comparison left."""
+def _clean(root: Path) -> None:
+    """Under the lock: the stage containers a stopped comparison of this root left."""
+    from live import compare
+    prefix = compare.stage_prefix(root)
     try:
-        names = subprocess.run(["docker", "ps", "--all", "--filter", f"name=^{STAGE_PREFIX}", "--filter",
+        names = subprocess.run(["docker", "ps", "--all", "--filter", f"name=^{prefix}", "--filter",
                                 "status=exited", "--filter", "status=created", "--format", "{{.Names}}"],
                                capture_output=True, text=True, timeout=60, check=True).stdout.split()
         for name in names:
-            if name.startswith(STAGE_PREFIX):
+            if name.startswith(prefix):
                 subprocess.run(["docker", "rm", name], capture_output=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
@@ -323,7 +324,7 @@ def run(root: Path, market_root: Path, today: str, blocked: str | None = None) -
         if blocked is not None:
             each(root / TMP)  # never written: a blocked day replays nothing
         else:
-            _clean()
+            _clean(root)
             with working(root, TMP, "day-") as attempt:
                 each(attempt)
     return {"state": "done", "runs": found}

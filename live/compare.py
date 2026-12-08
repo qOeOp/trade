@@ -53,6 +53,17 @@ ORDER_EVENTS = "order_events.jsonl.gz"
 # how the run's path behaved, never that Live and the replay agree.
 DEMO_NOTE = "Binance Demo Trading: its prices and funding are not the archive's; this is no evidence of consistency"
 
+def root_key(root: Path) -> str:
+    """A Live root's part of its replays' stage container names: Docker names are global to the host, so another
+    Live root's replays never share them (#4998)."""
+    return hashlib.sha256(str(root).encode()).hexdigest()[:10]
+
+
+def stage_prefix(root: Path) -> str:
+    """What the names of a Live root's comparison stage containers start with."""
+    return f"trade-live-compare-{root_key(root)}-"
+
+
 def _rows(path: Path) -> Iterator[dict]:
     if not path.is_file():
         return
@@ -363,7 +374,7 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
-        f"trade-live-compare-{run_id}-{secrets.token_hex(4)}", timeout)
+        f"{stage_prefix(root)}{run_id}-{secrets.token_hex(4)}", timeout)
     environment = manifest["config"]["environment"]
     result = {"format": shared.FORMAT, "kind": "live", "run_id": run_id, "environment": environment,
               "note": DEMO_NOTE if environment == "demo" else None, "candidate": manifest["candidate"],

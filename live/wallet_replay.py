@@ -87,13 +87,16 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
     `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
     from ledger import metrics, strategies
-    from replay import entry, rerun
+    from replay import entry, rerun, seams
     from report import runs as report_runs
     starting_balance = balance(starting_balance)
     profile = db.LedgerProfile.from_json(state.read(research_ledger))
     with state.existing(Path(root).expanduser().absolute()) as root:
         pass  # the account lock is never held through a replay, which a STOP would wait behind (#3915)
     with state.lock(root / LOCK), daily.working(root, TMP, "wallet-") as attempt:
+        name = stage_name(root)
+        for stage in ("native", "audit"):  # under the lock only a killed attempt of this root left them (#4998)
+            seams.current.stop(f"{name}-{stage}")
         with db.read_as_of(profile, research_at) as reader:
             stored = metrics.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
@@ -107,7 +110,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
                   if isinstance(contracts, list) and contracts and type(fills) is int else None)
         replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
-                                           attempt / "replay", "trade-live-wallet-stage",
+                                           attempt / "replay", name,
                                            research=profile, memory=memory)
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
@@ -115,6 +118,13 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
             headline = None
         return {"trial_id": trial_id, "starting_balance_usdt": starting_balance, "status": replayed["status"],
                 "problems": replayed["problems"], "market_day": recorded.get("market_day"), "headline": headline}
+
+
+def stage_name(root: Path) -> str:
+    """What a Live root's wallet replay names its stage containers after: Docker names are global to the host, so
+    two roots never share it, and one root's replays take turns under its lock."""
+    from live import compare
+    return f"trade-live-wallet-{compare.root_key(root)}"
 
 
 def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:
