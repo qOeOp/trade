@@ -358,9 +358,13 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
 
 ## Decisions and measurements
 
-- Only 1-minute LAST and MARK are stored; every other timeframe would be a second copy that can
-  disagree. Fees, margins, instrument IDs and listing dates are not stored: they are exporter
-  assumptions recorded in the receipt or are derived.
+- The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
+  receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
+  that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
+  hashes) is never stored. Caches today: inferred quotes, universe members.
+- Binance's own higher-period klines are to replace the daily bars the export derives from minutes.
+- Fees, margins, instrument IDs and listing dates are not stored: they are exporter assumptions
+  recorded in the receipt or are derived.
 - The pinned Nautilus has no Python writer for `FundingRateUpdate`: the exporter writes the Catalog's
   own layout for it, which `ParquetDataCatalog.query` reads; status and close events go through the
   Catalog's writers, and the runner's count check ([`engine/README.md`](../engine/README.md)) covers both. Recheck them
