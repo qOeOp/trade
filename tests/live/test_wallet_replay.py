@@ -86,25 +86,37 @@ class WalletReplayTests(unittest.TestCase):
         first.join(5)
         self.assertEqual(len(replays.view(KEY)), 1)
 
-    def test_a_sealed_run_with_a_lifecycle_bundle_reads_it_from_the_research_ledger(self):
+    def replay_one(self, root, events):
         from contextlib import nullcontext
-        from pathlib import Path
-        import tempfile
         from ledger import db, metrics, strategies
         from live import daily, state
-        from replay import entry
-        profile, root = object(), Path(tempfile.mkdtemp())
+        from replay import entry, seams
+        profile = object()
+
+        def replayed(*args, **kwargs):
+            events.append(("replay", args[7]))
+            raise RuntimeError
+        stops = seams.Seams(container_command=seams.DEFAULT.container_command, run=seams.DEFAULT.run,
+                            stop=lambda name: events.append(("stop", name)), watch=seams.DEFAULT.watch)
         with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: profile), \
-                patch.object(state, "existing", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
+                patch.object(state, "existing", nullcontext), \
+                patch.object(state, "lock", lambda path: (events.append(("lock", path.name)), nullcontext())[1]), \
                 patch.object(daily, "working", lambda *_: nullcontext(root)), \
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
                 patch.object(metrics, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
                 patch.object(wallet_replay, "runner_argv",
                              lambda *_: ({"market_day": "2026-01-01"}, ["--lifecycle-bundle", "lifecycle-2026-01-01"])), \
-                patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
+                patch.object(seams, "current", stops), \
+                patch.object(entry, "replay_unrecorded", side_effect=replayed) as replay:
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
+        return profile, replay
+
+    def test_a_sealed_run_with_a_lifecycle_bundle_reads_it_from_the_research_ledger(self):
+        from pathlib import Path
+        import tempfile
+        profile, replayed = self.replay_one(Path(tempfile.mkdtemp()), [])
         self.assertIs(replayed.call_args.kwargs["research"], profile)
         from registration import seams
         self.assertEqual(replayed.call_args.args[0].get("name"), "live")  # the export reads its name (#5026)
@@ -117,7 +129,8 @@ class WalletReplayTests(unittest.TestCase):
         import tempfile
         from ledger import db, metrics, strategies
         from live import daily, state
-        from replay import entry, rerun
+        from dataclasses import replace
+        from replay import entry, rerun, seams as replay_seams
         from shared import clock
         root = Path(tempfile.mkdtemp())
         window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
@@ -131,6 +144,7 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01",
                                                                       "symbols": ["AUSDT", "BUSDT"]},  # a pool's, too
                                                                      ["--universe", "pool", "--leverage", "3"])), \
+                patch.object(replay_seams, "current", replace(replay_seams.DEFAULT, stop=lambda name: None)), \
                 patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
             with self.assertRaises(RuntimeError):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
@@ -138,6 +152,18 @@ class WalletReplayTests(unittest.TestCase):
         self.assertEqual(replayed.call_args.kwargs["memory"],
                          rerun.stage_memory(2, clock.moment_ns(window["input_start"]),
                                               clock.moment_ns(window["trade_end"]), 40))
+
+    def test_under_its_lock_a_root_removes_its_own_leftover_stages_and_no_other_roots(self):
+        from pathlib import Path
+        import tempfile
+        first, second = [], []
+        self.replay_one(Path(tempfile.mkdtemp()), first)
+        self.replay_one(Path(tempfile.mkdtemp()), second)
+        name = first[-1][1]
+        self.assertEqual(first, [("lock", wallet_replay.LOCK), ("stop", f"{name}-native"), ("stop", f"{name}-audit"),
+                                 ("replay", name)])
+        self.assertNotEqual(second[-1][1], name)  # Docker names are global to the host
+        self.assertEqual(wallet_replay.stage_name(Path("live")), wallet_replay.stage_name(Path("live").absolute()))
 
     def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
         from pathlib import Path
