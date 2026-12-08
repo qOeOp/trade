@@ -8,6 +8,7 @@ traceback.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 
 FAILURES = "runtime_failures.jsonl"
@@ -25,3 +26,11 @@ def failure_records(data: bytes | None) -> list[dict]:
         if isinstance(value, dict) and isinstance(value.get("count"), int):
             found.append(value)
     return found
+
+
+def read_failures(path: Path) -> list[dict]:
+    """The records of the runtime_failures.jsonl at `path`; none before the runner writes one."""
+    try:
+        return failure_records(path.read_bytes())
+    except FileNotFoundError:
+        return []

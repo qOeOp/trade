@@ -42,7 +42,7 @@ from engine.config import ACCOUNT_CONTRACT, SYMBOL, instrument_id
 from ledger import db, paper as records, run_journal, server
 from shared.http import Server, body_length, encode, send_json, trusted
 from shared.errors import Refusal
-from shared.failures import FAILURES, failure_records
+from shared.failures import FAILURES, failure_records, read_failures
 from shared import profiles
 from shared.refusals import refuse
 from paper import compare, memory, runs
@@ -144,13 +144,6 @@ def unprotected(lines: list[dict], since: int | None) -> list[dict]:
                 line.get("type") == "PositionClosed" or not run_journal.signed_quantity(line)):
             del found[key]
     return list(found.values())
-
-
-def _read_bytes(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except FileNotFoundError:
-        return None
 
 
 def equity_tail(sent: list | None, readings: dict) -> dict:
@@ -477,10 +470,9 @@ class Daemon:
                 journal = self.journal(run["paper_id"])
                 run["readings"] = readings(run, journal)
                 directory = runs.run_dir(self.profile, run["paper_id"]) / "out"
-                failures = _read_bytes(directory / FAILURES)
                 run["readings"]["held"] = held(directory)
                 # How often the strategy raised so far; the runner rewrites the file at each power of two.
-                run["readings"]["exceptions"] = sum(item["count"] for item in failure_records(failures))
+                run["readings"]["exceptions"] = sum(item["count"] for item in read_failures(directory / FAILURES))
                 # Whether an interruption can resume it: the runner's own verdict on its `started` line
                 # (engine.paper_session.declares_recovery); None before that line.
                 run["recovery_declared"] = journal.derived("recovery_declared", compare.recovery_declared)
@@ -732,7 +724,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                         modified = (directory / FAILURES).stat().st_mtime
                         if modified != failures_seen:
                             failures_seen = modified
-                            self.send_event("failures", failure_records(_read_bytes(directory / FAILURES)))
+                            self.send_event("failures", read_failures(directory / FAILURES))
                     except FileNotFoundError:
                         pass
                     if time.monotonic() - beat > HEARTBEAT_SECONDS:
