@@ -98,7 +98,7 @@ def runner_inputs(runner_argv: list[str]) -> dict:
     except ValueError as exc:
         raise refuse("WINDOW_INVALID", f"runner arguments: {exc}", expected="UTC as YYYY-MM-DDTHH:MM:SSZ") from exc
     window = {"start": start, "trade_start": start if trade_start is None else trade_start, "end": end}
-    if None not in window.values() and not window["start"] <= window["trade_start"] < window["end"]:
+    if start is not None and end is not None and not start <= (trade_start or start) < end:
         raise refuse("WINDOW_INVALID", "runner arguments: the window needs --start <= --trade-start < --end",
                      missing=("--start", "--trade-start", "--end"), expected="--start <= --trade-start < --end")
     selection: dict[str, list[str] | bool] = {"symbols": list(known.symbols)} if known.symbols else {"universe": True}
