@@ -61,8 +61,8 @@ export cache key is under [Decisions and measurements](#decisions-and-measuremen
 
 On this deployment the active market is `$TRADE_DATA/market`, a host directory compose mounts read-write into
 market-import, its only writer, and read-only into paper and ide; the host's command line reads it directly
-(`deploy/README.md`). The directory has no copy: bars, funding, members, metrics, aggTrades and quotes are
-recomputed from the Binance archives by the same code and terms are observed anew. `deploy/README.md` has what
+(`deploy/README.md`). The directory has no copy: its code fetches and rebuilds it, and terms are observed
+anew. `deploy/README.md` has what
 that costs.
 
 - **Universe** (`usdt-perp-listed30d-v2`): USDT perpetuals of coins; index contracts
