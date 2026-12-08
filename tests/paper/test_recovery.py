@@ -207,6 +207,9 @@ class LifecycleLockTests(unittest.TestCase):
             finally:
                 holder.rows("SELECT RELEASE_LOCK(%s)", (recovery.lock_name(self.profile),))
         self.assertEqual(caught.exception.code, "PAPER_LIFECYCLE_BUSY")
+        # A connection the server dropped while the operation ran released the lock with it: the operation still ends.
+        with recovery.operation(self.profile, "paper-compare-1") as conn:
+            self.service.sql(self.profile, f"KILL {int(conn.rows('SELECT CONNECTION_ID()')[0][0])}")
 
     def test_lifecycle_lock_is_server_wide_and_nested_operations_do_not_deadlock(self):
         entered, release, second = threading.Event(), threading.Event(), threading.Event()
