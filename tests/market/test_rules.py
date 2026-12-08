@@ -86,6 +86,18 @@ class SourceTests(unittest.TestCase):
         assert_refused(self, "SOURCE_SHAPE", sources.monthly_archives, self.cache, "klines", "BTCUSDT", "1m",
                        ["2025-3"])
 
+    def test_an_archive_listed_without_its_checksum_is_not_published(self):
+        # XVGUSDT's markPriceKlines of 2025-01-06: the zip answers, its .CHECKSUM 404.
+        self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-02", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-01", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-02", minutes(T0, T0 + 3 * MINUTE))
+        self.exchange.unchecked |= {key for key in self.exchange.archives if "2025-03-02" in key or "2025-02." in key}
+        months = ["2024-12", "2025-01", "2025-02", "2025-03"]  # more than three: found by one listing
+        self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", months)), ["2025-03"])
+        self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", ["2025-02"])), [])
+        self.assertEqual(list(sources.daily_archives(self.cache, "klines", "BTCUSDT", ["2025-03-01", "2025-03-02"])),
+                         ["2025-03-01"])
+
     def test_a_listing_entry_without_a_key_refuses(self):
         months = ["2024-12", "2025-01", "2025-02", "2025-03"]  # more than three: found by one listing
         self.assertEqual(list(sources.monthly_archives(self.cache, "klines", "BTCUSDT", "1m", months)), ["2025-03"])

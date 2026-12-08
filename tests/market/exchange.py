@@ -86,6 +86,7 @@ class Exchange:
 
     def __init__(self, server_time: int):
         self.archives: dict[str, bytes] = {}
+        self.unchecked: set[str] = set()  # archives Binance lists without their .CHECKSUM
         self.info: list[dict] = []
         self.rest: dict[tuple[str, str], list[tuple]] = {}
         self.funding: dict[str, list[tuple[int, str]]] = {}
@@ -135,7 +136,7 @@ class Exchange:
             key = urllib.parse.unquote(url[len(sources.ARCHIVE):])
             if key.endswith(".CHECKSUM"):
                 body = self.archives.get(key.removesuffix(".CHECKSUM"))
-                if body is None:
+                if body is None or key.removesuffix(".CHECKSUM") in self.unchecked:
                     raise sources._NotPublished(url)
                 return f"{hashlib.sha256(body).hexdigest()}  {key.rsplit('/', 1)[1]}\n".encode()
             if key not in self.archives:
@@ -144,8 +145,8 @@ class Exchange:
         if url.startswith(sources.LISTING):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
             prefix = query.get("prefix", [""])[0]
-            keys = "".join(f"<Contents><Key>{key}</Key></Contents>" for key in sorted(self.archives)
-                           if key.startswith(prefix))
+            listed = {*self.archives, *(key + ".CHECKSUM" for key in self.archives if key not in self.unchecked)}
+            keys = "".join(f"<Contents><Key>{key}</Key></Contents>" for key in sorted(listed) if key.startswith(prefix))
             return (f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{keys}'
                     "<IsTruncated>false</IsTruncated></ListBucketResult>").encode()
         parts = urllib.parse.urlsplit(url)

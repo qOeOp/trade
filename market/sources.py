@@ -298,6 +298,13 @@ def _check_series(kind: str, symbol: str, interval: str | None) -> None:
     check_symbol(symbol)
 
 
+def _published_zips(listed: list[str]) -> list[str]:
+    """The zips of a listing published with their .CHECKSUM: Binance sometimes lists a zip whose checksum answers 404,
+    which a fetch by name counts as unpublished too."""
+    held = set(listed)
+    return [key for key in listed if key.endswith(".zip") and key + ".CHECKSUM" in held]
+
+
 def monthly_archives(cache_root: Path, kind: str, symbol: str, interval: str | None,
                      months: list[str]) -> dict[str, Path]:
     """market.monthly_archives: {month: verified path} for the published monthly archives among `months`.
@@ -311,7 +318,7 @@ def monthly_archives(cache_root: Path, kind: str, symbol: str, interval: str | N
     stem = _stem("monthly", kind, symbol, interval)
     if len(months) > 3:
         listed, _ = _listing(stem, delimiter=None)
-        out = {period(key) for key in listed if key.endswith(".zip")}
+        out = {period(key) for key in _published_zips(listed)}
         wanted = [month for month in months if month in out]
         return dict(zip(wanted, fetch_all(cache_root, [f"{stem}{month}.zip" for month in wanted]), strict=True))
     found = {month: published(cache_root, f"{stem}{month}.zip") for month in months}
@@ -327,7 +334,7 @@ def daily_archives(cache_root: Path, kind: str, symbol: str, days: list[str], in
     keys = []
     for month in sorted({day[:7] for day in wanted}):
         listed, _ = _listing(stem + month, delimiter=None)
-        keys += [key for key in listed if key.endswith(".zip") and period(key) in wanted]
+        keys += [key for key in _published_zips(listed) if period(key) in wanted]
     keys = sorted(set(keys))
     return dict(zip([period(key) for key in keys], fetch_all(cache_root, keys), strict=True))
 
