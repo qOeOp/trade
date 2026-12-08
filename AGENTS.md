@@ -77,12 +77,15 @@ Tests, demos and engineering trials of product code write only to an isolated Do
 ## Where things go
 
 - Persistent research data lives only in the Dolt ledger (with its `dolt_backup` copy and its public
-  DoltHub copy) and, for market data, the market directory (no copy: it is recomputed from Binance's
-  public archives when lost). The ledger is public, and both hold only what a replay cannot give
-  back (`docs/rd/design-ledger.zh.mdx` lists the kinds); of a third-party video, only its identity,
-  hashes and quoted excerpts. Store each fact once and never what stored data derives. Everything
-  else (drafts, exploratory scripts, replay outputs and native reports, media, derived reports) is a
-  working copy in `/tmp`.
+  DoltHub copy) and, for market data, the market directory (no copy: its code fetches and rebuilds
+  it). The ledger is public and holds only what a replay cannot give back
+  (`docs/rd/design-ledger.zh.mdx` lists the kinds); of a third-party video, only its identity, hashes
+  and quoted excerpts. In the ledger, store each fact once and never what stored data derives.
+  The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
+  receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
+  that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
+  hashes) is never stored. Everything else (drafts, exploratory scripts, replay outputs and native
+  reports, media, derived reports) is a working copy in `/tmp`.
 - Execution records are not research data: the remote host's `paper` database and Live's private
   root never reach the ledger, DoltHub or Git.
 - Write to the ledger only through the command line `python -m cli.main` (its `replay` commands

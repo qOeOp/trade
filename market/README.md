@@ -61,8 +61,8 @@ export cache key is under [Decisions and measurements](#decisions-and-measuremen
 
 On this deployment the active market is `$TRADE_DATA/market`, a host directory compose mounts read-write into
 market-import, its only writer, and read-only into paper and ide; the host's command line reads it directly
-(`deploy/README.md`). The directory has no copy: bars, funding, members, metrics, aggTrades and quotes are
-recomputed from the Binance archives by the same code and terms are observed anew. `deploy/README.md` has what
+(`deploy/README.md`). The directory has no copy: its code fetches and rebuilds it, and terms are observed
+anew. `deploy/README.md` has what
 that costs.
 
 - **Universe** (`usdt-perp-listed30d-v2`): USDT perpetuals of coins; index contracts
@@ -358,9 +358,13 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
 
 ## Decisions and measurements
 
-- Only 1-minute LAST and MARK are stored; every other timeframe would be a second copy that can
-  disagree. Fees, margins, instrument IDs and listing dates are not stored: they are exporter
-  assumptions recorded in the receipt or are derived.
+- The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
+  receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
+  that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
+  hashes) is never stored. Caches today: inferred quotes, universe members.
+- Binance's own higher-period klines are to replace the daily bars the export derives from minutes.
+- Fees, margins, instrument IDs and listing dates are not stored: they are exporter assumptions
+  recorded in the receipt or are derived.
 - The pinned Nautilus has no Python writer for `FundingRateUpdate`: the exporter writes the Catalog's
   own layout for it, which `ParquetDataCatalog.query` reads; status and close events go through the
   Catalog's writers, and the runner's count check ([`engine/README.md`](../engine/README.md)) covers both. Recheck them
