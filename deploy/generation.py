@@ -391,6 +391,9 @@ class Generation:
         wanted = version(self.host.docker, service, base)
         where = self.where(service)
         how = place(where, wanted)
+        if how == "unpublished":  # its line, so whether a schema change is a new line's, is known once it has
+            self.wait(sha, "mirror", "the mirror has not fetched main yet.")
+            return True
         if found and how != "cutover":
             named = " and ".join(sorted(found))
             self.wait(sha, "schema", f"it reads another schema generation of {named} within the host's line "
@@ -399,9 +402,6 @@ class Generation:
             return True
         if how == "same":
             return False
-        if how == "unpublished":
-            self.wait(sha, "mirror", "the mirror has not fetched main yet.")
-            return True
         print(f"Version {target['revision']} publishes a ledger of line {wanted['line']} on main of {base}; the host's "
               f"ledger is of line {where.get('line') or '?'} and tracks {', '.join(where['tracked'])}: {how}",
               flush=True)

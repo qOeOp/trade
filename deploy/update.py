@@ -288,7 +288,10 @@ class Cutover:
                 raise RuntimeError("the ledger has not published to main; publish it (`ledger publish`) and update "
                                    "again")
         self.line = where.get("line")
-        if found and how != "cutover":
+        if found and how == "unpublished":  # --check: its line is known once an update publishes it
+            print(f"Version {self.sha} reads another schema generation of {' and '.join(sorted(found))}; whether that "
+                  "needs a new line is checked once the ledger has published")
+        elif found and how != "cutover":
             raise RuntimeError(f"version {self.sha} reads another schema generation of {' and '.join(sorted(found))} "
                                f"within this ledger's line {self.wanted['line']}; a schema change needs a new line (a "
                                "new minor version before 1.0). Nothing was changed")
