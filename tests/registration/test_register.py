@@ -231,7 +231,7 @@ class RegisterTests(unittest.TestCase):
             "retry_of not a registration_id": self.derived(retry_of="registration-1"),
         }
         for label, body in cases.items():
-            with self.subTest(label=label):
+            with self.subTest(label=label), self.body_first():  # the lineage too, before the export (#4962)
                 self.assertEqual(self.code(body), "REGISTRATION_INVALID")
         self.assertEqual(self.code(self.derived(retry_of=999_999)), "REGISTRATION_UNKNOWN")
         other = self.world.publish("another change", difference="cap volume at 6%")
@@ -239,7 +239,10 @@ class RegisterTests(unittest.TestCase):
                          "LINEAGE_MISMATCH", "one registration tests one change")
         self.assertEqual(self.code(self.derived(grid=[self.child["candidate"], "rsi@1"])), "LINEAGE_MISMATCH",
                          "one registration has one parent")
-        self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
+        with self.body_first():
+            self.assertEqual(self.code(self.derived(control_trial_id=999)), "RUN_NOT_PASSED")
+            self.assertEqual(self.code(self.derived(prechecks={self.child["candidate"]: 999_999})),
+                             "SOURCE_PRECHECK_REQUIRED", "a cited review the ledger lacks is refused before the export")
 
     def test_a_grid_checks_every_source_against_one_read_of_the_failed_code(self):
         """#4282: the failed reviews' sources are read and parsed once per registration, not once per grid source."""
