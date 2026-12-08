@@ -65,18 +65,20 @@ def live_age(since: str | None, created: str | None, now_ns: int) -> int | None:
     return max(0, now_ns - start) // DAY_NS + 1
 
 
-def live_reserve(live_runners: list[tuple[int, str | None, str | None]], now_ns: int) -> int:
-    """What a Live daily comparison takes in MiB while any of these Live runners (limit, trade.live.since,
-    trade.live.created) runs: its child for the longest replay (an unreadable one LIVE_UNKNOWN_DAYS) and its stage."""
+def live_reserve(live_runners: list[tuple[int, dict]], now_ns: int) -> tuple[int, bool]:
+    """(what a Live daily comparison takes in MiB while any of these Live runners (limit, Docker labels) runs: its
+    child for the longest replay and its stage; whether a runner's labels could not be read, counting
+    LIVE_UNKNOWN_DAYS)."""
     if not live_runners:
-        return 0
-    contracts = max(0, max(item[0] for item in live_runners) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
-    days = max(LIVE_UNKNOWN_DAYS if (age := live_age(since, created, now_ns)) is None else age
-               for _, since, created in live_runners)
-    child = container.compare_child_mib(days)
+        return 0, False
+    contracts = max(0, max(limit for limit, _ in live_runners) - RUNNER_BASE_MIB) // RUNNER_PER_CONTRACT_MIB
+    ages = [live_age(labels.get("trade.live.since"), labels.get("trade.live.created"), now_ns)
+            for _, labels in live_runners]
+    days = max(LIVE_UNKNOWN_DAYS if age is None else age for age in ages)
     months = max(LIVE_COMPARE_MONTHS, -(-days // 30) + 1)
     stage = container.stage_peak(contracts, months * contracts, 0) // 2**20
-    return -(-(child + int(SAFETY * stage)) // RUNNER_STEP_MIB) * RUNNER_STEP_MIB
+    need = container.compare_child_mib(days) + int(SAFETY * stage)
+    return -(-need // RUNNER_STEP_MIB) * RUNNER_STEP_MIB, None in ages
 
 
 def shortfall(need: int, state: dict) -> str | None:
