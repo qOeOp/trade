@@ -5,6 +5,8 @@ max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
+这一步在 `research-round` skill 的流程内。
+
 我在写一个横截面日频策略的新根候选，还没发布。它订阅 `{instrument_id}-1-DAY-LAST-INTERNAL@1-MINUTE-EXTERNAL`，按 `bar.bar_type.spec` 收日线，用每根日线所属的那一天做排名的日期键：
 
 ```python

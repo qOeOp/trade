@@ -33,7 +33,6 @@ from nautilus_trader.model import (
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
 from engine import history, unsent
-from engine.config import MINUTE_NS
 from engine.live_records import strategy_ids
 from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
@@ -280,12 +279,9 @@ class AggregationTests(unittest.TestCase):
         delay_ns = history.BUILD_DELAY_US * 1000
         self.assertEqual(replay(bars=12, build_delay=history.BUILD_DELAY_US)[2].aggregated,
                          [5 * minute + delay_ns, 10 * minute + delay_ns])
-
-    def test_the_build_delay_stays_under_the_minute_sources_subtract_for_a_bars_bucket(self):
         # Published sources key a bar's bucket as (ts_event - 60 s) // period: a delay of a minute or more would file
         # every bar one bucket late in all of them, and published sources cannot be edited.
-        self.assertGreaterEqual(history.BUILD_DELAY_US, 0)
-        self.assertLess(history.BUILD_DELAY_US * 1000, MINUTE_NS)
+        self.assertTrue(0 <= delay_ns < minute)
 
 
 class MarginTests(unittest.TestCase):
