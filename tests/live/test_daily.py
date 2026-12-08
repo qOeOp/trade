@@ -123,6 +123,12 @@ class Daily(unittest.TestCase):
         self.results = {}
         record = self.day("2026-11-15")
         self.assertEqual((record["state"], record["failures"]), ("done", 0))
+        self.results = {1: state.fail("LIVE_IDENTITY_CHANGED", "changed")}
+        self.assertEqual(self.day("2026-11-16")["failures"], 1)
+        self.results = {1: refuse("COMPARE_UNCOVERED", "not yet")}  # the next day's first try is before its import
+        self.assertEqual(self.day("2026-11-17")["state"], "waiting")
+        self.results = {1: state.fail("LIVE_IDENTITY_CHANGED", "changed")}
+        self.assertEqual(self.day("2026-11-17")["failures"], 2)  # a wait between failures keeps the count (#4999)
 
     def test_a_decision_already_reported_is_not_reported_again(self):
         late = {"at": "late", "at_ns": clock.day_ns(date.fromisoformat("2026-11-12")) + DAY // 2, "class": "replay_only"}
