@@ -6,8 +6,10 @@ bar table's scales. A kline is imported once the market holds the contract's min
 one-minute LAST bars bound what is imported, so a kline's market day is its minutes'. Sources are stitched as the
 minutes are (monthly archive, daily archive, public REST; market.stitch_series).
 
-Each kline whose bucket holds every minute is checked against those minutes (market.derive_bars): a different open,
-high, low or close is a source error and refuses the contract's month (SOURCE_CONFLICT). Volume is not compared:
+Each kline whose bucket holds every minute is checked against those minutes (market.derive_bars). One with a different
+open, high, low or close is public REST's, which Paper's and Live's warm-up reads (#5095: on Binance incident days the
+archives hold placeholders, and REST's kline is sometimes built from part of the trades its own minutes hold; the import
+counts those); with no REST kline it is a source error that refuses the contract's month (SOURCE_CONFLICT). Volume is not compared:
 Binance's own archives disagree on it on a few days (docs/plans/venue-klines-20261208.zh.md, 2). A kline over missing
 minutes is stored unchecked and counted.
 
@@ -127,12 +129,17 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         if low >= end:
             kept.append(own)
             report["intervals"][interval] = {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
-                                             "missing": 0}
+                                             "missing": 0, "unlike_minutes": 0}
             continue
         table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, False, False, interval)
         bars, _ = store.bar_rows(table, symbol, "LAST") if table.num_rows else (store._empty_bars(), 0)
+
+        def rest(a: int, b: int, interval: str = interval) -> dict[str, np.ndarray]:
+            answered = series._rest("LAST", symbol, a, b, False, interval)
+            return store.bar_rows(answered, symbol, "LAST")[0] if answered.num_rows else store._empty_bars()
+        reading = check(label, interval, bars, minutes, step, rest)
+        used = {**used, "rest": used.get("rest", 0) + reading.pop("settled")}
         _same_as_stored(label, interval, own, bars)
-        reading = check(label, interval, bars, minutes, step)
         new = int(np.count_nonzero(bars["ts_open"] > (pc.max(own.column("ts_open")).as_py() if own.num_rows else -1)))
         kept.append(_rows(symbol, interval, bars))
         report["intervals"][interval] = {"rows": new, **reading, "source_rows": used}
@@ -140,7 +147,9 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
     if report["rows"]:
         merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in files.KLINE.key]).combine_chunks()
         files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
-    log(f"{label}: {report['rows']} klines of {', '.join(intervals)}")
+    unlike = sum(reading["unlike_minutes"] for reading in report["intervals"].values())
+    log(f"{label}: {report['rows']} klines of {', '.join(intervals)}"
+        + (f", {unlike} of them public REST's unlike the minutes" if unlike else ""))
     return report
 
 
@@ -157,9 +166,15 @@ def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np
 
 
 def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray],
-          step: int) -> dict:
+          step: int, rest=None) -> dict:
     """Readings of the klines against the stored minutes; SOURCE_CONFLICT when a kline whose bucket holds every minute
-    has another open, high, low or close than those minutes give (market.derive_bars). Volume is not compared."""
+    has another open, high, low or close than those minutes give (market.derive_bars). Volume is not compared.
+
+    `rest(start_ms, end_ms)`: public REST's klines of the interval. An archive kline that differs is replaced in
+    `klines` by REST's, SOURCE_CONFLICT only when REST holds none (#5095: on Binance incident days the archives of
+    longer intervals hold the placeholders the minute archives held; REST gives what Paper's and Live's warm-up
+    reads). `settled` counts them, `unlike_minutes` those of them whose REST kline still differs from the minutes:
+    on some of those days Binance's REST kline is built from part of the trades its own minutes hold."""
     derived = series.derive_bars(minutes, step)
     opens = series.buckets(np.asarray(minutes["ts_open"], np.int64), step)
     counts = dict(zip(*np.unique(opens, return_counts=True), strict=True))
@@ -177,13 +192,34 @@ def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dic
         checked += 1
         if any(int(klines[name][k]) != int(derived[name][i]) for name in PRICES):
             differs.append(ts)
+    settled, unlike = 0, 0
+    if differs and rest is not None:
+        runs: list[list[int]] = []
+        for opened in differs:
+            if runs and runs[-1][1] == opened:
+                runs[-1][1] = opened + step
+            else:
+                runs.append([opened, opened + step])
+        wanted, answered = set(differs), {}
+        for a, b in runs:
+            found = rest(a, b)
+            answered.update({int(ts): {name: int(found[name][k]) for name in series.COLUMNS}
+                             for k, ts in enumerate(found["ts_open"].tolist()) if int(ts) in wanted})
+        rows = {int(ts): k for k, ts in enumerate(klines["ts_open"].tolist())}
+        for ts, row in answered.items():
+            for name in series.COLUMNS:
+                klines[name][rows[ts]] = row[name]
+            settled += 1
+            unlike += any(row[name] != int(derived[name][index[ts]]) for name in PRICES)
+        differs = [ts for ts in differs if ts not in answered]
     if differs:
         raise refuse("SOURCE_CONFLICT", f"{label} {interval}: Binance's klines differ in price from the stored minutes at "
                                         f"open_time {differs[:5]}", missing=(label, *map(str, differs[:5])))
     held_klines = set(klines["ts_open"].tolist())
     missing = sum(1 for ts in derived["ts_open"].tolist() if ts not in held_klines
                   and ts + step <= int(minutes["ts_open"][-1]) + MINUTE)
-    return {"checked": checked, "unchecked": unchecked, "without_minutes": without, "missing": missing}
+    return {"checked": checked, "unchecked": unchecked, "without_minutes": without, "missing": missing,
+            "settled": settled, "unlike_minutes": unlike}
 
 
 def _rows(symbol: str, interval: str, bars: dict[str, np.ndarray]) -> pa.Table:

@@ -91,15 +91,19 @@ that costs.
   the declared histories (docs/plans/venue-klines-20261208.zh.md). `market import-klines --month
   YYYY-MM --intervals 15m 1h ...` imports a month's klines of the named intervals through each contract's stored
   minutes, from the same sources as the minutes. Each kline whose bucket holds every minute must have the open, high,
-  low and close those minutes give (`SOURCE_CONFLICT` otherwise); volume is not compared (Binance's archives disagree
-  on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
+  low and close those minutes give; an archive kline that does not is public REST's, which Paper's and Live's
+  warm-up reads (#5095: on incident days the longer archives hold the placeholders too, and REST's kline is sometimes
+  built from part of the trades its own minutes hold; the import counts those as `unlike_minutes`), and
+  `SOURCE_CONFLICT` when REST holds none. Volume is not compared (Binance's archives disagree on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
 - **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
   A minute two sources both hold must agree on every field, except a minute the monthly and daily archives
   hold differently: it is public REST's when REST gives one of the two rows (`SOURCE_CONFLICT` when it gives
   neither or cannot answer). Minutes no source holds stay missing and are reported. A placeholder minute is public
   REST's too: a minute at which at least a fifth of the month's liquid contracts (flat in under 1% of their
   minutes) hold a flat zero-volume LAST row in the archives is an exchange incident's, and each contract flat there
-  takes REST's row, whatever the archives agree on (#5096); a contract REST no longer knows keeps the archive's.
+  takes REST's row, whatever the archives agree on (#5096), as does every contract at the minute before and after a
+  run of them, which the archives hold with part of its trades (#5095); a contract REST no longer knows keeps the
+  archive's.
 - **Terms.** exchangeInfo's filters verbatim with the classification, a new row when they change, and nothing
   else. A coin exchangeInfo no longer lists (it left before its first import, or an equity took its symbol) trades on
   `inferred` increments computed at use from its first stored month of LAST minutes: the most decimals any price and
@@ -386,7 +390,7 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   (BTCUSDT's day volume 263,429.955 instead of 299,373.892); on 2023-11-14 the daily archive held five flat
   zero-volume minutes from 11:38 that the monthly archive, the 1h archive and REST hold as trades. Rebuilding
   2023-10 and 2023-11 under this rule took 3 minutes a month for 241 contracts; 2023-10 came out byte-identical
-  and 2023-11 differed in 198 rows, all of 2023-11-10. Stored markets keep those rows until #5095. Klines of a
+  and 2023-11 differed in 198 rows, all of 2023-11-10. The v0.7 cutover builds every market anew (#5095). Klines of a
   longer interval keep the old order (monthly archive, daily archives only where it lacks a day): not measured.
 - Placeholder minutes are found across contracts, before any contract is prepared (#5096). On some incident days
   both 1-minute archives hold minutes with trades as flat zero-volume rows, the same minutes in every contract,
@@ -398,6 +402,13 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
   Rebuilding 2025-01 under this rule (399 contracts, 8 minutes) found 21 placeholder minutes; the file differed
   from the stored one in 7,072 LAST rows, all of 2025-01-14 and 2025-01-29, and 131 of them sampled across 12
   contracts equal REST's.
+- The minute on each side of a placeholder run and the longer klines of incident days are REST's (#5095). Rebuilding
+  2023-11, 2024-10 and 2025-01 under #5091 and #5096 alone, `market import-klines` of 15m to 1d refused 18, 1,492 and
+  990 contract-interval-months: the 1m archives hold the run's neighbours with part of their trades (212 of 231
+  contracts at 2023-11-14 11:38 and 11:42), the longer archives hold the placeholders, and on 2024-10-28 Binance's REST
+  15m to 4h klines are built from part of the trades its own REST minutes hold (1000BONKUSDT 20:15: volume 4,307,924
+  against 26,146,625). With REST's klines stored, 7 stay refused, all of contracts REST no longer knows; 2,780 stored
+  klines differ from the minutes (`unlike_minutes`). The v0.7 cutover builds every market anew.
 - The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,

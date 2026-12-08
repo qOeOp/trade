@@ -67,7 +67,9 @@ DoltHub API token 存到那个文件（之后每一代全自动），或每次�
 - 市场目录的代际是成员规则 `universe.RULE`（目录在 `universe_month.universe_rule` 里记着它）。规则只随新的版本线
   提升（发布工作流把它与两个账本代际一起检查）；归档时，版本自己的代码发现市场目录记的规则不是自己的，就把目录里除
   `lock` 外的内容改名进同一个归档的 `market/`，market import 再按 `TRADE_MARKET_ARGS` 从空重建（#3505，0.6.0 起）。
-  规则未变则不归档、不重建。`TRADE_MARKET_ARGS` 不动：它是部署的范围设置，与代际无关。
+  规则未变则不归档、不重建；例外是 `files.REBUILT_LINE` 指定的那条版本线：它的导入会把已存月份存成不同的数据（0.7：1 分钟
+  K 线两份归档都读、由 REST 裁决，#5091、#5096），切到这条线时不论规则都重建（#5095）。跳过这条线的部署保留旧市场。
+  `TRADE_MARKET_ARGS` 不动：它是部署的范围设置，与代际无关。
 
 ### 发布工作流（`.github/scripts/release-generation.py`）
 

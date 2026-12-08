@@ -222,13 +222,27 @@ class StitchTests(unittest.TestCase):
                        False, True)
         placeholder, quiet = [row[0] for row in march if row[5] == "0" and row[0] >= T0 + DAY][:2]
         traded = (placeholder, "100.10", "100.40", "100.00", "100.20", "3.5", placeholder + MINUTE - 1, "0")
-        self.exchange.rest[("LAST", "BTCUSDT")] = [traded if row[0] == placeholder else row for row in march]
+        after = placeholder + MINUTE  # the archives hold the minute after a run with part of its trades
+        partial = {row[0]: row for row in march}[after]
+        self.exchange.rest[("LAST", "BTCUSDT")] = [traded if row[0] == placeholder else
+                                                   (*row[:5], "7.0", *row[6:]) if row[0] == after else row
+                                                   for row in march]
         table, gaps, used = series.stitch_series(self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY, False, True,
-                                                 placeholders=np.array([placeholder, T0 + DAY + 3 * MINUTE]))
+                                                 placeholders=np.array([placeholder]))
         rows = {row["open_time"]: row for row in table.to_pylist()}
         self.assertEqual((rows[placeholder]["high"], rows[placeholder]["volume"]), ("100.40", "3.5"))
+        self.assertEqual((rows[after]["high"], rows[after]["volume"]), (partial[2], "7.0"))
         self.assertEqual(rows[quiet]["volume"], "0")  # a minute without trades elsewhere stays the archive's
-        self.assertEqual(used["rest"], 16)
+        self.assertEqual(used["rest"], 15 + 3)  # the disagreements, the placeholder and the minute on each side
+        # A run ending at the month's last minute (read from the day before's daily archive) makes its first minute a
+        # neighbour.
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-02-28",
+                             [(T0 - MINUTE, "1.0", "1.0", "1.0", "1.0", "0", T0 - 1, "0")])
+        self.assertIn(T0 - MINUTE, series.flat_minutes(self.cache, "BTCUSDT", T0, T0 + 2 * DAY)["flat"])
+        self.exchange.rest[("LAST", "BTCUSDT")] = [(*row[:5], "9.0", *row[6:]) if row[0] == T0 else row for row in march]
+        table, _, _ = series.stitch_series(self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY, False, True,
+                                           placeholders=np.array([T0 - MINUTE]))
+        self.assertEqual(table["volume"][0].as_py(), "9.0")
         # A delisted contract REST no longer knows keeps the archive's row.
         self.exchange.klines("monthly", "LAST", "GONEUSDT", "2025-03", march)
         table, _, used = series.stitch_series(self.cache, "GONEUSDT", "LAST", T0, T0 + 2 * DAY, False, False,

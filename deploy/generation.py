@@ -20,7 +20,8 @@ workstation all of it (its writer ledger lives there), the release host all but 
 the old line's branch gives back; the Paper database in that volume has no other copy but its backup. Only the newest
 archive stays: the others go once the new generation runs. The market directory (`$TRADE_DATA/market`) goes into
 the same archive, but its lock, only when its members were recorded under another universe rule than the version's
-(market/universe.py RULE, raised only with a new line): market import builds it anew from the deployment's range
+(market/universe.py RULE, raised only with a new line) or the version's line is the one whose import stores held months
+differently (market/files.py REBUILT_LINE): market import builds it anew from the deployment's range
 (`TRADE_MARKET_ARGS`). Otherwise it stays.
 
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the workstation's.
@@ -79,10 +80,10 @@ ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line'
           "'research': db.SCHEMA_VERSION, 'paper': db.PAPER_SCHEMA_VERSION}))")
 # Run in the version's service image with the reader's profile: where the host's ledger publishes (publish.where).
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
-# Run in the version's service image by archiver: the archive, told by the version's own market code whether the
-# market directory's members were recorded under another universe rule (market/files.py recorded_rules).
-ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom market import files, universe\n"
-           "generation.main(sys.argv[1:], lambda root: bool(files.recorded_rules(root) - {universe.RULE}))")
+# Run in the version's service image by archiver: the archive, told by the version's own market code whether its
+# cutover builds the market directory anew (market/files.py stale).
+ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import files, "
+                   "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE))")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
 
@@ -264,8 +265,8 @@ def pruner(data: Path, name: str, service: str) -> list[str]:
 
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
             stale: Callable[[Path], bool] | None = None) -> bool:
-    """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says its members were
-    recorded under another universe rule than this version's (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
+    """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says this version builds
+    it anew (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
     it). Every step can run again after an interruption; a source that is a link, on another file system or already
     archived is refused before anything moves. Whether the market directory went into the archive."""
