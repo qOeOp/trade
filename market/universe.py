@@ -57,10 +57,12 @@ def classify_contract(symbol: str, exchange_info_item: dict | None) -> dict:
     return out(None)
 
 
-def item_of(symbol: str, row: dict) -> dict | None:
-    """The classification input of a stored terms row: None for inferred terms (no exchange metadata)."""
+def item_of(symbol: str, row: dict) -> dict:
+    """The classification input of a stored terms row; a row without one (an `inferred` row a market of an earlier
+    version stored) is CHECK_FAILED."""
     if row["classification"] is None:
-        return None
+        raise refuse("CHECK_FAILED", f"instrument row of {symbol} breaks classification is not null (an inferred row "
+                     "the market no longer stores)", missing=("instrument", symbol))
     found = json.loads(row["classification"])
     quote = found.get("quote_asset") or ""
     return {"symbol": symbol, "contract_type": found.get("contract_type"), "underlying_type": found.get("underlying_type"),
@@ -69,9 +71,9 @@ def item_of(symbol: str, row: dict) -> dict | None:
 
 def coin_rows(symbol: str, rows: list[dict]) -> list[dict]:
     """Of a symbol's stored terms rows, those that can be of the contract the market holds bars of: they name the
-    underlying type COIN, or none (inferred terms). Only coins' bars are imported, so a row of another type is of
-    another contract of the symbol."""
-    return [row for row in rows if (item := item_of(symbol, row)) is None or item["underlying_type"] == "COIN"]
+    underlying type COIN. Only coins' bars are imported, so a row of another type is of another contract of the
+    symbol."""
+    return [row for row in rows if item_of(symbol, row)["underlying_type"] == "COIN"]
 
 
 def precedes(item: dict | None, month: date) -> bool:
@@ -89,8 +91,7 @@ def contract_in_month(symbol: str, seen: list[dict], item: dict | None, month: d
 
     A symbol never seen is classified by `item`, a seen one by its earliest row: a later row of the same contract is
     recorded and never reclassifies it. The months before a non-coin listed (`precedes`) are an earlier contract's, of
-    which nothing is recorded: classified by name, as any contract exchangeInfo no longer lists, until its inferred
-    terms are stored. A contract listed after that row is another one, classified by `item` from its onboard month;
+    which nothing is recorded: classified by name, as any contract exchangeInfo no longer lists. A contract listed after that row is another one, classified by `item` from its onboard month;
     without its onboard time (exchangeInfo dropped it), by the rows that name another underlying type, from the month
     of the row. A month two contracts share is imported only when both are eligible. A delisting contract (its type not
     stated, or delivering) keeps the class its stored rows give it, and a premarket one is never reclassified: it keeps
@@ -99,23 +100,20 @@ def contract_in_month(symbol: str, seen: list[dict], item: dict | None, month: d
     earliest = item_of(symbol, seen[0]) if seen else item
     first = classify_contract(symbol, earliest)
     onboard = item["onboard_date"] if item is not None else None
-    # Inferred terms (earliest None) are of a contract exchangeInfo did not state: never `item`'s.
-    if not seen or earliest is not None and onboard is not None and onboard <= seen[0]["observed_at"]:
+    if not seen or onboard is not None and onboard <= seen[0]["observed_at"]:
         return classify_contract(symbol, None) if precedes(item, month) else first
-    underlying = earliest["underlying_type"] if earliest is not None else "COIN"
+    underlying = item_of(symbol, seen[0])["underlying_type"]
     # (time, underlying type, classification) of each contract, as stored
     contracts = [(seen[0]["observed_at"], underlying, first)]
     newest = {underlying: first}  # each underlying type's classification by its newest row that states a type
     for row in seen[1:]:
         stated = item_of(symbol, row)
-        if stated is None or not _states_type(stated):
+        if not _states_type(stated):
             continue
         kind, found = stated["underlying_type"], classify_contract(symbol, stated)
         newest[kind] = found
         if kind != contracts[-1][1] != "PREMARKET":
-            # After inferred terms, a row is stored in its contract's onboard month at the earliest (store._import):
-            # every month still to import is the contract's, however late a rebuild observed it.
-            contracts.append((0 if earliest is None and len(contracts) == 1 else row["observed_at"], kind, found))
+            contracts.append((row["observed_at"], kind, found))
     if item is not None and onboard is not None:
         kind = item["underlying_type"]
         listed = newest[kind] if kind in newest and not _states_type(item) else classify_contract(symbol, item)

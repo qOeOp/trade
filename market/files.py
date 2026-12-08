@@ -108,13 +108,8 @@ def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
     """The row rules every data file keeps, as (rule, rows that keep it); a null keeps a rule."""
     c = batch.column
     if table == "instrument":
-        inferred = pc.equal(c("terms_source"), "inferred")
-        empty = pc.and_kleene(*[pc.is_null(c(name)) for name in ("min_quantity", "max_quantity")])
-        for name in ("max_market_quantity", "min_notional", "min_price", "max_price", "classification"):
-            empty = pc.and_kleene(empty, pc.is_null(c(name)))
-        return [("terms_source in (exchange_info, inferred)", pc.is_in(c("terms_source"),
-                                                                        pa.array(["exchange_info", "inferred"]))),
-                ("inferred terms carry no limits or classification", pc.equal(inferred, empty))]
+        return [("terms_source = exchange_info", pc.equal(c("terms_source"), "exchange_info")),
+                ("classification is not null", pc.is_valid(c("classification")))]
     if table == "bar":
         low, high, open_, close, volume = (c(name) for name in ("low", "high", "open", "close", "volume"))
         ordered = pc.and_(pc.and_(pc.greater(low, 0), pc.less_equal(low, open_)), pc.less_equal(low, close))
@@ -701,11 +696,18 @@ def data_tests(market: Market, rule: str) -> list[str]:
     rows = newest.column("symbol").to_pylist()
     if len(rows) != len({symbol for symbol in rows if symbol in traded}):
         failed.append("universe_members_traded_on_the_eve")
-    every = set(months.column("symbol").to_pylist())
-    termed = set()
-    for batch in read_table(market, None, "instrument", sorted(every)):
-        termed.update(batch.column("symbol").to_pylist())
-    if every - termed:
+    # A member's terms are stored, or computed from its stored minutes (market.instrument.inferred): it has LAST bars
+    # on the eve of a month it is a member of.
+    untermed = set(months.column("symbol").to_pylist())
+    for batch in read_table(market, None, "instrument", sorted(untermed)):
+        untermed -= set(batch.column("symbol").to_pylist())
+    for month in sorted({month for month, symbol in zip(months.column("month").to_pylist(),
+                                                         months.column("symbol").to_pylist(), strict=True)
+                         if symbol in untermed}):
+        at = clock.day_ms(month) - DAY
+        for batch in read_table(market, None, "bar", sorted(untermed), at, at + DAY):
+            untermed -= set(batch.filter(pc.equal(batch.column("price_type"), "LAST")).column("symbol").to_pylist())
+    if untermed:
         failed.append("universe_members_have_terms")
     if set(newest.column("universe_rule").to_pylist()) != {rule}:
         failed.append("universe_rule_is_recorded")

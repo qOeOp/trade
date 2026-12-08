@@ -1,7 +1,8 @@
 """Contract terms (`market.terms`, `market.build_instrument`).
 
 A replay uses one terms snapshot per contract: the latest observed at the pinned market day, or the earliest
-in a directory rebuilt since (`visible`, CURRENT_SNAPSHOT_APPROXIMATION). Fees and margins are not exchange facts and are not stored: the
+in a directory rebuilt since (`visible`, CURRENT_SNAPSHOT_APPROXIMATION). The market stores exchangeInfo's terms
+only; a coin it no longer lists trades on increments computed from its stored minutes (`inferred`). Fees and margins are not exchange facts and are not stored: the
 exporter writes the assumed margins into the engine instrument and records the whole assumption in the
 receipt, from which the replay takes the venue's maker and taker rates.
 """
@@ -10,7 +11,10 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-from market import files, universe
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from market import files, series, universe
 from shared.refusals import refuse
 
 
@@ -23,17 +27,43 @@ ASSUMED = {"maker_fee": "0.0002", "taker_fee": "0.0005", "margin_init": "0.1", "
 APPROXIMATION = "CURRENT_SNAPSHOT_APPROXIMATION"
 
 
-def _rows(market: files.Market, symbol: str) -> list[dict]:
-    """The symbol's terms rows, without another contract's when some are of the contract the bars are of."""
+def history(market: files.Market, symbol: str) -> list[dict]:
+    """The terms rows of the coin the market holds bars of under `symbol`, the earliest observed first. A coin
+    exchangeInfo no longer lists has one row computed at use (`inferred`)."""
     rows = [row for batch in files.read_table(market, None, "instrument", [symbol]) for row in batch.to_pylist()]
-    return universe.coin_rows(symbol, rows) or rows
+    return universe.coin_rows(symbol, rows) or inferred(market, symbol)
+
+
+def inferred(market: files.Market, symbol: str) -> list[dict]:
+    """The increments a coin exchangeInfo no longer lists traded at in its first stored month: the most decimals any
+    of its LAST prices and volumes needs (a later tick change would widen them), observed at its first minute. Nothing
+    without stored bars."""
+    for entry in files.entries(market, "bar", [symbol]):
+        found = [batch.filter(pc.equal(batch.column("price_type"), "LAST"))
+                 for batch in files.file_batches(files.file_source(market, entry), files.BAR, [symbol])]
+        last = pa.Table.from_batches(found, files.BAR.schema)
+        if last.num_rows:
+            price = max(_decimals(last[name], series.PRICE_SCALE) for name in ("open", "high", "low", "close"))
+            return [{"symbol": symbol, "observed_at": int(pc.min(last["ts_open"]).as_py()), "terms_source": "inferred",
+                     "price_increment": format(Decimal(1).scaleb(-price), "f"),
+                     "size_increment": format(Decimal(1).scaleb(-_decimals(last["volume"], series.VOLUME_SCALE)), "f"),
+                     **{name: None for name in TERMS[2:]}, "classification": None}]
+    return []
+
+
+def _decimals(column, scale: int) -> int:
+    """The most decimals any value of an integer column at `scale` needs."""
+    values = column.to_numpy()
+    values = values[values != 0]
+    return next((scale - zeros for zeros in range(scale, 0, -1) if not (values % 10**zeros).any()), scale) \
+        if len(values) else 0
 
 
 def visible(market: files.Market, market_day: str, symbol: str, barred: bool | None = None) -> dict | None:
     """The terms row a replay of the market day trades on: the latest observed by the market day. A directory rebuilt later
     observed its terms after that market day, so a contract with bars at the market day takes its earliest row; a contract
     without bars there, not yet listed, has none. `barred`: whether it has bars there, read from them when not given."""
-    rows, stop = _rows(market, symbol), files._visible("instrument", market_day, None)
+    rows, stop = history(market, symbol), files._visible("instrument", market_day, None)
     found = [row for row in rows if row["observed_at"] < stop]
     if found:
         return max(found, key=lambda row: row["observed_at"])

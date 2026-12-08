@@ -41,10 +41,11 @@ def members(month: date, symbols: list[str], rule: str = universe.RULE) -> pa.Re
 
 def terms(symbol: str, at: int) -> pa.RecordBatch:
     nothing = pa.array([None], pa.string())
-    return pa.record_batch({"symbol": [symbol], "observed_at": [at], "terms_source": ["inferred"],
+    return pa.record_batch({"symbol": [symbol], "observed_at": [at], "terms_source": ["exchange_info"],
                             "price_increment": ["0.1"], "size_increment": ["0.001"], "min_quantity": nothing,
                             "max_quantity": nothing, "max_market_quantity": nothing, "min_notional": nothing,
-                            "min_price": nothing, "max_price": nothing, "classification": nothing})
+                            "min_price": nothing, "max_price": nothing,
+                            "classification": ['{"contract_type": "PERPETUAL", "underlying_type": "COIN"}']})
 
 
 def rows_of(table: str, **columns) -> pa.RecordBatch:
@@ -256,7 +257,7 @@ class Refusals(Directory):
                                         ("funding", JAN_1, rows_of("funding", symbol=["BTCUSDT"], funding_time=[JAN],
                                                                    rate=[Decimal(1)])),
                                         ("instrument", None, terms("BTCUSDT", JAN).set_column(
-                                            5, "min_quantity", pa.array(["1"]))),
+                                            11, "classification", pa.array([None], pa.string()))),
                                         ("instrument", None, terms("BTCUSDT", JAN).set_column(
                                             2, "terms_source", pa.array(["x"]))),
                                         ("metrics", JAN_1, metrics("BTCUSDT", [JAN + 60_000])),
@@ -341,7 +342,9 @@ class Refusals(Directory):
                     ("instrument", None, None, [terms("ETHUSDT", eve)])])
         market = self.importer()
         with files.lock(market):
-            written = files.write_file(market, "universe_month", JAN_1, None, [members(JAN_1, ["BTCUSDT", "ETHUSDT"])])
+            # BTCUSDT's terms are computed from its minutes; XRPUSDT has neither terms nor minutes
+            written = files.write_file(market, "universe_month", JAN_1, None,
+                                       [members(JAN_1, ["BTCUSDT", "ETHUSDT", "XRPUSDT"])])
             self.assertEqual(sorted(files.data_tests(market, universe.RULE)),
                              ["universe_members_have_terms", "universe_members_traded_on_the_eve"])
             written = files.write_file(market, "universe_month", JAN_1, None, [members(JAN_1, ["ETHUSDT"], "another-rule")])

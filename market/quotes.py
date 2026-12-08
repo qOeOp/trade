@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, files, store, universe
+from market import aggtrades, files, instrument, store
 from market.sources import DAY
 from shared import clock
 from shared.refusals import refuse
@@ -184,19 +184,18 @@ def _import_quotes(market: files.Market, month: date, start_ms: int, end_ms: int
     stored = [symbol for symbol in scope if files.entries(market, "quote", [symbol], start_ms, end_ms)]
     if stored:
         raise refuse("MONTH_EXISTS", f"the market already holds {label} quotes of {stored}", missing=(label,))
-    latest = {symbol: (universe.coin_rows(symbol, rows) or rows)[-1]
-              for symbol, rows in store._terms_history(market).items()}
     jobs = []
     for symbol in scope:
-        # The newest stored terms: like the bar import, the price increment is the one observed at import time.
-        if symbol not in latest:
+        # The newest terms: like the bar import, the price increment is the one observed at import time.
+        found = instrument.history(market, symbol)
+        if not found:
             raise refuse("TERMS_UNKNOWN", f"{symbol}: the market holds no contract terms", missing=(symbol,))
         if not files.entries(market, "agg_trade", [symbol], start_ms, end_ms):
             raise refuse("TRADES_NOT_HELD",
                          f"{symbol}: the market holds no {label} aggTrades, which the quotes are inferred from; import "
                          "them first", missing=(symbol,))
         jobs.append({"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start_ms, "end": end_ms,
-                     "tick": latest[symbol]["price_increment"],
+                     "tick": found[-1]["price_increment"],
                      "trades": files.entries(market, "agg_trade", [symbol], start_ms - DAY, end_ms),
                      "earlier": store.earlier_file(market, "quote", symbol, start_ms)})
     return {"through": clock.ms_day(end_ms).isoformat(), "quote_rule": RULE,

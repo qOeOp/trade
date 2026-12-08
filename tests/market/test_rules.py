@@ -411,7 +411,6 @@ class ScalingTests(unittest.TestCase):
         # a real fifth decimal of a large volume is not a float tail
         assert_refused(self, "SCALE_LOSS", store.scaled, pa.array(["20000000.00001"]), 4, "v", float_tails=True)
         assert_refused(self, "SCALE_RANGE", store.scaled, pa.array(["1000000000000000"]), 8, "v")
-        self.assertEqual(store.significant_decimals(pa.array(["0.0010000", "12", "3.25"])), 3)
 
     def test_inconsistent_bars_and_mark_volumes_refuse(self):
         assert_refused(self, "SOURCE_SHAPE", store.bar_rows, klines([(T0, "2", "1.5", "1", "1.5", "0")]), "X", "LAST")

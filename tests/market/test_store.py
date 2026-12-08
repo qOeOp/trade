@@ -86,7 +86,6 @@ class ImportTests(unittest.TestCase):
         first = self.results[JAN]
         self.assertEqual(first["universe_members"], [])
         self.assertEqual(first["excluded"], {"BTCDOMUSDT": "index", "USDCUSDT": "stablecoin"})
-        self.assertEqual(first["inferred_terms"], ["CCCUSDT"])
         self.assertEqual(first["rows"], 2 * (31 * 1440 + 12 * 1440 + 31 * 1440))
         assert_refused(self, "MARKET_EMPTY", read.freshness, self.profile, self.market_days[JAN])
         # Each month's last day waits for the next month's members, which these imports leave unwritten.
@@ -103,7 +102,8 @@ class ImportTests(unittest.TestCase):
         terms = {row["symbol"]: row["terms_source"]
                  for batch in files.read_table(market, date(2025, 1, 31).isoformat(), "instrument") for row in batch.to_pylist()}
         self.assertEqual(terms, {"BBBUSDT": "exchange_info", "BTCDOMUSDT": "exchange_info", "BTCUSDT": "exchange_info",
-                                 "CCCUSDT": "inferred", "USDCUSDT": "exchange_info"})
+                                 "USDCUSDT": "exchange_info"})  # CCCUSDT, delisted: computed at use
+        self.assertEqual(instrument.history(market, "CCCUSDT")[0]["terms_source"], "inferred")
 
     def test_a_contract_is_listed_from_the_first_day_of_its_run_into_its_first_month(self):
         """#3759: a line's veto years of named contracts start at their listing, not their first universe month."""
@@ -197,7 +197,8 @@ class ImportTests(unittest.TestCase):
                 patch.object(coverage, "read_series", side_effect=AssertionError("a read per contract")):
             found = coverage.diagnose_coverage(self.profile, None, symbols, "2025-01-15T00:00:00Z",
                                                "2025-03-20T00:00:00Z", None)
-        self.assertEqual(sorted(read_files), ["bar/2025-01.parquet", "bar/2025-02.parquet", "bar/2025-03.parquet"])
+        self.assertEqual(sorted(read_files), ["bar/2025-01.parquet", "bar/2025-01.parquet", "bar/2025-02.parquet",
+                                              "bar/2025-03.parquet"])  # and CCCUSDT's first month, for its terms
         market, at = files.open_market(self.profile, "reader"), found["market_day"]
         stored = history.contract_history(market, at, symbols, start)
         for facts in found["coverage"]:
@@ -840,10 +841,10 @@ class LaterImportTests(unittest.TestCase):
         self.assertEqual((second["per_symbol"]["DDDUSDT"]["rows"], second["per_symbol"]["DDDUSDT"]["funding"]), (0, 0))
         self.assertEqual((first["per_symbol"]["CCCUSDT"]["rows"], second["per_symbol"]["CCCUSDT"]["rows"]),
                          (2 * 31 * 1440, 2 * 9 * 1440))
-        self.assertEqual((first["inferred_terms"], second["gaps"]), (["CCCUSDT"], {}))
+        self.assertEqual(second["gaps"], {})
         self.assertEqual(second["universe_members"], ["BTCUSDT", "CCCUSDT"])
         self.assertEqual(third["universe_members"], ["BBBUSDT", "BTCUSDT"])
-        self.assertEqual(rows(profile, "instrument", ["CCCUSDT"])["terms_source"].to_pylist(), ["inferred", "exchange_info"])
+        self.assertEqual(rows(profile, "instrument", ["CCCUSDT"])["terms_source"].to_pylist(), ["exchange_info"])
         market = files.open_market(profile, "reader")
         for market_day in ("2025-02-28", "2025-03-31"):  # before and after the equity's terms were observed
             terms = instrument.terms(market, market_day, "CCCUSDT")
@@ -867,6 +868,11 @@ class LaterImportTests(unittest.TestCase):
         done = self.reused(profile, found, listed=date(2025, 3, 5))
         self.assertEqual((done["excluded"], done["per_symbol"]["CCCUSDT"]["bars"]["LAST"]), ({}, 27 * 1440))
 
+    def test_a_stored_inferred_row_refuses_instead_of_classifying(self):
+        """An earlier version stored inferred terms; the 0.7.0 cutover removes them (#5095)."""
+        assert_refused(self, "CHECK_FAILED", universe.contract_in_month, "XUSDT",
+                       [{"observed_at": 0, "classification": None}], None, FEB)
+
     def test_which_contract_bears_a_symbol_in_a_month(self):
         def row(at: date, kind: str, underlying: str) -> dict:
             return {"observed_at": day_ms(at), "classification": json.dumps({
@@ -876,7 +882,6 @@ class LaterImportTests(unittest.TestCase):
             return {"symbol": "XUSDT", "contract_type": kind, "underlying_type": underlying, "base_asset": "X",
                     "onboard_date": day_ms(onboard)}
         coin, equity = ("PERPETUAL", "COIN"), ("TRADIFI_PERPETUAL", "EQUITY")
-        inferred = {"observed_at": day_ms(date(2025, 4, 10)), "classification": None}
         seen_coin, seen_equity = row(FEB, *coin), row(FEB, *equity)
         old, new = date(2025, 1, 5), date(2025, 3, 5)
         for label, seen, now, expected in (  # eligible in February, March, April
@@ -913,10 +918,12 @@ class LaterImportTests(unittest.TestCase):
                 ("never seen, not yet listed", [], item(*equity, date(2025, 4, 11)), (True, True, False)),
                 ("equity seen after it listed", [row(APR, *equity)], item(*equity, new), (True, False, False)),
                 ("equity seen, gone", [row(APR, *equity)], None, (False, False, False)),
-                ("earlier coin inferred", [inferred], item(*equity, new), (True, False, False)),
-                ("earlier coin inferred, equity gone", [inferred, row(date(2026, 1, 1), *equity)], None,
+                # ANTUSDT, MDTUSDT, NUUSDT: a delisted coin's symbol an equity took, its terms alone stored
+                ("coin's symbol an equity took", [row(date(2026, 1, 1), *equity)], item(*equity, new),
+                 (True, False, False)),
+                ("coin's symbol an equity took, equity gone", [row(date(2026, 1, 1), *equity)], None,
                  (False, False, False)),
-                ("earlier coin inferred, listed coin", [inferred], item(*coin, new), (True, True, True))):
+                ("delisted coin, listed coin", [], item(*coin, new), (True, True, True))):
             with self.subTest(label):
                 self.assertEqual(tuple(universe.contract_in_month("XUSDT", seen, now, at)["eligible"]
                                        for at in (FEB, MAR, APR)),
