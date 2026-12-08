@@ -17,7 +17,7 @@ const STAGE: Record<Stage, string> = { decision: "Order", fill: "Fill", fee: "Fe
 const KIND: Record<RowClass, string> = { same: "same", time: "time", type: "type", quantity: "size", price: "price", amount: "amount", run_only: "only on paper", replay_only: "only in the replay" };
 const CAUSE: Record<Exclude<Cause, "consequence">, string> = {
   missing_bar: "a live bar was missing", late_bar: "a live bar reached the run late",
-  late_aggregate: "an aggregated bar reached the source late", bar_mismatch: "a live bar differed from the archive",
+  late_aggregate: "a longer kline reached the source late", bar_mismatch: "a live bar differed from the archive",
   metrics: "the metrics received differed from the archive", entry_gate: "Live's entry gate held or withdrew the entry",
   held: "the run was held after a restart: no new entries, its own withdrawn",
   unbooked_funding: "the paper account books no funding, so an entry sized from equity differed",

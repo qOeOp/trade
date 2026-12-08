@@ -409,11 +409,11 @@ class SessionTests(unittest.TestCase):
 
 
 QUARTER = 15 * MINUTE_NS
-DELAY = 5_000_000_000  # engine.history.BUILD_DELAY_US: rc7 stamps an aggregated bar this long after its bucket's end
+DELAY = -1_000_000  # Binance's kline is stamped 1 ms before its bucket's end
 
 
 def aggregated(end: int, close="100000.0"):
-    """A 15-minute bar of the bucket ending at `end`, as the native cache holds one."""
+    """Binance's 15-minute kline of the bucket ending at `end`."""
     return SimpleNamespace(ts_event=end + DELAY, close=Price.from_str(close), bar_type="BTCUSDT-15-MINUTE")
 
 
@@ -422,9 +422,15 @@ def minute(close: int, low="99500.0", high="100500.0", price="100000.0"):
                            close=Price.from_str(price))
 
 
+def read(built: list, warm_at: int) -> list:
+    """The klines the warm-up read of `built`: those closing after BackfillTests.START and by `warm_at`, ascending."""
+    return sorted((bar for bar in built if BackfillTests.START < bar.ts_event - DELAY <= warm_at),
+                  key=lambda bar: bar.ts_event)
+
+
 class BackfillTests(unittest.TestCase):
-    """A recovery that crossed a bucket boundary of a declared aggregation hands the source the aggregated bars it
-    missed instead of being refused (docs/plans/paper-recovery-open-orders-20261117.zh.md)."""
+    """A recovery that crossed a bucket boundary of a declared period hands the source Binance's klines it missed
+    instead of being refused (docs/plans/paper-recovery-open-orders-20261117.zh.md)."""
 
     START = T - 4 * QUARTER + 7 * MINUTE_NS  # the cut: seven minutes into a quarter
 
@@ -448,13 +454,11 @@ class BackfillTests(unittest.TestCase):
                              {"15-MINUTE": first}),
             "three boundaries": (T - QUARTER + 2 * MINUTE_NS, (("15-MINUTE", 0),), True, T - QUARTER + 2 * MINUTE_NS,
                                  {"15-MINUTE": first}),
-            # A request builds the bucket ending at T only once a later minute arrives: T moves on.
-            "T at a boundary": (T, (("15-MINUTE", 3),), True, T + MINUTE_NS, {"15-MINUTE": first}),
-            # Moved off the 3-minute boundary onto a 5-minute one, and on again.
-            "T at two periods' boundaries": (T - 4 * QUARTER + 9 * MINUTE_NS, (("3-MINUTE", 0), ("5-MINUTE", 0)), True,
-                                             T - 4 * QUARTER + 11 * MINUTE_NS,
-                                             {"3-MINUTE": T - 4 * QUARTER + 6 * MINUTE_NS,
-                                              "5-MINUTE": T - 4 * QUARTER + 5 * MINUTE_NS}),
+            # Binance's kline of the bucket ending at T is back-filled: T stays.
+            "T at a boundary": (T, (("15-MINUTE", 3),), True, T, {"15-MINUTE": first}),
+            "T at one of two periods' boundaries": (T - 4 * QUARTER + 9 * MINUTE_NS, (("3-MINUTE", 0), ("5-MINUTE", 0)),
+                                                    True, T - 4 * QUARTER + 9 * MINUTE_NS,
+                                                    {"3-MINUTE": T - 4 * QUARTER + 6 * MINUTE_NS}),
             "a waiting checkpoint": (T, (("15-MINUTE", 3),), False, T, {}),
             "no aggregation": (T, (("1-MINUTE", 3),), True, T, {}),
         }
@@ -470,8 +474,8 @@ class BackfillTests(unittest.TestCase):
             session = self.recovery(warm_at)
         handed: list = []
         strategy = SimpleNamespace(_paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [], _warming_state=lambda: {"expected": {
-            ("warm", "15-MINUTE"): minutes or [minute(close) for close in range(
-                T - 4 * QUARTER + MINUTE_NS, warm_at + 1, MINUTE_NS)]}})
+            ("minutes", "1-MINUTE"): minutes or [minute(close) for close in range(
+                T - 4 * QUARTER + MINUTE_NS, warm_at + 1, MINUTE_NS)], ("backfill", "15-MINUTE"): read(built, warm_at)}})
 
         def on_bar(bar):
             handed.append(("held", bar.ts_event))
@@ -485,7 +489,6 @@ class BackfillTests(unittest.TestCase):
             if strategy.pending is not None:
                 handed.append(("submitted", session.submitted(strategy.pending)))
         session.release = release
-        session.cache = SimpleNamespace(bars=lambda bar_type: list(built) or None)
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
             return session, session.backfill(), handed
 
@@ -498,8 +501,30 @@ class BackfillTests(unittest.TestCase):
         self.assertEqual(handed, [step for end in ends for step in (("held", end + DELAY), ("released", end + DELAY))])
         self.assertIsNone(session.handing)
         _, refused, handed = self.handing([bar for bar in built if bar.ts_event != T - QUARTER + DELAY])
-        self.assertIn("built 3 of the 4", refused)
+        self.assertIn("read 3 of the 4", refused)
         self.assertEqual(handed, [], "a bar missing hands none")
+
+    def test_klines_of_two_periods_closing_together_are_handed_the_shorter_first(self):
+        """As a replay streams them (engine.run.market_events), whatever order the warm-up read them in."""
+        warm_at = T + MINUTE_NS
+        with mock.patch("engine.paper_session.time.time_ns", return_value=warm_at):
+            session = self.recovery(warm_at, warmup=(("1-HOUR", 1), ("15-MINUTE", 3)))
+        self.assertEqual(session.since, {"1-HOUR": T - 4 * QUARTER, "15-MINUTE": T - 4 * QUARTER})
+        hour = SimpleNamespace(ts_event=T + DELAY, close=Price.from_str("100000.0"), bar_type="BTCUSDT-1-HOUR")
+        quarters = [aggregated(end) for end in (T - 3 * QUARTER, T - 2 * QUARTER, T - QUARTER, T)]
+        handed: list = []
+        strategy = SimpleNamespace(
+            _paper_subscriptions=set(), _metrics_followed={}, _metrics_owed=lambda now: [],
+            on_bar=lambda bar: handed.append((bar.bar_type, bar.ts_event - DELAY)),
+            _warming_state=lambda: {"expected": {
+                ("minutes", "1-MINUTE"): [minute(close) for close in range(T - 4 * QUARTER + MINUTE_NS, warm_at + 1,
+                                                                          MINUTE_NS)],
+                ("backfill", "1-HOUR"): [hour], ("backfill", "15-MINUTE"): quarters}})
+        session.release = lambda _: None
+        with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
+            self.assertIsNone(session.backfill())
+        self.assertEqual(handed, [("BTCUSDT-15-MINUTE", end) for end in (T - 3 * QUARTER, T - 2 * QUARTER,
+                                                                        T - QUARTER, T)] + [("BTCUSDT-1-HOUR", T)])
 
     def test_an_order_on_a_back_filled_bar_must_wait_untouched_until_t(self):
         bar_end = T - QUARTER
@@ -590,15 +615,15 @@ class BackfillTests(unittest.TestCase):
         # The other contract's bars close far from this one's minutes, and this one's bar at 100000 above its minute
         # closing the bucket: the check reads its own contract's minute.
         built = {IID: [aggregated(end) for end in ends], other: [aggregated(end, close="3000.0") for end in ends]}
-        session.cache = SimpleNamespace(bars=lambda bar_type: built[next(i for i in built if str(bar_type).startswith(i))])
         handed: list = []
 
         def source(iid, subscriptions, orders):
             strategy = SimpleNamespace(_paper_subscriptions=subscriptions, _metrics_followed={}, _metrics_owed=lambda now: [],
                                        _warming_state=lambda: {"expected": {
-                ("warm", "15-MINUTE"): [minute(close, low="99960.0", high="99990.0",
-                                               price="99900.0" if close == T - QUARTER else "99970.0")
-                                        for close in range(T - 4 * QUARTER + MINUTE_NS, T + 2 * MINUTE_NS, MINUTE_NS)]}})
+                ("minutes", "1-MINUTE"): [minute(close, low="99960.0", high="99990.0",
+                                                 price="99900.0" if close == T - QUARTER else "99970.0")
+                                          for close in range(T - 4 * QUARTER + MINUTE_NS, T + 2 * MINUTE_NS, MINUTE_NS)],
+                ("backfill", "15-MINUTE"): built[iid]}})
 
             def on_bar(bar):
                 handed.append((iid, "ETH" if bar.close.as_decimal() < 10000 else "BTC", bar.ts_event - DELAY))
@@ -651,7 +676,7 @@ class BackfillTests(unittest.TestCase):
                 mock.patch("engine.paper_session.time.time_ns", return_value=T + MINUTE_NS):
             session.start(lambda: seen.append("started"))
         self.assertEqual((seen, session.ready), (["started"], False))
-        self.assertIn("built 0 of the 4", session.refused)
+        self.assertIn("read 0 of the 4", session.refused)
 
     def test_a_market_exit_begun_before_the_back_fill_ends_refuses_the_recovery(self):
         """The running exit would go on sending after a refusal (#3640)."""
@@ -695,7 +720,7 @@ class BackfillTests(unittest.TestCase):
             self.assertIsNone(session.due(cache, T + 2 * MINUTE_NS))
         strategy = SessionTests.strategy(self)  # type: ignore[arg-type]
         strategy._paper_subscriptions = {f"{IID}-1-MINUTE-LAST-EXTERNAL",
-                                         f"{IID}-15-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL"}
+                                         f"{IID}-15-MINUTE-LAST-EXTERNAL"}
         session.ready = True
         cache = SimpleNamespace(bar=lambda _: aggregated(T), orders=list, **order_indexes(list))
         with mock.patch.dict(strategy_runtime.STRATEGIES, {IID: strategy}, clear=True):
@@ -724,13 +749,14 @@ class BackfillTests(unittest.TestCase):
 class Metered(metrics.Feed):
     """A source following metrics through the runner's Feed (engine.metrics), its on_data and on_bar recorded."""
 
-    def __init__(self, seen: list, read, minutes: list | None = None, on_row=None):
+    def __init__(self, seen: list, read, minutes: list | None = None, on_row=None, klines: list | None = None):
         self._metrics_setup(read)
-        self.seen, self.minutes, self.on_row, self.log = seen, minutes, on_row, mock.Mock()
+        self.seen, self.minutes, self.on_row, self.log, self.klines = seen, minutes, on_row, mock.Mock(), klines
         self._paper_subscriptions: set[str] = set()
 
     def _warming_state(self):
-        return {"expected": {} if self.minutes is None else {("warm", "15-MINUTE"): self.minutes}}
+        return {"expected": {("backfill", "15-MINUTE"): self.klines or [],
+                             **({} if self.minutes is None else {("minutes", "1-MINUTE"): self.minutes})}}
 
     def on_data(self, data):
         self.seen.append(("row", data.data.ts_init))
@@ -759,11 +785,11 @@ class MetricsRecoveryTests(unittest.TestCase):
         def rest(iid, ts_event, wanted):
             reads.append(ts_event)
             return {name: Decimal("1.5") for name in wanted}
-        source = Metered(seen, read or rest, minutes, on_row)
+        source = Metered(seen, read or rest, minutes, on_row,
+                         [aggregated(end) for end in self.ENDS] if built and dict(warmup).keys() - {"1-MINUTE"} else None)
         source._paper_subscriptions.update(subscribed)
         clock = mock.Mock(**{"timer_names.return_value": []})
         session.release = lambda _: seen.append("released")
-        session.cache = SimpleNamespace(bars=lambda _: [aggregated(end) for end in self.ENDS] if built else None)
         with mock.patch.object(Metered, "_metrics_clock", return_value=clock), \
                 mock.patch.dict(strategy_runtime.STRATEGIES, {IID: source}, clear=True):
             source._metrics_follow(IID, session.metrics_after())

@@ -1,8 +1,8 @@
 """The WARMUP declaration and its history (docs/plans/r1-runtime-contract-20261110.zh.md, 3 and 5).
 
 A source declares ``WARMUP = {period: bars}``: the history it needs before its first decision, per Binance kline
-period. Every period other than ``1-MINUTE`` is also one it may subscribe to as a native aggregation
-(``{id}-{period}-LAST-INTERNAL@1-MINUTE-EXTERNAL``), with 0 bars when it needs no history. At its start T the
+period. Every declared period is also one whose Binance klines it may subscribe to (``{id}-{period}-LAST-EXTERNAL``),
+with 0 bars when it needs no history. At its start T the
 runner requests, per period P with n > 0 bars, ``{id}-{P}-LAST-EXTERNAL`` over [floor(T, P) - n P,
 floor(T, P) - 1 ms]: n adjacent bars, each stamped 1 ms before its bucket ends, the last 1 ms before floor(T, P).
 
@@ -88,8 +88,22 @@ def bar_type(instrument_id, period: str) -> BarType:
     return BarType.from_str(f"{instrument_id}-{period}-LAST-EXTERNAL")
 
 
-def aggregated_type(instrument_id, period: str) -> BarType:
-    return BarType.from_str(f"{instrument_id}-{period}-LAST-INTERNAL@1-MINUTE-EXTERNAL")
+def klines_held(rows: list[dict], periods, start: int, end: int) -> int:
+    """How many klines of the declared `periods` the exports hold with ts_init in [start, end): the replay streams them
+    beside the minutes the receipts count, and no receipt counts them (read from the files at use); the earlier ones
+    are warm-up histories only."""
+    import numpy as np
+    import pyarrow.parquet as parquet
+    from pathlib import Path
+    from urllib.parse import unquote
+    names = {str(bar_type(row["instrument_id"], period)): row for row in rows for period in periods}
+    total = 0
+    for row in rows:
+        for path in sorted((Path(row["catalog_path"]) / "data" / "bars").glob("*/*.parquet")):
+            if names.get(unquote(path.parent.name)) is row:
+                stamps = parquet.read_table(path, columns=["ts_init"])["ts_init"].to_numpy().astype(np.int64)
+                total += int(np.count_nonzero((stamps >= start) & (stamps < end)))
+    return total
 
 
 def bucket_start(at_ns: int, period: str) -> int:
@@ -116,31 +130,18 @@ def adjacent(stamps: list[int], at_ns: int, period: str, count: int) -> bool:
     return stamps[index - count] == first
 
 
-def first_open(piece: dict | None) -> int:
-    """The open of an exported piece's first minute (its receipt's first_bar_ns), 0 when it names none: a replay's
-    request is answered only from that minute on (engine.history.requests)."""
-    first = (piece or {}).get("first_bar_ns")
-    return first + MILLISECOND_NS - MINUTE_NS if isinstance(first, int) else 0
-
-
 def first_start(stamps: dict[str, list[int]], warmup: tuple[tuple[str, int], ...], earliest: int,
-                end: int, opens: int = 0) -> int | None:
+                end: int) -> int | None:
     """The first whole minute at or after `earliest` and before `end` at which every declared history is adjacent
-    (`stamps`: each period's bar ts_event, ascending) and, from `opens` (the first instant the contract's minutes
-    cover), every declared aggregation's bucket lies in those minutes, so its warm-up feeds the whole bucket; None
-    when there is none."""
+    (`stamps`: each period's bar ts_event, ascending); None when there is none."""
     needed = [(period, count) for period, count in warmup if count > 0]
-    aggregations = [period for period, _ in warmup if period != "1-MINUTE"]
     first = -(-earliest // MINUTE_NS) * MINUTE_NS
 
     def starts(moment: int) -> bool:
-        return (first <= moment < end and all(adjacent(stamps[period], moment, period, count)
-                                              for period, count in needed)
-                and all(bucket_start(moment, period) >= opens for period in aggregations))
+        return first <= moment < end and all(adjacent(stamps[period], moment, period, count) for period, count in needed)
 
     if starts(first):  # the usual case, and the least candidate: no need to gather the others (#4792)
         return first
-    candidates = ({stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
-                   if first <= stamp + MILLISECOND_NS < end}
-                  | {-(-opens // period_ns(period)) * period_ns(period) for period in aggregations})
+    candidates = {stamp + MILLISECOND_NS for period, _ in needed for stamp in stamps[period]
+                  if first <= stamp + MILLISECOND_NS < end}
     return next((moment for moment in sorted(candidates) if starts(moment)), None)

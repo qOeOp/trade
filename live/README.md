@@ -144,12 +144,10 @@ withdrawn; a position keeps its instance and exits. While the run holds no posit
 contract sees a further bar, an order of the run left open included (an entry could only be refused; issue 4099).
 Once no instance holds a position, order or held entry, after two agreeing comparisons this start ends
 without closing anything (`rewarming`, exit status 3). The control starts the run again, whose warm-up reads Binance's
-complete bars (decision `docs/plans/live-bars-missing-rewarm-20261113.zh.md`). An aggregated time bar the source receives more
-than 60 seconds after its bucket's end counts as a missing bar too (`bars_missing` with the bar's `received_ns`; the evidence pack's `late_aggregate` row holds its timing, which
-`live compare` attributes as `late_aggregate`): rc7 closes such bars on a
-monotonic-clock timer that a host sleep or VM pause leaves behind for good, and only a restart puts it back on time. If that warm-up fails, the start ends the
+complete bars (decision `docs/plans/live-bars-missing-rewarm-20261113.zh.md`). If that warm-up fails, the start ends the
 same way once more (`rewarming` with `retry`; it counts toward the control's four run launches an hour); a second failure ends
-the run. Flat with only reduce-only orders left at Binance, the run waits with entries closed and cancels nothing. Once
+the run. A kline longer than a minute the source receives more than 60 seconds after its close is a `late_aggregate`
+row in the evidence pack, which `live compare` attributes as `late_aggregate`. Flat with only reduce-only orders left at Binance, the run waits with entries closed and cancels nothing. Once
 agreeing comparisons (every five minutes) have seen them at Binance for ten minutes, the user is told
 (`orphan_orders`): 10 to 20 minutes after the account went flat. The comparison also
 runs every five minutes while entries are open; two disagreeing reads in a row close them.
@@ -473,7 +471,7 @@ Each Live run keeps what a replay of its source needs for comparison in `evidenc
 (`engine/live_evidence.py`), never the ledger:
 
 - `market.jsonl`, the market rows Paper journals (`engine.realtime.MarketRows`): every one-minute bar the source
-  received (`bar`; an aggregation is built from them and not kept), per contract and period the digest of each
+  received (`bar`; a longer period's klines are Binance's, which a replay's export holds), per contract and period the digest of each
   history its warm-up delivered (`warmup`: `bars`, `first_ts_event`, `last_ts_event`, `sha256`; period `FUNDING` for
   the funding settlements), Binance's time for each closed kline and its side connection's state (`kline_event`,
   `kline_socket`), each metrics row it received (`metrics`: `ts_event` and the four values, a missing ratio null; it

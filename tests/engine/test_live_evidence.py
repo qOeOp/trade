@@ -278,14 +278,14 @@ class LiveEvidenceTests(unittest.TestCase):
         finally:
             engine.dispose()
 
-    def test_an_aggregation_received_late_is_recorded_while_entries_are_already_closed(self):
-        """Re-judge C-142 (user 2026-11-21, 「批准」): an aggregated bar received more than AGGREGATE_LATE_NS after its
-        bucket's end is a late_aggregate row (its OHLCV is not), so `live compare` can attribute what the source
+    def test_a_kline_received_late_is_recorded_while_entries_are_already_closed(self):
+        """Re-judge C-142 (user 2026-11-21, 「批准」): a kline longer than a minute received more than AGGREGATE_LATE_NS
+        after its close is a late_aggregate row (its OHLCV is not), so `live compare` can attribute what the source
         decided on it, even when a missing bar closed entries before."""
         session, _ = self.session()
         session.connection.closed["bars_missing"] = 0.0
-        kind = BarType.from_str(f"{fixture.INSTRUMENT_ID}-1-HOUR-LAST-INTERNAL")
-        stamped = HOUR_NS + history.BUILD_DELAY_US * 1000
+        kind = BarType.from_str(f"{fixture.INSTRUMENT_ID}-1-HOUR-LAST-EXTERNAL")
+        stamped = HOUR_NS - 1_000_000  # Binance's kline, 1 ms before its close
         hour = Bar(kind, *[Price.from_str("100.00")] * 4, Quantity.from_str("40.000"), stamped, stamped)
         source = SimpleNamespace(_live=session, _live_symbol="BTCUSDT")
         with patch.object(live_source_runtime.live_connection, "flat_after_gap", return_value=False):

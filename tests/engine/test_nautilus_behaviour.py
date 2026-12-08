@@ -8,9 +8,6 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
   the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted).
-- `time_bars_build_delay` delays an aggregated bar's `ts_event` by the delay, not only its delivery (the replay,
-  Paper and Live build their aggregations with history.BUILD_DELAY_US), which stays under the minute that sources
-  subtract to take a bar's bucket.
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -28,35 +25,30 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.model import (
-    Bar, BarType, ExecAlgorithmId, OrderSide, Price, Quantity, StrategyId, TimeInForce, TraderId,
+    Bar, ExecAlgorithmId, OrderSide, Price, Quantity, StrategyId, TimeInForce, TraderId,
 )
 from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig, Strategy, StrategyConfig
 
-from engine import history, unsent
+from engine import unsent
 from engine.live_records import strategy_ids
 from engine.live_session import Session
 from engine.run import ACCOUNT_CONTRACT, add_venue, with_margins
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, FLAT, INSTRUMENT, INSTRUMENT_ID, START, fees
 
 GATE = ExecAlgorithmId("TEST-GATE")
-AGGREGATED = BarType.from_str(f"{INSTRUMENT_ID}-5-MINUTE-LAST-INTERNAL@1-MINUTE-EXTERNAL")
 
 
 class Script(Strategy):
-    """Calls `act(self, n)` on the n-th one-minute bar; keeps the aggregated bars' stamps and the denials."""
+    """Calls `act(self, n)` on the n-th one-minute bar; keeps the denials."""
 
     def __init__(self, act):
         super().__init__(StrategyConfig(strategy_id=StrategyId("P-1")))
-        self.act, self.count, self.aggregated, self.denied = act, 0, [], []
+        self.act, self.count, self.denied = act, 0, []
 
     def on_start(self):
         self.subscribe_bars(BAR_TYPE)
-        self.subscribe_bars(AGGREGATED)
 
     def on_bar(self, bar):
-        if str(bar.bar_type).startswith(f"{INSTRUMENT_ID}-5-MINUTE"):
-            self.aggregated.append(bar.ts_event - START)
-            return
         self.count += 1
         self.act(self, self.count)
 
@@ -67,7 +59,7 @@ class Script(Strategy):
         return self.cache.positions_open()[0]
 
 
-def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrument=INSTRUMENT, build_delay=0,
+def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrument=INSTRUMENT,
            script=Script, algorithm=None, commander=None):
     """(fills as (side, quantity, price), orders as (type, status, quantity), the source) of a replay of `bars` flat
     one-minute bars of `volume`."""
@@ -76,8 +68,7 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
         trader_id=TraderId(account["trader_id"]), logging=LoggerConfig(stdout_level=LogLevel.ERROR),
         data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                      time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-                                     validate_data_sequence=account["validate_data_sequence"],
-                                     time_bars_build_delay=build_delay)))
+                                     validate_data_sequence=account["validate_data_sequence"])))
     try:
         add_venue(engine, fees())
         engine.add_instrument(instrument)
@@ -247,7 +238,7 @@ class Followed(Script):
 
     def __init__(self, act):
         Strategy.__init__(self, StrategyConfig(strategy_id=strategy_ids(self.MANIFEST)["AAAUSDT"]))
-        self.act, self.count, self.aggregated, self.denied, self.followed = act, 0, [], [], []
+        self.act, self.count, self.denied, self.followed = act, 0, [], []
         self.output = tempfile.TemporaryDirectory()
         self.session = Session(self.MANIFEST, Path(self.output.name), "run")
 
@@ -270,18 +261,6 @@ class SubmissionTests(unittest.TestCase):
         source.output.cleanup()
         self.assertEqual([status for _, status, _ in orders], ["FILLED", "FILLED", "ACCEPTED"])
         self.assertEqual([found for _, found in source.followed], [[cid] for cid, _ in source.followed])
-
-
-class AggregationTests(unittest.TestCase):
-    def test_the_build_delay_moves_an_aggregated_bars_stamp_as_well_as_its_delivery(self):
-        minute = BAR_NS
-        self.assertEqual(replay(bars=12)[2].aggregated, [5 * minute, 10 * minute])
-        delay_ns = history.BUILD_DELAY_US * 1000
-        self.assertEqual(replay(bars=12, build_delay=history.BUILD_DELAY_US)[2].aggregated,
-                         [5 * minute + delay_ns, 10 * minute + delay_ns])
-        # Published sources key a bar's bucket as (ts_event - 60 s) // period: a delay of a minute or more would file
-        # every bar one bucket late in all of them, and published sources cannot be edited.
-        self.assertTrue(0 <= delay_ns < minute)
 
 
 class MarginTests(unittest.TestCase):

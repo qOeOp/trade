@@ -202,8 +202,8 @@ REFUSALS: dict[str, str] = {
     "TRADES_NOT_SERVED": "A strategy subscribed to trades the run does not stream (no --trade-ticks, native "
                          "subscribe_trades, or paper trading); it would see none.",
     "SUBSCRIPTION_OUTSIDE_CONTRACT": "A strategy subscribed to data no run serves (quotes, books, index prices, "
-                                     "option data, or bars other than 1-MINUTE-LAST-EXTERNAL and its aggregations to "
-                                     "a Binance kline period).",
+                                     "option data, or bars other than Binance's LAST klines, 1-MINUTE or a period "
+                                     "WARMUP declares, as -LAST-EXTERNAL).",
     "ORDER_RULE": "A strategy's order command broke the order rules of engine.order_rules; it was not sent.",
     "METRICS_MISSING": "--metrics is given but an active contract's export holds no metrics in some UTC month of its "
                        "trading window.",

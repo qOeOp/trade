@@ -75,8 +75,8 @@ and that no bundle lists gets one CLOSE status at its last traded minute's close
 the engine consumed exactly the exported counts. There is no second matching or account engine.
 
 A source declares `WARMUP = {period: bars}` (`warmup.py`), keyed by Binance kline period (1, 3, 5, 15, 30
-minutes; 1, 2, 4, 6, 8, 12 hours; 1 day). The keys are also the periods it may aggregate to; a period it only
-aggregates to has 0 bars. An instance's start T is the later of `--trade-start` and its contract's listing or,
+minutes; 1, 2, 4, 6, 8, 12 hours; 1 day). The keys are also the periods whose Binance klines it may subscribe to
+(`{id}-{P}-LAST-EXTERNAL`); a period it only subscribes to has 0 bars. An instance's start T is the later of `--trade-start` and its contract's listing or,
 while a declared history does not hold yet, the first whole minute at which it does. At T the runner requests,
 for each period P with n > 0 bars, `{id}-{P}-LAST-EXTERNAL` over [floor(T, P) - n P, floor(T, P) - 1 ms]. The
 source's `on_historical_bars` receives the n adjacent bars once per period, each stamped 1 ms before its bucket
@@ -94,15 +94,16 @@ millisecond jitter included, and rates; fewer than n is `WARMUP_INSUFFICIENT`.
 
 - One-minute bars come from the window's export. Every longer period's history is Binance's own klines of that
   period (`{id}-{P}-LAST-EXTERNAL`), which the export holds from the contract's start (market import-klines); a
-  declared period with no kline in the export is `KLINE_INTERVAL_NOT_HELD`, naming the import to run. A native
-  aggregation opens at its first minute's open and spans every minute, so it can differ from Binance's kline on a
-  bucket that opens with untraded minutes.
-- For each declared aggregation, an actor feeds the native aggregator the minutes of [floor(T, P), T), so the
-  first aggregated bar the source sees covers its whole bucket. A native aggregation is stamped at the end of its
-  bucket. rc7 answers a replay's request only from the export's first minute on (it asks the venue's client, which a
-  replay lacks, for the span before it, and the aggregation would then give no bar for the whole run), so T also
-  waits until that bucket starts at or after the export's first minute, the window's start and the listing. `paper compare` and `live compare` export from the start of T's UTC day, where
-  every period's bucket holding T starts, so their replay warms on Paper's and Live's minutes.
+  declared period with no kline in the export is `KLINE_INTERVAL_NOT_HELD`, naming the import to run.
+- A declared period's live bars are the same klines: the replay streams the export's, stamped 1 ms before the
+  bucket's close, and Paper and Live subscribe to Binance's (docs/plans/venue-klines-20261208.zh.md). The first one
+  a source sees after T is the bucket holding T, whole, with no warm-up of minutes. At one `ts_init` a replay hands a
+  contract's one-minute bar first, then its klines closing with it, the shorter period first, then the funding,
+  metrics and timers due at that close (`engine.run.market_events`); the runner checks that the engine consumed the
+  export's counted events and the declared periods' klines. Binance sends the minute and each kline as separate
+  messages in no fixed order, so Paper and Live hold a kline until its contract's minute closing with it has come, and
+  an event due at a close until each subscribed kline closing there has come (`engine.boundary`); neither waits past
+  the contract's next minute.
 
 A contract whose history never holds in the window gets no instance. A deferred start and a missing instance
 are summary limitations, and a run in which no contract can start is `WARMUP_INSUFFICIENT`.
@@ -112,11 +113,11 @@ pre-read (`warmup_read.preread`). The pre-read reads every contract's klines tha
 declared funding history of all contracts at once (`fapi/v1/fundingRate` without a symbol), on a few threads at half
 of Binance's per-IP limits (`rest_pace.py`), so hundreds of contracts spread their reads over minutes
 (`docs/plans/paced-two-phase-warmup-20261203.zh.md`). From T + 15 s (a just-closed Binance kline was final by then in every probe) they fetch
-the history and the minutes of [floor(T, P), T) from Binance's public klines (`klines.py`, no credential) into a
+the declared history from Binance's public klines (`klines.py`, no credential) into a
 temporary Catalog, the pre-read's rows and those that closed since made bars together, and request them natively
 as a replay does, and read the declared funding settlements. The first live minute must close at T + 1 min.
 Nautilus subscribes a Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's minute
-subscriptions take up to a minute. From T − 45 s each contract's minutes of those requests up to T − 1 min are
+subscriptions take up to a minute. From T − 45 s each contract's one-minute history up to T − 1 min is
 written and requested first, in the same order, so the native cache holds the same minutes as a replay's (rc7 skips
 a cached bar older than the newest), and only then is the minute stream subscribed (`warmup_venue.WarmupActor.prime`).
 Binance stamps a settlement at its hour or some milliseconds after it. At a T on a settlement hour, a replay streams
@@ -134,10 +135,7 @@ T, not the one the latest settlements' spacing predicts; in the stream, an estim
 the named one has come is no settlement.
 Klines that miss or are not adjacent are `WARMUP_INSUFFICIENT` or `WARMUP_NOT_ADJACENT`, and a fetch or
 delivery not done by T + 45 s is `WARMUP_TIMEOUT`; no order can go out before the warm-up ends. Paper
-refuses the run and Live stops it. A live aggregation closes on a timer, but the bucket's last Binance minute
-arrives after the bucket's end (up to 0.47 s in 84 minutes of trials), so Paper and Live build it 5 s later
-(`history.BUILD_DELAY_US`), and rc7 stamps it then, at the bucket's end plus 5 s. A replay builds and stamps it
-the same. Sources take a bar's bucket from `ts_event - 60 s`, so the delay stays under one minute (a test holds it).
+refuses the run and Live stops it.
 
 Paper and Live also check the contract's terms against the market's (`engine.contract_terms.TERMS_COMPARED`: tick size,
 step size, minimum notional): Paper against the terms `paper start` wrote from the run's market day, at start (the
@@ -254,8 +252,8 @@ Replay, Paper and Live wrap the source in the same three rules (`docs/plans/r1-r
 A breach is not carried out: a replay refuses once the current chunk ends and Paper stops at its next tick, both with
 the breach's code; Live refuses at once and takes the STOP path.
 
-- Subscriptions (`engine.strategy.Subscriptions`): one-minute `LAST-EXTERNAL` bars and their
-  `LAST-INTERNAL@1-MINUTE-EXTERNAL` aggregations to a period the source's `WARMUP` declares, MARK, funding, instrument status and close, and the custom trades and metrics a replay streams.
+- Subscriptions (`engine.strategy.Subscriptions`): Binance's `LAST-EXTERNAL` klines, one-minute and of a period the
+  source's `WARMUP` declares (a native `INTERNAL` aggregation is refused), MARK, funding, instrument status and close, and the custom trades and metrics a replay streams.
   Every other bar type and every other native `subscribe_*` or `request_*` of the installed `Strategy` (quotes, books,
   index prices, option data, instruments, signals, topics, socket states; history comes only from `WARMUP`) is
   `SUBSCRIPTION_OUTSIDE_CONTRACT`; native trades

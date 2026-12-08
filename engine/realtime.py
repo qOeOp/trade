@@ -23,9 +23,7 @@ from engine import history, metrics
 from engine.config import ACCOUNT_CONTRACT
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
 
-# An aggregated bar received this long after its bucket's end is late: rc7 closes a time bar on a monotonic-clock
-# timer, which a host sleep or VM pause leaves behind for good (doctor 20261114-30); on time it comes BUILD_DELAY_US
-# after the end.
+# A kline longer than a minute received this long after its close is late (on time it comes within a second or so).
 AGGREGATE_LATE_NS = 60 * history.SECOND_NS
 
 
@@ -38,7 +36,7 @@ def node_base(name: str, trader_id: str, environment: Environment, catalog: Path
     data = LiveDataEngineConfig(
         time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
         time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
-        validate_data_sequence=account["validate_data_sequence"], time_bars_build_delay=history.BUILD_DELAY_US)
+        validate_data_sequence=account["validate_data_sequence"])
     if catalog is None:
         builder = LiveNode.builder(name, TraderId(trader_id), environment)
         builder.with_data_engine_config(data)
@@ -71,10 +69,10 @@ class MarketRows:
     """The market rows a run records for replay.comparison, one format for Paper's journal and Live's evidence pack.
     `write(kind, **fields)` appends one row; the writer stamps its `wall_ns`.
 
-    - ``bar``: a one-minute bar (MINUTE_BAR) as it arrived; other bar types are aggregated from it and not recorded.
-    - ``late_aggregate``: an aggregated time bar the source received late (late_aggregate): its type and
-      stamp; the writer's ``wall_ns`` is when it came. Its bucket's end and lateness are derived (engine.history.
-      bucket_end); its prices are not recorded.
+    - ``bar``: a one-minute bar (MINUTE_BAR) as it arrived; a longer period's kline is not recorded.
+    - ``late_aggregate``: a kline longer than a minute the source received late (late_aggregate): its type and
+      stamp; the writer's ``wall_ns`` is when it came. Its close (ts_event + 1 ms) and lateness are derived; its
+      prices are not recorded.
     - ``warmup``: per contract and period, the digest of the history the source received at its warm-up's T
       (warmup_digest; period FUNDING for the funding settlements).
     - ``metrics``: an open interest and long/short ratio row the source was handed (engine.metrics), values as text or
@@ -86,16 +84,16 @@ class MarketRows:
         self._write = write
 
     def bar(self, bar) -> None:
-        """A bar the source received: a ``bar`` row for a one-minute bar, else `aggregated`."""
+        """A bar the source received: a ``bar`` row for a one-minute bar, else `kline`."""
         iid = str(bar.bar_type.instrument_id)
         if str(bar.bar_type) == f"{iid}-{MINUTE_BAR}":
             self._write("bar", instrument_id=iid, ts_event=bar.ts_event, ts_init=bar.ts_init, open=str(bar.open),
                         high=str(bar.high), low=str(bar.low), close=str(bar.close), volume=str(bar.volume))
         else:
-            self.aggregated(bar)
+            self.kline(bar)
 
-    def aggregated(self, bar) -> None:
-        """A ``late_aggregate`` row for an aggregated time bar received late. Paper's source hook calls it alone: its
+    def kline(self, bar) -> None:
+        """A ``late_aggregate`` row for a longer period's kline received late. Paper's source hook calls it alone: its
         Recorder writes the one-minute bars."""
         if late_aggregate(bar, time.time_ns()):
             self._write("late_aggregate", bar_type=str(bar.bar_type), ts_event=bar.ts_event)
@@ -122,11 +120,9 @@ class MarketRows:
 
 
 def late_aggregate(bar, now: int) -> bool:
-    """Whether `bar`, received at `now`, is an aggregated time bar received more than AGGREGATE_LATE_NS after its
-    bucket's end (engine.history.bucket_end)."""
-    if history.aligned_step(str(bar.bar_type)) is None:
-        return False
-    end = history.bucket_end(str(bar.bar_type), bar.ts_event)
+    """Whether `bar`, received at `now`, is a kline longer than a minute received more than AGGREGATE_LATE_NS after its
+    close (engine.history.kline_end)."""
+    end = history.kline_end(bar)
     return end is not None and now - end > AGGREGATE_LATE_NS
 
 

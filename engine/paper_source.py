@@ -17,7 +17,7 @@ from collections.abc import Callable
 from nautilus_trader.model import BarType, InstrumentId, StrategyId
 from nautilus_trader.trading import Strategy
 
-from engine import delisting, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
+from engine import boundary, delisting, metrics, paper_terms, strategy as strategy_runtime, warmup_read, warmup_venue
 from engine.order_rules import OrderRules, denied_exiting, violation
 from engine.paper_session import Session
 from engine.cadence import Cadence
@@ -45,12 +45,15 @@ class PaperClock(strategy_runtime.GuardedClock):
             return found(*args, **kwargs)
         return register
 
+    def _guard(self, api, callback):
+        return boundary.timer(self._instance, super()._guard(api, callback))
+
 
 def _paper_clock(self):
     return PaperClock(Strategy.clock.__get__(self, type(self)), self)
 
 
-class _PaperConfigured(warmup_venue.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
+class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, delisting.Follows, paper_terms.Waiting, OrderRules,
                        strategy_runtime.Subscriptions):
     """Construct the source's entry class from the paper runner's inputs (the same source arguments as Replay).
     Paper trading streams no trades, so any trade subscription stops the run (TRADES_NOT_SERVED): its orders
@@ -230,13 +233,16 @@ def release_before(value) -> None:
     the order they came. One that raises was recorded by its guard and does not stop the rest."""
     dispatch, due = dispatch_of(value), []
     for key, strategy in list(HOLDING.items()):  # not every source: every contract's mark and funding come here
-        held = strategy._paper_held
-        if held and any(item[1] != dispatch for item in held):
-            due += [(item, strategy) for item in held if item[1] != dispatch]
-            strategy._paper_held = held = [item for item in held if item[1] == dispatch]
-        if not held:
+        kept: list = []
+        for index, item in enumerate(strategy._paper_held):  # a chained call waits for a dispatch after the one
+            if item[1] == dispatch or item[5] and index or kept and kept[-1][5]:  # before it ran, and so does the rest
+                kept.append(item)
+            else:
+                due.append((item, strategy))
+        strategy._paper_held = kept
+        if not kept:
             del HOLDING[key]
-    for (_, _, held_ns, callback, data), strategy in sorted(due, key=lambda pair: pair[0][0]):
+    for (_, _, held_ns, callback, data, _), strategy in sorted(due, key=lambda pair: pair[0][0]):
         strategy._paper_released_ns = max(strategy._paper_released_ns, held_ns)
         with suppress(Exception):  # engine.strategy.execution_failure recorded it
             callback(strategy, data)
@@ -249,8 +255,23 @@ def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
     if release:
         release_before(dispatched)
     clock = Strategy.clock.__get__(self, type(self))
-    self._paper_held.append((next(SEQUENCE), dispatch_of(dispatched), clock.timestamp_ns(), callback, value))
+    self._paper_held.append((next(SEQUENCE), dispatch_of(dispatched), clock.timestamp_ns(), callback, value, False))
     HOLDING[id(self)] = self
+
+
+def _boundary_hand(self, calls, trigger) -> None:
+    """The calls engine.boundary releases, in its order: each held as data, the first until the next dispatch and each
+    later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay. A
+    timer with nothing held runs at once, as a timer does."""
+    clock, chained = Strategy.clock.__get__(self, type(self)), False
+    for call, held in calls:
+        if not held and not self._paper_held:
+            call()
+            continue
+        self._paper_held.append((next(SEQUENCE), dispatch_of(trigger), clock.timestamp_ns(),
+                                 (lambda call: lambda strategy, data: call())(call), None, chained or not held))
+        chained = True
+        HOLDING[id(self)] = self
 
 
 def _late(self, event) -> None:
@@ -265,8 +286,8 @@ def _repeated(self, bar) -> bool:
     """An external bar stamped no later than the latest of its type the source had: Binance pushing a closed kline
     again, revised or not (rc7's validate_data_sequence passes an equal stamp). It is journalled and the source does
     not see it, or it decides twice on one bar, as engine.live_connection.bar does for Live. A replay never repeats a
-    bar, so this keeps parity. An aggregated bar received late is journalled first (MarketRows.aggregated)."""
-    MARKET.aggregated(bar)
+    bar, so this keeps parity. A longer kline received late is journalled first (MarketRows.kline)."""
+    MARKET.kline(bar)
     kind = bar.bar_type
     if not (isinstance(kind, BarType) and kind.is_externally_aggregated()):
         return False
@@ -290,13 +311,24 @@ def paper_callbacks(strategy_class: type) -> dict:
             for name in strategy_runtime.DATA_CALLBACKS
             if found.get(name) and name not in ("on_mark_price", "on_funding_rate", "on_data")}
     if "on_bar" in held:
-        held["on_bar"] = (lambda hold: lambda self, bar: release_before(bar) if _repeated(self, bar) else hold(self, bar))(
-            held["on_bar"])
+        def on_bar(self, bar):
+            release_before(bar)
+            if not _repeated(self, bar):
+                boundary.bar(self, bar, found["on_bar"])
+        held["on_bar"] = on_bar
 
     def at_cadence(name: str):
         method = source[name]
-        return Cadence.wrap(name, "_paper_cadence", (lambda self, passed, update: _hold(self, method, passed, update))
-                            if method else lambda self, passed, update: release_before(update), release_before)
+
+        def deliver(self, passed, update):
+            release_before(update)
+            if method is None:
+                return
+            if name == "on_funding_rate":
+                boundary.event(self, passed.ts_event, lambda: method(self, passed), trigger=update)
+            else:
+                _hold(self, method, passed, update, release=False)
+        return Cadence.wrap(name, "_paper_cadence", deliver, release_before)
 
     on_mark_price, on_funding_rate = at_cadence("on_mark_price"), at_cadence("on_funding_rate")
 
@@ -309,8 +341,10 @@ def paper_callbacks(strategy_class: type) -> dict:
         handed = isinstance(row, strategy_runtime.Metrics)
         if handed:
             MARKET.metrics(row)
-        if source["on_data"]:
-            _hold(self, source["on_data"], data, data, release=not handed)
+        if source["on_data"] and handed:
+            boundary.event(self, data.ts_init, lambda: source["on_data"](self, data), trigger=data)
+        elif source["on_data"]:
+            _hold(self, source["on_data"], data, data)
 
     def _status_handed(self, status):
         """A PRE_CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
@@ -339,7 +373,7 @@ def paper_callbacks(strategy_class: type) -> dict:
                  "on_order_event": on_order_event, "on_position_event": on_position_event, "on_data": on_data,
                  "_status_handed": _status_handed, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
     return {**{name: mutation(value) if callable(value) else value for name, value in callbacks.items()},
-            "clock": property(_paper_clock)}
+            "clock": property(_paper_clock), "_boundary_hand": _boundary_hand}
 
 
 @functools.cache
