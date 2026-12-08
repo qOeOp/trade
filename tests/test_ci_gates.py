@@ -449,10 +449,12 @@ class PublishPlatformImageTests(unittest.TestCase):
 
     def test_a_rerun_leaves_an_index_whose_amd64_image_a_channel_admits(self):
         # #5029: a workstation finds its CPU's image of the admitted amd64 digest in the sha-REV index.
-        for case, (log, fetch, creates, status) in {
-            "admitted": ("c0ffee", 0, False, 0),
-            "not admitted": ("", 0, True, 0),
-            "channels unreadable": ("", 1, False, 1),
+        for case, (read, log, fetch, creates, status) in {
+            "admitted": ("", "c0ffee", 0, False, 0),
+            "not admitted": ("", "", 0, True, 0),
+            "channels unreadable": ("", "", 1, False, 1),
+            "no index yet": ("ERROR: not found", "c0ffee", 0, True, 0),
+            "index unreadable": ("ERROR: 502 Bad Gateway", "c0ffee", 0, False, 1),
         }.items():
             with tempfile.TemporaryDirectory() as directory:
                 bin_ = Path(directory)
@@ -461,6 +463,7 @@ class PublishPlatformImageTests(unittest.TestCase):
                 (bin_ / "docker").write_text(textwrap.dedent(f"""\
                     #!/usr/bin/env bash
                     [ "$3" = create ] && {{ touch "{bin_}/created"; exit 0; }}
+                    if [ -n "{read}" ] && [ ! -e "{bin_}/created" ]; then echo "{read}" >&2; exit 1; fi
                     echo '{manifest}'
                     """))
                 (bin_ / "git").write_text(textwrap.dedent(f"""\
@@ -478,7 +481,7 @@ class PublishPlatformImageTests(unittest.TestCase):
                 with self.subTest(case):
                     self.assertEqual(result.returncode, status, result.stderr)
                     self.assertEqual((bin_ / "created").exists(), creates)
-                    if fetch == 0:
+                    if fetch == 0 and not read:
                         self.assertIn("-S ghcr.io/o/trade-ide@sha256:amd64 refs/channels/deploy-ready "
                                       "refs/channels/main-ready -- release.json", (bin_ / "git").read_text())
 

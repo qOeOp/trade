@@ -51,9 +51,14 @@ fi
 # A rerun of a build a channel already admitted leaves its index alone: builds are not byte-reproducible, and a
 # workstation finds its own CPU's image of the admitted amd64 digest in this index (deploy/images.py native, #5029).
 admitted() {  # whether a deploy-ready or main-ready record names the amd64 image of the existing index
-  local child
-  child="$(docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision" 2>/dev/null \
-    | jq -r '.manifests[]? | select(.platform.architecture == "amd64") | .digest // empty' 2>/dev/null || true)"
+  local raw child error
+  error="$(mktemp)"
+  if ! raw="$(docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision" 2>"$error")"; then
+    if grep -qi 'not found' "$error"; then return 1; fi  # a first build: no index yet
+    echo "cannot read $image:${prefix}sha-$revision to tell whether a channel admits it: $(tail -c 300 "$error")" >&2
+    exit 1
+  fi
+  child="$(jq -r '.manifests[]? | select(.platform.architecture == "amd64") | .digest // empty' <<< "$raw" || true)"
   [ -n "$child" ] || return 1
   git fetch --quiet --no-tags "https://github.com/$GITHUB_REPOSITORY.git" \
     +refs/heads/deploy-ready:refs/channels/deploy-ready +refs/heads/main-ready:refs/channels/main-ready \
