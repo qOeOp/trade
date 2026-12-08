@@ -291,9 +291,8 @@ def equity_path(lines: Lines, settled: list[dict] | None = None,
 def with_funding(points: list[tuple[int, Decimal]], settled: list[dict],
                  ) -> tuple[list[tuple[int, Decimal]], list[tuple[int, Decimal | None]]]:
     """Each (minute, equity without funding) point, in time order, plus the funding settled before its minute's end (a
-    Paper snapshot or Live minute result is taken as its minute ends; a settlement stamped at the end itself, as
-    Binance's are, belongs to the next minute, as the replay's account row does: replay.equity), and each settlement's
-    funding by time (None when unknown, which the equity leaves out)."""
+    snapshot is taken as its minute ends; one stamped at the end is the next minute's, as in replay.equity), and each
+    settlement's funding by time (None when unknown, which the equity leaves out)."""
     funding_by_ns = sorted(((item["settlement_ns"], item["funding"]) for item in settled), key=lambda item: item[0])
     path: list[tuple[int, Decimal]] = []
     applied, funding = 0, Decimal(0)

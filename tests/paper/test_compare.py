@@ -370,6 +370,9 @@ class InputTests(unittest.TestCase):
                     mock.patch.object(compare.records, "seal_of", return_value=sealed), \
                     mock.patch.object(compare.records, "read_source", return_value={}), \
                     mock.patch("paper.runs.run_dir", return_value=Path("/nowhere")), \
+                    mock.patch("paper.runs.ledger_key", return_value="k"), \
+                    mock.patch("paper.recovery.operation", return_value=nullcontext()), \
+                    mock.patch("replay.seams.current"), \
                     self.assertRaises(Refusal) as raised:
                 compare.compare(object(), {}, None, 7, Path("/nowhere/out"), preliminary=preliminary, until=until)
             self.assertEqual(raised.exception.code, code)
