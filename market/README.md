@@ -262,7 +262,8 @@ minutes the tail adds (#5122): a LAST minute at a placeholder of the month now, 
 takes the reread row public REST gave (`restated` in the contract's log line), as an import of the whole month at once
 stores it; where REST answers nothing the stored row stays. One only an earlier import's placeholders settled (those an import through any stored day
 finds, `series.placeholders_through`) stays as stored, REST's row, never the archive's placeholder again. Any other
-difference is `MONTH_EXISTS`. A stored kline over a restated minute follows: one stored as the archive gives it
+difference is `MONTH_EXISTS`, among them an archive row with trades at a minute REST settled as a placeholder's
+neighbour that the added days make a placeholder itself. A stored kline over a restated minute follows: one stored as the archive gives it
 that public REST settles now (`check`) is replaced by REST's on the next `market import-klines`; any other
 difference from a stored kline is `MONTH_EXISTS`. The data tests run once, before the bars
 take their place (`files.data_tests`); a failure is `DATA_TESTS_FAILED` naming the tests.
