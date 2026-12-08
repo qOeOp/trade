@@ -334,7 +334,7 @@ class CommandTests(unittest.TestCase):
                                              "verdict": "failed"})
         self.refused("REVIEW_INVALID", "source", "review", *ledger, "--candidate", "fixture@1", "--runtime",
                      "stand-in:main", "--trial-id", str(explored["trial_id"]), "--verdict", "passed",
-                     "--items", voting, "--reviewer", "reviewer-b")  # the file's verdict is not silently replaced
+                     "--items", voting, "--reviewer", "reviewer-b")  # the options give the verdict; the file holds the items alone
         root_body = self.write("root-body.json", self.body("fixture@1", root_review))
         registered = self.ok("registration", "add", *ledger, "--body", root_body, "--", *RUNNER)
         self.assertEqual((registered["grid_points"], registered["line"], registered["replayed"]),

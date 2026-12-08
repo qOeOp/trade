@@ -579,8 +579,8 @@ COMMANDS = [
          option("--trial-id", type=int, required=True, help="the registered run"), AT,
          epilog="Names the version by its registration and its last research run. Writes nothing."),
     command(source_review, "source", "review", "record an independent source review of a precheck", (
-        "the candidate and the precheck trial at the head (reader); the runtime image, resolved to its digest; "
-        "--items (JSON) and the precheck's original capture (writer)",
+        "the runtime image, resolved to its digest; --items (JSON); the candidate, the precheck trial and its "
+        "original capture (writer)",
         "one source_review row (the verdict, items and reviewer); the same content again is a replay",
         "review_id, candidate, source_sha256, image_digest, precheck_trial, verdict, ledger_commit, replayed",
         "PRECHECK_NOT_FOUND (the trial is no precheck of this source on this image); REVIEW_INVALID (unknown or "
