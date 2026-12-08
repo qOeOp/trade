@@ -722,13 +722,14 @@ class DockerHost:
                     self.docker("rm", name)
                     removed.append(name)
         used = set(self.docker("ps", "-a", "--no-trunc", "--format", "{{.Image}}").splitlines())
+        registry = Registry(timeout=15)  # one anonymous token for every runtime image it asks about
         for image in self.docker("images", "--digests", "--format", "{{.Repository}}@{{.Digest}}").splitlines():
             if image in used or image in waiting:
                 continue
             # Without --force Docker also refuses an image that a stopped container still uses.
             if (IMAGE_REF.fullmatch(image) or SERVICE_REF.fullmatch(image) or DOCKER_API_REF.fullmatch(image)
                     or (runtimes is not None and RUNTIME_REF.fullmatch(image) and image not in runtimes
-                        and Registry(timeout=15).serves(image))) and self.docker("image", "rm", image, check=False):
+                        and registry.serves(image))) and self.docker("image", "rm", image, check=False):
                 removed.append(image)  # it printed what it untagged and deleted
         return removed
 

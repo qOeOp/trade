@@ -307,8 +307,10 @@ class Notices(unittest.TestCase):
         self.assertIn("ledger:behind refused by Telegram (http_4xx): ", self.logged[-1])
         self.assertEqual(len(self.logged), 5, "a fact marked sent is not logged again")
 
-    def test_a_rate_limited_or_server_failed_notice_is_retried_next_tick(self):
-        for failure in (telegram.Failure("http_4xx", 429), telegram.Failure("http_5xx", 500)):
+    def test_a_rate_limited_server_failed_or_token_refused_notice_is_retried_next_tick(self):
+        # #5021: a revoked token or a blocked chat is settled by a new save on the Live page.
+        for failure in (*(telegram.Failure("http_4xx", status) for status in (401, 403, 404, 429)),
+                        telegram.Failure("http_5xx", 500)):
             (self.state / "notices.json").unlink(missing_ok=True)
             failed = RuntimeError(f"Agent changed before commit {failure.status}")
             limited = Telegram([failure])
