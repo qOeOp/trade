@@ -53,7 +53,7 @@ def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:
-            closing.require_unfalsified(reader, source_sha256, _market(market_root))
+            closing.require_unfalsified(reader, source_sha256, market(market_root))
         except Refusal as exc:
             if exc.code in ("CANDIDATE_FALSIFIED", "HISTORY_UNDECIDED"):
                 raise state.fail(f"LIVE_{exc.code}", exc.message) from None
@@ -65,9 +65,10 @@ def history(research: db.LedgerProfile, research_at: str, source_sha256: str, ma
     (report.history.decision): {state: passed | falsified | undecided, line, candidate, judged_on, missing}."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
-        return closing.decision(source_sha256, closing.tested_lines(reader, source_sha256, _market(market_root)))
+        return closing.decision(source_sha256, closing.tested_lines(reader, source_sha256, market(market_root)))
 
 
-def _market(market_root: Path) -> dict:
-    """The market profile of the directory Live mounts, which the closing history test is planned on."""
+def market(market_root: Path) -> dict:
+    """The market profile of the directory Live mounts, named as the replay's inputs need it (registration.seams.Market):
+    the closing history test, the daily comparison and the replay at a wallet read it."""
     return {"name": "live", "holds": "market", "root": str(market_root)}
