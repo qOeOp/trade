@@ -208,10 +208,6 @@ def collect(config: configuration.Configuration, skip: set[str]) -> list[dict]:
     return result
 
 
-def _fills(run: dict) -> list[dict]:
-    return [row for row in run.get("orders") or [] if row.get("event_type") == "OrderFilled"]
-
-
 def _shown_fills(run: dict) -> list[dict]:
     """The fills among the run's latest order rows (views.MAX_ROWS): a row leaves them as later ones come and never
     comes back, so a fill's message is asked, and its key kept, only while it is among them."""
@@ -517,8 +513,7 @@ def _section(facts: list[dict], day: str, environment: str) -> str:
         open_rows += [f"{run['run_id']} {row.get('instrument_id') or row['position_id']} {row.get('side') or '?'} "
                       f"{row.get('quantity') or '?'}" for row in latest.values() if row.get("event_type") != "PositionClosed"]
     lines.append("Open positions (no recorded close): " + ("; ".join(open_rows) if open_rows else "none"))
-    fills = sum(1 for run in facts for row in _fills(run)
-                if (ns := _ns(row.get("ts_event"))) and metrics.utc_day(ns) == day)
+    fills = sum((run.get("daily_fills") or {}).get(day, 0) for run in facts)
     lines.append(f"Fills: {fills}")
     return "\n".join(lines)
 
@@ -530,17 +525,16 @@ def _active(run: dict, day: str) -> bool:
     if (run.get("host") or {}).get("state") == "running" and not minutes:
         return True
     times = [_ns(minute) for minute, _ in minutes or []]
-    times += [_ns(row.get("ts_event")) for row in _fills(run)]
     times += [_ns(row.get("observed_ns")) for row in run.get("restarts") or []]
     times.append(_ns((run.get("terminal") or {}).get("observed_ns")))
-    return any(type(ns) is int and metrics.utc_day(ns) == day for ns in times)
+    return day in (run.get("daily_fills") or {}) or any(type(ns) is int and metrics.utc_day(ns) == day for ns in times)
 
 
 def _last_day(run: dict) -> str | None:
     """The run's latest day with a fill or its terminal event; it is read until the summary after that day."""
-    found = [ns for ns in (_ns((run.get("terminal") or {}).get("observed_ns")),
-                           *(_ns(row.get("ts_event")) for row in _fills(run))) if ns is not None]
-    return metrics.utc_day(max(found)) if found else None
+    terminal = _ns((run.get("terminal") or {}).get("observed_ns"))
+    days = [*(run.get("daily_fills") or {}), *([metrics.utc_day(terminal)] if terminal is not None else [])]
+    return max(days) if days else None
 
 
 def _log(line: str) -> None:

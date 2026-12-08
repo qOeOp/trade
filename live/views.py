@@ -20,6 +20,7 @@ import time
 
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
+from ledger import metrics
 from live import daily, runs, state
 from engine.config import SYMBOL
 from shared.failures import FAILURES, failure_records
@@ -88,6 +89,7 @@ class _Sample:
     observed_ns: str | None
     read_ns: str
     lines: tuple[int, ...] = ()  # a journal's kept rows' line numbers
+    fills: dict | None = None  # a journal's fills per UTC day (_journal)
 
     def evidence(self):
         return {"source": self.source, "cursor": self.cursor, "observed_ns": self.observed_ns,
@@ -101,13 +103,13 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
         if any(parent.is_symlink() for parent in (path.parent, path.parent.parent)):
             raise ValueError
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        digest, lines = hashlib.sha256(), ()
+        digest, lines, fills = hashlib.sha256(), (), None
         with os.fdopen(fd, "rb") as stream:
             before = os.fstat(stream.fileno())
             if not stat.S_ISREG(before.st_mode) or (not journal and before.st_size > MAX_BYTES):
                 raise ValueError
             if journal:
-                size, digest, kept = _journal(path, stream, before)
+                size, digest, kept, fills = _journal(path, stream, before)
                 lines, data = tuple(index for index, _ in kept), [row for _, row in kept]
             else:
                 raw = stream.read(MAX_BYTES + 1)
@@ -127,7 +129,7 @@ def _sample(path: Path, source: str, *, journal=False) -> _Sample:
             if not isinstance(data, dict):
                 raise ValueError
             observed = _integer(data.get("observed_ns"))
-        return _Sample(path, source, data, cursor, "complete", observed, read_ns, lines)
+        return _Sample(path, source, data, cursor, "complete", observed, read_ns, lines, fills)
     except FileNotFoundError:
         return _Sample(path, source, None, None, "missing", None, read_ns)
     except (OSError, ValueError, UnicodeError, RecursionError):
@@ -145,6 +147,9 @@ class _Read:
     number: int
     kept: list
     latest: dict
+    entities: dict  # each order or position not ended yet: its latest row and the latest carrying each SHOWN fact,
+    # and an order's quantity filled so far
+    fills: dict  # fills per UTC day of their ts_event, each counted once, in the whole journal
 
 
 _READS: dict[Path, _Read] = {}  # each journal's last complete read: a later one parses only what was appended
@@ -154,11 +159,12 @@ READS_KEPT = 16  # journals whose reads are kept: a few runs' lifecycle and nati
 
 
 def _journal(path: Path, stream, info):
-    """Read a journal a row at a time, checking every row, and keep each run's and event's first row and its
-    latest MAX_MINUTES rows, as (line, row) in journal order: every projection below reads only those, so a run
-    that never ends is read whole without holding its whole journal. A journal only grows: a read goes on from the
-    last one of the same file when the bytes before where that one stopped are unchanged, else from the start, so
-    a request costs what was appended since, not the run's length. Returns (size, digest, kept)."""
+    """Read a journal a row at a time, checking every row, and keep each run's and event's first row (an order's or
+    position's rows: those of each one not ended, _entity) and its latest MAX_MINUTES rows, as (line, row) in journal
+    order: every projection below reads only those, so a run that never ends is read whole without holding its whole
+    journal. A journal only grows: a read goes on from the last one of the same file when the bytes before where that
+    one stopped are unchanged, else from the start, so a request costs what was appended since, not the run's length.
+    Returns (size, digest, kept, fills per UTC day)."""
     with _READS_LOCK:
         last = _READS.get(path)
     read = None
@@ -166,16 +172,22 @@ def _journal(path: Path, stream, info):
         stream.seek(last.size - len(last.tail))
         if stream.read(len(last.tail)) == last.tail:
             read = _Read(last.identity, last.size, last.digest.copy(), last.tail, last.number, list(last.kept),
-                         {key: deque(queue, maxlen=MAX_MINUTES) for key, queue in last.latest.items()})
+                         {key: deque(queue, maxlen=MAX_MINUTES) for key, queue in last.latest.items()},
+                         {key: {**facts, "": dict(facts[""])} for key, facts in last.entities.items()}, dict(last.fills))
     if read is None:
         stream.seek(0)
-        read = _Read((info.st_dev, info.st_ino), 0, hashlib.sha256(), b"", 0, [], {})
+        read = _Read((info.st_dev, info.st_ino), 0, hashlib.sha256(), b"", 0, [], {}, {}, {})
     tail = read.tail
     for line in iter(lambda: stream.readline(MAX_BYTES + 1), b""):
         row = _row(line)
         read.digest.update(line)
         key = (row["run_id"], row["event"])
-        if key in read.latest:
+        if row["event"] in OWNERS:
+            # An order's or position's own rows, never a first row of all of them: one ended long ago would read
+            # as still working once its end left the latest rows.
+            _entity(read, row)
+            read.latest.setdefault(key, deque(maxlen=MAX_MINUTES)).append((read.number, row))
+        elif key in read.latest:
             read.latest[key].append((read.number, row))
         else:
             read.latest[key] = deque(maxlen=MAX_MINUTES)
@@ -189,8 +201,48 @@ def _journal(path: Path, stream, info):
         _READS[path] = read
         while len(_READS) > READS_KEPT:  # the least recently read journal goes first
             del _READS[next(iter(_READS))]
-    kept = sorted(read.kept + [item for queue in read.latest.values() for item in queue], key=lambda item: item[0])
-    return read.size, read.digest.copy(), kept
+    kept = {number: row for number, row in read.kept + [item for queue in read.latest.values() for item in queue]
+            + [item for entity in read.entities.values() for item in entity[""].values()]}
+    return read.size, read.digest.copy(), sorted(kept.items(), key=lambda item: item[0]), dict(read.fills)
+
+
+OWNERS = {"order": "client_order_id", "position": "position_id"}
+
+
+def _entity(read: _Read, row: dict) -> None:
+    """Keep, beyond the latest rows, each order or position not ended: its latest row and the latest carrying each
+    fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none; and count fills."""
+    native = row.get("native")
+    if not isinstance(native, dict):
+        return
+    if row["event"] == "order" and native.get("type") == "OrderFilled" and type(native.get("ts_event")) is int:
+        day = metrics.utc_day(native["ts_event"])
+        read.fills[day] = read.fills.get(day, 0) + 1
+    owner = native.get(OWNERS[row["event"]])
+    if not isinstance(owner, str):
+        return
+    key = (row["run_id"], row["event"], owner)
+    entity = read.entities.setdefault(key, {"": {}, "filled": Decimal(0)})
+    for fact in ("", *SHOWN):
+        if fact == "" or fact in native:
+            entity[""][fact] = (read.number, row)
+    if _ended(native.get("type"), entity, _number(native.get("last_qty")),
+              _number(entity[""].get("quantity", (0, {}))[1].get("native", {}).get("quantity"))):
+        read.entities.pop(key, None)
+
+
+def _number(value) -> Decimal | None:
+    parsed = _decimal(value)
+    return Decimal(parsed) if parsed is not None else None
+
+
+def _ended(event_type, entity: dict, last_qty: Decimal | None, quantity: Decimal | None) -> bool:
+    """Whether an order's or position's latest event ends it. A fill ends an order only once its fills reach its
+    quantity: a limit order filled in part still works at Binance. Without both quantities a fill ends it."""
+    if event_type != "OrderFilled":
+        return event_type in ENDED
+    entity["filled"] += last_qty or 0
+    return last_qty is None or quantity is None or entity["filled"] >= quantity
 
 
 def _row(line: bytes) -> dict:
@@ -303,6 +355,8 @@ def _native_rows(rows, sample: _Sample, kind: str):
     allowed = ORDER_EVENTS if kind == "order" else POSITION_EVENTS
     owner = "client_order_id" if kind == "order" else "position_id"
     latest: dict[str, dict[str, int]] = {}
+    ended: dict[str, bool] = {}
+    filled: dict[str, dict] = {}
     result = []
     for index, row in enumerate(rows):
         native = row.get("native")
@@ -333,10 +387,14 @@ def _native_rows(rows, sample: _Sample, kind: str):
         # are event rows; never sum fills or synthesize current order/position state.
         result.append(item)
         if item.get(owner) is not None:
-            latest.setdefault(item[owner], {}).update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
+            found = latest.setdefault(item[owner], {})
+            found.update((fact, len(result) - 1) for fact in ("", *SHOWN) if fact in ("", *item))
+            quantity = result[found["quantity"]].get("quantity") if "quantity" in found else None
+            ended[item[owner]] = _ended(item["event_type"], filled.setdefault(item[owner], {"filled": Decimal(0)}),
+                                        _number(item.get("last_qty")), _number(quantity))
     # A run never ends: an order or position not ended keeps, beyond the last rows, its latest row and the latest
     # carrying each fact it shows (OrderSubmitted and OrderAccepted carry no side or type), or a stop reads as none.
-    kept = {i for found in latest.values() if result[found[""]]["event_type"] not in ENDED for i in found.values()}
+    kept = {i for name, found in latest.items() if not ended[name] for i in found.values()}
     return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i in kept]
 
 
@@ -354,6 +412,7 @@ GATE_EVENTS = frozenset({"entries_closed", "entries_checking", "entries_opened",
                          "connection_renewed", "entry_held", "entry_released", "entry_refused", "orphan_orders"})
 # A process ending or starting again (the IDE's liveTradingMap PROCESS_ENDS): the gate starts anew after it.
 PROCESS_STARTS = frozenset({"interrupted", "rewarming", "resuming"})
+CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held"})
 GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "bars_missing", "account_mode", "foreign",
                           "contract_status", "open"})
 
@@ -376,9 +435,13 @@ def _gate(rows):
     # Entries held or refused while the gate stays closed can outnumber the last rows; the gate's state keeps, beyond
     # them, its latest reopening and each closing since it and since the process last started (the engine writes one
     # per new reason, and a start opens the gate anew), or it reads as open.
-    opened = max((i for i, item in enumerate(result) if item["event"] == "entries_opened"), default=-1)
+    # The closings before the latest reopening, since the one before it, are kept too: that reopening is told only
+    # after a closing that was (live.notify._gate_messages).
+    openings = [i for i, item in enumerate(result) if item["event"] == "entries_opened"]
+    opened, before = (openings[-1], openings[-2] if len(openings) > 1 else -1) if openings else (-1, -1)
     return [item for i, item in enumerate(result) if i >= len(result) - MAX_ROWS or i == opened
-            or (i > opened and i >= start and item["event"] in ("entries_closed", "connection_lost"))]
+            or (i > opened and i >= start and item["event"] in ("entries_closed", "connection_lost"))
+            or (before < i < opened and item["event"] in CLOSINGS)]
 
 
 def _held_verdict(row) -> dict:
@@ -577,6 +640,8 @@ def observed(root: Path, run_id: str) -> tuple[dict, str | None]:
                   "account": _account(observation, reference, native, latest_launch_ns)
                   if native is not None and reference is not None else None,
                   "orders": _native_rows(native, samples["native"], "order"),
+                  # every fill of the run per UTC day, where the orders shown are only the latest rows
+                  "daily_fills": samples["native"].fills if native is not None else None,
                   "positions": _native_rows(native, samples["native"], "position"),
                   "minute_results": _minute_results(native),
                   "gate": _gate(native),
