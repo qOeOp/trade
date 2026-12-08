@@ -202,6 +202,9 @@ class GenerationTests(unittest.TestCase):
         root = Path(temporary.name)
         self.data = root / "trade"
         self.volume = fill(self.data)
+        line = patch.object(publish, "LINE", "v0.6")  # the stand-in image's line: one that keeps a market of its rule
+        line.start()
+        self.addCleanup(line.stop)
         (root / "state").mkdir()
         self.docker = Docker(self.data, self.volume)
         self.host = Host(root / "state", self.data, self.docker)
@@ -778,8 +781,9 @@ class ArchiveTests(unittest.TestCase):
                              ["bar", "universe_month"])
 
     def test_a_market_of_the_version_rule_or_without_members_stays_but_in_the_line_that_rebuilds_it(self):
-        # #5095: the line whose import stores held months differently builds every market anew.
-        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, files.REBUILT_LINE, False),
+        # #5095: the line whose import stores held months differently builds every market anew, one holding bars
+        # but no members yet too (#5125).
+        for rule, line, taken in ((universe.RULE, "v0.6", False), (None, "v0.6", False), (None, files.REBUILT_LINE, True),
                                   (universe.RULE, files.REBUILT_LINE, True)):
             with self.subTest(rule=rule, line=line), tempfile.TemporaryDirectory() as directory, \
                     patch.object(publish, "LINE", line):

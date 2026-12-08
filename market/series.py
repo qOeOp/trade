@@ -240,8 +240,8 @@ def placeholder_minutes(found: list[dict]) -> np.ndarray:
 
 
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
-                  trading: bool, interval: str = "1m", placeholders: np.ndarray | None = None
-                  ) -> tuple[pa.Table, list[tuple[int, int]], dict]:
+                  trading: bool, interval: str = "1m", placeholders: np.ndarray | None = None,
+                  with_source: bool = False) -> tuple[pa.Table, list[tuple[int, int]], dict]:
     """market.stitch_series: (kline table, gap intervals, rows taken per source) of one series of `interval` in
     [start_ms, end_ms).
 
@@ -250,6 +250,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
     otherwise up to the last minute any source holds. The edges outside the held minutes are asked of
     every source too: a listing or delisting month answers nothing there and reports no gap. `placeholders`: the
     month's placeholder minutes (`placeholder_minutes`); a flat zero-volume minute there is public REST's.
+    `with_source`: the table keeps each row's source, its index in SOURCES.
     """
     if price_type not in PRICE_TYPES:
         raise refuse("PRICE_TYPE_UNKNOWN", f"price type {price_type!r} is neither LAST nor MARK",
@@ -321,7 +322,8 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         table = _merge(parts, start_ms, end_ms, label, step)
     gaps = gaps_of(table)
     counts = np.bincount(table["source"].to_numpy(), minlength=3) if table.num_rows else np.zeros(3, np.int64)
-    return table.drop_columns(["source"]), gaps, {name: int(counts[i]) for i, name in enumerate(SOURCES)}
+    return (table if with_source else table.drop_columns(["source"])), gaps, {
+        name: int(counts[i]) for i, name in enumerate(SOURCES)}
 
 
 def no_source(cache: Path, symbol: str, start_ms: int, end_ms: int, onboard: int | None, trading: bool) -> bool:

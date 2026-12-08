@@ -502,11 +502,12 @@ def _bars_done(through: dict[date, date], month: date) -> bool:
     return through.get(month) == after and after in through
 
 
-def _spent(kind: str, symbol: str, day: str, listing: dict) -> bool:
+def _spent(kind: str, symbol: str, day: str, listing: dict, interval: str = "1m") -> bool:
     """Whether the stored market already holds what an archive of `kind` for `day` (YYYY-MM or YYYY-MM-DD) gives, so
     that no later import reads it: a metrics day held; an aggTrades day of a held month, the last one only once the
     month after is held too (its import reads it as the eve), so a hole's archives and its eve stay for its retry; a
-    bars archive of a month the bars hold through its end once the month after has begun."""
+    bars archive of a month the bars hold through its end once the month after has begun, of a longer kline interval
+    only once the contract's file holds its klines (#5126)."""
     month = date.fromisoformat(day[:7] + "-01")
     if kind == "metrics":
         return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
@@ -514,7 +515,7 @@ def _spent(kind: str, symbol: str, day: str, listing: dict) -> bool:
         held = listing["trades"].get(symbol, set())
         last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)
         return month in held and (not last or clock.next_month(month) in held)
-    return _bars_done(listing["bars"], month)
+    return _bars_done(listing["bars"], month) and (interval == "1m" or interval in listing["klines"](month).get(symbol, ()))
 
 
 def evict(cache: Path, listing: dict) -> int:
@@ -531,9 +532,9 @@ def evict(cache: Path, listing: dict) -> int:
             name = path.name.removesuffix(".CHECKSUM")
             if not name.endswith(".zip") or not path.is_file():
                 continue
-            symbol = path.relative_to(folder).parts[0]
             try:
-                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing)
+                symbol, *interval = path.relative_to(folder).parts[:-1]
+                spent = _spent(kind, symbol, sources.period(path.parent.as_posix() + "/" + name), listing, *interval)
             except ValueError:  # not an archive name this cache writes
                 continue
             if spent:
@@ -549,7 +550,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     days} of the scope's contracts and of the others a round keeps (metrics_from {symbol: first day due}): each
     contract whose metrics the newest day waits for (files.followed_metrics) from the day after its last and, with the
     metrics pool, each other member of the newest month from that month's first day (a member is kept from the month
-    it is found in, never backfilled); trades and quotes {symbol: months}."""
+    it is found in, never backfilled); trades and quotes {symbol: months}; klines (klines.held_months)."""
     symbols = scope.symbols
     market = files.open_market(profile, "reader")
     members: dict[date, list[str]] = {}
@@ -560,7 +561,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     others = {**pool, **{symbol: last + timedelta(days=1)
                          for symbol, last in files.followed_metrics(market).items()}}
     others = {symbol: first for symbol, first in sorted(others.items()) if symbol not in symbols}
-    return {"bars": files.bar_months_through(market), "members": members,
+    return {"bars": files.bar_months_through(market), "members": members, "klines": klines.held_months(market),
             "metrics": {symbol: metrics.held_days(market, symbol) for symbol in [*symbols, *others]},
             "metrics_from": others, **{kind: _held(profile, kind, symbols) for kind in MONTHLY}}
 
@@ -742,12 +743,11 @@ def _left(path: Path, now: datetime) -> dict:
 
 def follow(profile: dict, scope: Scope, cache: Path, status_path: Path, *, log=print, report=print,
            clock=lambda: datetime.now(UTC), sleep=time.sleep, rounds: int | None = None) -> dict:
-    """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one JSON
-    line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
+    """market.follow: after START_DELAY seconds, run rounds for ever (or `rounds` of them), each reported as one
+    JSON line and written to `status_path`, sleeping in short naps until the round's next_round. Each round first
     marks the last status running (running_since), which the IDE shows, and runs in a process of its own
-    (round_apart). Stops last until the process restarts.
-    A restart keeps what _left() keeps of the last process's status, so a crash loop ages into check()'s stuck
-    round instead of reading as a fresh first round for ever."""
+    (round_apart). Stops last until the process restarts. A restart keeps what _left() keeps of the last process's
+    status, so a crash loop ages into check()'s stuck round instead of reading as a fresh first round for ever."""
     store._scope(scope.bar_symbols)
     if scope.symbols:
         store._scope(scope.symbols)
