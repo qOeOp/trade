@@ -13,6 +13,7 @@ from decimal import Decimal
 import gzip
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -141,7 +142,7 @@ def restart(pack: Pack) -> None:
     market = [warmup_row((17, 18, 19), RESTART + 10**8), *(bar_row(i) for i in range(20, 32))]
     with (out / "evidence" / "market.jsonl").open("a") as stream:
         stream.writelines(json.dumps(row) + "\n" for row in market)
-    reports = out / "evidence" / "reports-30"
+    reports = out / "evidence" / f"reports-{RESTART + 13 * MINUTE}"  # the third process stopped
     reports.mkdir()
     with gzip.open(reports / "order_events.jsonl.gz", "wt") as stream:
         stream.writelines(json.dumps(event) + "\n" for event in [*pack.orders, *orders])
@@ -297,6 +298,19 @@ class Compare(unittest.TestCase):
         other = self.root / "other"
         pack = Pack(other, reports=False)
         self.assertEqual(len(compare.read_pack(other / "runs" / pack.run_id)["orders"]), len(pack.orders))
+
+    def test_a_process_that_began_after_the_newest_reports_has_its_orders_from_the_journal(self):
+        pack = Pack(self.root)
+        restart(pack)
+        evidence = self.root / "runs" / pack.run_id / "out" / "evidence"
+        shutil.rmtree(evidence / f"reports-{RESTART + 13 * MINUTE}")  # the third process runs on, or was killed
+        (evidence / f"reports-{START + 16 * MINUTE}").mkdir()  # the second one stopped
+        with gzip.open(evidence / f"reports-{START + 16 * MINUTE}" / "order_events.jsonl.gz", "wt") as stream:
+            stream.writelines(json.dumps(event) + "\n" for event in pack.orders)
+        whole = compare.read_pack(self.root / "runs" / pack.run_id)
+        self.assertEqual(len(whole["orders"]), len(pack.orders) * 2)  # each once
+        second, _ = compare.segment(whole, 2)
+        self.assertEqual({event["client_order_id"] for event in second["orders"]}, {"M-E", "M-S", "M-T"})
 
     def test_a_pack_whose_source_changed_or_that_never_warmed_is_refused(self):
         for given, code in (({"source": b"changed"}, "LIVE_IDENTITY_CHANGED"), ({"warmed": False}, "LIVE_COMPARE_EMPTY")):
