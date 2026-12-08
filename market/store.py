@@ -157,7 +157,9 @@ def _prepare(job: dict) -> dict:
     for price_type in ("LAST", "MARK"):
         table, gaps, used = series.stitch_series(cache, symbol, price_type, job["start"], end,
                                                  job["resumed"][price_type], trading,
-                                                 placeholders=job["placeholders"] if price_type == "LAST" else None)
+                                                 placeholders=job["placeholders"] if price_type == "LAST" else None,
+                                                 with_source=True)
+        rest = table["source"].to_numpy() == series.SOURCES.index("rest") if table.num_rows else np.empty(0, bool)
         report["gaps"][price_type], report["source_rows"][price_type] = gaps, used
         if (price_type == "LAST" and job["earlier"] and not table.num_rows
                 and not any(count for count, _ in job["stored"].values())):
@@ -170,7 +172,8 @@ def _prepare(job: dict) -> dict:
         old = bars["ts_open"] < held
         if job["held"] is not None:
             n = int(np.count_nonzero(old))  # a prefix: the views let a kept minute stay as stored in `bars`
-            report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()})
+            report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()},
+                                                rest[:n])
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
@@ -212,12 +215,12 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
     return np.column_stack([np.asarray(bars[name], dtype="<i8") for name in series.COLUMNS]).tobytes()
 
 
-def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> int:
+def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], rest: np.ndarray) -> int:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
     a difference the stored rows are read to name the minutes (#5122): a LAST minute at a placeholder of the month now
-    or the minute on either side (`job["restated"]`) is the reread one, as an import of the month at once stores it,
-    unless REST answered nothing of it (the archive's flat row: the stored one stays); one only an earlier import's
+    or the minute on either side (`job["restated"]`) is the reread one where public REST gave it (`rest`), as an import
+    of the month at once stores it; where REST answered nothing the stored row stays; one only an earlier import's
     placeholders settled (`job["kept"]`) stays as stored, never the archive's placeholder again. The count restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
@@ -232,9 +235,7 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
         at = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
         differs = stored["ts_open"][at]
         last = price_type == "LAST"
-        unsettled = (reread["volume"][at] == 0) & np.all([reread[name][at] == reread["open"][at]
-                                                            for name in ("high", "low", "close")], axis=0)
-        restated = np.isin(differs, job["restated"]) & ~unsettled & last
+        restated = np.isin(differs, job["restated"]) & rest[at] & last
         kept = np.isin(differs, np.concatenate([job["restated"], job["kept"]])) & ~restated & last
         times = differs[~restated & ~kept].tolist()
         if not times:
