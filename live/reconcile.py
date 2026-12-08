@@ -127,7 +127,7 @@ def compare_one(root: Path, paper_ledger: Path, market_root: Path, paper_id: int
             return {"paper_id": paper_id, "market_day": None, "retry": False,
                     "reason": "the run was held after an interruption"}
         try:
-            found = compare(profile, {"holds": "market", "root": str(market_root)}, None, paper_id,
+            found = compare(profile, admission.market(market_root), None, paper_id,
                             attempt / "compare")
         except Refusal as exc:  # the comparison was not done: compared again after RETRY_NS, unless the sealed
             # run holds no interval to compare, which no later comparison changes
