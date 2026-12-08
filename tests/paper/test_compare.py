@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 from decimal import Decimal
+from contextlib import nullcontext
 import gzip
 from pathlib import Path
 import tempfile
@@ -335,8 +336,11 @@ class InputTests(unittest.TestCase):
                 mock.patch.object(rerun, "archive_warmup", return_value={}), \
                 mock.patch.object(compare.run_journal, "published_settlements", return_value={}), \
                 mock.patch.object(entry, "replay_unrecorded", side_effect=replayed), \
-                mock.patch("paper.runs.ledger_key", return_value="k"):
-            found = compare.compare(object(), {}, None, 7, Path(name) / "out")
+                mock.patch("paper.runs.ledger_key", return_value="k"), \
+                mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked:
+            profile = object()
+            found = compare.compare(profile, {}, None, 7, Path(name) / "out")
+            locked.assert_called_once_with(profile, "paper-compare-7")  # one comparison of a run at a time (#5081)
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 
