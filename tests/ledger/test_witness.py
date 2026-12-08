@@ -175,17 +175,27 @@ class WitnessLedgerTests(unittest.TestCase):
         commit = self.register("stalled")
         release = threading.Event()
         self.addCleanup(release.set)
+        asked: list[str] = []
 
         def post(url, query):
+            asked.append(url)
             if url == witness.TSA_URLS[0]:
                 release.wait(60)  # an authority that accepts the connection and never answers
                 raise OSError("released")
             return self.authority.respond(url, query)
 
+        ask = witness._ask
+
+        def bounded(url, query):
+            # #5133: shorten the deadline only for the stalled authority so parallel CPU load cannot cut off the next.
+            deadline = 0.5 if url == witness.TSA_URLS[0] else witness.TSA_DEADLINE
+            with patch.object(witness, "TSA_DEADLINE", deadline):
+                return ask(url, query)
+
         started = time.monotonic()
-        with patch.object(witness, "_post", side_effect=post), patch.object(witness, "TSA_DEADLINE", 0.5, create=True):
+        with patch.object(witness, "_post", side_effect=post), patch.object(witness, "_ask", side_effect=bounded):
             stamped = self.stamp(commit)
-        self.assertEqual(stamped["status"], "stamped")
+        self.assertEqual((stamped["status"], asked), ("stamped", list(witness.TSA_URLS[:2])))
         self.assertLess(time.monotonic() - started, 30)
 
     def test_a_retry_keeps_the_candidate_universe_and_window(self):
