@@ -49,15 +49,24 @@ def _name(command: list[str]) -> str | None:
 
 def _remove(name: str) -> bool:
     """Whether the kernel killed the named container at its memory limit; it is removed (stopped if running). A
-    Docker client that fails or hangs reads as no: the stage's own exit code or exception stands."""
+    Docker client that fails or hangs reads as no: the stage's own exit code or exception stands.
+
+    Docker's OOMKilled alone misses kills: on a hosted runner (Docker 29.4.2, containerd 2.4.2, cgroup v2) 18 of 120
+    stages killed at a 64m limit ended with exit code 137 and OOMKilled false, still false 2 s later (#5105). Nothing
+    in the product SIGKILLs a stage's container while its client waits (its own stops remove it, and replay.watchdog
+    acts only once this process is gone), so an exited container's 137 is a kill at its limit too; an operator's
+    `docker stop` (python as PID 1 ignores SIGTERM) reads the same way."""
     try:
-        state = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}}", name], capture_output=True,
-                               text=True, check=False, timeout=60)
+        state = subprocess.run(["docker", "inspect", "--format", "{{.State.OOMKilled}} {{.State.Status}} "
+                                "{{.State.ExitCode}}", name], capture_output=True, text=True, check=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         state = None
     with suppress(OSError, subprocess.TimeoutExpired):
         _stop(name)
-    return state is not None and state.returncode == 0 and state.stdout.strip() == "true"
+    if state is None or state.returncode != 0:
+        return False
+    oom_killed, status, exit_code = (state.stdout.split() + ["", "", ""])[:3]
+    return oom_killed == "true" or (status == "exited" and exit_code == "137")
 
 
 def _run(command: list[str], stdout, stderr, timeout: float | None) -> int:

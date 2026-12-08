@@ -75,15 +75,15 @@ class MemoryLimitTests(unittest.TestCase):
     """seams._run reads the kept container's exit state, removes it and raises MemoryLimit when the kernel killed
     it at its limit."""
 
-    def run_stage(self, oom_killed: str):
+    def run_stage(self, state: str, exit_code: int = 137):
         calls = []
 
         def docker(argv, **kwargs):
             calls.append(argv[:2])
-            return subprocess.CompletedProcess(argv, 0, stdout=oom_killed + "\n", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout=state + "\n", stderr="")
         sink = type("Sink", (), {"write": lambda self, chunk: None})()
-        # a stand-in client exiting as a SIGKILLed container does; the arguments after -c reach only sys.argv
-        command = [sys.executable, "-c", "raise SystemExit(137)", "--name", "replay-x-trial-1-audit"]
+        # a stand-in client exiting as the container did; the arguments after -c reach only sys.argv
+        command = [sys.executable, "-c", f"raise SystemExit({exit_code})", "--name", "replay-x-trial-1-audit"]
         with patch.object(seams.subprocess, "run", side_effect=docker):
             try:
                 return seams._run(command, sink, sink, None), calls
@@ -91,12 +91,17 @@ class MemoryLimitTests(unittest.TestCase):
                 return exc, calls
 
     def test_a_container_killed_at_its_limit_raises_and_is_removed(self):
-        raised, calls = self.run_stage("true")
-        self.assertIsInstance(raised, seams.MemoryLimit)
-        self.assertEqual((raised.exit_code, calls), (137, [["docker", "inspect"], ["docker", "rm"]]))
+        # #5105: Docker may leave OOMKilled false for a container the kernel killed at its limit; its 137 says so
+        for state in ("true exited 137", "false exited 137"):
+            with self.subTest(state):
+                raised, calls = self.run_stage(state)
+                self.assertIsInstance(raised, seams.MemoryLimit)
+                self.assertEqual((raised.exit_code, calls), (137, [["docker", "inspect"], ["docker", "rm"]]))
 
     def test_any_other_exit_is_returned_and_the_container_removed(self):
-        self.assertEqual(self.run_stage("false"), (137, [["docker", "inspect"], ["docker", "rm"]]))
+        for state, exit_code in (("false exited 1", 1), ("false running 0", 137), ("", 137)):
+            with self.subTest(state):
+                self.assertEqual(self.run_stage(state, exit_code), (exit_code, [["docker", "inspect"], ["docker", "rm"]]))
 
 
 def _runtime_image() -> str | None:
