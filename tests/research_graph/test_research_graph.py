@@ -3,16 +3,14 @@ progress, serve a current page, or report the differences between a ledger and a
 
 import copy
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ide"))
+from research_graph import contract, layout
+from research_graph import render as render_web
 
-from research_graph import contract, layout  # noqa: E402
-from research_graph import render as render_web  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 GRAPH = {
     "format": "research-graph@4", "source": "ledger",

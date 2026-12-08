@@ -21,14 +21,13 @@ import unittest
 from unittest import mock
 import zlib
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "ide"))
+from research_graph import cli, serve
+from cli.common import _print, refusal_json
+from shared.errors import Refusal
+from tests.research_graph.test_research_graph import GRAPH
+from tests.helpers import refused
 
-from research_graph import cli, serve  # noqa: E402
-from cli.common import _print, refusal_json  # noqa: E402
-from shared.errors import Refusal  # noqa: E402
-from tests.research_graph.test_research_graph import GRAPH  # noqa: E402
-from tests.helpers import refused  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
 
 POLL = 0.01  # shutdown() waits one poll of serve_forever, 0.5 s by default
 PAGE = b"<html><head></head>page</html>"
