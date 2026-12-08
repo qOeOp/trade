@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import live_commands
+from deploy.release import Release
 from deploy.release_host import durable_json, route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
@@ -51,17 +52,22 @@ class LiveReleaseMetadataTests(unittest.TestCase):
 
     def test_transaction_keeps_only_previous_maintenance_even_after_persist(self):
         candidate = release.Binding(self.directory, NEW)
-        for journal in (JOURNAL, {"candidate": NEW, "previous": OLD}):  # with and without a pre-S3 Agent (#4991)
-            with self.subTest(journal=journal):
-                self._previous_keeps_maintenance(candidate, journal)
+        # As the release writes it (deploy.release.Release.journal), with and without a pre-S3 Agent (#4991).
+        writer = Release(SimpleNamespace(state=self.directory, checked=lambda *_: None), None, live=object())
+        for agent_before in (JOURNAL["agent_before"], None):
+            with self.subTest(agent_before=agent_before):
+                writer.journal(NEW, OLD, agent_before)
+                self._previous_keeps_maintenance(candidate)
 
-    def _previous_keeps_maintenance(self, candidate, journal):
-        durable_json(self.transaction, journal)
+    def _previous_keeps_maintenance(self, candidate):
         for route in (OLD, NEW):
             durable_json(self.route, route_config(route))
             self.refused()
             self.refused(candidate)
-            release.admission_locked(self.binding, maintenance=True)
+            try:
+                release.admission_locked(self.binding, maintenance=True)
+            except LiveRefusal as exc:
+                self.fail(f"the previous control's maintenance was refused {exc.code}")
             self.refused(candidate, maintenance=True)
         self.transaction.unlink()
         release.admission_locked(candidate)
