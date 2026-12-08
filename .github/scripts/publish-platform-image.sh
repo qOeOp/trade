@@ -48,8 +48,24 @@ if [ "$alias" = "${prefix}main" ]; then
 elif [ -n "$alias" ]; then
   tags+=(--tag "$image:$alias")
 fi
-docker buildx imagetools create "${tags[@]}" \
-  "$image:${prefix}sha-$revision-arm64" "$image:${prefix}sha-$revision-amd64"
+# A rerun of a build a channel already admitted leaves its index alone: builds are not byte-reproducible, and a
+# workstation finds its own CPU's image of the admitted amd64 digest in this index (deploy/images.py native, #5029).
+admitted() {  # whether a deploy-ready or main-ready record names the amd64 image of the existing index
+  local child
+  child="$(docker buildx imagetools inspect --raw "$image:${prefix}sha-$revision" 2>/dev/null \
+    | jq -r '.manifests[]? | select(.platform.architecture == "amd64") | .digest // empty' 2>/dev/null || true)"
+  [ -n "$child" ] || return 1
+  git fetch --quiet --no-tags "https://github.com/$GITHUB_REPOSITORY.git" \
+    +refs/heads/deploy-ready:refs/channels/deploy-ready +refs/heads/main-ready:refs/channels/main-ready \
+    || { echo "cannot read the channels to tell whether $image@$child is admitted" >&2; exit 1; }
+  [ -n "$(git log -1 --format=%H -S "$image@$child" refs/channels/deploy-ready refs/channels/main-ready -- release.json)" ]
+}
+if admitted; then
+  echo "$image:${prefix}sha-$revision stays: a channel admits its amd64 image"
+else
+  docker buildx imagetools create "${tags[@]}" \
+    "$image:${prefix}sha-$revision-arm64" "$image:${prefix}sha-$revision-amd64"
+fi
 # ghcr may not serve a tag the moment it is pushed: read it back a few times before failing.
 manifest=""
 for attempt in 1 2 3 4 5; do
