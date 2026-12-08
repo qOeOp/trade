@@ -16,7 +16,7 @@ from unittest import mock
 import numpy as np
 
 from market import files, klines, read, sources
-from engine import warmup
+from registration import seams as registration_seams
 from replay import preliminary, rerun
 from shared.errors import Refusal
 from tests.helpers import refused
@@ -117,8 +117,14 @@ class Overlay(unittest.TestCase):
                                 Path(temporary) / "undeclared")
             self.assertEqual([item for item in asked if item[1] != "1m"], [], "no interval the run did not read")
         self.assertEqual(digests(Path(self.market["root"])), before)
-        received = {"BTCUSDT-PERP.BINANCE": {"1-MINUTE": {}, warmup.FUNDING: {}, "1-HOUR": {}, "3-MINUTE": {}}}
-        self.assertEqual(rerun.kline_intervals(received), ("1h", "3m"))
+        # #5128: the periods the source declares, read on the run's image; one declared with no history is not in the
+        # run's warm-up record (engine.history.requests), and the replay streams its klines all the same.
+        asked_image = []
+        with registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref},
+                                    declared_warmup=lambda identity, source, entry_class: asked_image.append(
+                                        (identity["image_ref"], source, entry_class)) or ["1-MINUTE", "3-MINUTE", "1-HOUR"]):
+            self.assertEqual(rerun.kline_intervals(b"source", "S", "image"), ("1h", "3m"))
+        self.assertEqual(asked_image, [("image", b"source", "S")])
 
 
 class Limits(unittest.TestCase):
