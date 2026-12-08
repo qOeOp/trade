@@ -68,8 +68,6 @@ def forward(handler: Any, path: Path | None, router: str | None, token: str, tok
     declared = (handler.headers.get("Content-Length") or "").strip()
     try:
         length = body_length(handler)
-        if handler.command == "GET" and length:
-            raise ValueError
     except ValueError:
         refuse(400, "LIVE_REQUEST", "Live requires one explicit, valid content length.")
         return

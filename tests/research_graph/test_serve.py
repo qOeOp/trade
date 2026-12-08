@@ -1216,6 +1216,16 @@ class PaperForwardTests(unittest.TestCase):
                             f"Content-Length: {length}\r\n\r\n".encode() + body)
                 raw.shutdown(socket.SHUT_WR)
                 self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 400 "))
+        # #5048: a GET with a body on a kept-alive connection is refused (400) and closed for both page and proxy routes.
+        smuggled = b"GET / HTTP/1.1\r\nHost: here:1\r\nConnection: close\r\n\r\n"
+        for path in ("/", "/api/paper/runs"):
+            with self.subTest(path), socket.create_connection(self.server.server_address, timeout=5) as raw:
+                raw.sendall(f"GET {path} HTTP/1.1\r\nHost: here:1\r\n"
+                            f"Content-Length: {len(smuggled)}\r\n\r\n".encode() + smuggled)
+                raw.shutdown(socket.SHUT_WR)
+                answered = raw.makefile("rb").read()
+            self.assertTrue(answered.startswith(b"HTTP/1.1 400 "))
+            self.assertEqual(answered.count(b"HTTP/1.1 "), 1)
         self.assertEqual(self.seen, [])
 
     def test_a_stale_page_can_renew_only_a_same_origin_pre_forward_nonce_refusal(self):

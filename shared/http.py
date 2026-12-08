@@ -72,7 +72,10 @@ def body_length(handler: BaseHTTPRequestHandler) -> int:
     length = declared[0].strip() or "0"
     if not length.isascii() or not length.isdigit() or len(length) > 18:
         raise ValueError(f"content length {length!r} is not a whole number of bytes")
-    return int(length)
+    size = int(length)
+    if getattr(handler, "command", None) == "GET" and size:
+        raise ValueError("GET takes no body")
+    return size
 
 
 def trusted(handler: BaseHTTPRequestHandler, hosts: Collection[str], refused_sites: Collection[str] = ()) -> bool:
