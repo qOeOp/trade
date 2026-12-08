@@ -577,10 +577,10 @@ def _seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None, ask
     return {"paper_id": paper_id, **sealed}
 
 
-def launches(path: Path) -> list[dict]:
+def launches(path: Path, stored: bytes | None = None) -> list[dict]:
     found: list[dict] = []
     try:
-        data = path.read_bytes()
+        data = path.read_bytes() if stored is None else stored  # a sealed run's, its directory removed (_collect)
     except FileNotFoundError:
         return found
     for raw in data.splitlines():
@@ -603,7 +603,9 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
         row = records.read_paper_run(conn, paper_id)
         if records.seal_of(conn, paper_id) is not None:
             raise refuse("PAPER_RECOVERY_UNAVAILABLE", "a sealed run is immutable and cannot be resumed")
-        all_rows = records.paper_runs(conn)
+        tried = [launches(run_dir(profile, old["paper_id"]) / "out" / "launches.jsonl", None if old["seal"] is None else
+                          records.paper_files(conn, old["paper_id"], "launches.jsonl").get("launches.jsonl", b""))
+                 for old in records.paper_runs(conn) if old["source_sha256"] == row["source_sha256"]]
     directory = run_dir(profile, paper_id)
     if (directory / "out" / "STOP").exists():
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the user stopped this run; recovery is not a new start")
@@ -646,8 +648,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     admit(limits([name for name in (named["runner"], named["egress"]) if not _running(name)]), present,
           paused_runs(profile, present) - {paper_id})
     since = time.time_ns() - CRASH_WINDOW * 1_000_000_000
-    attempts = sum(1 for old in all_rows if old["source_sha256"] == row["source_sha256"]
-                   for attempt in launches(run_dir(profile, old["paper_id"]) / "out" / "launches.jsonl")
+    attempts = sum(1 for found in tried for attempt in found
                    if attempt["action"] == "resume" and attempt["wall_ns"] >= since)
     if attempts >= CRASH_RESTARTS:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", f"this source reached {CRASH_RESTARTS} recovery attempts per hour")
