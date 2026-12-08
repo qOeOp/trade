@@ -191,7 +191,7 @@ class UnchangedTests(unittest.TestCase):
 
     def judge(self, line: str) -> None:
         judgments.add_judgment(self.world.profile, "interpretation", line, self.head(), "fixture",
-                               subjects=[{"role": "about", "trial_id": self.child["trial_id"]}])
+                               subjects=[{"role": "about", "trial_id": self.child["trial_id"]}] if line == self.line else None)
 
     def test_only_this_line_s_judgment_is_a_change(self):
         since = self.head()

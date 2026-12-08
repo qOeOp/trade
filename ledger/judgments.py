@@ -47,8 +47,10 @@ def _subjects(subjects) -> list[dict]:
     return normalized
 
 
-def _check_subject(conn: db.LedgerConnection, subject: dict) -> tuple:
-    """(role, source_sha256, trial_id, research_registration_id) of one subject."""
+def _check_subject(conn: db.LedgerConnection, subject: dict, line_id: int) -> tuple:
+    """(role, source_sha256, trial_id, research_registration_id) of one subject. A trial or registration of another
+    line is no subject of this line's judgment (#4982); a trial of no line (explore, precheck, validation) is one of
+    any line's."""
     if "candidate" in subject:
         try:
             row = strategies.read_candidate(conn, subject["candidate"])
@@ -58,13 +60,16 @@ def _check_subject(conn: db.LedgerConnection, subject: dict) -> tuple:
         return subject["role"], row["source_sha256"], None, None
     if "trial_id" in subject:
         trial_id = subject["trial_id"]
-        if not isinstance(trial_id, int) or not conn.rows("SELECT 1 FROM trial WHERE trial_id = %s", (trial_id,)):
-            raise refuse("SUBJECT_UNKNOWN", f"no trial {trial_id!r}", missing=(str(trial_id),))
+        if not isinstance(trial_id, int) or not conn.rows(
+                "SELECT 1 FROM trial WHERE trial_id = %s AND (line_id IS NULL OR line_id = %s)", (trial_id, line_id)):
+            raise refuse("SUBJECT_UNKNOWN", f"no trial {trial_id!r} of this line or of no line",
+                         missing=(str(trial_id),))
         return subject["role"], None, trial_id, None
     registration = subject["registration_id"]
     if not isinstance(registration, int) or not conn.rows(
-            "SELECT 1 FROM research_registration WHERE registration_id = %s", (registration,)):
-        raise refuse("SUBJECT_UNKNOWN", f"no research registration {registration!r}", missing=(str(registration),))
+            "SELECT 1 FROM research_registration WHERE registration_id = %s AND line_id = %s", (registration, line_id)):
+        raise refuse("SUBJECT_UNKNOWN", f"no research registration {registration!r} of this line",
+                     missing=(str(registration),))
     return subject["role"], None, None, registration
 
 
@@ -125,7 +130,7 @@ def add_judgment(profile: db.LedgerProfile, kind: str, line: str | int, based_on
                                  "AND diff_type = 'added' LIMIT 1", (line_id,))[0][0]
             if not _is_ancestor(c, line_commit, commit):
                 raise refuse("COMMIT_BEFORE_LINE", f"{commit} is older than line {name} ({line_commit})")
-            return [_check_subject(c, subject) for subject in normalized]
+            return [_check_subject(c, subject, line_id) for subject in normalized]
 
         def insert(c, op):
             rows = checked_subjects(c)
