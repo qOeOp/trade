@@ -153,7 +153,7 @@ def run_report(ledger, trial_id: int, at: str | None = None) -> dict:
     """The single-run report of a sealed run at a ledger version (default: the research head). A
     version where the run has economic evidence that the head no longer gives says so in limitations."""
     profile = db.profile(ledger)
-    with db.read_as_of(profile, at) as conn:
+    with db.read_as_of(profile, at) as conn, db.reusing_pinned_reads():  # the run read once for facts and availability
         output = report_of(conn, trial_id)
     if at is None or not output["availability"]["economic_evidence_available"]:
         return output
@@ -283,7 +283,7 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
     the run's kept directory), and null_reasons (by table name, why each of those native tables is
     None and the step that fills it)."""
     profile = db.profile(ledger)
-    with db.read_as_of(profile, at) as conn:
+    with db.read_as_of(profile, at) as conn, db.reusing_pinned_reads():  # the run read once for facts and availability
         facts = measures.run_facts(conn, trial_id)
         run, trial = facts["run"], facts["trial"]
         if run["status"] != "passed":
@@ -314,7 +314,8 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
     if directory is not None or reproduction is not None:
         directory = _verify_cache(profile, directory, facts, reproduction)
         reports = load_directory(directory)
-        native = metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills))
+        cycles = metrics.cycles(reports.positions, reports.fills)
+        native = metrics.cycle_rows(reports, cycles)
         stored = facts["cycles"]
         if len(native) != len(stored):
             raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
@@ -322,7 +323,7 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
             for name, expected in recovered.items():
                 if original.get(name) is not None and original[name] != expected:
                     raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
-        found.update(_reproduced(directory, account, exposures), reproduction=reproduction,
+        found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
                      positions=_typed_cycles(native))
     found["null_reasons"] = _native_null_reasons(found, trial_id, account, exposures, directory is not None)
     found["limitations"] = dedupe(limitations)
@@ -434,9 +435,12 @@ def verify_reproduction(conn: db.LedgerConnection, directory: Path, facts: Mappi
                         + ", ".join(differs[:5]), *differs)
 
 
-def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False) -> dict:
-    reports = load_directory(directory)
-    found = metrics.cycles(reports.positions, reports.fills)
+def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False,
+                reports: metrics.Reports | None = None, cycles: list | None = None) -> dict:
+    """The native tables of a verified directory; `reports` and `cycles` are its load_directory and metrics.cycles
+    when the caller has read them already."""
+    reports = load_directory(directory) if reports is None else reports
+    found = metrics.cycles(reports.positions, reports.fills) if cycles is None else cycles
     position_of = {event_id: row.get("position_id") for row, cycle in zip(reports.positions, found, strict=True)
                    for event_id in cycle["event_ids"]}
     detail = {"orders": reports.orders,

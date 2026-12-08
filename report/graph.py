@@ -329,7 +329,8 @@ def _changed(conn, line: str, since: str, commit: str) -> str | None:
     - a trial of a source of those versions or of the controls their registrations name;
     - a research trial of the line itself;
     - what hangs off such a trial: its run, stored records, capture and evidence bundles;
-    - a source review of one of those sources;
+    - a source review of one of those sources, or a failed review whose source has the code of one of them
+      (precheck.code_digests);
     - a registration of this line naming another in retry_of (it can lift the line's INTERPRETATION_REQUIRED gate);
     - a judgment of this line, a line declaration or closing, the targets, the schema, or any file added to an
       existing bundle.
@@ -387,10 +388,19 @@ def _changed(conn, line: str, since: str, commit: str) -> str | None:
                                                         "retry_of"):
             if line_id == record["line_id"] and retry_of is not None:
                 return f"registration {registration_id} of the line retries registration {retry_of}"
+    new_sources: set[str] = set()  # reviewed sources whose failed review may make them a twin of the line's code
     if "source_review" in tables:
         for review_id, reviewed in added("source_review", "review_id", "source_sha256"):
             if reviewed in sources:
                 return f"source review {review_id} is of a source of the line"
+            new_sources.add(reviewed)
+    twins = new_sources & precheck.failed_sources(conn) if new_sources else set()
+    if twins:  # availability.source_reviews: a failed review of a source with the same code masks the line's runs
+        codes = precheck.code_digests(conn, twins | sources)
+        line_codes = {codes[sha] for sha in sources if sha in codes}
+        for sha in sorted(twins):
+            if codes.get(sha) in line_codes:
+                return f"source {sha} with a failed review has the code of a source of the line"
     bundles = dict(added("evidence_bundle", "bundle", "trial_id")) if "evidence_bundle" in tables else {}
     filed = {bundle for (bundle,) in added("evidence", "bundle")} if "evidence" in tables else set()
     if filed - set(bundles):

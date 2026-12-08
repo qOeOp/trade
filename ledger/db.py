@@ -418,8 +418,12 @@ _PINNED: ContextVar[dict | None] = ContextVar("pinned_reads", default=None)
 @contextmanager
 def reusing_pinned_reads() -> Iterator[None]:
     """Inside, a `pinned_read` on a ReadConnection answers a repeated read from its first answer: a commit never
-    changes, so one graph reads each run once instead of once per comparison that names it. Nothing outlives the
-    block, and a refusal is not kept."""
+    changes, so one graph reads each run once instead of once per comparison that names it, and one report once for
+    its facts and its availability. Nothing outlives the outermost block (an inner one keeps reusing its reads), and
+    a refusal is not kept."""
+    if _PINNED.get() is not None:
+        yield
+        return
     token = _PINNED.set({})
     try:
         yield

@@ -386,7 +386,7 @@ def compare(profile, registration_id: int, trial_id: int, at: str | None = None,
     predictions, for a caller that shows those alone.
     `checker` and `reviews` are gather's, for a caller comparing many runs at the commit `at`."""
     revision = checker["product_commit"] if checker is not None else availability.report_revision()
-    with db.read_as_of(db.profile(profile), at) as conn:
+    with db.read_as_of(db.profile(profile), at) as conn, db.reusing_pinned_reads():  # each run read once
         plan = register.load_registration(conn, registration_id)
         if plan["control_trial_id"] is None:
             candidate = _grid_run(conn, registration_id, trial_id)
@@ -471,7 +471,7 @@ def validation_report(profile, registration_id: int, at: str | None = None) -> d
     bound run's single-run measures behind the qualification view, the single-series test, Holm's
     correction across the registrations of the same window and universe rule, and every
     out-of-sample registration of the same candidate; no verdict."""
-    with db.read_as_of(db.profile(profile), at) as conn:
+    with db.read_as_of(db.profile(profile), at) as conn, db.reusing_pinned_reads():  # each run read once
         row = conn.one("SELECT * FROM validation_registration WHERE registration_id = %s", (registration_id,))
         if row is None:
             raise refuse("REGISTRATION_UNKNOWN", f"no validation registration {registration_id} on this version",
@@ -524,6 +524,7 @@ def validation_report(profile, registration_id: int, at: str | None = None) -> d
             else:
                 report = runs.report_of(conn, run["trial_id"])
                 output["availability"] = report["availability"]
+                limitations.extend(report["limitations"])  # the run's sealed and availability limitations
                 output["metrics"] = None if report["headline"] is None else {
                     "headline": report["headline"], "slices": report["slices"], "cost_basis": report["cost_basis"],
                     "closed_by_year": report["closed_by_year"], "capital": report["capital"],

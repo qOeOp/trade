@@ -605,6 +605,13 @@ class SameKeyLineCandidatesTests(unittest.TestCase):
         self.assertEqual((named["research_attempts"], named["audit_passed_research_runs"]), (1, 1),
                          "the other lines' attempts are not this line's")
 
+    def test_the_full_state_of_a_named_line_counts_that_line(self):
+        counts = status.research_state(self.world.profile, line=self.other, full=True)["facts"]["counts"]
+        named = status.research_status(self.world.profile, line=self.other)
+        self.assertEqual(counts["lines"], [self.other])
+        self.assertEqual((counts["comparison"], counts["multiple_testing"]), (named["comparison"], named["multiple_testing"]))
+        self.assertIsNotNone(counts["comparison"], "several lines are open, so only the line named gives a table")
+
     def test_the_table_lists_the_lines_own_candidates_and_its_start(self):
         self.assertEqual(self.table(self.started)["candidates"], sorted([self.follows, self.mine]))
         self.assertEqual(self.table(self.other)["candidates"], [self.theirs])

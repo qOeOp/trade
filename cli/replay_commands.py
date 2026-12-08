@@ -42,6 +42,7 @@ def replay_run(args):
     return found, 0 if found.get("status") == "passed" else 1
 
 
+@db.reusing_pinned_reads()  # one read of the run across the report, its interval and its tables
 def replay_report(profile, trial_id: int | None, directory: str | None, at: str | None, tables: bool,
                   reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool,
                   review: str | None = None) -> dict:

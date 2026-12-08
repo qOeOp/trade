@@ -168,6 +168,19 @@ class UnchangedTests(unittest.TestCase):
         self.world.publish("grandchild", parent=self.child_ref, difference="again")
         self.answers(since, False)
 
+    def test_x_a_failed_review_of_a_twin_of_the_line_is_a_change(self):
+        with db.read_as_of(self.world.profile) as conn:
+            (data,), = conn.rows("SELECT source FROM candidate WHERE CONCAT(strategy_id, '@', revision) = %s",
+                                 (self.control_ref,))
+        twin = bytes(data) + b"\n# a comment-only twin\n"
+        strategies.publish_candidate(self.world.profile, twin, "twin-of-control", "Fixture", "comment twin")
+        trial_id = self.world.open_precheck(twin)
+        capture(self.world.conn, trial_id, twin)
+        since = self.head()
+        precheck.record_review(self.world.profile, self.world.review_body(trial_id, "failed", api={
+            "status": "failed", "note": "it calls an unknown API"}), "reviewer-twin")
+        self.answers(since, False)
+
     def test_y_a_review_of_the_line_or_its_control_is_a_change(self):
         for ref in (self.control_ref, self.child_ref):
             with self.subTest(ref):
