@@ -1209,6 +1209,24 @@ class KlineTests(unittest.TestCase):
         for intervals in (["1m"], ["1w"], ["1d", "1d"], []):
             assert_refused(self, "USAGE_ERROR", self.imported, intervals)
 
+    def test_an_interval_with_no_whole_bucket_still_reports_source_rows(self):
+        """#5109: early in a month, 1d has no whole bucket yet while 1h does; both readings carry `source_rows`."""
+        early = [(*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(FEB), day_ms(FEB) + 2 * self.HOUR)]
+        found = Exchange(server_time=day_ms(FEB) + 2 * self.HOUR)
+        found.contract("BTCUSDT", onboard=day_ms(JAN))
+        found.rest[("LAST", "BTCUSDT")] = early
+        found.rest[("MARK", "BTCUSDT")] = minutes(day_ms(FEB), day_ms(FEB) + 2 * self.HOUR, mark=True)
+        found.klines("daily", "LAST", "BTCUSDT", "2025-02-01", native(early, self.HOUR), "1h")
+        with serving(found):
+            store.import_month(self.profile, FEB, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
+            report = klines.import_month(self.profile, FEB, self.cache, ["1d", "1h"], ["BTCUSDT"],
+                                         log=lambda line: None)["per_symbol"]["BTCUSDT"]["intervals"]
+        self.assertEqual(report["1d"], {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
+                                        "missing": 0, "unlike_minutes": 0,
+                                        "source_rows": {"monthly": 0, "daily": 0, "rest": 0}})
+        self.assertEqual((report["1h"]["rows"], report["1h"]["source_rows"]),
+                         (2, {"monthly": 0, "daily": 2, "rest": 0}))
+
 
 class NoSourceTests(unittest.TestCase):
     def test_a_month_no_source_holds_asks_no_source_but_its_monthly_archives(self):
