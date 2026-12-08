@@ -196,16 +196,24 @@ class Sending(Base):
         self.assertIsNone(notify.view(self.root)["last_error"])
         self.assertEqual(self.record()["attempts"], {})
         self.facts.append(run("run-c"))
-        self.tick(now + 1, Telegram(failures=[notify.Failure("http_4xx", 400)]))
+        # #5033: 401/403/404 (revoked token or blocked/missing chat) and 429 back off and retry instead of dropping.
+        retry_at = now + 1
+        for count, status in enumerate((401, 403, 404, 429), start=1):
+            self.tick(retry_at, Telegram(failures=[notify.Failure("http_4xx", status)]))
+            self.assertEqual(notify.view(self.root)["dropped"], 0)
+            retry_at += min(notify.BACKOFF_NS * 2 ** (count - 1), notify.MAX_BACKOFF_NS)
+        self.tick(retry_at, Telegram(failures=[notify.Failure("http_4xx", 400)]))
         self.assertEqual(notify.view(self.root)["dropped"], 1)
-        self.assertEqual(self.tick(now + 2).calls, [])
+        self.assertEqual(self.tick(retry_at + 1).calls, [])
         # Every attempt's text and outcome is in the control's log; the token never is.
         started = ': "Live run run-a (example) started."'
         self.assertEqual(self.logged[0], "Notice 2026-11-09T00:00:00+00:00 live "
                                          f"run-a:running:run not sent (network): retried later{started}")
-        self.assertEqual([line.split(" ", 3)[3] for line in self.logged[-3:]], [
+        self.assertEqual([line.split(" ", 3)[3] for line in self.logged[-7:-4]], [
             f"run-a:running:run sent{started}", 'run-b:running:run sent: "Live run run-b (example) started."',
-            'run-c:running:run refused by Telegram (http_4xx): "Live run run-c (example) started."'])
+            'run-c:running:run not sent (http_4xx): retried later: "Live run run-c (example) started."'])
+        self.assertEqual(self.logged[-1].split(" ", 3)[3],
+                         'run-c:running:run refused by Telegram (http_4xx): "Live run run-c (example) started."')
         self.assertNotIn(TOKEN, "".join(self.logged))
 
     def test_daily_summary_comes_once_at_the_first_tick_of_the_utc_day_with_the_previous_days_fills(self):

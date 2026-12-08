@@ -23,7 +23,7 @@ import stat
 import time
 import urllib.parse
 
-from deploy.telegram import TOKEN, Failure, settings as saved_settings, telegram
+from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import metrics
 from live import configuration, daily, runs, state, views
 
@@ -33,7 +33,7 @@ REASON = re.compile(r"[A-Za-z0-9_.:-]{1,64}\Z")
 FORMAT = "live-notify-v1"
 FRESH: dict = {"format": FORMAT, "done": [], "attempts": {}, "closed": [], "last_sent_ns": None,
                "last_error": None, "dropped": 0}
-BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refused message (4xx but 429) is dropped
+BACKOFF_NS = 10 * 10**9  # doubles per failure up to MAX_BACKOFF_NS; only a refused message (4xx outside RETRIED) is dropped
 MAX_BACKOFF_NS = 300 * 10**9
 MAX_PER_TICK = 5
 WAIT = 30  # seconds a settings command waits for a sending control
@@ -578,7 +578,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                 send(text[:4000])
             except Failure as exc:
                 record["last_error"] = {"code": exc.code, "at_ns": now}
-                if exc.status is not None and 400 <= exc.status < 500 and exc.status != 429:
+                if exc.status is not None and 400 <= exc.status < 500 and exc.status not in RETRIED:
                     log(f"Notice {moment} live {key} refused by Telegram ({exc.code}): {said}")
                     done.add(key)  # Telegram refused this message: retrying cannot deliver it
                     record["dropped"] += 1
