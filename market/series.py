@@ -126,15 +126,11 @@ def _held_twice(parts: list[pa.Table], start_ms: int, end_ms: int) -> tuple[pa.T
 def _merge(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int = MINUTE) -> pa.Table:
     """One sorted run without duplicates in [start_ms, end_ms); a kline held twice must agree on every field.
     Parts carry a `source` column; of equal duplicates the earlier source is kept."""
-    table, same, differ = _held_twice(parts, start_ms, end_ms)
-    if len(same):
-        if differ:
-            differs = sorted(differ)
-            raise refuse("SOURCE_CONFLICT", f"{label}: sources disagree at open_time {differs[:5]}",
-                         missing=tuple(str(item) for item in differs[:5]))
-        keep = np.ones(table.num_rows, bool)
-        keep[same + 1] = False
-        table = table.filter(pa.array(keep))
+    table, differ = _once(parts, start_ms, end_ms)
+    if differ:
+        differs = sorted(differ)
+        raise refuse("SOURCE_CONFLICT", f"{label}: sources disagree at open_time {differs[:5]}",
+                     missing=tuple(str(item) for item in differs[:5]))
     if table.num_rows:
         opens = table["open_time"].to_numpy()
         bad = (table["close_time"].to_numpy() != opens + step - 1) | (opens % step != 0)
@@ -155,29 +151,13 @@ def _rest(price_type: str, symbol: str, start_ms: int, end_ms: int, trading: boo
         raise
 
 
-def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest) -> list[pa.Table]:
-    """The archive parts with each kline the monthly and daily archives hold differently (#5091: either one can be
-    wrong) replaced by public REST's row, which must equal one of the two: REST gives what Paper and Live receive.
-    SOURCE_CONFLICT when REST holds neither."""
-    _, _, differ = _held_twice(parts, start_ms, end_ms)
-    if not differ:
-        return parts
-    runs: list[list[int]] = []
-    at = sorted(differ)
-    for opened in at:
-        if runs and runs[-1][1] == opened:
-            runs[-1][1] = opened + step
-        else:
-            runs.append([opened, opened + step])
-    answered = {row["open_time"]: row for a, b in runs for row in rest(a, b).to_pylist()}
-    unsettled = [opened for opened in at if opened not in answered or not any(_same_row(answered[opened], row)
-                                                                            for row in differ[opened])]
-    if unsettled:
-        raise refuse("SOURCE_CONFLICT", f"{label}: the monthly and daily archives disagree and REST holds neither at "
-                     f"open_time {unsettled[:5]}", missing=tuple(str(item) for item in unsettled[:5]))
-    drop = pa.array(at, pa.int64())
-    kept = [part.filter(pc.invert(pc.is_in(part["open_time"], value_set=drop))) for part in parts]
-    return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in at]), 2)]
+def _once(parts: list[pa.Table], start_ms: int, end_ms: int) -> tuple[pa.Table, dict]:
+    """The parts as one sorted table, a kline held twice kept once (the earlier source's), and the klines held
+    differently (`_held_twice`)."""
+    table, same, differ = _held_twice(parts, start_ms, end_ms)
+    keep = np.ones(table.num_rows, bool)
+    keep[same + 1] = False
+    return table.filter(pa.array(keep)), differ
 
 
 def _flat(table: pa.Table) -> np.ndarray:
@@ -190,29 +170,36 @@ def _flat(table: pa.Table) -> np.ndarray:
             .to_numpy(zero_copy_only=False))
 
 
-def _replaced(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, placeholders: np.ndarray,
-              rest) -> list[pa.Table]:
-    """The parts with each flat zero-volume minute at a placeholder minute (`placeholders`, from
-    `placeholder_minutes`) replaced by public REST's row, which Paper and Live received; a minute REST does not hold
-    keeps the archive row."""
-    table = _merge(parts, start_ms, end_ms, label)
+def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest,
+             placeholders: np.ndarray | None = None) -> list[pa.Table]:
+    """The archive parts with the klines public REST settles replaced by its row, which Paper and Live receive: one
+    the monthly and daily archives hold differently (#5091: either one can be wrong), where REST must equal one of
+    the two (SOURCE_CONFLICT when it holds neither), and a flat zero-volume one at a placeholder minute (#5096,
+    `placeholder_minutes`), which keeps the archive row when REST holds none."""
+    table, differ = _once(parts, start_ms, end_ms)
     opens = table["open_time"].to_numpy()
-    at = opens[_flat(table) & np.isin(opens, placeholders)]
-    if not len(at):
+    flat = opens[_flat(table) & np.isin(opens, placeholders if placeholders is not None else [])].tolist()
+    wanted = {*differ, *flat}
+    at = sorted(wanted)
+    if not at:
         return parts
     runs: list[list[int]] = []
-    for opened in at.tolist():
+    for opened in at:
         if runs and runs[-1][1] == opened:
-            runs[-1][1] = opened + MINUTE
+            runs[-1][1] = opened + step
         else:
-            runs.append([opened, opened + MINUTE])
-    wanted = set(at.tolist())
-    answered = [row for a, b in runs for row in rest(a, b).to_pylist() if row["open_time"] in wanted]
+            runs.append([opened, opened + step])
+    answered = {row["open_time"]: row for a, b in runs for row in rest(a, b).to_pylist() if row["open_time"] in wanted}
+    unsettled = [opened for opened in sorted(differ) if opened not in answered
+                 or not any(_same_row(answered[opened], row) for row in differ[opened])]
+    if unsettled:
+        raise refuse("SOURCE_CONFLICT", f"{label}: the monthly and daily archives disagree and REST holds neither at "
+                     f"open_time {unsettled[:5]}", missing=tuple(str(item) for item in unsettled[:5]))
     if not answered:
         return parts
-    drop = pa.array([row["open_time"] for row in answered], pa.int64())
+    drop = pa.array(sorted(answered), pa.int64())
     kept = [part.filter(pc.invert(pc.is_in(part["open_time"], value_set=drop))) for part in parts]
-    return [*kept, _tagged(rows_table([tuple(row.values()) for row in answered]), 2)]
+    return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in sorted(answered)]), 2)]
 
 
 def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -> dict:
@@ -223,10 +210,7 @@ def flat_minutes(archive_cache: Path, symbol: str, start_ms: int, end_ms: int) -
         archive_cache, kind, symbol, "1m", clock.month_names(start_ms, end_ms)).items()]
     parts += [_tagged(archive_table(path, day, *_bounds(day)), 1)
               for day, path in sources.daily_archives(archive_cache, kind, symbol, _days(start_ms, end_ms)).items()]
-    table, same, _ = _held_twice(parts, start_ms, end_ms)
-    keep = np.ones(table.num_rows, bool)
-    keep[same + 1] = False
-    table = table.filter(pa.array(keep))
+    table, _ = _once(parts, start_ms, end_ms)
     opens = table["open_time"].to_numpy()
     return {"symbol": symbol, "first": int(opens[0]) if len(opens) else None,
             "last": int(opens[-1]) if len(opens) else None, "held": len(opens), "flat": opens[_flat(table)]}
@@ -291,10 +275,7 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
         # Both minute archives, every day: on some days one of them is wrong, and REST settles which (#5091).
         add_days(_days(start_ms, end_ms))
         parts[:] = _settled(parts, start_ms, end_ms, label, step,
-                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
-        if placeholders is not None and len(placeholders):
-            parts[:] = _replaced(parts, start_ms, end_ms, label, placeholders,
-                                 lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
+                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval), placeholders)
     else:
         add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label, step)
