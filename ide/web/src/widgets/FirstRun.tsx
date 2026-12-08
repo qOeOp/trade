@@ -4,7 +4,7 @@ import { askSetup, namesRepository, question, readSetup, refusesKey, refusesRepo
 import { signedOut } from "../lib/transport";
 import { useAtom } from "../state/atom";
 import { paperService } from "../state/paper";
-import { FormButton, TextField } from "../ui/chat/Field";
+import { FormButton, TextField } from "../ui/Field";
 import { External, Pressable } from "../ui/primitives";
 import { Typing } from "../ui/Typing";
 

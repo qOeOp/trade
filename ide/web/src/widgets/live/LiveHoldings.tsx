@@ -1,5 +1,5 @@
 import { InfoTip } from "../../ui/InfoTip";
-import { Side } from "../../ui/PhoneParts";
+import { Side } from "../../ui/Position";
 import { MISSING } from "../../lib/format";
 import { fixed, signed } from "../../lib/paperApi";
 import { heldGap } from "../../model/liveHeld";

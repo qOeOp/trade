@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { DemoBadge } from "../../widgets/live/DemoBadge";
 import { PhonePage } from "../../ui/PhoneBar";
-import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Side } from "../../ui/PhoneParts";
-import { FormButton } from "../../ui/chat/Field";
+import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
+import { Side } from "../../ui/Position";
+import { FormButton } from "../../ui/Field";
 import { useNow } from "../../ui/hooks/useNow";
 import { fixed, signed } from "../../lib/paperApi";
 import { nsMilliseconds } from "../../lib/time";

@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { fixed } from "../../lib/paperApi";
 import type { LiveRun, LiveTradingActions } from "../../model/liveTrading";
 import { liveSnapshot, type LiveSnapshot } from "../../model/runSnapshot";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { useLiveAction } from "./LiveActionState";
-import { Side } from "../../ui/PhoneParts";
+import { Side } from "../../ui/Position";
 import { TextButton } from "../../ui/TextButton";
 
 /** How long a desktop stop stays armed after its first click: the second click within it sends the stop. */

@@ -6,11 +6,11 @@ import { useAtom } from "../../state/atom";
 import { phoneNow } from "../../state/phone";
 import { deleteDialog, deletePaper, refusal, type StartDefaults, startDefaults, startDialog, startPaper, stopDialog, stopPaper, useLifecycleBusy, usePaperRuns, useStartBlocked, useStarting } from "../../state/paper";
 import { Checkbox } from "../../ui/Checkbox";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { PANEL, SCRIM } from "../../ui/primitives";
 import { Skeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
-import { HeldLine } from "../../ui/PhoneParts";
+import { HeldLine } from "../../ui/Position";
 
 /** "Run paper", asked before every new start: the contracts (the last research replay's to start with) or
  *  the whole universe; execution is bars and the account the replay default the controller names, so neither is a choice.

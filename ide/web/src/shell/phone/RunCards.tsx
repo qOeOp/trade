@@ -4,7 +4,8 @@ import { clockTime, displayDay, zoneOffset, type TimeZone } from "../../lib/time
 import { heldGap, heldGapLine, type HeldGap } from "../../model/liveHeld";
 import type { LiveRun } from "../../model/liveTrading";
 import { away, liveSnapshot, paperEquity, paperHeld, paperIssues, unresolvedLine, type Fill } from "../../model/runSnapshot";
-import { Amount, Change, HeldLine, PhoneCard, PhoneNotice, Side } from "../../ui/PhoneParts";
+import { Amount, Change, PhoneCard, PhoneNotice } from "../../ui/PhoneParts";
+import { HeldLine, Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
 import { textClass } from "../../theme/roles";
 import { openRun } from "../../state/phone";

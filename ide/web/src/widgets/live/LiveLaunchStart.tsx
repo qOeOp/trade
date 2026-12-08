@@ -1,4 +1,4 @@
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { TextButton } from "../../ui/TextButton";
 
 /** The start control at the foot of the launch page: one row of controls and at most one short line under it.

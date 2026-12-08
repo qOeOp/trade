@@ -7,7 +7,7 @@ import { BrandMark, Icon } from "../../icons/Icon";
 import type { IconName } from "../../icons/registry";
 import type { DataRole, TextRole } from "../../theme/roles";
 import { IconButton } from "../../ui/IconButton";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 
 // One configured agent: its provider's mark and name, its status (active only after its test passed
 // for its current key, URL and models), its models, the steps of its last test, and its actions.

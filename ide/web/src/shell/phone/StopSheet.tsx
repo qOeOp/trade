@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { HoldButton } from "../../ui/HoldButton";
 import { Sheet } from "../../ui/Sheet";
 import { useLiveAction, LiveActionFailure } from "../../widgets/live/LiveActionState";

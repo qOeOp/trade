@@ -7,7 +7,7 @@ import { Skeleton, TableSkeleton } from "../../ui/Missing";
 import { NextSteps } from "../../ui/NextSteps";
 import { TextButton } from "../../ui/TextButton";
 import { Tip } from "../../ui/Tip";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { pickTrade, usePickedTrade } from "../../state/paperStream";
 import { CELL, HEAD, usePickedScroll } from "./table";
 import { activates } from "../../ui/activates";

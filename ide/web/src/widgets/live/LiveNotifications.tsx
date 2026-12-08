@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { dateTime, nsMilliseconds } from "../../lib/time";
 import { useTimeZone } from "../../state/timeZone";
 import type { LiveNotify, LiveTradingActions } from "../../model/liveTrading";
-import { FormButton, TextField } from "../../ui/chat/Field";
+import { FormButton, TextField } from "../../ui/Field";
 import { KeyValues } from "../../ui/KeyValues";
 
 /** Telegram notifications of run starts and ends, fills, runs needing attention and a daily summary. The token
