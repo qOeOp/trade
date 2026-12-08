@@ -150,26 +150,16 @@ def archive(market: dict, at: str | None, symbols: list[str], start: int, end: i
     return market_day, Archive(market, market_day, symbols, start, end)  # type: ignore[arg-type,return-value]
 
 
-class Marks(Mapping[str, Mapping[int, Decimal]]):
-    """archive_marks of each contract, read when first asked for: only a minute equity_differences cannot explain
+class Marks(Archive):
+    """archive_marks of each contract, read once when first asked for: only a minute equity_differences cannot explain
     otherwise reads them (#4966)."""
 
-    def __init__(self, market: dict, market_day: str, symbols: list[str], start: int, end: int):
-        self.market, self.market_day, self.symbols, self.start, self.end = market, market_day, symbols, start, end
-        self._read: dict[str, dict[int, Decimal]] = {}
-
-    def __getitem__(self, symbol: str) -> dict[int, Decimal]:
-        if symbol not in self.symbols:
-            raise KeyError(symbol)
-        if symbol not in self._read:
-            self._read[symbol] = archive_marks(self.market, self.market_day, symbol, self.start, self.end)
-        return self._read[symbol]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.symbols)
-
-    def __len__(self) -> int:
-        return len(self.symbols)
+    def __getitem__(self, symbol: str) -> dict[int, Decimal]:  # type: ignore[override]
+        if symbol not in self.__dict__:
+            if symbol not in self.symbols:
+                raise KeyError(symbol)
+            self.__dict__[symbol] = archive_marks(self.market, self.market_day, symbol, self.start, self.end)
+        return self.__dict__[symbol]
 
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:

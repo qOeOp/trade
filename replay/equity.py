@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 import csv
 from datetime import datetime
+from functools import cached_property
 from decimal import ROUND_HALF_EVEN, Decimal
 import gzip
 from pathlib import Path
@@ -64,22 +65,20 @@ class Places(Mapping[str, int]):
     otherwise reads them again (#4966)."""
 
     def __init__(self, run_bars: Iterable[Mapping]):
-        self._bars: Iterable[Mapping] = run_bars
-        self._places: dict[str, int] | None = None
+        self._bars = run_bars
 
-    def _read(self) -> dict[str, int]:
-        if self._places is None:
-            self._places = price_places(self._bars)
-        return self._places
+    @cached_property
+    def _places(self) -> dict[str, int]:
+        return price_places(self._bars)
 
     def __getitem__(self, symbol: str) -> int:
-        return self._read()[symbol]
+        return self._places[symbol]
 
     def __iter__(self):
-        return iter(self._read())
+        return iter(self._places)
 
     def __len__(self) -> int:
-        return len(self._read())
+        return len(self._places)
 
 
 def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Mapping[str, Mapping[int, Decimal]],
