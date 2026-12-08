@@ -684,9 +684,9 @@ def _unresolved_market(record: Mapping) -> list[dict]:
              "missing": [record["market_day"]]}]
 
 
-def _facts(profile, commit: str) -> dict:
+def _facts(profile, commit: str, line: str | None = None) -> dict:
     return {"candidates": report_candidates.candidates(profile, commit)["candidates"],
-            "counts": research_status(profile, commit)}
+            "counts": research_status(profile, commit, line=line)}
 
 
 @seams.reading_once
@@ -785,4 +785,4 @@ def research_state(ledger, line: str | None = None, at: str | None = None, *,
             "review_every": register.REVIEW_EVERY, "interpretations": judged["interpretation"], "search_exposures": judged["search_exposure"],
             "unreviewed_trials": unreviewed, "trials_on_line": on_line["count"], "iteration": searched, "current_image": current_image, "runs_behind_image": behind,
             "judgment_history": original, "earlier": earlier,
-            "facts": _facts(profile, commit) if full else None, "next_actions": steps}
+            "facts": _facts(profile, commit, record["name"]) if full else None, "next_actions": steps}

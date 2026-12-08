@@ -8,10 +8,10 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from ledger import db, problems, strategies
+from ledger import db, metrics, problems, strategies
 from registration import availability, precheck, register, seams as registration_seams
 from replay import entry
-from report import candidates, comparison, measures, seams, status
+from report import candidates, comparison, measures, runs, seams, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, duty_line, source
 from tests.registration.world import OUTCOMES, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld
@@ -143,7 +143,21 @@ class IntegrityTests(unittest.TestCase):
         designs = [{**registered, "seed": 3}, {**registered, "seed": 29, "block_days": 3}]
         first = self.out_of_sample("a", designs[0], "v:a", bind=True)
         self.out_of_sample("b", designs[1], "v:b", bind=True)
-        found = comparison.validation_report(self.profile, first)
+        loads: list[int] = []
+        real_load = metrics.load_run
+
+        def counted(conn, trial_id):
+            loads.append(trial_id)
+            return real_load(conn, trial_id)
+
+        with patch.object(metrics, "load_run", counted):
+            found = comparison.validation_report(self.profile, first)
+        self.assertEqual(sorted(loads), sorted({*loads}), "each bound run is read once")
+        with db.read_as_of(self.profile) as conn:
+            run_limits = runs.report_of(conn, self.runs["a"]["trial_id"])["limitations"]
+        self.assertTrue(run_limits)
+        self.assertEqual([item for item in run_limits if item not in found["limitations"]], [],
+                         "the bound run's sealed and availability limitations")
         members = {member["candidate"]: member for member in found["family"]["members"]}
         own = comparison.single(self.series("b"), designs[1], 2)["p_one_sided"]
         borrowed = comparison.single(self.series("b"), designs[0], 2)["p_one_sided"]

@@ -114,11 +114,13 @@ def audit_record(capture: Mapping) -> dict:
     return {"ran": audit is not None, "findings": list(audit.get("findings") or []) if audit else []}
 
 
-def report_of(conn: db.LedgerConnection, trial_id: int) -> dict:
-    """The single-run report of one run on an open (pinned) connection."""
-    facts = measures.run_facts(conn, trial_id)
+def report_of(conn: db.LedgerConnection, trial_id: int, *, loaded: Mapping | None = None) -> dict:
+    """The single-run report of one run on an open (pinned) connection; `loaded` is the run's metrics.load_run, for
+    a caller that reads it for more than this report."""
+    loaded = metrics.load_run(conn, trial_id) if loaded is None else loaded
+    facts = measures.facts_of(loaded)
     run, trial, sealed = facts["run"], facts["trial"], facts["sealed"]
-    value = availability.assess(conn, _row(run, trial))
+    value = availability.assess(conn, _row(run, trial), loaded=loaded)
     catalogue = duties.measure_catalogue()
     output = {"trial_id": run["trial_id"], "status": run["status"],
               "purpose": trial["purpose"], "source_sha256": trial["source_sha256"],
@@ -284,12 +286,13 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
     None and the step that fills it)."""
     profile = db.profile(ledger)
     with db.read_as_of(profile, at) as conn:
-        facts = measures.run_facts(conn, trial_id)
+        loaded = metrics.load_run(conn, trial_id)
+        facts = measures.facts_of(loaded)
         run, trial = facts["run"], facts["trial"]
         if run["status"] != "passed":
             raise refuse("RUN_NOT_PASSED", f"run {trial_id} is {run['status']}", missing=(str(trial_id),),
                          expected="a passed sealed run")
-        value = availability.require(conn, _row(run, trial))
+        value = availability.require(conn, _row(run, trial), loaded=loaded)
         commit = db.head_commit(conn)
     limitations = list(value["limitations"])
     summary = {"period_start_utc": str(facts["trade_start_ns"]), "period_end_utc": str(facts["trade_end_ns"])}
@@ -314,7 +317,8 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
     if directory is not None or reproduction is not None:
         directory = _verify_cache(profile, directory, facts, reproduction)
         reports = load_directory(directory)
-        native = metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills))
+        cycles = metrics.cycles(reports.positions, reports.fills)
+        native = metrics.cycle_rows(reports, cycles)
         stored = facts["cycles"]
         if len(native) != len(stored):
             raise _mismatch(directory, trial_id, "native cycle population differs", "positions")
@@ -322,7 +326,7 @@ def tables(trial_id: int, ledger=None, at: str | None = None, account: bool = Fa
             for name, expected in recovered.items():
                 if original.get(name) is not None and original[name] != expected:
                     raise _mismatch(directory, trial_id, f"native cycle {recovered['seq']} differs: {name}", name)
-        found.update(_reproduced(directory, account, exposures), reproduction=reproduction,
+        found.update(_reproduced(directory, account, exposures, reports=reports, cycles=cycles), reproduction=reproduction,
                      positions=_typed_cycles(native))
     found["null_reasons"] = _native_null_reasons(found, trial_id, account, exposures, directory is not None)
     found["limitations"] = dedupe(limitations)
@@ -434,9 +438,12 @@ def verify_reproduction(conn: db.LedgerConnection, directory: Path, facts: Mappi
                         + ", ".join(differs[:5]), *differs)
 
 
-def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False) -> dict:
-    reports = load_directory(directory)
-    found = metrics.cycles(reports.positions, reports.fills)
+def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False,
+                reports: metrics.Reports | None = None, cycles: list | None = None) -> dict:
+    """The native tables of a verified directory; `reports` and `cycles` are its load_directory and metrics.cycles
+    when the caller has read them already."""
+    reports = load_directory(directory) if reports is None else reports
+    found = metrics.cycles(reports.positions, reports.fills) if cycles is None else cycles
     position_of = {event_id: row.get("position_id") for row, cycle in zip(reports.positions, found, strict=True)
                    for event_id in cycle["event_ids"]}
     detail = {"orders": reports.orders,
