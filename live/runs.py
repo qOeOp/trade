@@ -436,12 +436,6 @@ def clear_staging(staging: Path) -> None:
     state.fsync_parent(staging)
 
 
-def _staging(root: Path, run_id: str) -> Path:
-    """One attempt's staging of one run: concurrent preparations of the same run, a request sent again among them,
-    never share one; publish_locked removes the others of its run, those of attempts cut short included."""
-    return state.private_directory(root / "staging") / f"{run_id}.{secrets.token_hex(8)}"
-
-
 def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
           symbols: list[str], universe: bytes, credentials: Path, runtime: str, *,
           environment: str, drawdown_brake: str, duration_seconds: int | None, memory: str,
@@ -449,16 +443,15 @@ def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str,
           rescaled: Callable = lambda *_: []) -> Path:
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
     research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
-    run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Everything is written
-    under the attempt's own staging directory, which publish_locked renames into runs/ whole: a preparation cut short
-    is redone by the same request. Its reads of the ledger, Docker and the control's replays (minutes) take no account
-    lock (#4995): the control checked the request (configuration.run_config, configuration.symbols) and found no run of
-    `run_id` published (prepared_locked), and checks that again under the lock before it publishes."""
+    run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Each attempt writes its
+    own staging directory (a request sent again shares none), which publish_locked renames into runs/ whole. Its reads
+    (ledger, Docker, replays: minutes) take no account lock (#4995); the control checked the request and that no run of
+    `run_id` is published (prepared_locked), and checks again under the lock before publish_locked."""
     config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
     if not db.COMMIT_HASH.fullmatch(research_at):
         raise state.fail("LIVE_RESEARCH_COMMIT", "Live requires the exact full research commit")
     binding = _credentials(credentials)
-    staging = _staging(root, run_id)
+    staging = state.private_directory(root / "staging") / f"{run_id}.{secrets.token_hex(8)}"
     try:
         for part in (staging, staging / "inputs", staging / "out", staging / "egress"):
             state.private_directory(part)
