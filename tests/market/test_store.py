@@ -1493,8 +1493,10 @@ class PlaceholderTests(unittest.TestCase):
                 found = Exchange(server_time=day_ms(date(2025, 1, 4)))
                 for symbol in everyone:
                     found.contract(symbol, onboard=day_ms(date(2024, 12, 1)))
-                    found.rest[("LAST", symbol)] = [(*row[:5], "4.0" if settled(row[0]) else "1.5", *row[6:])
-                                                    for row in minutes(day_ms(JAN), incident + 2 * DAY)]
+                    found.rest[("LAST", symbol)] = [  # REST's settled minutes hold the trades the archives lack
+                        (row[0], row[1], f"{float(row[2]) + 5 * (row[0] >= incident - MINUTE):.2f}", *row[3:5], "4.0",
+                         *row[6:]) if settled(row[0])
+                        else (*row[:5], "1.5", *row[6:]) for row in minutes(day_ms(JAN), incident + 2 * DAY)]
 
                 def publish(day: date) -> None:  # the day's archives, once it has ended
                     for symbol in everyone:
@@ -1509,15 +1511,18 @@ class PlaceholderTests(unittest.TestCase):
                 publish(JAN)
                 with serving(found), on(date(2025, 1, 2)):
                     store.import_month(profile, JAN, cache, 1, everyone, log=lambda line: None)
+                    klines.import_month(profile, JAN, cache, ["1d"], everyone, log=lambda line: None)
                 before = rows(profile, "bar", everyone, day_ms(JAN), incident)
                 publish(date(2025, 1, 2))
                 once, refused = directory(self.addCleanup), None
                 with serving(found), on(date(2025, 1, 3)):
-                    try:
+                    try:  # the klines over a restated minute are REST's too
                         store.import_month(profile, JAN, cache, 1, everyone, log=lambda line: None)
+                        klines.import_month(profile, JAN, cache, ["1d"], everyone, log=lambda line: None)
                     except Refusal as exc:
                         refused = exc.code
                     store.import_month(once, JAN, cache, 1, everyone, log=lambda line: None)
+                    klines.import_month(once, JAN, cache, ["1d"], everyone, log=lambda line: None)
                 self.assertEqual(refused, None)
                 if quiet:
                     publish(date(2025, 1, 3))
@@ -1526,5 +1531,6 @@ class PlaceholderTests(unittest.TestCase):
                     self.assertEqual(rows(profile, "bar", everyone, day_ms(JAN), incident), before)
                     continue
                 self.assertEqual(rows(profile, "bar", everyone), rows(once, "bar", everyone))
+                self.assertEqual(rows(profile, "kline", everyone), rows(once, "kline", everyone))
                 self.assertEqual([row["volume"] for row in rows(profile, "bar", list(symbols), earlier, incident + MINUTE)
                                   .to_pylist() if row["price_type"] == "LAST" and settled(row["ts_open"])], [40_000] * 12)
