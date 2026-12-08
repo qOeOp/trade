@@ -55,7 +55,7 @@ def new_file(name: str) -> Path:
     """The path of a profile `ledger init` or `market init` is to write: no file of that name exists, whatever it
     holds and whether or not it reads as a profile."""
     path = home() / f"{name}.json"
-    if path.exists():
+    if os.path.lexists(path):  # a dangling link names a file too
         raise refuse("PROFILE_EXISTS", f"profile file {path} already exists; nothing is replaced", missing=(name,))
     return path
 
@@ -74,9 +74,9 @@ def market(value: str | None) -> dict:
         found = read_file(home() / f"{value}.json")
     else:
         active = [entry for entry in entries().values() if entry.get("holds") == "market" and entry.get("kind") == "active"]
-        if not active:
-            raise refuse("LEDGER_UNKNOWN", "no active market profile in the ledger profile directory: make one with "
-                                           "`market init` or pass --market", missing=("--market",))
+        if len(active) != 1:
+            raise refuse("LEDGER_UNKNOWN", f"{len(active)} active market profiles in the ledger profile directory, "
+                                           "not one: make one with `market init` or pass --market", missing=("--market",))
         found = active[0]
     if found.get("holds") != "market" or not found.get("root"):
         raise refuse("LEDGER_KIND", f"profile {found.get('name')!r} is not a market", missing=("--market",))

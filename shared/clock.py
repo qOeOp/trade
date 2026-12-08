@@ -41,7 +41,9 @@ def months(first: date, last: date) -> list[date]:
 
 
 def month_names(start_ms: int, end_ms: int) -> list[str]:
-    """Each month (YYYY-MM) that [start_ms, end_ms) touches."""
+    """Each month (YYYY-MM) that [start_ms, end_ms) touches: none when it is empty."""
+    if end_ms <= start_ms:
+        return []
     first, last = ms_day(start_ms).replace(day=1), ms_day(end_ms - 1).replace(day=1)
     return [month.strftime("%Y-%m") for month in months(first, last)]
 

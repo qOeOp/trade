@@ -83,7 +83,7 @@ class Failure(Exception):
 
     @classmethod
     def refused(cls, found: dict) -> Failure:
-        """A product refusal (Refusal.as_dict(), as a command prints it) as HTTP: the caller's mistake 400, a
+        """A product refusal (what a command prints: Refusal.as_dict() with its next_actions) as HTTP: the caller's mistake 400, a
         service it needs not answering (the ledger, Docker) 503, the command's own unreadable failure 500, any other
         refusal (the ledger's or the runs' state) 409. The body keeps what the refusal says it wrote and names."""
         code = found.get("code", "PAPER_FAILED")
