@@ -139,6 +139,20 @@ class PrecheckTests(unittest.TestCase):
                                          self.world.review_body(target), "b").code, "PRECHECK_CAPTURE_MISSING")
         self.assertEqual(self.world.seq(), seq)
 
+    def test_a_review_naming_its_candidate_and_image_must_name_those_of_the_precheck(self):
+        trial_id, other = self.sealed(), self.world.publish("another")
+        body, seq = self.world.review_body(trial_id), self.world.seq()
+        for candidate, digest, target in ((other["candidate"], IDENTITY["image_digest"], trial_id),
+                                          (self.candidate["candidate"], OTHER_RUNTIME["image_digest"], trial_id),
+                                          (self.candidate["candidate"], IDENTITY["image_digest"], 999_999)):
+            with self.subTest(candidate=candidate, digest=digest, target=target):
+                self.assertEqual(refused(precheck.record_review, self.world.profile, {**body, "trial_id": target}, "b",
+                                         candidate=candidate, image_digest=digest).code, "PRECHECK_NOT_FOUND")
+        self.assertEqual(self.world.seq(), seq)
+        recorded = precheck.record_review(self.world.profile, body, "b", candidate=self.candidate["candidate"],
+                                          image_digest=IDENTITY["image_digest"])
+        self.assertEqual(recorded["trial_id"], trial_id)
+
     # Admission
 
     def test_a_passing_review_of_a_clean_precheck_admits_the_source(self):

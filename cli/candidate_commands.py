@@ -139,9 +139,9 @@ def candidate_list(args):
 
 def evidence_add(args):
     """An Agent evidence bundle of files and an optional note (note.md)."""
+    if not args.files and not args.note:
+        raise refuse("EMPTY_EVIDENCE", "an evidence bundle needs files or a note", missing=("--file", "--note"))
     with db.connect(research_profile(args), "writer") as conn:
-        if not args.files and not args.note:
-            raise refuse("EMPTY_EVIDENCE", "an evidence bundle needs files or a note", missing=("--file", "--note"))
         work = None
         sources = [Path(item) for item in args.files or ()]
         try:
