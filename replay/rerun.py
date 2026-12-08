@@ -58,11 +58,11 @@ def _at(value, places: int) -> str:
 
 def archive_warmup(market: dict, market_day: str, symbol: str, at: int, received: Mapping[str, Mapping],
                    terms: Mapping) -> dict[str, dict]:
-    """Per period the run received, the same bars from the archive's minutes: `received`'s count of bars of the
-    period ending 1 ms before floor(at, P) (engine.warmup.history_range), each aggregated from its minutes, as
+    """Per period the run received, the same bars from the market: `received`'s count of bars of the period ending
+    1 ms before floor(at, P) (engine.warmup.history_range), the stored minutes or Binance's own klines, as
     digests {bars, first_ts_event, last_ts_event, sha256s}: one per precision the contract's bars may be written at
     (_places), so the text compares as Nautilus wrote it."""
-    from engine.warmup import FUNDING, PERIODS
+    from engine.warmup import FUNDING, INTERVALS, PERIODS
     from market import read
     found = {}
     for period, got in received.items():
@@ -75,17 +75,10 @@ def archive_warmup(market: dict, market_day: str, symbol: str, at: int, received
         first_open = end - count * step
         rows = []
         if count:
-            stored = read.stored_bars(market, market_day, symbol, "LAST", "1m", utc_text(first_open), utc_text(end), None,
-                                      funding=False)["bars"]["rows"]
-            buckets: dict[int, list] = {}
-            for row in stored:
-                buckets.setdefault(row[0] * MILLISECOND_NS // step * step, []).append(row)
-            for opened in range(first_open, end, step):
-                minutes = buckets.get(opened)
-                if minutes:
-                    rows.append((opened + step - MILLISECOND_NS, Decimal(minutes[0][2]),
-                                 max(Decimal(row[3]) for row in minutes), min(Decimal(row[4]) for row in minutes),
-                                 Decimal(minutes[-1][5]), sum((Decimal(row[6]) for row in minutes), Decimal(0))))
+            stored = read.stored_bars(market, market_day, symbol, "LAST", INTERVALS[period], utc_text(first_open),
+                                      utc_text(end), None, funding=False)["bars"]["rows"]
+            rows = [(row[0] * MILLISECOND_NS + step - MILLISECOND_NS, *(Decimal(value) for value in row[2:7]))
+                    for row in stored]
         written = [digest([(row[0], *(_at(value, price) for value in row[1:5]), _at(row[5], size)) for row in rows])
                    for price in _places(terms["price_increment"]) for size in _places(terms["size_increment"])]
         found[period] = {key: written[0][key] for key in SPAN} | {
@@ -172,10 +165,10 @@ def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: i
 
 def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> int:
     """The first minute a replay warmed at `start` must export so the histories the run `received` ({instrument:
-    {period: digest}}) lie in it: the opening of the first of each period's bars (engine.warmup.history_range), as the
-    replay builds a history only from the window's one-minute bars (engine.run.history_stamps), and the minute of the
-    first funding settlement, as the replay reads settlements from its window (engine.run.funding_settlements); daily
-    bars come from the market's own. It is never later than the start of `start`'s UTC day, the earliest bucket
+    {period: digest}}) lie in it: the opening of the first one-minute bar of a 1-MINUTE history, as the replay reads it
+    from the window's minutes (engine.run.history_stamps), and the minute of the first funding settlement, as the
+    replay reads settlements from its window (engine.run.funding_settlements); every longer period's history is
+    Binance's own klines, which the export holds from the contract's start. It is never later than the start of `start`'s UTC day, the earliest bucket
     holding `start` of any aggregation (every period divides a day): the run did not record the aggregations its
     source declares, whose warm-ups Paper and Live fed the minutes of that bucket before `start` (engine.history), and
     a replay whose window lacks them defers the source's start (engine.run.plan_instances)."""
@@ -186,7 +179,7 @@ def history_start(start: int, received: Mapping[str, Mapping[str, Mapping]]) -> 
             count = int((got or {}).get("bars") or 0)
             if count and period == FUNDING and isinstance((got or {}).get("first_ts_event"), int):
                 first = min(first, got["first_ts_event"] // MINUTE_NS * MINUTE_NS)
-            elif count and period not in (FUNDING, "1-DAY"):
+            elif count and period == "1-MINUTE":
                 step = PERIODS[period] * MINUTE_NS
                 first = min(first, start // step * step - count * step)
     return first

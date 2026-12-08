@@ -17,12 +17,16 @@ from __future__ import annotations
 from bisect import bisect_right
 from decimal import Decimal
 
-from nautilus_trader.model import Bar, BarType, FundingRateUpdate, InstrumentId, Quantity
+from nautilus_trader.model import BarType, FundingRateUpdate, InstrumentId
 
 from engine.config import MINUTE_NS, Refusal
 
 PERIODS = {"1-MINUTE": 1, "3-MINUTE": 3, "5-MINUTE": 5, "15-MINUTE": 15, "30-MINUTE": 30, "1-HOUR": 60,
            "2-HOUR": 120, "4-HOUR": 240, "6-HOUR": 360, "8-HOUR": 480, "12-HOUR": 720, "1-DAY": 1440}  # minutes
+# Binance's name of each period's interval (market.klines, market import-klines).
+INTERVALS = {"1-MINUTE": "1m", "3-MINUTE": "3m", "5-MINUTE": "5m", "15-MINUTE": "15m", "30-MINUTE": "30m",
+             "1-HOUR": "1h", "2-HOUR": "2h", "4-HOUR": "4h", "6-HOUR": "6h", "8-HOUR": "8h", "12-HOUR": "12h",
+             "1-DAY": "1d"}
 MILLISECOND_NS = 1_000_000
 FUNDING = "FUNDING"  # WARMUP's key for the number of funding settlements
 
@@ -140,30 +144,3 @@ def first_start(stamps: dict[str, list[int]], warmup: tuple[tuple[str, int], ...
                    if first <= stamp + MILLISECOND_NS < end}
                   | {-(-opens // period_ns(period)) * period_ns(period) for period in aggregations})
     return next((moment for moment in sorted(candidates) if starts(moment)), None)
-
-
-def derive(minutes: list[Bar], period: str, instrument_id, start_ns: int) -> list[Bar]:
-    """The `period` bars of the complete buckets that open at or after `start_ns` among one-minute bars (ascending,
-    each stamped 1 ms before its minute ends), by the market's daily rule (market.series.derive_bars): open is the
-    first traded minute's open, high and low are over traded minutes (all minutes when none traded), close is the
-    last minute's close, volume is the sum; a bucket without minutes has no bar. A bucket is complete once a later
-    minute exists."""
-    step, kind = period_ns(period), bar_type(instrument_id, period)
-    groups: dict[int, list[Bar]] = {}
-    for minute in minutes:
-        bucket = (minute.ts_event + MILLISECOND_NS - MINUTE_NS) // step * step
-        if bucket >= start_ns:
-            groups.setdefault(bucket, []).append(minute)
-    last = max(groups, default=None)
-    found = []
-    for opened, members in sorted(groups.items()):
-        if opened == last:
-            break  # not known to be complete
-        traded = [bar for bar in members if bar.volume.as_decimal() > 0] or members
-        volume = sum((bar.volume.as_decimal() for bar in members), Decimal(0))
-        stamp = opened + step - MILLISECOND_NS
-        high = max(traded, key=lambda bar: bar.high.as_decimal()).high
-        low = min(traded, key=lambda bar: bar.low.as_decimal()).low
-        size = Quantity.from_str(f"{volume:.{members[0].volume.precision}f}")
-        found.append(Bar(kind, traded[0].open, high, low, members[-1].close, size, stamp, stamp))
-    return found

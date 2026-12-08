@@ -92,6 +92,33 @@ def minutes(row) -> list[Bar]:
         [f"{row['instrument_id']}-1-MINUTE-LAST-EXTERNAL"]), key=lambda bar: bar.ts_event)
 
 
+def aggregate(minutes: list[Bar], period: str, instrument_id, start_ns: int) -> list[Bar]:
+    """Test oracle: the `period` bars of the complete buckets that open at or after `start_ns` among one-minute bars (ascending,
+    each stamped 1 ms before its minute ends), by the market's daily rule (market.series.derive_bars): open is the
+    first traded minute's open, high and low are over traded minutes (all minutes when none traded), close is the
+    last minute's close, volume is the sum; a bucket without minutes has no bar. A bucket is complete once a later
+    minute exists."""
+    step, kind = warmup.period_ns(period), warmup.bar_type(instrument_id, period)
+    groups: dict[int, list[Bar]] = {}
+    for minute in minutes:
+        bucket = (minute.ts_event + warmup.MILLISECOND_NS - warmup.MINUTE_NS) // step * step
+        if bucket >= start_ns:
+            groups.setdefault(bucket, []).append(minute)
+    last = max(groups, default=None)
+    found = []
+    for opened, members in sorted(groups.items()):
+        if opened == last:
+            break  # not known to be complete
+        traded = [bar for bar in members if bar.volume.as_decimal() > 0] or members
+        volume = sum((bar.volume.as_decimal() for bar in members), Decimal(0))
+        stamp = opened + step - warmup.MILLISECOND_NS
+        high = max(traded, key=lambda bar: bar.high.as_decimal()).high
+        low = min(traded, key=lambda bar: bar.low.as_decimal()).low
+        size = Quantity.from_str(f"{volume:.{members[0].volume.precision}f}")
+        found.append(Bar(kind, traded[0].open, high, low, members[-1].close, size, stamp, stamp))
+    return found
+
+
 class DeclarationTests(unittest.TestCase):
     def test_a_declaration_maps_kline_periods_to_whole_numbers_of_bars(self):
         class Valid:
@@ -109,27 +136,6 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(refused(warmup.declared, type("Invalid", (), {"WARMUP": value}),
                                          error=Refusal).code, "WARMUP_INVALID")
-
-    def test_a_derived_bar_follows_the_daily_rule_and_only_complete_buckets(self):
-        kind = BarType.from_str("AAAUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
-
-        def minute(index, low, high, close, volume):
-            stamp = index * 60_000 * NS + 60_000 * NS - NS
-            return Bar(kind, Price.from_str(f"{close - 1}.00"), Price.from_str(f"{high}.00"),
-                       Price.from_str(f"{low}.00"), Price.from_str(f"{close}.00"), Quantity.from_str(volume),
-                       stamp, stamp)
-
-        bars = [minute(0, 1, 50, 10, "0.000"), minute(1, 8, 12, 11, "2.000"), minute(2, 9, 13, 12, "1.000"),
-                minute(3, 2, 99, 20, "0.000"), minute(4, 11, 14, 13, "1.000")]
-        found = warmup.derive(bars, "3-MINUTE", "AAAUSDT-PERP.BINANCE", 0)
-        # The second bucket (minutes 3 to 5) has no later minute, so it is not known to be complete.
-        self.assertEqual(len(found), 1)
-        bar = found[0]
-        self.assertEqual(str(bar.bar_type), "AAAUSDT-PERP.BINANCE-3-MINUTE-LAST-EXTERNAL")
-        self.assertEqual((str(bar.open), str(bar.high), str(bar.low), str(bar.close), str(bar.volume)),
-                         ("10.00", "13.00", "8.00", "12.00", "3.000"))  # traded minutes 1 and 2 set open, high, low
-        self.assertEqual(bar.ts_event, 3 * 60_000 * NS - NS)
-        self.assertEqual(warmup.derive(bars, "3-MINUTE", "AAAUSDT-PERP.BINANCE", 60_000 * NS), [])
 
     def test_a_start_waits_for_adjacent_histories(self):
         quarter = 15 * 60_000 * NS
@@ -280,6 +286,9 @@ class ReplayWarmupTests(unittest.TestCase):
         contract(self.root / "market", "AAAUSDT", np.arange(DAYS * 1440), [], seed=1)
         self.rows = read_market(self.root / "market", ["AAAUSDT"], "c" * 32, START * NS, END * NS)
         self.universe = {"AAAUSDT": ((0, 10**20),)}
+        # Binance's own quarter-hour klines of the same minutes, as the export writes them from the market
+        ParquetDataCatalog(str(self.rows[0]["catalog_path"])).write_bars(
+            aggregate(minutes(self.rows[0]), "15-MINUTE", self.rows[0]["instrument_id"], 0))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -311,7 +320,7 @@ class ReplayWarmupTests(unittest.TestCase):
         # aggregation is stamped the build delay after its bucket's end, the history 1 ms before it.
         source_minutes = minutes(self.rows[0])
         for period in ("15-MINUTE", "1-HOUR"):
-            expected = next(bar for bar in warmup.derive(source_minutes, period, self.rows[0]["instrument_id"], 0)
+            expected = next(bar for bar in aggregate(source_minutes, period, self.rows[0]["instrument_id"], 0)
                             if bar.ts_event > at)
             first = next(event for event in seen if event[0] == "bar" and f"-{period}-" in event[1])
             self.assertEqual(first[2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high), str(expected.low),
@@ -321,12 +330,12 @@ class ReplayWarmupTests(unittest.TestCase):
     def test_an_instance_waits_for_its_history_and_without_one_the_replay_is_refused(self):
         # The export's daily bars: the first day is complete, the second is not.
         catalog = ParquetDataCatalog(str(self.rows[0]["catalog_path"]))
-        catalog.write_bars(warmup.derive(minutes(self.rows[0]), "1-DAY", self.rows[0]["instrument_id"], 0))
+        catalog.write_bars(aggregate(minutes(self.rows[0]), "1-DAY", self.rows[0]["instrument_id"], 0))
         seen, limitations = self.replay(source(self.root, {"1-DAY": 1}), START + 3_600_000)
         self.assertEqual(seen[0][2], [(START + DAY) * NS - NS])
         self.assertEqual(seen[1], ("start", (START + DAY) * NS))
         self.assertTrue(any("warm-up first holds at 2026-01-02" in item for item in limitations), limitations)
-        # Derived histories start at the window's start: eight quarters first hold two hours in.
+        # The klines start with the contract's minutes: eight quarters first hold two hours in.
         seen, _ = self.replay(source(self.root, {"15-MINUTE": 8}), START)
         self.assertEqual(next(event for event in seen if event[0] == "start"), ("start", (START + 2 * 3_600_000) * NS))
         self.assertEqual(refused(self.replay, source(self.root, {"1-DAY": 2}), START + 3_600_000,
@@ -358,7 +367,7 @@ class ReplayWarmupTests(unittest.TestCase):
             seen = strategies["AAA"].seen
             hourly = [event for event in seen if event[0] == "bar" and "-1-HOUR-" in event[1]]
             started = next(event[1] for event in seen if event[0] == "start")
-            expected = next(bar for bar in warmup.derive(minutes(rows[0]), "1-HOUR", rows[0]["instrument_id"], 0)
+            expected = next(bar for bar in aggregate(minutes(rows[0]), "1-HOUR", rows[0]["instrument_id"], 0)
                             if bar.ts_event > started)
             self.assertEqual(hourly[0][2:], (expected.ts_event + NS + DELAY_NS, str(expected.open), str(expected.high),
                                              str(expected.low), str(expected.close), str(expected.volume)))

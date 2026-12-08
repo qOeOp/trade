@@ -542,17 +542,19 @@ class EquityOrdersDiffer(unittest.TestCase):
 
 
 class Warmup(unittest.TestCase):
-    def test_the_archives_minutes_aggregate_to_the_warm_up_the_run_received(self):
+    def test_the_markets_klines_are_the_warm_up_the_run_received(self):
         hour = 60 * MINUTE
         at = START // hour * hour + hour  # a T on the hour
-        minutes = [[(at - 2 * hour) // 10**6 + i * 60_000, (at - 2 * hour) // 10**6 + i * 60_000 + 59_999,
-                    "100.1", str(100 + i / 100), "99.9", "100.2", "0.5"] for i in range(120)]
+        opened = [(at - 2 * hour) // 10**6, (at - hour) // 10**6]
+        klines = [[ms, ms + hour // 10**6 - 1, "100.1", high, "99.9", "100.2", "30"]
+                  for ms, high in zip(opened, ("100.59", "101.19"), strict=True)]
         rows = [(at - hour - 10**6, "100.10", "100.59", "99.90", "100.20", "30.000"),
                 (at - 10**6, "100.10", "101.19", "99.90", "100.20", "30.000")]
         received = {"1-HOUR": rerun.digest(rows)}
-        with mock.patch("market.read.stored_bars", return_value={"bars": {"rows": minutes}}):
+        with mock.patch("market.read.stored_bars", return_value={"bars": {"rows": klines}}) as read:
             found = rerun.archive_warmup({}, "2026-11-11", "BTCUSDT", at + 7, received,
                                              {"price_increment": "0.10", "size_increment": "0.001"})
+        self.assertEqual(read.call_args.args[4], "1h")  # Binance's own hourly klines, as Paper and Live received them
         compared_ = comparison.warmup({BTC: received}, {"BTCUSDT": found})["BTCUSDT"]
         self.assertTrue(compared_["same"])
         self.assertEqual(compared_["reach_ns"], 2 * hour)

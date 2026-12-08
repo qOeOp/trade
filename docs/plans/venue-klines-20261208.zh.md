@@ -227,6 +227,9 @@ kline/<YYYY-MM>/<symbol>.parquet    symbol, interval, ts_open, open, high, low, 
   自己就不一致。
 - 缺的 K 线（交易所某个周期没有某根）照 1 分钟的方式报出，不补。
 - 覆盖按“有没有 1 分钟 K 线”判断，不按有没有成交：暂停交易时交易所照样发成交量为 0 的 K 线，不能当成错。
+- 实测（2026-12-08）：BTCUSDT 的 2023-11（≤ 4h 的周期）和 2025-01（4h，开盘 2025-01-14 12:00）被拒，已存分钟与
+  交易所的 K 线价格不同（#5091 查分钟来源）。`market follow` 只跳过冲突的那个周期，同月的别的周期照导入。一个周期
+  缺了中间的月，回放的暖机历史要相邻，T 就推到缺口之后，不拒绝，与缺分钟相同。
 
 ## 5. 回放的导出
 
@@ -256,8 +259,10 @@ kline/<YYYY-MM>/<symbol>.parquet    symbol, interval, ts_open, open, high, low, 
   请求形式相同，只是所有周期都来自导出，不再从窗口分钟推出。`engine.warmup.derive` 和 `run.history_stamps` 里的
   推导删掉，历史不再从 `--start` 才开始。这会让 `warmup.first_start` 更早满足，实例的开始时刻 T 也就变了，所以这一步
   不是保行为的（第 11 节）。
-- 导出缓存的键（`market/export.py:714-715`）今天不含周期，登记那边（`registration/seams.py:123`）也不传周期。导出要么
-  把声明的周期放进任务和缓存键，要么一律导出市场里有的全部周期。建议前者：导出只装策略要的。
+- 导出缓存的键（`market/export.py:714-715`）今天不含周期，登记那边（`registration/seams.py:123`）也不传周期。实现时
+  定为一律导出市场里有的全部周期：导出在宿主上、在读策略之前运行，不知道 WARMUP。缓存键已含 `kline` 文件的大小和
+  修改时间（`files_read`），导入一个周期后不会用到旧的导出。声明了市场没有的周期，由回放（`run.history_stamps`）
+  拒绝 `KLINE_INTERVAL_NOT_HELD`，消息写出从哪个月到哪个月要跑的 `market import-klines` 命令。
 - 策略怎样声明：不变，仍是 `WARMUP = {period: bars}`。改的是它能订阅的类型：`{iid}-{P}-LAST-EXTERNAL`（P 为
   WARMUP 的键、Binance 的周期）。`engine/strategy.py` 的 `contract_bar_type` 接受它，不再接受同周期的
   `-LAST-INTERNAL@1-MINUTE-EXTERNAL`（`SUBSCRIPTION_OUTSIDE_CONTRACT`）。历史和实时同一个 bar 类型，技能里“按
@@ -359,6 +364,13 @@ kline/<YYYY-MM>/<symbol>.parquet    symbol, interval, ts_open, open, high, low, 
 3. 回放导出和暖机历史：导出声明的周期（周期进任务和缓存键），暖机历史改读它们，删掉 `warmup.derive` 和导出推出的
    日线。窗口里的 K 线**还不**进流。这一步**不是**保行为的：历史提早可得，实例的 T 会变，历史的成交量会变（第 2 节）。
    用配对回放逐项列出 T 和历史的差异，解释每一处。回执计数按开放问题 7 的答案做。
+   配对回放（2026-12-08，main 1694ed477 对本步，BTCUSDT 和 ETHUSDT，窗口 2025-01-01 到 07-01，交易从 02-01 起，
+   WARMUP 1 天 20 根、4 小时 12 根，INTERNAL 订阅；临时市场导入 1d 全部月份、4h 从 2024-12 起）：ETH 的 T 相同
+   （02-01），两种历史逐根相同，连成交量也同。BTC 的 T 从 02-01 推到 02-03：临时市场没有 BTC 2025-01 的 4h（价格
+   冲突被拒，4.5 节），历史要相邻，所以从 02-01 的 4h 起算；main 从窗口分钟推出，不受影响。两边成交（方向、数量、
+   价格、时间）逐笔相同：BTC 第一笔在 02-21。窗口改为 02-01 开始（等于交易开始）再配一次：main 的日线历史本来就从
+   窗口前的分钟推出，只有 4h 受窗口限制，所以 main 两个合约的 T 都是 02-03；本步 ETH 的 T 提早到 02-01，历史与第一次
+   相同，BTC 仍是 02-03（同上的缺口）。成交仍逐笔相同（提早的两天里没有信号）。
 4. 订阅契约，一个 PR 里一起改：`engine/strategy.py` 接受 EXTERNAL 周期、拒绝同周期的 INTERNAL；回放把窗口里的 K 线
    放进流，定好同一时刻的次序；Paper 和 Live 订阅适配器的 K 线，实现扣下再放行、`due` 按收盘判断、REST 回补；
    旁路连接和记录器加上周期；**技能也在这个 PR 改**（否则在这个 PR 和下一个之间，技能教人用一个会被拒绝的订阅）。

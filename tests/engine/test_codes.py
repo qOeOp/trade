@@ -87,9 +87,9 @@ class LoadRefusalTests(unittest.TestCase):
         later_daily["ts_open"] = START + DAY * np.arange(30)
         export.write_bars(ParquetDataCatalog(str(later["catalog_path"])), f"{later['instrument_id']}-1-DAY-LAST-EXTERNAL",
                           later_daily, DAY, 2, 3)
-        never = {**catalog(self.root, np.arange(3), symbol="CCCUSDT"), "episode": None}
+        never = {**catalog(self.root, np.arange(3), days=10, symbol="CCCUSDT"), "episode": None}
         warm = SimpleNamespace(warmup=(("1-DAY", 200),), funding=0)
-        stamps = run.history_stamps([ready, later, never], window, warm, self.root)
+        stamps = run.history_stamps([ready, later, never], window, warm)
         planned, limitations = run.plan_instances([ready, later, never], window, warm, stamps)
         # 200 adjacent daily bars end at START for AAAUSDT, 20 days later for BBBUSDT; it trades from there
         self.assertEqual([(row["symbol"], start) for row, start in planned],
@@ -100,6 +100,13 @@ class LoadRefusalTests(unittest.TestCase):
         self.assertEqual(refused(run.plan_instances, [never], window, warm, stamps, error=config.Refusal).code,
                          "WARMUP_INSUFFICIENT")
         self.assertEqual(run.plan_instances([never], window, SimpleNamespace(warmup=(), funding=0), stamps)[1], [])
+        # A declared period the export holds no kline of: the market lacks the interval, and the refusal names its import.
+        none = {**catalog(self.root, np.arange(3), symbol="DDDUSDT"), "episode": None}
+        found = refused(run.history_stamps, [ready, none], window, warm, error=config.Refusal)
+        self.assertEqual(found.code, "KLINE_INTERVAL_NOT_HELD")
+        self.assertIn("DDDUSDT", str(found))
+        self.assertIn("`market import-klines --month YYYY-MM --intervals 1d` for each month from 2025-06 through 2026-01",
+                      str(found))
 
     def test_mark_timestamps_count_distinct_stamps_and_refuse_a_missing_file(self):
         rows = [catalog(self.root, np.arange(0, 30)), catalog(self.root, np.arange(20, 50), symbol="BBBUSDT")]

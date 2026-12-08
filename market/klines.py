@@ -35,6 +35,9 @@ INTERVALS = tuple(files.KLINE_INTERVALS)
 # and more); 3m and 5m are imported on demand, and kept current once held (market.follow).
 PREPARED = ("15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d")
 PRICES = ("open", "high", "low", "close")
+# Nautilus's name of each interval's bar period: an exported kline is the bar type {id}-{period}-LAST-EXTERNAL.
+PERIODS = {"3m": "3-MINUTE", "5m": "5-MINUTE", "15m": "15-MINUTE", "30m": "30-MINUTE", "1h": "1-HOUR", "2h": "2-HOUR",
+           "4h": "4-HOUR", "6h": "6-HOUR", "8h": "8-HOUR", "12h": "12-HOUR", "1d": "1-DAY"}
 
 
 def check_intervals(intervals) -> list[str]:
@@ -187,3 +190,29 @@ def _rows(symbol: str, interval: str, bars: dict[str, np.ndarray]) -> pa.Table:
     count = len(bars["ts_open"])
     return pa.table([pa.array([symbol] * count, pa.string()), pa.array([interval] * count, pa.string()),
                      *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=files.KLINE.schema)
+
+
+def stored(market: files.Market, market_day: str, symbol: str, end_ms: int) -> dict[str, dict[str, np.ndarray]]:
+    """market.stored_klines: per interval the market holds of `symbol` at the market day, its klines that close at or
+    before `end_ms`, in open order (the export's history and window bars)."""
+    found: dict[str, list[pa.RecordBatch]] = {}
+    for batch in files.read_table(market, market_day, "kline", [symbol], None, end_ms):
+        for interval in pc.unique(batch.column("interval")).to_pylist():
+            found.setdefault(interval, []).append(batch.filter(pc.equal(batch.column("interval"), interval)))
+    result = {}
+    for interval in sorted(found, key=files.KLINE_INTERVALS.__getitem__):
+        table = pa.Table.from_batches(found[interval]).sort_by("ts_open")
+        bars = {name: table.column(name).to_numpy() for name in series.COLUMNS}
+        result[interval] = {name: values[bars["ts_open"] + files.KLINE_INTERVALS[interval] <= end_ms]
+                            for name, values in bars.items()}
+    return result
+
+
+def inside(held: dict[str, dict[str, np.ndarray]], low: int, high: int | None) -> dict[str, dict[str, np.ndarray]]:
+    """Of each interval's klines (stored), those that open at or after `low` and close by `high` (None: no bound)."""
+    found = {}
+    for interval, bars in held.items():
+        opens, step = bars["ts_open"], files.KLINE_INTERVALS[interval]
+        keep = (opens >= low) & (True if high is None else opens + step <= high)
+        found[interval] = {name: values[keep] for name, values in bars.items()}
+    return found

@@ -33,12 +33,14 @@ def zipped(name: str, text: str) -> bytes:
 
 
 def minutes(start_ms: int, end_ms: int, *, mark: bool = False, base: float = 100.0) -> list[tuple]:
-    """Kline rows walking a cent a minute; every 7th LAST minute does not trade; MARK carries 8 decimals."""
+    """Kline rows walking a cent a minute; every 7th LAST minute does not trade and repeats the minute before's price,
+    as Binance's untraded minute does; MARK carries 8 decimals."""
     rows = []
     for at in range(start_ms, end_ms, MINUTE):
         i = at // MINUTE
-        price = f"{base + (i % 997) / 100:.2f}" + ("345678" if mark else "")
-        volume = "0" if mark or i % 7 == 0 else "1.5"
+        untraded = not mark and i % 7 == 0
+        price = f"{base + ((i - untraded) % 997) / 100:.2f}" + ("345678" if mark else "")
+        volume = "0" if mark or untraded else "1.5"
         rows.append((at, price, price, price, price, volume, at + MINUTE - 1, "0"))
     return rows
 
@@ -76,7 +78,7 @@ def native(rows: list[tuple], step: int = DAY) -> list[tuple]:
     found = []
     for start, bucket in sorted(by_bucket.items()):
         traded = [row for row in bucket if float(row[5]) > 0] or bucket
-        found.append((start, traded[0][1], max(row[2] for row in traded), min(row[3] for row in traded), bucket[-1][4],
+        found.append((start, traded[0][1], max((row[2] for row in traded), key=float), min((row[3] for row in traded), key=float), bucket[-1][4],
                       f"{sum(float(row[5]) for row in bucket):.1f}", start + step - 1, "0"))
     return found
 
@@ -113,6 +115,8 @@ class Exchange:
         kind = sources.KIND_OF[price_type]
         stem = f"{symbol}-{interval}-{period}"
         self.put(f"{sources.UM}/{frequency}/{kind}/{symbol}/{interval}/{stem}.zip", zipped(stem + ".csv", kline_csv(rows)))
+        if interval == "1m" and price_type == "LAST":  # Binance publishes the day's klines of the same trades
+            self.klines(frequency, price_type, symbol, period, native(rows), "1d")
 
     def aggtrades(self, symbol: str, day: str, rows: list[tuple]) -> None:
         self.put(sources.aggtrades_key(symbol, day), zipped(f"{symbol}-aggTrades-{day}.csv", aggtrades_csv(rows)))
