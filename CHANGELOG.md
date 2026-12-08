@@ -46,6 +46,52 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.7.1 (2026-12-08)
+
+- Paper (feature): after each UTC day boundary `paper serve` compares every running run with its replay up to ten
+  minutes past the boundary (`paper compare --preliminary --until`, a running run's journal cut at that moment, the
+  replay stage held to 1.5 GiB and one CPU, at a lower priority than the runners, only while that much Paper memory is
+  free). `paper list`, the IDE run row and a release notice name a run that decides unlike its replay for no known
+  cause (`parity`), and a run that could not be compared at two boundaries in a row (Gate B, #4825).
+- Paper, Live (fix): a run's equity counts a funding settlement stamped on a minute's end from the next minute, as the
+  replay's account does. Binance stamps its 00:00 settlements on the whole second, so every comparison over a
+  midnight with a position open had one unexplained equity minute.
+- Live gates each bar, funding settlement, metrics row and source timer as the close ordering hands it to the source: a
+  close's later bar is decided on as its own type and an event due with it on no bar, not as the bar that brought them,
+  and a minute's alert hands nothing once a stop was asked for, nor a bar of the type a held entry was decided on (#5117). Paper holds a metrics row the Feed hands over
+  while a bar is still held until a dispatch after that bar's callback ran, so it sees the fills the bar's orders caused,
+  as in a replay (#5123). `paper compare --preliminary` links the market's klines and reads, past each contract's last
+  stored kline, those of the periods whose histories the run received from public REST, so such a source compares
+  instead of refusing `KLINE_INTERVAL_NOT_HELD` (#5119).
+- Paper and Live hold a close until its longer periods come from the first close after a subscription on, since a
+  subscription counts its close at or before it as come (#5118); a close handed before its minute's alert cancels that
+  alert, so a Paper checkpoint or stop no longer refuses on the leftover `boundary-` timer (#5116); and a declared kline
+  period with a warm-up count of 0 is checked for `KLINE_INTERVAL_NOT_HELD` like the others (#5120).
+- Fix (market): `market import-klines` takes a window no kline archive holds yet from public REST instead of storing
+  nothing (#5121); a kline REST settles is counted under `rest` only, and `checked` leaves out `unlike_minutes`, as
+  `--help` says (#5126).
+- Fix (market): `market bars --timeframe <interval> --limit N` returns an empty page with `next_start` for a page
+  before the contract's first stored kline instead of refusing `KLINE_INTERVAL_NOT_HELD` (#5124).
+- Fix (market): `market follow` keeps a longer interval's kline archives in the cache until the kline table holds
+  them (#5126).
+- Fix (deploy): the v0.7 cutover rebuilds a market holding bars but no universe members yet (#5125).
+- Fix (market): extending the open month restates a stored LAST minute at a placeholder of the month now, or the minute
+  on either side of one, where public REST gives it, as an import of the whole month at once stores it,
+  and keeps as stored a minute only an earlier import's placeholders settled. A placeholder at a new day's first
+  minute, or a stored placeholder the added days no longer count as one, no longer refuses `MONTH_EXISTS` and halts
+  bars in `market follow`; any other difference still refuses (#5122).
+- Fix (market): `market import-klines` replaces a stored archive kline that public REST settles now because the minutes
+  under it were restated, instead of refusing `MONTH_EXISTS` (#5122).
+- Fix (market): a bar import finds placeholder minutes across every contract eligible in the month, whichever ones
+  `--symbols` names, and none where fewer than 10 liquid contracts hold the minute, so a subset import stores the rows
+  an import of every contract does; a `--symbols` import now downloads every eligible contract's LAST minute archives
+  of the month (#5131). The import reports `placeholders_unsettled`: new placeholder minutes that keep the archive's flat
+  row because public REST answers nothing of them (#5132).
+- `paper compare --preliminary` reads the periods the run's source declares in WARMUP on the run's image, with the image's
+  own loader, as its replay reads them, and fetches the klines of each from public REST past the market's last. A period
+  declared with no history, which the run's warm-up record does not hold, now has its klines too, as the replay
+  streams them (#5128).
+
 ## 0.7.0 (2026-12-08)
 
 - Breaking (market): the market stores exchangeInfo's terms only. A coin exchangeInfo no longer lists trades on
