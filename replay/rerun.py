@@ -132,20 +132,44 @@ class Archive(Mapping[str, list]):
 
 def archive(market: dict, at: str | None, symbols: list[str], start: int, end: int, code: str) -> tuple[str, Archive]:
     """(market day, each contract's archived one-minute bars in [start, end) as an Archive); `code` when the market does
-    not hold them all yet."""
+    not hold them all yet. A contract's last minute shows it holds them: the Archive reads the rest when asked (#4966)."""
     from market import read
     market_day = None
     for symbol in symbols:
-        stored = read.stored_bars(market, market_day or at, symbol, "LAST", "1m", utc_text(start), utc_text(end), None,
-                                  funding=False)
+        stored = read.stored_bars(market, market_day or at, symbol, "LAST", "1m", utc_text(max(start, end - MINUTE_NS)),
+                                  utc_text(end), None, funding=False)
         market_day = stored["market_day"]
         rows = stored["bars"]["rows"]
         if not rows or rows[-1][1] * MILLISECOND_NS < end - MILLISECOND_NS:
+            rows = read.stored_bars(market, market_day, symbol, "LAST", "1m", utc_text(start), utc_text(end), None,
+                                    funding=False)["bars"]["rows"]  # where they stop, for the refusal
             month = utc_text(end - 1)[:7]
             raise refuse(code, f"market day {market_day} holds {symbol}'s minutes only to "
                                f"{utc_text(rows[-1][1] * MILLISECOND_NS) if rows else 'nothing'} of "
                                f"the run's [{utc_text(start)}, {utc_text(end)})", missing=(f"market import --month {month}",))
     return market_day, Archive(market, market_day, symbols, start, end)  # type: ignore[arg-type,return-value]
+
+
+class Marks(Mapping[str, Mapping[int, Decimal]]):
+    """archive_marks of each contract, read when first asked for: only a minute equity_differences cannot explain
+    otherwise reads them (#4966)."""
+
+    def __init__(self, market: dict, market_day: str, symbols: list[str], start: int, end: int):
+        self.market, self.market_day, self.symbols, self.start, self.end = market, market_day, symbols, start, end
+        self._read: dict[str, dict[int, Decimal]] = {}
+
+    def __getitem__(self, symbol: str) -> dict[int, Decimal]:
+        if symbol not in self.symbols:
+            raise KeyError(symbol)
+        if symbol not in self._read:
+            self._read[symbol] = archive_marks(self.market, self.market_day, symbol, self.start, self.end)
+        return self._read[symbol]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.symbols)
+
+    def __len__(self) -> int:
+        return len(self.symbols)
 
 
 def archive_marks(market: dict, market_day: str, symbol: str, start: int, end: int) -> dict[int, Decimal]:
@@ -243,8 +267,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
     archived_metrics = {symbol: archive_metrics(opened, market_day, symbol, first, end)
                         for symbol, first in firsts.items()}
     # A run that says when it took each minute's value (Paper, Live) has its equity checked against archived marks.
-    archived_marks = ({symbol: archive_marks(market, market_day, symbol, start, end) for symbol in symbols}
-                      if run.get("taken") else None)
+    archived_marks = Marks(market, market_day, symbols, start, end) if run.get("taken") else None
     if not existing:  # a preliminary comparison made its directory for its market (replay.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)

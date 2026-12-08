@@ -59,6 +59,28 @@ def price_places(run_bars: Iterable[Mapping]) -> dict[str, int]:
     return {symbol: places.pop() for symbol, places in found.items() if len(places) == 1}
 
 
+class Places(Mapping[str, int]):
+    """price_places of the run's bars, read when first asked for: only a minute equity_differences cannot explain
+    otherwise reads them again (#4966)."""
+
+    def __init__(self, run_bars: Iterable[Mapping]):
+        self._bars, self._places = run_bars, None
+
+    def _read(self) -> dict[str, int]:
+        if self._places is None:
+            self._places = price_places(self._bars)
+        return self._places
+
+    def __getitem__(self, symbol: str) -> int:
+        return self._read()[symbol]
+
+    def __iter__(self):
+        return iter(self._read())
+
+    def __len__(self) -> int:
+        return len(self._read())
+
+
 def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Mapping[str, Mapping[int, Decimal]],
                   places: Mapping[str, int]) -> Decimal | None:
     """The equity the run has over the replay at `minute` only because Nautilus writes a live mark at its instrument's
