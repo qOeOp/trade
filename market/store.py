@@ -128,13 +128,15 @@ def prepare(job: dict) -> dict:
 
 
 def flat(job: dict) -> dict | None:
-    """One contract's LAST archives in the month, for the month's placeholder minutes (series.flat_minutes); None
-    for a contract no source holds."""
+    """One contract's LAST archives in the month, for the month's placeholder minutes (series.flat_minutes), with
+    those of the days stored before an extension as `stored`; None for a contract no source holds."""
     try:
         if job["held"] is None and not any(job["resumed"].values()) and series.no_source(
                 Path(job["cache"]), job["symbol"], job["start"], job["end"], job["onboard"], job["trading"]):
             return None
-        return series.flat_minutes(Path(job["cache"]), job["symbol"], job["start"], job["end"])
+        found = series.flat_minutes(Path(job["cache"]), job["symbol"], job["start"], job["end"])
+        return found if job["held"] is None else {**found, "stored": series.flat_minutes(
+            Path(job["cache"]), job["symbol"], job["start"], job["held"])}
     except Refusal as exc:
         raise refuse(exc.code, f"{job['symbol']}: {exc.message}", missing=(job["symbol"], *exc.missing)) from exc
 
@@ -215,9 +217,9 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
 def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> int:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
-    a difference the stored rows are read to name the minutes. A LAST minute the archives hold flat with zero volume,
-    or the minute on either side of one, is the reread one: its placeholder settlement depends on the minutes
-    around it, which an extension adds (#5122); the count of those restated."""
+    a difference the stored rows are read to name the minutes. A LAST minute whose placeholder settlement the added
+    days change (`job["restated"]`) is the reread one, as an import of the month at once stores it (#5122); the count
+    of those restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
@@ -229,9 +231,7 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
     if not times:
         differs = stored["ts_open"][np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0)]
-        flat = job["flat"] if price_type == "LAST" else np.empty(0, np.int64)
-        candidates = np.concatenate([flat - MINUTE, flat, flat + MINUTE])
-        times = differs[~np.isin(differs, candidates)].tolist()
+        times = differs[~np.isin(differs, job["restated"])].tolist() if price_type == "LAST" else differs.tolist()
         if not times:
             return len(differs)
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
@@ -436,8 +436,13 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
-        for job, item in zip(jobs, found, strict=True):
-            job["placeholders"], job["flat"] = placeholders, item["flat"] if item is not None else np.empty(0, np.int64)
+        # An extension restates the stored minutes whose settlement the added days change: the placeholders of the
+        # stored days and of the month now, and the minute on either side (#5122).
+        settled = np.concatenate([placeholders, series.placeholder_minutes(
+            [item["stored"] for item in found if item is not None and "stored" in item])])
+        restated = np.unique(np.concatenate([settled - MINUTE, settled, settled + MINUTE]))
+        for job in jobs:
+            job["placeholders"], job["restated"] = placeholders, restated
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
             if pool is not None else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
