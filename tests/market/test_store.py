@@ -1160,7 +1160,7 @@ class KlineTests(unittest.TestCase):
     def test_a_month_holds_each_interval_once_and_a_second_import_adds_nothing(self):
         first = self.imported(["1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual(first["intervals"]["1d"] | {"source_rows": None},
-                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0,
+                         {"rows": 31, "checked": 31, "unchecked": 0, "without_minutes": 0, "missing": 0, "unlike_minutes": 0,
                           "source_rows": None})
         second = self.imported(["1h", "1d"])["per_symbol"]["BTCUSDT"]
         self.assertEqual((second["rows"], second["intervals"]["1d"]["rows"]), (31 * 24, 0))
@@ -1180,15 +1180,12 @@ class KlineTests(unittest.TestCase):
         self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["ts_open"].to_pylist(), [])
         moved = [(*row[:2], "201.00", *row[3:]) if row[0] == day_ms(JAN) + 3 * DAY + 60_000 else row
                  for row in self.minutes]
-        self.found.rest[("LAST", "BTCUSDT")] = moved  # REST's kline differs from the stored minutes too
-        assert_refused(self, "SOURCE_CONFLICT", self.imported, ["1d"])
-        # #5095: on Binance incident days the archive kline holds a placeholder and REST's kline the minutes' trades.
-        self.found.rest[("LAST", "BTCUSDT")] = self.minutes
-        found = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
-        self.assertEqual((found["rows"], found["source_rows"]["rest"]), (31, 1))
-        self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["high"].to_pylist()[3],
-                         max(int(round(float(row[2]) * 10**8)) for row in self.minutes
-                             if day_ms(JAN) + 3 * DAY <= row[0] < day_ms(JAN) + 4 * DAY))
+        # #5095: on Binance incident days the archive kline holds a placeholder. REST's is stored, which Paper's and
+        # Live's warm-up reads, and counted when, built from part of the trades, it differs from the minutes too.
+        self.found.rest[("LAST", "BTCUSDT")] = moved
+        reading = self.imported(["1d"])["per_symbol"]["BTCUSDT"]["intervals"]["1d"]
+        self.assertEqual((reading["rows"], reading["source_rows"]["rest"], reading["unlike_minutes"]), (31, 1, 1))
+        self.assertEqual(rows(self.profile, "kline", ["BTCUSDT"])["high"].to_pylist()[3], 201 * 10**8)
 
     def test_a_volume_differing_from_the_minutes_is_stored_as_binance_gives_it(self):
         other = [(*row[:5], "1.0", *row[6:]) for row in native(self.minutes, DAY)]

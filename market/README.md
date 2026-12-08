@@ -91,9 +91,10 @@ that costs.
   the declared histories (docs/plans/venue-klines-20261208.zh.md). `market import-klines --month
   YYYY-MM --intervals 15m 1h ...` imports a month's klines of the named intervals through each contract's stored
   minutes, from the same sources as the minutes. Each kline whose bucket holds every minute must have the open, high,
-  low and close those minutes give; an archive kline that does not is public REST's when REST's does (#5095: on
-  incident days the longer archives hold the placeholders too), `SOURCE_CONFLICT` otherwise. Volume is not compared
-  (Binance's archives disagree on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
+  low and close those minutes give; an archive kline that does not is public REST's, which Paper's and Live's
+  warm-up reads (#5095: on incident days the longer archives hold the placeholders too, and REST's kline is sometimes
+  built from part of the trades its own minutes hold; the import counts those as `unlike_minutes`), and
+  `SOURCE_CONFLICT` when REST holds none. Volume is not compared (Binance's archives disagree on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
 - **Sources, stitched invisibly.** Monthly and daily archives, then public REST for what no archive holds yet.
   A minute two sources both hold must agree on every field, except a minute the monthly and daily archives
   hold differently: it is public REST's when REST gives one of the two rows (`SOURCE_CONFLICT` when it gives
