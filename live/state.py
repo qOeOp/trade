@@ -6,6 +6,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 import fcntl
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,12 @@ from engine.live_errors import LiveRefusal
 
 
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,23}\Z")
+
+
+def root_key(root: Path) -> str:
+    """A Live root's part of its replays' stage container names, the same for any spelling of the root: Docker names
+    are global to the host, so another Live root's replays never share them (#4998)."""
+    return hashlib.sha256(str(Path(root).expanduser().absolute()).encode()).hexdigest()[:10]
 
 
 def fail(code: str, message: str):

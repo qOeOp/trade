@@ -53,15 +53,9 @@ ORDER_EVENTS = "order_events.jsonl.gz"
 # how the run's path behaved, never that Live and the replay agree.
 DEMO_NOTE = "Binance Demo Trading: its prices and funding are not the archive's; this is no evidence of consistency"
 
-def root_key(root: Path) -> str:
-    """A Live root's part of its replays' stage container names: Docker names are global to the host, so another
-    Live root's replays never share them (#4998)."""
-    return hashlib.sha256(str(root).encode()).hexdigest()[:10]
-
-
 def stage_prefix(root: Path) -> str:
     """What the names of a Live root's comparison stage containers start with."""
-    return f"trade-live-compare-{root_key(root)}-"
+    return f"trade-live-compare-{state.root_key(root)}-"
 
 
 def _rows(path: Path) -> Iterator[dict]:

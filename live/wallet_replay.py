@@ -123,8 +123,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
 def stage_name(root: Path) -> str:
     """What a Live root's wallet replay names its stage containers after: Docker names are global to the host, so
     two roots never share it, and one root's replays take turns under its lock."""
-    from live import compare
-    return f"trade-live-wallet-{compare.root_key(root)}"
+    return f"trade-live-wallet-{state.root_key(root)}"
 
 
 def launch(config: configuration.Configuration, research_at: str, trial_id: int, starting_balance: str) -> dict:

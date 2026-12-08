@@ -163,6 +163,7 @@ class WalletReplayTests(unittest.TestCase):
         self.assertEqual(first, [("lock", wallet_replay.LOCK), ("stop", f"{name}-native"), ("stop", f"{name}-audit"),
                                  ("replay", name)])
         self.assertNotEqual(second[-1][1], name)  # Docker names are global to the host
+        self.assertEqual(wallet_replay.stage_name(Path("live")), wallet_replay.stage_name(Path("live").absolute()))
 
     def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
         from pathlib import Path
