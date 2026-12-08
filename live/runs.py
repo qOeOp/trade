@@ -537,9 +537,6 @@ def _network(root: Path, run_id: str, directory: Path, manifest: dict) -> dict:
     network_created = next((row for row in reversed(events) if row["event"] == "network_created"), None)
     network_id = network_created.get("network_id") if network_created else None
     network = host_runtime.network_identity(names["network"], run_id, network_id)
-    if network is not None and network_created is None:
-        # created by a launch cut short before it recorded it: recorded now, so every later read pins its identity
-        state.append(directory / "lifecycle.jsonl", "network_created", run_id, network_id=network["Id"])
     if network is None:
         if network_created:
             raise state.fail("LIVE_IDENTITY_CHANGED", "the original private network is missing; no replacement is created")
@@ -614,19 +611,17 @@ def launch_locked(root: Path, run_id: str, credentials: Path, mode: str, *, requ
                 and not _interrupted(directory, latest, actual):
             raise state.fail("LIVE_RESTART_REQUIRES_RECONCILIATION",
                              "only an interrupted Live run starts again; after not_armed, prepare a new run-id")
-        # Before the slot, removed or not (#4235): an ended run's state must not become this launch's.
-        if mode != "run" and (recorded["state"] if recorded else settled_state(root, run_id, latest)
-                              or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE:
-            raise state.fail("LIVE_RUN_MISSING", "this run has ended; prepare a new run-id")
+        # Before the slot, removed or not (#4235): an ended run's state must not become this launch's, nor a preflight
+        # (which comes before a first start) the latest launch of a started run that may hold the slot and exposure
+        # (#4994: interrupted or unresolved, whose restart and unresolved notice it would end).
+        if mode != "run" and (mode == "preflight" and any(row.get("mode") not in {None, "preflight"}
+                                                          for row in host_events(directory))
+                              or (recorded["state"] if recorded else settled_state(root, run_id, latest)
+                                  or _outcome(root, run_id, directory, manifest, latest)[0]) in ENDED - REPEATABLE):
+            raise state.fail("LIVE_RUN_MISSING", "this run was started or has ended; prepare a new run-id")
     if mode == "reconcile" and not os.path.lexists(directory / "out" / "armed.json"):
         # Checked here too: a released run must not take the slot back only to be refused by its runner.
         raise state.fail("LIVE_RUN_MISSING", "reconciliation needs the original armed execution")
-    if mode == "preflight" and any(row["event"] == "launch_requested" and row["mode"] != "preflight"
-                                   for row in host_events(directory)):
-        # A preflight comes before any account slot (live/README.md); after a start (an interrupted or unresolved
-        # run) it would take the latest launch of a run that may hold the slot and exposure, ending its restart and
-        # its unresolved notice.
-        raise state.fail("LIVE_MODE", "a run that was started or reconciled takes no preflight")
     if mode != "reconcile":
         key.require_limits(credentials, manifest["config"]["environment"])
     _recycle_others(root, run_id)

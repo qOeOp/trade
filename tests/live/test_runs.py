@@ -917,8 +917,8 @@ class LiveCustodyTests(LiveFixture):
                 inventory._verified(self.root, self.run_id, "egress", found)
 
     def test_a_network_after_a_removal_is_read_without_the_removed_ones_identity(self):
-        # #4993: a network created by a launch cut short after a removal is recorded when adopted, and identities
-        # read only what the removal left.
+        # #4993: identities read only what the last removal left, as _network does: a network a launch cut short
+        # created after it is never checked against the removed one.
         names = host_runtime.resource_names(self.root, self.run_id)
         state.append(self.directory / "lifecycle.jsonl", "network_created", self.run_id, network_id="f" * 64)
         state.append(self.directory / "lifecycle.jsonl", "recycled", self.run_id, state="interrupted")
@@ -929,8 +929,6 @@ class LiveCustodyTests(LiveFixture):
             runs._network(self.root, self.run_id, self.directory, self.manifest)
             self.assertIsNotNone(host_runtime.container_identity(
                 self.root, self.run_id, self.directory, self.manifest, names["egress"], "egress"))
-        recorded = [row for row in state.since_removal(self.directory) if row["event"] == "network_created"]
-        self.assertEqual([row["network_id"] for row in recorded], ["d" * 64])
 
     def test_a_started_run_takes_no_preflight(self):
         # #4994: a preflight would become the latest launch of a run that may hold the slot and exposure.
@@ -942,7 +940,7 @@ class LiveCustodyTests(LiveFixture):
                 patch.object(host_runtime, "checked", side_effect=AssertionError("nothing is started")):
             self.assertEqual(runs.observe_locked(self.root, self.run_id)["state"], "interrupted")
             self.assertEqual(refused(launch, self.root, self.run_id, self.credentials, "preflight", scope=self.scope,
-                                     error=LiveRefusal).code, "LIVE_MODE")
+                                     error=LiveRefusal).code, "LIVE_RUN_MISSING")
         self.assertEqual(runs.latest_launch(self.directory)["mode"], "run")
 
     def test_fresh_runner_is_verified_and_its_actual_id_is_retained(self):

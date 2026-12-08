@@ -47,12 +47,8 @@ def _verified(root: Path, run_id: str, role: str, found: dict) -> None:
                        if row.get("event") == "launch_requested" and row.get("container") == name), None)
         actual = runs.inspect_runner(root, run_id, directory, manifest, launch) if launch else None
     else:
-        # An unrecorded egress cut short before it joined the bridge is finished by the next launch
-        # (host.retained_egress); it is this run's when all else of it is verified.
-        networks = (found.get("NetworkSettings") or {}).get("Networks") or {}
-        recorded = any(row["event"] == "egress_created" for row in state.since_removal(directory))
-        actual = host_runtime.container_identity(root, run_id, directory, manifest, name, "egress",
-                                                 bridged=recorded or "bridge" in networks)
+        # one cut short before it joined the bridge is this run's, which its next start finishes (#4992)
+        actual = host_runtime.container_identity(root, run_id, directory, manifest, name, "egress", bridged=None)
     if actual is None or actual.get("Id") != found.get("Id"):
         raise _unavailable()
 
