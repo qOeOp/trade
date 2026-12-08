@@ -219,9 +219,10 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
     a difference the stored rows are read to name the minutes (#5122): a LAST minute at a placeholder of the month now
-    or the minute on either side (`job["restated"]`) is the reread one where public REST gave it (`rest`), as an import
-    of the month at once stores it; where REST answered nothing the stored row stays; one only an earlier import's
-    placeholders settled (`job["kept"]`) stays as stored, never the archive's placeholder again. The count restated."""
+    or the minute on either side (`job["restated"]`) is the reread one, as an import of the month at once stores it,
+    unless it is the archive's flat placeholder where REST answered nothing (the stored row stays); one only an earlier
+    import's placeholders settled (`job["kept"]`) stays as stored, never the archive's placeholder again. The count
+    restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
@@ -235,8 +236,10 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray], res
         at = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
         differs = stored["ts_open"][at]
         last = price_type == "LAST"
-        restated = np.isin(differs, job["restated"]) & rest[at] & last
-        kept = np.isin(differs, np.concatenate([job["restated"], job["kept"]])) & ~restated & last
+        now = np.isin(differs, job["restated"]) & last
+        flat = (reread["volume"][at] == 0) & (reread["high"][at] == reread["low"][at])
+        restated = now & (rest[at] | ~flat)
+        kept = ((now & ~restated) | np.isin(differs, job["kept"])) & last
         times = differs[~restated & ~kept].tolist()
         if not times:
             for name in series.COLUMNS:
