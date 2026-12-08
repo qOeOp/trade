@@ -194,6 +194,7 @@ class Daemon:
         self.reading = threading.Lock()
         self.starting: set[str] = set()
         self.stopping: set[int] = set()
+        self.asking: dict[int, threading.Lock] = {}  # a run's stop request, which its duplicates wait for (stop)
         self.journals: dict[int, Journal] = {}
         self.listed: tuple[float, dict] | None = None
         self.comparing: dict[int, dict] = {}
@@ -262,11 +263,15 @@ class Daemon:
 
     def stop(self, paper_id: int) -> dict:
         with self.lock:
+            asking = self.asking.setdefault(paper_id, threading.Lock())
+        # The request runs under the run's own lock, not the daemon's: a slow ledger holds no other run's write or read.
+        with asking:
             if paper_id in self.stopping:  # a duplicate, acknowledged once the first final intent is durable
                 return {"paper_id": paper_id, "state": "stopping"}
             if (asked := self.cli("stop", "--paper-id", str(paper_id), "--request-only")).get("state") == "sealed":
                 return asked
-            self.stopping.add(paper_id)
+            with self.lock:
+                self.stopping.add(paper_id)
 
         def run() -> None:
             try:
