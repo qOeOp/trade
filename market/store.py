@@ -171,8 +171,8 @@ def _prepare(job: dict) -> dict:
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
         if job["held"] is not None:
-            restated = _compare_bars(job, price_type, {name: values[old] for name, values in bars.items()})
-            report["restated"] += restated
+            n = int(np.count_nonzero(old))  # a prefix: the views let a kept minute stay as stored in `bars`
+            report["restated"] += _compare_bars(job, price_type, {name: values[:n] for name, values in bars.items()})
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
@@ -217,9 +217,10 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
 def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> int:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
-    a difference the stored rows are read to name the minutes. A LAST minute whose placeholder settlement the added
-    days change (`job["restated"]`) is the reread one, as an import of the month at once stores it (#5122); the count
-    of those restated."""
+    a difference the stored rows are read to name the minutes. A LAST minute at a placeholder of the month now or the
+    minute on either side (`job["restated"]`) is the reread one, as an import of the month at once stores it; one only
+    a placeholder of the stored days settled (`job["kept"]`, the added days count it no longer) stays as stored, REST's
+    row, never the archive's again (#5122). The count of minutes restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
@@ -230,10 +231,15 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
               for name in series.COLUMNS}
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
     if not times:
-        differs = stored["ts_open"][np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0)]
-        times = differs[~np.isin(differs, job["restated"])].tolist() if price_type == "LAST" else differs.tolist()
+        at = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
+        differs = stored["ts_open"][at]
+        restated, kept = (np.isin(differs, job[key]) if price_type == "LAST" else np.zeros(len(at), bool)
+                          for key in ("restated", "kept"))
+        times = differs[~restated & ~kept].tolist()
         if not times:
-            return len(differs)
+            for name in series.COLUMNS:
+                reread[name][at[kept]] = stored[name][at[kept]]
+            return int(np.count_nonzero(restated))
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
@@ -436,13 +442,12 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
-        # An extension restates the stored minutes whose settlement the added days change: the placeholders of the
-        # stored days and of the month now, and the minute on either side (#5122).
-        settled = np.concatenate([placeholders, series.placeholder_minutes(
-            [item["stored"] for item in found if item is not None and "stored" in item])])
-        restated = np.unique(np.concatenate([settled - MINUTE, settled, settled + MINUTE]))
+        # An extension restates the stored minutes the month's placeholders settle now, and keeps those only the stored
+        # days' placeholders settled (#5122): each with the minute on either side.
+        now, before = (np.unique(np.concatenate([at - MINUTE, at, at + MINUTE])) for at in (
+            placeholders, series.placeholder_minutes([item["stored"] for item in found if item and "stored" in item])))
         for job in jobs:
-            job["placeholders"], job["restated"] = placeholders, restated
+            job["placeholders"], job["restated"], job["kept"] = placeholders, now, np.setdiff1d(before, now)
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
             if pool is not None else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):
