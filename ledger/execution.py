@@ -22,7 +22,6 @@ from collections.abc import Iterable, Mapping, Sequence
 import hashlib
 import json
 from pathlib import Path
-import re
 from typing import TypeGuard
 
 from engine.compare import TABLES
@@ -36,32 +35,7 @@ from shared.refusals import refuse
 SOURCE = "strategy.py"
 WORKDIR_MARKER = "trial.json"  # {trial_id, op_id} of the start write; outside every container mount
 CAPTURED_SOURCE = "source/strategy.py"
-IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-REVISION = re.compile(r"[0-9a-f]{40}\Z")
-IDENTITY_FIELDS = ("image_ref", "image_digest", "platform", "runtime_contract")
 TRIAL_COLUMNS = "trial_id, purpose, source_sha256, image_ref, platform, build_revision, runner_argv, op_id"
-
-
-def pinned_identity(value) -> dict | None:
-    """The runtime identity's four fields (and build revision) when its image is pinned by digest.
-
-    The shape part of runtime.identity.validate_identity (runtime imports the ledger, not the reverse);
-    the supported platform and contract sets stay there.
-    """
-    if not isinstance(value, Mapping):
-        return None
-    if any(not isinstance(value.get(field), str) or not value.get(field) for field in IDENTITY_FIELDS):
-        return None
-    if (not IMAGE.fullmatch(value["image_ref"]) or not DIGEST.fullmatch(value["image_digest"])
-            or value["image_ref"].rsplit("@", 1)[1] != value["image_digest"]):
-        return None
-    identity = {field: value[field] for field in IDENTITY_FIELDS}
-    if value.get("build_revision") is not None:
-        if not isinstance(value["build_revision"], str) or not REVISION.fullmatch(value["build_revision"]):
-            return None
-        identity["build_revision"] = value["build_revision"]
-    return identity
 
 
 def runtime_identity(trial: Mapping) -> dict:

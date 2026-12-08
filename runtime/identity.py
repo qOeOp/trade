@@ -1,19 +1,22 @@
 """The one runtime contract's layout and the shape of a runtime identity (`runtime.LAYOUT`,
-`runtime.validate_identity`): what the image module reads from an image and the container module runs.
+`runtime.validate_identity`, `runtime.pinned_identity`): what the image module reads from an image and the container
+module runs, and the identity shape the ledger records.
 """
 
 from __future__ import annotations
 
 import re
 
+from collections.abc import Mapping
+
 from engine.config import AUDIT_PATH, RUNTIME_CONTRACT, RUNTIME_SOURCE_PATHS
-from ledger.execution import IDENTITY_FIELDS
 from shared.refusals import refuse
 
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 IMAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z")
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
+IDENTITY_FIELDS = ("image_ref", "image_digest", "platform", "runtime_contract")
 PLATFORMS = frozenset({"linux/arm64", "linux/amd64"})
 # The modules and files of the one runtime contract (engine.config.RUNTIME_CONTRACT). The replay image holds only
 # the source paths, the auditor and the lock; the Paper and Live modules are only in the execution image, which adds
@@ -22,6 +25,25 @@ LAYOUT: dict = {
     "runner_module": "engine.run", "audit_module": "engine.audit", "fingerprint_module": "engine.compare",
     "paper_module": "engine.paper", "egress_module": "engine.egress", "live_module": "engine.live",
     "source_paths": RUNTIME_SOURCE_PATHS, "audit_path": AUDIT_PATH, "lock_path": "uv.lock"}
+
+
+def pinned_identity(value) -> dict | None:
+    """The runtime identity's four fields (and build revision) when its image is pinned by digest, else None: the
+    shape validate_identity checks, without its supported platform and contract sets (a ledger reads identities
+    recorded under any)."""
+    if not isinstance(value, Mapping):
+        return None
+    if any(not isinstance(value.get(field), str) or not value.get(field) for field in IDENTITY_FIELDS):
+        return None
+    if (not IMAGE.fullmatch(value["image_ref"]) or not DIGEST.fullmatch(value["image_digest"])
+            or value["image_ref"].rsplit("@", 1)[1] != value["image_digest"]):
+        return None
+    identity = {field: value[field] for field in IDENTITY_FIELDS}
+    if value.get("build_revision") is not None:
+        if not isinstance(value["build_revision"], str) or not REVISION.fullmatch(value["build_revision"]):
+            return None
+        identity["build_revision"] = value["build_revision"]
+    return identity
 
 
 def validate_identity(value) -> dict:
