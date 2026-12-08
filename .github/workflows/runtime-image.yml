@@ -31,6 +31,8 @@ on:
       - .github/scripts/publish-platform-image.sh
       - .github/scripts/check-native-runtime.py
       - deploy/runtime_inputs.py
+      - tests/__init__.py
+      - tests/helpers.py
       - tests/engine/**
       - tests/live_loopback/**
   pull_request:
