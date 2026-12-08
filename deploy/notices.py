@@ -26,6 +26,9 @@ ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duratio
 # is up but its data stopped or never started (the Paper page says so after two minutes); half an hour leaves a host
 # restart or a release's switch room to catch up.
 STALLED_NS = 1800 * 10**9
+# Telegram refusals of the bot token or chat (401, 403, 404; live/notify.py reads 401 and 404 as the token's), which
+# a new save on the Live page settles, and its rate limit: retried next tick. Other 4xx refuse the message itself.
+RETRIED = frozenset({401, 403, 404, 429})
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
 # Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.
@@ -228,12 +231,12 @@ class Notices:
                     self.call(token, "sendMessage", {"chat_id": chat, "text": text[:4000]})
                     outcome = "sent"
                 except Failure as error:
-                    if error.status is None or not 400 <= error.status < 500 or error.status == 429:
+                    if error.status is None or not 400 <= error.status < 500 or error.status in RETRIED:
                         waiting, outcome = error.code, f"not sent ({error.code}): retried next tick"
                     else:
                         outcome = f"refused by Telegram ({error.code})"
                 if waiting is None:
-                    sent[kind].add(key)  # delivered, or refused by Telegram: retrying cannot deliver it
+                    sent[kind].add(key)  # delivered, or the message refused by Telegram: retrying cannot deliver it
             moment = datetime.now(UTC).isoformat(timespec="seconds")
             self.log(f"Notice {moment} {kind} {key} {outcome}: {json.dumps(text, ensure_ascii=False)}")
         if {kind: sorted(keys) for kind, keys in sent.items()} != record:
