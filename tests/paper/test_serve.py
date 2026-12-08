@@ -589,6 +589,34 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(daemon.stopping, set())
         thread.assert_not_called()
 
+    def test_a_slow_stop_request_holds_no_other_run(self):
+        """The request-only stop waits on the ledger: the daemon's lock stays free meanwhile (#5012), and a duplicate
+        stop of the same run waits for the first's answer."""
+        daemon = new_daemon()
+        asked, answer = threading.Event(), threading.Event()
+
+        def cli(*args):
+            asked.set()
+            answer.wait(5)
+            return {"paper_id": 4, "state": "stopping"}
+        daemon.cli = mock.Mock(side_effect=cli)
+        thread = threading.Thread  # the stop's own thread is replaced below, not these
+        with mock.patch.object(serve.threading, "Thread"):
+            first = thread(target=daemon.stop, args=(4,))
+            first.start()
+            self.assertTrue(asked.wait(5))
+            self.assertTrue(daemon.lock.acquire(blocking=False))
+            daemon.lock.release()
+            duplicate = thread(target=daemon.stop, args=(4,))
+            duplicate.start()
+            duplicate.join(0.1)
+            self.assertTrue(duplicate.is_alive())
+            answer.set()
+            first.join(5)
+            duplicate.join(5)
+        self.assertEqual(daemon.cli.call_count, 1)
+        self.assertEqual(daemon.stopping, {4})
+
     def test_a_command_that_times_out_or_cannot_run_is_that_run_s_failure(self):
         with tempfile.TemporaryDirectory() as name:
             daemon = self.daemon(Path(name))
