@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from cli import live_commands
+from deploy.release import Release
 from deploy.release_host import durable_json, route_config
 from engine.live_errors import LiveRefusal
 from live import host as host_runtime
@@ -51,20 +52,30 @@ class LiveReleaseMetadataTests(unittest.TestCase):
 
     def test_transaction_keeps_only_previous_maintenance_even_after_persist(self):
         candidate = release.Binding(self.directory, NEW)
-        durable_json(self.transaction, JOURNAL)
+        # As the release writes it (deploy.release.Release.journal), with and without a pre-S3 Agent (#4991).
+        writer = Release(SimpleNamespace(state=self.directory, checked=lambda *_: None), None, live=object())
+        for agent_before in (JOURNAL["agent_before"], None):
+            with self.subTest(agent_before=agent_before):
+                writer.journal(NEW, OLD, agent_before)
+                self._previous_keeps_maintenance(candidate)
+
+    def _previous_keeps_maintenance(self, candidate):
         for route in (OLD, NEW):
             durable_json(self.route, route_config(route))
             self.refused()
             self.refused(candidate)
-            release.admission_locked(self.binding, maintenance=True)
+            try:
+                release.admission_locked(self.binding, maintenance=True)
+            except LiveRefusal as exc:
+                self.fail(f"the previous control's maintenance was refused {exc.code}")
             self.refused(candidate, maintenance=True)
         self.transaction.unlink()
         release.admission_locked(candidate)
         self.refused(maintenance=True)
 
     def test_corrupt_ambiguous_missing_and_nonregular_metadata_are_unavailable(self):
-        for value in ({"candidate": NEW}, {**JOURNAL, "unexpected": 1}, {"candidate": NEW, "previous": OLD},
-                      {**JOURNAL, "agent_before": None}, {**JOURNAL, "previous": NEW}, {**JOURNAL, "candidate": NEW + "-x"}):
+        for value in ({"candidate": NEW}, {**JOURNAL, "unexpected": 1}, {"previous": OLD, "agent_before": JOURNAL["agent_before"]},
+                      {**JOURNAL, "agent_before": None}, {**JOURNAL, "agent_before": NEW}, {**JOURNAL, "previous": NEW}, {**JOURNAL, "candidate": NEW + "-x"}):
             with self.subTest(value=value):
                 durable_json(self.transaction, value)
                 self.refused()

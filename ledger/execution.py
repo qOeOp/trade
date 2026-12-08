@@ -535,9 +535,11 @@ def seal_capture(conn: db.LedgerConnection, trial_id: int, workdir: Path, stages
         return {"bundle": bundle}
 
     def replay(c, row):
+        hashes_stored = row["table_hashes"]
         stored_head = (row["trial_id"], *(row[f"{name}_{part}"] for name in STAGES for part in ("state", "exit_code")),
-                       row["outcome_kind"], row["outcome_detail"])
-        same = (stored_head == head[:-1] and c.rows("SELECT trial_id, path, status, sha256, length FROM trial_file WHERE trial_id = %s ORDER BY "
+                       row["outcome_kind"], row["outcome_detail"],
+                       None if hashes_stored is None else db.canonical_json(db.json_column(hashes_stored)))
+        same = (stored_head == head and c.rows("SELECT trial_id, path, status, sha256, length FROM trial_file WHERE trial_id = %s ORDER BY "
                        "path", (trial_id,)) == [tuple(item) for item in rows]
                 and (evidence.bundle_digests(c, bundle) or {}) == digests)
         if not same:

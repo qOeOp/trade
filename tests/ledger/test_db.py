@@ -367,7 +367,9 @@ class LedgerBaseTests(unittest.TestCase):
     def test_a_write_advances_the_head_once_and_stamps_its_time(self):
         start = self.seq()
         with db.connect(self.profile, "writer") as writer:
-            db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
+            written = db.write(writer, "probe", {"bundle": "once"}, "evidence_bundle", bundle_insert("once"))
+            # a row an UPDATE wrote the op_id to, as a reseal of run_reading does, names its commit too (#4984)
+            self.assertEqual(db._commit_of(writer, "ledger_head", written["op_id"]), written["commit"])
         self.assertEqual(self.seq(), start + 1)
         (created,), = self.service.sql(self.profile, "SELECT created_at FROM evidence_bundle WHERE bundle = 'once'")
         self.assertLess(abs(created - datetime.now(UTC).replace(tzinfo=None)), timedelta(minutes=1))
