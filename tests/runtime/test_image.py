@@ -200,6 +200,42 @@ class ResolveTests(unittest.TestCase):
                                                  f"{image.REPOSITORY}@sha256:" + "0" * 64]}
         with patch("runtime.image.subprocess.run", side_effect=self.docker(twice)):
             assert_refused(self, "RUNTIME_DIGEST_AMBIGUOUS", image.resolve)
+            # #4955: a digest reference names one of them, as RUNTIME_DIGEST_AMBIGUOUS's next action says
+            for digest in sorted(twice["RepoDigests"]):
+                self.assertEqual(image.resolve(digest)["image_ref"], digest)
+            assert_refused(self, "RUNTIME_MISMATCH", image.resolve, f"{image.REPOSITORY}@sha256:" + "9" * 64)
+
+    def test_paper_and_live_refuse_an_image_that_is_not_the_execution_image(self):
+        reference = f"{image.REPOSITORY}@{self.DIGEST}"
+        execution = self.image()
+        execution["Config"]["Labels"][image.TITLE_LABEL] = image.EXECUTION_TITLE
+        with patch("runtime.image.subprocess.run", side_effect=self.docker(execution)):
+            self.assertEqual(image.resolve(reference, execution=True)["image_ref"], reference)
+        replay = self.image()
+        replay["Config"]["Labels"][image.TITLE_LABEL] = "Trade native replay runtime"
+        with patch("runtime.image.subprocess.run", side_effect=self.docker(replay)):
+            self.assertEqual(image.resolve(reference)["image_ref"], reference, "research takes either image")
+            assert_refused(self, "RUNTIME_NOT_EXECUTION", image.resolve, reference, execution=True)
+        root = Path(engine_config.ROOT) / "engine" / "runtime"
+        labels = {name: (root / name).read_text() for name in ("Dockerfile", "replay.Dockerfile")}
+        self.assertIn(f'{image.TITLE_LABEL}="{image.EXECUTION_TITLE}"', labels["Dockerfile"])
+        self.assertNotIn(image.EXECUTION_TITLE, labels["replay.Dockerfile"])
+
+    def test_a_docker_call_gets_the_docker_clients_variables_alone(self):
+        seen = []
+
+        def run(command, **kwargs):
+            seen.append(kwargs.get("env"))
+            return self.docker(self.image())(command, **kwargs)
+        with patch.dict("os.environ", {"TRADE_SECRET_PROBE": "x", "DOCKER_HOST": "unix:///x"}), \
+                patch("runtime.image.subprocess.run", side_effect=run):
+            image.resolve(f"{image.REPOSITORY}@{self.DIGEST}")
+            image._in_image(["docker", "version"], "probe", "x")
+        self.assertTrue(seen)
+        for env in seen:
+            self.assertIsNotNone(env, "never the whole host environment")
+            self.assertNotIn("TRADE_SECRET_PROBE", env)
+            self.assertEqual(env["DOCKER_HOST"], "unix:///x")
 
     def test_no_docker_client_is_refused_as_unavailable(self):
         with patch("runtime.image.subprocess.run", side_effect=FileNotFoundError("docker")):
@@ -330,6 +366,36 @@ class MainBuildTests(unittest.TestCase):
         self.assertEqual({call.kwargs["timeout"] for call in calls.call_args_list}, {image.GIT_TIMEOUT})
         self.assertIn(f"git fetch --quiet origin main did not finish within {image.GIT_TIMEOUT} s", refusal.message)
 
+    def test_live_also_checks_every_engine_file_of_an_execution_image(self):
+        files = {**self.FILES, "engine/live.py": b"live code"}
+        listing = "\n".join(sorted({path.split("/", 1)[1] for path in files if path.startswith("engine/")}))
+
+        def check(held: dict):
+            def git(*argv, cwd=None):
+                if argv[0] == "merge-base":
+                    return subprocess.CompletedProcess(argv, 0, b"", b"")
+                if argv[0] == "ls-tree":
+                    return subprocess.CompletedProcess(argv, 0, (listing + "\n").encode(), b"")
+                if argv[0] == "show":
+                    return subprocess.CompletedProcess(argv, 0, files[argv[1].split(":", 1)[1]], b"")
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+            sources = {path: hashlib.sha256(data).hexdigest() for path, data in held.items()
+                       if path.startswith("engine/") and path.endswith(".py")}
+            identity = {"image_ref": f"{image.REPOSITORY}@{self.DIGEST}", "image_digest": self.DIGEST,
+                        "platform": "linux/arm64", "runtime_contract": CONTRACT, "build_revision": self.REVISION}
+            with patch("runtime.image._git", side_effect=git), \
+                    patch("runtime.image._in_image", return_value=sources) as probe:
+                found = image.require_main_build(identity, self.inspection(self.FILES), execution=True)
+            self.assertIn("--rm", probe.call_args.args[0])
+            return found
+
+        self.assertEqual(check(files), self.REVISION)
+        replay_only = {path: data for path, data in files.items() if path != "engine/live.py"}
+        caught = refused(check, replay_only)
+        self.assertEqual((caught.code, caught.missing), ("RUNTIME_NOT_MAIN", ("engine/live.py",)))
+        caught = refused(check, {**files, "engine/live.py": b"changed live code"})
+        self.assertIn("engine/live.py", caught.message)
+
     def test_other_builds_are_refused(self):
         for options in ({"on_main": False}, {"repository": "localhost:15000/trade"}, {"revision": None}):
             with self.subTest(options=options):
@@ -403,3 +469,16 @@ class ContainerTests(unittest.TestCase):
                                                   memory=6 * 2**30 + 1)
             self.assertEqual(limited[limited.index("--memory"):limited.index("--memory") + 4],
                              ["--memory", "6145m", "--memory-swap", "6145m"], "a history segment's lower limit, MiB up")
+            # #4958 M1: Docker reads a zero limit as none, and a name may not be read as an option
+            for memory in (0, -1, True):
+                with self.subTest(memory=memory):
+                    assert_refused(self, "ARGV_INVALID", container.container_command, IDENTITY, [(path, "/reports", False)],
+                                   "engine.audit", [], "replay-x", memory=memory)
+            for build in (lambda name: container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit",
+                                                                   [], name),
+                          lambda name: container.command(IDENTITY, [], "engine.run", [], name=name),
+                          lambda name: container.declaration_command(IDENTITY, name=name),
+                          lambda name: container.execution_sources_command(IDENTITY, name=name)):
+                for name in ("--bad", "", "a b", None):
+                    with self.subTest(name=name):
+                        assert_refused(self, "ARGV_INVALID", build, name)

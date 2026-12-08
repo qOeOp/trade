@@ -285,6 +285,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REGISTRATION_CONSUMED": ("Register a new validation; a bound registration stays consumed.",),
     "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
+    "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
+                              "digests); the replay image holds no Paper or Live code.",),
     "MEMBERSHIP_CHANGED": ("Replay with the registered universe rule and the baseline research run's selection "
                            "(its symbols, or the whole universe) on a market day that keeps the registered "
                            "months and covers the window.",),

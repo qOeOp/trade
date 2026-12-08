@@ -35,6 +35,10 @@ REPOSITORY = "ghcr.io/qoeop/trade-runtime"
 CURRENT = REPOSITORY + ":main"
 EXECUTION = REPOSITORY + ":exec-main"
 REVISION_LABEL = "org.opencontainers.image.revision"
+# What tells the two images apart (engine/runtime/Dockerfile and replay.Dockerfile): Paper and Live need the execution
+# image, the replay image holds the replay closure alone.
+TITLE_LABEL = "org.opencontainers.image.title"
+EXECUTION_TITLE = "Trade native execution runtime"
 CONTRACT_LABEL = "trade.runtime.contract"
 PROBE_FIELDS = ("runtime_contract", "engine_version", "python_version", "dependency_lock_sha256",
                 "source_files_sha256", "effective_config", "effective_config_sha256",
@@ -71,7 +75,8 @@ def _unavailable(what: str, timeout: float, reference: str, why: str = ""):
 def _docker(*argv: str, timeout: float, reference: str) -> subprocess.CompletedProcess:
     """One docker client call; past `timeout` seconds it is killed and the runtime is unavailable."""
     try:
-        return subprocess.run(["docker", *argv], capture_output=True, text=True, check=False, timeout=timeout)
+        return subprocess.run(["docker", *argv], capture_output=True, text=True, check=False, timeout=timeout,
+                              env=container.docker_env())
     except subprocess.TimeoutExpired as exc:
         verb = " ".join(value for value in argv if not value.startswith("-") and value != reference)
         raise _unavailable(f"docker {verb} {reference}", timeout, reference,
@@ -114,9 +119,10 @@ def _pull(reference: str) -> None:
                      missing=(reference,))
 
 
-def resolve(reference: str | None = None) -> dict:
+def resolve(reference: str | None = None, *, execution: bool = False) -> dict:
     """Pin a tag or digest reference (default: the main tag) to its single manifest digest and read
-    the identity from the image."""
+    the identity from the image; with `execution` (Paper, Live), an image that is not the execution image is refused
+    RUNTIME_NOT_EXECUTION."""
     reference = reference or CURRENT
     if not isinstance(reference, str) or not reference.strip():
         raise refuse("RUNTIME_UNAVAILABLE", "the runtime reference is empty", missing=("runtime",))
@@ -126,7 +132,13 @@ def resolve(reference: str | None = None) -> dict:
     image = _image(reference)
     name = repository(reference)
     digests = sorted({value for value in image.get("RepoDigests") or [] if value.split("@", 1)[0] == name})
-    if len(digests) != 1:
+    if "@" in reference:  # the digest asked for, which one image may carry beside others (a manifest list's and its own)
+        asked = f"{name}@{reference.rsplit('@', 1)[1]}"
+        if asked not in digests:
+            raise refuse("RUNTIME_MISMATCH", f"the local image of {reference} does not carry that manifest digest",
+                         missing=(reference,))
+        digests = [asked]
+    elif len(digests) != 1:
         raise refuse("RUNTIME_DIGEST_AMBIGUOUS", f"runtime image {reference} has no single manifest digest in {name}",
                      missing=(reference,))
     if "@" not in reference:
@@ -135,6 +147,10 @@ def resolve(reference: str | None = None) -> dict:
     if not labels.get(CONTRACT_LABEL):
         raise refuse("RUNTIME_IDENTITY_INVALID", f"runtime image {reference} carries no {CONTRACT_LABEL} label",
                      missing=(CONTRACT_LABEL,))
+    if execution and labels.get(TITLE_LABEL) != EXECUTION_TITLE:
+        raise refuse("RUNTIME_NOT_EXECUTION", f"runtime image {reference} is no execution image (its {TITLE_LABEL} "
+                                              f"is {labels.get(TITLE_LABEL)!r}): it holds no Paper or Live code",
+                     expected=EXECUTION_TITLE)
     revision = labels.get(REVISION_LABEL)
     return validate_identity({
         "image_ref": digests[0], "image_digest": digests[0].split("@", 1)[1],
@@ -197,11 +213,13 @@ def _in_image(command: list[str], name: str, reference: str):
     """The JSON one isolated probe container prints; past PROBE_TIMEOUT seconds it is killed and the runtime counts
     as unavailable."""
     try:
-        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT)
+        observed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=PROBE_TIMEOUT,
+                                  env=container.docker_env())
     except (subprocess.TimeoutExpired, KeyboardInterrupt, SystemExit) as exc:
         # killing the docker client alone (a timeout, an interrupt) leaves the container running
         with contextlib.suppress(subprocess.TimeoutExpired):
-            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT)
+            subprocess.run(["docker", "kill", name], capture_output=True, check=False, timeout=INSPECT_TIMEOUT,
+                           env=container.docker_env())
         if isinstance(exc, subprocess.TimeoutExpired):
             raise _unavailable("the runtime identity probe", PROBE_TIMEOUT, reference) from exc
         raise
@@ -283,10 +301,11 @@ def require_ci_build(identity: dict, inspection: dict) -> str:
     return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False)
 
 
-def require_main_build(identity: dict, inspection: dict) -> str:
+def require_main_build(identity: dict, inspection: dict, *, execution: bool = False) -> str:
     """Out-of-sample validation, reproduction and Live: require_ci_build's check, of a commit on main; returns the
-    build revision."""
-    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True)
+    build revision. With `execution` (Live) every engine/*.py file of the image is also that revision's, the same
+    files: the execution code the probe's replay closure leaves out."""
+    return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True, execution=execution)
 
 
 def _expected(inspection: dict, required, code: str) -> dict:
@@ -307,7 +326,16 @@ def _expected(inspection: dict, required, code: str) -> dict:
     return expected
 
 
-def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -> str:
+def _execution_sources(identity: dict) -> dict:
+    name = f"runtime-sources-{os.getpid()}-{time.time_ns()}"
+    found = _in_image(container.execution_sources_command(identity, name=name), name, identity["image_ref"])
+    if (not isinstance(found, dict) or not found
+            or any(not isinstance(digest, str) or not SHA256.fullmatch(digest) for digest in found.values())):
+        raise _probe_invalid("returned no valid engine source hashes")
+    return found
+
+
+def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, execution: bool = False) -> str:
     identity = validate_identity(identity)
     if repository(identity["image_ref"]) != REPOSITORY:
         raise refuse(code, f"{identity['image_ref']} is not in {REPOSITORY}, where this repository's CI pushes "
@@ -327,7 +355,17 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool) -
         if config.returncode:
             raise refuse(code, f"runtime revision {revision} has no {CONFIG_PATH}")
         expected = _expected(inspection, _declared_source_paths(config.stdout, code), code)
-        for path, digest in expected.items():
+        found: dict = {}
+        if execution:
+            listed = _git("ls-tree", "--name-only", f"{revision}:engine", cwd=where)
+            files = {f"engine/{entry}" for entry in listed.stdout.decode().split("\n") if entry.endswith(".py")}
+            found = _execution_sources(identity)
+            if listed.returncode or set(found) != files:
+                raise refuse(code, f"runtime image {identity['image_ref']} does not hold its revision {revision}'s "
+                                   "engine/*.py files (a replay image holds the replay closure alone)",
+                             missing=tuple(sorted(files - set(found))))
+        checks = [*expected.items(), *(found.items() if execution else ())]
+        for path, digest in checks:
             blob = _git("show", f"{revision}:{path}", cwd=where)
             try:
                 observed = None if blob.returncode else (

@@ -43,6 +43,7 @@ UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40, "kB": 1
          "TB": 10**12}
 SIZE = re.compile(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*\Z")
 NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")  # a name Docker accepts, which no option can be read from
 REPORTS = "/reports"
 # SIGTERM to SIGKILL when Docker stops a paper container, `paper stop` or a Docker or host restart: Docker's
 # default 10 s cut the runner off while it cancelled its orders and wrote its summary (paper run 4, 2026-10-31).
@@ -51,6 +52,11 @@ LIVE_STOP_SECONDS = 120  # a Live runner is never force-stopped early (live.host
 # The docker client's own variables; nothing else of the host's environment reaches a Paper or Live docker call.
 DOCKER_ENV = ("PATH", "HOME", "TMPDIR", "USER", "LANG", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT",
               "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")
+
+
+def docker_env() -> dict[str, str]:
+    """The environment of a docker client call: DOCKER_ENV's variables of this process, nothing else."""
+    return {name: os.environ[name] for name in DOCKER_ENV if name in os.environ}
 # Characters that end a field or record of Docker's CSV --mount value, so a source or target holding one would carry
 # options of its own (such as dropping ",readonly").
 MOUNT_SEPARATORS = (",", '"', "\n", "\r")
@@ -108,6 +114,13 @@ def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv
     return [*head, "-m", module, *argv]
 
 
+def _named(name: object) -> list[str]:
+    """`--name name`, for a name Docker accepts; ARGV_INVALID for any other (one starting with "-" among them)."""
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise refuse("ARGV_INVALID", f"container name {name!r} is not a Docker container name")
+    return ["--name", name]
+
+
 def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_reports: bool,
                 run_options: list[str]) -> list[str]:
     """The isolated `docker run` up to the image reference, its python entrypoint's arguments left to the caller."""
@@ -128,8 +141,7 @@ def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, a
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
     /reports (the probe writes nothing), removed on exit."""
     identity = validate_identity(identity)
-    return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
-                ["--name", name, "--rm", "--network", "none"])
+    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, [*_named(name), "--rm", "--network", "none"])
 
 
 # Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
@@ -141,8 +153,22 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
     mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, ["--name", name, "--rm", "--network", "none"]),
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none"]),
             "-c", DECLARED_SOURCE_PATHS]
+
+
+# Prints, as JSON, the sha256 of each engine/*.py file the image holds (an execution image copies every one of its build
+# revision's; runtime.image.require_main_build compares them for Live).
+EXECUTION_SOURCES = ("import hashlib, json, pathlib, engine; root = pathlib.Path(engine.__file__).parent; "
+                     "print(json.dumps({'engine/' + p.name: hashlib.sha256(p.read_bytes()).hexdigest() "
+                     "for p in sorted(root.glob('*.py'))}))")
+
+
+def execution_sources_command(identity: dict, *, name: str) -> list[str]:
+    """The docker run argument list printing the image's engine/*.py hashes (EXECUTION_SOURCES), isolated as the probe
+    is, with no mount, removed on exit."""
+    identity = validate_identity(identity)
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none"]), "-c", EXECUTION_SOURCES]
 
 
 def stage_peak(contracts: int, contract_months: int, fills: int) -> int:
@@ -160,8 +186,13 @@ def size_bytes(text: str) -> int:
 
 
 def memory_size(limit: int | None) -> str:
-    """Docker's --memory value of a stage limit in bytes (STAGE_MEMORY when None), in whole MiB rounded up."""
-    return STAGE_MEMORY if limit is None else f"{-(-limit // 2**20)}m"
+    """Docker's --memory value of a stage limit in bytes (STAGE_MEMORY when None), in whole MiB rounded up; a limit
+    that is no positive whole number is refused ARGV_INVALID (Docker reads 0 as no limit)."""
+    if limit is None:
+        return STAGE_MEMORY
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        raise refuse("ARGV_INVALID", f"memory limit {limit!r} is not a positive number of bytes")
+    return f"{-(-limit // 2**20)}m"
 
 
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
@@ -174,7 +205,7 @@ def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], modu
     identity = validate_identity(identity)
     size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                ["--name", name, "--network", "none", "--memory", size, "--memory-swap", size])
+                [*_named(name), "--network", "none", "--memory", size, "--memory-swap", size])
 
 
 def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],

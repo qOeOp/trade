@@ -467,10 +467,10 @@ def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research
             read_universe(staging / "inputs" / "universe.json", symbols)
         except EngineRefusal as exc:
             raise state.fail("LIVE_UNIVERSE", str(exc)) from None
-        identity = image.resolve(runtime)
+        identity = image.resolve(runtime, execution=True)
         describe = _describe(symbols)
         inspection = image.inspect_runtime(identity, describe)
-        image.require_main_build(identity, inspection)
+        image.require_main_build(identity, inspection, execution=True)
         admission.unfalsified(research, research_at, found["source_sha256"], market_root)
         # Recorded, possibly none: a run without it may still check the account (and read the wallet a replay must
         # start near), but never starts (launch_locked, engine.live_venue.require_evidence).
