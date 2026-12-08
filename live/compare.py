@@ -4,7 +4,8 @@
 The run is read from its private directory: the source and manifest it was prepared with (inputs/), its journal
 (out/events.jsonl: the warm-up's T, the account observation it started from, its position events and each minute's
 result) and its evidence pack (out/evidence/: the market rows its source received, in Paper's
-journal format (engine.realtime.MarketRows), and the native reports of its last process). The replay runs that source on the run's image over the minutes the
+journal format (engine.realtime.MarketRows), and the native reports each process wrote when it stopped; a process
+that wrote none has its orders from the journal). The replay runs that source on the run's image over the minutes the
 source received, warmed at the same T, on the run's contracts at its leverage, starting from the USDT wallet the
 run started with. Nothing reaches a ledger: the comparison stays in a new temporary directory, and Live's execution
 records never leave the private root (AGENTS.md).
