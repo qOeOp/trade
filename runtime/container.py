@@ -47,6 +47,8 @@ COMPARE_BASE_MIB = 880
 COMPARE_DAY_MIB = 9
 COMPARE_SAFETY = 1.5
 COMPARE_STEP_MIB = 64
+COMPARE_CARRY_DAYS = 8  # an earlier trading start is still replayed up to this long after its process ended
+MEMINFO = Path("/proc/meminfo")
 # The sizes `docker stats` prints.
 UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40, "kB": 10**3, "MB": 10**6, "GB": 10**9,
          "TB": 10**12}
@@ -190,6 +192,17 @@ def compare_child_mib(days: int) -> int:
     """The memory limit in MiB of a Live daily comparison's child container for a run `days` days past its warm-up."""
     need = math.ceil(COMPARE_SAFETY * (COMPARE_BASE_MIB + COMPARE_DAY_MIB * max(days, 0)))
     return -(-need // COMPARE_STEP_MIB) * COMPARE_STEP_MIB
+
+
+def host_memory() -> dict[str, int] | None:
+    """The host's MemTotal and MemAvailable in MiB, as the daemon's /proc shows them (a container sees its host's), or
+    None where there is none (a macOS shell, whose Docker runs in a VM)."""
+    try:
+        found = {line.split(":")[0]: int(line.split()[1]) // 1024 for line in MEMINFO.read_text().splitlines()
+                 if line.startswith(("MemTotal:", "MemAvailable:"))}
+    except (OSError, ValueError, IndexError):
+        return None
+    return found if len(found) == 2 else None
 
 
 def size_bytes(text: str) -> int:

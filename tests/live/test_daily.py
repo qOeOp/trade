@@ -234,8 +234,19 @@ class Container(unittest.TestCase):
     def test_outside_a_container_the_control_starts_nothing(self):
         with mock.patch.object(daily, "CONTAINER_MARK", Path("/nonexistent")), \
                 mock.patch.object(daily.subprocess, "run") as docker:
-            self.assertIsNone(daily.launch(Path("/r"), Path("/m"), 0, []))
+            self.assertIsNone(daily.launch(Path("/r"), Path("/m"), 0, {}))
         docker.assert_not_called()
+
+
+class ReplayedFrom(unittest.TestCase):
+    def test_a_comparison_replays_every_trading_start_reaching_into_its_window(self):
+        day = daily.DAY_NS
+        events = [{"event": "connecting", "observed_ns": 0}, {"event": "warmup", "at_ns": 10 * day},
+                  {"event": "connecting", "observed_ns": 100 * day}, {"event": "warmup", "at_ns": 100 * day + 5}]
+        self.assertEqual(compare.replayed_from(events, 99 * day, 106 * day), 10 * day, "the first ran into it")
+        self.assertEqual(compare.replayed_from(events, 114 * day, 121 * day), 100 * day + 5, "it ended before")
+        self.assertEqual(compare.replayed_from(events, 0, 50 * day), 10 * day, "a later start is not replayed")
+        self.assertEqual(compare.replayed_from([], 0, 110 * day), 110 * day)
 
 
 class Needed(unittest.TestCase):
@@ -289,10 +300,11 @@ class Needed(unittest.TestCase):
         self.assertEqual(self.hours(), 3)  # 00:30, 01:00, 02:00
         self.assertEqual(self.started[0][-6:], ["--root", str(self.root), "--market-root", "/market", "--today", TODAY])
 
-    def test_the_container_is_sized_by_its_oldest_runs_age(self):
+    def test_the_container_is_sized_by_the_earliest_warm_up_it_replays(self):
         directory = self.launched()
         first = clock.day_ns(date.fromisoformat(TODAY)) + 30 * 60 * 10**9  # the first look that starts one
-        days = (first - state.since(directory)) // daily.DAY_NS + 1
+        start = compare.segments({"events": compare._lines(directory / "out" / "events.jsonl")})[0]["start"]
+        days = (first - start) // daily.DAY_NS + 1
         with mock.patch.object(daily, "room_mib", return_value=None, create=True):
             self.assertEqual(self.hours(), 3)
         argv = self.started[0]

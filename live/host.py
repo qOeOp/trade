@@ -211,12 +211,16 @@ def egress_command(manifest: dict, directory: Path, run_id: str, names: dict[str
 
 def runner_command(manifest: dict, directory: Path, run_id: str, credentials: Path, mode: str, runner: str,
                    names: dict[str, str]) -> list[str]:
-    # since: when the run's journal began, so a recreated runner carries the same; Paper's admission sizes the Live
-    # daily comparison from it (runtime.container.compare_child_mib, #5028).
-    since = state.since(directory) or time.time_ns()
+    # Paper's admission sizes the Live daily comparison from these (runtime.container.compare_child_mib, #5028): the
+    # earliest warm-up it may replay from, and when this runner was created (later, only its own starts count).
+    from live import compare
+    now = time.time_ns()
+    since = compare.replayed_from(compare._lines(directory / "out" / "events.jsonl"),
+                                  now - container.COMPARE_CARRY_DAYS * 86_400 * 10**9, now)
     return container.live_command(
         manifest["runtime"], [(directory / "inputs", "/inputs", True), (directory / "out", "/reports", False),
                               (credentials.absolute(), "/run/secrets/binance.json", True)],
         "engine.live", runner_args(mode),
         name=runner, network=names["network"], memory=manifest["config"]["memory"],
-        labels={f"{LABEL}.run": run_id, f"{LABEL}.role": "runner", f"{LABEL}.since": str(since)})
+        labels={f"{LABEL}.run": run_id, f"{LABEL}.role": "runner", f"{LABEL}.since": str(since),
+                f"{LABEL}.created": str(now)})

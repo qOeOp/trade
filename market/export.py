@@ -690,16 +690,13 @@ WORKERS = 4
 
 
 def usable_cpus() -> int:
-    """The whole CPUs this process may use: its affinity, cut to its cgroup's CPU quota (`docker run --cpus`), which
-    the affinity does not show."""
+    """The whole CPUs this process may use: its affinity, cut to its cgroup's CPU quota (`docker run --cpus`)."""
     count = os.process_cpu_count() or 1
     try:
         quota, period = CPU_LIMIT.read_text().split()
-        if quota != "max":
-            count = min(count, max(1, int(quota) // int(period)))
+        return count if quota == "max" else min(count, max(1, int(quota) // int(period)))
     except (OSError, ValueError):
-        pass  # no cgroup v2 limit to read (a workstation's own process)
-    return count
+        return count  # no cgroup v2 limit to read (a workstation's own process)
 
 
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
@@ -709,8 +706,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                     split_halts: bool = True) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
     from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/. It reads with
-    `workers` processes, by default WORKERS or the CPUs it may use if fewer: each keeps about 0.5 GiB after reading
-    a bar file, which a container limited to one CPU paid four times without gaining speed (#5028).
+    `workers` processes, by default WORKERS or fewer usable CPUs: each keeps ~0.5 GiB after a bar file (#5028).
     `include_quotes=False` omits unused quote conversion for bars execution; `include_trades` adds every stored
     aggregate trade as a TradeTick and its count, `include_metrics` every visible metrics row and its count (the
     receipt names the visibility rule); `split_halts=False` keeps a contract that halted and traded again whole, as a

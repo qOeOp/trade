@@ -251,17 +251,18 @@ def working(root: Path, name: str, prefix: str):
         shutil.rmtree(attempt, ignore_errors=True)
 
 
-def needed(root: Path, today: int) -> list[str]:
-    """The runs a comparison container would compare (`today` the day's start): those of this version that were
-    started (a `launch_requested`) and have a day their compare.json does not hold as final. A host that never
-    traded has none; a run that cannot be read is left to the container, which says so."""
+def needed(root: Path, today: int) -> dict[str, int | None]:
+    """The runs a comparison container would compare (`today` the day's start), each with the warm-up it replays
+    from (live.compare.replayed_from): those of this version that were started (a `launch_requested`) and have a day their
+    compare.json does not hold as final. A host that never traded has none; a run that cannot be read is left to the
+    container, which says so (None)."""
     from live import compare
     try:
         with state.existing(Path(root)) as root:
             listed = runs.listed(root)
     except LiveRefusal:
-        return []  # no initialized root: no run
-    found = []
+        return {}  # no initialized root: no run
+    found: dict[str, int | None] = {}
     for run_id in listed:
         directory = state.directory(root, run_id)
         try:
@@ -274,27 +275,26 @@ def needed(root: Path, today: int) -> list[str]:
             if status.get("mode") != "run":
                 continue
             events = compare._lines(directory / "out" / "events.jsonl")
-            if _pending(directory, {"events": events}, status, today) is not None:
-                found.append(run_id)
+            pending = _pending(directory, {"events": events}, status, today)
+            if pending is not None:
+                found[run_id] = compare.replayed_from(events, pending[0] - (WEEK - 1) * DAY_NS, pending[0] + DAY_NS)
         except Exception:
-            found.append(run_id)
+            found[run_id] = None
     return found
 
 
-def child_mib(root: Path, run_ids: list[str], now: int) -> int:
-    """The daily comparison container's memory limit in MiB: as for the oldest of `run_ids` by its journal's first
-    line (state.since), each trading start being replayed from its warm-up."""
-    days = [(now - since) // DAY_NS + 1 for run_id in run_ids
-            if (since := state.since(state.directory(Path(root), run_id))) is not None]
+def child_mib(replays: dict[str, int | None], now: int) -> int:
+    """The daily comparison container's memory limit in MiB, for the earliest warm-up it replays from (`needed`)."""
     from runtime.container import compare_child_mib
-    return compare_child_mib(max(days, default=0))
+    return compare_child_mib(max(((now - start) // DAY_NS + 1 for start in replays.values() if start is not None),
+                                 default=0))
 
 
 def room_mib() -> int | None:
     """What the host can give a comparison container now in MiB: its available memory less a release handoff's
     (RELEASE_MEMORY_MIB); None where the host cannot be read (a macOS shell, whose Docker runs in a VM)."""
     from deploy.release_host import RELEASE_MEMORY_MIB
-    from paper.memory import host_memory
+    from runtime.container import host_memory
     host = host_memory()
     return None if host is None else host["MemAvailable"] - RELEASE_MEMORY_MIB
 
@@ -391,11 +391,11 @@ def child(prefix: str, command: list[str], memory: str = MEMORY) -> subprocess.C
         raise
 
 
-def launch(root: Path, market_root: Path, now: int, run_ids: list[str]) -> None:
-    """One comparison container (child) for `run_ids`, waited for, its memory limit sized by their age (child_mib).
+def launch(root: Path, market_root: Path, now: int, replays: dict[str, int | None]) -> None:
+    """One comparison container (child), waited for, its memory limit sized by what it replays (child_mib).
     When the host cannot give it that much, no container starts: each run's day fails LIVE_COMPARE_MEMORY instead of
     the container being killed at a limit the host never had."""
-    need, today = child_mib(root, run_ids, now), metrics.utc_day(now)
+    need, today = child_mib(replays, now), metrics.utc_day(now)
     room = room_mib()
     if room is not None and need > room:
         run(root, market_root, today, blocked="LIVE_COMPARE_MEMORY")
