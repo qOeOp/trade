@@ -106,6 +106,9 @@ class LedgerBaseTests(unittest.TestCase):
         triggers = {name for (name,) in self.service.sql(profile, "SELECT trigger_name FROM "
                                                                   "information_schema.triggers")}
         self.assertLessEqual({"trial_created", "run_sealed", "run_reading_recomputed"}, triggers)
+        self.assertNotIn(("trial_capture", "created_at"), set(self.service.sql(profile, (
+            "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE()"))),
+            "#4690: no stored column without a reader")
         self.assertEqual(self.service.sql(profile, "SELECT version FROM ledger_schema"), [(db.SCHEMA_VERSION,)])
         self.assertEqual(self.service.sql(profile, "SELECT singleton, op_id FROM ledger_head")[0], (1, "schema"))
         for path in (self.service.home / "fresh.json", profile.service_root / "service.json"):
