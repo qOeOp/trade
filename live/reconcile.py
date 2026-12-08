@@ -173,8 +173,8 @@ def launch(config: configuration.Configuration, paper_id: int) -> dict:
 class Asked:
     """Answers to the keys the page asked about, derived in the background by one reader at a time and held in memory
     only: `answer(config, key)` derives one, `again(found, age_ns)` says whether an answer is derived again, and
-    `waiting` is the answer until then. A key asked while a read runs is answered by that read. The LIMIT most
-    recently asked keys are kept."""
+    `waiting` is the answer until then. A key asked while a read runs is answered by that read, before every key
+    answered already. The LIMIT most recently asked keys are kept."""
 
     LIMIT = 32
 
@@ -214,8 +214,13 @@ class Asked:
             while True:
                 with self._lock:
                     now = time.monotonic_ns()
-                    key = next((key for key, found in self._found.items() if key not in done and (
-                        found is None or self._again(found[0], now - found[1]))), None)
+                    # Unanswered keys first, then those due again, each most recently asked first: a key the page
+                    # asks for now never waits behind ones asked before it.
+                    asked = [(key, found) for key, found in reversed(self._found.items()) if key not in done]
+                    key = next((key for key, found in asked if found is None), None)
+                    if key is None:
+                        key = next((key for key, found in asked
+                                    if found is not None and self._again(found[0], now - found[1])), None)
                     if key is None:
                         self._reading = False  # under the lock: a key asked after this starts its own read
                         return
