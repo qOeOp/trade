@@ -45,19 +45,12 @@ def replay_run(args):
     return found, 0 if found.get("status") == "passed" else 1
 
 
+@db.reusing_pinned_reads()  # one read of the run across the report, its interval and its tables
 def replay_report(profile, trial_id: int | None, directory: str | None, at: str | None, tables: bool,
                   reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool,
                   review: str | None = None) -> dict:
     """replay report: a sealed run's report (with --tables its drill-down tables, native ones from the
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
-    with db.reusing_pinned_reads():  # one read of the run across the report, its interval and its tables
-        return _report(profile, trial_id, directory, at, tables, reproduction, reproduction_trial, account, exposures,
-                       review)
-
-
-def _report(profile, trial_id: int | None, directory: str | None, at: str | None, tables: bool,
-            reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool,
-            review: str | None) -> dict:
     from report import runs
     if directory is not None and trial_id is None:
         return {"source": "directory", **runs.directory_report(Path(directory), account=account)}
