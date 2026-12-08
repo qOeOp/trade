@@ -190,6 +190,24 @@ class StitchTests(unittest.TestCase):
         self.assertEqual(table["open_time"].to_pylist(), sorted(table["open_time"].to_pylist()))
         self.assertEqual(table.column_names, list(sources.COLUMNS))
 
+    def test_a_minute_the_archives_hold_differently_is_the_one_rest_gives(self):
+        # #5091: on 2023-11-10 Binance's monthly archive of BTCUSDT was wrong, on 2023-11-14 its daily one; REST
+        # agreed with the right one both times.
+        march = minutes(T0, T0 + 2 * DAY)
+        wrong = lambda row: (row[0], *row[1:5], "0.001", *row[6:])  # noqa: E731
+        self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03",
+                             [wrong(row) if T0 + 60 * MINUTE <= row[0] < T0 + 70 * MINUTE else row for row in march])
+        self.exchange.klines("daily", "LAST", "BTCUSDT", "2025-03-01",
+                             [wrong(row) if T0 + 80 * MINUTE <= row[0] < T0 + 85 * MINUTE else row for row in march[:1440]])
+        self.exchange.rest[("LAST", "BTCUSDT")] = march
+        table, gaps, used = series.stitch_series(self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY, False, True)
+        self.assertEqual((gaps, used), ([], {"monthly": 2 * 1440 - 15, "daily": 0, "rest": 15}))
+        self.assertEqual(table["volume"].to_pylist(), [row[5] for row in march])
+        self.exchange.rest[("LAST", "BTCUSDT")] = [(*row[:5], "0.002", *row[6:]) if row[0] == T0 + 82 * MINUTE else row
+                                                   for row in march]  # neither archive's row
+        assert_refused(self, "SOURCE_CONFLICT", series.stitch_series, self.cache, "BTCUSDT", "LAST", T0, T0 + 2 * DAY,
+                       False, True)
+
     def test_a_backfilled_month_asks_every_source_for_its_edges(self):
         march = minutes(T0, T0 + 3 * DAY)
         self.exchange.klines("monthly", "LAST", "BTCUSDT", "2025-03", march[1440:])  # the monthly file lacks day 1

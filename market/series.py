@@ -3,7 +3,8 @@ holds (`market.no_source`).
 
 Sources are stitched in one order (monthly archive, daily archive, public REST) and the stitch is
 invisible above this module: a series is one sorted, duplicate-free run of closed klines of one interval, and a
-kline two sources both hold must agree field by field. Klines no source holds stay missing and
+kline two sources both hold must agree field by field, except that a minute the monthly and daily archives hold
+differently is public REST's when REST equals one of them (#5091). Klines no source holds stay missing and
 are returned as half-open intervals. `derive_bars` aggregates minutes by one rule, to check Binance's own klines of a
 longer interval against the stored minutes (market.klines).
 """
@@ -97,23 +98,41 @@ def _tagged(table: pa.Table, source: int) -> pa.Table:
     return table.append_column("source", pa.array(np.full(table.num_rows, source, np.int8)))
 
 
-def _merge(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int = MINUTE) -> pa.Table:
-    """One sorted run without duplicates in [start_ms, end_ms); a kline held twice must agree on every field.
-    Parts carry a `source` column; of equal duplicates the earlier source is kept."""
+def _held_twice(parts: list[pa.Table], start_ms: int, end_ms: int) -> tuple[pa.Table, np.ndarray, dict]:
+    """The parts as one table in [start_ms, end_ms) sorted by time and source, the row indices whose next row holds the
+    same kline, and {open_time: (row, row)} of those that differ."""
     parts = [part for part in parts if part.num_rows]
     table = pa.concat_tables(parts) if parts else _tagged(KLINE_SCHEMA.empty_table(), 0)
     table = table.filter(pc.and_(pc.greater_equal(table["open_time"], start_ms), pc.less(table["open_time"], end_ms)))
     table = table.sort_by([("open_time", "ascending"), ("source", "ascending")])
     times = table["open_time"].to_numpy()
     same = np.nonzero(np.diff(times) == 0)[0]
+    if not len(same):
+        return table, same, {}
+    fields = table.drop_columns(["source"])
+    first, second = fields.take(pa.array(same)), fields.take(pa.array(same + 1))
+    # Equal text is an equal value; only rows whose text differs are compared at the stored scale.
+    unequal = np.zeros(len(same), bool)
+    for name in fields.column_names:
+        unequal |= ~pc.fill_null(pc.equal(first[name], second[name]), False).to_numpy(zero_copy_only=False)
+    rows = np.nonzero(unequal)[0]
+    if not len(rows):
+        return table, same, {}
+    first, second = first.take(pa.array(rows)).to_pylist(), second.take(pa.array(rows)).to_pylist()
+    return table, same, {int(times[same[i]]): (a, b) for i, a, b in zip(rows, first, second, strict=True)
+                         if not _same_row(a, b)}
+
+
+def _merge(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int = MINUTE) -> pa.Table:
+    """One sorted run without duplicates in [start_ms, end_ms); a kline held twice must agree on every field.
+    Parts carry a `source` column; of equal duplicates the earlier source is kept."""
+    table, same, differ = _held_twice(parts, start_ms, end_ms)
     if len(same):
-        fields = table.drop_columns(["source"])
-        first, second = fields.take(pa.array(same)).to_pylist(), fields.take(pa.array(same + 1)).to_pylist()
-        differs = [int(times[same[i]]) for i in range(len(same)) if not _same_row(first[i], second[i])]
-        if differs:
+        if differ:
+            differs = sorted(differ)
             raise refuse("SOURCE_CONFLICT", f"{label}: sources disagree at open_time {differs[:5]}",
                          missing=tuple(str(item) for item in differs[:5]))
-        keep = np.ones(len(times), bool)
+        keep = np.ones(table.num_rows, bool)
         keep[same + 1] = False
         table = table.filter(pa.array(keep))
     if table.num_rows:
@@ -134,6 +153,31 @@ def _rest(price_type: str, symbol: str, start_ms: int, end_ms: int, trading: boo
         if exc.code == "SOURCE_UNKNOWN_SYMBOL" and not trading:
             return KLINE_SCHEMA.empty_table()
         raise
+
+
+def _settled(parts: list[pa.Table], start_ms: int, end_ms: int, label: str, step: int, rest) -> list[pa.Table]:
+    """The archive parts with each kline the monthly and daily archives hold differently (#5091: either one can be
+    wrong) replaced by public REST's row, which must equal one of the two: REST gives what Paper and Live receive.
+    SOURCE_CONFLICT when REST holds neither."""
+    _, _, differ = _held_twice(parts, start_ms, end_ms)
+    if not differ:
+        return parts
+    runs: list[list[int]] = []
+    at = sorted(differ)
+    for opened in at:
+        if runs and runs[-1][1] == opened:
+            runs[-1][1] = opened + step
+        else:
+            runs.append([opened, opened + step])
+    answered = {row["open_time"]: row for a, b in runs for row in rest(a, b).to_pylist()}
+    unsettled = [opened for opened in at if opened not in answered or not any(_same_row(answered[opened], row)
+                                                                            for row in differ[opened])]
+    if unsettled:
+        raise refuse("SOURCE_CONFLICT", f"{label}: the monthly and daily archives disagree and REST holds neither at "
+                     f"open_time {unsettled[:5]}", missing=tuple(str(item) for item in unsettled[:5]))
+    drop = pa.array(at, pa.int64())
+    kept = [part.filter(pc.invert(pc.is_in(part["open_time"], value_set=drop))) for part in parts]
+    return [*kept, _tagged(rows_table([tuple(answered[opened].values()) for opened in at]), 2)]
 
 
 def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: int, end_ms: int, resumed: bool,
@@ -172,7 +216,13 @@ def stitch_series(archive_cache: Path, symbol: str, price_type: str, start_ms: i
             found = sources.daily_archives(archive_cache, kind, symbol, wanted, interval)
             parts.extend(_tagged(archive_table(path, day, *_bounds(day), step), 1) for day, path in found.items())
 
-    add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
+    if interval == "1m":
+        # Both minute archives, every day: on some days one of them is wrong, and REST settles which (#5091).
+        add_days(_days(start_ms, end_ms))
+        parts[:] = _settled(parts, start_ms, end_ms, label, step,
+                            lambda a, b: _rest(price_type, symbol, a, b, trading, interval))
+    else:
+        add_days([day for month in months if month not in monthly for day in _days(start_ms, end_ms, month)])
     table = _merge(parts, start_ms, end_ms, label, step)
     if not table.num_rows and (trading or resumed):
         # No archive at all (Binance publishes no markPriceKlines for some contracts, e.g. non-ASCII
