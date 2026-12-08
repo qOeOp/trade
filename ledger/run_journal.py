@@ -512,7 +512,8 @@ class _MissingBars:
                 self._taken[iid][(close - self.first) // MINUTE_NS - 1] = 1
 
     def count(self) -> int:
-        return sum(self.due - self._taken[iid].count(1) - len(self._off_grid.get(iid, ())) for iid in self.contracts)
+        return sum(max(0, self.due - self._taken[iid].count(1) - len(self._off_grid.get(iid, ())))
+                   for iid in self.contracts)
 
 
 class Reading:
@@ -687,7 +688,8 @@ def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exi
         daily[metrics.utc_day(summary["stopped_ns"])] = final
     returns, previous = [], starting
     for day, equity in sorted(daily.items()):
-        returns.append([day, float(equity / previous - 1)])
+        # An account at or below zero has no capital to return on: its later days return 0 (#4983).
+        returns.append([day, float(equity / previous - 1) if previous > 0 else 0.0])
         previous = equity
     return {
         "paper_id": row["paper_id"],

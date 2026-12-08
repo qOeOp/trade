@@ -85,6 +85,13 @@ class ReadingTests(unittest.TestCase):
         self.assertAlmostEqual(found["total_return"], 0.000199)
         self.assertEqual((found["fills"], found["orders_submitted"], found["bars"]), (1, 1, 1))
 
+    def test_a_run_whose_equity_reached_zero_still_has_its_daily_returns(self):
+        """#4983: the day after the account reached 0 returned 0, not a division by zero that left it unsealable."""
+        path = [(START, Decimal(100000)), (START + MINUTE, Decimal(0)), (START + 3 * MINUTE, Decimal(0))]
+        found = run_journal.readings(ROW, journal(), 0, summary(balance_total="0 USDT", positions_at_stop=[]), 0, b"",
+                                     path_and_funding=(path, []))
+        self.assertEqual(found["daily_returns"], [["2026-10-25", -1.0], ["2026-10-26", 0.0]])
+
     def test_missing_bars_counts_each_contract_from_its_input_start_to_its_stop(self):
         """Every close in (T, stop] Binance sent before the stop: a feed late to come up or down before the stop, and
         a contract that never got a bar, are missing too, not only gaps between two received bars (#4216)."""
@@ -99,6 +106,15 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(sealed([1, 2, 3, 5, 6, 7, 8, 9, 10, 10]), 1)  # one gap between received bars; a repeat is one
         self.assertEqual(sealed(range(1, 11), symbols=("BTCUSDT", "ETHUSDT")), 10)  # ETHUSDT never got a bar
         self.assertEqual(sealed(range(1, 11)), 0)
+        off_grid = [line("bar", START + m * MINUTE + 30 * 10**9, instrument_id="BTCUSDT-PERP.BINANCE",
+                         ts_event=START + m * MINUTE + 30 * 10**9) for m in (1, 2)]
+        lines = [line("started", START, source_sha256=SOURCE, symbols=["BTCUSDT", "ETHUSDT"], input_start_ns=START)]
+        lines += [line("bar", START + m * MINUTE, instrument_id=f"{symbol}-PERP.BINANCE",
+                       ts_event=START + m * MINUTE - 10**6) for symbol, last in (("BTCUSDT", 11), ("ETHUSDT", 10))
+                  for m in range(1, last)] + off_grid
+        found = run_journal.readings(ROW, lines, 0, summary(stopped_ns=START + 10 * MINUTE + 3 * 10**9,
+                                                            positions_at_stop=[]), 0, b"")
+        self.assertEqual(found["missing_bars"], 1, "a contract's off-grid bars never offset another's missing one")
 
     def test_a_settlement_held_without_a_mark_is_unknown_not_free(self):
         lines = [item if item["kind"] != "funding_settlement" else {**item, "mark": None} for item in journal()]
@@ -469,6 +485,10 @@ class RecordTests(unittest.TestCase):
         grants = " ".join(row[0] for row in self.service.sql(self.research, "SHOW GRANTS FOR "
                                                               f"'{db.account_name(self.research.database, 'writer')}'@'%'"))
         self.assertNotIn("DELETE", grants, "the research writer never deletes")
+        for table in ("ledger_schema", "ledger_head", "paper_source"):
+            with self.subTest(table):
+                self.assertEqual(refused(lambda: self.conn.rows(f"DELETE FROM {table} WHERE 1 = 1")).code, "LEDGER_PERMISSION",
+                                 "the Paper writer deletes only what `paper delete` removes")
 
     def test_a_declared_run_is_sealed_once_and_listed_with_its_readings(self):
         opened = self.open()
