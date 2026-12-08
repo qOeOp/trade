@@ -524,6 +524,7 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
             url = urlsplit(self.path)
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values}
             try:
+                body_length(self)
                 if url.path == f"{PREFIX}/health":
                     self.json(200, {"ledger": daemon.profile.database, "memory_budget": daemon.runs()["memory"]["room"],
                                     "runtime": daemon.runtime if isinstance(daemon.runtime, str) else None, "active": bool(daemon.active())})
@@ -551,6 +552,8 @@ def handler(daemon: Daemon, hosts: frozenset[str]) -> type[BaseHTTPRequestHandle
                     self.json(200, daemon.logs(int(found[1]), query.get("source", "runner"), tail))
                 else:
                     raise Failure(404, "NOT_FOUND", url.path)
+            except ValueError as exc:
+                self.refuse(Failure(400, "USAGE_ERROR", str(exc)))
             except Failure as exc:
                 self.refuse(exc)
             except Refusal as exc:

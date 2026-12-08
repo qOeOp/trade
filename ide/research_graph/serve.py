@@ -970,18 +970,18 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             if not self.admitted():
                 return
             if live_proxy.matches(self.path):
-                live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
-                return
+                return live_proxy.forward(self, live_socket, live_router, token, PAPER_TOKEN)
+            try:
+                body_length(self)
+            except ValueError as exc:
+                return self.refuse(400, _failure("BAD_REQUEST", str(exc)))
             if prefix := next((p for p in (AGENT, PAPER, OVERVIEW, SETUP) if self.path.startswith(p)), None):
-                self.forward(prefix)
-                return
+                return self.forward(prefix)
             url = urlsplit(self.path)
             if DEV in targets and self.headers.get("Upgrade", "").lower() == "websocket":
-                self.tunnel()
-                return
+                return self.tunnel()
             if DEV in targets and url.path != "/" and not url.path.startswith("/api/"):
-                self.forward(DEV)
-                return
+                return self.forward(DEV)
             query = {name: values[0] for name, values in parse_qs(url.query).items() if values and values[0]}
             if execution and url.path in RESEARCH_READS:
                 self.json(409, ELSEWHERE)

@@ -176,6 +176,15 @@ class GateTests(unittest.TestCase):
                             f"Connection: close\r\nContent-Length: {length}\r\n\r\n".encode() + body)
                 raw.shutdown(socket.SHUT_WR)
                 self.assertTrue(raw.makefile("rb").read().startswith(b"HTTP/1.1 400 "))
+        # #5048: a GET carrying a body on a kept-alive connection is refused (400) and closed, never parsed as two.
+        smuggled = f"GET /api/paper/health HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n".encode()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as raw:
+            raw.sendall(f"GET /api/paper/starts HTTP/1.1\r\nHost: {HOST}\r\n"
+                        f"Content-Length: {len(smuggled)}\r\n\r\n".encode() + smuggled)
+            raw.shutdown(socket.SHUT_WR)
+            answered = raw.makefile("rb").read()
+        self.assertTrue(answered.startswith(b"HTTP/1.1 400 "))
+        self.assertEqual(answered.count(b"HTTP/1.1 "), 1)
         self.daemon.start.assert_not_called()
 
     def test_a_refused_start_answers_by_kind_and_logs_its_code(self):
