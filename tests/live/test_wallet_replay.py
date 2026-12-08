@@ -107,7 +107,8 @@ class WalletReplayTests(unittest.TestCase):
                 wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
         self.assertIs(replayed.call_args.kwargs["research"], profile)
         from registration import seams
-        self.assertEqual(seams.Market(replayed.call_args.args[0]).name, "live")  # the export reads its name (#5026)
+        self.assertEqual(replayed.call_args.args[0].get("name"), "live")  # the export reads its name (#5026)
+        seams.Market(replayed.call_args.args[0])
 
     def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
         from pathlib import Path
