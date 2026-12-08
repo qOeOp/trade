@@ -201,3 +201,16 @@ test("a base URL that names this machine, a private address or a local-only name
   assert.equal(agents.list().length, 0);
   assert.equal((await call("/agents", { method: "POST", body: JSON.stringify({ ...input, baseURL: "https://proxy.example/v1" }) })).status, 201);
 });
+
+test("an agent deleted while its test runs answers as unknown, not as a failure", async () => {
+  const dir = dataDir();
+  const agents = new AgentStore(dir);
+  const agent = agents.create({ ...input, provider: "anthropic", baseURL: null });
+  const service = app({
+    agents, threads: new ThreadStore(dir), hosts: new Set([HOST]), chat: { model: () => generating(), tools: {} },
+    probe: { list: async () => { agents.remove(agent.id); return ["m1"]; }, model: () => generating(text("ready"), toolCall("ping", {}), text("pong-7319")) },
+  });
+  const response = await service.request(`/api/agent/agents/${agent.id}/test`, { method: "POST", body: "{}", headers: { host: HOST, "content-type": "application/json" } });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json() as { code: string }).code, "AGENT_UNKNOWN");
+});

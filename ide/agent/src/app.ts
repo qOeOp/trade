@@ -99,7 +99,9 @@ export function app(deps: Deps): Hono {
   api.post("/agents/:id/test", async (c) => {
     const agent = deps.agents.get(c.req.param("id"));
     if (!agent) return refuse(c, 404, "AGENT_UNKNOWN", c.req.param("id"));
-    return c.json(publicAgent(deps.agents.setProbe(agent.id, await probe(agent, deps.probe))!));
+    // The agent may be deleted while its test runs: that is the unknown agent's 404, not a failure.
+    const tested = deps.agents.setProbe(agent.id, await probe(agent, deps.probe));
+    return tested ? c.json(publicAgent(tested)) : refuse(c, 404, "AGENT_UNKNOWN", agent.id);
   });
 
   // Chat

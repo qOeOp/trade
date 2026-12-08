@@ -16,7 +16,7 @@ class Pinned:
         self.size = 0
         self.pending: dict[tuple, Future[bytes]] = {}
 
-    def get(self, key: tuple, read: Callable[[], dict]) -> bytes:
+    def get(self, key: tuple, read: Callable[[], object]) -> bytes:
         with self.lock:
             if key in self.values:
                 self.values.move_to_end(key)
@@ -29,20 +29,25 @@ class Pinned:
             try:
                 value = json.dumps(read(), ensure_ascii=False).encode()
                 with self.lock:
-                    self.size += len(value)
-                    self.values[key] = value
-                    while self.size > self.limit and len(self.values) > 1:
-                        self.size -= len(self.values.popitem(last=False)[1])
+                    if self.pending.get(key) is future:  # not dropped while it read
+                        self.size += len(value)
+                        self.values[key] = value
+                        while self.size > self.limit and len(self.values) > 1:
+                            self.size -= len(self.values.popitem(last=False)[1])
                 future.set_result(value)
             except Exception as exc:
                 future.set_exception(exc)
             finally:
                 with self.lock:
-                    del self.pending[key]
+                    if self.pending.get(key) is future:
+                        del self.pending[key]
         return future.result()
 
     def drop(self, which: Callable[[tuple], bool]) -> None:
-        """Forget the values whose keys `which` names; a read already running still answers its callers."""
+        """Forget the values whose keys `which` names. A read already running still answers its callers but is not
+        kept, and a later get of its key reads again."""
         with self.lock:
+            for key in [key for key in self.pending if which(key)]:
+                del self.pending[key]
             for key in [key for key in self.values if which(key)]:
                 self.size -= len(self.values.pop(key))

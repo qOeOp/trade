@@ -1,4 +1,4 @@
-"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (standard library only).
+"""`ide.py serve`: one ledger's research graph as a page that follows the ledger (the standard library and `shared.http`).
 
 The page is the web renderer's built page: it reads `/api/view` and follows
 `/api/events` (Server-Sent Events). The product is reached only through its command line, `ledger
@@ -8,7 +8,7 @@ review readings (`/api/state`, at a full ledger commit), `replay report --tables
 page's backtest, `/api/trial`, at a full ledger commit) and `market bars --timeframe 1d` for a contract's
 daily bars (its backtest candles, `/api/bars`, whole UTC days at a market day, YYYY-MM-DD, on the market
 profile given or the active one), `market coverage` for the contracts the market directory holds bars of
-(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package. Product processes start only while
+(`/api/market/local`) and `market state` for the market's newest day and files, so this module imports no product package but `shared.http`. Product processes start only while
 the container's memory has room for their peak (`HEAVY` for a read of research data, `HISTORY` for `research history`,
 `LIGHT` for a ledger head, status or line list), so a page's burst of reads fits it and further reads wait their turn; the kernel kills a product process
 before this server or the overview, and such a read is answered `OUT_OF_MEMORY`, which a page may ask again. While
@@ -900,7 +900,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             target, limit, absent = targets[prefix]
             if prefix in (PAPER, SETUP) and self.command != "GET" and (
                     self.headers.get("Sec-Fetch-Site") != "same-origin"
-                    or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, ""), token)):
+                    or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, "").encode(), token.encode())):
                 # A same-origin page may still hold the previous release's nonce. Only this
                 # pre-forward rejection can renew it; upstream refusals must never be retried.
                 self.refuse(403, _failure("FORBIDDEN", "actions come from the page itself"),
@@ -1016,10 +1016,10 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
             try:
                 since, at = hub.resolve(query.get("since"), query.get("at"))
                 if url.path in ("/api/lines", "/api/history", "/api/readings"):
-                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read now, drawing nothing
+                    with hub.lock:  # the head read last while a live page keeps it fresh; else (a phone's) read once a poll, drawing nothing
                         fresh = hub.head if time.monotonic() - hub.checked <= hub.poll else None
                     read = {"/api/lines": "lines", "/api/history": "history", "/api/readings": "readings"}[url.path]
-                    self.send(200, hub.kept(read, at or fresh or hub._head()), JSON)
+                    self.send(200, hub.kept(read, at or fresh or json.loads(hub.reads.get(("head", int(time.monotonic() // hub.poll)), hub._head))), JSON)
                     return
             except ProductError as exc:
                 self.json(400, exc.body)

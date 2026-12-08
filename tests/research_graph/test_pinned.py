@@ -54,3 +54,20 @@ class PinnedTests(unittest.TestCase):
             index.get(("lines", "a"), lambda: read("a"))
         self.assertEqual(index.get(("lines", "a"), lambda: read("a")), b'{"ledger_commit": "a"}')
         self.assertEqual(calls, ["a", "a"])
+
+    def test_a_read_running_when_its_key_is_dropped_answers_but_is_not_kept(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def stale():
+            entered.set()
+            release.wait(5)
+            return {"ledger_commit": "stale"}
+
+        index = Pinned(1024)
+        with ThreadPoolExecutor(1) as pool:
+            running = pool.submit(index.get, ("lines", "a"), stale)
+            self.assertTrue(entered.wait(5))
+            index.drop(lambda key: True)
+            release.set()
+            self.assertEqual(json.loads(running.result())["ledger_commit"], "stale")
+        self.assertEqual(json.loads(index.get(("lines", "a"), lambda: {"ledger_commit": "fresh"}))["ledger_commit"], "fresh")

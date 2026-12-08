@@ -1195,8 +1195,9 @@ class PaperForwardTests(unittest.TestCase):
         token = self.token()
         refused = [self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "x"}),
+                   self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: "\xe9\xff"}),
                    self.call("POST", "/api/paper/runs", b"{}", **{"Sec-Fetch-Site": "same-site", serve.PAPER_TOKEN: token})]
-        self.assertEqual([response.status for response in refused], [403, 403, 403])
+        self.assertEqual([response.status for response in refused], [403, 403, 403, 403])
         self.assertEqual(self.seen, [])
         sent = self.call("POST", "/api/paper/runs", b'{"candidate": "a@1"}',
                          **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
@@ -1306,8 +1307,11 @@ class ExecutionPlaneTests(unittest.TestCase):
                 self.assertEqual((answer.status, json.loads(answer.read())["code"]), (409, "RESEARCH_ON_WORKSTATION"))
         sync = ask(self, self.server, "POST", "/api/research/sync", b"{}", **{"Sec-Fetch-Site": "same-origin"})
         self.assertEqual(sync.status, 404, "no page starts a mirror's sync")
-        for path in ("/api/lines", "/api/readings"):
-            self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
+        self.hub.poll = 60
+        with mock.patch.object(self.hub.product, "commit", wraps=self.hub.product.commit) as head:
+            for path in ("/api/lines", "/api/readings", "/api/lines"):
+                self.assertEqual(ask(self, self.server, "GET", path).status, 200, path)
+        self.assertEqual(head.call_count, 1, "#4986: the head is read once a poll, not once a request")
         page = ask(self, self.server, "GET", "/").read().decode()
         self.assertIn('<meta name="trade-plane" content="execution">', page)
         self.assertEqual(self.hub.product.drawn, [])
