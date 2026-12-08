@@ -4,6 +4,7 @@ The tests mostly wait on the throwaway Dolt services and subprocesses they start
 leaves the runner idle. Modules are the ones `unittest discover -s tests -t . -p 'test_*.py'`
 finds; each module's output is printed whole when it ends, and any failed module fails the run.
 `--shard K/N` runs only the K-th of N disjoint parts (CI runs the parts as parallel jobs); without it, all modules.
+`--strict-skips` (CI) also fails any module that skipped a test, except those SKIPPED_ELSEWHERE names.
 """
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,23 +15,41 @@ import subprocess
 import sys
 import time
 
-# Modules that each take most of the step on their own start first, slowest first, so none of them begins late
-# and finishes last; the "Slowest modules" table at the end of a run shows when this list needs changing.
+# Modules that each take most of the step on their own start first, slowest first (as measured on main's quality run),
+# so none of them begins late and finishes last, and dealing them in turn alternates them between the parts; a Live
+# loopback module not named here still starts before every other module. The "Slowest modules" table at the end of a
+# run shows when this list needs changing.
 FIRST = (
     "tests.live_loopback.test_host_faults",
-    "tests.live_loopback.test_unknown_submit",
-    "tests.live_loopback.test_ban",
-    "tests.live_loopback.test_external",
-    "tests.live_loopback.test_streams",
-    "tests.live_loopback.test_unsent_cancel",
     "tests.live_loopback.test_contracts",
+    "tests.live_loopback.test_unknown_submit",
+    "tests.live_loopback.test_external",
+    "tests.live_loopback.test_ban",
     "tests.live_loopback.test_gtd",
-    "tests.live_loopback.test_environment",
+    "tests.live_loopback.test_streams",
+    "tests.live_loopback.test_delisting",
+    "tests.live_loopback.test_unsent_cancel",
     "tests.live_loopback.test_round_trip",
-    "tests.market.test_store",
+    "tests.live_loopback.test_own_margin",
+    "tests.live_loopback.test_environment",
+    "tests.replay.test_history",
     "tests.live_loopback.test_terms",
+    "tests.report.test_calibration",
     "tests.cli.test_commands",
+    "tests.market.test_store",
 )
+# Modules that may skip tests under --strict-skips, each because the workflow named runs what it skips; any other
+# skip there fails the run, so a missing tool or image on the runner cannot pass as green (#4944).
+SKIPPED_ELSEWHERE = {
+    "tests.deploy.test_release_proxy": "remote-paper-auth.yml (Caddy and OAuth2 Proxy)",
+    "tests.deploy.test_remote_auth": "remote-paper-auth.yml (Caddy and OAuth2 Proxy)",
+    "tests.engine.test_paper_cache_faults": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_begun_stop": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_contracts": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_held": "runtime-image.yml (the execution image's Redis)",
+    "tests.live_loopback.test_unsent_cancel": "runtime-image.yml (the execution image's Redis)",
+    "tests.replay.test_stage_command": "runtime-image.yml (the replay image, on its Docker host)",
+}
 
 
 def modules(root: Path) -> list[str]:
@@ -53,21 +72,36 @@ def run(module: str) -> tuple[str, int, float, str]:
     return module, done.returncode, time.monotonic() - start, done.stdout + done.stderr
 
 
-def shard(argv: list[str]) -> tuple[int, int]:
-    """(K, N) from `--shard K/N`, or (1, 1) for every module."""
-    if not argv:
-        return 1, 1
-    if len(argv) != 2 or argv[0] != "--shard" or not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", argv[1]):
-        raise SystemExit("usage: run-tests.py [--shard K/N]")
-    k, n = map(int, argv[1].split("/"))
+def arguments(argv: list[str]) -> tuple[int, int, bool]:
+    """(K, N, strict) from `[--shard K/N] [--strict-skips]`: (1, 1) for every module."""
+    strict = "--strict-skips" in argv
+    rest = [argument for argument in argv if argument != "--strict-skips"]
+    if not rest:
+        return 1, 1, strict
+    if len(rest) != 2 or rest[0] != "--shard" or not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", rest[1]):
+        raise SystemExit("usage: run-tests.py [--shard K/N] [--strict-skips]")
+    k, n = map(int, rest[1].split("/"))
     if k > n:
         raise SystemExit(f"shard {k} of {n} does not exist")
-    return k, n
+    return k, n, strict
+
+
+def skipped(output: str) -> int:
+    """How many tests unittest's closing line says it skipped."""
+    found = re.search(r"^(?:OK|FAILED) \((?:.*, )?skipped=([0-9]+)", output, re.MULTILINE)
+    return int(found[1]) if found else 0
+
+
+def order(name: str) -> tuple[int, int]:
+    """FIRST in its order, then the Live loopback modules it does not name, then the rest."""
+    if name in FIRST:
+        return 0, FIRST.index(name)
+    return (1 if name.startswith("tests.live_loopback.") else 2), 0
 
 
 def main() -> None:
-    k, n = shard(sys.argv[1:])
-    names = sorted(modules(Path("tests")), key=lambda name: FIRST.index(name) if name in FIRST else len(FIRST))
+    k, n, strict = arguments(sys.argv[1:])
+    names = sorted(modules(Path("tests")), key=order)
     if not names:
         raise SystemExit("no test modules found under tests/")
     # Dealt in turn from the slowest-first order, so FIRST's long modules alternate between the parts.
@@ -80,6 +114,9 @@ def main() -> None:
     with ThreadPoolExecutor(workers) as pool:
         for future in as_completed([pool.submit(run, name) for name in names]):
             module, code, seconds, output = future.result()
+            if code == 0 and strict and module not in SKIPPED_ELSEWHERE and (count := skipped(output)):
+                output += f"{count} skipped test(s): no other workflow runs them, so a skip here fails (--strict-skips)\n"
+                code = 1
             results.append((module, code, seconds))
             print(f"=== {module}: {'ok' if code == 0 else f'FAILED (exit {code})'} in {seconds:.1f} s", flush=True)
             print(output, end="" if output.endswith("\n") else "\n", flush=True)
