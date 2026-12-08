@@ -62,14 +62,22 @@ def send_json(handler: BaseHTTPRequestHandler, status: int, body: bytes, *, clos
 
 
 def body_length(handler: BaseHTTPRequestHandler) -> int:
-    """The request's Content-Length, 0 when it has none; ValueError unless it is at most 18 plain ASCII digits (int()
-    alone takes "-1", "+1" and "1_0", and a negative length reads to the end of the connection)."""
-    declared = (handler.headers.get("Content-Length") or "").strip() or "0"
-    if not declared.isascii() or not declared.isdigit() or len(declared) > 18:
-        raise ValueError(f"content length {declared!r} is not a whole number of bytes")
-    return int(declared)
+    """The request's Content-Length, 0 when it has none; ValueError unless it is one header of at most 18 plain ASCII
+    digits (int() alone takes "-1", "+1" and "1_0", and a negative length reads to the end of the connection) and the
+    request names no Transfer-Encoding: a chunked body or a second length would be left on a kept-alive connection
+    and read as the next request (#4963)."""
+    declared = handler.headers.get_all("Content-Length") or ["0"]
+    if handler.headers.get_all("Transfer-Encoding") or len(declared) != 1:
+        raise ValueError("a request body is framed by one Content-Length and no Transfer-Encoding")
+    length = declared[0].strip() or "0"
+    if not length.isascii() or not length.isdigit() or len(length) > 18:
+        raise ValueError(f"content length {length!r} is not a whole number of bytes")
+    return int(length)
 
 
 def trusted(handler: BaseHTTPRequestHandler, hosts: Collection[str], refused_sites: Collection[str] = ()) -> bool:
-    """Whether the request names one of `hosts` and its browser did not send it from a refused site."""
-    return handler.headers.get("Host") in hosts and handler.headers.get("Sec-Fetch-Site") not in refused_sites
+    """Whether the request names one Host, one of `hosts`, and its browser did not send it from a refused site (no
+    Sec-Fetch-Site it sends is one; a second header never hides the first)."""
+    named = handler.headers.get_all("Host") or []
+    sites = handler.headers.get_all("Sec-Fetch-Site") or []
+    return len(named) == 1 and named[0] in hosts and not any(site in refused_sites for site in sites)
