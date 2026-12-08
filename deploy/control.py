@@ -47,8 +47,10 @@ def mounted(host: DockerHost, controls: Path) -> set[str]:
     containers = host.docker("ps", "-aq").split()
     if not containers:
         return set()
+    # One removed since `ps` fails the call but not the others' lines: a container gone mounts nothing.
     sources = host.docker("inspect", "--format",
-                          '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}', *containers)
+                          '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source}}{{end}}{{end}}', *containers,
+                          check=False)
     names = set()
     for line in sources.splitlines():
         for root in {controls, controls.resolve()}:

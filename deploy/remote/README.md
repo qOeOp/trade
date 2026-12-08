@@ -699,7 +699,8 @@ own preparation or recovery fails cannot keep out the version that fixes it:
 3. it stages the files in `control/<revision>.new/deploy/`, syncs them, checks that `deploy.release` and
    `deploy.control` import with the host's `python3`, renames the directory to `control/<revision>` and atomically
    repoints `current`;
-4. it removes older control directories, keeping the new one and the one that handed over, prints
+4. it removes older control directories, keeping the new one, the one that handed over and any a container still
+   bind mounts a file from (edge's Caddyfile and OAuth2 Proxy's settings come from the version that last moved them), prints
    `Handed release control from … to …` and exits with status 3.
 
 The launcher then runs the tick once more under the new control, which releases its own version; it never runs a
@@ -762,9 +763,10 @@ operator's way out; it changes no code and no recovery rule.
    with a non-null `image` (`git fetch origin deploy-ready && git show origin/deploy-ready:release.json` in any
    checkout). Until then, every control hands over to the defective one again: a tick under the previous control
    installs the admitted (defective) control, exits 3, and the launcher's second tick fails under it.
-4. Find the previous control: `ls -l /var/lib/trade-release/control`. `hand_off` (`deploy/control.py`) keeps only
-   `current`, the control it installed and the one that handed over, so the directory other than the one `current`
-   names is the previous control; it ran ticks without this failure.
+4. Find the previous control: `ls -lt /var/lib/trade-release/control`. `hand_off` (`deploy/control.py`) keeps
+   `current`, the control it installed, the one that handed over and any older one a container still mounts a file
+   from, so the newest directory other than the one `current` names is the previous control; it ran ticks without
+   this failure.
 5. Point `current` at it the way `hand_off` does, a relative link swapped in by one rename:
 
    ```sh

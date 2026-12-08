@@ -41,6 +41,8 @@ class Docker(DockerHost):
             return "container-id\n" if self.mounts else ""
         if args[0] == "inspect":
             assert args[-1] == "container-id"
+            if check:  # Docker exits 1 when one of the containers `ps` listed is gone, and prints the others
+                raise AssertionError("a container removed since `ps` would fail the handoff")
             return "".join(f"{source}\n" for source in self.mounts)
         if args[:2] == ("image", "inspect"):
             return json.dumps({"Architecture": "amd64", "Config": {"Labels": self.labels}, "RepoDigests": [args[-1]]})
