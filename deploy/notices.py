@@ -11,7 +11,7 @@ import time
 from .generation import JOURNAL
 from .live_configuration import ROOT
 from .release_host import FOLLOWERS, NOTICE_TEXT, durable_json
-from .telegram import Failure, settings, telegram
+from .telegram import RETRIED, Failure, settings, telegram
 
 
 # What it may quote from the last output of market-import's health check (market/follow.py check), the one check
@@ -26,9 +26,6 @@ ASKED = frozenset({"STOP_FILE", "DURATION"})  # the user's Stop, and the duratio
 # is up but its data stopped or never started (the Paper page says so after two minutes); half an hour leaves a host
 # restart or a release's switch room to catch up.
 STALLED_NS = 1800 * 10**9
-# Telegram refusals of the bot token or chat (401, 403, 404; live/notify.py reads 401 and 404 as the token's), which
-# a new save on the Live page settles, and its rate limit: retried next tick. Other 4xx refuse the message itself.
-RETRIED = frozenset({401, 403, 404, 429})
 LEDGER_LAG_SECONDS = 1800  # the ledger service retries a publish every 5 minutes: six retries have failed
 # What the routed Web serves beside its own pages, each read through the router every tick (doctor 20261116-03). The
 # Live control's listing carries the Live pages' mark prices (live/prices.py), in the Market overview's place.

@@ -17,6 +17,9 @@ import urllib.request
 
 TOKEN = re.compile(r"[0-9]{1,20}:[A-Za-z0-9_-]{20,100}\Z")
 TIMEOUT = 10
+# Telegram refusals of the bot token or chat (401, 403, 404; live/notify.py reads 401 and 404 as the token's), which
+# a new save on the Live page settles, and its rate limit: retried later. Other 4xx refuse the message itself.
+RETRIED = frozenset({401, 403, 404, 429})
 
 
 class Failure(Exception):
