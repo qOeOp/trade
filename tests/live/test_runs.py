@@ -480,15 +480,29 @@ class LiveCustodyTests(LiveFixture):
         from live import control
         control._KEY_CHECKED.pop(self.run_id, None)
         refused = LiveRefusal("LIVE_KEY_IP_UNRESTRICTED", "no restriction")  # a timed run, as any other
+        free = []
+
+        def check(now):  # as serve.maintain_existing: the read outside the account lock, journalled under it
+            if control.key_check_due(self.run_id, now):
+                code = control.read_key(self.root, self.run_id)
+                with state.existing(self.root, exclusive=True):
+                    control.check_key_locked(self.root, self.run_id, now, code)
+
+        def read(*_):  # #4995: STOP can take the account lock while Binance is read
+            with state.existing(self.root, exclusive=True, blocking=False):
+                free.append(True)
+            if refusing:
+                raise refused
         with patch.object(control.credentials, "run_path_locked", return_value=self.credentials):
-            self.key_limits.side_effect = refused
+            self.key_limits.side_effect, refusing = read, True
             for now in (0.0, 10.0, 3600.0):  # the second is within the hour: no read
-                control.check_key_locked(self.root, self.run_id, now)
+                check(now)
             self.assertEqual(self.key_limits.call_count, 2)
             self.key_limits.assert_called_with(self.credentials, "live")
-            self.key_limits.side_effect = None
-            control.check_key_locked(self.root, self.run_id, 7200.0)
-            control.check_key_locked(self.root, self.run_id, 10800.0)
+            refusing = False
+            check(7200.0)
+            check(10800.0)
+        self.assertEqual(free, [True] * 4)
         rows = [(row["event"], row.get("code")) for row in state.events(self.directory / "lifecycle.jsonl")
                 if row["event"] in runs.KEY_EVENTS]
         self.assertEqual(rows, [("key_check_failed", "LIVE_KEY_IP_UNRESTRICTED"), ("key_check_passed", None)])
