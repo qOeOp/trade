@@ -1,5 +1,6 @@
 """Fault injection uses stand-ins and temporary release state; no ledger or native run is modified."""
 
+from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import unittest
@@ -153,6 +154,35 @@ class PaperReleaseTests(unittest.TestCase):
                     self.apply()
                 self.assertTrue(self.release.transaction.exists())
                 self.assertFalse(self.release.failed.exists())
+
+    def test_a_rollback_holds_the_lifecycle_lock_on_the_previous_controller_s_image(self):
+        """A candidate whose own image cannot run the barrier would otherwise wedge every rollback (#5011); after a
+        cutover the previous image cannot read the new ledger, so the candidate's holds it."""
+        broken = "ghcr.io/qoeop/trade-service@sha256:" + "9" * 64
+        images = {PAPER + A: TARGET["service"], PAPER + B: broken}
+        inspect, barrier, used = self.host.inspect, self.host.barrier, []
+        self.host.inspect = lambda name: {**inspect(name), "image": images[name]}
+
+        @contextmanager
+        def checked(service):
+            used.append(service)
+            if service == broken:
+                raise RuntimeError("Paper lifecycle barrier was lost or did not become ready")
+            with barrier(service) as held:
+                yield held
+
+        self.host.barrier = checked
+        self.host.failure = "observe"
+        with self.assertRaisesRegex(RuntimeError, "bad observation"):
+            self.apply()
+        self.assertNotIn(broken, used)
+        self.assertEqual(self.host.live, route_config(PAPER + A))
+        self.assertFalse(self.release.transaction.exists())
+        self.release.lenient = True
+        self.release.switch(TARGET, {"candidate": PAPER + B, "previous": PAPER + A})
+        with self.assertRaisesRegex(RuntimeError, "barrier was lost"):
+            self.release.recover()
+        self.assertEqual(used[-1], broken)
 
     def test_rolling_forward_never_overwrites_an_independent_route(self):
         plan = self.release.prepare(TARGET)
