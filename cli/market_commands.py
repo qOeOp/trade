@@ -1,5 +1,5 @@
 """market: the market directory's imports and reads (init, import, import-quotes, import-trades,
-import-metrics, follow, lifecycle, coverage, bars, state)."""
+import-metrics, import-klines, follow, lifecycle, coverage, bars, state)."""
 
 from __future__ import annotations
 
@@ -83,6 +83,12 @@ def _month_import(module: str, function: str = "import_month"):
         return imports(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
                        log=_market_log)
     return run
+
+
+def market_import_klines(args):
+    from market import klines
+    return klines.import_month(profiles.market(args.market), _month_start(args.month), _market_cache(args.cache_root),
+                               args.intervals, args.symbols, log=_market_log)
 
 
 def market_follow(args):
@@ -179,7 +185,7 @@ COMMANDS = [
         "stored months whose look-back it completes), each table's whole file written and renamed into place after "
         "data_tests, bars last",
         "month, universe_rule, scope, through, instruments_appended, funding_rows, universe_members, gaps, "
-        "source_rows, excluded, inferred_terms, rounded_volumes, derived_findings, per_symbol (each prepared contract: "
+        "source_rows, excluded, inferred_terms, rounded_volumes, per_symbol (each prepared contract: "
         "rows (new bars), bars (by price type), funding, source_rows), universe_filled (a backfill: the stored months it "
         "gave members), rows (all contracts' new bars), market_day, seconds; progress lines on stderr",
         "MONTH_INVALID (the first import takes any closed month; after that only the latest month, to extend "
@@ -227,6 +233,27 @@ COMMANDS = [
         "SEQUENCE_GAP (within/between batches, days or eve); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
         "CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
          option("--symbols", required=True, nargs="+", help="USD-M perpetual contracts, written at once"), CACHE),
+    command(market_import_klines, "market", "import-klines", "import one month of Binance's own klines of longer "
+         "intervals through the stored minutes, one file per contract", (
+        "one explicit month of the named contracts (default: every contract holding LAST minutes that month), their "
+        "stored LAST minutes and klines (import role, holding the import lock); Binance's monthly and daily kline "
+        "archives of each interval (checksum-verified under --cache-root) and public REST for what no archive holds",
+        "each contract's month file in kline with the klines of the intervals whose close the stored minutes reach, "
+        "added after the stored ones; a refused contract leaves the earlier ones' files; no change to bars or replay "
+        "exports",
+        "month, intervals, per_symbol (each contract in symbol order: rows (new klines), intervals (each: rows, checked "
+        "(klines over every minute, equal in price to them), unchecked (over missing minutes), without_minutes, missing "
+        "(whole buckets of minutes without a kline), source_rows)), rows (all contracts), market_day, seconds; a line per "
+        "contract on stderr",
+        "MONTH_INVALID (the month has not begun); USAGE_ERROR (an interval that is not 3m, 5m, 15m, 30m, 1h, 2h, "
+        "4h, 6h, 8h, 12h or 1d, or one named twice); EMPTY_SYMBOLS; BARS_NOT_HELD (no LAST minutes of the month, or of a "
+        "named contract); SOURCE_CONFLICT (a kline over every minute differs in open, high, low or close from those "
+        "minutes, or two sources disagree); MONTH_EXISTS (a stored kline differs from the sources now); SOURCE_SHAPE; "
+        "SCALE_LOSS; the first refused contract's refusal, naming the contracts written; MARKET_EMPTY; "
+        "CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
+         option("--intervals", required=True, nargs="+", help="Binance kline intervals: 3m 5m 15m 30m 1h 2h 4h 6h 8h "
+                                                               "12h 1d"),
+         option("--symbols", nargs="+", help="contracts (default: every contract with LAST minutes that month)"), CACHE),
     command(_month_import("metrics"), "market", "import-metrics", "import the days of one month of open interest and long/short ratios not yet "
          "held, one file per contract", (
         "one explicit month of the named contracts (default: the month's universe members) and the days its file holds "
@@ -251,7 +278,9 @@ COMMANDS = [
         "each round: market import of the bars' months from --bars-from through the last closed UTC day (--bar-symbols "
         "only; a day is sealed only once every contract's daily klines archive is out, or 3 days after it closed; a "
         "stored range after --bars-from is first extended back, month by month); per contract market import-metrics of "
-        "each month from --metrics-from with days missing; market import-trades (the contracts due that month in one "
+        "each month from --metrics-from with days missing; market import-klines of every bar month whose "
+        "contracts lack a closed kline of the prepared intervals (15m to 1d) or of any interval held anywhere; "
+        "market import-trades (the contracts due that month in one "
         "call) and then market import-quotes (one contract a call, once the aggTrades hold the month) of every closed "
         "month after the contract's latest, from --trades-from and --quotes-from when it holds none; a month 40 days "
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
@@ -261,8 +290,9 @@ COMMANDS = [
         "--status marked running at the start and rewritten after every "
         "round",
         "nothing until stopped; one JSON line per round on stdout, as written to --status: at, last_closed_day, "
-        "kinds {bars {scope}, metrics, quotes, trades {contract}: state (caught_up, waiting, lagging: still missing "
-        "3 days after it closed, stopped, unknown), refusal, retry, rows; bars through; metrics "
+        "kinds {bars {scope}, metrics, quotes, trades {contract}, klines {interval, * for the whole kind}: state "
+        "(caught_up, waiting, lagging: still missing 3 days after it closed, stopped, unknown), refusal, retry, rows; "
+        "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
         "process restarts); quotes and trades next_month, skipped, filled}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
@@ -286,7 +316,7 @@ COMMANDS = [
          option("--trades-from", type=_month_arg, help="first month of the aggTrades, YYYY-MM"), CACHE,
          option("--status", help="status file rewritten every round (default: market-import/status.json "
                                  "in the temporary directory)"),
-         epilog="Imports through market import, import-metrics, import-quotes and import-trades; adds no import rule. "
+         epilog="Imports through market import, import-metrics, import-klines, import-quotes and import-trades; adds no import rule. "
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "
                 "market.follow.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "

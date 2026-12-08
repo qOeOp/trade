@@ -9,7 +9,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 |---|---|
 | `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, `quote`, complete `agg_trade` and `metrics` (open interest and long/short ratios); market days, reads, writes, the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
-| `series.py` | klines as Arrow tables, stitching one series (monthly, daily, REST), missing intervals, derived bars and their check against native bars |
+| `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
 | `universe.py` | the rule `usdt-perp-listed30d-v2`: classification, monthly members, membership paths |
 | `store.py` | `import_month` (one month's files; after the latest month or just before the earliest), exact scaling, what the importers share (`import_contracts`) |
@@ -86,6 +86,13 @@ that costs.
   the contract that traded then (#3505, #3977).
 - **Bars.** Only 1-minute LAST and MARK of eligible contracts; prices are integers x 10^8, volumes
   x 10^4 (`series.PRICE_SCALE`, `series.VOLUME_SCALE`). The daily warm-up bars are derived at export (`series.derive_bars`); a strategy aggregates any other timeframe natively from the 1-minute bars.
+- **Binance's own klines.** LAST klines of 3m to 1d (`kline`, one file per contract month holding every interval
+  imported for it, `market.klines`), as Binance gives them and as Paper and Live receive them; they are to replace the
+  bars the export and the strategies derive (docs/plans/venue-klines-20261208.zh.md). `market import-klines --month
+  YYYY-MM --intervals 15m 1h ...` imports a month's klines of the named intervals through each contract's stored
+  minutes, from the same sources as the minutes. Each kline whose bucket holds every minute must have the open, high,
+  low and close those minutes give (`SOURCE_CONFLICT` otherwise); volume is not compared (Binance's archives disagree
+  on it on a few days). `market follow` keeps 15m to 1d without being asked and every other interval once held.
 - **Sources, stitched invisibly.** Monthly archives, daily archives for months without one and for
   days a monthly archive lacks, then public REST for what no archive holds yet. A minute two sources
   both hold must agree on every field. Minutes no source holds stay missing and are reported.
@@ -248,8 +255,6 @@ time is kept), and one source with two settlements in a slot is `SOURCE_SHAPE`. 
 settlement spacing in the interval (runs of equal spacing between settlements, a new run is a spacing
 change) and the settlements missing inside a run, instead of the settlement times (`market bars` lists them). An archive row outside
 its own month or day, or off the minute grid, is `SOURCE_SHAPE` before anything is trimmed. Archives are working copies under `--cache-root`.
-The derived daily bars of each contract are checked against the exchange's daily klines; findings
-are reported, nothing is changed.
 
 `--symbols` narrows the contracts an import computes the universe over and reads, so a universe member
 (`--universe pool`, `universe_rule`) is a contract this deployment chose to import that meets the rule, not
@@ -266,6 +271,9 @@ imports above and nothing else. Without `--symbols` it keeps bars only. Each rou
   that has the day before's (or 3 days after it closed), so a finished month never ends on REST minutes alone. A month
   missing between stored ones is `MONTH_INVALID`, which stops the bars. On a month's first day, once the month before
   is complete, the round writes the new month's members alone;
+- **klines:** every bar month, oldest first, each contract's intervals due: 15m to 1d and every other interval held
+  anywhere, through its stored minutes as the round began. A month whose import would be refused again (a source conflict, a stored kline
+  the sources now contradict) is skipped until the process restarts;
 - **metrics:** the named contracts' days from `--metrics-from` still missing, and those of every other followed
   contract (above) from the day after its last, so another import never pins the latest day. With `--metrics-pool`,
   also each member of the newest stored month that is neither named nor followed yet, from that month's first day:

@@ -68,16 +68,16 @@ def two_sided_trades(start_ms: int, end_ms: int, first_id: int, base: float = 20
     return rows
 
 
-def daily_native(rows: list[tuple]) -> list[list]:
-    """The exchange's own daily klines of LAST minute rows (the derivation rule applied independently)."""
-    by_day: dict[int, list[tuple]] = {}
+def native(rows: list[tuple], step: int = DAY) -> list[tuple]:
+    """The exchange's own klines of `step` of LAST minute rows (the derivation rule applied independently)."""
+    by_bucket: dict[int, list[tuple]] = {}
     for row in rows:
-        by_day.setdefault(row[0] - row[0] % DAY, []).append(row)
+        by_bucket.setdefault(row[0] - row[0] % step, []).append(row)
     found = []
-    for start, day in sorted(by_day.items()):
-        traded = [row for row in day if float(row[5]) > 0] or day
-        found.append([start, traded[0][1], max(row[2] for row in traded), min(row[3] for row in traded), day[-1][4],
-                      f"{sum(float(row[5]) for row in day):.1f}", start + DAY - 1, "0", 1, "0", "0", "0"])
+    for start, bucket in sorted(by_bucket.items()):
+        traded = [row for row in bucket if float(row[5]) > 0] or bucket
+        found.append((start, traded[0][1], max(row[2] for row in traded), min(row[3] for row in traded), bucket[-1][4],
+                      f"{sum(float(row[5]) for row in bucket):.1f}", start + step - 1, "0"))
     return found
 
 
@@ -108,10 +108,11 @@ class Exchange:
     def put(self, key: str, data: bytes) -> None:
         self.archives[key] = data
 
-    def klines(self, frequency: str, price_type: str, symbol: str, period: str, rows: list[tuple]) -> None:
+    def klines(self, frequency: str, price_type: str, symbol: str, period: str, rows: list[tuple],
+               interval: str = "1m") -> None:
         kind = sources.KIND_OF[price_type]
-        stem = f"{symbol}-1m-{period}"
-        self.put(f"{sources.UM}/{frequency}/{kind}/{symbol}/1m/{stem}.zip", zipped(stem + ".csv", kline_csv(rows)))
+        stem = f"{symbol}-{interval}-{period}"
+        self.put(f"{sources.UM}/{frequency}/{kind}/{symbol}/{interval}/{stem}.zip", zipped(stem + ".csv", kline_csv(rows)))
 
     def aggtrades(self, symbol: str, day: str, rows: list[tuple]) -> None:
         self.put(sources.aggtrades_key(symbol, day), zipped(f"{symbol}-aggTrades-{day}.csv", aggtrades_csv(rows)))
@@ -160,10 +161,10 @@ class Exchange:
             return json.dumps([{"symbol": symbol, "fundingTime": at, "fundingRate": rate}
                                for at, rate in self.funding.get(symbol, []) if low <= at <= high][:1000]).encode()
         price_type = "LAST" if parts.path == "/fapi/v1/klines" else "MARK"
-        if query["interval"] == "1d":
-            rows = daily_native([row for row in self.rest.get(("LAST1d", symbol), [])])
-        else:
-            rows = [list(row) + [1, "0", "0", "0"] for row in self.rest.get((price_type, symbol), [])]
+        minute_rows = self.rest.get((price_type, symbol), [])
+        if query["interval"] != "1m":  # a longer interval of the same minutes
+            minute_rows = native(minute_rows, sources.STEP_MS[query["interval"]])
+        rows = [list(row) + [1, "0", "0", "0"] for row in minute_rows]
         return json.dumps([row for row in rows if low <= row[0] <= high][:1500]).encode()
 
 

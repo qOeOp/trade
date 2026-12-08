@@ -1,0 +1,189 @@
+"""Binance's own LAST klines of the intervals longer than a minute (`market.import_klines`), stored as Binance gives them
+and as Paper and Live receive them (docs/plans/venue-klines-20261208.zh.md).
+
+A contract's month is one file holding every interval imported for it, rows in (symbol, interval, ts_open) order at the
+bar table's scales. A kline is imported once the market holds the contract's minutes through its close: the stored
+one-minute LAST bars bound what is imported, so a kline's market day is its minutes'. Sources are stitched as the
+minutes are (monthly archive, daily archive, public REST; market.stitch_series).
+
+Each kline whose bucket holds every minute is checked against those minutes (market.derive_bars): a different open,
+high, low or close is a source error and refuses the contract's month (SOURCE_CONFLICT). Volume is not compared:
+Binance's own archives disagree on it on a few days (docs/plans/venue-klines-20261208.zh.md, 2). A kline over missing
+minutes is stored unchecked and counted.
+
+An import of a month the file already holds an interval of adds the klines after the stored ones, and the stored ones
+must equal what the sources give again (MONTH_EXISTS otherwise).
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from market import files, series, store
+from market.sources import MINUTE
+from shared import clock
+from shared.errors import Refusal
+from shared.refusals import refuse
+
+INTERVALS = tuple(files.KLINE_INTERVALS)
+# The intervals a market keeps without being asked (the user's decision 2026-12-08: every Binance interval of 15 minutes
+# and more); 3m and 5m are imported on demand, and kept current once held (market.follow).
+PREPARED = ("15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d")
+PRICES = ("open", "high", "low", "close")
+
+
+def check_intervals(intervals) -> list[str]:
+    if (not isinstance(intervals, (list, tuple)) or not intervals or len(set(intervals)) != len(intervals)
+            or any(item not in files.KLINE_INTERVALS for item in intervals)):
+        raise refuse("USAGE_ERROR", f"--intervals {intervals!r}: each of {', '.join(INTERVALS)}, once",
+                     missing=("--intervals",))
+    return sorted(intervals, key=files.KLINE_INTERVALS.__getitem__)
+
+
+def held(market: files.Market, symbols: list[str] | None, month: date) -> dict[str, dict[str, int]]:
+    """Per contract, each interval its file of `month` holds and the open of its latest kline there."""
+    found: dict[str, dict[str, int]] = {}
+    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
+    for entry in files.entries(market, "kline", symbols, low, high):
+        for batch in files.file_batches(files.file_bytes(market, entry), files.KLINE,
+                                        columns=["symbol", "interval", "ts_open"]):
+            for interval, latest in zip(*_latest(batch), strict=True):
+                own = found.setdefault(str(entry.symbol), {})
+                own[interval] = max(own.get(interval, latest), latest)
+    return found
+
+
+def _latest(batch: pa.RecordBatch) -> tuple[list[str], list[int]]:
+    grouped = pa.table({"interval": batch.column("interval"), "ts_open": batch.column("ts_open")}).group_by(
+        "interval").aggregate([("ts_open", "max")])
+    return grouped.column("interval").to_pylist(), grouped.column("ts_open_max").to_pylist()
+
+
+def bar_contracts(market: files.Market, month: date) -> list[str]:
+    """The contracts holding LAST minutes in `month`."""
+    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
+    found: set[str] = set()
+    for entry in files.entries(market, "bar", None, low, high):
+        for batch in files.file_batches(files.file_source(market, entry), files.BAR, columns=["symbol", "price_type"]):
+            found.update(batch.filter(pc.equal(batch.column("price_type"), "LAST")).column("symbol").unique().to_pylist())
+    return sorted(found)
+
+
+def import_month(profile: dict, month: date, cache: Path, intervals: list[str], symbols: list[str] | None = None,
+                 log=print) -> dict:
+    """market.import_klines: each contract's klines of `intervals` in `month` through its stored minutes, added to its
+    month file (default: every contract holding LAST minutes that month; store.import_contracts). A refused contract
+    leaves the earlier contracts' files in place; its refusal names them."""
+    wanted = check_intervals(intervals)
+
+    def run(market: files.Market, scope: list[str] | None, start: int, end: int) -> dict:
+        contracts = scope if scope is not None else bar_contracts(market, month)
+        if not contracts:
+            raise refuse("BARS_NOT_HELD", f"no contract holds LAST minutes in {month:%Y-%m}; import its bars first",
+                         missing=(f"{month:%Y-%m}",))
+        per_symbol: dict[str, dict] = {}
+        for symbol in contracts:
+            try:
+                per_symbol[symbol] = import_contract(market, month, cache, symbol, wanted, log)
+            except Refusal as exc:
+                store.reraise_naming(exc, symbol, [name for name, item in per_symbol.items() if item["rows"]])
+        return {"intervals": wanted, "per_symbol": per_symbol}
+    return store.import_contracts(profile, month, symbols, store.month_bounds, run, "the market holds no bars yet")
+
+
+def _minutes(market: files.Market, symbol: str, month: date) -> dict[str, np.ndarray]:
+    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
+    found = [batch.filter(pc.equal(batch.column("price_type"), "LAST"))
+             for batch in files.read_table(market, None, "bar", [symbol], low, high)]
+    return {name: np.concatenate([batch.column(name).to_numpy() for batch in found] or [np.empty(0, np.int64)])
+            for name in series.COLUMNS}
+
+
+def import_contract(market: files.Market, month: date, cache: Path, symbol: str, intervals: list[str], log) -> dict:
+    """One contract's klines of `intervals` in `month`, checked against its stored minutes and written with the
+    intervals its file already holds."""
+    label = f"{symbol} {month:%Y-%m}"
+    minutes = _minutes(market, symbol, month)
+    if not len(minutes["ts_open"]):
+        raise refuse("BARS_NOT_HELD", f"{label}: the market holds no LAST minutes of it; import its bars first",
+                     missing=(symbol,))
+    low, high = clock.day_ms(month), clock.day_ms(clock.next_month(month))
+    stored = pa.Table.from_batches(list(files.read_table(market, None, "kline", [symbol], low, high)), files.KLINE.schema)
+    kept = [stored.filter(pc.invert(pc.is_in(stored.column("interval"), pa.array(intervals))))]
+    report: dict = {"rows": 0, "intervals": {}}
+    after = int(minutes["ts_open"][-1]) + MINUTE  # the end of the last stored minute
+    for interval in intervals:
+        step = files.KLINE_INTERVALS[interval]
+        end = after // step * step
+        own = stored.filter(pc.equal(stored.column("interval"), interval))
+        if low >= end:
+            kept.append(own)
+            report["intervals"][interval] = {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
+                                             "missing": 0}
+            continue
+        table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, False, False, interval)
+        bars, _ = store.bar_rows(table, symbol, "LAST") if table.num_rows else (store._empty_bars(), 0)
+        _same_as_stored(label, interval, own, bars)
+        reading = check(label, interval, bars, minutes, step)
+        new = int(np.count_nonzero(bars["ts_open"] > (pc.max(own.column("ts_open")).as_py() if own.num_rows else -1)))
+        kept.append(_rows(symbol, interval, bars))
+        report["intervals"][interval] = {"rows": new, **reading, "source_rows": used}
+        report["rows"] += new
+    if report["rows"]:
+        merged = pa.concat_tables(kept).sort_by([(name, "ascending") for name in files.KLINE.key]).combine_chunks()
+        files.place(market, [files.write_file(market, "kline", month, symbol, merged.to_batches())])
+    log(f"{label}: {report['rows']} klines of {', '.join(intervals)}")
+    return report
+
+
+def _same_as_stored(label: str, interval: str, own: pa.Table, bars: dict[str, np.ndarray]) -> None:
+    """The stored klines of `interval` are what the sources give again (MONTH_EXISTS otherwise)."""
+    if not own.num_rows:
+        return
+    index = {int(ts): i for i, ts in enumerate(bars["ts_open"])}
+    for row in own.to_pylist():
+        i = index.get(row["ts_open"])
+        if i is None or any(int(bars[name][i]) != row[name] for name in series.COLUMNS[1:]):
+            raise refuse("MONTH_EXISTS", f"{label} {interval}: the sources now differ from the stored kline at "
+                                         f"{row['ts_open']}", missing=(label, str(row["ts_open"])))
+
+
+def check(label: str, interval: str, klines: dict[str, np.ndarray], minutes: dict[str, np.ndarray],
+          step: int) -> dict:
+    """Readings of the klines against the stored minutes; SOURCE_CONFLICT when a kline whose bucket holds every minute
+    has another open, high, low or close than those minutes give (market.derive_bars). Volume is not compared."""
+    derived = series.derive_bars(minutes, step)
+    opens = series.buckets(np.asarray(minutes["ts_open"], np.int64), step)
+    counts = dict(zip(*np.unique(opens, return_counts=True), strict=True))
+    whole = step // MINUTE
+    index = {int(ts): i for i, ts in enumerate(derived["ts_open"])}
+    checked, unchecked, without, differs = 0, 0, 0, []
+    for k, ts in enumerate(klines["ts_open"].tolist()):
+        i = index.get(ts)
+        if i is None:
+            without += 1
+            continue
+        if counts[ts] != whole:
+            unchecked += 1
+            continue
+        checked += 1
+        if any(int(klines[name][k]) != int(derived[name][i]) for name in PRICES):
+            differs.append(ts)
+    if differs:
+        raise refuse("SOURCE_CONFLICT", f"{label} {interval}: Binance's klines differ in price from the stored minutes at "
+                                        f"open_time {differs[:5]}", missing=(label, *map(str, differs[:5])))
+    held_klines = set(klines["ts_open"].tolist())
+    missing = sum(1 for ts in derived["ts_open"].tolist() if ts not in held_klines
+                  and ts + step <= int(minutes["ts_open"][-1]) + MINUTE)
+    return {"checked": checked, "unchecked": unchecked, "without_minutes": without, "missing": missing}
+
+
+def _rows(symbol: str, interval: str, bars: dict[str, np.ndarray]) -> pa.Table:
+    count = len(bars["ts_open"])
+    return pa.table([pa.array([symbol] * count, pa.string()), pa.array([interval] * count, pa.string()),
+                     *(pa.array(bars[name], pa.int64()) for name in series.COLUMNS)], schema=files.KLINE.schema)

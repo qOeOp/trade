@@ -339,21 +339,6 @@ class DerivationTests(unittest.TestCase):
         assert_refused(self, "VOLUME_OVERFLOW", series.derive_bars,
                        bars([(T0, 1, 1, 1, 1, big), (T0 + MINUTE, 1, 1, 1, 1, big)]))
 
-    def test_the_check_against_native_bars_reports_findings_without_changing_either(self):
-        derived = bars([(T0, 100_000_000, 120_000_000, 90_000_000, 110_000_000, 50_000),
-                        (T0 + DAY, 110_000_000, 110_000_000, 110_000_000, 110_000_000, 10_000)])
-        native = bars([(T0, 100_000_001, 120_000_000, 90_000_000, 110_000_000, 50_000),
-                       (T0 + 2 * DAY, 1, 1, 1, 1, 1)])
-        found = series.check_derived(derived, native, 2, 3)  # the open differs below two decimals
-        self.assertEqual([(item["ts_open"], item["kind"]) for item in found],
-                         [(T0 + DAY, "bucket_only_derived"), (T0 + 2 * DAY, "bucket_only_native")])
-        self.assertEqual(series.check_derived(derived, native, 8, 3)[0],
-                         {"ts_open": T0, "kind": "value_mismatch", "field": "open", "derived_value": 100_000_000,
-                          "native_value": 100_000_001})
-        self.assertEqual(derived["open"][0], 100_000_000)  # neither side is changed
-        assert_refused(self, "GRID_MISALIGNED", series.check_derived, bars([(T0 + MINUTE, 1, 1, 1, 1, 1)]), native, 2,
-                       3)
-
 
 class ScalingTests(unittest.TestCase):
     def test_exact_scaling_and_float_tails(self):

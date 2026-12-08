@@ -35,7 +35,9 @@ DAY = 86_400_000
 KINDS = ("klines", "markPriceKlines", "fundingRate")
 KIND_OF = {"LAST": "klines", "MARK": "markPriceKlines"}
 MINUTE = 60_000
-STEP_MS = {"1m": MINUTE, "1d": DAY}
+STEP_MS = {"1m": MINUTE, "3m": 3 * MINUTE, "5m": 5 * MINUTE, "15m": 15 * MINUTE, "30m": 30 * MINUTE,
+           "1h": 60 * MINUTE, "2h": 120 * MINUTE, "4h": 240 * MINUTE, "6h": 360 * MINUTE, "8h": 480 * MINUTE,
+           "12h": 720 * MINUTE, "1d": DAY}  # Binance's kline intervals of a UTC day's divisors
 KLINE_COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume",
                  "count", "taker_buy_volume", "taker_buy_quote_volume", "ignore")
 COLUMNS = ("open_time", "open", "high", "low", "close", "volume", "close_time")
@@ -316,11 +318,11 @@ def monthly_archives(cache_root: Path, kind: str, symbol: str, interval: str | N
     return {month: path for month, path in found.items() if path is not None}
 
 
-def daily_archives(cache_root: Path, kind: str, symbol: str, days: list[str]) -> dict[str, Path]:
-    """{day: verified path} of the published one-minute daily archives among `days` (YYYY-MM-DD), found by
+def daily_archives(cache_root: Path, kind: str, symbol: str, days: list[str], interval: str = "1m") -> dict[str, Path]:
+    """{day: verified path} of the published daily kline archives of `interval` among `days` (YYYY-MM-DD), found by
     one listing per month."""
-    _check_series(kind, symbol, "1m")
-    stem = _stem("daily", kind, symbol, "1m")
+    _check_series(kind, symbol, interval)
+    stem = _stem("daily", kind, symbol, interval)
     wanted = set(days)
     keys = []
     for month in sorted({day[:7] for day in wanted}):

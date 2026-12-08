@@ -385,6 +385,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                       "--month YYYY-MM` each.",),
     "MONTH_EXISTS": ("Import the next month or the month before the earliest; a stored month is never rewritten.",),
     "RULE_VERSION_MISMATCH": ("Read the report at a market day of that rule; a new rule needs a new market directory.",),
+    "BARS_NOT_HELD": ("Import the month's bars first (`market import --month YYYY-MM`); klines are imported through the "
+                      "stored minutes.",),
     "TRADES_NOT_HELD": ("Import the month's aggTrades first (`market import-trades --month YYYY-MM`).",),
     "SEQUENCE_GAP": ("Re-download the day with the refused command (`market import-trades` or `market import-quotes` "
                      "--month YYYY-MM) after clearing its cached archive; a gap the exchange published stays a gap and "
