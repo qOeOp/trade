@@ -67,7 +67,9 @@ class PaperRelease:
             ):
                 raise RuntimeError("Paper candidate missing after a routing change; preserve transaction")
         else:
-            service = self.host.inspect(candidate)["image"]
+            # The barrier only holds the lifecycle lock: on the previous controller's image, which served, not on the
+            # candidate's, which may be what failed; after a cutover the previous one cannot read the new ledger.
+            service = self.host.inspect(candidate if self.lenient else previous)["image"]
             self.host.switch(self.host.live_route(), "all")
             with self.host.barrier(service) as held:
                 self.host.pending(candidate, previous)
