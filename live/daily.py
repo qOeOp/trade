@@ -175,7 +175,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path)
         return None
     target, previous = found
     day = metrics.utc_day(target)
-    streak = previous.get("failures", 0) if previous.get("state") in ("failed", "running") else 0
+    streak = previous.get("failures", 0) if previous.get("state") in ("failed", "running", "waiting") else 0
     if previous.get("state") == "running":  # the last attempt died: its container was stopped or out of memory
         streak += 1
         if previous.get("day") == day:
