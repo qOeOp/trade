@@ -117,6 +117,6 @@ class ReplayClosureTests(unittest.TestCase):
 
     def test_every_replay_input_also_triggers_the_workflow_and_the_execution_build(self):
         push = CI_PATHS.push_paths(WORKFLOW.read_text())
-        for path in REPLAY_CHANGED.replay_paths(ROOT):
+        for path in (*REPLAY_CHANGED.replay_paths(ROOT), "tests/__init__.py", "tests/helpers.py"):
             with self.subTest(path=path):
                 self.assertTrue(any(Path(path).full_match(pattern) for pattern in push), path)
