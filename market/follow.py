@@ -255,15 +255,20 @@ def _klines(profile: dict, listing: dict, cache: Path, memory: Memory, log, kind
                     continue
                 action = sort("klines", exc)
                 if action == "retry":
-                    for interval in wanted:
+                    for interval in wanted:  # left from the close of its latest kline, else the month's start
+                        latest = held[month].get(symbol, {}).get(interval)
+                        start = clock.day_ms(month) if latest is None else latest + files.KLINE_INTERVALS[interval]
+                        left = clock.ms_day(start).isoformat()
                         kinds[interval]["left"] += 1
+                        kinds[interval]["missing_from"] = min(kinds[interval].get("missing_from") or left, left)
                     continue
                 memory.stopped["*" if action == "all" else ("klines", "*")] = _refusal(exc)
                 return
             memory.klines_through[(symbol, month)] = end_ms
             for interval, reading in found["per_symbol"][symbol]["intervals"].items():
                 kinds[interval]["rows"] += reading["rows"]
-            spend()
+        if due:
+            spend()  # once a month: it lists the market and scans the cache
 
 
 # Quotes and complete aggTrades: by closed month
@@ -569,7 +574,9 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
             elif listing is None:
                 entry["state"] = "unknown"
             elif kind == "klines":
-                entry["state"] = "waiting" if entry.get("left") or entry.get("retry") else "caught_up"
+                behind = entry.get("missing_from")
+                entry["state"] = ("lagging" if behind and date.fromisoformat(behind) < lag else
+                                  "waiting" if entry.get("left") or entry.get("retry") else "caught_up")
             elif kind == "bars":
                 month, end = bar_months(listing["bars"], scope.bars_from, today)
                 first = listing["bars"].get(month, month)

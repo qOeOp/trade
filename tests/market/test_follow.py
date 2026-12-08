@@ -423,10 +423,10 @@ class RoundOrderTests(unittest.TestCase):
         return {"bars": {JAN: FEB, FEB: MAR, MAR: date(2025, 3, 2)}, "members": {}, "metrics": {"BTCUSDT": days_of(JAN, date(2025, 3, 2))},
                 "quotes": {"BTCUSDT": {JAN, MAR}}, "trades": {"BTCUSDT": {JAN, MAR}}}
 
-    def run_round(self, memory, bars=None, monthly_=None, now=None):
+    def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
                 patch.object(follow, "_bars", side_effect=bars or (lambda *args: None)), \
-                patch.object(follow, "_klines"), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
+                patch.object(follow, "_klines", side_effect=klines_), patch.object(follow, "_monthly", side_effect=monthly_ or (lambda *args: None)), \
                 patch.object(follow, "_fetched", return_value=(False, False)), patch.object(follow, "_holes") as holes:
             status = follow.run_round({}, scope(), Path("."), memory, now or at(date(2025, 3, 2)), lambda _: None)
         return status, holes
@@ -455,6 +455,14 @@ class RoundOrderTests(unittest.TestCase):
         status, _ = self.run_round(follow.Memory(), now=at(date(2025, 3, 3)))  # March 2 is still to come
         self.assertEqual(status["kinds"]["bars"]["scope"]["state"], "waiting")
         self.assertEqual(status["next_round"], (at(date(2025, 3, 3)) + follow.HOURLY).isoformat())
+
+    def test_klines_left_since_before_the_lag_are_lagging(self):
+        def klines_(profile, listing, cache, memory, log, kinds, spend):
+            kinds["1d"] = {"rows": 0, "left": 1, "missing_from": "2025-02-20"}
+            kinds["1h"] = {"rows": 0, "left": 1, "missing_from": "2025-03-01"}
+        status, _ = self.run_round(follow.Memory(), klines_=klines_)
+        self.assertEqual((status["kinds"]["klines"]["1d"]["state"], status["kinds"]["klines"]["1h"]["state"]),
+                         ("lagging", "waiting"))
 
     def test_bars_behind_keep_the_rounds_hourly(self):
         now = at(date(2025, 3, 10))  # bars and metrics hold March 1 only: both lagging, nothing waiting
