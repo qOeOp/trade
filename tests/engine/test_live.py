@@ -26,7 +26,8 @@ from engine.live_records import strategy_ids
 from engine.live_stop import first_stop
 from engine.live_venue import Credentials, require_account_mode
 from tests.engine.test_live_venue import MARKET_DAY
-from tests.helpers import native_cache_mock, refused
+from tests.engine.helpers import native_cache_mock
+from tests.helpers import refused
 
 
 SOURCE = '''from nautilus_trader.trading import Strategy

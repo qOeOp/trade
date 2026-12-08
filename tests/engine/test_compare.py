@@ -10,7 +10,8 @@ from pathlib import Path
 from engine.compare import TABLES as FINGERPRINT_TABLES
 from engine.compare_reports import compare_reports
 from engine.config import Refusal
-from tests.helpers import refused, write_csv
+from tests.engine.helpers import write_csv
+from tests.helpers import refused
 
 
 def _replay(root: Path, sharpe) -> Path:

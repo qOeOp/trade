@@ -28,7 +28,7 @@ from engine.config import Refusal
 from engine.live_venue import Credentials
 from engine.load import load_strategy, source_findings
 from tests.engine import test_fill_model as fixture
-from tests.helpers import READ_WAIT_S, paper_start
+from tests.engine.helpers import READ_WAIT_S, paper_start
 from tests.engine.test_warmup import binance, funding_page
 from tests.engine.test_live_venue import MARKET_DAY
 

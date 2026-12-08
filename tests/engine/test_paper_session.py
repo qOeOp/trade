@@ -20,7 +20,8 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS
 from engine import klines, metrics, paper_session, protection, rest_pace
 from engine.paper_session import Session
-from tests.helpers import order_indexes, refused
+from tests.engine.helpers import order_indexes
+from tests.helpers import refused
 
 
 class Hooks(Strategy):
