@@ -274,24 +274,16 @@ def _prepare(config: configuration.Configuration, root: Path, body: dict, reques
              staged: Path | Exception | None) -> None:
     """Publish body's run staged before the lock (`staged`, or the refusal staging met, raised only after the
     request's own checks), unless it was published already: sent again, a published run is returned as it is
-    (runs.prepared_locked), never read again at a new head. Staged nothing, it is staged here, under the lock."""
+    (runs.prepared_locked), never read again at a new head."""
     settings = {**configuration.run_config(body["config"]), "memory": configuration.RUNNER_MEMORY}
     run_id, ref, candidate, symbols = body["run_id"], body["credential_ref"], body["candidate"], body["symbols"]
     if runs.prepared_locked(root, run_id, request_id, candidate, symbols, ref, **settings) is not None:
         return
     if isinstance(staged, Exception):
         raise staged
-    path = credentials.prepare_path_locked(root, settings["environment"], ref)
-    if staged is not None:
-        runs.publish_locked(root, run_id, staged, path)
-        return
-    research = _profile(config)
-    with db.read_as_of(research) as reader:
-        research_at = reader.resolved_commit
-    runs.prepare_locked(root, run_id, research, research_at, candidate, symbols,
-                        _universe(config, symbols), path, config.runtime, **settings,
-                        market_root=config.market_root, request_id=request_id, credential_ref=ref,
-                        rescaled=_rescaled(config, candidate, settings["leverage"]))
+    if staged is None:  # staged a run published since, which no Live code removes
+        raise state.fail("LIVE_RECORD_UNAVAILABLE", "the prepared run cannot be read")
+    runs.publish_locked(root, run_id, staged, credentials.prepare_path_locked(root, settings["environment"], ref))
 
 
 def _operation(config: configuration.Configuration, action: str, target: dict, body: dict, root: Path,

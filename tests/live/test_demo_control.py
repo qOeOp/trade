@@ -84,7 +84,7 @@ class LocalAuthorityTests(unittest.TestCase):
         prepare = {"request_id": "prepare-live-run", "run_id": "live-run", "candidate": "example@1",
                    "symbols": ["ETHUSDT"], "credential_ref": "c" * 32,
                    "config": {"environment": "live", "duration_seconds": None, "leverage": "3", "drawdown_brake": "0.1"}}
-        with patch.object(runs, "prepare_locked", side_effect=AssertionError("prepared")):
+        with patch.object(runs, "stage", side_effect=AssertionError("prepared")):
             self.assertEqual(self.code(self.execute("prepare", prepare)), "LIVE_DEMO_ONLY")
         self.assertEqual(before, sorted(str(path) for path in self.root.rglob("*")))
         prepared(self.root, "live-run", "live")

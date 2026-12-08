@@ -21,7 +21,7 @@ from shared.errors import Refusal
 from ledger import db
 from live import host as host_runtime
 from live import authority, configuration, runs, state
-from tests.live.authority_fixture import install, launch, maintain, prepare
+from tests.live.authority_fixture import install, launch, maintain, prepare, prepare_locked
 from tests.live.durable import assert_durable_replace
 from tests.helpers import refused
 
@@ -669,7 +669,7 @@ class LiveCustodyTests(LiveFixture):
                     patch.object(runs.strategies, "read_candidate", return_value=found), \
                     patch.object(runs.image, "resolve", side_effect=AssertionError("no image before the source")), \
                     self.scope.serialized(self.root) as root:
-                caught = refused(runs.prepare_locked, root, "unloadable", object(), "a" * 32, "original@2", ["BTCUSDT"],
+                caught = refused(prepare_locked, root, "unloadable", object(), "a" * 32, "original@2", ["BTCUSDT"],
                                  b"{}", self.credentials, IDENTITY["image_ref"], environment="live",
                                  drawdown_brake="0.15", duration_seconds=60, memory="2g", leverage="3",
                                  market_root=Path("unused"), credential_ref="a" * 32, request_id="prepare-unloadable",

@@ -76,7 +76,19 @@ def prepare(*args, scope, **kwargs):
         prior = runs.prepared_locked(root, bound["run_id"], bound["request_id"], bound["candidate"], bound["symbols"],
                                      bound["credential_ref"], **{name: bound[name] for name in (
                                          "environment", "drawdown_brake", "duration_seconds", "memory", "leverage")})
-        return prior if prior is not None else runs.prepare_locked(root, *args[1:], **kwargs)
+        return prior if prior is not None else prepare_locked(root, *args[1:], **kwargs)
+
+
+def prepare_locked(root, run_id, *args, **kwargs):
+    """What the control's preparation does in its two steps (runs.stage, runs.publish_locked), in one."""
+    import inspect
+    from live import runs
+    credentials = inspect.signature(runs.stage).bind(root, run_id, *args, **kwargs).arguments["credentials"]
+    staging = runs.stage(root, run_id, *args, **kwargs)
+    try:
+        return runs.publish_locked(root, run_id, staging, credentials)
+    finally:
+        runs.clear_staging(staging)
 
 
 def launch(root, run_id, credentials, mode, *, scope, reconciled=lambda *_: None):

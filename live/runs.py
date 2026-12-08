@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -391,7 +392,7 @@ def _describe(symbols: list[str]) -> list[str]:
 
 def replay_evidence(research: db.LedgerProfile, research_at: str, source_sha256: str, symbols: list[str],
                     runtime: str, leverage: str) -> list[dict]:
-    """The replays prepare_locked would record for this source at `leverage` (_evidence), read ahead so the page can
+    """The replays stage would record for this source at `leverage` (_evidence), read ahead so the page can
     show them before a run is prepared. Read only; preparation still checks again and refuses as before."""
     describe = _describe(symbols)
     inspection = image.inspect_runtime(image.resolve(runtime), describe)
@@ -435,19 +436,10 @@ def clear_staging(staging: Path) -> None:
     state.fsync_parent(staging)
 
 
-def prepare_locked(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
-                   symbols: list[str], universe: bytes, credentials: Path, runtime: str, **settings) -> dict:
-    """stage and publish_locked under one account lock."""
-    staging = stage(root, run_id, research, research_at, candidate, symbols, universe, credentials, runtime, **settings)
-    try:
-        return publish_locked(root, run_id, staging, credentials)
-    finally:
-        clear_staging(staging)
-
-
-def _staging(root: Path, run_id: str, request_id: str) -> Path:
-    """One request's staging of one run: concurrent preparations of the same run never share one."""
-    return state.private_directory(root / "staging") / f"{run_id}.{hashlib.sha256(request_id.encode()).hexdigest()[:16]}"
+def _staging(root: Path, run_id: str) -> Path:
+    """One attempt's staging of one run: concurrent preparations of the same run, a request sent again among them,
+    never share one; publish_locked removes the others of its run, those of attempts cut short included."""
+    return state.private_directory(root / "staging") / f"{run_id}.{secrets.token_hex(8)}"
 
 
 def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str, candidate: str,
@@ -458,16 +450,15 @@ def stage(root: Path, run_id: str, research: db.LedgerProfile, research_at: str,
     """Capture immutable inputs, before any account effect: the candidate's own source at research_at (the run's
     research commit, kept in its manifest), the membership `universe`, the pinned image and the market's terms; no Paper
     run (launch_locked). `rescaled` (wallet_replay.ask) adds the control's replays at a wallet. Everything is written
-    under the request's staging directory, which publish_locked renames into runs/ whole: a preparation cut short is
-    redone by the same request. Its reads of the ledger, Docker and the control's replays (minutes) take no account
+    under the attempt's own staging directory, which publish_locked renames into runs/ whole: a preparation cut short
+    is redone by the same request. Its reads of the ledger, Docker and the control's replays (minutes) take no account
     lock (#4995): the control checked the request (configuration.run_config, configuration.symbols) and found no run of
     `run_id` published (prepared_locked), and checks that again under the lock before it publishes."""
     config = _settings(root, run_id, environment, drawdown_brake, duration_seconds, memory, leverage)
     if not db.COMMIT_HASH.fullmatch(research_at):
         raise state.fail("LIVE_RESEARCH_COMMIT", "Live requires the exact full research commit")
     binding = _credentials(credentials)
-    staging = _staging(root, run_id, request_id)
-    clear_staging(staging)
+    staging = _staging(root, run_id)
     try:
         for part in (staging, staging / "inputs", staging / "out", staging / "egress"):
             state.private_directory(part)
