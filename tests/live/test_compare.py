@@ -22,7 +22,7 @@ from unittest import mock
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
-from replay import comparison as shared, equity, rerun
+from replay import comparison as shared, equity, history, rerun
 from tests.helpers import refused
 
 
@@ -173,9 +173,10 @@ class Compare(unittest.TestCase):
         given: dict = {}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received):
+                     output, name, timeout, received, memory=None):
             given.update(source=source, entry_class=entry_class, image_ref=image_ref, symbols=symbols, start=start,
-                         end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received))
+                         end=end, leverage=leverage, balance=balance, history=rerun.history_start(start, received),
+                         memory=memory)
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:
@@ -207,7 +208,9 @@ class Compare(unittest.TestCase):
                                  "symbols": ["BTCUSDT"], "start": START, "end": close_of(pack.minutes - 1) + 10**6,
                                  "leverage": "5", "balance": "57.5",
                                  # its three warm-up minutes before T, which the replay builds its history from
-                                 "history": START - 3 * MINUTE})
+                                 "history": START - 3 * MINUTE,
+                                 # a research replay's stage limit for one contract and its two fills, not 16 GiB (#4929)
+                                 "memory": history.reservation(1, 1, 2)})
         self.assertEqual((result["kind"], result["starting_balance_usdt"]), ("live", "57.5"))
 
     def test_the_metrics_live_received_are_compared_with_the_archives(self):
@@ -479,7 +482,7 @@ class Compare(unittest.TestCase):
         mark_closes = {0: "0.9340", 1: "0.93241752", 2: "0.93314173", 3: "0.93302071"}
 
         def replayed(market, market_day, source, entry_class, image_ref, symbols, start, end, leverage, balance,
-                     output, name, timeout, received):
+                     output, name, timeout, received, memory=None):
             reports = Path(output) / "reports"
             reports.mkdir(parents=True)
             with (reports / "account.csv").open("w", newline="") as handle:

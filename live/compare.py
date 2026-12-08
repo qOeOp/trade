@@ -335,6 +335,15 @@ def measures(compared: Mapping, events: list[dict], since: int | None = None, un
                                         and inside(row.get("ts_init")) for row in events)}}
 
 
+def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int) -> int:
+    """The memory limit of the stages of a Live replay of `contracts` contracts over [first_ns, end_ns) with about
+    `fills` fills: a research replay's (replay.history.reservation), not the workstation's whole stage limit (#4929)."""
+    from replay import history
+    from shared import clock
+    months = len(clock.month_names(first_ns // 10**6, end_ns // 10**6))
+    return history.reservation(contracts, contracts * months, fills)
+
+
 def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path, timeout: float | None = None,
             number: int | None = None, since: int | None = None, until: int | None = None) -> dict:
     """live compare: replay one trading start of a Live run (the latest by default) up to `until` (its last minute by
@@ -356,7 +365,9 @@ def compare(root: Path, run_id: str, market: dict, at: str | None, output: Path,
     output, replayed, compared = rerun.replay_and_compare(
         run, market, market_day, archived, pack["source"], manifest["source"]["entry_class"], image_ref, symbols,
         start, end, manifest["config"]["leverage"], balance, output,
-        f"trade-live-compare-{run_id}-{secrets.token_hex(4)}", timeout)
+        f"trade-live-compare-{run_id}-{secrets.token_hex(4)}", timeout,
+        memory=stage_memory(len(symbols), rerun.history_start(start, run.get("warmup") or {}), end,
+                            sum(event.get("type") == "OrderFilled" for event in pack["orders"])))
     environment = manifest["config"]["environment"]
     result = {"format": shared.FORMAT, "kind": "live", "run_id": run_id, "environment": environment,
               "note": DEMO_NOTE if environment == "demo" else None, "candidate": manifest["candidate"],

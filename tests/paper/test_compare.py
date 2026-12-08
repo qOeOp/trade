@@ -313,7 +313,8 @@ class InputTests(unittest.TestCase):
                   for period, count in (("1-MINUTE", 5), ("1-HOUR", 2), ("1-DAY", 3))]
         argv: list[str] = []
 
-        def replayed(market, commit, source, entry_class, image, given, output, name, timeout, membership_end):
+        def replayed(market, commit, source, entry_class, image, given, output, name, timeout, membership_end,
+                     memory=None):
             argv.extend(given)
             reports = Path(output) / entry.REPORTS
             reports.mkdir(parents=True)

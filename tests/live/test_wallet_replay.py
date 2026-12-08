@@ -110,6 +110,34 @@ class WalletReplayTests(unittest.TestCase):
         self.assertEqual(replayed.call_args.args[0].get("name"), "live")  # the export reads its name (#5026)
         seams.Market(replayed.call_args.args[0])
 
+    def test_a_replay_at_the_wallet_limits_its_stages_as_a_research_replay_of_its_contracts(self):
+        from contextlib import nullcontext
+        from datetime import UTC, datetime
+        from pathlib import Path
+        import tempfile
+        from ledger import db, metrics, strategies
+        from live import compare, daily, state
+        from replay import entry
+        from shared import clock
+        root = Path(tempfile.mkdtemp())
+        window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
+        stored = {"trial": {"source_sha256": "a", **window}, "run": {"fingerprints": {"fills": {"rows": 40}}}}
+        with patch.object(state, "read", lambda path: {}), patch.object(db.LedgerProfile, "from_json", lambda v: None), \
+                patch.object(state, "existing", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
+                patch.object(daily, "working", lambda *_: nullcontext(root)), \
+                patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
+                patch.object(metrics, "load_run", lambda *_: stored), \
+                patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
+                patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01"},
+                                                                     ["--symbols", "AUSDT", "BUSDT", "--leverage", "3"])), \
+                patch.object(entry, "replay_unrecorded", side_effect=RuntimeError) as replayed:
+            with self.assertRaises(RuntimeError):
+                wallet_replay.replay_one(root, root / "p.json", root, "c" * 32, 7, "1000", "image")
+        # Two contracts over two months with the sealed run's 40 fills, not the workstation's 16 GiB (#4929).
+        self.assertEqual(replayed.call_args.kwargs["memory"],
+                         compare.stage_memory(2, clock.moment_ns(window["input_start"]),
+                                              clock.moment_ns(window["trade_end"]), 40))
+
     def test_launch_runs_the_cli_command_in_a_child_container_and_reads_only_its_own_run(self):
         from pathlib import Path
         import subprocess

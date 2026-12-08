@@ -269,7 +269,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
 
     def test_a_terminated_unrecorded_replay_stops_its_container(self):
         """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""
-        escaped, stopped = [], []
+        escaped, stopped, limits = [], [], []
         previous = signal.signal(signal.SIGTERM, lambda *_: escaped.append(True))
         self.addCleanup(signal.signal, signal.SIGTERM, previous)
 
@@ -283,10 +283,13 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         with patch.object(entry, "_export", return_value=({}, None)), \
                 patch.object(entry, "_prepare", side_effect=prepare), \
                 patch.object(entry.registration_seams, "current", unittest.mock.Mock()), \
-                seams.use(container_command=lambda *args, **kwargs: ["stand-in"], run=terminate, stop=stopped.append), \
+                seams.use(container_command=lambda *args, **kwargs: limits.append(kwargs["memory"]) or ["stand-in"],
+                          run=terminate, stop=stopped.append), \
                 self.assertRaises(SystemExit):
-            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare")
+            entry.replay_unrecorded({}, None, b"", "S", "image", [], self.world.output("unrecorded"), "compare",
+                                    memory=3 * 2**30)
         self.assertEqual((escaped, stopped), ([], ["compare-native"]))
+        self.assertEqual(limits, [3 * 2**30])  # the caller's stage limit (#4929)
 
     def test_a_stage_killed_at_its_memory_limit_is_sealed_and_refused_by_its_code(self):
         run = seams.current.run

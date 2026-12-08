@@ -597,7 +597,8 @@ class Replay(unittest.TestCase):
         from replay import entry
         calls = []
 
-        def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end):
+        def replayed(market, day, source, entry_class, image, argv, output, name, timeout, membership_end,
+                     memory=None):
             calls.append((list(argv), output))
             failures = Path(output) / "reports" / "runtime_failures.jsonl"
             failures.parent.mkdir(parents=True)

@@ -28,7 +28,8 @@ import threading
 
 from engine.live_errors import LiveRefusal
 from ledger import db
-from live import admission, configuration, daily, reconcile, state
+from live import admission, compare, configuration, daily, reconcile, state
+from shared import clock
 from shared.errors import Refusal
 
 TMP = "wallet-replay-tmp"
@@ -97,10 +98,18 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
             stored = metrics.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
         recorded, argv = runner_argv(stored, starting_balance)
+        fills = ((stored.get("run", {}).get("fingerprints") or {}).get("fills") or {}).get("rows")
+        trial, contracts = stored["trial"], argv[argv.index("--symbols") + 1:] if "--symbols" in argv else None
+        if contracts is not None:
+            contracts = contracts[:next((i for i, item in enumerate(contracts) if item.startswith("--")), len(contracts))]
+        # A pool's members or a run's unread fills: the whole stage limit, as a research history test gives them.
+        memory = (compare.stage_memory(len(contracts), clock.moment_ns(trial["input_start"]),
+                                       clock.moment_ns(trial["trade_end"]), fills)
+                  if contracts and type(fills) is int else None)
         replayed = entry.replay_unrecorded(admission.market(market_root), recorded.get("market_day"),
                                            revision["source"], revision["entry_class"], runtime, argv,
                                            attempt / "replay", "trade-live-wallet-stage",
-                                           research=profile)
+                                           research=profile, memory=memory)
         try:
             headline = report_runs.directory_report(Path(replayed["path"]), account=False).get("headline")
         except Refusal:  # reports that cannot be read leave the outcome to the audit

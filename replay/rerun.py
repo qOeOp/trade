@@ -209,12 +209,14 @@ def _refusals(output: Path) -> set[str]:
 
 def replay(market: dict, market_day: str, source: bytes, entry_class: str, image_ref: str, symbols: list[str],
            start: int, end: int, leverage: str, starting_balance: str, output: Path, name: str,
-           timeout: float | None, received: Mapping[str, Mapping[str, Mapping]]) -> tuple[dict, list[dict] | None, Path | None]:
+           timeout: float | None, received: Mapping[str, Mapping[str, Mapping]],
+           memory: int | None = None) -> tuple[dict, list[dict] | None, Path | None]:
     """(the replay's status, its order events or None when it wrote none, its reports directory or None without an
     account report): the run's source on its image trading [start, end), warmed at `start` on the bars before it that
     the run `received` (history_start), in the bars environment at the run's leverage and starting balance, streaming
     metrics when the source subscribes to them. Its membership runs to the end of the month of the window's last
-    minute, as the run's did (engine.membership.month_end_ns)."""
+    minute, as the run's did (engine.membership.month_end_ns). Its stages are limited to `memory` bytes (default
+    runtime.container.STAGE_MEMORY)."""
     from engine.membership import month_end_ns
     from replay import entry
     argv = ["--symbols", *symbols, "--start", utc_text(history_start(start, received)), "--trade-start", utc_text(start),
@@ -222,12 +224,13 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
             "--execution", "bars", "--leverage", str(leverage), "--starting-balance", str(starting_balance)]
     membership_end = month_end_ns(end - 1)
     replayed = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, output, name, timeout,
-                                       membership_end)
+                                       membership_end, memory=memory)
     if "METRICS_NOT_SERVED" in _refusals(Path(replayed["path"])):
         # The source subscribes to metrics, which Paper and Live serve (engine.metrics) and a replay streams only with
         # --metrics; neither run records whether it read them, so the refused replay says so.
         replayed = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
-                                           output.with_name(output.name + "-metrics"), name, timeout, membership_end)
+                                           output.with_name(output.name + "-metrics"), name, timeout, membership_end,
+                                           memory=memory)
     reports = Path(replayed["path"]) / entry.REPORTS
     events_file = reports / "order_events.jsonl.gz"
     events = ([json.loads(raw) for raw in gzip.decompress(events_file.read_bytes()).splitlines()]
@@ -238,7 +241,7 @@ def replay(market: dict, market_day: str, source: bytes, entry_class: str, image
 def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Mapping[str, list[list]], source: bytes,
                        entry_class: str, image_ref: str, symbols: list[str], start: int, end: int, leverage: str,
                        starting_balance: str, output: Path, name: str,
-                       timeout: float | None, existing: bool = False) -> tuple[Path, dict, dict]:
+                       timeout: float | None, existing: bool = False, memory: int | None = None) -> tuple[Path, dict, dict]:
     """(the new temporary directory, the replay's status, the comparison): the run's source replayed into
     `output`/replay on the warm-up the run received, and `run` compared with it against the `archived` minutes, the
     contract terms at `market_day`, the warm-up and metrics the archive gives and the fees the market assumes."""
@@ -262,7 +265,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
     replayed, events, reports = replay(market, market_day, source, entry_class, image_ref, symbols, start, end,
-                                       leverage, starting_balance, output / "replay", name, timeout, received)
+                                       leverage, starting_balance, output / "replay", name, timeout, received, memory)
     return output, replayed, compare(run, events, archived, reports, start, end, archived_warmup=archived_warmup,
                                      archived_metrics=archived_metrics, archived_marks=archived_marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],

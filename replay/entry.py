@@ -393,14 +393,15 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
 
 def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
                       output: Path, name: str, timeout: float | None = None, membership_end: int | None = None,
-                      research: db.LedgerProfile | None = None) -> dict:
+                      research: db.LedgerProfile | None = None, memory: int | None = None) -> dict:
     """Replay a source into `output` (a new temporary directory) as every replay does (pinned image, exported
     inputs, probed configuration, coverage receipt, runner and auditor), but as no trial: nothing reaches a
     ledger. replay.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
-    is read from (registration.inputs.market_inputs). SIGTERM stops the running stage as SIGINT does."""
+    is read from (registration.inputs.market_inputs); each stage's memory limit is `memory` bytes (default
+    runtime.container.STAGE_MEMORY). SIGTERM stops the running stage as SIGINT does."""
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
     with _terminate_as_interrupt():
@@ -418,11 +419,12 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
             def run(stage: str, module: str, stage_mounts: list, stage_argv: list[str]) -> int:
                 left = None if deadline is None else max(1.0, deadline - time.monotonic())
                 named = re.sub(r"[^A-Za-z0-9_.-]", "-", f"{name}-{stage}")
-                command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named)
+                command = seams.current.container_command(identity, stage_mounts, module, list(stage_argv), named,
+                                                          memory=memory)
                 try:
                     return _stage(command, named, output, stage, left, timeout)
                 except seams.MemoryLimit as exc:
-                    raise _memory_refusal(stage, exc, "not_written") from exc
+                    raise _memory_refusal(stage, exc, "not_written", memory) from exc
 
             native_exit = run("native", layout["runner_module"], mounts, argv)
             audit_exit = run("audit", layout["audit_module"], *_audit_stage(output)) if _reports_complete(output) else None
