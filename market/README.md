@@ -259,8 +259,8 @@ The current month imported again is stitched whole: its stored part is reread fr
 compared with the stored rows (bars field by field, funding settlement by settlement), any difference
 is `MONTH_EXISTS`, and the month's file is written again with the tail added. Placeholder settlement depends on the
 minutes the tail adds (#5122): a LAST minute at a placeholder of the month now, or the minute on either side of one,
-takes the reread row where public REST gave it (`restated` in the contract's log line), as an import of the whole month at once stores it, unless
-REST answers nothing of it; one only an earlier import's placeholders settled (those an import through any stored day
+takes the reread row public REST gave (`restated` in the contract's log line), as an import of the whole month at once
+stores it; where REST answers nothing the stored row stays. One only an earlier import's placeholders settled (those an import through any stored day
 finds, `series.placeholders_through`) stays as stored, REST's row, never the archive's placeholder again. Any other
 difference is `MONTH_EXISTS`. The data tests run once, before the bars
 take their place (`files.data_tests`); a failure is `DATA_TESTS_FAILED` naming the tests.
