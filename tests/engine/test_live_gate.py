@@ -258,6 +258,70 @@ class GateTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertTrue(self.session.stopping and self.session.failed)
 
+    def test_each_bar_the_boundary_hands_is_decided_on_as_its_own_type_and_none_after_a_stop(self):
+        """#5117: a close's hour decided on as the hour, not as the minute that brought it, and a source timer due with
+        them on no bar; the minute's alert hands nothing once a stop was asked for, a source timer included."""
+        from nautilus_trader.trading import Strategy
+        from engine import boundary
+        seen, alerts = [], {}
+        clock = SimpleNamespace(set_time_alert_ns=lambda name, at, callback: alerts.setdefault(at, callback),
+                                cancel_timer=lambda name: alerts.pop(int(name.removeprefix("boundary-"))))
+        hour = BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")
+        ordered = live_source._ordered({"on_bar": lambda source, bar: seen.append((bar.ts_init, self.session.deciding))})
+        on_bar = live_source._gated("on_bar", ordered["on_bar"])
+        source = type("Source", (), {})()
+        source._live, source._live_symbol = self.session, SYMBOL
+        self.session.evidence = mock.Mock()
+        close = 1000 * 3_600_000_000_000
+        with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
+                mock.patch.object(live_connection, "bar", return_value=False), \
+                mock.patch.object(live_connection, "held_bar", return_value=False), \
+                mock.patch.object(live_connection, "flat_after_gap", return_value=False):
+            for kind in (BAR, hour):
+                boundary.subscribed(source, kind, close - 1)
+            timers = live_source.LiveClock(clock, source)
+            timers.set_time_alert_ns("own", close, lambda event: seen.append(("timer", self.session.deciding)))
+            on_bar(source, SimpleNamespace(bar_type=hour, ts_event=close - 1_000_000, ts_init=1))
+            alerts.pop(close)(SimpleNamespace(ts_event=close))  # the source's timer, due with the close's bars
+            on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=close - 1_000_000, ts_init=2))
+            self.assertEqual(seen, [(2, BAR), (1, hour), ("timer", None)])
+            self.assertIsNone(self.session.deciding)
+            later = close + 3_600_000_000_000  # its hour is waited for
+            on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=later - 1_000_000, ts_init=3))
+            timers.set_time_alert_ns("own", later + 1, lambda event: seen.append(("timer", "after the stop")))
+            alerts.pop(later + 1)(SimpleNamespace(ts_event=later + 1))  # waits with the close's minute
+            with mock.patch.object(self.session, "observe_stop_intent", return_value=True):
+                alerts.pop(later + 60_000_000_000)(None)
+        self.assertEqual(seen, [(2, BAR), (1, hour), ("timer", None)], "the alert hands nothing after the stop")
+
+    def test_a_bar_handed_after_the_one_that_held_an_entry_ends_the_run_before_the_source_sees_it(self):
+        """#5117: the held-bar bound applies when engine.boundary hands a bar, not only when one arrives: the minute
+        that releases an earlier close's minute was checked before that minute held an entry."""
+        from nautilus_trader.trading import Strategy
+        from engine import boundary
+        seen = []
+
+        def decide(source, bar):
+            seen.append(bar.ts_init)
+            self.socket(SocketState.DISCONNECTED)
+            live_connection.hold(self.session, self.pending(time.time_ns(), bar_type=BAR))
+        clock = SimpleNamespace(set_time_alert_ns=mock.Mock(), cancel_timer=mock.Mock())
+        on_bar = live_source._gated("on_bar", live_source._ordered({"on_bar": decide})["on_bar"])
+        source = type("Source", (), {})()
+        source._live, source._live_symbol = self.session, SYMBOL
+        self.session.evidence = mock.Mock()
+        close = 1000 * 3_600_000_000_000
+        with mock.patch.object(Strategy, "clock", SimpleNamespace(__get__=lambda *_: clock)), \
+                mock.patch.object(live_connection, "bar", return_value=False), \
+                mock.patch.object(live_connection, "flat_after_gap", return_value=False):
+            for kind in (BAR, BarType.from_str(f"{SYMBOL}-PERP.BINANCE-1-HOUR-LAST-EXTERNAL")):
+                boundary.subscribed(source, kind, close - 1)
+            for at in (1, 2):  # the close's hour never comes: the next minute hands the close's minute, then itself
+                ended = close + (at - 1) * 60_000_000_000
+                on_bar(source, SimpleNamespace(bar_type=BAR, ts_event=ended - 1_000_000, ts_init=at))
+        self.assertEqual(seen, [1])
+        self.assertTrue(self.session.stopping and self.session.failed)
+
     def test_reopening_checks_held_entries_in_order_and_sends_by_the_deadline(self):
         session = self.session
         now = time.time_ns()

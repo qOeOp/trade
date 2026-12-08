@@ -261,9 +261,10 @@ def _hold(self, callback, value, dispatched, *, release: bool = True) -> None:
 
 def _boundary_hand(self, calls, trigger) -> None:
     """The calls engine.boundary releases, in its order: each held as data, the first until the next dispatch and each
-    later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay. A
-    timer with nothing held runs at once, as a timer does."""
-    clock, chained = Strategy.clock.__get__(self, type(self)), False
+    later one until a dispatch after the one before it ran, so it sees the fills that one caused, as in a replay; so
+    does the first when a call is held already (a metrics row the Feed hands over on its timer, with no dispatch
+    releasing the bar before it). A timer with nothing held runs at once, as a timer does."""
+    clock, chained = Strategy.clock.__get__(self, type(self)), bool(self._paper_held)
     for call, held in calls:
         if not held and not self._paper_held:
             call()
