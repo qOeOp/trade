@@ -24,6 +24,7 @@ import errno
 import hashlib
 import json
 import multiprocessing
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -684,13 +685,32 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
     return hashlib.sha256(json.dumps(stats).encode()).hexdigest()
 
 
+CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
+WORKERS = 4
+
+
+def usable_cpus() -> int:
+    """The whole CPUs this process may use: its affinity, cut to its cgroup's CPU quota (`docker run --cpus`), which
+    the affinity does not show."""
+    count = os.process_cpu_count() or 1
+    try:
+        quota, period = CPU_LIMIT.read_text().split()
+        if quota != "max":
+            count = min(count, max(1, int(quota) // int(period)))
+    except (OSError, ValueError):
+        pass  # no cgroup v2 limit to read (a workstation's own process)
+    return count
+
+
 def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns: int, end_ns: int,
                     episodes: dict[str, list[dict]] | None = None, lifecycle_files: dict[str, bytes] | None = None,
-                    fresh: bool = False, root: Path | None = None, workers: int = 4, *,
+                    fresh: bool = False, root: Path | None = None, workers: int | None = None, *,
                     include_quotes: bool = True, include_trades: bool = False, include_metrics: bool = False,
                     split_halts: bool = True) -> dict:
     """market.export_catalogs: each contract's Catalogs and receipt at one market day for [start_ns, end_ns),
-    from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/.
+    from the cache unless `fresh`; the lifecycle evidence files are copied under lifecycle-evidence/. It reads with
+    `workers` processes, by default WORKERS or the CPUs it may use if fewer: each keeps about 0.5 GiB after reading
+    a bar file, which a container limited to one CPU paid four times without gaining speed (#5028).
     `include_quotes=False` omits unused quote conversion for bars execution; `include_trades` adds every stored
     aggregate trade as a TradeTick and its count, `include_metrics` every visible metrics row and its count (the
     receipt names the visibility rule); `split_halts=False` keeps a contract that halted and traded again whole, as a
@@ -744,7 +764,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 job["months"] = months[job["symbol"]]
             # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
             # mount, refuses (EINVAL, measured).
-            with ProcessPoolExecutor(max(1, workers), mp_context=multiprocessing.get_context("spawn")) as pool:
+            with ProcessPoolExecutor(max(1, workers or min(WORKERS, usable_cpus())), mp_context=multiprocessing.get_context("spawn")) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

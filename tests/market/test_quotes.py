@@ -388,3 +388,21 @@ class PrecheckTests(unittest.TestCase):
         self.assertEqual(refused["code"], "MONTH_EXISTS")
         self.assertEqual(refused["message"], "the market already holds 2025-01 quotes of ['ETHUSDT', 'SOLUSDT']")
         self.assertEqual(refused["missing"], ["2025-01"])
+
+
+class ExportWorkersTests(unittest.TestCase):
+    def test_the_export_reads_with_no_more_processes_than_the_cpus_its_cgroup_allows(self):
+        from market import export
+        with tempfile.TemporaryDirectory() as temp, patch.object(export.os, "process_cpu_count", return_value=16):
+            limit = Path(temp) / "cpu.max"
+            with patch.object(export, "CPU_LIMIT", limit):
+                found = {}
+                for given in ("100000 100000", "150000 100000", "50000 100000", "800000 100000", "max 100000", None):
+                    if given is None:
+                        limit.unlink()
+                    else:
+                        limit.write_text(given + "\n")
+                    found[given] = export.usable_cpus()
+        # docker run --cpus 1 (the Live comparison container) gives one process; a workstation keeps its cores.
+        self.assertEqual(found, {"100000 100000": 1, "150000 100000": 1, "50000 100000": 1, "800000 100000": 8,
+                                 "max 100000": 16, None: 16})
