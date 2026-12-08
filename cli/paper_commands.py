@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, OUTPUT, PAPER, command,
-                        one_of, option)
+from cli.common import (CANDIDATE, EXECUTION_DEFAULT_HELP, MARKET, MARKET_DAY, OP_ID, OUTPUT, PAPER, _utc_time,
+                        command, one_of, option)
 from engine.config import ACCOUNT_CONTRACT
 from ledger import db
-from shared import profiles
+from shared import clock, profiles
 from shared.refusals import refuse
 
 
@@ -51,8 +51,13 @@ def paper_delete(args):
 
 
 def paper_list(args):
-    from paper import runs
-    return runs.listing(_paper(args))
+    from paper import parity, runs
+    profile = _paper(args)
+    found = runs.listing(profile)
+    kept = parity.root(runs.ledger_key(profile))
+    for run in found["runs"]:  # its latest in-run comparison with its replay (Gate B), while unsealed
+        run["parity"] = None if run["seal"] else parity.shown(parity.latest(kept, run["paper_id"]))
+    return found
 
 
 def paper_months(args):
@@ -68,7 +73,8 @@ def paper_defaults(args):
 def paper_compare(args):
     from paper import compare
     return compare.compare(_paper(args), profiles.market(args.market), args.market_day, args.paper_id,
-                           Path(args.output), args.timeout_seconds, args.preliminary)
+                           Path(args.output), args.timeout_seconds, args.preliminary,
+                           None if args.until is None else clock.moment_ns(_utc_time(args.until)))
 
 
 def paper_serve(args):
@@ -175,20 +181,23 @@ COMMANDS = [
         "UNKNOWN_CANDIDATE; MARKET_UNREACHABLE; MARKET_EMPTY; UNIVERSE_NOT_COVERING_WINDOW"),
          MARKET, CANDIDATE,
          option("--research-ledger", help="the research ledger the candidate is read from (default: the active one)")),
-    command(paper_compare, "paper", "compare", "replay a sealed paper run on the archive and compare it group by group",
+    command(paper_compare, "paper", "compare", "replay a sealed paper run on the archive, or a running one up to --until "
+                                               "on REST, and compare it group by group",
          (
-        "the sealed paper run, its source and its files (reader); the market at --market-day (default the newest day), exported "
+        "the sealed paper run, its source and its files (reader), or with --until a running run's journal in its run "
+        "directory, the lines written before that moment; the market at --market-day (default the newest day), exported "
         "into a reused cache under the temporary directory; the run's own runtime image; with --preliminary, Binance's "
         "public REST (klines, markPriceKlines, fundingRate and, for a source that read metrics, futures/data) for "
         "what the market does not hold yet, paced, stopping at the first rate limit",
         "nothing in any database (no trial, no exposure) and nothing in the market directory; the new --output "
         "directory (replay/ with the native reports and audit, comparison.json; with --preliminary, market/: the "
         "market's files linked and the months REST extends rewritten)",
-        "path, data_source (archive, or rest: preliminary), summary {run_orders, run_fills, replay_orders, replay_fills, groups, same, differs, run_only, "
+        "path, data_source (archive, or rest: preliminary), until (null, or the moment a running run was cut at), summary {run_orders, run_fills, replay_orders, replay_fills, groups, same, differs, run_only, "
         "replay_only, consequences, look_ahead_suspects, missing_bars, late_bars, unknown_bars, side_down_bars, published_late_bars, early_bars, differing_bars, "
         "warmup_differs, terms_differ, equity_max_difference, equity_unexplained_minutes}, replay {status, problems, path}",
-        "PAPER_RUN_UNKNOWN; PAPER_RUN_ACTIVE (not sealed); PAPER_LIFECYCLE_BUSY (another comparison of the run still "
-        "runs); PAPER_COMPARE_EMPTY (no interval); "
+        "PAPER_RUN_UNKNOWN; PAPER_RUN_ACTIVE (not sealed, and not --preliminary --until); PAPER_LIFECYCLE_BUSY (another "
+        "comparison of the run still runs); USAGE_ERROR (--until on a sealed run, or later than now); WINDOW_INVALID "
+        "(--until is not UTC); PAPER_COMPARE_EMPTY (no interval); "
         "COMPARE_UNCOVERED (the market lacks the interval's minutes); NOT_TEMPORARY_PATH, PATH_EXISTS "
         "(--output); RUNTIME_UNAVAILABLE; REPLAY_TIMEOUT (--timeout-seconds); SOURCE_UNREACHABLE (--preliminary: "
         "REST refused, a rate limit included)"), PAPER, MARKET, MARKET_DAY, PAPER_ID,
@@ -198,6 +207,9 @@ COMMANDS = [
                 help="read the minutes, funding and metrics the market does not hold yet from Binance's public "
                      "REST into a working copy under --output: a preliminary result (data_source rest) before "
                      "the day's archive; the comparison on the archive is the one that counts"),
+         option("--until", help="compare a running run (with --preliminary) on its journal written before this UTC "
+                                "moment, YYYY-MM-DDTHH:MM:SSZ; its window ends there (paper serve does this after each "
+                                "UTC day boundary)"),
          epilog="The replay takes the run's source, runtime image, contracts, leverage and the interval its runner "
                 "received bars for, warmed at the same start; only the market day is chosen here. It is no trial and "
                 "adds no exposure; nothing reaches the ledger (paper.compare, replay.comparison)."),

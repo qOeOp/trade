@@ -281,3 +281,19 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                                      archived_metrics=archived_metrics, archived_marks=archived_marks,
                                      replay_terms=replay_terms, replay_fees={"maker": instrument.ASSUMED["maker_fee"],
                                                                             "taker": instrument.ASSUMED["taker_fee"]})
+
+
+def divergence(result: Mapping) -> str | None:
+    """Why a comparison (comparison.json) shows the run deciding unlike its replay, or None: an order group that differs
+    for no known cause, a look-ahead suspect or an equity minute that differs for no known cause. A difference with a
+    known cause (data, terms, a hold, unbooked funding, a consequence) is no divergence. Paper's in-run comparison
+    (paper.parity) and Live's Paper reconciliation (live.reconcile) judge by it."""
+    summary = result.get("summary") or {}
+    unexplained = sum((group or {}).get("cause") == "unexplained" for group in result.get("groups") or [])
+    if unexplained:
+        return f"{unexplained} order group(s) differ for no known cause"
+    if summary.get("look_ahead_suspects"):
+        return f"{summary['look_ahead_suspects']} look-ahead suspect(s)"
+    if summary.get("equity_unexplained_minutes"):
+        return f"{summary['equity_unexplained_minutes']} equity minute(s) differ for no known cause"
+    return None

@@ -9,6 +9,7 @@ import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/pap
 import { START } from "./chain";
 import { heldGap } from "./liveHeld";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";
+import { diverged, DIVERGED } from "./parity";
 import type { LiveRun } from "./liveTrading";
 
 /** A held position; `stops` are the triggers of the working orders protecting it, nearest the mark first (none, or not known: empty). */
@@ -162,6 +163,7 @@ export function paperIssues(run: PaperRun): { text: string; tone: "misses" | "fa
   const l = run.readings, issues: { text: string; tone: "misses" | "fail" }[] = [];
   if (!l) return issues;
   if (unprotected(run).length) issues.push({ text: UNPROTECTED, tone: "fail" });
+  if (diverged(run)) issues.push({ text: DIVERGED, tone: "fail" });
   if (l.protection_gaps) issues.push({ text: plural(l.protection_gaps, "protection gap"), tone: "fail" });
   if (l.missing_bars) issues.push({ text: plural(l.missing_bars, "missing bar"), tone: "misses" });
   if (l.late_bars) issues.push({ text: plural(l.late_bars, "late bar"), tone: "misses" });

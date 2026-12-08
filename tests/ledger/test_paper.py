@@ -69,6 +69,13 @@ ROW = {"paper_id": 7, "source_sha256": SOURCE, "config": {"leverage": "3"}}
 
 
 class ReadingTests(unittest.TestCase):
+    def test_a_settlement_stamped_at_a_minutes_end_counts_from_the_next_minute(self):
+        # Binance stamps 00:00 settlements on the whole second; the replay's account row then lands in the next minute
+        # (replay.equity), so counting it in the minute before made an unexplained equity minute after each midnight.
+        path, _ = run_journal.with_funding([(0, Decimal(100)), (MINUTE, Decimal(100))],
+                                           [{"settlement_ns": MINUTE, "funding": Decimal(1)}])
+        self.assertEqual(path, [(0, Decimal(100)), (MINUTE, Decimal(101))])
+
     def test_a_summary_with_another_leverage_than_declared_is_invalid(self):
         account = {"starting_balance_usdt": "100000", "default_leverage": "5"}
         found = run_journal.readings(ROW, journal(), 0, summary(account=account), 0, b"")

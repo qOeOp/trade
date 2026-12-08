@@ -250,7 +250,7 @@ try:
  with urllib.request.urlopen(urllib.request.Request("http://"+host+":8765"+path,headers={"Host":domain}),timeout=15) as r:
   d=json.load(r)
   if path=="/api/lines": out={"status":r.status,"lines":len(d["lines"]) if isinstance(d.get("lines"),list) else None}
-  elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")}} for x in d["runs"]]}
+  elif path=="/api/paper/runs": out={"status":r.status,"starting":len(d.get("starting",[])),"runs":[{"id":x["paper_id"],"candidate":x["candidate"],"state":x["state"],"containers":len(x.get("containers",[])),"last":x.get("readings",{}).get("last_bar_ns"),"start":x.get("readings",{}).get("input_start_ns"),"recovery":(x.get("recovery") or {}).get("code"),"unprotected":[u.get("position_id") for u in x.get("unprotected") or []],**{k:(x.get("seal") or {}).get(k) for k in ("stop_reason","stopped_ns","reasons")},"parity":{k:(x.get("parity") or {}).get(k) for k in ("state","boundary","reason","failures")}} for x in d["runs"]]}
   elif path=="/api/about": l=d.get("ledger"); out={"status":r.status,"version":d.get("version"),"ledger":l and {k:l.get(k) for k in ("unpublished","behind_seconds","diverged")}}
   else: out={"status":r.status,"ok":d.get("ok",True)}
 except urllib.error.HTTPError as e:

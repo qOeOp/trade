@@ -356,6 +356,27 @@ class InputTests(unittest.TestCase):
             result = json.loads(Path(found["path"]).read_text(encoding="utf-8"))
         return argv, result
 
+    def test_a_cut_is_refused_on_a_sealed_run_in_the_future_and_a_running_run_needs_one(self):
+        """Gate B's `--until` (docs/plans/paper-parity-gates-20261207.zh.md)."""
+        from unittest import mock
+        from shared.errors import Refusal
+        row = {"source_sha256": "s" * 64}
+        for sealed, until, preliminary, code in (({}, 1, True, "USAGE_ERROR"), (None, None, True, "PAPER_RUN_ACTIVE"),
+                                                 (None, 1, False, "PAPER_RUN_ACTIVE"),
+                                                 (None, 4 * 10**18, True, "USAGE_ERROR")):
+            with self.subTest(sealed=sealed, until=until, preliminary=preliminary), \
+                    mock.patch.object(compare.db, "connect"), \
+                    mock.patch.object(compare.records, "read_paper_run", return_value=row), \
+                    mock.patch.object(compare.records, "seal_of", return_value=sealed), \
+                    mock.patch.object(compare.records, "read_source", return_value={}), \
+                    mock.patch("paper.runs.run_dir", return_value=Path("/nowhere")), \
+                    mock.patch("paper.runs.ledger_key", return_value="k"), \
+                    mock.patch("paper.recovery.operation", return_value=nullcontext()), \
+                    mock.patch("replay.seams.current"), \
+                    self.assertRaises(Refusal) as raised:
+                compare.compare(object(), {}, None, 7, Path("/nowhere/out"), preliminary=preliminary, until=until)
+            self.assertEqual(raised.exception.code, code)
+
     def test_the_replay_runs_at_the_runs_leverage_balance_and_start_on_the_history_it_received(self):
         argv, result = self.compared_run(True)
         self.assertEqual(argv[argv.index("--leverage") + 1], "5")

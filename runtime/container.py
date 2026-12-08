@@ -53,6 +53,8 @@ MEMINFO = Path("/proc/meminfo")
 UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40, "kB": 10**3, "MB": 10**6, "GB": 10**9,
          "TB": 10**12}
 SIZE = re.compile(r"\s*([0-9.]+)\s*([A-Za-z]+)\s*\Z")
+# Each stage's CPU limit: none, unless a process lowers it (Paper's in-run comparison, beside the runners).
+STAGE_CPUS: str | None = None
 NETWORK = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")  # a name Docker accepts, which no option can be read from
 REPORTS = "/reports"
@@ -245,17 +247,26 @@ def memory_size(limit: int | None) -> str:
     return f"{-(-limit // 2**20)}m"
 
 
+def _cpus(cpus: str | None) -> list[str]:
+    """`--cpus` of a CPU limit, none when not given."""
+    if cpus is None:
+        return []
+    if not re.fullmatch(r"(0\.(0[1-9]|[1-9][0-9]?)|[1-9][0-9]?(\.[0-9]{1,2})?)", cpus):
+        raise refuse("ARGV_INVALID", f"cpu limit {cpus!r} is not a number of CPUs above 0, such as 0.5")
+    return ["--cpus", cpus]
+
+
 def container_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
                       name: str, memory: int | None = None) -> list[str]:
     """One replay stage's command: a module the contract's layout declares, existing absolute host
     paths, distinct normalized absolute targets clear of /, /tmp and the image's code, and exactly one
     writable mount, /reports. `name` names the container so an interrupt can stop it and its exit state can be
     read; it has `memory` bytes (default STAGE_MEMORY) and no swap, and is not removed on exit (replay.seams
-    removes it)."""
+    removes it), and STAGE_CPUS when set."""
     identity = validate_identity(identity)
     size = memory_size(memory)
     return _run(identity, mounts, module, argv, REPLAY_MODULES, True,
-                [*_named(name), "--network", "none", "--memory", size, "--memory-swap", size])
+                [*_named(name), "--network", "none", "--memory", size, "--memory-swap", size, *_cpus(STAGE_CPUS)])
 
 
 def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str],
@@ -275,10 +286,7 @@ def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str,
     options = ["--detach", "--name", name, "--network", network, "--memory", memory, "--memory-swap", memory,
                "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
                "--stop-timeout", str(stop_seconds)]
-    if cpus is not None:
-        if not re.fullmatch(r"(0\.(0[1-9]|[1-9][0-9]?)|[1-9][0-9]?(\.[0-9]{1,2})?)", cpus):
-            raise refuse("ARGV_INVALID", f"cpu limit {cpus!r} is not a number of CPUs above 0, such as 0.5")
-        options += ["--cpus", cpus]
+    options += _cpus(cpus)
     for key, value in sorted(labels.items()):
         options += ["--label", f"{key}={value}"]
     return _run(identity, mounts, module, argv, {LAYOUT[key] for key in modules}, True, options)
