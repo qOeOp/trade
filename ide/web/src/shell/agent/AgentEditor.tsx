@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Checklist, FieldLabel, FormButton, TextField } from "../../ui/chat/Field";
+import { Checklist, FieldLabel, FormButton, TextField } from "../../ui/Field";
 import { Segmented } from "../../ui/Segmented";
 import { agentApi, PROVIDER_LABEL, PROVIDERS, type Agent, type Provider } from "../../lib/agentApi";
 import { errorText } from "../../lib/transport";

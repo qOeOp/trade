@@ -1,6 +1,7 @@
 // The pieces a phone's pages are made of (docs/plans/ide-phone-scope-20261111.zh.md): the desktop's card, its
 // equity figure (the whole part in the text colour, cents and unit faint), a change in a tinted capsule, a notice
-// in a data colour, a section's heading, a held position's row and a sheet's pickable row.
+// in a data colour, a section's heading, a held position's table cells and a sheet's pickable row (a position's side
+// and row, which the desktop shows too, are ui/Position).
 import type { ReactNode } from "react";
 import { fixed, signed } from "../lib/paperApi";
 import { Icon } from "../icons/Icon";
@@ -71,21 +72,6 @@ export const PhoneHeading = ({ title, aside }: { title: string; aside?: ReactNod
     {aside != null && <span className="min-w-0 truncate text-dense text-fg-faint">{aside}</span>}
   </div>
 );
-
-/** A side in its colour: Long and Buy in profit's, Short and Sell in loss's. */
-export const Side = ({ long, word }: { long: boolean | null; word?: string }) => long === null ? <span className="text-fg-faint">{MISSING}</span>
-  : <span className={long ? "text-pnl-up" : "text-pnl-down"}>{word ?? (long ? "Long" : "Short")}</span>;
-
-/** A held position: the contract, its side, size and entry, its open profit at the right. A long contract name and
- *  price wrap the entry whole onto a second line rather than cut it (1000PEPEUSDT … @ 0.0123456). */
-export function HeldLine({ held }: { held: Held }) {
-  return (
-    <span className="flex items-baseline gap-2 text-dense tabular-nums">
-      <span className="min-w-0"><span className="font-semibold">{held.symbol}</span> <Side long={held.long} /> {fixed(held.qty)} <span className="whitespace-nowrap">@ {fixed(held.entry) ?? MISSING}</span></span>
-      {held.pnl != null && <span className={`ml-auto shrink-0 ${pnlClass(held.pnl, 2)}`}>{signed(held.pnl)}</span>}
-    </span>
-  );
-}
 
 /** A contract's name that may break before its quote asset (1000PEPE·USDT) when the table is too narrow for it. */
 export const Contract = ({ symbol }: { symbol: string }) => { const [, base, quote] = /^(.+?)(USDT|USDC)?$/.exec(symbol) ?? [];

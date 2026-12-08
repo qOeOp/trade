@@ -10,7 +10,7 @@ import { useOverviewService } from "../state/market";
 import { useMarketImport } from "../state/marketImport";
 import { usePaperService } from "../state/paper";
 import { dotClass } from "../theme/roles";
-import { FormButton } from "../ui/chat/Field";
+import { FormButton } from "../ui/Field";
 import { External, PANEL, SCRIM } from "../ui/primitives";
 import { Skeleton } from "../ui/Missing";
 

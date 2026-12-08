@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
 import { Skeleton } from "../../ui/Missing";
-import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable, Side } from "../../ui/PhoneParts";
+import { Amount, Change, Contract, EntryMark, heldAside, PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
+import { Side } from "../../ui/Position";
 import { health } from "../../widgets/runs/RunTile";
 import { useNow } from "../../ui/hooks/useNow";
 import { lineOf } from "../../lib/lines";

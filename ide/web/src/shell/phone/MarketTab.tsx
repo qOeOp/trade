@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { PhonePage } from "../../ui/PhoneBar";
-import { PhoneHeading, PhoneTable, Side } from "../../ui/PhoneParts";
+import { PhoneHeading, PhoneTable } from "../../ui/PhoneParts";
+import { Side } from "../../ui/Position";
 import { HeatLegend } from "../../ui/HeatLegend";
 import { HeatTile } from "../../ui/HeatTile";
 import { KeyValues } from "../../ui/KeyValues";

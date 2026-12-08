@@ -1,6 +1,6 @@
 import { ENVIRONMENT_NAMES, selectedCredential, type LiveRequest, type LiveTradingActions, type LiveTradingView } from "../../model/liveTrading";
 import { liveStatus } from "../../model/runSnapshot";
-import { FormButton } from "../../ui/chat/Field";
+import { FormButton } from "../../ui/Field";
 import { useLiveAction } from "./LiveActionState";
 
 const ACTION_TEXT: Record<string, string> = { prepare: "Run preparation", preflight: "Account check", start: "Live start", stop: "Stop",

@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { LiveTradingActions, LiveTradingView, LiveCredential } from "../../model/liveTrading";
-import { FormButton, TextField } from "../../ui/chat/Field";
+import { FormButton, TextField } from "../../ui/Field";
 import { LiveActionFailure, useLiveAction } from "./LiveActionState";
 import { LiveDialogFrame } from "./LiveDialogFrame";
 import { LiveNoReplies } from "./LiveNoReply";

@@ -10,7 +10,7 @@ async function sheet(view, run = { id: "r1", candidate: "a@1", ended: false }) {
   const Sheet = () => null, HoldButton = () => null;
   const { StopSheet } = await loader({ stubs: {
     react,
-    "ui/Sheet": { Sheet }, "ui/HoldButton": { HoldButton }, "ui/chat/Field": { FormButton: () => null },
+    "ui/Sheet": { Sheet }, "ui/HoldButton": { HoldButton }, "ui/Field": { FormButton: () => null },
     "widgets/live/LiveActionState": { useLiveAction: () => action, LiveActionFailure: () => null },
     "widgets/live/LiveStop": { StopEffects: () => null }, "icons/Icon": { Icon: () => null }, "lib/paperApi": { fixed: String },
     "model/runSnapshot": { liveSnapshot: () => ({ held: [], entries: [], status: { word: "Running" } }) },
