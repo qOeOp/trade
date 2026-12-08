@@ -343,19 +343,20 @@ class EvictTests(unittest.TestCase):
             trades("BTCUSDT", "2025-02-10"),
             sources.metrics_key("BTCUSDT", "2025-01-05"),
             bars("klines", "2025-01"), bars("markPriceKlines", "2025-01"), bars("fundingRate", "2025-01"),
-            bars("klines", "2025-01-31"))
+            bars("klines", "2025-01-31"), f"{sources.UM}/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip")
         kept = self.cached(
             trades("BTCUSDT", "2025-02-28"),  # the eve of March, not yet imported
             trades("BTCUSDT", "2025-03-01"),  # an open or hole month
             trades("ETHUSDT", "2025-01-01"),  # a contract holding nothing
             sources.metrics_key("BTCUSDT", "2025-01-06"),  # a day not held
             bars("klines", "2025-02"), bars("klines", "2025-02-27"),  # the bars' latest month: read again
+            f"{sources.UM}/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-01.zip",  # #5126: no 15m klines held yet
             f"{sources.UM}/daily/aggTrades/BTCUSDT/notes.zip")
         partial = self.cache / sources.aggtrades_key("BTCUSDT", "2025-01-02")
         partial = partial.with_name(partial.name + ".part")
         partial.write_bytes(b"downloading")
         listing = {"trades": {"BTCUSDT": {JAN, FEB}}, "metrics": {"BTCUSDT": {date(2025, 1, 5)}},
-                   "bars": {JAN: FEB, FEB: date(2025, 2, 28)}}
+                   "bars": {JAN: FEB, FEB: date(2025, 2, 28)}, "klines": lambda month: {"BTCUSDT": {"1h": 0}}}
         size = sum(path.stat().st_size for key in spent for path in sources._cached(self.cache, key))
         self.assertEqual(follow.evict(self.cache, listing), size)
         self.assertEqual(self.left(), {key + suffix for key in kept for suffix in ("", ".CHECKSUM")}
@@ -367,16 +368,6 @@ class EvictTests(unittest.TestCase):
                                                                                 "2025-02-28", "2025-03-31")))
         follow.evict(self.cache, {"trades": {"BTCUSDT": {JAN, MAR, APR}}, "metrics": {}, "bars": {}})
         self.assertEqual(self.left(), {key + suffix for key in keys[:3] for suffix in ("", ".CHECKSUM")})
-
-    def test_a_longer_intervals_kline_archive_stays_until_its_klines_are_held(self):
-        """#5126: the bars holding a month whole do not hold its 15m klines."""
-        key = f"{sources.UM}/monthly/klines/BTCUSDT/15m/BTCUSDT-15m-2025-01.zip"
-        self.cached(key)
-        listing = {"trades": {}, "metrics": {}, "bars": {JAN: FEB, FEB: date(2025, 2, 28)}}
-        follow.evict(self.cache, listing, lambda month: {"BTCUSDT": {"1h": 0}})
-        self.assertEqual(self.left(), {key, key + ".CHECKSUM"})
-        follow.evict(self.cache, listing, lambda month: {"BTCUSDT": {"15m": 0}} if month == JAN else {})
-        self.assertEqual(self.left(), set())
 
 
 class SpendTests(unittest.TestCase):

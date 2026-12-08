@@ -20,6 +20,7 @@ must equal what the sources give again (MONTH_EXISTS otherwise).
 from __future__ import annotations
 
 from datetime import date
+from functools import cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -61,6 +62,11 @@ def held(market: files.Market, symbols: list[str] | None, month: date) -> dict[s
                 own = found.setdefault(str(entry.symbol), {})
                 own[interval] = max(own.get(interval, latest), latest)
     return found
+
+
+def held_months(market: files.Market):
+    """`held` of every contract by month, each month read once, when asked."""
+    return cache(partial(held, market, None))
 
 
 def _latest(batch: pa.RecordBatch) -> tuple[list[str], list[int]]:

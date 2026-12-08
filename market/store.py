@@ -169,7 +169,7 @@ def _prepare(job: dict) -> dict:
         report["rounded_volumes"] += rounded
         old = bars["ts_open"] < held
         if job["held"] is not None:
-            _compare_bars(job, price_type, {name: values[old] for name, values in bars.items()})
+            _compare_bars(job, price_type, bars, int(np.count_nonzero(old)))
         report["rows"][price_type] = int(np.count_nonzero(~old))
         if len(bars["ts_open"]):
             batches.append(bar_batch(symbol, price_type, bars))
@@ -211,12 +211,15 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
     return np.column_stack([np.asarray(bars[name], dtype="<i8") for name in series.COLUMNS]).tobytes()
 
 
-def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> None:
-    """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
-    nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
-    a difference the stored rows are read to name the minutes."""
+def _compare_bars(job: dict, price_type: str, bars: dict[str, np.ndarray], count: int) -> None:
+    """The reread minutes (the first `count` of `bars`) of the days the month's file holds must be the stored ones
+    (MONTH_EXISTS otherwise): nothing an earlier source wrote stays unchecked, and nothing is added inside those days.
+    Compared by digest; on a difference the stored rows are read to name the minutes. A stored minute public REST
+    gives as stored is the one an earlier import settled (a placeholder or its neighbour, #5096, which the extension
+    no longer settles: #5122) and is kept: it replaces the reread one in `bars`."""
+    reread = {name: values[:count] for name, values in bars.items()}
     rows, digest = job["stored"][price_type]
-    if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
+    if (count, hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return
     market = files.open_market({"root": job["root"]}, "reader")
     found = [batch.filter(pc.equal(batch.column("price_type"), price_type)) for batch in files.read_table(
@@ -226,10 +229,26 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
     times = sorted(set(stored["ts_open"].tolist()) ^ set(reread["ts_open"].tolist()))
     if not times:
         differs = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
-        times = stored["ts_open"][differs].tolist()
+        times = [time for time in stored["ts_open"][differs].tolist()
+                 if not _rest_holds(job, price_type, stored, int(np.searchsorted(stored["ts_open"], time)))]
+        if not times:
+            for name in series.COLUMNS:
+                bars[name][differs] = stored[name][differs]
+            return
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
+
+
+def _rest_holds(job: dict, price_type: str, stored: dict[str, np.ndarray], i: int) -> bool:
+    """Whether public REST gives the stored minute `i` as stored."""
+    opened = int(stored["ts_open"][i])
+    answered = series._rest(price_type, job["symbol"], opened, opened + MINUTE, job["trading"], "1m")
+    answered = answered.filter(pc.equal(answered["open_time"], opened))
+    if not answered.num_rows:
+        return False
+    row = bar_rows(answered, job["symbol"], price_type)[0]
+    return all(int(row[name][0]) == int(stored[name][i]) for name in series.COLUMNS)
 
 
 HOUR = 3_600_000
