@@ -203,9 +203,6 @@ class Recorder(DataActor):
         session = paper_journal.SESSION
         record_kline_events()
         self._protection()
-        if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
-            with session.callback():
-                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(session.refused))
         if not STOP.is_set():
             try:
                 session.backend.health()
@@ -231,6 +228,10 @@ class Recorder(DataActor):
             journal("refusal", code=code, subscriptions=subscriptions)
             request_stop(code)
             return  # the next tick runs the stop sequence
+        # After the checks above, so an entry read on the tick the cache died or a contract was breached is not sent.
+        if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
+            with session.callback():
+                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(session.refused))
         if session.held and session.ready and not STOP.is_set() and not self.cache.positions_open():
             request_stop("HELD_FLAT")  # the held run's positions are closed: it ends (engine.paper_session, held)
             return  # the next tick runs the stop sequence, which cancels what is left
