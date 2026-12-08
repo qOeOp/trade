@@ -170,6 +170,9 @@ def is_metrics(data) -> bool:
     return type(getattr(data, "data", None)).__name__ == "Metrics"
 
 
+ORDERED = ("on_bar", "on_funding_rate", "on_data")  # the callbacks `callbacks` hands in the replay's order
+
+
 def callbacks(found: dict) -> dict:
     """Live's bar, funding and metrics callbacks of `found` (engine.strategy.guarded_callbacks) in the replay's order
     (`bar`, `event`); a metrics row is due at its ts_init, a funding settlement at its ts_event."""

@@ -15,8 +15,9 @@ from unittest import mock
 
 import numpy as np
 
-from market import read, sources
-from replay import preliminary
+from market import files, klines, read, sources
+from engine import warmup
+from replay import preliminary, rerun
 from shared.errors import Refusal
 from tests.helpers import refused
 from tests.market import directory
@@ -85,6 +86,39 @@ class Overlay(unittest.TestCase):
             _, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 10 * MINUTE) * 10**6,
                                              False, Path(temporary) / "market")
         self.assertEqual(fetched["fetched"]["BTCUSDT"]["LAST"], {"from": None, "bars": 0})
+
+
+    def test_the_klines_the_market_holds_go_on_past_its_last_through_the_window(self):
+        """#5119: a source's declared kline period reads the market's klines and, past them, REST's."""
+        market = files.open_market(self.market, "import")
+        opens = np.arange(3, dtype=np.int64) * 3 * MINUTE + DAY_MS  # three 3m klines over the ten stored minutes
+        with files.lock(market):
+            files.place(market, [files.write_file(market, "kline", date(2026, 11, 1), "BTCUSDT", klines._rows(
+                "BTCUSDT", "3m", {**stored(3), "ts_open": opens}).to_batches())])
+        before, asked = digests(Path(self.market["root"])), []
+
+        def rest(price_type, symbol, interval, start_ms, end_ms, now_ms=None, patient=True):
+            asked.append((price_type, interval, start_ms, end_ms))
+            step = sources.STEP_MS[interval]
+            return [(at, "101.0", "101.0", "101.0", "101.0", "0" if price_type == "MARK" else "2", at + step - 1, "0")
+                    for at in range(start_ms, end_ms, step)]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(sources, "rest_klines", rest), \
+                mock.patch.object(sources, "rest_funding", return_value=[]):
+            profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6,
+                                                   (DAY_MS + 60 * MINUTE) * 10**6, False, Path(temporary) / "market",
+                                                   ("3m", "1h"))
+            self.assertIn(("LAST", "3m", DAY_MS + 9 * MINUTE, DAY_MS + 60 * MINUTE), asked)
+            self.assertEqual(fetched["fetched"]["BTCUSDT"]["klines"], {"3m": 17})
+            found = read.stored_bars(profile, None, "BTCUSDT", "LAST", "3m", "2026-11-01T00:00:00Z",
+                                     "2026-11-01T01:00:00Z", None, funding=False)
+            self.assertEqual(found["bars"]["count"], 20, "the three stored, then REST's to the window's end")
+            asked.clear()
+            preliminary.overlay(self.market, ["BTCUSDT"], DAY_MS * 10**6, (DAY_MS + 60 * MINUTE) * 10**6, False,
+                                Path(temporary) / "undeclared")
+            self.assertEqual([item for item in asked if item[1] != "1m"], [], "no interval the run did not read")
+        self.assertEqual(digests(Path(self.market["root"])), before)
+        received = {"BTCUSDT-PERP.BINANCE": {"1-MINUTE": {}, warmup.FUNDING: {}, "1-HOUR": {}, "3-MINUTE": {}}}
+        self.assertEqual(rerun.kline_intervals(received), ("1h", "3m"))
 
 
 class Limits(unittest.TestCase):

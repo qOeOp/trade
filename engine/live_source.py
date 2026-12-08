@@ -30,8 +30,10 @@ def source_for_run(manifest: dict) -> LoadedStrategy:
 
 class LiveClock(strategy_runtime.GuardedClock):
     def _guard(self, api, callback):
-        guarded = boundary.timer(self._instance, super()._guard(api, callback))
-        return lambda *args, **kwargs: None if self._instance._live.observe_stop_intent() else guarded(*args, **kwargs)
+        source, inner = self._instance, super()._guard(api, callback)
+        guarded = boundary.timer(source, lambda *args, **kwargs: _handing(source._live, None, lambda: inner(*args,
+                                                                                                         **kwargs)))
+        return lambda *args, **kwargs: None if source._live.observe_stop_intent() else guarded(*args, **kwargs)
 
 
 class _LiveConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, delisting.Follows, unsent.Waiting):
@@ -286,6 +288,31 @@ def _gated(name: str, method):
     return call
 
 
+def _handing(live: Session, bar, call):
+    """`call`, a callback engine.boundary hands the source when it hands it (a close's later bars and the events due
+    with them, or a minute's alert past every gate): nothing once a stop was asked for, nor a `bar` of the type a held
+    entry was decided on (engine.live_connection.held_bar: a bar handed after the one that held it); a bar is decided
+    on as its own type, and anything else on no bar."""
+    if live.observe_stop_intent() or bar is not None and live_connection.held_bar(live, bar):
+        return None
+    before, live.deciding = live.deciding, None if bar is None else bar.bar_type
+    try:
+        return call()
+    finally:
+        live.deciding = before
+
+
+def _handed(name: str, method):
+    return lambda self, *args, **kwargs: _handing(self._live, args[0] if name == "on_bar" else None,
+                                                  lambda: method(self, *args, **kwargs))
+
+
+def _ordered(guarded: dict) -> dict:
+    """engine.boundary.callbacks over the source's callbacks, each gated as boundary hands it (`_handed`)."""
+    return boundary.callbacks({**guarded, **{name: _handed(name, guarded[name]) for name in boundary.ORDERED
+                                             if guarded.get(name)}})
+
+
 def _live_breach(self, code: str, text: str):
     """A subscription or order command outside the contract is refused at once (engine.strategy, engine.order_rules)."""
     raise ContractRefusal(code, text)
@@ -331,7 +358,7 @@ def _own_denial(method, hook):
 def live_source(loaded: LoadedStrategy, session: Session, *, source_module: str = "engine.live") -> dict:
     """One instance of the source per contract of the run, each trading only its own (the user, 2026-11-13): symbol ->
     instance. Instances coordinate through state the source shares between them, as in a replay."""
-    callbacks = boundary.callbacks(strategy_runtime.guarded_callbacks(loaded.strategy_class))
+    callbacks = _ordered(strategy_runtime.guarded_callbacks(loaded.strategy_class))
     funding = callbacks.get("on_funding_rate")
     # The settlement of T's hour reaches the source as the stream's would, past the cadence (engine.history, step 6).
     callbacks["_runner_reads_funding"] = funding is not None

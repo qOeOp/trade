@@ -1,11 +1,11 @@
 """A preliminary comparison's market (user 2026-11-17, 「加初步对账」): the market with the minutes Binance has not
 archived yet read from its public REST endpoints, as a working copy under the comparison's temporary directory.
 
-`overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, funding
-and, for a source that read metrics, the run's contracts' metrics) and rewrites, beside them, only the months the
-window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
-settlement or metrics row, the REST rows up to the window's end (market.sources: klines and markPriceKlines,
-fundingRate; market.metrics: futures/data). Nothing reaches the market directory: every file written lies under the
+`overlay` makes a new market directory whose files link to the market's own (contract terms, members, bars, Binance's
+klines, funding and, for a source that read metrics, the run's contracts' metrics) and rewrites, beside them, only the
+months the window reaches past what the market holds: their stored rows and, after each contract's last stored minute,
+kline of each interval it holds, settlement or metrics row, the REST rows up to the window's end (market.sources:
+klines and markPriceKlines, fundingRate; market.metrics: futures/data). Nothing reaches the market directory: every file written lies under the
 new directory, and a link is replaced, never written through. A comparison on it is labelled preliminary
 (`data_source` rest) wherever it is shown; the comparison on the archive stays the one that counts.
 
@@ -24,12 +24,12 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from engine.config import utc_text
-from market import files, metrics as stored_metrics, series, sources, store
+from market import files, klines, metrics as stored_metrics, series, sources, store
 from market.sources import DAY, MINUTE
 from shared import clock
 
 MS = 1_000_000
-LINKED = ("instrument", "universe_month", "bar", "funding")
+LINKED = ("instrument", "universe_month", "bar", "kline", "funding")
 SEARCH_MS = 32 * DAY  # how far before the window a contract's last settlement or metrics row is looked for
 
 
@@ -90,6 +90,28 @@ def _bars(market: files.Market, symbols: list[str], start: int, end: int, fetche
     return [_whole(market, "bar", month, None, batches) for month, batches in sorted(new.items())]
 
 
+def _klines(market: files.Market, symbols: list[str], intervals: list[str], start: int, end: int,
+            fetched: dict) -> list[files.Written]:
+    """Each contract's klines of each of `intervals` the market holds of it near the window, after its last stored one:
+    an interval it holds none of stays missing, and the replay refuses it as on the archive (KLINE_INTERVAL_NOT_HELD)."""
+    new: dict[tuple[date, str], list[pa.RecordBatch]] = {}
+    for symbol in symbols:
+        latest: dict[str, int] = {}
+        for batch in files.read_table(market, None, "kline", [symbol], start - SEARCH_MS, end):
+            for interval, at in zip(*klines._latest(batch), strict=True):
+                if interval in intervals:
+                    latest[interval] = max(latest.get(interval, at), at)
+        for interval in sorted(latest, key=files.KLINE_INTERVALS.__getitem__):
+            step = files.KLINE_INTERVALS[interval]
+            low, high = latest[interval] + step, end // step * step
+            rows = sources.rest_klines("LAST", symbol, interval, low, high, patient=False) if low < high else []
+            fetched.setdefault(symbol, {}).setdefault("klines", {})[interval] = len(rows)
+            for month, part in _by_month(rows, lambda row: row[0]).items():
+                bars, _ = store.bar_rows(series.rows_table(part), symbol, "LAST")
+                new.setdefault((month, symbol), []).extend(klines._rows(symbol, interval, bars).to_batches())
+    return [_whole(market, "kline", month, symbol, batches) for (month, symbol), batches in sorted(new.items())]
+
+
 def _funding(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
     new: dict[date, list[tuple]] = {}
     for symbol in symbols:
@@ -116,9 +138,10 @@ def _metrics(market: files.Market, symbols: list[str], start: int, end: int, fet
     return written
 
 
-def overlay(market: dict, symbols: list[str], start: int, end: int, metrics: bool, root: Path) -> tuple[dict, dict]:
+def overlay(market: dict, symbols: list[str], start: int, end: int, metrics: bool, root: Path,
+            intervals: tuple[str, ...] = ()) -> tuple[dict, dict]:
     """(the market profile of a new directory `root`, what REST added): the market's files linked, and the bars
-    (LAST and MARK), funding and, with `metrics`, the metrics of `symbols` from each one's last stored row to `end`
+    (LAST and MARK), the klines of `intervals` (Binance's names) held near the window, funding and, with `metrics`, the metrics of `symbols` from each one's last stored row to `end`
     (ns) read from public REST, from `start` (ns) where it stores none."""
     real = files.open_market(market, "reader")
     root.mkdir(mode=0o700)
@@ -130,7 +153,7 @@ def overlay(market: dict, symbols: list[str], start: int, end: int, metrics: boo
     low, high = start // MS - start // MS % MINUTE, end // MS
     fetched: dict[str, dict] = {}
     with files.lock(copy):
-        written = _funding(copy, symbols, low, high, fetched)
+        written = _funding(copy, symbols, low, high, fetched) + _klines(copy, symbols, list(intervals), low, high, fetched)
         if metrics:
             written += _metrics(copy, symbols, low, high, fetched)
         written += _bars(copy, symbols, low, high, fetched)  # bars last: the newest day comes from them

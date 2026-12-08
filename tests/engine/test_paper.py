@@ -101,18 +101,20 @@ class HoldTests(unittest.TestCase):
 
     def test_a_kline_held_for_its_minute_waits_for_the_fills_of_an_order_sent_on_the_minute(self):
         """engine.boundary hands a close's minute and kline together; Paper still gives the kline a later dispatch, as a
-        replay's venue fills an order sent on the minute before the kline."""
+        replay's venue fills an order sent on the minute before the kline, and the next minute a dispatch after the kline
+        ran, so it sees what the kline's orders caused (#5123)."""
         seen: list = []
         btc = self.source(seen)
         close, ran = 1000 * 5 * MINUTE_NS, []
         for period in ("1-MINUTE", "5-MINUTE"):  # subscribed just before the close
             boundary.subscribed(btc, f"{IID}-{period}-LAST-EXTERNAL", close - 1)
-        for at, period in ((1, "5-MINUTE"), (2, "1-MINUTE"), (3, "1-MINUTE"), (4, "1-MINUTE")):
+        for at, period in ((1, "5-MINUTE"), (2, "1-MINUTE"), (3, "1-MINUTE"), (4, "1-MINUTE"), (5, "1-MINUTE")):
             ended = close + (at - 2) * MINUTE_NS if at > 2 else close
             btc.on_bar(SimpleNamespace(bar_type=f"{IID}-{period}-LAST-EXTERNAL", ts_event=ended - 1_000_000,
                                        ts_init=at))
             ran.append([at for _, _, at in seen[sum(map(len, ran)):]])
-        self.assertEqual(ran, [[], [], [2], [1, 3]], "the minute, then at the next dispatch its kline")
+        self.assertEqual(ran, [[], [], [2], [1], [3]], "the minute, then at the next dispatch its kline, then the "
+                                                       "next minute")
 
     def test_a_repeated_or_revised_bar_never_reaches_the_source_twice(self):
         # Binance may push a closed kline again (audit loopback s10_dup_live): the source would decide twice on one bar.
@@ -258,8 +260,9 @@ class MetricsJournalTests(unittest.TestCase):
 
     def test_the_feeds_hand_over_releases_no_held_callback_before_its_fills(self):
         """The Feed hands a row over from its timer, which rc7's live runner takes before the execution events queued
-        with it: a bar's held on_bar still waits for its fills, and both run at the next data dispatch in the order
-        they came (2026-11-15 Paper trial: a BNB on_bar saw its entry ACCEPTED with 0 filled, then release_late)."""
+        with it: a bar's held on_bar still waits for its fills (2026-11-15 Paper trial: a BNB on_bar saw its entry
+        ACCEPTED with 0 filled, then release_late), and the row, due after the bar, waits for a dispatch after the bar's
+        on_bar ran, so it sees the fills that on_bar's orders caused, as in a replay (#5123)."""
         from engine import metrics
         seen: list = []
 
@@ -286,6 +289,8 @@ class MetricsJournalTests(unittest.TestCase):
             self.assertEqual(seen, [], "the bar's on_bar waits for its fills, the row with it")
             source.on_order_event(filled)  # the execution channel, after the timer
             source.on_mark_price(mark(due + 1))  # the next data dispatch
+            self.assertEqual(seen, [("bar", due)], "the row waits for the fills of what the bar's on_bar sent")
+            source.on_mark_price(mark(due + MINUTE_NS))  # a dispatch after it
         self.assertEqual(seen, [("bar", due), ("metrics", DAY)])
         self.assertEqual([call.args[0] for call in journal.write.call_args_list], ["metrics", "order"],
                          "no release_late: the fill reached the cache before the on_bar of its bar ran")
