@@ -215,11 +215,10 @@ def _bar_bytes(bars: dict[str, np.ndarray]) -> bytes:
 def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> int:
     """The reread minutes of the days the month's file holds must be the stored ones (MONTH_EXISTS otherwise):
     nothing an earlier source wrote stays unchecked, and nothing is added inside those days. Compared by digest; on
-    a difference the stored rows are read to name the minutes. A LAST minute at a placeholder of the month now or the
-    minute on either side (`job["restated"]`) is the reread one, as an import of the month at once stores it; another
-    that an earlier import settled (one a contract's archive holds flat with zero volume or beside one, `job["flat"]`,
-    stored as public REST gives it) stays as stored, never the archive's placeholder again (#5122). The count of
-    minutes restated."""
+    a difference the stored rows are read to name the minutes (#5122): a LAST minute at a placeholder of the month now
+    or the minute on either side (`job["restated"]`) is the reread one, as an import of the month at once stores it,
+    unless REST answered nothing of it (the archive's flat row: the stored one stays); one only an earlier import's
+    placeholders settled (`job["kept"]`) stays as stored, never the archive's placeholder again. The count restated."""
     rows, digest = job["stored"][price_type]
     if (len(reread["ts_open"]), hashlib.sha256(_bar_bytes(reread)).hexdigest()) == (rows, digest):
         return 0
@@ -232,9 +231,11 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
     if not times:
         at = np.nonzero(np.any([stored[name] != reread[name] for name in series.COLUMNS], axis=0))[0]
         differs = stored["ts_open"][at]
-        restated = np.isin(differs, job["restated"]) if price_type == "LAST" else np.zeros(len(at), bool)
-        kept = ~restated & np.isin(differs, job["flat"]) if price_type == "LAST" else np.zeros(len(at), bool)
-        kept[kept] = _rest_gives(job, {name: values[at[kept]] for name, values in stored.items()})
+        last = price_type == "LAST"
+        unsettled = (reread["volume"][at] == 0) & np.all([reread[name][at] == reread["open"][at]
+                                                            for name in ("high", "low", "close")], axis=0)
+        restated = np.isin(differs, job["restated"]) & ~unsettled & last
+        kept = np.isin(differs, np.concatenate([job["restated"], job["kept"]])) & ~restated & last
         times = differs[~restated & ~kept].tolist()
         if not times:
             for name in series.COLUMNS:
@@ -243,22 +244,6 @@ def _compare_bars(job: dict, price_type: str, reread: dict[str, np.ndarray]) -> 
     label = clock.ms_day(job["start"]).strftime("%Y-%m")
     raise refuse("MONTH_EXISTS", f"{price_type}: the sources now differ from the stored {label} rows at {times[:5]}",
                  missing=(label, *map(str, times[:5])))
-
-
-def _rest_gives(job: dict, stored: dict[str, np.ndarray]) -> np.ndarray:
-    """Whether public REST gives each of the stored LAST minutes as stored, asked once per run of them."""
-    runs: list[list[int]] = []
-    for opened in stored["ts_open"].tolist():
-        if runs and runs[-1][1] == opened:
-            runs[-1][1] = opened + MINUTE
-        else:
-            runs.append([opened, opened + MINUTE])
-    answered = [series._rest("LAST", job["symbol"], a, b, job["trading"], "1m") for a, b in runs]
-    rows = [bar_rows(table, job["symbol"], "LAST")[0] for table in answered if table.num_rows]
-    given = {int(row["ts_open"][k]): tuple(int(row[name][k]) for name in series.COLUMNS)
-             for row in rows for k in range(len(row["ts_open"]))}
-    return np.array([given.get(int(ts)) == tuple(int(stored[name][i]) for name in series.COLUMNS)
-                     for i, ts in enumerate(stored["ts_open"])], bool)
 
 
 HOUR = 3_600_000
@@ -458,12 +443,14 @@ def _import(market: files.Market, month: date, start_ms: int, end_ms: int, cache
         placeholders = series.placeholder_minutes([item for item in found if item is not None])
         if len(placeholders):
             log(f"{label}: {len(placeholders)} placeholder minutes, asked of public REST")
-        # An extension restates the stored minutes the month's placeholders settle now, and may keep those an earlier
-        # import settled where any contract's archive is flat (#5122): each with the minute on either side.
-        now, beside = (np.unique(np.concatenate([at - MINUTE, at, at + MINUTE])) for at in (
-            placeholders, np.concatenate([np.empty(0, np.int64), *(item["flat"] for item in found if item)])))
+        # An extension restates the stored minutes the month's placeholders settle now and keeps those only an earlier
+        # import's settled, an import through any stored day (#5122): each with the minute on either side.
+        settled = [series.placeholders_through([item for item in found if item], day)
+                   for day in range(start_ms + DAY, held_ms + 1, DAY)] if held_ms is not None else []
+        now, before = (np.unique(np.concatenate([np.empty(0, np.int64), *(at + step for step in (-MINUTE, 0, MINUTE))]))
+                       for at in (placeholders, np.concatenate([np.empty(0, np.int64), *settled])))
         for job in jobs:
-            job["placeholders"], job["restated"], job["flat"] = placeholders, now, beside
+            job["placeholders"], job["restated"], job["kept"] = placeholders, now, np.setdiff1d(before, now)
         reports = (future.result() for future in as_completed([pool.submit(prepare, job) for job in jobs])) \
             if pool is not None else (prepare(job) for job in jobs)
         for count, report in enumerate(reports, start=1):

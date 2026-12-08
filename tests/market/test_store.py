@@ -1479,7 +1479,7 @@ class PlaceholderTests(unittest.TestCase):
         self.assertEqual([(row["price_type"], row["volume"]) for row in held.to_pylist()],
                          [("LAST", 40_000), ("MARK", 0)] * 3)
 
-    def test_an_extension_stores_what_a_single_import_of_its_days_does(self):
+    def test_an_extension_settles_placeholders_and_keeps_what_earlier_imports_settled(self):
         """#5122: a placeholder at the new day's first minute makes the stored minute before it its neighbour, which
         REST settles for every contract, EEEUSDT that trades there too; the extension restates it instead of refusing
         MONTH_EXISTS, and a stored day's settled placeholder stays settled. When the new day's untraded minutes make
