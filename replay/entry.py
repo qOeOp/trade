@@ -401,7 +401,22 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle
     is read from (registration.inputs.market_inputs); each stage's memory limit is `memory` bytes (default
-    runtime.container.STAGE_MEMORY). SIGTERM stops the running stage as SIGINT does."""
+    runtime.container.STAGE_MEMORY), and a stage killed below the whole limit is replayed again at once at it, into
+    `output`-full, as a research history test's segment is (replay.history). SIGTERM stops the running stage as
+    SIGINT does."""
+    try:
+        return _unrecorded(market, at, source, entry_class, runtime, runner_argv, output, name, timeout,
+                           membership_end, research, memory)
+    except Refusal as exc:
+        if exc.code != "STAGE_MEMORY_LIMIT" or memory is None or memory >= container.STAGE_MEMORY_BYTES:
+            raise
+    return _unrecorded(market, at, source, entry_class, runtime, runner_argv, output.with_name(output.name + "-full"),
+                       name, timeout, membership_end, research, None)
+
+
+def _unrecorded(market, at: str | None, source: bytes, entry_class: str, runtime: str, runner_argv: list[str],
+                output: Path, name: str, timeout: float | None, membership_end: int | None,
+                research: db.LedgerProfile | None, memory: int | None) -> dict:
     output = paths.temporary_path(output)
     identity = registration_seams.current.resolve_runtime(runtime)
     with _terminate_as_interrupt():
