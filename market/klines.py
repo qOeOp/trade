@@ -126,11 +126,6 @@ def import_contract(market: files.Market, month: date, cache: Path, symbol: str,
         step = files.KLINE_INTERVALS[interval]
         end = after // step * step
         own = stored.filter(pc.equal(stored.column("interval"), interval))
-        if low >= end:
-            kept.append(own)
-            report["intervals"][interval] = {"rows": 0, "checked": 0, "unchecked": 0, "without_minutes": 0,
-                                             "missing": 0, "unlike_minutes": 0}
-            continue
         table, _, used = series.stitch_series(cache, symbol, "LAST", low, end, False, False, interval)
         bars, _ = store.bar_rows(table, symbol, "LAST") if table.num_rows else (store._empty_bars(), 0)
 
