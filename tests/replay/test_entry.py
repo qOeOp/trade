@@ -458,6 +458,12 @@ class SealedReplayTests(unittest.TestCase):
         before = self.kept()
         stored = self.run_ref(self.refs[0])
         self.assertEqual((stored["purpose"], stored["status"], stored["failure_reasons"]), ("research", "passed", []))
+        self.world.publish("after-the-seal", parent=None)  # a later commit does not become the run's (#4968)
+        with db.read_as_of(self.world.profile) as conn:
+            self.assertNotEqual(db.head_commit(conn), stored["ledger_commit"])
+        with db.read_as_of(self.world.profile, stored["ledger_commit"]) as conn:
+            self.assertEqual(conn.rows("SELECT status FROM run WHERE trial_id = %s", (stored["trial_id"],)),
+                             [("passed",)], "the commit that sealed the run")
         (status, fingerprints), = self.rows("SELECT status, fingerprints FROM run WHERE trial_id = %s",
                                             (stored["trial_id"],))
         self.assertEqual((status, json.loads(fingerprints)), ("passed", {"fills": {"rows": 2, "sha256": "0" * 64}}),

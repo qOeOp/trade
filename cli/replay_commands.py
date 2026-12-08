@@ -36,12 +36,9 @@ def replay_precheck(args):
 def replay_run(args):
     from replay import entry
     profile = research_profile(args)
-    ran = entry.run(profile, profiles.market(args.market), args.market_day, args.candidate, args.runtime,
-                    list(args.runner_argv), args.registration, args.validation,
-                    Path(args.output) if args.output else None)
-    with db.read_as_of(profile) as conn:
-        commit = conn.resolved_commit
-    found = {**ran, "ledger_commit": commit}
+    found = entry.run(profile, profiles.market(args.market), args.market_day, args.candidate, args.runtime,
+                      list(args.runner_argv), args.registration, args.validation,
+                      Path(args.output) if args.output else None)
     return found, 0 if found.get("status") == "passed" else 1
 
 

@@ -608,10 +608,12 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         except Refusal as exc:
             with db.connect(ledger, "writer") as conn:
                 stored = conn.one("SELECT trial_id, status, failure_reasons FROM run WHERE trial_id = %s", (trial_id,))
+                commit = db.head_commit(conn)  # the refused capture's seal is the newest commit this read sees
             if exc.code != "EXECUTION_CAPTURE_LIMIT" or stored is None:
                 raise
             print(f"replay directory kept for diagnosis (capture refused for size): {workdir}", file=sys.stderr)
-            return {"trial_id": trial_id, "image_ref": identity["image_ref"], **trials.run_record(stored)}
+            return {"trial_id": trial_id, "image_ref": identity["image_ref"], **trials.run_record(stored),
+                    "ledger_commit": commit}
         host = []
         if registration_inputs.export_fingerprint(inputs, semantic=False)["export_content_sha256"] != raw_before:
             host.append(problems.reason("INPUTS_CHANGED", "exported inputs changed during the replay",
@@ -626,7 +628,8 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
             shutil.rmtree(workdir, ignore_errors=True)
         raise
     found = {"trial_id": trial_id, "status": stored["status"],
-             "failure_reasons": stored["failure_reasons"], "image_ref": identity["image_ref"]}
+             "failure_reasons": stored["failure_reasons"], "image_ref": identity["image_ref"],
+             "ledger_commit": stored["ledger_commit"]}  # the commit that sealed the run (trials.ingest_run)
     if output is None:
         shutil.rmtree(workdir, ignore_errors=True)
         return found
