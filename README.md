@@ -1,12 +1,16 @@
 # Trade research
 
+Verifiable research infrastructure for agent-driven trading — pinned
+[NautilusTrader](https://nautilustrader.io/) replays and a public Dolt research
+ledger.
+
 Agents develop complete single-file Nautilus strategies in temporary directories
 and publish source bytes, revisions and derivation relations to Dolt. This
 repository maintains the Agent rules and skills, shared replay, evidence checks
 and runtime image build inputs. A replay runs the Binance USDⓈ-M perpetuals its runner arguments
 name (`--symbols`, or every monthly universe member with `--universe pool`) in one fixed-capital
 native margin account.
-The published [NautilusTrader](https://nautilustrader.io/) package owns data,
+The published NautilusTrader package owns data,
 orders, fills, risk, execution, portfolio accounting and reports.
 
 ## Start here
