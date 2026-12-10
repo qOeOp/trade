@@ -46,6 +46,10 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.7.2 (2026-12-10)
+
+- Paper, Live (fix): a contract with no one-minute warm-up bar to prime before `T - 1 min` (no `1-MINUTE` warm-up declaration, `("1-MINUTE", 1)`, or a 1-minute recovery `since`) subscribes the first live minute check at `T - 45 s` (`_warming_prime`) instead of waiting until `T + 3 s` (`_warming_follow`). With ~200 contracts subscribed 300 ms apart by Nautilus rc7, starting at `T + 3 s` left the last contracts subscribing past `T + 60 s`, missing the first live minute and failing with `WARMUP_NOT_ADJACENT`.
+
 ## 0.7.1 (2026-12-08)
 
 - Paper (feature): after each UTC day boundary `paper serve` compares every running run with its replay up to ten
