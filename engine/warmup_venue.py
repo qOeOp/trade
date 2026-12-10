@@ -130,13 +130,19 @@ class Warming(history.Warming):
         """Prime the native cache with the contract's one-minute bars up to the minute that closed at T - 1 min, read on
         POOL (engine.warmup_read.fetch with `prime`), then subscribe the first live minute's check (WarmupActor.prime): rc7 subscribes a
         Binance connection's streams 300 ms apart, up to 200 a connection, so a pool's subscriptions take up to a
-        minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). Nothing refuses
-        here: without a primed cache the check subscribes at T + FOLLOW_NS (_warming_follow)."""
+        minute (#4143: made at T + 3 s, 4 of 209 contracts missed the minute closing at T + 1 min). A contract with no
+        one-minute bar to prime up to T - 1 min needs no prime and subscribes at once. Nothing refuses here: without a
+        primed cache a contract that primes minutes still subscribes at T + FOLLOW_NS (_warming_follow)."""
         state = self._warming_state()
         if state["done"] or not history.ACTORS:
             return
         instrument = Strategy.cache.__get__(self, type(self)).instrument(state["instrument_id"])
         if instrument is None:
+            return
+        cut = state["at"] - MINUTE_NS - warmup.MILLISECOND_NS
+        if not any(period == "1-MINUTE" and first <= cut
+                   for _, period, first, _ in requests(state["at"], state["declared"], state["since"])):
+            cast("WarmupActor", history.ACTORS[0]).follow(self, state["instrument_id"], state["at"])
             return
         precisions = (instrument.price_precision, instrument.size_precision)
         state["priming"] = POOL.submit(lambda: state["fetch"](state["instrument_id"], state["at"], state["declared"],
