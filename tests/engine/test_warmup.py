@@ -670,6 +670,41 @@ class FetchTests(unittest.TestCase):
                 source._warming_primed()
         actor.prime.assert_called_once()
 
+    def test_a_contract_without_minute_warm_up_subscribes_its_first_live_minute_at_prime_time(self):
+        """A source that declares only longer periods (or none) has no one-minute history to prime, so _warming_prime
+        subscribes the first live minute check at T - PRIME_LEAD_NS instead of waiting until T + FOLLOW_NS (where 200
+        streams at 300 ms each miss T + 1 min and fail WARMUP_NOT_ADJACENT); one that warms minutes still primes."""
+        from types import SimpleNamespace
+        self.addCleanup(history.clear)
+        at = 1_767_225_600_000 * NS + 7 * 60_000 * NS
+        instrument = SimpleNamespace(price_precision=1, size_precision=3)
+        cache = SimpleNamespace(__get__=lambda *_: SimpleNamespace(instrument=lambda _: instrument))
+
+        for sid, declared, since, follows_now in (
+            ("R1-DAY", (("1-DAY", 8),), None, True),
+            ("R1-NONE", (), None, True),
+            ("R1-MIN1", (("1-MINUTE", 1),), None, True),
+            ("R1-SINCE1M", (("1-DAY", 8),), {"1-MINUTE": at - 60_000 * NS}, True),
+            ("R1-MIN2", (("1-MINUTE", 2),), None, False),
+        ):
+            fetch, clock, actor = mock.Mock(return_value=[]), mock.Mock(), mock.Mock()
+            source = warmup_venue.Warming()
+            warmup_venue.Warming._warming_setup(source, sid, IID, at, declared, 0, fetch, since=since)
+            state = history.STATES[sid]
+            source._warming_state, source._warming_clock = (lambda s=state: s), (lambda c=clock: c)  # type: ignore[method-assign]
+            with (mock.patch.object(history, "ACTORS", [actor]),
+                  mock.patch.object(warmup_venue, "Strategy", SimpleNamespace(cache=cache))):
+                source._warming_prime()
+            if follows_now:
+                actor.follow.assert_called_once_with(source, IID, at)
+                self.assertIsNone(state["priming"])
+                clock.set_timer.assert_not_called()
+            else:
+                actor.follow.assert_not_called()
+                self.assertIsNotNone(state["priming"])
+                state["priming"].result(READ_WAIT_S)
+                clock.set_timer.assert_called_once()
+
     def test_a_completed_warm_up_releases_what_only_the_warm_up_reads(self):
         """#4267: a Paper or Live warm-up's histories, and once every instance has warmed the pre-read, the primed
         minutes and the funding table, are not held for the whole run; the warm minutes a recovery's back-fill checks

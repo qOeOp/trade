@@ -1,0 +1,2 @@
+- Paper, Live (fix): a contract with no one-minute warm-up bar to prime before `T - 1 min` (no `1-MINUTE` warm-up declaration, `("1-MINUTE", 1)`, or a 1-minute recovery `since`) subscribes the first live minute check at `T - 45 s` (`_warming_prime`) instead of waiting until `T + 3 s` (`_warming_follow`). With ~200 contracts subscribed 300 ms apart by Nautilus rc7, starting at `T + 3 s` left the last contracts subscribing past `T + 60 s`, missing the first live minute and failing with `WARMUP_NOT_ADJACENT`.
+
