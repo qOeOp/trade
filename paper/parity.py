@@ -29,9 +29,15 @@ CUT_NS = 600 * 10**9
 WAIT_NS = 900 * 10**9
 RETRY_SECONDS = 3600
 COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
-# The Paper memory free (paper.runs.memory_state) a comparison waits for: its replay stage's limit and its own process
-# (uncalibrated: the design's cost section).
-MIB = compare.IN_RUN_STAGE_MIB + 512
+
+
+def need_mib(run: dict, boundary: int) -> int:
+    """The Paper memory (paper.runs.memory_state) a running run's comparison for `boundary` waits for: its replay
+    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far). Its own process runs in the
+    controller's container, whose limit is not Paper's."""
+    readings = run.get("readings") or {}
+    return compare.in_run_stage_mib(
+        len(run.get("symbols") or ()), readings["input_start_ns"], boundary + CUT_NS, int(readings.get("fills") or 0))
 
 
 def root(key: str) -> Path:
@@ -90,7 +96,8 @@ class Gate:
         """Start a running run's comparison for its latest boundary after its input start once WAIT_NS has passed
         it, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
         comparison starts from the same beginning: it stays diverged). It waits while the Paper memory a new run
-        could take is below MIB; a boundary still waiting when the next one comes counts as a failure."""
+        could take is below need_mib, and fails at once when even Paper's room with every run stopped is (a failure:
+        tried again within RETRY_SECONDS); a boundary still waiting when the next one comes counts as a failure."""
         now = time.time_ns() if now is None else now
         start = (run.get("readings") or {}).get("input_start_ns")
         if type(start) is not int:
@@ -108,12 +115,19 @@ class Gate:
         if self.busy:
             return
         present = runs.containers(self.owner.profile)  # a paused run takes its memory back on resume, as admission counts
-        free = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))["free"]
+        state = runs.memory_state(present, runs.paused_runs(self.owner.profile, present))
+        need, free = need_mib(run, boundary), state["free"]
         with self.lock:
-            if free < MIB:
+            if need > state["room"]:
+                self.known[paper_id] = {"state": "failed", "boundary_ns": boundary, "at": time.time(),
+                                        "failures": failures + 1,
+                                        "reason": f"the comparison needs {need} MiB of Paper memory; Paper has "
+                                                  f"{state['room']} MiB with every run stopped"}
+                return
+            if free < need:
                 self.known[paper_id] = {"state": "waiting", "boundary_ns": boundary, "at": time.time(),
                                         "failures": failures,
-                                        "reason": f"{free} MiB of Paper memory is free; the comparison waits for {MIB} MiB"}
+                                        "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"}
                 return
             if self.busy:
                 return
