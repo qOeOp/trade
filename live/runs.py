@@ -111,7 +111,7 @@ def _flat(directory: Path, run_id: str) -> str | None:
         return None
     return next((FLAT[row["event"]] for row in state.events(directory / "out" / "events.jsonl")
                  if row.get("event") in FLAT and row.get("run_id") == run_id
-                 and row.get("observed_ns", row.get("ts_ns", 0)) >= launch["observed_ns"]), None)
+                 and row.get("observed_ns", 0) >= launch["observed_ns"]), None)
 
 
 def _interrupted(directory: Path, launch: dict | None, actual: dict | None) -> bool:

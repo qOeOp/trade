@@ -764,15 +764,13 @@ class LaterImportTests(unittest.TestCase):
         before_listing = date(2024, 12, 31).isoformat()
         assert_refused(self, "UNKNOWN_SYMBOL", instrument.terms, market, before_listing, "BTCUSDT")
 
-    def test_terms_written_before_the_market_cap_read_it_as_null_until_a_follow_observes_it(self):
-        profile, found, _ = self.database(months=(JAN,))
+    def test_a_file_lacking_a_column_of_its_table_refuses(self):
+        """0.x keeps no compatibility: a file an earlier version wrote without a column is not read as null."""
+        profile, _, _ = self.database(months=(JAN,))
         market = files.open_market(profile, "reader")
         held = pq.read_table(market.root / "instrument.parquet")
         pq.write_table(held.drop_columns(["max_market_quantity"]), market.root / "instrument.parquet")
-        self.assertEqual(rows(profile, "instrument", ["BTCUSDT"])["max_market_quantity"].to_pylist(), [None])
-        with serving(found):
-            store.import_month(profile, FEB, self.cache, 1, ["BTCUSDT"], log=lambda line: None)
-        self.assertEqual(rows(profile, "instrument", ["BTCUSDT"])["max_market_quantity"].to_pylist(), [None, "120"])
+        assert_refused(self, "CHECK_FAILED", rows, profile, "instrument", ["BTCUSDT"])
 
     def write_terms(self, market, rows) -> None:
         table = pa.Table.from_pylist(rows, schema=files.TABLES["instrument"].schema)
