@@ -6,6 +6,7 @@ is read at another moment than the paper snapshot it is set against. The compari
 
 from __future__ import annotations
 
+import contextlib
 import csv
 from decimal import Decimal
 from contextlib import nullcontext
@@ -303,10 +304,14 @@ class Compare(unittest.TestCase):
 class InputTests(unittest.TestCase):
     """The replay is the run's own: its leverage; and what the replay did not write is not read as none."""
 
-    def compared_run(self, events_written: bool, preliminary: bool = False) -> tuple[list[str], dict]:
+    def compared_run(self, events_written: bool, preliminary: bool = False,
+                     until: int | None = None, stage=None) -> tuple[list[str], dict]:
         import json
         from unittest import mock
+        from market import export, sources
         from replay import entry
+        from runtime import container
+        unrecorded = entry.replay_unrecorded
 
         row = {"config": {"candidate": "example@1", "leverage": "5", "fees": {}}, "symbols": ["BTCUSDT"], "market_day": "2026-10-25",
                "source_sha256": "s" * 64, "image_ref": "image"}
@@ -334,9 +339,10 @@ class InputTests(unittest.TestCase):
                                            "1-MINUTE", "4-HOUR", "1-HOUR", "1-DAY"]), \
                 mock.patch.object(compare.db, "connect"), \
                 mock.patch.object(compare.records, "read_paper_run", return_value=row), \
-                mock.patch.object(compare.records, "seal_of", return_value={}), \
+                mock.patch.object(compare.records, "seal_of", return_value=None if until else {}), \
                 mock.patch.object(compare.records, "read_source", return_value={"source": b"", "entry_class": "E"}), \
                 mock.patch.object(compare, "_journal", return_value=lines), \
+                contextlib.ExitStack() as cut, \
                 mock.patch.object(compare, "window", return_value=(START, START + 3 * MINUTE)), \
                 mock.patch.object(rerun, "archive", return_value=("c" * 32, {"BTCUSDT": archived(3)})), \
                 mock.patch("market.files.open_market"), mock.patch("market.instrument.terms", return_value={}), \
@@ -346,8 +352,17 @@ class InputTests(unittest.TestCase):
                 mock.patch("paper.runs.ledger_key", return_value="k"), \
                 mock.patch("paper.recovery.operation", return_value=nullcontext()) as locked, \
                 mock.patch("replay.seams.current") as docker:
+            # An in-run comparison's cut, and the process limits it sets, restored after it.
+            for patch in (mock.patch.object(compare, "Cut", return_value=lines), mock.patch("paper.runs.run_dir"),
+                          mock.patch.object(compare.os, "nice"),
+                          mock.patch.dict(container.__dict__), mock.patch.dict(sources.__dict__),
+                          mock.patch.dict(export.__dict__)):
+                cut.enter_context(patch)
+            if stage:  # the stages themselves (replay.entry), not the whole unrecorded replay
+                cut.enter_context(mock.patch.object(entry, "replay_unrecorded", unrecorded))
+                cut.enter_context(mock.patch.object(entry, "_unrecorded", side_effect=stage))
             profile = object()
-            found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary)
+            found = compare.compare(profile, {}, None, 7, Path(name) / "out", preliminary=preliminary, until=until)
             self.overlaid = overlay.call_args
             # One comparison of a run at a time, which first removes the stages a killed one left (#5081).
             locked.assert_called_once_with(profile, "paper-compare-7")
@@ -389,6 +404,26 @@ class InputTests(unittest.TestCase):
         # #5128: a preliminary market holds the klines of every period the source declares, 4-HOUR with no history too
         self.compared_run(True, preliminary=True)
         self.assertEqual(self.overlaid.args[-1], ("1d", "1h", "4h"))
+
+    def test_an_in_run_comparison_never_replays_a_killed_stage_at_a_smaller_limit(self):
+        """#5236: a pool run's stages were killed at its replay's size and replayed again at 1536 MiB, which could
+        never fit; at most as much again, at the limit paper.parity waited for, and then refused."""
+        from unittest import mock
+        from market import export
+        from runtime import container
+        from shared.errors import Refusal
+        from shared.refusals import refuse
+        sizes, workers = [], []
+
+        def killed(*args):
+            sizes.append(container.memory_size(args[-1]))
+            workers.append(export.__dict__.get("MOST_WORKERS"))
+            raise refuse("STAGE_MEMORY_LIMIT", "killed")
+        with mock.patch.object(rerun, "stage_memory", return_value=4109 * 2**20), self.assertRaises(Refusal) as caught:
+            self.compared_run(True, preliminary=True, until=START + 4 * MINUTE, stage=killed)
+        self.assertEqual(caught.exception.code, "STAGE_MEMORY_LIMIT")
+        self.assertEqual(sizes, ["4109m"], "one attempt at the one limit, no smaller retry")
+        self.assertEqual(workers, [1], "its export reads with one worker")
 
     def test_the_comparison_reads_the_archives_marks_for_the_papers_equity(self):
         from unittest import mock

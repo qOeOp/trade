@@ -28,12 +28,20 @@ from shared import paths
 from shared.refusals import refuse
 
 
-# An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take at most this
-# much memory and one CPU, its process a lower CPU priority (uncalibrated: docs/plans/paper-parity-gates-20261207.zh.md,
-# cost), and its REST reads half the klines budget an import may (market.sources.REST_INTERVAL), the rest left to the
-# runners and seals on the same IP.
-IN_RUN_STAGE_MIB = 1536
+# An in-run comparison (`until`) runs beside the Paper runners on the release host: its replay stages take one CPU and
+# at most in_run_stage_mib, the one limit of its first attempt and any retry (replay.entry), which paper.parity waits
+# for; its catalog export reads with one worker (four took 4.7-5.3 GiB, one 1.4-1.6 GiB, #5236), its process a lower
+# CPU priority, and its REST reads half the klines budget an import may (market.sources.REST_INTERVAL), the rest left
+# to the runners and seals on the same IP.
 IN_RUN_CPUS = "1"
+IN_RUN_WORKERS = 1
+
+
+def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int) -> int:
+    """The memory limit in MiB of the replay stages of an in-run comparison up to `until` of a run of `contracts`
+    contracts from `input_start_ns` with `fills` fills: a replay's of that size (replay.rerun.stage_memory). paper.parity
+    waits for it with the fills the run has so far, never fewer than the comparison counts before its cut."""
+    return -(-rerun.stage_memory(contracts, input_start_ns, until, fills) // 2**20)
 
 
 def window(lines: Iterable[dict], seal: Mapping) -> tuple[int, int]:
@@ -208,11 +216,10 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             # Its window ends a minute before the cut, as a sealed run's at its stop: the bar that closes at the cut
             # reaches the runner after it.
             sealed = {"stopped_ns": until - shared.MINUTE_NS}
-            from market import sources
-            from runtime import container
-            sources.REST_INTERVAL *= 2  # this process only, as the stage limits and its CPU priority
+            from market import export, sources
+            sources.REST_INTERVAL *= 2  # this process only, as the stage limits, its export and its CPU priority
             sources.FUNDING_INTERVAL *= 2
-            container.STAGE_MEMORY, container.STAGE_CPUS = f"{IN_RUN_STAGE_MIB}m", IN_RUN_CPUS
+            export.MOST_WORKERS = IN_RUN_WORKERS
             os.nice(10)
         assert sealed is not None
         seal: Mapping = sealed
@@ -228,6 +235,12 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             {symbol: instrument.terms(opened, str(row["market_day"]), symbol) for symbol in symbols},
             {symbol: row["config"]["fees"] for symbol in symbols} if row["config"].get("fees") else None,
             held_since(lines)))
+        if until is not None:  # the whole stage limit of this process: the first attempt's and its retry's (replay.entry)
+            from runtime import container
+            limit = in_run_stage_mib(len(symbols), start, until, sum(event.get("type") == "OrderFilled"
+                                                                     for event in run.get("events") or [])) * 2**20
+            container.STAGE_MEMORY_BYTES, container.STAGE_MEMORY = limit, container.memory_size(limit)
+            container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None
         if preliminary:
             from replay import preliminary as rest

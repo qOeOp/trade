@@ -22,6 +22,7 @@ from tests.paper.test_serve import new_daemon
 DAY = parity.DAY_NS
 D = 20_430 * DAY  # a UTC midnight (2025-12-08)
 TOKEN = "123456789:" + "A" * 35
+NEED = 3000  # MiB
 
 
 def result(groups=(), status="passed", **summary) -> dict:
@@ -92,7 +93,8 @@ class Scheduling(unittest.TestCase):
                                      side_effect=lambda target, args, daemon: SimpleNamespace(start=lambda: target(*args))),
                    mock.patch.object(parity.runs, "containers", return_value=[]),
                    mock.patch.object(parity.runs, "paused_runs", return_value=set()),
-                   mock.patch.object(parity.runs, "memory_state", return_value={"free": parity.MIB}),
+                   mock.patch.object(parity, "need_mib", return_value=NEED),
+                   mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED, "room": NEED}),
                    mock.patch.object(parity.runs, "run_dir", return_value=self.root / "run")]
         for patch in patches:
             patch.start()
@@ -132,7 +134,7 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((found["state"], found["failures"], found["reason"]), ("failed", 2, "SOURCE_UNREACHABLE: 429"))
 
     def test_it_waits_for_free_paper_memory_and_a_boundary_left_waiting_counts_as_a_failure(self):
-        with mock.patch.object(parity.runs, "memory_state", return_value={"free": parity.MIB - 1}):
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
             self.check(D + parity.WAIT_NS)
             self.assertEqual((self.calls, self.gate.of(3)["state"]), ([], "waiting"))
             self.check(D + DAY + parity.WAIT_NS)
@@ -141,10 +143,19 @@ class Scheduling(unittest.TestCase):
         self.check(D + DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1, "compared once memory allows")
 
+    def test_a_comparison_paper_cannot_hold_with_every_run_stopped_fails_at_once(self):
+        """#5236: not left waiting for memory that never comes, nor started to be killed."""
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED, "room": NEED - 1}):
+            self.check(D + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((self.calls, found["state"], found["failures"]), ([], "failed", 1))
+        self.assertIn(f"needs {NEED} MiB", found["reason"])
+
     def test_a_paused_runs_memory_counts_as_taken(self):
         with mock.patch.object(parity.runs, "paused_runs", return_value={5}), \
                 mock.patch.object(parity.runs, "memory_state",
-                                  side_effect=lambda present, paused=frozenset(): {"free": parity.MIB - 1024 * len(paused)}):
+                                  side_effect=lambda present, paused=frozenset(): {"free": NEED - 1024 * len(paused),
+                                                                                  "room": NEED}):
             self.check(D + parity.WAIT_NS)
         self.assertEqual((self.calls, self.gate.of(3)["state"]), ([], "waiting"))
 

@@ -684,11 +684,12 @@ def files_read(market: files.Market, market_day: str, symbols: list[str], end_ms
 
 
 CPU_LIMIT = Path("/sys/fs/cgroup/cpu.max")
+MOST_WORKERS = 4  # an export's processes at most (paper.compare: one for an in-run comparison)
 
 
 def usable_cpus() -> int:
     """The whole CPUs this process may use, its affinity cut to its cgroup's CPU quota (`docker run --cpus`): an
-    export reads with no more processes (at most 4), each keeping ~0.5 GiB after a bar file (#5028)."""
+    export reads with no more processes (at most MOST_WORKERS), each keeping ~0.5 GiB after a bar file (#5028)."""
     count = os.process_cpu_count() or 1
     try:
         quota, period = CPU_LIMIT.read_text().split()
@@ -757,7 +758,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                 job["months"] = months[job["symbol"]]
             # spawn: Linux's default forkserver chmods a socket under TMPDIR, which paper's TMPDIR, a macOS bind
             # mount, refuses (EINVAL, measured).
-            with ProcessPoolExecutor(max(1, workers or min(4, usable_cpus())), mp_context=multiprocessing.get_context("spawn")) as pool:
+            with ProcessPoolExecutor(max(1, workers or min(MOST_WORKERS, usable_cpus())), mp_context=multiprocessing.get_context("spawn")) as pool:
                 # A contract no bundle lists ends where its stored trades halt at the window's end (unsplit: halt for
                 # good, at the market day's end) and, split, is split where they halted and traded again before it.
                 end_ms, closes = end_ns // 1_000_000, files.day_end("bar", market_day) + MINUTE

@@ -78,9 +78,9 @@ Live 的对账和 Paper 的运行中对账共用这一个函数，这就是 Live
 
 **成本**：发布主机 7.2 GiB，Paper 要保留 2 GiB（`RELEASE_MEMORY_MIB`）。
 
-- 对账从运行开始重放到 `until`，用运行自己的镜像。重放阶段容器限 `IN_RUN_STAGE_MIB`（1536 MiB）、1 个 CPU，不再用默认的 `STAGE_MEMORY` 16g。
+- 对账从运行开始重放到 `until`，用运行自己的镜像。重放阶段容器限 1 个 CPU，内存上限按运行的规模算：合约数、窗口跨的月数和到目前的成交数，和同样规模的研究回放一样（`replay.rerun.stage_memory`，不再用默认的 `STAGE_MEMORY` 16g）。这是对账进程唯一的阶段上限，首次尝试和重试都不会超过它，重试也不会比首次更小；在这个上限被杀就记为 `STAGE_MEMORY_LIMIT`（#5236 实测：原来首次用研究预留、重试降到 1536 MiB，重试必然失败）。对账导出目录只用 1 个工作进程（`IN_RUN_WORKERS`；工作站实测 4 个时进程树峰值 4.7–5.3 GiB，1 个时 1.4–1.6 GiB）。
 - 对账进程本身把自己的 CPU 优先级降 10（`os.nice`），排在运行器后面；Paper 运行器需要 2 个 CPU（#4143），被挤占会让别的运行出现 `late_aggregate`。
-- 只有当 Paper 可用内存（`paper.runs.memory_state` 的 `free`，它同时受预算和主机余量约束）≥ `PARITY_MIB`（阶段上限 + 512 MiB 进程）时才启动；否则记为 `waiting`，下一轮再看。
+- 只有当 Paper 可用内存（`paper.runs.memory_state` 的 `free`，它同时受预算和主机余量约束）≥ 阶段上限时才启动（对账进程本身在控制器容器里，受控制器的上限约束，不占 Paper 的内存）；否则记为 `waiting`，下一轮再看。Gate B 用运行当前的成交数算阶段上限，不少于对账在切点前数到的，所以等的不会比用的少。即使停掉所有运行 Paper 也给不了这么多（`room`）时，不再等待，当即记为 `failed` 并写明需要多少，一小时后再试。
 - 剩余风险：发布主机上，账本 2 GiB、Paper 预算 3.5 GiB、余量 2 GiB 加起来已经超过 7.2 GiB；Paper 接近预算时对账会一直 `waiting`；过一个边界仍在等待，就按上面的规则发通知。
   对账进入运行之后，`paper start` 的准入不知道它占用的内存：阶段容器没有 Paper 标签，对账进程在控制器里。
   Live 每日对账用子容器（`live/daily.py` `launch_argv`，`--volumes-from`）。Paper 控制器的 Docker 代理拒绝 `VolumesFrom` 和 `Binds`（`deploy/docker-api/check.go`）；放开它是放宽安全检查，需要所有者授权，所以这次不做。
