@@ -46,6 +46,11 @@ lines here. A pull request that changes behavior or an interface adds one file n
 (`fix/paper-order-list` writes `changelog.d/fix-paper-order-list.md`) holding its list entries; a breaking entry
 starts with `- Breaking`.
 
+## 0.7.3 (2026-12-11)
+
+- Paper (fix): `engine.audit.venue_updates_before_cancel` accepts interleaved `OrderPendingCancel` and earlier-stamped `OrderUpdated` events from a single Sandbox partial-fill burst on a `reduce_only` order ending in `OrderCanceled`, preventing false `EVENT_OUT_OF_ORDER` seal failures (#5170).
+- Market, Paper (fix): `market.sources.rest_funding` stops when a `/fapi/v1/fundingRate` page returns fewer than 1,000 rows instead of sending a redundant empty second page, `replay.preliminary._funding` sweeps all contracts in one symbol-less `rest_funding_all` call instead of per-symbol requests, and in-run `paper compare --until` doubles `FUNDING_INTERVAL` alongside `REST_INTERVAL` (#5169).
+
 ## 0.7.2 (2026-12-10)
 
 - Paper, Live (fix): a contract with no one-minute warm-up bar to prime before `T - 1 min` (no `1-MINUTE` warm-up declaration, `("1-MINUTE", 1)`, or a 1-minute recovery `since`) subscribes the first live minute check at `T - 45 s` (`_warming_prime`) instead of waiting until `T + 3 s` (`_warming_follow`). With ~200 contracts subscribed 300 ms apart by Nautilus rc7, starting at `T + 3 s` left the last contracts subscribing past `T + 60 s`, missing the first live minute and failing with `WARMUP_NOT_ADJACENT`.
