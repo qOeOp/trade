@@ -1,0 +1,1 @@
+- Skills (fix): research-start puts a research session's worktree at `~/.cache/trade/research-<session id>` instead of under `/tmp`, since macOS deletes files there that go unread for days and so removed source files under a running `line history` (#5211).
