@@ -145,13 +145,16 @@ ACCOUNT_CONTRACT: AccountContract = {
     # Fill model (Nautilus DefaultFillModel; user decision 2026-10-20): a resting limit fills only
     # when a bar trades through its price, never on a touch alone (prob_fill_on_limit 0); no model slippage
     # (prob_slippage 0). Both probabilities are 0, so the model draws no random numbers and needs no seed.
-    # Adaptive ordering visits the bar extreme nearer the open first. Consumed-liquidity and queue tracking
-    # stay off: on bars they reject repeat market orders and never fill limits respectively.
+    # Adaptive ordering visits the bar extreme nearer the open first. Consumed liquidity is on (owner 2026-12-12,
+    # #5209): off, the venue matches a resting order against the same bar again after every command processed at
+    # its timestamp, so fills grew with the source's own orders. A level's taken size returns only when the level's
+    # size changes, so a bar that repeats a price with the same quarter fills less there and a market order finding
+    # it taken is REJECTED ("No market"). Queue tracking stays off: on bars it never fills limits.
     "bar_adaptive_high_low_ordering": True,
     "fill_model": "DefaultFillModel",
     "prob_fill_on_limit": "0.0",
     "prob_slippage": "0.0",
-    "liquidity_consumption": False,
+    "liquidity_consumption": True,
     "queue_position": False,
     "trader_id": "R1-PORTFOLIO-001",
     "time_bars_timestamp_on_close": True,
@@ -174,7 +177,9 @@ def execution_account(execution: str, margin_rates: tuple[str, str] | None,
     if execution == "bars":
         return account
     assert execution == "quotes" and margin_rates is not None  # parse_configuration checked both
+    # Quotes keep consumed liquidity off: #5209 switched and measured bars only.
     return {**account, "execution": "quotes", "bar_execution": False, "liquidation_enabled": True,
+            "liquidity_consumption": False,
             "margin_model": "StandardMarginModel", "initial_margin_rate": margin_rates[0],
             "maintenance_margin_rate": margin_rates[1]}
 

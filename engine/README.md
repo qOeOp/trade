@@ -65,7 +65,9 @@ The runner takes the strategy reference, the inputs, the window and the account,
   and the model adds no slippage (a market order still takes a quarter of the bar's volume at the
   close and the rest one tick worse). Each bar visits the extreme nearer its open first
   (`bar_adaptive_high_low_ordering`), which decides a stop and a target that fall in one bar;
-  consumed-liquidity and queue tracking stay off. The
+  consumed liquidity is on (#5209: a level's size, once taken, returns only when the level's size changes, so a
+  bar repeating a price with the same quarter fills less there and a market order finding it taken is REJECTED) and
+  queue tracking stays off. The
   published `nautilus_trader==2.0.0rc7` owns data replay, orders, fills, funding settlement, risk,
   portfolio accounting and reports. No exchange trading credential is needed.
 
