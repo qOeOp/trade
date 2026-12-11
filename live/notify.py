@@ -15,7 +15,6 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 import copy
 from datetime import date, datetime, timedelta, UTC
-import json
 import os
 from pathlib import Path
 import re
@@ -541,6 +540,14 @@ def _log(line: str) -> None:
     print(line, flush=True)
 
 
+def _why(exc: Failure) -> str:
+    """A failed Telegram call in words: its HTTP status, or what kind of failure it was."""
+    if exc.status is not None:
+        return f"Telegram answered HTTP {exc.status}"
+    return {"network": "Telegram could not be reached", "response": "Telegram's answer could not be read"}.get(
+        exc.code, f"the call failed ({exc.code})")
+
+
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
          save: Callable[[], None], stop: Callable[[], bool] = lambda: False, log: Callable[[str], None] = _log) -> None:
     """Send what is new, strictly in order, saving after each change. A failure ends the tick; it is retried later.
@@ -550,7 +557,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     The first pass after enabling (no summary key in `done` yet) records the current facts as history, unsent.
     """
     before = copy.deepcopy(record)
-    moment = datetime.fromtimestamp(now / 1e9, UTC).isoformat(timespec="seconds")
+    moment = datetime.fromtimestamp(now // 1_000_000_000, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     done = set(record["done"])
     today = DAILY + metrics.utc_day(now)
     candidates = [pair for run in facts for pair in messages(run)]
@@ -573,25 +580,26 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
                     save()
                     continue
                 text = _summary(facts, day)
-            said = json.dumps(text, ensure_ascii=False)
+            said = " / ".join(line.strip() for line in text.splitlines() if line.strip())  # one log line
             try:
                 send(text[:4000])
             except Failure as exc:
                 record["last_error"] = {"code": exc.code, "at_ns": now}
                 if exc.status is not None and 400 <= exc.status < 500 and exc.status not in RETRIED:
-                    log(f"Notice {moment} live {key} refused by Telegram ({exc.code}): {said}")
+                    log(f"Telegram notice refused at {moment} ({_why(exc)}); it is dropped, not tried again: {said}")
                     done.add(key)  # Telegram refused this message: retrying cannot deliver it
                     record["dropped"] += 1
                     record["attempts"].pop(key, None)
                 else:
-                    log(f"Notice {moment} live {key} not sent ({exc.code}): retried later: {said}")
                     count = (attempt["n"] if attempt else 0) + 1
-                    record["attempts"][key] = {"n": count, "next_ns": now + min(BACKOFF_NS * 2 ** (count - 1),
-                                                                                    MAX_BACKOFF_NS)}
+                    wait = min(BACKOFF_NS * 2 ** (count - 1), MAX_BACKOFF_NS)
+                    record["attempts"][key] = {"n": count, "next_ns": now + wait}
+                    log(f"Telegram notice not sent at {moment} ({_why(exc)}); it is tried again in {wait // 1_000_000_000} s "
+                        f"(attempt {count}): {said}")
                 record["done"] = sorted(done)
                 save()
                 break
-            log(f"Notice {moment} live {key} sent: {said}")
+            log(f"Telegram notice sent at {moment}: {said}")
             sent += 1
             done.add(key)
             record["attempts"].pop(key, None)
