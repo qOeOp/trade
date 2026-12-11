@@ -146,7 +146,8 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
     - `retunes`: per core with a retune on the line, as {core, count, registrations}: the line's registrations
       (retries left out) whose every grid candidate is a retune of its parent with that core (the nearest ancestor
       whose change is no retune; a root is a core). A retune changes only numbers (rules_of equal) or trades its
-      parent's path (same_path: a sizing change written as code).
+      parent's path (same_path: a sizing change written as code, or a rule that never fires). A run without cycles
+      trades no path: nothing sized there tells a sizing change from a rule.
     - `gap` (_gap_reading): the recommended candidate's gap and `runs_without_narrowing`, after
       `approach_changed_through` (the newest trial a `Change of approach.` priority judgment names, superseded ones
       included).
