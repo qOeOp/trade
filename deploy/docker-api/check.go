@@ -29,7 +29,8 @@ var (
 	// The containers paper names: its runs' runner and egress and a comparison's stages (paper/runs.py,
 	// paper/compare.py), and the image probes (runtime/image.py). None of these can be read as an ID.
 	ownedName   = regexp.MustCompile(`^(trade-paper|runtime)-[a-zA-Z0-9_.-]+$`)
-	anID        = regexp.MustCompile(`^[0-9a-f]{1,64}$`) // a container's ID or a prefix of one
+	anID        = regexp.MustCompile(`^[0-9a-f]{1,64}$`)             // a container's ID or a prefix of one
+	liveName    = regexp.MustCompile(`^trade-live-[a-zA-Z0-9_.-]+$`) // inspected and measured, never acted on
 	egress      = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*-egress$`)
 	paperNet    = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*$`)
 	nonRoot     = regexp.MustCompile(`^[1-9][0-9]*:[0-9]+$`)
@@ -89,6 +90,9 @@ func (p *proxy) admit(r *http.Request) error {
 		return nil
 	}
 	if found := ofContainer.FindStringSubmatch(route); found != nil && containerCalls[r.Method][found[3]] {
+		if read && (found[3] == "json" || found[3] == "stats") && liveName.MatchString(found[1]) {
+			return nil // paper's memory accounting reads the Live runners beside it (paper/runs.py memory_state)
+		}
 		return p.owned(found[1], found[3] == "start")
 	}
 	if found := ofNetwork.FindStringSubmatch(route); found != nil && (read || r.Method == http.MethodDelete) {

@@ -241,6 +241,8 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 		{"POST", "/v1.52/containers/abc/wait?condition=removed"}, {"POST", "/containers/abc/stop?t=1"},
 		{"POST", "/containers/abc/kill"}, {"DELETE", "/v1.52/containers/abc?force=1"},
 		{"GET", "/v1.52/networks/trade-paper-1"}, {"DELETE", "/networks/trade-paper-1"},
+		{"GET", "/v1.52/containers/trade-live-0123456789ab-run1-runner/json"},
+		{"GET", "/v1.52/containers/trade-live-0123456789ab-run1-runner/stats?stream=0"},
 		{"GET", "/v1.52/images/" + pinned + "/json"},
 		{"POST", "/v1.52/images/create?fromImage=ghcr.io%2Fqoeop%2Ftrade-runtime&tag=main"},
 	}
@@ -262,6 +264,7 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime&fromSrc=-&tag=main"},
 		{"POST", "/images/create?fromImage=alpine&tag=latest"},
 		{"GET", "/containers/trade-ide-ledger-1/json"}, {"GET", "/containers/trade-live-k-1-runner/logs"},
+		{"POST", "/containers/trade-live-k-1-runner/stop"}, {"DELETE", "/containers/trade-live-k-1-runner"},
 		{"POST", "/containers/docker-api/stop"}, {"DELETE", "/containers/trade-ide-ide-1"},
 		{"GET", "/networks/trade-ide_default"}, {"DELETE", "/networks/bridge"},
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime"},
