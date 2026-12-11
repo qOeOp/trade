@@ -53,31 +53,11 @@ class StagingTests(unittest.TestCase):
             return b"", [], []
 
         with patch.object(entry, "_prepare", prepare), patch.object(entry.db, "connect"), \
-                patch.object(entry.trials, "open_trial", side_effect=refuse("OUT_OF_SAMPLE_RESERVED", "reserved")):
+                patch.object(entry.trials, "open_trial", side_effect=refuse("SOURCE_NOT_PUBLISHED", "unpublished")):
             caught = refused(entry.stage_trial, None, workdir, "explore", {"source": b"", "entry_class": "S",
                                                                          "source_sha256": "e" * 64},
                              dict(IDENTITY), {}, {}, [], {})
-        self.assertEqual((caught.code, workdir.exists()), ("OUT_OF_SAMPLE_RESERVED", False))
-
-    def test_a_validation_binder_keeps_the_images_build_revision(self):
-        """#4959: the main-build check of a validation reads the revision label; without it every real validation
-        replay refused RUNTIME_NOT_MAIN."""
-        identity = {**IDENTITY, "build_revision": "b" * 40}
-        bound = {}
-
-        def stage(ledger, workdir, purpose, revision, ident, inspection, inputs, runner_argv, window, binder):
-            bound.update(binder.identity)
-            raise RuntimeError("bound")
-
-        with registration_seams.use(resolve_runtime=lambda ref: dict(identity),
-                                    inspect_runtime=lambda ident, argv, inputs: {"effective_config": None}), \
-                patch.object(entry.metrics, "product_commit"), patch.object(entry.trials, "comparable_config_sha256"), \
-                patch.object(entry.registration_inputs, "export_fingerprint",
-                             return_value={"export_content_sha256": "d" * 64}), \
-                patch.object(entry, "stage_trial", stage), self.assertRaises(RuntimeError):
-            entry.seal(None, {"source": b"", "entry_class": "S", "source_sha256": "e" * 64}, identity["image_ref"],
-                       {"identity": {"export_content_sha256": "d" * 64}}, list(RUNNER_ARGV), None, 1, market={})
-        self.assertEqual(bound.get("build_revision"), "b" * 40)
+        self.assertEqual((caught.code, workdir.exists()), ("SOURCE_NOT_PUBLISHED", False))
 
     def test_a_failed_json_write_keeps_the_previous_file_and_leaves_no_temporary(self):
         """#5041: _write_json delegates to shared.files.atomic_write so a failed write cleans up its temporary
@@ -660,19 +640,13 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(self.rows("SELECT COUNT(*) FROM trial"), [(trials_before,)])
         self.assertFalse((Path.home() / "replay-run-kept").exists())
 
-    def test_a_sealed_replay_names_exactly_one_registration(self):
-        for overrides in ({"registration": None}, {"validation": 1}):
-            with self.subTest(overrides=overrides):
-                caught = refused(lambda: self.run_ref(self.refs[1], **overrides))
+    def test_a_sealed_replay_names_exactly_one_of_a_registration_and_a_history_line(self):
+        revision = {"source": b"", "entry_class": "S", "source_sha256": "e" * 64}
+        for registration, history in ((None, None), (1, 1)):
+            with self.subTest(registration=registration, history=history):
+                caught = refused(entry.seal, self.world.profile, revision, None, {}, list(RUNNER_ARGV), registration,
+                                 history=history)
             self.assertEqual(caught.code, "REGISTRATION_REQUIRED")
-
-    def test_a_validation_replay_needs_a_fresh_checkout_before_any_export(self):
-        stale = Path(tempfile.mkdtemp(dir=self.world.tmp))
-        before, exports = self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports
-        with registration_seams.use(checkout=lambda: stale):
-            caught = refused(self.run_ref, self.refs[4], registration=None, validation=1)
-        self.assertEqual((caught.code, self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports),
-                         ("STALE_CHECKOUT", before, exports))
 
     def test_a_research_replay_needs_the_fetched_main_with_a_clean_work_tree_before_any_export(self):
         draft = self.world.checkout / "draft.py"
@@ -745,8 +719,7 @@ class SealedReplayTests(unittest.TestCase):
         before = self.rows("SELECT COUNT(*) FROM trial")
         with db.connect(self.world.profile, "writer") as conn, self.assertRaises(Refusal) as caught:
             revision = __import__("ledger.strategies", fromlist=["x"]).read_candidate(conn, self.refs[3])
-            entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV, self.registration_of[self.refs[3]],
-                       None)
+            entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV, self.registration_of[self.refs[3]])
         self.assertEqual((caught.exception.code, self.rows("SELECT COUNT(*) FROM trial")),
                          ("EXPORT_CHANGED_BEFORE_EXECUTION", before))
 

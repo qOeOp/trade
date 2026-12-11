@@ -49,7 +49,7 @@ def _subjects(subjects) -> list[dict]:
 
 def _check_subject(conn: db.LedgerConnection, subject: dict, line_id: int) -> tuple:
     """(role, source_sha256, trial_id, research_registration_id) of one subject. A trial or registration of another
-    line is no subject of this line's judgment (#4982); a trial of no line (explore, precheck, validation) is one of
+    line is no subject of this line's judgment (#4982); a trial of no line (explore, precheck) is one of
     any line's."""
     if "candidate" in subject:
         try:

@@ -19,7 +19,7 @@ Claude Code or Codex, opened at the repository root. The rules it follows are in
 
 **What do I decide, and what does the Agent decide?**
 You choose the research line and its two targets, maximum drawdown and minimum annual return, approve each candidate
-from its report, and start any out-of-sample validation. The Agent chooses hypotheses, parameters, position size and
+from its report. The Agent chooses hypotheses, parameters, position size and
 risk per trade, and runs the replays. Win rate is reported but is not a target.
 
 **How much disk and memory does it need?**

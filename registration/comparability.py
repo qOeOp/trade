@@ -16,7 +16,7 @@ from shared.refusals import refuse
 
 # The trial columns two comparable sides share; a registration's execution identity gives the same keys.
 IDENTITY = ("image_digest", "comparable_config_sha256", "export_sha256", "input_start", "trade_start", "trade_end")
-COMPARABLE_PURPOSES = ("research", "validation")
+COMPARABLE_PURPOSES = ("research",)
 
 
 def comparable_identity(row: Mapping) -> dict:
@@ -30,11 +30,11 @@ def _conflicts(identity: Mapping, execution: Mapping) -> list[str]:
 
 
 def check_comparable(run: Mapping, execution: Mapping) -> None:
-    """Refuse unless `run` is a passed research or validation run sharing the IDENTITY of `execution`, itself
+    """Refuse unless `run` is a passed research run sharing the IDENTITY of `execution`, itself
     or through one of its `reproductions`."""
     if run.get("status") != "passed" or run.get("purpose") not in COMPARABLE_PURPOSES:
         raise refuse("RUN_NOT_PASSED", f"run {run.get('trial_id')} is {run.get('status') or 'unfinished'} with purpose "
-                                       f"{run.get('purpose')}", expected="a passed research or validation run",
+                                       f"{run.get('purpose')}", expected="a passed research run",
                      missing=(str(run.get("trial_id")),))
     conflicts = min((_conflicts(identity, execution) for identity in (run, *run.get("reproductions", ()))), key=len)
     if conflicts:

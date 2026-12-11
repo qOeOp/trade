@@ -63,15 +63,13 @@ select`); its development period follows from the date and the start's contracts
   test (`line history`, rerun to resume): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
   LINE` and `research state --line LINE --full`, write the summary as `line close --help`
-  describes, and run `line close`. When the user then picks a candidate or asks which to validate,
-  invoke `research-round` and follow its validation; never offer a candidate the
+  describes, and run `line close`. When the user then picks a candidate, never offer one the
   closing history test falsified.
 
 ## Offer lines and wait
 
 Present the latest recommendation and the line options ([recommendation.md](references/recommendation.md)).
-A session that ran or read a line's history trials, validation or summary (closing it, validating
-a candidate) first applies [earlier-generations.md](references/earlier-generations.md)'s No
+A session that ran or read a line's history trials or summary (closing it) first applies [earlier-generations.md](references/earlier-generations.md)'s No
 look-ahead to what it saw.
 
 - **Every option is a line that can start now:** no gate stops it; its start can be registered on
@@ -86,8 +84,7 @@ look-ahead to what it saw.
   it is shorter than three years, the contract whose late coverage shortens it. Say in one line what
   an option that fails lacks; months the archive holds you import once its line is chosen (readiness.md), never an option to wait on.
   A frozen
-  rule is tested again only by out-of-sample validation at the user's request (research-round's
-  validation), never on months already past, the holdout included.
+  rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead rule of
   [earlier-generations.md](references/earlier-generations.md) (`line list --all`; of `research history`, only
   cells ending no later than the new holdout's start) and earlier ledger generations as it bounds them, then design two or three complete new starts yourself:

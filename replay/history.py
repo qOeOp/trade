@@ -397,8 +397,8 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if unchanged is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "skipped": unchanged}
-        sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None, None,
-                            market=market, history=line_id,
+        sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None,
+                            history=line_id,
                             comparable_config=trials.comparable_config_sha256(effective), memory=memory)
     finally:
         if own:

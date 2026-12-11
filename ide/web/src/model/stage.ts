@@ -22,9 +22,9 @@ const startedNs = (r: PaperRun) => chainStart([r]) ?? createdNs(r);
 export const lastRun = (c: Candidate): Trial | null => (c.trials ?? []).filter((t) => t.purpose === "research" && t.status !== null).at(-1) ?? null;
 
 /** The purposes whose replay seals a run (ledger.trials.RUN_PURPOSES); a precheck or explore replay seals none. */
-export const RUN_PURPOSES: ReadonlySet<string> = new Set(["research", "validation", "history"]);
+export const RUN_PURPOSES: ReadonlySet<string> = new Set(["research", "history"]);
 
-/** A trial the backtest stage can draw: a sealed run (research, validation or a line-close history segment) with
+/** A trial the backtest stage can draw: a sealed run (research or a line-close history segment) with
  *  economic evidence. */
 export const drawable = (t: Trial) => RUN_PURPOSES.has(t.purpose) && t.eligible === true;
 

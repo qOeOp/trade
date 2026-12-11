@@ -608,7 +608,7 @@ class LiveCustodyTests(LiveFixture):
             with self.subTest(action=action):
                 self.assertNotEqual(self.live_command(action, "--help")[0], 0)
 
-    def review(self, source=b"original", rows=(), candidate="found", read_error=None):
+    def review(self, source=b"original", candidate="found", read_error=None):
         """The review the control shows after preparation and before any launch (live.control)."""
         origin = hashlib.sha256(b"original").hexdigest()
         manifest = {"research_at": "a" * 32, "candidate": {"strategy_id": "original", "revision": 2},
@@ -617,29 +617,19 @@ class LiveCustodyTests(LiveFixture):
         reader = unittest.mock.MagicMock()
         reader.__enter__.return_value.one.return_value = candidate and {
             "source": b"original", "source_sha256": origin, "entry_class": "Original"}
-        reader.__enter__.return_value.dicts.return_value = list(rows)
         with patch.object(runs.db, "read_as_of", return_value=reader, side_effect=read_error) as read:
             return runs.review(object(), manifest), read, reader.__enter__.return_value
 
     def refused(self, **review) -> str:
         return refused(self.review, error=(LiveRefusal, Refusal), **review).code
 
-    def test_preflight_shows_the_candidate_and_its_validations(self):
-        window = {"window_start": datetime(2026, 1, 1), "window_end": datetime(2026, 2, 1), "universe_rule": "fixed"}
-        rows = [{"registration_id": 7, "retry_of": None, "trial_id": None, "status": None, **window},
-                {"registration_id": 8, "retry_of": 7, "trial_id": 9, "status": None, **window},
-                {"registration_id": 9, "retry_of": 8, "trial_id": 10, "status": "passed", **window}]
-        review, read, reader = self.review(rows=rows)
+    def test_preflight_shows_the_candidate(self):
+        review, read, _ = self.review()
         self.assertEqual(review["research_at"], "a" * 32)
         self.assertEqual(review["source_sha256"], hashlib.sha256(b"original").hexdigest())
         self.assertEqual(review["candidate"], {"strategy_id": "original", "revision": 2})
         self.assertNotIn("rewritten", review)
-        self.assertEqual([(item["registration_id"], item["status"], item["retry_of"], item["universe_rule"])
-                          for item in review["validations"]],
-                         [(7, "unbound", None, "fixed"), (8, "bound", 7, "fixed"), (9, "passed", 8, "fixed")])
-        self.assertIn("no verdict on returns", review["validation_note"])
         self.assertEqual(read.call_args.args[1], "a" * 32)
-        self.assertEqual(reader.dicts.call_args.args[1], (hashlib.sha256(b"original").hexdigest(),))
 
     def test_a_prepared_source_that_is_not_the_candidates_is_refused_before_any_launch(self):
         self.assertEqual(self.refused(source=b"adapted"), "LIVE_IDENTITY_CHANGED")
@@ -651,7 +641,7 @@ class LiveCustodyTests(LiveFixture):
         code, output, _ = self.live_command("status", "--root", str(self.root), "--run-id", self.run_id)
         self.assertEqual((code, json.loads(output)["image_ref"]), (0, pinned))
 
-    def test_a_commit_without_the_candidate_is_refused_rather_than_shown_as_no_validation(self):
+    def test_a_commit_without_the_candidate_is_refused(self):
         self.assertEqual(self.refused(candidate=None), "UNKNOWN_CANDIDATE")
 
     def test_a_research_read_that_fails_is_refused_before_any_launch(self):

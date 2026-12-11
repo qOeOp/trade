@@ -24,7 +24,7 @@ has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --li
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading. A
 whole year of the line (from its start's coverage) that a participant's data does not cover whole is no reading
 either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
-control that does not reproduce the research run voids the row: it has no summary. A validation registration takes
+control that does not reproduce the research run voids the row: it has no summary. Live takes
 only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21).
 
 A line's participants (ledger.lines.history_participants) are its sources with a passed research run. The test
@@ -451,7 +451,7 @@ def tested_lines(conn: db.LedgerConnection, source_sha256: str, market) -> list[
 
 
 def require_unfalsified(conn: db.LedgerConnection, source_sha256: str, market) -> dict:
-    """verdict() over tested_lines(): a validation registration takes only a candidate that its line's closing
+    """verdict() over tested_lines(): Live takes only a candidate that its line's closing
     history test decided and did not falsify (20261120-05, user 2026-11-21)."""
     return verdict(source_sha256, tested_lines(conn, source_sha256, market))
 

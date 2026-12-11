@@ -1,4 +1,4 @@
-"""The research records: line, registration, hypothesis, research, source and validation."""
+"""The research records: line, registration, hypothesis, research and source."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import contextlib
 import os
 from pathlib import Path
 
-from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OP_ID, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, _count,
-                        _json_file, _regular_file, _utc_time, command, market_day, one_of, option, refusal_json,
+from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, _count,
+                        _json_file, _regular_file, command, market_day, one_of, option, refusal_json,
                         research_profile)
 from ledger import admin, db, lines
 from shared import profiles
@@ -16,8 +16,7 @@ from shared.refusals import refuse
 
 
 NOUNS = {"line": "research lines", "registration": "registrations", "hypothesis": "registered hypotheses",
-         "research": "research facts", "source": "independent source reviews",
-         "validation": "out-of-sample validations"}
+         "research": "research facts", "source": "independent source reviews"}
 
 
 # lines
@@ -211,33 +210,6 @@ def source_review(args):
             "ledger_commit": recorded["ledger_commit"], "replayed": recorded["replayed"]}
 
 
-# validation
-
-def validation_registration(args):
-    """One out-of-sample registration, then its time witness."""
-    from registration import validation
-    from report import history
-    profile = research_profile(args)
-    registered = validation.validation_register(
-        profile, args.candidate, _utc_time(args.window_start), _utc_time(args.window_end), args.universe_rule,
-        args.market_day, _json_file(args.design, "DESIGN_INVALID"), args.retry_of, args.op_id,
-        market_profile=profiles.market(args.market), unfalsified=history.require_unfalsified, tsa_url=args.tsa_url)
-    stamped = registered["witness"]
-    # A retry binds by its original registration's witness (registration.validation.validation_bind).
-    next_actions = [] if stamped["status"] == "stamped" or args.retry_of is not None else [
-        "Run `ledger witness` before the window starts; a registration without a witness older than its window "
-        "start is refused as REGISTRATION_TOO_LATE when a validation replay binds it."]
-    return {"registration_id": registered["registration_id"], "candidate": args.candidate,
-            "window": {"start": args.window_start, "end": args.window_end}, "registered_at": registered["created_at"],
-            "ledger_commit": registered["ledger_commit"], "witness": stamped, "replayed": registered["replayed"],
-            "next_actions": next_actions}
-
-
-def validation_report(args):
-    from report import comparison
-    return comparison.validation_report(research_profile(args), args.validation, args.at)
-
-
 COMMANDS = [
     command(line_list, "line", "list", "list the open research lines", (
         "the open research lines (with --all the closed ones too), their closings and targets at --at (reader); "
@@ -387,14 +359,14 @@ COMMANDS = [
          option("--registration", required=True, type=int, help="research registration ID"),
          option("--trial-id", required=True, type=int, help="a grid run of that registration"), AT),
     command(research_status, "research", "status", "research fact counts and the line's comparison table", (
-        "trials, runs, research trials of registrations, source reviews and validations of the whole ledger at --at "
+        "trials, runs, research trials of registrations and source reviews of the whole ledger at --at "
         "(reader); the market's daily returns over each compared run's window (alpha_basket and beta_basket)",
         "nothing",
         "ledger_commit; trials (counted trials of every purpose, ledger-wide); multiple_testing (what a deflated "
         "Sharpe of the line's runs reads: line, dev_start, dev_end, instruments (those of the line's research "
         "trials), research_trials and all_purpose_trials (counted trials on one of those instruments whose trading "
         "window overlaps the line's, across market days and lines; all_purpose_trials adds precheck, explore "
-        "and validation), sweep_variants (the variants assessed without a replay that the current search_exposure "
+        "and history), sweep_variants (the variants assessed without a replay that the current search_exposure "
         "judgments of the line and of those trials' lines declare, the largest K along each supersession chain), "
         "trials_with_sweeps (all_purpose_trials + sweep_variants), runs_with_returns (the overlapping research runs with economic evidence and varying "
         "daily returns), mean_correlation (their mean pairwise daily-return correlation over common days), "
@@ -403,7 +375,7 @@ COMMANDS = [
         "first research trial); excluded_trials {reproductions, stopped_before_strategy} (left out of those counts); "
         "lines (the lines whose attempts are counted: --line, else the open lines); research_attempts and their "
         "outcomes (audit_passed, valid, diagnostic_only, invalid, unfinished) on those lines; "
-        "validation {registered, bound, unbound, unwitnessed}; unverified_runs; availability_checker; "
+        "unverified_runs; availability_checker; "
         "product_commit; comparison (the line's comparison table: line, dev_start, dev_end, universe_rule, "
         "execution_identity (the line's, from its "
         "latest research trial since line select; null before the first), runs [{candidate, trial_id, "
@@ -593,45 +565,4 @@ COMMANDS = [
          epilog="Records the review in the ledger. A failed review removes economic evidence from every run of the "
                 "same source and image, including runs sealed before it; their reports then give the reason instead "
                 "of measures."),
-    command(validation_registration, "validation", "registration", "register one out-of-sample validation", (
-        "--design (JSON); the candidate (writer, head); --market-day in the market (reader)",
-        "one validation_registration row; then sends the commit hash's SHA-256 to the RFC 3161 authority and "
-        "records a verified token as a second commit (a failed witness keeps the registration and reports "
-        "witness.status failed)",
-        "registration_id, candidate, window, registered_at, ledger_commit, witness {status, stamped_at, error}, "
-        "replayed, next_actions",
-        "DESIGN_INVALID; WINDOW_INVALID; REGISTRATION_TOO_LATE (--window-start not after now; retries exempt); "
-        "CANDIDATE_UNKNOWN; CANDIDATE_FALSIFIED (its line's closing history test judged it not meeting the "
-        "targets); HISTORY_UNDECIDED (no history test of it, or one that has not decided it: missing names what it "
-        "lacks); MARKET_DAY_UNRESOLVED; RETRY_NOT_ALLOWED; OP_ID_CONFLICT; the universe rule is "
-        "checked only when a replay binds the registration"), LEDGER,
-         MARKET, CANDIDATE, option("--window-start", required=True, help="UTC time, YYYY-MM-DDTHH:MM:SSZ"),
-         option("--window-end", required=True, help="UTC time, YYYY-MM-DDTHH:MM:SSZ"),
-         option("--universe-rule", required=True, help="the market day's universe rule"), MARKET_DAY,
-         option("--design", required=True, help="JSON file of the validation design"),
-         option("--retry-of", type=int,
-                help="a bound interrupted, invalid or economically unavailable registration; keep its "
-                     "candidate, window, universe rule and original test design"),
-         OP_ID,
-         option("--tsa-url", help="the only RFC 3161 timestamp authority to ask (default: DigiCert, "
-                                  "then Sectigo when DigiCert grants no token)"),
-         epilog="Records the user's candidate, window and universe rule and requests an RFC 3161 timestamp; ledger "
-                "witness retries a missing one. replay run --validation runs it once. Binding derives account terms "
-                "from research sealed at the original registration commit; later research and retry registrations "
-                "cannot replace that baseline."),
-    command(validation_report, "validation", "report", "the out-of-sample report of a registration", (
-        "the registration, its witness, binding and run at --at (reader), and the registrations of the same "
-        "window and universe rule; market daily returns (a failure only empties the market measures)",
-        "nothing",
-        "registration_id, ledger_commit, product_commit, registration, witness, binding, window_read_before_binding "
-        "(trials of any source trading inside the window, made after the original registration and before the "
-        "binding), availability, metrics, single, family {size, provisional, missing_p, members [{registration_id "
-        "(an original registration: a retry is no member of its own), latest_attempt (whose p it takes), "
-        "p_one_sided, p_holm, ...}]}, "
-        "same_candidate_registrations, limitations (UNWITNESSED, UNBOUND, UNFINISHED, NO_SINGLE_TEST, "
-        "FAMILY_PROVISIONAL)",
-        "REGISTRATION_UNKNOWN; LEDGER_CORRUPT (the binding names a missing trial); INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
-         option("--validation", required=True, type=int, help="validation registration ID"), AT,
-         epilog="The same measures and masking as development reports, with intervals, p and the Holm correction "
-                "over the window's registrations; no verdict."),
 ]

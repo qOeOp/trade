@@ -12,7 +12,7 @@ and the captured bytes (trial-<trial_id>-capture). The source and the coverage r
 semantic fingerprint (their bytes stay a working copy the ingest checks against; the run row keeps the
 fingerprint). `read_capture` reads it back with every hash checked; `precheck_rows` gives the table row
 counts a complete precheck capture fingerprints. A trial is sealed once: never again after a capture or
-recovery material exists. A research or validation capture refused for size leaves no capture; its
+recovery material exists. A research or history capture refused for size leaves no capture; its
 recovery material goes to trial-<trial_id>-recovery (`recovery_material`) and never replaces it.
 """
 
@@ -547,7 +547,7 @@ def _recovery_start(conn: db.LedgerConnection, trial_id: int, workdir: Path, rec
 
 
 def recovery_material(conn: db.LedgerConnection, trial_id: int, workdir: Path, host_error: Mapping) -> dict:
-    """The recovery material of a research or validation trial whose capture was refused for size:
+    """The recovery material of a research or history trial whose capture was refused for size:
     trial-<trial_id>-recovery holding a manifest (every file's status, hash and length, no report
     bytes) and the host error. `ledger.ingest_capture_refusal` writes it with the trial's invalid run."""
     workdir = Path(workdir)

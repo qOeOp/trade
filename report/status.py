@@ -16,7 +16,7 @@ import json
 import math
 import statistics
 
-from ledger import db, evidence, judgments, lines, problems, witness
+from ledger import db, evidence, judgments, lines, problems
 from ledger import targets as line_targets
 from shared import clock
 from shared.errors import Refusal
@@ -56,7 +56,7 @@ def _identities(conn: db.LedgerConnection, wanted: Iterable[int] | None = None) 
     kept = None if wanted is None else set(wanted)
     by_source: dict[str, list[int]] = {}
     for row in rows:
-        if row["purpose"] in ("research", "validation") and (kept is None or row["trial_id"] in kept):
+        if row["purpose"] == "research" and (kept is None or row["trial_id"] in kept):
             by_source.setdefault(row["source_sha256"], []).append(row["trial_id"])
     matches = reproduction.matcher(conn)
     for row in rows:
@@ -199,8 +199,8 @@ def counted_trials(conn: db.LedgerConnection) -> dict:
 
 @seams.reading_once
 def research_status(ledger, at: str | None = None, line: str | None = None) -> dict:
-    """Research fact counts at a ledger version: trials, versions, registration attempts by outcome and
-    out-of-sample registrations; only counts, versions and the checker identity. `trials` and
+    """Research fact counts at a ledger version: trials, versions and registration attempts by outcome; only
+    counts, versions and the checker identity. `trials` and
     `multiple_testing` leave out reproductions and trials stopped before the strategy ran, listed in
     `excluded_trials`. `comparison` is the comparison table and `multiple_testing` the
     multiple-testing reading of the line named `line` (default: the only open line; both null when no
@@ -246,11 +246,6 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
         def available(trial_ids: list[int]) -> set[int]:
             return {trial_id for trial_id, reading in assess(trial_ids).items()
                     if reading["economic_evidence_available"]}
-        registrations = [registration_id for (registration_id,) in conn.rows(
-            "SELECT registration_id FROM validation_registration ORDER BY registration_id")]
-        (bound,), = conn.rows("SELECT COUNT(*) FROM trial WHERE validation_registration_id IS NOT NULL")
-        unwitnessed = sum(not isinstance(stamp, tuple)
-                          for stamp in witness.registration_stamps(conn, registrations).values())
         line = line or (opened[0] if len(opened) == 1 else None)
         testing = multiple_testing(conn, line, found["counted"], available) if line is not None else None
         table = comparison_table(conn, line, checker, records, testing) if line is not None else None
@@ -259,8 +254,6 @@ def research_status(ledger, at: str | None = None, line: str | None = None) -> d
             "research_attempts": len(attempts), "audit_passed_research_runs": counted["passed"],
             "valid_research_runs": counted["valid"], "diagnostic_only_research_runs": counted["diagnostic"],
             "invalid_research_runs": counted["invalid"], "unfinished_research_attempts": counted["unfinished"],
-            "validation": {"registered": len(registrations), "bound": bound, "unbound": len(registrations) - bound,
-                           "unwitnessed": unwitnessed},
             "unverified_runs": unverified, "availability_checker": checker,
             "product_commit": checker["product_commit"], "comparison": table}
 
@@ -344,7 +337,7 @@ def multiple_testing(conn: db.LedgerConnection, line: str | int, counted: Iterab
     """The trials behind a line's runs: the counted trials (counted_trials) that traded one of the
     instruments of the line's research trials in a trading window overlapping the line's development
     window, across market days and lines (`research_trials`; `all_purpose_trials` adds precheck,
-    explore and validation trials; `trials_with_sweeps` adds the variants their lines' search_exposure
+    explore and history trials; `trials_with_sweeps` adds the variants their lines' search_exposure
     judgments declare, `sweeps`). From the trade-window daily returns of the overlapping research
     runs with economic evidence (`available`) whose returns vary (`runs_with_returns`): the mean
     pairwise correlation over common days (`mean_correlation`), the independent trials it leaves of

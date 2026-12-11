@@ -6,8 +6,8 @@ HEAD commit every read-time report names).
 A run is economic evidence when, by the current criterion, it is a passed run whose audit ran, whose
 original execution capture is complete and clean, whose sealed facts show real activity that
 reconciles with its native records, whose semantic fingerprint is recorded, and whose bound source
-reviews did not fail. A run of every purpose that seals one (ledger.trials.RUN_PURPOSES: research, validation and
-history) is read so; which of them a comparison or a line's candidates take stays theirs (registration.comparability,
+reviews did not fail. A run of every purpose that seals one (ledger.trials.RUN_PURPOSES: research and history) is
+read so; which of them a comparison or a line's candidates take stays theirs (registration.comparability,
 report.history). The criterion is applied when a run is read, never written back: the same run can read differently
 under another check identity, which the identity explains. Native reports are not read; a fact the sealing did not
 record is named not evaluated (the caller reproduces the run through replay.reproduce to evaluate it), never passed or

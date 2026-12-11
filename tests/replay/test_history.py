@@ -241,7 +241,7 @@ class VerdictTests(unittest.TestCase):
 
 
 class UnfalsifiedTests(unittest.TestCase):
-    """20261120-05 (user 2026-11-21): a validation takes only a candidate its line's closing history test decided and
+    """20261120-05 (user 2026-11-21): Live takes only a candidate its line's closing history test decided and
     did not falsify; an undecided verdict is refused apart, naming what it lacks."""
 
     SOURCE = "a" * 64
@@ -452,7 +452,7 @@ class HistoryRunTests(unittest.TestCase):
                          "no whole veto year and the part year passed, so it is read in no summary; "
                          "no countable holdout to judge by, and the fixture line has no targets")
         self.assertEqual(undecided(), [f"{line}: {item}" for item in row["summary"]["missing"]],
-                         "a validation is refused while the verdict lacks a reading")
+                         "a candidate is refused while the verdict lacks a reading")
 
         # 20261120-04: a sealed history run reads as a research run does, on the Runs page and in `replay report`,
         # and still enters no research comparison or ranking (the research_runs assertions below).
@@ -485,7 +485,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(status.research_status(world.profile, line=line)["research_attempts"], 1)
 
     def test_a_corrupt_captured_file_no_reading_uses_refuses_the_test(self):
-        """The reading, and with it the validation and Live gates (require_unfalsified), checks every captured byte of
+        """The reading, and with it the Live gate (require_unfalsified), checks every captured byte of
         every run it reads: the research run, each segment, and a control that did not pass."""
         world = self.world
         line = world.line["line"]
@@ -718,7 +718,7 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_veto_years_not_replayed_yet_leave_the_verdict_undecided(self):
         """Gemini audit 2026-11-22: with a passed control and holdout and no veto year replayed, the holdout alone
-        decided and a validation or Live run took the candidate; with one year of three, that year alone."""
+        decided and a Live run took the candidate; with one year of three, that year alone."""
         world = self.world
         line = world.line["line"]
         world.market = YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)})
@@ -824,7 +824,7 @@ class HistoryRunTests(unittest.TestCase):
 
     def test_a_holdout_cut_by_an_earlier_market_day_decides_nothing(self):
         """20261122-20 (user 2026-11-22, 「授权」): `line history --market-day` at a day whose market ends inside the
-        holdout replays a cut holdout of 90 days or more; it passed `require_unfalsified` (validation, Live) while the
+        holdout replays a cut holdout of 90 days or more; it passed `require_unfalsified` (Live) while the
         holdout planned on the market's newest day had no run and `line close` refused. A day before the line's own
         market day is refused, and a holdout ending before min(planned end, market end) reads as missing."""
         world = self.world
@@ -1045,7 +1045,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertTrue(all(row["status"] == "passed" for row in serial_rows))
 
     def test_one_source_s_decision_reads_its_own_runs_alone(self):
-        """#4911: Live's and a validation's check (tested_lines) read every participant's runs of the line to decide
+        """#4911: Live's check (tested_lines) read every participant's runs of the line to decide
         one source; read for that source alone, its row and decision are the whole test's."""
         world = self.world("history-one", market=YearsMarket({MARKET_DAY: months_rows(YEARS_MONTHS)}))
         lines.set_targets(world.conn, world.line["line_id"], 0.2, 0.2)

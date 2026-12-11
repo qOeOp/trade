@@ -101,7 +101,7 @@ def _candidate_rows(conn: db.LedgerConnection) -> list[dict]:
 
 def _run_reading(conn: db.LedgerConnection, trial_id: int, checker: Mapping, records: list,
                  run: Mapping | Refusal) -> tuple[dict, dict | None]:
-    """A sealed run (research, validation or history) as the graph draws it: whether it is eligible (availability), its
+    """A sealed run (research or history) as the graph draws it: whether it is eligible (availability), its
     four measures when it is (else why not) and the source check availability read, from its metrics.load_runs entry
     `run`."""
     reading: dict = {"eligible": None, "ineligible_reason": None}
@@ -301,7 +301,7 @@ def research_graph(profile, line: str | None = None, at: str | None = None, *, s
 
 # Tables by how a row added between two commits can reach one line's graph (unchanged_since). A table not named here
 # means the graph changed: a new table, or one a change of this module started reading, can only cost a draw.
-_UNREAD = frozenset({"ledger_head", "validation_registration", "witness"})
+_UNREAD = frozenset({"ledger_head"})
 # A registration's grid points and comparison design are read only through a trial that names it, and the trial is
 # added after them: added rows of these reach nothing by themselves. A registration itself is also read by its line's
 # gates (register.require_line_records reads retry_of), so _changed looks at it.
@@ -590,9 +590,8 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "and unrun come from reviews.",
             "Research runs are the line's own (its window and market day); other trials of a version are kept "
             "by source. A version whose research runs are all another line's is left out, with what only it links.",
-            "Research, validation and history runs carry their eligibility and measures; other trials carry neither.",
+            "Research and history runs carry their eligibility and measures; other trials carry neither.",
             "Interpretation is the latest current interpretation judgment naming the version's registration or trials.",
-            "Out-of-sample validation registrations and verdicts are not drawn.",
             "Times are the ledger's UTC times without a zone.",
         ] + ([] if targets else ["No targets are set for this line or as the ledger default at this version."]),
     }

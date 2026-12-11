@@ -158,8 +158,8 @@ class HistoryReproduceTests(unittest.TestCase):
                                                      None, True, world.profile, **parsed["tracks"])
         world.fingerprint = FINGERPRINT
         try:
-            sealed = entry.seal(world.profile, revision, RUNTIME["image_ref"], exported, list(RUNNER_ARGV), None, None,
-                                market=world.market, history=world.line["line_id"])
+            sealed = entry.seal(world.profile, revision, RUNTIME["image_ref"], exported, list(RUNNER_ARGV), None,
+                                history=world.line["line_id"])
         finally:
             registration_inputs.cleanup(exported)
         self.assertEqual(sealed["status"], "passed")

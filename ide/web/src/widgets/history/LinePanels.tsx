@@ -1,11 +1,10 @@
 import type { HistoryLine } from "../../lib/historyApi";
-import { pickedWay, validationAsk } from "../../model/history";
-import { agentPane, chatControl, useAgentService } from "../../state/agent";
+import { pickedWay } from "../../model/history";
 import { openSource } from "../../state/editors";
 import { activeRun, startDialog, usePaperRuns, usePaperService, useStarting } from "../../state/paper";
 import { useSelection } from "../../state/selection";
 import { useShown } from "../../state/shown";
-import { shell, showRunsPage, showToolWindow } from "../../state/shell";
+import { showRunsPage } from "../../state/shell";
 import { ProseBlocks } from "../../ui/Prose";
 import { Section } from "../../ui/Section";
 import { TextButton } from "../../ui/TextButton";
@@ -38,26 +37,17 @@ export function LineSummary({ text, colSpan }: { text: string; colSpan: number }
 }
 
 /** The picked replay's way on from the page's header: its version's source, the Runs page and Run paper… (the start
- *  ⌘K and the graph's ▶ ask with, while the page reaches a paper daemon and the version has no run on paper); and,
- *  when its row's verdict meets the targets, no line's falsifies its source (pickedWay) and the page has an Agent, Validate…, which opens a new chat holding the
- *  ask for the user to send: registering a validation is the Agent's (Details and the breadcrumb already name it). */
+ *  ⌘K and the graph's ▶ ask with, while the page reaches a paper daemon and the version has no run on paper). */
 export function PickedBar({ lines, picked }: { lines: readonly HistoryLine[]; picked: Picked }) {
-  const paper = usePaperService() === "present", listing = usePaperRuns(), agent = useAgentService() === "present";
-  const way = pickedWay(lines, picked), pending = useStarting(way?.version ?? "");
-  if (!way) return null;
-  const { line, version } = way;
-  const validate = () => {
-    agentPane.set("chat");
-    showToolWindow("agent", shell.get().split ? "split" : "right");
-    void chatControl.get()?.draft(validationAsk(line, version));
-  };
+  const paper = usePaperService() === "present", listing = usePaperRuns();
+  const version = pickedWay(lines, picked), pending = useStarting(version ?? "");
+  if (!version) return null;
   return (
     <span className="flex shrink-0 items-center gap-1">
       <TextButton aria-label={`Source of ${version}`} onClick={() => openSource(version)}>Source</TextButton>
       <TextButton aria-label={`Runs of ${version}`} onClick={showRunsPage}>Runs</TextButton>
       {paper && !activeRun(listing, version) &&
         <TextButton aria-label={`Run ${version} on paper`} disabled={pending} onClick={() => startDialog.set(version)}>{pending ? "Starting paper…" : "Run paper…"}</TextButton>}
-      {way.validate && agent && <TextButton aria-label={`Validate ${version} out of sample`} onClick={validate}>Validate…</TextButton>}
     </span>
   );
 }

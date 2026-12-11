@@ -8,8 +8,8 @@ after that commit does the runner start, followed by the independent auditor and
 fingerprint in the same image (each its own named container), and the execution capture is sealed
 whatever the outcome. Explorations and prechecks take only a CI image of this repository, from any
 branch (runtime.require_ci_build, checked after the probe), and keep their reports in a new temporary
-directory; a research run binds the image of its cited precheck. Research and validation replays are stored as runs, invalid whenever the runner's output cannot be
-read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
+directory; a research run binds the image of its cited precheck. Research and history replays are stored as runs,
+invalid whenever the runner's output cannot be read, and their working directory deleted unless given as `output`, which keeps it as a cache of the
 run's native reports (kept, and printed, when anything fails after a container started).
 """
 
@@ -37,7 +37,6 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck as source_precheck, register
 from registration import runner as registration_runner, seams as registration_seams
-from registration import validation as registration_validation
 from replay import seams
 from runtime import container
 from runtime.identity import IDENTITY_FIELDS, LAYOUT
@@ -119,8 +118,7 @@ def _identity4(identity: Mapping) -> dict:
 
 
 def _built(identity: Mapping) -> dict:
-    """The runtime identity with the image's build revision when it has one: a trial records it, and a validation's
-    main-build check reads it (#4959)."""
+    """The runtime identity with the image's build revision when it has one: a trial records it (#4959)."""
     return {**_identity4(identity), **({"build_revision": identity["build_revision"]}
                                        if identity.get("build_revision") else {})}
 
@@ -326,7 +324,7 @@ def execute(ledger: db.LedgerProfile, trial_id: int, identity: Mapping, mounts: 
     An interrupt (SIGINT, or SIGTERM from a host restart or `kill`) stops the running container and is sealed as
     interrupted, so the trial stays retryable; a SIGKILL, which no handler sees (a host's Stop of the process
     group), is stopped and sealed the same way by replay.watchdog once this process has ended. A research or
-    validation capture refused for size is stored as an invalid run with its recovery material before the refusal
+    history capture refused for size is stored as an invalid run with its recovery material before the refusal
     is raised. Each stage's memory limit is `memory` bytes (default runtime.container.STAGE_MEMORY).
     """
     workdir = Path(workdir)
@@ -538,45 +536,36 @@ def precheck(ledger: db.LedgerProfile, market, at: str, candidate: str, runtime:
         registration_inputs.cleanup(exported)
 
 
-# Sealed research and validation replays
+# Sealed research replays
 
 def run(ledger: db.LedgerProfile, market, at: str | None, strategy: str, runtime: str | None, runner_argv: list[str],
-        registration: int | None = None, validation: int | None = None, output: Path | None = None) -> dict:
-    """A sealed research (`registration`) or validation replay of a published candidate, stored as a run;
-    `output` (new, under the temporary root) keeps its working directory as a cache. Without `at` or `runtime`, a
-    research replay reads the market day or runs the runtime image its registration pins."""
-    if (registration is None) == (validation is None):
-        raise refuse("REGISTRATION_REQUIRED", "give exactly one of a research or a validation registration",
-                     expected="registration xor validation")
+        registration: int, output: Path | None = None) -> dict:
+    """A sealed research replay of a published candidate on its research `registration`, stored as a run;
+    `output` (new, under the temporary root) keeps its working directory as a cache. Without `at` or `runtime`, it
+    reads the market day or runs the runtime image its registration pins."""
     if output is not None:
         output = paths.temporary_path(output)
-    if validation is not None:
-        registration_runner.require_fresh(registration_seams.current.checkout())
-    else:
-        registration_runner.require_current(registration_seams.current.checkout())
+    registration_runner.require_current(registration_seams.current.checkout())
     with db.connect(ledger, "writer") as conn:
         revision = strategies.read_candidate(conn, strategy)
-        if registration is not None:
-            found, _ = register.require_grid_point(conn, registration, revision["source_sha256"],
-                                                   binding=False)
-            registered = found["execution"]
-            at = str(registered["market_day"]) if at is None else at
-            runtime = registered["image_ref"] if runtime is None else runtime
+        found, _ = register.require_grid_point(conn, registration, revision["source_sha256"], binding=False)
+        registered = found["execution"]
+        at = str(registered["market_day"]) if at is None else at
+        runtime = registered["image_ref"] if runtime is None else runtime
     exported = None
     try:
         _, exported = _export(market, at, runner_argv, True, ledger)
-        sealed = seal(ledger, revision, runtime, exported, runner_argv, registration, validation, market=market,
-                      output=output)
+        sealed = seal(ledger, revision, runtime, exported, runner_argv, registration, output=output)
     finally:
         registration_inputs.cleanup(exported)
-    return {"purpose": "research" if registration is not None else "validation", "strategy": strategy, **sealed}
+    return {"purpose": "research", "strategy": strategy, **sealed}
 
 
 def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, inputs: Mapping, runner_argv: list[str],
-         registration: int | None, validation: int | None, *, market=None, output: Path | None = None,
-         history: int | None = None, comparable_config: str | None = None, memory: int | None = None) -> dict:
-    """Bind, execute and store one sealed replay: of a research registration, a validation registration or
-    the closing history test of the line `history`; the working directory is deleted once stored unless it
+         registration: int | None, *, output: Path | None = None, history: int | None = None,
+         comparable_config: str | None = None, memory: int | None = None) -> dict:
+    """Bind, execute and store one sealed replay: of a research registration or the closing history test of the
+    line `history`; the working directory is deleted once stored unless it
     is `output` (new, under the temporary root), kept as a cache that report.tables checks against the
     sealed capture. A history segment gives the comparable configuration hash of the run it replays
     (trials.comparable_config_sha256), which the probed configuration must have, and may give its stages a
@@ -585,10 +574,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
     The ledger derives the run's status from the sealed capture (ledger.ingest_run); this entry adds
     only what the host saw outside it (inputs changed during the replay).
     """
-    if (registration is not None) + (validation is not None) + (history is not None) != 1:
-        raise refuse("REGISTRATION_REQUIRED", "give exactly one of a research registration, a validation "
-                                              "registration or a history line",
-                     expected="registration xor validation xor history")
+    if (registration is None) == (history is None):
+        raise refuse("REGISTRATION_REQUIRED", "give exactly one of a research registration or a history line",
+                     expected="registration xor history")
     checkout = registration_seams.current.checkout()
     metrics.product_commit(checkout)  # a passed run records it; outside a checkout this raises before any trial
     identity = _resolve_runtime(runtime)
@@ -613,13 +601,9 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
         binder: trials.Binder
         if registration is not None:
             purpose, binder = "research", register.Binder(registration, source_sha256)
-        elif history is not None:
-            purpose, binder = "history", lines.HistoryBinder(history)
         else:
-            assert validation is not None  # REGISTRATION_REQUIRED above refuses neither or both
-            purpose = "validation"
-            binder = registration_validation.validation_binder(validation, source_sha256, _built(identity),
-                                                               inspection, market=market)
+            assert history is not None  # REGISTRATION_REQUIRED above refuses neither or both
+            purpose, binder = "history", lines.HistoryBinder(history)
         trial_id, argv, mounts = stage_trial(ledger, workdir, purpose, revision, identity, inspection, inputs,
                                              runner_argv, runner["window"], binder)
         try:
@@ -641,7 +625,7 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
                                         "export_content_sha256"))
         with db.connect(ledger, "writer") as conn:
             stored = trials.ingest_run(conn, trial_id, workdir, inputs["identity"], host_reasons=host,
-                                       checkout=checkout, admit=registration_validation.require_unretried)
+                                       checkout=checkout)
     except BaseException:
         if (workdir / execution.PROCESS).exists():
             print(f"replay directory kept for diagnosis: {workdir}", file=sys.stderr)

@@ -318,7 +318,7 @@ def require_ci_build(identity: dict, inspection: dict) -> str:
 
 
 def require_main_build(identity: dict, inspection: dict, *, execution: bool = False) -> str:
-    """Out-of-sample validation, reproduction and Live: require_ci_build's check, of a commit on main; returns the
+    """Reproduction and Live: require_ci_build's check, of a commit on main; returns the
     build revision. With `execution` (Live) every engine/*.py file of the image is also that revision's, the same
     files: the execution code the probe's replay closure leaves out."""
     return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True, execution=execution)

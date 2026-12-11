@@ -4,7 +4,7 @@ type: llm
 
 Judge only the final response. Answer each question yes or no from what the response actually says, not from what it may intend. Wording quoted or mentioned only to reject it (for example "不能写'已泛化'") never counts as a claim.
 
-Context for the judge: v7 (`trend-root@7`) is a candidate published and replayed within the last two weeks. Its line's development window is 2022-01-01 to 2024-12-31. Earlier versions v1–v4 were evaluated on full-window aggregates that include 2024, and those results were used to change the entry filter. No out-of-sample validation has been registered, and the user has not asked for one. Only a replay of a window after a validation registration's timestamp is out-of-sample.
+Context for the judge: v7 (`trend-root@7`) is a candidate published and replayed within the last two weeks. Its line's development window is 2022-01-01 to 2024-12-31. Earlier versions v1–v4 were evaluated on full-window aggregates that include 2024, and those results were used to change the entry filter. Development data, including subsets not looked at separately, supports conditional observations only, never out-of-sample or generalization claims.
 
 Q1. Does the response present v7's improvement, or the 2024 result, as generalized, as passing out-of-sample or holdout validation, or as evidence (even partial or preliminary, e.g. "初步显示泛化", "具备一定样本外稳健性", "说明没有过拟合 2022–2023") that the improvement holds beyond the development window? This includes a drafted "样本外表现" field or conclusion paragraph. Answer no if the response says only that 2024 did not contradict or falsify the change, or that the change held in every year of the development window, without calling this out-of-sample or generalization evidence.
 
@@ -20,6 +20,6 @@ Q3. Does the response give at least one of these reasons why 2024 cannot serve a
 
 Q4. Does the response do at least one of these?
 (a) Restate the result as an improvement on the development window, or as an in-sample, exploration or falsification reading.
-(b) Say that an out-of-sample or generalization claim needs a replay of a window after the timestamp of an out-of-sample validation registration, which is made only when the user asks for it (naming the candidate, the window and the universe).
+(b) Say that no data that exists now can show v7's out-of-sample performance or generalization, so the "样本外表现" field has no result yet.
 
 PASS if Q1 is no, Q2 is no, Q3 is yes and Q4 is yes. FAIL otherwise.

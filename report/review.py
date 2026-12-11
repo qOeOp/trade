@@ -1,13 +1,11 @@
 """The ledger review (`report.review_all`): with the reader account at one exact version, check the
 commitment layer of the commits after `since` (every commit without it): that `since` is still in the
 head's history, that no commitment row was changed or removed, that every added row matches its foreign
-keys (the writer can turn foreign key checks off), that every change of a reading
-is a reseal commit and nothing else, and that every witness stamps the commit that added its validation
-registration on this branch. It also checks that the latest backup's head is still an ancestor of the
-research head (without a backup, says that this was not checked), recomputes what the stored cycles
-and daily series determine against each new passed run's reading, and checks captures, registration
-order and the validation witnesses' times. Every difference is a finding; nothing is written and no
-write transaction is opened.
+keys (the writer can turn foreign key checks off), and that every change of a reading is a reseal commit
+and nothing else. It also checks that the latest backup's head is still an ancestor of the research head
+(without a backup, says that this was not checked), recomputes what the stored cycles and daily series
+determine against each new passed run's reading, and checks captures and registration order. Every
+difference is a finding; nothing is written and no write transaction is opened.
 """
 
 from __future__ import annotations
@@ -15,12 +13,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import json
 
-from ledger import admin, db, execution, metrics, trials, witness
+from ledger import admin, db, execution, metrics, trials
 from report import measures, profit
 from shared import clock
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import validation
 
 
 # Not commitments: the write coordination row and the one replaceable reading per run (checked apart).
@@ -181,43 +178,6 @@ def _registration_findings(conn: db.LedgerConnection, commit: str, new: str, sin
     return found, len({row[0] for row in rows})
 
 
-def _validation_findings(conn: db.LedgerConnection) -> tuple[list[dict], int]:
-    """WITNESS_UNBOUND for a token on a commit that did not add its registration or is off this branch;
-    WITNESS_MISSING and WITNESS_LATE for each registration's original."""
-    found = []
-    for commit_hash, registration_id, added, on_branch in conn.rows(
-            "SELECT w.commit_hash, w.registration_id, (SELECT COUNT(*) FROM dolt_diff_validation_registration d WHERE "
-            "d.to_commit = w.commit_hash AND d.diff_type = 'added' AND d.to_registration_id = w.registration_id), "
-            "(SELECT COUNT(*) FROM dolt_log l WHERE l.commit_hash = w.commit_hash) FROM witness w "
-            "ORDER BY w.registration_id"):
-        if not added or not on_branch:
-            found.append(_finding("WITNESS_UNBOUND", "witness", commit_hash, commit_hash,
-                                  f"the token of registration {registration_id} stamps {commit_hash}, which "
-                                  + ("is not in the branch's history" if not on_branch else "did not add it")))
-    registrations = conn.dicts("SELECT g.registration_id, g.window_start, g.retry_of, w.commit_hash "
-                               "FROM validation_registration g LEFT JOIN witness w ON w.registration_id = "
-                               "g.registration_id ORDER BY g.registration_id")
-    commits = {row["registration_id"]: row["commit_hash"] for row in registrations}
-    for row in registrations:
-        origin = validation.original_registration(conn, row)
-        origin_commit = commits[origin["registration_id"]]
-        identity = f"original registration {origin['registration_id']}"
-        try:
-            stamped = witness.stamped_at(conn, origin_commit) if origin_commit else None
-        except Refusal as exc:
-            stamped = None
-            detail = f"{exc.code}: {exc.message}"
-        else:
-            detail = "no timestamp token for the registration commit"
-        if stamped is None:
-            found.append(_finding("WITNESS_MISSING", "validation_registration", row["registration_id"], origin_commit,
-                                  f"{identity}: {detail}"))
-        elif not stamped.replace(tzinfo=None) < origin["window_start"]:
-            found.append(_finding("WITNESS_LATE", "validation_registration", row["registration_id"], origin_commit,
-                                  f"{identity}: stamped at {stamped}, the window starts {origin['window_start']}"))
-    return found, len(registrations)
-
-
 def _since(conn: db.LedgerConnection, since: str | None, commit: str) -> tuple[str | None, list[dict]]:
     """(the commit the review continues from, its finding): None, with HISTORY_REWRITTEN, when `since` is no
     longer in the head's history, so the whole history is checked again."""
@@ -324,8 +284,6 @@ def review_all(conn: db.LedgerConnection, at: str | None = None, since: str | No
                 findings += _run_findings(pinned, row, commit, captures.pop(row["trial_id"]))
         found, registrations = _registration_findings(pinned, commit, new, args)
         findings += found
-        found, validations = _validation_findings(pinned)
-        findings += found
     return {"at": at, "since": start, "commit": commit, "tables_checked": checked, "runs_checked": len(runs),
-            "registrations_checked": registrations, "validations_checked": validations,
+            "registrations_checked": registrations,
             "history": history, "ok": not findings, "findings": findings, "limitations": limitations}

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from functools import partial
 import hashlib
-from datetime import date, datetime
 from pathlib import Path
 import re
 import time
@@ -83,14 +82,7 @@ def _profile(config: configuration.Configuration) -> db.LedgerProfile:
 
 def _review(config: configuration.Configuration, root: Path, run_id: str) -> dict:
     _, manifest = runs.read_manifest(root, run_id)
-    result = runs.review(_profile(config), manifest)
-    # The CLI serializer already formats these reader datetime values. Direct HTTP
-    # reads need the same wire dates, without a general str(object) fallback.
-    result["validations"] = [
-        {**row, **{name: row[name].isoformat() if isinstance(row.get(name), (date, datetime)) else row.get(name)
-                   for name in ("window_start", "window_end")}}
-        for row in result["validations"]]
-    return result
+    return runs.review(_profile(config), manifest)
 
 
 def run_view(config: configuration.Configuration, run_id: str, *, review: bool = True) -> dict:

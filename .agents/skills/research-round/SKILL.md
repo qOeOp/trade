@@ -1,6 +1,6 @@
 ---
 name: research-round
-description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop narrowing the gap to the targets or a change of approach is due, recommending a candidate or planning user-requested validation.
+description: Advances strategy research on a user-selected research line through preregistration, native replay, evidence interpretation and experiment selection. Use when writing strategy source, running or interpreting research, choosing the next hypothesis or parameter grid, when runs stop narrowing the gap to the targets or a change of approach is due, or when recommending a candidate.
 ---
 
 # Research round
@@ -124,7 +124,7 @@ priority judgment.
 Keep iterating within the turn after interpreting results and recording priority. Reports,
 judgments and a due change of approach do not end the loop. Stop only for the user, an authority
 boundary or a line that cannot continue ([changes.md](references/changes.md)). Reaching both targets is no
-stop and raises no validation question: keep working. When the recommended candidate, on its
+stop: keep working. When the recommended candidate, on its
 plateau, meets the annual target in every development year (`dev_years`) and the drawdown target in
 its development MARK drawdown, tell the user once, asking nothing, that the line's closing history
 test (`line history`, research-start) can now judge it; closing is the user's choice.
@@ -194,15 +194,9 @@ and makes no change of approach due.
 - Resolving duty scope or stance: [duty-directory.md](references/duty-directory.md).
 - Authoring a complete report: [report.md](templates/report.md).
 - Runtime, data, contract or execution environment identity changes: [changes.md](references/changes.md).
-- Out-of-sample validation: [validation.md](references/validation.md), only after the user requests
-  it, and only for a candidate its line's closing history test decided meets the targets. Accepting
-  a candidate during research raises no validation question. When the user picks a candidate on the
-  IDE's Line-close history page or after `line close`, read its verdict in `research history`; if it
-  meets the targets, ask once in that reply whether to validate it, proposing that version, a window
-  rule and universe; otherwise say why it cannot be validated. Only a window
-  after the validation registration's timestamp is out-of-sample. Development data, including
-  previously unused subsets, support conditional observations, never independent validation or
-  claims of generalization or absence of overfitting. A Paper run is execution evidence (live fills
-  and timing), never out-of-sample validation.
+
+Development data, including previously unused subsets, support conditional observations, never
+independent validation or claims of generalization or absence of overfitting. A Paper run is
+execution evidence (live fills and timing), never out-of-sample evidence.
 
 The user's return and drawdown targets guide interpretation and priority, not candidate eligibility.

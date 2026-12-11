@@ -344,7 +344,7 @@ class CommandTests(unittest.TestCase):
         leftovers = sorted(path.name for path in self.tmp.iterdir() if path.name.startswith(("market-export-",
                                                                                              "registration-inputs-")))
         self.assertEqual(leftovers, [])  # registration removes its fresh export and membership file
-        self.refused("REGISTRATION_REQUIRED", "replay", "run", *ledger, "--market-day", commit, "--candidate", "fixture@1",
+        self.refused("USAGE_ERROR", "replay", "run", *ledger, "--market-day", commit, "--candidate", "fixture@1",
                      "--", *RUNNER)
         ran = self.ok("replay", "run", *ledger, "--market-day", commit, "--candidate", "fixture@1", "--registration",
                       str(registered["registration_id"]), "--", *RUNNER)
@@ -409,32 +409,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([item["revision"] for item in candidates["candidates"]], [1, 2])
         self.assertEqual(len(candidates["candidates"][1]["attempts"]), 1)
 
-        # Reproduction, out-of-sample registration, witness, recovery, review and export
+        # Reproduction, review and export
         reproduced = self.ok("replay", "reproduce", *ledger, "--trial-id", str(ran["trial_id"]),
                              "--output", str(self.tmp / "reproduce"))
         self.assertTrue(reproduced["fingerprints_match"])
-        registration = ("validation", "registration", *ledger, "--candidate", "fixture@2",
-                        "--window-start", "2030-01-01T00:00:00Z", "--window-end", "2030-02-01T00:00:00Z",
-                        "--universe-rule", "usdt-perp-listed30d-v1", "--design", self.write("design.json", DESIGN),
-                        "--tsa-url", "https://timestamp.example.invalid")
-        undecided = self.refused("HISTORY_UNDECIDED", *registration)  # 20261120-05: no closing history test yet
-        self.assertEqual(undecided["missing"], ["line history"])
-        validation = self.ok(*registration, scenario={"history_decided": True})
-        self.assertEqual(validation["witness"]["status"], "failed")
-        self.assertTrue(validation["next_actions"])
-        self.refused("WINDOW_INVALID", "validation", "registration", *ledger, "--candidate", "fixture@2",
-                     "--window-start", "2030-01-01T00:00:00+01:00", "--window-end", "2030-02-01T00:00:00Z",
-                     "--universe-rule", "usdt-perp-listed30d-v1", "--design", self.write("design2.json", DESIGN))
-        reported = self.ok("validation", "report", *ledger, "--validation", str(validation["registration_id"]))
-        self.assertIsNone(reported["binding"])
-        code, witnessed, err = self.call("ledger", "witness", *ledger, "--tsa-url", "https://timestamp.example.invalid")
-        self.assertIsNotNone(witnessed, err)
-        self.assertEqual((code, witnessed["checked"], len(witnessed["failed"])), (1, 1, 1))
-        self.assertEqual(witnessed["failed"][0]["registration_ids"], [validation["registration_id"]])
-        self.refused("USAGE_ERROR", "ledger", "witness", *ledger, "--tsa-url", "http://timestamp.example.invalid")
-        code, review, _ = self.call("ledger", "review", *ledger)
-        self.assertIn("WITNESS_MISSING", {finding["code"] for finding in review["findings"]})  # the failed witness
-        self.assertEqual(code, 1)
+        _, review, _ = self.call("ledger", "review", *ledger)
         self.assertEqual(review["runs_checked"], 2)
         self.refused("BACKUP_TARGET_UNSET", "ledger", "export", *ledger)
 
