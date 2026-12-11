@@ -814,7 +814,7 @@ class MetricsRecoveryTests(unittest.TestCase):
     def test_the_rows_due_since_the_cut_reach_the_source_by_time_with_the_bars(self):
         session, source, refused, seen, reads = self.recover()
         self.assertIsNone(refused)
-        # A row due at a bucket's end comes before that bucket's bar, stamped BUILD_DELAY_US later.
+        # A kline, stamped 1 ms before its bucket's end (DELAY), comes before a row due at that end.
         expected = sorted([(due, ("row", due)) for due in self.ROWS] + [(end + DELAY, ("bar", end)) for end in self.ENDS])
         self.assertEqual(seen, [step for _, item in expected for step in (item, "released")])
         self.assertEqual(reads, [due - metrics.VISIBLE_NS for due in self.ROWS], "each row read once, by its stamp")

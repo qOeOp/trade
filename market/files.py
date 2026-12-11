@@ -458,6 +458,10 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
     """The rows of one data file (its bytes or its path) that fall in the request, row group by row group; `columns` (by
     default every one) includes those the request filters on."""
     reader = pq.ParquetFile(data if isinstance(data, str) else pa.BufferReader(data))
+    held = reader.schema_arrow.names
+    if absent := [n for n in table.schema.names if n not in held and (columns is None or n in columns)]:
+        raise refuse("CHECK_FAILED", f"a market file lacks its table's columns {absent} (an earlier version's file or a damaged one)",
+                     missing=tuple(absent))
     names = sorted(set(symbols)) if symbols is not None else None
     wanted = pa.array(names, STRING) if names is not None else None
     for group in range(reader.num_row_groups):
@@ -469,15 +473,7 @@ def file_batches(data: pa.Buffer | str, table: Table, symbols: list[str] | None 
             stats = reader.metadata.row_group(group).column(reader.schema_arrow.get_field_index("symbol")).statistics
             if stats is not None and stats.has_min_max and not any(stats.min <= name <= stats.max for name in names):
                 continue
-        held = reader.schema_arrow.names
         batch = reader.read_row_group(group, columns=None if columns is None else [n for n in columns if n in held])
-        # A nullable column the file predates (added to the table after the file was written) reads as null.
-        absent = [field for field in table.schema if field.nullable and field.name not in held
-                  and (columns is None or field.name in columns)]
-        if absent:
-            for field in absent:
-                batch = batch.append_column(field, pa.nulls(batch.num_rows, field.type))
-            batch = batch.select([name for name in (columns or table.schema.names) if name in batch.schema.names])
         keep = None
         if start_ms is not None or end_ms is not None:
             times = _times(table, batch.column(table.time))
