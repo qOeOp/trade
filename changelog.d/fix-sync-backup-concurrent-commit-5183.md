@@ -1,0 +1,1 @@
+- Ledger (fix): `ledger export` and the Paper backup accept a backup whose head is newer than the head read before the sync when that head is in its history, and `ledger export` reports the backup's head as `ledger_commit`; a commit landing during the sync no longer refuses a valid backup with DOLT_BACKUP. A backup whose history lacks the head read is still refused (#5183).

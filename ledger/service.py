@@ -429,7 +429,7 @@ def _back_up_paper(synced: dict) -> None:
         if synced.get(PAPER) == head:
             return
         if admin.backup_head(target) != head:
-            admin.sync_backup(profile, target, head)
+            head = admin.sync_backup(profile, target, head)
             first_run.log(f"synced the Paper backup to {head}")
         synced[PAPER] = head
     except Refusal as exc:
