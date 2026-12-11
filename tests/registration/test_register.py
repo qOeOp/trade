@@ -13,7 +13,7 @@ from shared.errors import Refusal
 from registration import precheck, register
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
-from tests.registration.world import ACCOUNT, DAY, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
+from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
 
 OTHER_DIGEST = "sha256:" + "c" * 64
@@ -47,7 +47,7 @@ class RegisterTests(unittest.TestCase):
 
     def derived(self, **overrides) -> dict:
         body = self.world.body([self.child["candidate"]], {self.child["candidate"]: self.child_review},
-                               duties=["G3"])
+                               duties=["G3"], control_trial_id=overrides.pop("control_trial_id", None))
         body.update(overrides)
         return body
 
@@ -152,9 +152,12 @@ class RegisterTests(unittest.TestCase):
             [{"slice": "made_up", "measure": "unit_return", "direction": "up", "duty": "G3", "reason": "r"}],
             [{"slice": None, "measure": None, "direction": "down", "duty": "G3", "reason": " "}],
             [{"slice": None, "measure": "made_up", "direction": "down", "duty": "G3", "reason": "no slice"}],
+            [{"slice": None, "measure": "win_rate", "direction": "down", "duty": "G3", "reason": "no slice"}],
+            [{"slice": None, "measure": None, "direction": "down", "duty": "G3", "reason": "no slice measures it"}],
         ]
         expected = [None, "a measure of capital_scaled: down_month_notional, ", "null or a catalogue slice: ", None,
-                    "null or a catalogue measure: account, added_net, "]
+                    "null or a catalogue measure: account, added_net, ", "the catalogue slice that holds the measure",
+                    "a slice that measures G3: capital_scaled"]
         for mechanism, start in zip(predictions, expected, strict=True):
             body = self.derived()
             body["prediction"]["mechanism"] = mechanism
@@ -168,10 +171,9 @@ class RegisterTests(unittest.TestCase):
         root["prediction"]["mechanism"] = [{"slice": "made_up", "measure": "unit_return", "direction": "up",
                                             "duty": "B1", "reason": "r"}]
         self.assertEqual(self.code(root), "PREDICTION_INVALID")
-        without_slice = self.derived()
-        without_slice["prediction"]["mechanism"] = [{"slice": None, "measure": None, "direction": "down",
-                                                     "duty": "G3", "reason": "no slice measures queue position"}]
-        self.assertFalse(self.world.register(without_slice)["replayed"])
+        with self.body_first():
+            self.assertEqual(self.code(self.derived(comparison=dict(DESIGN))), "REGISTRATION_INVALID",
+                             "a comparison design needs a control")
 
     def test_a_changed_duty_needs_a_prediction_beyond_counting_measures(self):
         """A threshold change moves cycles, turnover and entry orders mechanically, so a duty predicted only on

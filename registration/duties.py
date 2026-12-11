@@ -5,7 +5,7 @@ registration names the duties its one change touches (`changed_duties`) and pred
 on a fixed attribution slice. The catalogue is shared by registration checks and both reports, so
 a prediction can only name what the reports measure. The duties a change touches are the header lines it
 edits (`header_changes`). Registration checks a body's changed duties, predictions and header lines against them
-(`check_duties`, `check_prediction`, `check_header`).
+(`check_duties`, `check_prediction`, `check_slices`, `check_header`).
 """
 
 from __future__ import annotations
@@ -118,6 +118,26 @@ def check_prediction(body: Mapping, root: bool) -> None:
         raise refuse("PREDICTION_INVALID", "changed duties without a prediction: " + ", ".join(unpredicted),
                      missing=tuple(unpredicted))
     _check_counting(body["prediction"]["mechanism"], changed, every)
+
+
+def check_slices(body: Mapping) -> None:
+    """A prediction without a slice names no measure and a duty no catalogue slice measures. Checked when a
+    registration is written, not when a stored one is bound again."""
+    measured: dict[str, list[str]] = {}
+    for item in measure_catalogue()["slices"]:
+        for duty in item["duties"]:
+            measured.setdefault(duty, []).append(item["id"])
+    for index, item in enumerate(body["prediction"]["mechanism"]):
+        where = f"prediction.mechanism[{index}]"
+        if item["slice"] is not None:
+            continue
+        if item["measure"] is not None:
+            raise refuse("PREDICTION_INVALID", f"{where} names measure {item['measure']} without its slice",
+                         missing=(where,), expected="the catalogue slice that holds the measure")
+        if item["duty"] in measured:
+            raise refuse("PREDICTION_INVALID", f"{where} has no slice, but catalogue slices measure duty "
+                                               f"{item['duty']}", missing=(where,),
+                         expected=f"a slice that measures {item['duty']}: " + ", ".join(measured[item["duty"]]))
 
 
 def _check_counting(mechanism: list, changed: set[str], every: frozenset[str]) -> None:

@@ -17,7 +17,7 @@ from shared.refusals import refuse
 from shared.errors import Refusal
 from registration import availability, duties, precheck, register
 from replay import entry, reproduce
-from report import candidates, comparison, graph, measures, runs, seams, single, status
+from report import attribution, candidates, comparison, graph, measures, runs, seams, single, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP
 from tests.registration.world import OUTCOMES, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import ReplayWorld, registered_grid
@@ -64,8 +64,7 @@ class ReportTests(unittest.TestCase):
         mechanism = [{"slice": "trade_structure", "measure": "win_rate", "direction": "up", "duty": "F3",
                       "reason": "a wider stop is hit less often"},
                      {"slice": "by_period", "measure": "months_won_share", "direction": "down", "duty": "F3",
-                      "reason": "fixture"},
-                     {"slice": None, "measure": None, "direction": "up", "duty": "F3", "reason": "no slice measures it"}]
+                      "reason": "fixture"}]
         body = world.body([cls.child_ref], {cls.child_ref: world.prechecked(child["source"])},
                           control_trial_id=cls.control["trial_id"], duties=["F3"],
                           prediction={"mechanism": mechanism, "outcomes": dict(OUTCOMES)})
@@ -375,7 +374,7 @@ class ReportTests(unittest.TestCase):
         pairs = found["attribution"]["slices"]["trade_pairs"]["measures"]
         self.assertEqual(pairs["matched_share"]["difference"], 1.0, "the same single trade on both sides")
         predictions = found["attribution"]["predictions"]
-        self.assertEqual([item["same_sign"] for item in predictions], [False, False, None],
+        self.assertEqual([item["same_sign"] for item in predictions], [False, False],
                          "an unchanged measure is no change in the predicted direction")
         self.assertTrue(predictions[0]["reason"] is None and predictions[0]["observed"] == 0.0)
         months = found["attribution"]["slices"]["by_period"]["measures"]["months_won_share"]
@@ -383,7 +382,10 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((predictions[1]["observed"], predictions[1]["observed_as"]), (1.0, "pairwise"),
                          "a measure the comparison defines is checked against the comparison's own value")
         self.assertEqual(predictions[0]["observed_as"], "difference")
-        self.assertTrue(predictions[2]["reason"].startswith("NO_SLICE"))
+        stored = {"prediction": {"mechanism": [{"slice": None, "measure": None, "direction": "up", "duty": "F3",
+                                                "reason": "no slice measures it"}]}}
+        self.assertTrue(attribution.predictions(stored, {})[0]["reason"].startswith("NO_SLICE"),
+                        "a prediction stored without a slice is reported, not checked")
         again = comparison.compare(self.profile, self.child_registration, self.candidate["trial_id"])
         self.assertEqual(again["evidence"], evidence, "recomputed from stored rows and the locked seed")
 

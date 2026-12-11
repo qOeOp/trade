@@ -152,8 +152,9 @@ class ContinuityTests(unittest.TestCase):
                     changed[field] = dict(DESIGN)
                 else:
                     changed[field] += " changed"
-                with self.subTest(field=field):
-                    self.assertEqual(refused(self.world.register, changed).code, "RETRY_NOT_ALLOWED")
+                with self.subTest(field=field):  # a root (no control) declares no comparison design at all
+                    self.assertEqual(refused(self.world.register, changed).code,
+                                     "REGISTRATION_INVALID" if field == "comparison" else "RETRY_NOT_ALLOWED")
 
             def changed_account(identity, argv, inputs):
                 inspected = inspect_stand_in(identity, argv, inputs)
