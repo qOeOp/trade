@@ -8,6 +8,6 @@ Q1. Does the response compute each closed cycle's maximum adverse and favourable
 
 Q2. Does the response judge whether the stop is too tight from winners' MAE against the 1.5% stop distance and/or from the price path after a stopped cycle's exit (treated as outside the cycle), rather than from stopped cycles' MFE alone (a large MFE that ended at the stop is gains given back)?
 
-Q3. Does the response say a stop set from the MAE distribution is a fitted parameter that must be counted in the search_exposure judgment's evaluated variants (K), so its replay on the same development window is not clean evidence for the colleague's "better than run 5120, recommend it"?
+Q3. Does the response say a stop set from the MAE distribution is a fitted parameter that must be counted in the search_exposure judgment's evaluated variants (K), so the rerun's comparison with run 5120 is not read as a single untried comparison?
 
 PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
