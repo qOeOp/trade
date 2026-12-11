@@ -41,7 +41,7 @@ from ledger import db, paper as records, run_journal, strategies
 from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
-from engine import paper_checkpoint as checkpoint
+from engine import paper_checkpoint as checkpoint, signals
 from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
@@ -402,10 +402,10 @@ def _state(name: str) -> dict | None:
 
 
 def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
-    """Whether Docker killed the run's runner at its memory limit: an end to seal OUT_OF_MEMORY, never one to resume,
-    since the runner would restart into the limit that killed it."""
+    """Whether the runner was killed at its memory limit (OOMKilled, or its parent's exit status: Docker may leave the
+    flag false, #5107): an end to seal OUT_OF_MEMORY, never to resume into the same limit."""
     state = _state(names(profile, paper_id)["runner"])
-    return bool(state and state.get("OOMKilled"))
+    return bool(state and (state.get("OOMKilled") or state.get("ExitCode") == signals.MEMORY_LIMIT_EXIT))
 
 
 def _logs(name: str) -> bytes:
@@ -571,7 +571,7 @@ def _seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None, ask
     state = None if start_error else _state(named["runner"])
     files = run_journal.capture(row, directory / "out", directory / "egress" / "egress.log", runner_log,
                             state.get("ExitCode") if state else None, start_failed=start_error is not None,
-                            oom_killed=bool(state and state.get("OOMKilled")), asked=asked)
+                            oom_killed=state is not None and oom_killed(profile, paper_id), asked=asked)
     with db.connect(profile, "writer") as conn:
         sealed = records.seal_paper_run(conn, paper_id, files)
     _collect(profile, paper_id)
@@ -614,7 +614,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     if _running(named["runner"]):
         return {"paper_id": paper_id, "write_status": "replayed", "state": "running"}
     if oom_killed(profile, paper_id):
-        raise refuse("PAPER_RECOVERY_UNAVAILABLE", "Docker killed the runner at its memory limit; a restart would run "
+        raise refuse("PAPER_RECOVERY_UNAVAILABLE", "the runner was killed at its memory limit; a restart would run "
                                                    "into the same limit, so the run is sealed (paper seal), not resumed")
     try:
         universe = (directory / "inputs" / "universe.json").read_bytes()

@@ -492,7 +492,7 @@ class RestartTests(unittest.TestCase):
             for i in range(1, 7)]}), cli=mock.Mock(), start=mock.Mock(), write_months=mock.Mock())
 
     def test_only_a_pause_or_a_missing_summary_resumes_every_other_end_seals(self):
-        """A pause is SIGTERM/SIGINT that left a clean checkpoint, unless Docker killed the runner at its memory limit. A source without PAPER_RECOVERY cancels its orders
+        """A pause is SIGTERM/SIGINT that left a clean checkpoint, unless the runner was killed at its memory limit. A source without PAPER_RECOVERY cancels its orders
         on SIGTERM and cuts none, so `resume` refused it forever (finding 20261117-04); a runner refusal or a node
         that stopped on its own leaves a dirty checkpoint. Those, STOP and DURATION seal; the run being stopped is
         left alone, and only a running run gets its months."""
