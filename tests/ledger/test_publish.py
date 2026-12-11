@@ -51,6 +51,10 @@ class PublishTests(unittest.TestCase):
     def head(self) -> str:
         return self.service.sql(self.profile, "SELECT hash FROM dolt_branches WHERE name = 'main'")[0][0]
 
+    def published_state(self) -> dict:
+        with db.connect(self.profile, "reader") as conn:
+            return publish.state(conn)
+
     def clone(self) -> tuple[Path, dict]:
         home = tempdir(self.addCleanup, prefix="cl-", dir="/tmp")
         environment = {**os.environ, "DOLT_ROOT_PATH": str(home)}
@@ -221,11 +225,11 @@ class PublishTests(unittest.TestCase):
     def test_the_service_publishes_what_writes_left_through_failed_rounds(self):
         publish.set_remote(self.profile, self.url)
         self.write("first")
-        self.assertIsNone(publish.state(self.profile)["behind_seconds"], "origin holds no branch yet")
+        self.assertIsNone(self.published_state()["behind_seconds"], "origin holds no branch yet")
         publish.publish(self.profile)
         self.write("second")
         self.write("third")
-        behind = publish.state(self.profile)
+        behind = self.published_state()
         self.assertEqual((behind["unpublished"], behind["diverged"]), (True, False))
         self.assertLess(behind["behind_seconds"], 300, "the age of the oldest commit origin lacks")
         self.assertNotEqual(self.remote_head(), self.head())
@@ -250,7 +254,7 @@ class PublishTests(unittest.TestCase):
             stop.set()
             keeper.join(30)
         self.assertEqual(self.remote_head(), self.head(), "published by no command at all")
-        current = publish.state(self.profile)
+        current = self.published_state()
         self.assertEqual((current["unpublished"], current["behind_seconds"], current["diverged"]), (False, None, False))
 
     def test_a_read_only_copy_is_never_published_by_the_service(self):
@@ -270,7 +274,7 @@ class PublishTests(unittest.TestCase):
             subprocess.run([BINARY, *arguments], cwd=copy, env=environment, check=True, capture_output=True)
         self.write("second")
         self.assertEqual(refused(publish.publish, self.profile).code, "PUBLISH_REJECTED")
-        found = publish.state(self.profile)
+        found = self.published_state()
         self.assertEqual((found["unpublished"], found["behind_seconds"], found["diverged"]), (True, None, True))
 
     def test_an_origin_fetched_ahead_of_the_branch_is_neither_diverged_nor_unpublished(self):
@@ -283,7 +287,7 @@ class PublishTests(unittest.TestCase):
                           ("push", "origin", db.BRANCH)):
             subprocess.run([BINARY, *arguments], cwd=copy, env=environment, check=True, capture_output=True)
         self.service.sql(self.profile, f"CALL DOLT_FETCH('origin', '{db.BRANCH}')")
-        found = publish.state(self.profile)
+        found = self.published_state()
         self.assertNotEqual(self.remote_head(), self.head(), "origin is ahead of the branch")
         self.assertEqual((found["unpublished"], found["behind_seconds"], found["diverged"]), (False, None, False))
 

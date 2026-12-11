@@ -15,7 +15,7 @@ import textwrap
 import unittest
 from unittest import mock
 
-from cli import ledger_commands
+from ledger import control
 from shared.refusals import refuse
 from tests.helpers import refused
 
@@ -31,9 +31,9 @@ class FailedStartTests(unittest.TestCase):
             raise refuse("LEDGER_START", "the Dolt service did not accept connections in time or exited")
 
         stderr = io.StringIO()
-        with mock.patch.object(ledger_commands, "ledger_init", side_effect=failed), \
+        with mock.patch.object(control, "init", side_effect=failed), \
                 contextlib.redirect_stderr(stderr):
-            caught = refused(ledger_commands.ledger_temp, str(root))
+            caught = refused(control.temp, str(root))
         self.assertEqual(caught.code, "LEDGER_START")
         self.assertFalse(root.exists())
         shown = stderr.getvalue()
@@ -43,13 +43,13 @@ class FailedStartTests(unittest.TestCase):
 
 
 
-# A child runs `ledger temp`, whose stand-in for ledger_init has "started" a service (its service.json and pid
+# A child runs `ledger temp`, whose stand-in for init has "started" a service (its service.json and pid
 # file in place, no profile yet) and is then sent SIGTERM; the stand-in for stop_service records its call.
 TERMINATED = textwrap.dedent("""
     import os, signal, sys
     from pathlib import Path
     from unittest import mock
-    from cli import ledger_commands
+    from ledger import control
 
     root, marker = Path(sys.argv[1]), Path(sys.argv[2])
 
@@ -64,9 +64,9 @@ TERMINATED = textwrap.dedent("""
         marker.write_text(str(service_root))
         return {"running": False}
 
-    with mock.patch.object(ledger_commands, "ledger_init", side_effect=started), \\
-            mock.patch.object(ledger_commands.server, "stop_service", side_effect=stopped):
-        ledger_commands.ledger_temp(str(root))
+    with mock.patch.object(control, "init", side_effect=started), \\
+            mock.patch.object(control.server, "stop_service", side_effect=stopped):
+        control.temp(str(root))
 """)
 
 

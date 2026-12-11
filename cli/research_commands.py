@@ -9,8 +9,7 @@ from pathlib import Path
 from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OP_ID, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, _count,
                         _json_file, _regular_file, _utc_time, command, market_day, one_of, option, refusal_json,
                         research_profile)
-from cli.ledger_commands import ledger_export
-from ledger import db, lines
+from ledger import admin, db, lines
 from shared import profiles
 from shared.errors import Refusal
 from shared.refusals import refuse
@@ -90,13 +89,12 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     stands whatever the sync does: a refused sync is reported as backup_failed, and `ledger review` reports the
     backup as behind until a sync succeeds."""
     from report import history as report_history
-    with db.connect(profile, "reader") as conn:
-        own = str(lines.read_line(conn, line)["market_day"])  # where `line history` runs by default (#4549)
-    closed = lines.close_line(profile, line, summary, report_history.market_days(market, own), report_history.qualified)
+    closed = lines.close_line(profile, line, summary, lambda own: report_history.market_days(market, own),
+                              report_history.qualified)
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:
-        synced = ledger_export(profile)
+        synced = admin.export(profile)
     except Refusal as exc:
         return {**closed, "backup": None, "backup_failed": refusal_json(exc)}
     return {**closed, "backup": {"ledger_commit": synced["ledger_commit"], "backup_path": synced["backup_path"]}}

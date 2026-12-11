@@ -113,29 +113,28 @@ def where(profile: db.LedgerProfile) -> dict:
     return {"remote": url[0][0] if url else None, "head": head, "tracked": tracked, "line": ledger}
 
 
-def state(profile: db.LedgerProfile) -> dict:
-    """Where the database is published and whether origin's last known head differs from the local branch, for a
-    reader (local reads only; no network). A version's database lists no remotes (measured), so this reads the
+def state(conn: db.LedgerConnection) -> dict:
+    """Where the database is published and whether origin's last known head differs from the local branch, on a
+    reader's branch connection (local reads only; no network). A version's database lists no remotes (measured), so this reads the
     branch. It is unpublished when origin lacks a local commit: an origin ahead of the local branch holds them all (a
     mirror between its fetch and its fast-forward). Then `behind_seconds` is the age of the oldest commit origin
     lacks (None when origin holds no branch) and `diverged` says origin's head is not an ancestor of the local one:
     its history changed elsewhere, which a retry cannot settle. All of it derives from the two heads."""
-    with db.connect(profile, "reader") as conn:
-        found = conn.rows("SELECT url FROM dolt_remotes WHERE name = %s", (server.REMOTE,))
-        if not found:
-            return {"remote": None, "unpublished": False, "behind_seconds": None, "diverged": False}
-        local = conn.rows("SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
-        remote = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (TRACKING,))
-        unpublished, behind, diverged = list(local) != list(remote), None, False
-        if unpublished and remote:
-            with conn.raw.cursor() as cursor:
-                if _ancestor(cursor, local[0][0], remote[0][0]):
-                    unpublished = False
-                else:
-                    diverged = not _ancestor(cursor, remote[0][0], local[0][0])
-            if unpublished and not diverged:
-                behind = conn.rows("SELECT TIMESTAMPDIFF(SECOND, MIN(date), UTC_TIMESTAMP()) FROM dolt_log(%s)",
-                                   (f"{remote[0][0]}..{local[0][0]}",))[0][0]
+    found = conn.rows("SELECT url FROM dolt_remotes WHERE name = %s", (server.REMOTE,))
+    if not found:
+        return {"remote": None, "unpublished": False, "behind_seconds": None, "diverged": False}
+    local = conn.rows("SELECT hash FROM dolt_branches WHERE name = %s", (db.BRANCH,))
+    remote = conn.rows("SELECT hash FROM dolt_remote_branches WHERE name = %s", (TRACKING,))
+    unpublished, behind, diverged = list(local) != list(remote), None, False
+    if unpublished and remote:
+        with conn.raw.cursor() as cursor:
+            if _ancestor(cursor, local[0][0], remote[0][0]):
+                unpublished = False
+            else:
+                diverged = not _ancestor(cursor, remote[0][0], local[0][0])
+        if unpublished and not diverged:
+            behind = conn.rows("SELECT TIMESTAMPDIFF(SECOND, MIN(date), UTC_TIMESTAMP()) FROM dolt_log(%s)",
+                               (f"{remote[0][0]}..{local[0][0]}",))[0][0]
     return {"remote": found[0][0], "unpublished": unpublished, "behind_seconds": behind, "diverged": diverged}
 
 
@@ -261,7 +260,8 @@ def _push(cursor, profile: db.LedgerProfile, url: str, ref: str, force: bool = F
 
 
 def unpublished(profile: db.LedgerProfile) -> bool:
-    return state(profile)["unpublished"]
+    with db.connect(profile, "reader") as conn:
+        return state(conn)["unpublished"]
 
 
 def _remote_head(cursor) -> str | None:

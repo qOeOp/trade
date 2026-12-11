@@ -3,206 +3,25 @@ publish, mirror, sync)."""
 
 from __future__ import annotations
 
-from decimal import Decimal
-import os
 from pathlib import Path
-import re
-import secrets
-import shutil
-import signal
-import sys
-import tempfile
-import threading
-
-import pymysql
 
 from cli.common import AT, LEDGER, command, option, research_profile
-from ledger import admin, db, server, witness
+from ledger import admin, control, db, sql, witness
 from ledger import publish as publication
-from shared import paths, profiles
-from shared.errors import Refusal
+from shared import profiles
 from shared.refusals import refuse
 
 
 NOUNS = {"ledger": "the research ledger"}
 
 
-# `ledger sql` statement kinds: reads only. The reader account on a pinned revision database is the
-# write boundary; this first-word check keeps statements such as SET PERSIST off the reader path (any
-# account could run it on Dolt 2.4.2; 2.7.2 asks for SUPER, measured 2026-11-11), and nothing inside a
-# read is scanned for keywords.
-READ_FIRST = ("SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH", "TABLE", "VALUES")
-
-
-def ledger_init(name: str, kind: profiles.Kind, service_root: Path, backup_root: Path | None = None,
-                holds: str = "research") -> dict:
-    """ledger init: a new research ledger or Paper database profile (database = the profile name with - as
-    _), its accounts and branch grant; administration happens only here."""
-    database = name.replace("-", "_") if isinstance(name, str) else name
-    created = db.init(name, database, Path(service_root), kind, backup_root, holds=holds)
-    profile = created["profile"]
-    with db.read_as_of(profile) as conn:  # refuses SCHEMA_MISMATCH on any other schema version
-        head = conn.rows("SELECT seq, op_id FROM ledger_head WHERE singleton = 1")
-        commit = conn.resolved_commit
-    if [tuple(row) for row in head] != [(0, "schema")]:
-        raise refuse("LEDGER_CORRUPT", f"ledger {name} does not read back as initialized", missing=(name,))
-    accounts = (server.service_config(profile.service_root) or {}).get("databases", {}).get(profile.database, {})
-    return {"profile": str(profiles.home() / f"{name}.json"), "name": name, "database": profile.database,
-            "kind": profile.kind, "holds": profile.holds, "service_root": str(profile.service_root),
-            "accounts": {role: accounts.get(role, {}).get("user") for role in db.ROLES},
-            "branch_grant": created["branch_grant"], "schema_version": created["schema_version"],
-            "ledger_commit": commit}
-
-
-def ledger_service(profile: db.LedgerProfile, action: str) -> dict:
-    """ledger service start | stop | status."""
-    config = server.service_config(profile.service_root)
-    if action == "stop":
-        if config is None:
-            return {"action": action, "running": False}
-        return {"action": action, "running": server.stop_service(profile.service_root)["running"]}
-    if action == "start" and (config is None or profile.database not in config.get("databases", {})):
-        raise refuse("LEDGER_NOT_INITIALIZED", f"{profile.service_root} holds no initialized ledger {profile.database}",
-                     missing=(profile.database,))
-    if action == "start":
-        assert config is not None  # refused above
-        started = server.start_service(profile.service_root)
-        try:
-            with db.read_as_of(profile) as conn:
-                commit = conn.resolved_commit
-        except Refusal as exc:
-            if not server.managed(config):
-                server.stop_service(profile.service_root)
-            raise refuse("SERVICE_START_FAILED", f"the service started but the ledger is not readable ({exc.code})",
-                         missing=(profile.database,)) from exc
-        return {"action": action, "running": True, "pid": started.get("pid"), "address": server.address(config),
-                "branch": db.BRANCH, "ledger_commit": commit}
-    address = server.address(config) if config is not None else None
-    try:
-        with db.read_as_of(profile) as conn:
-            commit = conn.resolved_commit
-        published = publication.state(profile)
-    except Refusal:
-        return {"action": action, "running": False, "address": address}
-    return {"action": action, "running": True, "pid": server.server_pid(profile.service_root),
-            "address": address, "branch": db.BRANCH, "ledger_commit": commit, **published}
-
-
-LOG_TAIL = 40  # lines of a failed temporary service's log kept on stderr
-
-
-def _terminated(received, frame) -> None:
-    """SIGTERM out through `ledger temp`'s cleanup, as SIGINT goes; a second one must not interrupt that cleanup."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    raise SystemExit(128 + received)
-
-
-def ledger_temp(root: str | None) -> dict:
-    """ledger temp: an isolated temporary ledger under the temporary root, with its own profile file,
-    database name, port and service; later commands name it with --ledger <profile>."""
-    token = secrets.token_hex(4)
-    given = Path(root) if root else Path(tempfile.gettempdir()) / f"ledger-{token}"
-    root_path = paths.temporary_path(given, require_new=True)
-    name = f"temp-{token}"
-    root_path.mkdir(mode=0o700, parents=True)
-    previous = os.environ.get("TRADE_LEDGER_HOME")
-    os.environ["TRADE_LEDGER_HOME"] = str(root_path)  # the profile file is written into the new root
-    # Until the profile file names the service, only this command can stop it (#4209); a handler can be set
-    # only on the main thread.
-    main = threading.current_thread() is threading.main_thread()
-    handler = signal.signal(signal.SIGTERM, _terminated) if main else None
-    try:
-        created = ledger_init(name, "temporary", root_path / "s")
-    except BaseException:
-        if (root_path / "s" / "service.json").exists():
-            server.stop_service(root_path / "s")
-        log = root_path / "s" / "server.log"
-        if log.is_file():  # the log a failed start pointed to goes with the root: its end goes to stderr first
-            tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-LOG_TAIL:]
-            print(f"ledger temp: the end of {log}, removed with its temporary root:", *tail, sep="\n",
-                  file=sys.stderr)
-        shutil.rmtree(root_path, ignore_errors=True)
-        raise
-    finally:
-        if main:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL if handler is None else handler)
-        if previous is None:
-            os.environ.pop("TRADE_LEDGER_HOME", None)
-        else:
-            os.environ["TRADE_LEDGER_HOME"] = previous
-    profile = db.profile(created["profile"])
-    status = ledger_service(profile, "status")
-    return {"profile": created["profile"], "root": str(root_path), "address": status.get("address"),
-            "accounts": created["accounts"], "ledger_commit": status.get("ledger_commit") or created["ledger_commit"]}
-
-
-# Strings, quoted names and comments in one left-to-right pass, as the server lexes them: whichever starts
-# first owns the text to its end, so a quote inside a comment or a comment marker inside a string hides
-# nothing from the check.
-LEXEMES = re.compile(r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.)*\"|`[^`]*`|--[^\n]*|#[^\n]*|/\*.*?\*/", re.S)
-
-
-# Dolt executes the body of a /*! */ comment (measured: `/*!SET PERSIST max_connections = */ (SELECT 7)` sets it
-# on 2.4.2; on 2.7.2 a reader gets the SET's privilege error, 2026-11-11), and /*+ */ carries optimizer hints; neither is a comment to it, so neither is accepted anywhere
-# outside a string.
-EXECUTABLE_COMMENT = re.compile(r"/\*[!+]")
-
-
-SERVER_FILES = {"OUTFILE", "DUMPFILE", "LOAD_FILE"}  # server file writes and reads; the service config refuses them too
-
-
-def _statement_words(query: str) -> tuple[str, list[str], bool]:
-    executable = False
-
-    def blank(lexeme: re.Match) -> str:
-        nonlocal executable
-        if lexeme.group()[0] in "-#/" and EXECUTABLE_COMMENT.search(lexeme.group()):
-            executable = True
-        return " "
-
-    stripped = LEXEMES.sub(blank, query)
-    executable = executable or bool(EXECUTABLE_COMMENT.search(stripped))  # an unclosed /*! is no comment either
-    return stripped, re.findall(r"[A-Za-z_]+", stripped.upper()), executable
-
-
 def ledger_sql(args) -> dict:
     """ledger sql: one read statement with the reader account, pinned to an exact version."""
-    query, at = args.query, args.at
-    stripped, words, executable = _statement_words(query or "")
-    body = stripped.strip().rstrip(";").strip()
-    if not words or words[0] not in READ_FIRST or ";" in body or executable:
-        raise refuse("WRITE_VIA_SQL", "only one " + ", ".join(READ_FIRST) + " statement is accepted",
-                     expected="a single read statement")
-    if SERVER_FILES.intersection(words):
-        raise refuse("WRITE_VIA_SQL", "INTO OUTFILE, INTO DUMPFILE and LOAD_FILE reach server files and are not accepted",
-                     expected="a single read statement")
-    with db.read_as_of(research_profile(args), at) as conn:
-        if words[0] == "EXPLAIN":
-            # Dolt sends unavailable plan estimates as literal NULL in numeric fields (2.4.2; 2.7.2 too, 2026-11-11).
-            # Scope the compatibility decoding to this read connection's EXPLAIN result.
-            conn.raw.decoders = {
-                kind: (lambda value, convert=convert: None if value == "NULL" else convert(value))
-                if convert in (int, float, Decimal) else convert
-                for kind, convert in conn.raw.decoders.items()}
-        with conn.raw.cursor() as cursor:
-            try:
-                cursor.execute(query.strip().rstrip(";"))
-            except pymysql.MySQLError as exc:
-                raise db.sql_error(exc, statement=True) from exc
-            columns = [column[0] for column in cursor.description or ()]
-            found = [list(row) for row in cursor.fetchall()]
-        return {"at": at, "ledger_commit": conn.resolved_commit, "columns": columns, "rows": found}
+    return sql.read(research_profile(args), args.query, args.at)
 
 
-def ledger_export(profile: db.LedgerProfile) -> dict:
-    """ledger export: the incremental full-history backup sync to the profile's backup directory."""
-    if profile.backup_root is None:
-        raise refuse("BACKUP_TARGET_UNSET", f"profile {profile.name} declares no backup directory", missing=("backup",))
-    return admin.back_up(profile, Path(profile.backup_root))
-
-
-def _ledger_init(args):
-    return ledger_init(args.name, args.kind, args.service_root, args.backup_root, args.holds)
+def ledger_init(args):
+    return control.init(args.name, args.kind, args.service_root, args.backup_root, args.holds)
 
 
 SERVICE_PORT = 13330
@@ -212,7 +31,7 @@ SERVICE_OPTIONS = {"start": ("ledger",), "stop": ("ledger",), "status": ("ledger
                            "readers", "controllers", "setup")}
 
 
-def _ledger_service(args):
+def ledger_service(args):
     from ledger import service
     unread = [name for names in SERVICE_OPTIONS.values() for name in names
               if name not in SERVICE_OPTIONS[args.action] and getattr(args, name) is not None]
@@ -226,7 +45,8 @@ def _ledger_service(args):
             raise refuse("USAGE_ERROR", "ledger service run needs --service-root, --data-dir and --backup-root")
         return service.run(args.service_root, args.data_dir, args.backup_root, args.credentials, args.research_origin,
                            SERVICE_PORT if args.port is None else args.port, args.readers, args.setup, args.controllers)
-    return ledger_service(db.profile(args.ledger, holds=None), args.action)  # a profile of either content
+    profile = db.profile(args.ledger, holds=None)  # a profile of either content
+    return {"start": control.start, "stop": control.stop, "status": control.status}[args.action](profile)
 
 
 def ledger_mirror(args):
@@ -240,8 +60,8 @@ def ledger_sync(args):
     return replica.sync(research_profile(args))
 
 
-def _ledger_temp(args):
-    return ledger_temp(args.root)
+def ledger_temp(args):
+    return control.temp(args.root)
 
 
 def ledger_witness(args):
@@ -260,8 +80,8 @@ def ledger_review(args):
     return found, 0 if found["ok"] else 1
 
 
-def _ledger_export(args):
-    return ledger_export(research_profile(args))
+def ledger_export(args):
+    return admin.export(research_profile(args))
 
 
 def ledger_publish(args):
@@ -274,7 +94,7 @@ def ledger_publish(args):
 
 
 COMMANDS = [
-    command(_ledger_init, "ledger", "init", "initialize a new research ledger or Paper database profile", (
+    command(ledger_init, "ledger", "init", "initialize a new research ledger or Paper database profile", (
         "the profile directory; a Dolt 2.7.2 binary (RESEARCH_DOLT_BINARY or PATH); ledger/schema.sql, or "
         "ledger/paper.sql with --holds paper",
         "the database (--name with - as _), its writer and reader accounts and the schema commit; the Dolt "
@@ -292,7 +112,7 @@ COMMANDS = [
                      "records, never published, never active)"),
          option("--service-root", required=True, type=Path, help="directory of the Dolt service"),
          option("--backup-root", type=Path, help="dolt_backup directory (required for --kind active)")),
-    command(_ledger_service, "ledger", "service", "start, stop or read the ledger's database service; run it under compose",
+    command(ledger_service, "ledger", "service", "start, stop or read the ledger's database service; run it under compose",
          (
         "the service's service.json; start, status and check read the research branch head (reader); run reads its "
         "arguments, the DoltHub key directory and the ledger's public copy",
@@ -357,7 +177,7 @@ COMMANDS = [
         "fetches origin, validates the immutable research commit and fast-forwards the replica only; never publishes",
         "database, origin, previous_commit, ledger_commit, changed",
         "REPLICA_REQUIRED; REMOTE_UNSET; REPLICA_BUSY; DIRTY_WORKING_SET; REPLICA_INVALID; REPLICA_SYNC_FAILED"), LEDGER),
-    command(_ledger_temp, "ledger", "temp", "an isolated temporary ledger under the temporary root", (
+    command(ledger_temp, "ledger", "temp", "an isolated temporary ledger under the temporary root", (
         "the temporary root",
         "a new directory (--root, default <tmp>/ledger-<hex>) holding a temporary ledger's profile file and its "
         "running service, as ledger init; the service runs until `ledger service stop --ledger <profile>`",
@@ -368,8 +188,8 @@ COMMANDS = [
         "the ledger at --at (default: the research branch head) with the reader account",
         "nothing",
         "at, ledger_commit, columns, rows (binary values as {bytes: N})",
-        "WRITE_VIA_SQL (not exactly one statement starting with a read keyword, a /*! or /*+ comment, or "
-        "INTO OUTFILE, INTO DUMPFILE or LOAD_FILE); "
+        "WRITE_VIA_SQL (not exactly one statement starting with a read keyword, a /*! or /*+ comment, "
+        "INTO OUTFILE, INTO DUMPFILE, LOAD_FILE or GET_LOCK); "
         "INVALID_REF, UNKNOWN_REF (--at); SQL_STATEMENT_FAILED (the server's error)"), LEDGER,
          option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement"), AT),
     command(ledger_witness, "ledger", "witness", "timestamp out-of-sample registrations without a witness", (
@@ -395,7 +215,7 @@ COMMANDS = [
         "LEDGER_PERMISSION (the reader holds a write privilege); INVALID_REF, UNKNOWN_REF (--at); backup "
         "problems are findings, not refusals"), LEDGER,
          option("--since", help="the commit an earlier review checked (default: every commit)"), AT),
-    command(_ledger_export, "ledger", "export", "sync the full-history backup", (
+    command(ledger_export, "ledger", "export", "sync the full-history backup", (
         "the ledger head (reader) and the profile's backup directory",
         "<backup directory>/backup: dolt_backup of the full history, synced to the head; no ledger write",
         "ledger_commit, backup_path",
