@@ -15,6 +15,7 @@ there; paper.parity does this after each UTC day boundary (Gate B).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 import json
 import os
@@ -221,6 +222,8 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             sources.FUNDING_INTERVAL *= 2
             export.MOST_WORKERS = IN_RUN_WORKERS
             os.nice(10)
+            with suppress(OSError):  # not Linux: the kernel's first choice in the controller when it runs out (#5241)
+                Path("/proc/self/oom_score_adj").write_text("1000")
         assert sealed is not None
         seal: Mapping = sealed
         start, end = window(lines, seal)
