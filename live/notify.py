@@ -22,6 +22,7 @@ import stat
 import time
 import urllib.parse
 
+from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
 from ledger import metrics
 from live import configuration, daily, runs, state, views
@@ -544,8 +545,7 @@ def _why(exc: Failure) -> str:
     """A failed Telegram call in words: its HTTP status, or what kind of failure it was."""
     if exc.status is not None:
         return f"Telegram answered HTTP {exc.status}"
-    return {"network": "Telegram could not be reached", "response": "Telegram's answer could not be read"}.get(
-        exc.code, f"the call failed ({exc.code})")
+    return {"network": "Telegram could not be reached", "response": "Telegram's answer could not be read"}[exc.code]
 
 
 def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object],
@@ -557,7 +557,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     The first pass after enabling (no summary key in `done` yet) records the current facts as history, unsent.
     """
     before = copy.deepcopy(record)
-    moment = datetime.fromtimestamp(now // 1_000_000_000, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    moment = utc(now)
     done = set(record["done"])
     today = DAILY + metrics.utc_day(now)
     candidates = [pair for run in facts for pair in messages(run)]
