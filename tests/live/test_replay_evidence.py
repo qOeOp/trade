@@ -120,13 +120,13 @@ class ReplayEvidenceTests(LiveFixture):
                                  error=LiveRefusal).code, "LIVE_EVIDENCE_BALANCE")
 
 
-    def test_preparation_needs_a_candidate_its_closing_history_test_passed(self):
+    def test_preparation_needs_a_candidate_its_closing_history_test_did_not_falsify(self):
         """20261120-06 (user 2026-11-21): the check validation registration makes (report.history.require_unfalsified),
         read at the research commit, before the replay evidence."""
         self.explore()  # replay evidence that would back the run
         with patch.object(runs.admission, "unfalsified", UNFALSIFIED):
             self.assertEqual(self.refused("untested"), "LIVE_HISTORY_UNDECIDED", "the line has no history trial")
-            falsified = refuse("CANDIDATE_FALSIFIED", "short of the targets", missing=("rsi-root",))
+            falsified = refuse("CANDIDATE_FALSIFIED", "falsified", missing=("rsi-root",))
             with patch.object(history, "require_unfalsified", side_effect=falsified):
                 self.assertEqual(self.refused("falsified"), "LIVE_CANDIDATE_FALSIFIED")
             with patch.object(history, "require_unfalsified", return_value={"line": "rsi-root", "judged_on": "holdout"}):

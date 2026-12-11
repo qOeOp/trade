@@ -97,12 +97,14 @@ def _deviation(values: np.ndarray, axis: int | None = None) -> np.ndarray | floa
     return float(0.0 if flat else spread) if axis is None else np.where(flat, 0.0, spread)
 
 
-def block_indices(rng: np.random.Generator, days: int, block: int, resamples: int) -> np.ndarray:
-    """(resamples, days) circular block indices: each row draws ceil(days / block) block starts in
-    [0, days) and concatenates the wrapped blocks, cut to `days`."""
-    count = math.ceil(days / block)
+def block_indices(rng: np.random.Generator, days: int, block: int, resamples: int,
+                  length: int | None = None) -> np.ndarray:
+    """(resamples, length) circular block indices into a series of `days` (`length` default `days`): each row draws
+    ceil(length / block) block starts in [0, days) and concatenates the wrapped blocks, cut to `length`."""
+    length = days if length is None else length
+    count = math.ceil(length / block)
     starts = rng.integers(0, days, size=(resamples, count))
-    return ((starts[:, :, None] + np.arange(block)).reshape(resamples, -1)[:, :days]) % days
+    return ((starts[:, :, None] + np.arange(block)).reshape(resamples, -1)[:, :length]) % days
 
 
 def _two_blocks(days: int, block: int) -> None:

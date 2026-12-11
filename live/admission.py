@@ -46,10 +46,10 @@ def leverage(capture: object) -> object | None:
 
 
 def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> None:
-    """Live runs only a candidate its line's closing history test decided meets the targets, read at research_at
+    """Live runs only a candidate its line's closing history test decided and did not falsify, read at research_at
     with the test planned on the market directory `market_root` (report.history.require_unfalsified, the check
-    validation registration makes; 20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it judged not
-    meeting them, LIVE_HISTORY_UNDECIDED for one it has not decided."""
+    validation registration makes; 20261120-06, user 2026-11-21): LIVE_CANDIDATE_FALSIFIED for one it falsified,
+    LIVE_HISTORY_UNDECIDED for one it has not decided."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         try:
@@ -62,7 +62,8 @@ def unfalsified(research: db.LedgerProfile, research_at: str, source_sha256: str
 
 def history(research: db.LedgerProfile, research_at: str, source_sha256: str, market_root: Path) -> dict:
     """The decision unfalsified() refuses on, for the launch page to show before preparation
-    (report.history.decision): {state: passed | falsified | undecided, line, candidate, judged_on, missing}."""
+    (report.history.decision): {state: unfalsified | falsified | undecided, line, candidate, judged_on, falsified_by,
+    missing}."""
     from report import history as closing
     with db.read_as_of(research, research_at) as reader:
         return closing.decision(source_sha256, closing.tested_lines(reader, source_sha256, market(market_root)))

@@ -80,9 +80,9 @@ export function useLiveSource(version: string | null): LiveSource | null {
 export function useLiveHistory(source: LiveSource | null): LiveHistoryRead | null {
   const candidate = source?.read === "found" ? source.candidate : null;
   const found = usePolledByKey(candidate, () => liveApi<LiveHistoryReadDto>(`${candidatePath(candidate!)}/history`).then((read): LiveHistoryRead => ({
-    state: read.state, line: read.line, judgedOn: read.judged_on, missing: read.missing }),
-  (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, missing: [] })), (read) => read.state === "unknown" ? UNKNOWN_MS : null);
-  return !candidate ? null : found ?? { state: "checking", line: null, judgedOn: null, missing: [] };
+    state: read.state, line: read.line, judgedOn: read.judged_on, falsifiedBy: read.falsified_by, missing: read.missing }),
+  (): LiveHistoryRead => ({ state: "unknown", line: null, judgedOn: null, falsifiedBy: [], missing: [] })), (read) => read.state === "unknown" ? UNKNOWN_MS : null);
+  return !candidate ? null : found ?? { state: "checking", line: null, judgedOn: null, falsifiedBy: [], missing: [] };
 }
 
 /** The candidate's replay evidence on `symbols` at `leverage` at the research head, asked of the serving Live control

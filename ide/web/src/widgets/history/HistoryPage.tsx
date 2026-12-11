@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { MISSING, pct, plural, ratio } from "../../lib/format";
-import type { HistoryCell, HistoryLine, HistoryRow } from "../../lib/historyApi";
-import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, headerOrder, meetsBoth, metricStep, noEdge, combinedTip, ordered, supersededWords, unreadLabel, vetoTip, type Cause, type Column, type Metric, type Order } from "../../model/history";
+import type { HistoryCell, HistoryLine, HistoryRow, HistorySummary } from "../../lib/historyApi";
+import { cause, CAUSES_SAID, cellAt, counted, colourWords, columns, drawdownOf, drawdownTip, headerOrder, metricStep, noEdge, combinedTip, ordered, powerTip, sharpeTip, supersededWords, unreadLabel, type Cause, type Column, type Metric, type Order } from "../../model/history";
 import { useHistory } from "../../state/history";
 import { useResearchLines } from "../../state/researchLines";
 import { showToolWindow } from "../../state/shell";
@@ -17,7 +17,7 @@ import { LineSummary, PickedBar, usePicked, type Picked } from "./LinePanels";
 import { Tip } from "../../ui/Tip";
 import { Empty } from "../../ui/Waiting";
 
-const SUMMARY_COLS = ["Whole yrs", "Profitable", "Meeting", "Median", "Worst", "Worst DD", "Veto", "Holdout", "Verdict", "DSR"] as const;
+const SUMMARY_COLS = ["Whole yrs", "Profitable", "Median", "Worst", "Worst DD", "Sharpe UB", "DD surprise", "False alarm", "Verdict", "DSR"] as const;
 /** The Verdict and DSR columns stick to the right edge while the table scrolls sideways: DSR at the edge in a fixed
  *  width, Verdict just left of it behind a gutter and a shadow over the columns passing under. The Participant column
  *  sticks to the left edge the same way. */
@@ -28,7 +28,7 @@ const PINNED_LEFT = "sticky left-0 border-r border-line bg-island pl-2 pr-4 shad
 const METRICS = [{ value: "annual_return", label: "Annual return" }, { value: "mark_max_drawdown", label: "Max drawdown" },
                  { value: "sharpe_365", label: "Sharpe" }] as const;
 const ORDERS = [{ value: "development", label: "Development Sharpe" }, { value: "median", label: "Median whole-year return" },
-                { value: "meeting", label: "Years meeting targets" }, { value: "holdout_return", label: "Holdout annual return" },
+                { value: "sharpe_upper", label: "Sharpe upper bound" }, { value: "holdout_return", label: "Holdout annual return" },
                 { value: "holdout_sharpe", label: "Holdout Sharpe" }, { value: "holdout_drawdown", label: "Holdout max drawdown" }] as const;
 type Causes = Cause | "all";
 const CAUSES = [{ value: "all", label: "All" }, ...(Object.keys(CAUSES_SAID) as Cause[]).map((value) => ({ value, label: CAUSES_SAID[value][0] }))] as const;
@@ -40,7 +40,7 @@ const shown = (metric: Metric, m: NonNullable<HistoryCell["measures"]>) => (metr
 
 /** What a cell's hover says: its segment and dates, and for a passed run its trades, win rate and readings. */
 function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: number): ReactNode {
-  const m = cell.measures;
+  const m = cell.measures, drawn = drawdownOf(row, cell);
   return (
     <div className="space-y-0.5">
       <p className="font-semibold">{KIND[cell.kind]}{column.kind === "year" ? ` ${column.label}` : ""} · trial {cell.trial_id}</p>
@@ -51,6 +51,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
         <p>Annual return {pct(m.annual_return)} · max drawdown {pct(m.mark_max_drawdown)} · Sharpe {ratio(m.sharpe_365)}</p>
         <p>{m.cycles == null ? "Trades unknown" : plural(m.cycles, "trade")} · win rate {pct(m.plan_win_rate)}</p>
       </> : <p>{cell.status === "invalid" ? "The run is invalid: no readings" : "No run yet"}</p>}
+      {drawn && <p>Daily-close drawdown {pct(drawn.drawdown)} · 99% limit from the development run {pct(drawn.limit)}{drawn.surprise ? " · a surprise: it falsifies" : ""}</p>}
       {supersededWords(cell) && <p>{supersededWords(cell)}</p>}
       {cell.kind === "development" && row.control_reproduces !== null &&
         <p>{row.control_reproduces ? "Its replay at closing reproduced it exactly" : "Its replay at closing differs: the row has no verdict"}</p>}
@@ -59,8 +60,8 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
   );
 }
 
-/** One heatmap cell: the chosen metric in its own colour, a star when the segment meets both of
- *  the line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
+/** One heatmap cell: the chosen metric in its own colour, a warning mark when the segment's drawdown is a surprise
+ *  (the drawdown rule falsifies on it), grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
  *  when there is nothing to read. */
 function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: HistoryCell | null; row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked }) {
   const base = "h-7 min-w-[4.75rem] px-1.5 text-center tabular-nums";
@@ -73,7 +74,7 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
     <td className="p-0.5">
       <Tip content={tip(cell, row, column, shortDays)}>
         <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short}
-                     meets={meetsBoth(cell, line.targets)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
+                     surprise={drawdownOf(row, cell)?.surprise ?? false} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
                      onPick={version === null ? undefined : () => { openTrial(line.line, version, cell.trial_id); showToolWindow("inspector", "right"); }}>{text}</HistoryTile>
       </Tip>
@@ -81,29 +82,33 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
   );
 }
 
-const Verdict = ({ ok, tip: why }: { ok: boolean | null | undefined; tip?: ReactNode }) => {
-  const body = <span className={ok === true ? "text-meets-fg" : ok === false ? "text-misses-fg" : "text-fg-faint"}>{ok === true ? "Meets" : ok === false ? "Misses" : MISSING}</span>;
-  return why ? <Tip content={why}>{body}</Tip> : body;
-};
+/** The verdict in words: falsified in the misses colour; unfalsified plain, not in the pass colour, since the test
+ *  accepts nothing; undecided faint. */
+const Verdict = ({ state, tip: why }: { state: HistorySummary["state"]; tip: ReactNode }) => (
+  <Tip content={why}><span className={state === "falsified" ? "text-misses-fg" : state === "unfalsified" ? "text-fg" : "text-fg-faint"}>
+    {state === "falsified" ? "Falsified" : state === "unfalsified" ? "Not falsified" : "Undecided"}</span></Tip>
+);
 
-/** A row's summary as the command gives it: the veto years' counts and readings, the two verdicts and the combined one,
- *  and, on every row with a reading, its holdout's Sharpe deflated at the line's participant count and, after a slash,
- *  at that count plus the line's earlier searches of the holdout. */
+/** A row's summary as the command gives it: the veto years' counts and readings, the two falsification rules (the
+ *  pooled Sharpe upper bound and the drawdown surprises), the Sharpe rule's power, the verdict, and, on every row with a
+ *  reading, its holdout's Sharpe deflated at the line's participant count and, after a slash, at that count plus the
+ *  line's earlier searches of the holdout. */
 function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
   const s = row.summary, td = "px-2 text-right tabular-nums whitespace-nowrap";
   if (!s) return <td colSpan={10} className="px-2 text-misses-fg">Control replay differs from the research run: no verdict</td>;
-  const veto = s.veto, dsr = s.holdout.deflated_sharpe, prior = s.holdout.deflated_sharpe_with_prior_trials, withPrior = line.discount?.trials_with_prior;
+  const veto = s.veto, f = s.falsification, dsr = s.holdout.deflated_sharpe, prior = s.holdout.deflated_sharpe_with_prior_trials, withPrior = line.discount?.trials_with_prior;
+  const surprises = f.drawdowns.filter((d) => d.surprise).length, power = powerTip(s);
   return (
     <>
       <td className={td}>{veto.whole_years}</td>
       <td className={td}>{veto.profitable_years}</td>
-      <td className={td}>{veto.years_meeting_targets ?? MISSING}</td>
       <td className={td}>{pct(veto.median_annual_return)}</td>
       <td className={td}>{pct(veto.worst_annual_return)}</td>
       <td className={td}>{pct(veto.worst_mark_max_drawdown)}</td>
-      <td className={td}><Verdict ok={veto.meets_targets} tip={vetoTip(s)} /></td>
-      <td className={td}><Verdict ok={s.holdout.meets_targets} tip={<PriorTip line={line} lead={`Holdout ${pct(s.holdout.annual_return)} a year, drawdown ${pct(s.holdout.mark_max_drawdown)}`} />} /></td>
-      <td className={`${td} ${STUCK.Verdict} font-semibold`}><Verdict ok={s.meets_targets} tip={combinedTip(s)} /></td>
+      <td className={td}><Tip content={sharpeTip(s)}><span className={f.sharpe_upper == null ? "text-fg-faint" : f.sharpe_upper < 0 ? "text-misses-fg" : ""}>{ratio(f.sharpe_upper)}</span></Tip></td>
+      <td className={td}><Tip content={drawdownTip(s)}><span className={surprises ? "text-misses-fg" : f.drawdowns.length ? "" : "text-fg-faint"}>{f.drawdowns.length ? `${surprises} of ${f.drawdowns.length}` : MISSING}</span></Tip></td>
+      <td className={`${td} text-fg-muted`}>{power ? <Tip content={power}><span>{f.power!.sharpe_1 < 0.001 ? "<0.1%" : pct(f.power!.sharpe_1)}</span></Tip> : <span className="text-fg-faint">{MISSING}</span>}</td>
+      <td className={`${td} ${STUCK.Verdict} font-semibold`}><Verdict state={s.state} tip={combinedTip(s)} /></td>
       <td className={`${td} ${STUCK.DSR} text-fg-muted`}>
         {dsr == null ? <span className="text-fg-faint">{MISSING}</span>
           : <Tip content={<PriorTip line={line} lead={`The holdout's deflated Sharpe with ${line.participants} participants as the trials: the probability its Sharpe beats the best of that many by luck${prior == null || withPrior == null ? "" : `; ${prior.toFixed(2)} with the ${withPrior} trials that include the earlier searches below`}`} />}>
@@ -188,8 +193,10 @@ export function HistoryPage() {
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Show" label="Show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
-          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: the segment meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
-            + "The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
+          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · warning mark: a drawdown surprise${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year still joins both rules)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+            + "The test only falsifies: a candidate is falsified when the 95% upper bound of the Sharpe ratio pooled over the whole veto years and the holdout is below zero (Sharpe UB), or when a segment draws down deeper than 99% of same-length paths drawn from its development run (DD surprise). "
+            + "False alarm: how often the Sharpe rule would falsify a strategy with a true annual Sharpe ratio of 1 over these days (lower is better; the rule's power). It tests, it does not validate, and picking by it is a choice among the participants."
+            + (history ? ` ${history.falsification.limitation}` : "")} />
         </span>
       </div>
       <div className="@container min-h-0 flex-1 overflow-auto">

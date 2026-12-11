@@ -265,10 +265,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     # Validation (registration/validation.py)
     "CANDIDATE_UNKNOWN": ("Pass a candidate shown by `candidate list` as strategy_id@revision.",),
     # The closing history test's verdict (report/history.py), required by validation and Live
-    "CANDIDATE_FALSIFIED": ("Pick another candidate whose line's closing history test meets the targets "
+    "CANDIDATE_FALSIFIED": ("Pick another candidate its line's closing history test did not falsify "
                             "(`research history`); a falsified candidate takes no validation or Live run.",),
     "HISTORY_UNDECIDED": ("Supply what the message names: `line history` for the candidate's open line (it resumes "
-                          "where it stopped), the line's targets, or the economic evidence of its research run; then "
+                          "where it stopped) or the economic evidence of its research run; then "
                           "read `research history` and pick a candidate it decided. A candidate without a passed "
                           "research run before its line's first history trial is no participant: no test decides it.",),
     "DESIGN_INVALID": ("Declare method, block_days, resamples, inner_resamples, seed, alpha, minimum_effect and "

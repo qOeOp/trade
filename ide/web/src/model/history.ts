@@ -3,11 +3,11 @@
 // segments fall in (shared, so lines compare), then the development period, the holdout and the forward part.
 // Everything shown is read from the command; nothing is derived here but layout, order, colour and the display-only
 // cause class (cause).
-import type { HistoryCell, HistoryLine, HistoryRow, HistorySummary } from "../lib/historyApi";
+import type { HistoryCell, HistoryDrawdown, HistoryLine, HistoryRow, HistorySummary } from "../lib/historyApi";
 import { rangesOf, stepOf, type Step } from "./heat";
 
 export type Metric = "annual_return" | "mark_max_drawdown" | "sharpe_365";
-export type Order = "development" | "median" | "meeting" | "holdout_return" | "holdout_sharpe" | "holdout_drawdown";
+export type Order = "development" | "median" | "sharpe_upper" | "holdout_return" | "holdout_sharpe" | "holdout_drawdown";
 export type Cause = "sign_flip" | "positive_outside" | "other";
 export type Column = { id: string; label: string; kind: "year" | "development" | "holdout" | "forward" };
 
@@ -34,11 +34,12 @@ export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
  *  run is under way or was interrupted: the ledger cannot tell them apart, so neither is called running). */
 export const unreadLabel = (cell: HistoryCell): string => (cell.status === "invalid" ? "Invalid" : "No run");
 
-/** Whether a counted cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
-export function meetsBoth(cell: HistoryCell | null, targets: HistoryLine["targets"]): boolean {
-  const m = cell?.measures;
-  if (!m || !counted(cell!) || !targets || targets.annual_return == null || targets.max_drawdown == null) return false;
-  return m.annual_return != null && m.mark_max_drawdown != null && m.annual_return >= targets.annual_return && m.mark_max_drawdown <= targets.max_drawdown;
+/** The drawdown rule's reading of a cell, if the verdict read it: a whole veto year's (`veto LABEL`) or the counted
+ *  holdout's entry in the summary's `falsification.drawdowns`, else null. */
+export function drawdownOf(row: HistoryRow, cell: HistoryCell | null): HistoryDrawdown | null {
+  if (!cell || !row.summary || !counted(cell) || !cell.measures) return null;
+  const segment = cell.kind === "veto" && cell.whole_year ? `veto ${cell.label}` : cell.kind === "holdout" ? "holdout" : null;
+  return segment ? row.summary.falsification.drawdowns.find((d) => d.segment === segment) ?? null : null;
 }
 
 /** `holdout_prior_trials` as the API gives it: the count of counted trials in this ledger that already searched the line's
@@ -50,39 +51,66 @@ export const priorTrials = (line: HistoryLine): number | null => line.holdout_pr
 export const priorGroups = (line: HistoryLine): string[] =>
   (line.holdout_prior_trials?.by_line ?? []).map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${g.trials} ${g.trials === 1 ? "trial" : "trials"}`);
 
-/** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the control run, a
- *  countable holdout and the line's targets; a name this page does not know is shown as it came. */
+/** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the control run and
+ *  a countable holdout; a name this page does not know is shown as it came. */
 export const missingWords = (missing: readonly string[] | undefined): string[] =>
   (missing ?? []).map((m) => m.startsWith("veto ") ? `the ${m.slice(5)} veto year` : m === "control" ? "the control run"
-    : m === "holdout" ? "a countable holdout" : m === "targets" ? "the line's targets" : m);
+    : m === "holdout" ? "a countable holdout" : m);
 /** The veto years among `missing`, as "the 2022 veto year". */
 export const missingYears = (missing: readonly string[] | undefined): string[] => missingWords((missing ?? []).filter((m) => m.startsWith("veto ")));
 /** "a", "a and b", "a, b and c". */
 export const listed = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
-/** The veto verdict's hover: its rule, or, when a veto year is missing (`missing`), which years and that nothing is
- *  decided, unless the whole years read already fall short, which a missing part year cannot change (#4072). */
-export function vetoTip(s: HistorySummary): string {
-  const years = missingYears(s.missing), uncovered = s.veto.uncovered ?? [];
-  const rule = years.length && s.veto.meets_targets === false ? `Short of the targets on the whole veto years read, which no reading of ${listed(years)} can change`
-    : years.length ? `No verdict: no readings for ${listed(years)}, so the veto years are not judged`
-    : s.veto.whole_years ? "Every whole veto year's drawdown within the limit and their median return at least the minimum" : "No whole veto year to judge";
-  return uncovered.length ? `${rule}. Not read: ${listed(uncovered)}, which this participant's data does not cover whole` : rule;
+/** A segment's name in words: "veto 2022" is the 2022 veto year. */
+const segmentWords = (segment: string): string => (segment.startsWith("veto ") ? `the ${segment.slice(5)} veto year` : `the ${segment}`);
+
+/** The drawdown rule's hover: each segment read, its daily-close drawdown against the 99% limit drawn from the
+ *  development run, the surprises first named; the veto years without a reading (`missing`) and those the participant's
+ *  data does not cover (`uncovered`), which it did not read. */
+export function drawdownTip(s: HistorySummary): string {
+  const drawn = s.falsification.drawdowns, years = missingYears(s.missing), uncovered = s.veto.uncovered ?? [];
+  const surprises = drawn.filter((d) => d.surprise).map((d) => segmentWords(d.segment));
+  const lead = surprises.length ? `A drawdown surprise on ${listed(surprises)}: deeper than 99% of same-length paths drawn from the development run`
+    : drawn.length ? "No drawdown surprise: every segment read within 99% of same-length paths drawn from the development run" : "No segment read";
+  const each = drawn.map((d) => `${segmentWords(d.segment)} ${pct(d.drawdown)} (limit ${pct(d.limit)})`);
+  return [lead, ...(each.length ? [`Daily-close drawdowns: ${each.join("; ")}`] : []),
+          ...(years.length ? [`Not read yet: ${listed(years)}`] : []),
+          ...(uncovered.length ? [`Not read: ${listed(uncovered)}, which this participant's data does not cover whole`] : [])].join(". ");
 }
+
+/** The Sharpe rule's hover: the bound and the days it pools, or why it was not read (a reading missing). */
+export function sharpeTip(s: HistorySummary): string {
+  const f = s.falsification;
+  if (f.sharpe_upper == null) return f.days == null ? "Not read: the Sharpe rule pools every whole veto year and the holdout, so it waits for each reading"
+    : "No bound: fewer than two blocks of days, or a flat series";
+  return `The one-sided 95% upper bound of the annual Sharpe ratio over ${f.days} pooled days of the whole veto years and the holdout (block bootstrap): ${f.sharpe_upper < 0 ? "below zero, so falsified" : "not below zero"}`;
+}
+
+/** The power beside the verdict in words: how often the Sharpe rule falsifies a strategy with a true annual Sharpe ratio
+ *  of 1, and of 0, over the pooled days. */
+export function powerTip(s: HistorySummary): string | null {
+  const p = s.falsification.power;
+  return p ? `Over ${p.days} pooled days the Sharpe rule falsifies a strategy whose true annual Sharpe ratio is 1 ${pct2(p.sharpe_1)} of the time, and one whose ratio is 0 ${pct2(p.sharpe_0)} of the time (${p.method}). A weak filter by design: it stops what clearly broke`
+    : null;
+}
+const pct2 = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
+const pct = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
 /** A cell's other history trials of its segment (`superseded`) in words, or null when it has none. They may come
  *  before the shown run (an invalid one replayed again) or after it (a rerun that never ran), so the words say neither. */
 export const supersededWords = (cell: HistoryCell): string | null =>
   cell.superseded?.length ? `Other trial${cell.superseded.length === 1 ? "" : "s"} of this segment: ${listed(cell.superseded.map(String))}, kept in the ledger` : null;
 
-/** The combined verdict's hover: what it read, or, with readings missing (`missing`), the part already short of the
- *  targets that decides it (#3895), else that it is undecided: the holdout's own pass then does not make the row meet
- *  the targets. */
+/** The verdict's hover: what falsified it and on what, or, with readings missing (`missing`), the drawdown surprise
+ *  that decides it whatever they hold (#3895), else that it is undecided; an unfalsified verdict says what it read and
+ *  that the test does not accept a candidate. */
 export function combinedTip(s: HistorySummary): string {
-  const lacks = missingWords(s.missing);
-  if (lacks.length && s.meets_targets === false) return `Short of the targets on the ${s.judged_on === "holdout" ? "holdout" : s.judged_on === "veto" ? "veto years" : "veto years and the holdout"}, which no reading of ${listed(lacks)} can change`;
-  if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a part already falls short`;
-  return s.judged_on === "holdout" ? "On the holdout alone: no whole veto year counts" : s.judged_on ? "On the veto years and the holdout" : "Nothing countable to judge";
+  const lacks = missingWords(s.missing), part = s.judged_on === "holdout" ? "holdout" : s.judged_on === "veto" ? "veto years" : "veto years and the holdout";
+  const by = s.falsification.falsified_by.map((f) => (f === "sharpe" ? "the Sharpe bound" : `a drawdown surprise on ${segmentWords(f.slice(9))}`));
+  if (s.state === "falsified") return `Falsified by ${listed(by)} (judged on the ${part})${lacks.length ? `, which no reading of ${listed(lacks)} can change` : ""}`;
+  if (lacks.length) return `Undecided: no reading of ${listed(lacks)}. A verdict needs every reading it is defined on, unless a drawdown surprise already falsifies it`;
+  if (s.state === "unfalsified") return `Not falsified on the ${s.judged_on === "holdout" ? "holdout alone: no whole veto year counts" : part}. The test only rejects what clearly broke; it does not accept a candidate`;
+  return "Nothing countable to judge";
 }
 
 const EDGES = [0.02, 0.15, 0.4] as const, DRAWDOWN_EDGES = [0.05, 0.15, 0.3] as const, SHARPE_EDGES = [0.25, 1, 2] as const;
@@ -108,20 +136,20 @@ export function colourWords(metric: Metric): string {
 }
 
 /** The order a column's header sorts the rows by, if any: the development period by its Sharpe (the command's order),
- *  the holdout by the measure shown, the median whole-year return and the years meeting targets. */
+ *  the holdout by the measure shown, the median whole-year return and the Sharpe upper bound. */
 export function headerOrder(column: string, metric: Metric): Order | null {
   if (column === "development") return "development";
   if (column === "holdout") return metric === "annual_return" ? "holdout_return" : metric === "sharpe_365" ? "holdout_sharpe" : "holdout_drawdown";
-  return column === "Median" ? "median" : column === "Meeting" ? "meeting" : null;
+  return column === "Median" ? "median" : column === "Sharpe UB" ? "sharpe_upper" : null;
 }
 
-/** A row with no edge, hidden unless asked for (3.7, P3): the combined verdict rejects it (a missing reading included: #3895) and
+/** A row with no edge, hidden unless asked for (3.7, P3): the verdict falsifies it (a missing reading included: #3895) and
  *  neither part outside the development period made money: its whole veto years' median annual return (when the test
- *  has whole years) and its holdout's annual return are each at most 0. A row the verdict meets, leaves undecided or
- *  voids (no summary) is never hidden. */
+ *  has whole years) and its holdout's annual return are each at most 0. A row the verdict does not falsify, leaves
+ *  undecided or voids (no summary) is never hidden. */
 export function noEdge(row: HistoryRow): boolean {
   const s = row.summary;
-  if (s?.meets_targets !== false) return false;
+  if (s?.state !== "falsified") return false;
   const veto = s.veto.whole_years === 0 || (s.veto.median_annual_return ?? Infinity) <= 0;
   return veto && (s.holdout.annual_return ?? Infinity) <= 0;
 }
@@ -151,14 +179,14 @@ export const CAUSES_SAID: Record<Cause, readonly [string, string]> = {
 function key(r: HistoryRow, by: Exclude<Order, "development">): number | null {
   const s = r.summary;
   if (by === "median") return s?.veto.median_annual_return ?? null;
-  if (by === "meeting") return s?.veto.years_meeting_targets ?? null;
+  if (by === "sharpe_upper") return s?.falsification.sharpe_upper ?? null;
   if (by === "holdout_return") return s?.holdout.annual_return ?? null;
   if (by === "holdout_drawdown") return s?.holdout.mark_max_drawdown == null ? null : -s.holdout.mark_max_drawdown;
   return r.cells.find((c) => c.kind === "holdout" && counted(c) && c.measures)?.measures?.sharpe_365 ?? null;
 }
 
 /** The rows in the order chosen: as the command gives them (development-period Sharpe), by the median whole-year return,
- *  the years meeting targets, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
+ *  the Sharpe upper bound, the counted holdout's annual return or Sharpe (highest first) or its max drawdown (lowest first);
  *  unknowns last, ties keep the command's order. */
 export function ordered(rows: readonly HistoryRow[], by: Order): HistoryRow[] {
   if (by === "development") return [...rows];
@@ -169,9 +197,9 @@ export function ordered(rows: readonly HistoryRow[], by: Order): HistoryRow[] {
 }
 
 /** The picked replay's way on: its line, its version and whether out-of-sample validation may be asked for
- *  (`research-round`'s validation reference): its row's combined verdict meets the line's targets and no line's row of
- *  the same source falls short of its own, which report/history.py's decision reads as falsified and registration
- *  refuses (CANDIDATE_FALSIFIED); none with nothing picked. The row is the one holding the picked trial, else the
+ *  (`research-round`'s validation reference): its row's verdict is unfalsified and no line's row of the same source is
+ *  falsified, which report/history.py's decision reads as falsified and registration refuses (CANDIDATE_FALSIFIED);
+ *  none with nothing picked. The row is the one holding the picked trial, else the
  *  version's first. */
 export function pickedWay(lines: readonly HistoryLine[], picked: { version: string | null; trial: number | null }):
   { line: string; version: string; validate: boolean } | null {
@@ -181,12 +209,12 @@ export function pickedWay(lines: readonly HistoryLine[], picked: { version: stri
   const rows = lines.flatMap((l) => l.rows.filter((r) => r.candidate === version).map((r) => [l, r] as const));
   const [line, row] = rows.find(([, r]) => holds(r)) ?? rows[0] ?? [];
   if (!line || !row) return null;
-  const falsified = lines.some((l) => l.rows.some((r) => r.source_sha256 === row.source_sha256 && r.summary?.meets_targets === false));
-  return { line: line.line, version, validate: row.summary?.meets_targets === true && !falsified };
+  const falsified = lines.some((l) => l.rows.some((r) => r.source_sha256 === row.source_sha256 && r.summary?.state === "falsified"));
+  return { line: line.line, version, validate: row.summary?.state === "unfalsified" && !falsified };
 }
 
 /** What Validate… puts in the Agent's message box, for the user to send: registering a validation writes the ledger,
  *  which only the Agent does, after it has read the verdict and proposed a window rule and universe. */
 export const validationAsk = (line: string, version: string): string =>
-  `On the Line-close history page I picked ${version} of line ${line}: its closing history test meets the targets. ` +
+  `On the Line-close history page I picked ${version} of line ${line}: its closing history test did not falsify it. ` +
   "I want to register out-of-sample validation for it. Read its verdict in `research history`, then propose a window rule and universe.";

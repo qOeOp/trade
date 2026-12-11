@@ -13,7 +13,7 @@ const config = [{ label: "Drawdown brake", value: "0.15" }, { label: "Duration (
 const found = { state: "found", replays: [{ trialId: 12, balance: "95" }], tolerance: "0.1" };
 // The selected version as the Live control read it: found at the research head, its last research replay on BTCUSDT.
 const reconciled = { state: "reconciled", paperId: 7, reasons: [] };
-const passed = { state: "passed", line: "rsi", judgedOn: "holdout", missing: [] };
+const passed = { state: "unfalsified", line: "rsi", judgedOn: "holdout", falsifiedBy: [], missing: [] };
 const source = (evidence, over = {}) => ({ candidate: "rsi@4", read: "found", sourceHash: HASH, entryClass: "Rsi", lastSymbols: ["BTCUSDT"], evidence, paper: reconciled, history: passed, ...over });
 const key = { ref: "abcdef0123456789", savedAt: null, selected: true, available: true, runIds: [] };
 const view = (over = {}) => ({ availability: "ready", notice: null, reason: null, credentials: { live: [key], demo: [] },
@@ -183,15 +183,17 @@ test("missing replay evidence fails its row and holds back Start, not the accoun
   for (const state of ["checking", "unknown"]) assert.equal(row(columns(view(), null, { source: source({ state, replays: [], tolerance: "0.1" }) }), "evidence").mark, "wait");
 });
 
-test("the closing history test is the first Strategy row: only a passed one opens the check, and it says why not", () => {
+test("the closing history test is the first Strategy row: only one that did not falsify opens the check, and it says why not", () => {
   const history = (over) => columns(view(), null, { source: source(found, { history: { ...passed, ...over } }) });
   const blocker = (over) => model.checkBlocker({ view: view(), source: source(found, { history: { ...passed, ...over } }), edits: {}, environment: "live" }, true);
   assert.equal(history({}).find((column) => column.title === "Strategy").rows[1].id, "history");
   assert.deepEqual([row(history({}), "history").mark, row(history({}), "history").required], ["pass", true]);
   assert.equal(blocker({}), null);
-  const falsified = row(history({ state: "falsified" }), "history");
+  assert.equal(row(history({}), "history").value, "Not falsified");
+  assert.match(row(history({}), "history").reason, /did not falsify it\. .*it does not accept a candidate/);
+  const falsified = row(history({ state: "falsified", falsifiedBy: ["sharpe"] }), "history");
   assert.equal(falsified.mark, "fail");
-  assert.match(falsified.reason, /^Line rsi judged it on the holdout and it misses the targets\. .*select another version/);
+  assert.match(falsified.reason, /^Line rsi falsified it on the holdout \(sharpe\)\. .*select another version/);
   assert.match(blocker({ state: "falsified" }), /\(Strategy: Closing history test\)/);
   const none = row(history({ state: "undecided", line: null, judgedOn: null, missing: ["line history"] }), "history");
   assert.deepEqual([none.mark, none.value], ["fail", "Undecided"]);

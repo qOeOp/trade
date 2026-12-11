@@ -4,7 +4,7 @@ import type { LaunchRow, LiveEvidenceRead, LiveHistoryRead, LivePaperRead, LiveW
 import { percent } from "./liveLaunchText";
 
 // The launch page's closing history test row (live/admission.py): preparing a run is refused LIVE_CANDIDATE_FALSIFIED or
-// LIVE_HISTORY_UNDECIDED unless the candidate's line judged it meeting the targets. The page asks the
+// LIVE_HISTORY_UNDECIDED unless the candidate's line decided it and did not falsify it. The page asks the
 // serving Live control for the same decision and says it first, since no other row can make up for it.
 
 /** The history row: the closing history test that preparation refuses on (LIVE_CANDIDATE_FALSIFIED, _UNDECIDED), said
@@ -12,11 +12,11 @@ import { percent } from "./liveLaunchText";
 export function historyRow(history: LiveHistoryRead | null, waiting: boolean, missing: string | null): LaunchRow {
   const base = { id: "history", label: "Closing history test", source: "Research ledger, read by the Live service", editable: false, required: true };
   if (!history) return { ...base, value: null, mark: waiting ? "wait" : "fail", reason: missing };
-  const { state, line, judgedOn } = history, only = "Live runs only a candidate the test passed; select another version.";
-  return { ...base, value: { passed: "Passed", falsified: "Falsified", undecided: "Undecided", checking: null, unknown: null }[state],
-    mark: state === "passed" ? "pass" : state === "falsified" || state === "undecided" ? "fail" : "wait",
-    reason: state === "passed" ? `Line ${line} judged it on the ${judgedOn}: it meets the targets.`
-      : state === "falsified" ? `Line ${line} judged it on the ${judgedOn} and it misses the targets. ${only}`
+  const { state, line, judgedOn } = history, only = "Live runs only a candidate the test did not falsify; select another version.";
+  return { ...base, value: { unfalsified: "Not falsified", falsified: "Falsified", undecided: "Undecided", checking: null, unknown: null }[state],
+    mark: state === "unfalsified" ? "pass" : state === "falsified" || state === "undecided" ? "fail" : "wait",
+    reason: state === "unfalsified" ? `Line ${line} judged it on the ${judgedOn} and did not falsify it. The test only rejects what clearly broke; it does not accept a candidate.`
+      : state === "falsified" ? `Line ${line} falsified it on the ${judgedOn}${history.falsifiedBy.length ? ` (${history.falsifiedBy.join(", ")})` : ""}. ${only}`
       : state === "undecided" ? history.missing.join() === "line history"
         ? "No closing history test of it yet. Only its open line's test can decide it, if it passed a research run before that test began."
         : `Not decided: ${history.missing.join("; ")}. ${only}`
@@ -33,10 +33,10 @@ export const targetRow = (selected: boolean, label: string, got: number | null, 
     : `Target ${higher ? "at least" : "at most"} ${percent(want)}, read over the development period. Shown only: the closing history test decides.`,
 });
 
-/** Why Check account stays closed on the history test, or null once it passed. */
+/** Why Check account stays closed on the history test, or null once it did not falsify the candidate. */
 export const historyBlocker = (history: LiveHistoryRead | null | undefined) =>
-  history?.state === "passed" ? null : history?.state === "falsified" || history?.state === "undecided"
-    ? "Needs a candidate its closing history test passed (Strategy: Closing history test)." : "Waiting for the closing history test (Strategy: Closing history test).";
+  history?.state === "unfalsified" ? null : history?.state === "falsified" || history?.state === "undecided"
+    ? "Needs a candidate its closing history test did not falsify (Strategy: Closing history test)." : "Waiting for the closing history test (Strategy: Closing history test).";
 
 // The launch page's Paper reconciliation row (live/reconcile.py): starting a run is refused LIVE_PAPER_UNRECONCILED
 // until the serving Live control, comparing in the background, holds a sealed Paper run of the candidate's source on

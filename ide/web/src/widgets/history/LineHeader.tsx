@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { MISSING, pct, plural } from "../../lib/format";
+import { MISSING, plural } from "../../lib/format";
 import type { HistoryLine } from "../../lib/historyApi";
 import { priorGroups, priorTrials } from "../../model/history";
 import { Tip } from "../../ui/Tip";
 
-/** What a line's `holdout_prior_trials` says in words: the holdout's earlier searches in this ledger, which the holdout
+/** What a line's `holdout_prior_trials` says in words: the holdout's earlier searches in this ledger, which the
  *  verdict and the deflated Sharpe are to be read with. The deflated Sharpe counts only this line's participants. */
 const priorWords = (line: HistoryLine) => {
   const n = priorTrials(line);
@@ -47,7 +47,7 @@ function Field({ label, width, tip, children }: { label: string; width: string; 
  *  columns on a phone. The cell spans the whole table, so the strip is held to the visible width and sticks to the left:
  *  it wraps in view and stays there when the table scrolls sideways. The visible width is the scroll pane's (`100cqw`), not the window's, so a tool window beside it does not cut it. */
 export function LineHeader({ line, colSpan, hidden }: { line: HistoryLine; colSpan: number; hidden: { edge: number; cause: number } }) {
-  const t = line.targets, left = line.without_economic_evidence ?? [];
+  const left = line.without_economic_evidence ?? [];
   return (
     <tr className="bg-island-alt">
       <th colSpan={colSpan} className="sticky left-0 px-0 py-1.5 text-left font-normal">
@@ -59,7 +59,6 @@ export function LineHeader({ line, colSpan, hidden }: { line: HistoryLine; colSp
             <span className={priorTrials(line) ? "text-fg" : "text-fg-muted"}>{priorWords(line)}</span></Field>
           <Field label="Sources left out" width="w-[calc(50%-0.75rem)] md:w-28" tip={left.length ? <LeftOut left={left} /> : undefined}>
             {line.without_economic_evidence === undefined ? MISSING : left.length ? plural(left.length, "source") : <span className="text-fg-muted">none</span>}</Field>
-          <Field label="Targets" width="w-full md:w-auto">{t ? `drawdown ≤ ${pct(t.max_drawdown)} · return ≥ ${pct(t.annual_return)}` : MISSING}</Field>
           <Field label="Development" width="w-full md:w-52">{line.dev_start} to {line.dev_end}</Field>
           {hidden.edge + hidden.cause > 0 && <Field label="Hidden" width="w-full md:w-28">
             {[hidden.edge && `${hidden.edge} with no edge`, hidden.cause && `${hidden.cause} by cause`].filter(Boolean).join(" · ")}</Field>}

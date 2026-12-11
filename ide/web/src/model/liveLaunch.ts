@@ -184,7 +184,7 @@ export function launchColumns(input: LaunchInput): LaunchColumn[] {
 export const ready = (columns: readonly LaunchColumn[]): boolean =>
   columns.every((column) => column.rows.every((row) => !row.required || (row.value !== null && (row.mark === "pass" || row.mark === "shown"))));
 
-/** What the account check needs first: Live taking actions, a candidate its history test passed, contracts, a key
+/** What the account check needs first: Live taking actions, a candidate its history test did not falsify, contracts, a key
  *  whose copy the server still holds, and the leverage, drawdown brake and duration the run is prepared with, each as
  *  Live is sent it.
  *  Not replay evidence (the check reads the wallet a replay must start near; startBlocker) nor a reconciled Paper run:

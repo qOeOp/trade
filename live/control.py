@@ -41,7 +41,7 @@ MESSAGES = {
     "LIVE_KEY_UNVERIFIED": "The API key permissions could not be verified.",
     "LIVE_IDENTITY_CHANGED": "The retained inputs, confirmation or resource identity do not match.",
     "LIVE_EVIDENCE_MISSING": "No passed replay of this candidate on these instruments runs this image's replay code.",
-    "LIVE_CANDIDATE_FALSIFIED": "The line's closing history test found this candidate short of its targets.",
+    "LIVE_CANDIDATE_FALSIFIED": "The line's closing history test falsified this candidate.",
     "LIVE_HISTORY_UNDECIDED": "The line's closing history test has not decided this candidate yet.",
     "LIVE_PAPER_UNRECONCILED": "No sealed Paper run of this candidate on these contracts matches its replay yet.",
     "LIVE_RESTART_REQUIRES_RECONCILIATION": "An attempted run cannot restart its strategy. Review the original execution.",

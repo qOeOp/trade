@@ -283,7 +283,7 @@ class LiveWebControlTests(unittest.TestCase):
         with ExitStack() as stack:
             self.fake_research(stack, self.origin(), identity)
             stack.enter_context(patch.object(runs.image, "inspect_runtime", side_effect=inspect_runtime))
-            refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "short of its targets")
+            refusal = LiveRefusal("LIVE_CANDIDATE_FALSIFIED", "falsified")
             with patch.object(runs.admission, "unfalsified", side_effect=refusal):
                 status, refused_body = self.execute("prepare", None, {**body, "request_id": "prepare-unlocked-two"})
             self.assertEqual((status, refused_body["error"]["code"]), (400, "LIVE_CANDIDATE_FALSIFIED"))

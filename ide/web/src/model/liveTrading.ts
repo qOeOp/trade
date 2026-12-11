@@ -27,11 +27,12 @@ export type LiveEvidence = { source: string; cursor: string | null; observedNs: 
  *  compared (live/reconcile.py): checking until it knows, failed when the comparison or the read failed (said in reasons),
  *  unknown while it does not answer. */
 export type LivePaperRead = { state: "checking" | "reconciled" | "unreconciled" | "failed" | "unknown"; paperId: number | null; reasons: readonly string[] };
-/** The candidate's closing history test as preparation reads it (report.history.decision): passed or falsified on
- *  `line`; undecided with what it lacks; checking or unknown before an answer. */
+/** The candidate's closing history test as preparation reads it (report.history.decision): unfalsified or falsified
+ *  on `line` (the rules that falsified it in `falsifiedBy`); undecided with what it lacks; checking or unknown before an
+ *  answer. */
 export type LiveHistoryRead = {
-  state: "checking" | "passed" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
-  missing: readonly string[];
+  state: "checking" | "unfalsified" | "falsified" | "undecided" | "unknown"; line: string | null; judgedOn: string | null;
+  falsifiedBy: readonly string[]; missing: readonly string[];
 };
 export type LiveEvidenceRead = { state: LiveEvidenceReadDto["state"]; replays: readonly { trialId: number; balance: string }[]; tolerance: string;
   /** The serving control's replays from a wallet (live/wallet_replay.py), oldest first, and its refusal of the last ask. */
