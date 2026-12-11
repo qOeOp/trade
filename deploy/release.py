@@ -58,8 +58,8 @@ def failure_summary(error: Exception) -> str:
         return "account lock occupied"
     if isinstance(error, LiveBusy):
         return "Live account admission unavailable"
-    if isinstance(error, subprocess.TimeoutExpired):
-        return "external operation timed out"
+    if isinstance(error, subprocess.TimeoutExpired):  # where it was called, never its command line
+        return f"external operation timed out after {error.timeout:g} s (called at {source_line(error, 'docker')})"
     if isinstance(error, subprocess.CalledProcessError):
         return "external operation failed"
     if isinstance(error, OSError):

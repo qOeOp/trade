@@ -201,6 +201,10 @@ CONFIG_HASH = "com.docker.compose.config-hash"  # the label compose gives a cont
 # The variables deploy/compose.yaml takes those services' images from, and docker-api's (which defaults to its pin).
 SERVICE_IMAGE, DOCKER_API_IMAGE = "TRADE_SERVICE_IMAGE", "TRADE_DOCKER_API_IMAGE"
 FOLLOW_WAIT_SECONDS, FOLLOW_SETTLE_SECONDS = 600, 30
+# One image pull. A tick pulls up to three (service, IDE, runtime) and then may wait WARM_SECONDS and the
+# observation for the candidate: all of it must stay within trade-release.service's TimeoutStartSec (75 min),
+# or systemd ends a tick whose journal the next one rolls back and marks failed.
+PULL_TIMEOUT_SECONDS = 800
 
 
 def moment(created: str) -> tuple[str, str]:
@@ -515,7 +519,11 @@ class DockerHost:
         The revision it was built from."""
         if not isinstance(reference, str) or not pattern.fullmatch(reference):
             raise RuntimeError("release has no immutable admitted digest")
-        self.docker("pull", reference, timeout=600)
+        try:
+            self.docker("pull", reference, timeout=PULL_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            raise ReleaseRefusal(f"docker pull {reference} timed out",  # an admitted digest, not a payload
+                                 f"docker pull {reference} did not finish in {PULL_TIMEOUT_SECONDS} s") from None
         value = json.loads(self.docker("image", "inspect", "--format", "{{json .}}", reference))
         labels = value["Config"]["Labels"]
         source = labels.get("org.opencontainers.image.revision")

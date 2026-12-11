@@ -459,6 +459,15 @@ class ReleaseDiagnosticTests(unittest.TestCase):
         self.assertNotIn(secret, summary)
         self.assertEqual(failure_summary(KeyError(secret)), "release metadata unavailable")
 
+        def wait():
+            raise subprocess.TimeoutExpired(secret, 30, output=secret, stderr=secret)
+        try:
+            wait()
+        except subprocess.TimeoutExpired as error:
+            summary = failure_summary(error)
+        line = wait.__code__.co_firstlineno + 1
+        self.assertEqual(summary, f"external operation timed out after 30 s (called at tests/deploy/test_live_lock_wait.py:{line})")
+
     def test_closed_diagnostic_stream_does_not_raise_over_original_failure(self):
         closed = io.StringIO()
         closed.close()
