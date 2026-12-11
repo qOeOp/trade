@@ -524,6 +524,72 @@ U = E[ 1{路线推荐了候选} × (该候选的真实样本外 Sharpe − 0.5) 
 - 拟合目标：让模拟的旧流程复现上面四组历史数字，并报告拟合程度。
 - 然后在校准后的路线总体上，以及在原来的格子上，比较新流程与旧流程。
 
+**历史测量（2026-12-12，只读）。** 数据来自公开 DoltHub `vincent/trade-research` 各代分支的浅克隆，只读、不写回；用主机 dolt 2.7.2。每条语句都在每个克隆里以 `dolt sql -r json -q '<SQL>'` 运行，结果在 Python 里按产品口径计算：年化 = `prod(1+r)^(365/days)-1`，Sharpe = 均值 / 样本标准差 × √365，"开发期达标" = `report.history._passes`（年化 ≥ 20% 且 MARK 最大回撤 ≤ 15%），"只改常数" = `report/iteration.py` 的 `rules_of` 判定。
+
+```sh
+cd "$(mktemp -d)"
+dolt clone --depth 1 --branch v0.4 vincent/trade-research c_v04   # head rah0i0u9ehq2besq95isujpun0lkqerm (close_line)
+dolt clone --depth 1 --branch v0.5 vincent/trade-research c_v05   # head fdui41v1djgecbfhd02k46me8knl99qr (close_line)
+dolt clone --depth 1 --branch v0.6 vincent/trade-research c_v06   # head jme298r9mot6kaqjhst7uhrger9lpnop (same head as the local v0.6 archive #5188/#5193 used)
+dolt clone --depth 1 --branch main vincent/trade-research c_main  # head ahjnmlf9ttv00b16dmhvm9kjg8atn42o (v0.7 line, open)
+```
+
+语句 lines：各线的开发窗口与是否已关；留出期 = 开发期结束后 2 年。
+
+```sql
+SELECT l.line_id, l.name, l.dev_start, l.dev_end, l.universe_rule, l.created_at, (SELECT MIN(c.created_at) FROM line_close c WHERE c.line_id = l.line_id) AS closed_at FROM research_line l ORDER BY l.line_id
+```
+
+语句 targets：各线目标（各代都是 20% / 15%，没有被替换过）。
+
+```sql
+SELECT target_id, line_id, scope_key, root_scope, annual_return, max_drawdown, supersedes, created_at FROM line_target ORDER BY target_id
+```
+
+语句 trials：研究与历史试验及其运行状态；历史试验按窗口分为对照（开发期）、留出、否决与前向。
+
+```sql
+SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256, t.trade_start, t.trade_end, t.created_at, r.status, r.failure_reasons FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') ORDER BY t.trial_id
+```
+
+语句 readings：封存的 MARK 最大回撤。
+
+```sql
+SELECT rr.trial_id, JSON_EXTRACT(rr.report, '$.drawdown.mark_max_drawdown.value') AS mark_max_drawdown, JSON_EXTRACT(rr.report, '$.drawdown.years.value') AS dd_years FROM run_reading rr JOIN trial t ON t.trial_id = rr.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history')
+```
+
+语句 returns：通过的运行的日收益，用来算年化、波动、Sharpe、最差年和两两相关。
+
+```sql
+SELECT rt.trial_id, rt.ts_event_ns, rt.native_return FROM run_return rt JOIN trial t ON t.trial_id = rt.trial_id JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY rt.trial_id, rt.ts_event_ns
+```
+
+语句 candidates：候选源码与父版本，用来判定改规则还是只改常数。
+
+```sql
+SELECT source_sha256, strategy_id, revision, parent_source_sha256, TO_BASE64(source) AS source_b64, created_at FROM candidate
+```
+
+语句 judgments：推荐判断及其推荐对象。
+
+```sql
+SELECT j.judgment_id, j.kind, j.line_id, j.supersedes, j.created_at, s.seq, s.role, s.source_sha256, s.trial_id, s.research_registration_id FROM judgment j LEFT JOIN judgment_subject s ON s.judgment_id = j.judgment_id WHERE j.kind = 'recommendation' ORDER BY j.judgment_id, s.seq
+```
+
+| 代 | 路线 | 计数运行（每线中位/最小/最大） | 开发期波动中位 | 开发期达标 | 达标运行的年化中位：开发 → 留出 | 达标运行的 Sharpe 中位：开发 → 留出 | 留出期同时达标 | 留出 Sharpe 对开发 Sharpe 的斜率（合并；线内） | 只改常数占比 |
+|---|---|---|---|---|---|---|---|---|---|
+| v0.4 | 3（全关） | 109（37/28/44） | 13.6% | 45 | 35.7% → −0.5% | 2.26 → −0.01 | 0 | 0.29；0.11、0.40、0.09 | 36.8% |
+| v0.5 | 3（全关） | 179（62/34/83） | 14.5% | 96 | 28.1% → −1.5% | 1.86 → −0.13 | 1（不是开发期达标者） | 0.30；0.47、0.22、0.66 | 47.7% |
+| v0.6 | 2（未关） | 67（33.5/22/45） | 15.5% | 24 | 只有 1 个有留出期读数：23.4% → −1.8% | — | 0 | — | 43.1% |
+| v0.7 | 1（未关） | 10 | 17.7% | 1 | — | — | 0 | — | 11.1% |
+
+- v0.4 与 v0.5 合并 288 次运行：留出 Sharpe ≈ 0.30 × 开发 Sharpe − 0.46（r = 0.52）；去掉各线均值后斜率 0.40（r = 0.65）。线内排名部分延续，但整体水平塌到 0 附近。
+- 每条线开发 Sharpe 最高的运行，在本线留出期 Sharpe 中的分位：0.82、0.54、0.18、0.88、0.92、0.18。按旧目标缺口选的最佳更差（两条线上为 0.05、0.08）。
+- 推荐候选几乎都是本线最后几次运行（40/46、28/37、27/28、34/35、84/84、60/62）。
+- 各线开发期日收益的平均两两相关：0.35、0.52、0.69、0.64、0.79、0.75（v0.4、v0.5），与 #5193 一致。
+- 口径核对："141 比 0"按上面定义完全复现（45 + 96，全部有留出期运行，没有一个留出期年化到 20%）。#4205 的"0/179"数的是 v0.5 全部运行、门槛 25%；按 20% 门槛，179 个里有 1 个两项都达标，但它不是开发期达标者。
+- 缺口：校准只能用 v0.4、v0.5 的 6 条已关路线；v0.6、v0.7 的留出期读数几乎都无效或没跑。
+
 **逐个组件评估。** 在校准后的模拟中，一次加入或去掉一个组件：门 B、用 Sharpe 爬山并删除用户目标（A4）、A1 及其阈值、A2 的各种停线、检查段、过拟合停线后是否还能推荐、门 C。哪个组件不能提高 U（或在 P 上有损失），就不采用，或者只显示。模拟不了的组件写明理由：删除验证登记没有用量（`validation_registration = 0`），效果为中性，只与 C 同批合并。
 
 任何一条不过，对应规则就不进入执行，连同实验结果交给所有者。实验 1（历史重演）与实验 3（影子模式）的要求不变。
