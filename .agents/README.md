@@ -3,6 +3,7 @@
 `.agents/` is the plugin root (manifest `.claude-plugin/plugin.json`): skills under `skills/`
 (`.claude/skills` links here), their eval suites under `evals/<skill>/`, where the runner needs them.
 Run suites from the repository root: `claude plugin eval .agents`.
+The skills serve every supported Agent (Claude Code, Codex, Antigravity), but evals run with Claude only.
 A case's `graders/skill-fired.md` is a link to its suite's `skill-fired.md` (the runner follows links);
 a case whose check differs keeps its own file.
 

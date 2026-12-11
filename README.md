@@ -16,7 +16,7 @@ orders, fills, risk, execution, portfolio accounting and reports.
 ## Start here
 
 This product is self-hosted for one operator: you run your own ledger, market directory and server. It has no accounts
-and no hosted multi-user mode. An Agent (Claude Code or Codex) does the research; you choose the research lines and
+and no hosted multi-user mode. An Agent (Claude Code, Codex or Antigravity) does the research; you choose the research lines and
 set the two targets, maximum drawdown and minimum annual return.
 
 Know these before you start:
