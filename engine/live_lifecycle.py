@@ -23,9 +23,10 @@ from engine.order_rules import over_cap
 # own account read refreshes it too (engine.live_observation.start_observation), so the native risk engine checks an entry's
 # margin against a fresh free balance; the run's own checks read Binance over REST.
 ACCOUNT_QUERY_SECONDS = 60
-# The closes the STOP path submits on one tick: half the native submit rate (engine.live_node: 10 a second), since two
-# timer ticks can fall within one second. An order over the rate is denied locally and never sent; a close denied so
-# is submitted again (engine.live_source).
+# The closes the STOP path submits on one tick. Pacing keeps a stop's closes, beside the instances' own orders, well
+# under the native submit rate (engine.config.MAX_ORDER_SUBMIT_RATE, 300 per 10 s): even with two timer ticks in every
+# second that is 100 closes in 10 s, and a stop with N positions flattens in about N/5 seconds. An order over the rate
+# is denied locally and never sent; a close denied so is submitted again (engine.live_source).
 CLOSES_PER_TICK = 5
 # The connected read failed or did not end in time: it says nothing about the account.
 UNREAD = frozenset({"LIVE_ACCOUNT_UNAVAILABLE", "LIVE_OBSERVATION_STALE"})

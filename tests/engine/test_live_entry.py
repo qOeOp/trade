@@ -5,6 +5,7 @@ cache, source loading, admission and deferred submission remain product/native.
 The streaming backtest clock is controlled; this is not live-socket evidence.
 """
 
+import contextlib
 import copy
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -34,7 +35,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 
 from engine import history, live, live_brake, order_rules, protection
 from engine import live_commands as commands, live_connection, live_lifecycle, live_observation, live_node, live_session, live_source as live_source_runtime
-from engine.config import MINUTE_NS, Refusal
+from engine.config import MAX_ORDER_SUBMIT_RATE, MINUTE_NS, Refusal
 from engine.live_errors import LiveRefusal
 from engine.live_venue import Credentials
 from engine.membership import month_end_ns
@@ -96,6 +97,14 @@ def configured_risk(session):
     return config, RiskEngineConfig(**{name: getattr(config, name) for name in fields})
 
 
+def with_submit_rate(rate):
+    """Run the test with Live's native submit rate set to `rate` instead of engine.config.MAX_ORDER_SUBMIT_RATE."""
+    def mark(test):
+        test.submit_rate = rate
+        return test
+    return mark
+
+
 class NativeEntryTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(live.strategy_runtime.clear_failures)
@@ -118,7 +127,9 @@ class NativeEntryTests(unittest.TestCase):
         self.session = live.Session(self.manifest, self.root, "run", account_reader=self.reader)
         live_brake.arm(self.session, self.snapshot)  # the cash floor: 85 USDT of the fixture's 100
         commands.verify_connected_account(self.session, self.snapshot)
-        self.live_risk, risk = configured_risk(self.session)
+        rate = getattr(getattr(self, self._testMethodName), "submit_rate", None)
+        with patch.object(live_node, "MAX_ORDER_SUBMIT_RATE", rate) if rate else contextlib.nullcontext():
+            self.live_risk, risk = configured_risk(self.session)
         self.session.sources = live_source_runtime.live_source(live.source_for_run(self.manifest), self.session)
         self.source = self.session.sources["BTCUSDT"]
         self.session.node = Mock()  # Records stop request; does not replace native execution.
@@ -557,19 +568,23 @@ class NativeEntryTests(unittest.TestCase):
         return [order for order in self.engine.cache.orders()
                 if order.is_reduce_only and order.status == OrderStatus.DENIED]
 
-    def test_a_stop_with_more_positions_than_the_submit_rate_closes_them_all(self):
+    def test_a_stop_closes_its_positions_five_a_tick_well_under_the_submit_rate(self):
         # 20261114-31: every close went out on one tick, the native submit rate denied those past it locally, and
         # nothing sent them again: the run ended unresolved with those positions open.
-        limit = int(str(self.live_risk.max_order_submit_rate).split("/")[0])
-        self.assertLessEqual(2 * live_lifecycle.CLOSES_PER_TICK, limit)
-        self.positions(limit + 2)
-        self.assertEqual(self.stop_ticks(4), [limit + 2 - live_lifecycle.CLOSES_PER_TICK,
-                                              limit + 2 - 2 * live_lifecycle.CLOSES_PER_TICK, 0, 0])
+        limit, window = str(self.live_risk.max_order_submit_rate).split("/")
+        self.assertEqual(str(self.live_risk.max_order_submit_rate), MAX_ORDER_SUBMIT_RATE)
+        seconds = sum(int(part) * unit for part, unit in zip(window.split(":"), (3600, 60, 1), strict=True))
+        self.assertLessEqual(2 * live_lifecycle.CLOSES_PER_TICK * seconds, int(limit))  # two ticks in every second
+        count = 2 * live_lifecycle.CLOSES_PER_TICK + 2
+        self.positions(count)
+        self.assertEqual(self.stop_ticks(4), [count - live_lifecycle.CLOSES_PER_TICK,
+                                              count - 2 * live_lifecycle.CLOSES_PER_TICK, 0, 0])
         self.assertEqual(self.denied_closes(), [])
         self.session.node.handle().stop.assert_called_once()
         self.assertTrue(self.session.native_flat)
         self.assertFalse(self.session.failed or self.session.native_order_failure)
 
+    @with_submit_rate("10/00:00:01")  # a small window, so a dozen positions spend it
     def test_a_close_the_submit_rate_denied_is_submitted_again_and_the_run_stays_failed(self):
         limit = int(str(self.live_risk.max_order_submit_rate).split("/")[0])
         self.positions(limit + 2)

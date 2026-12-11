@@ -12,7 +12,7 @@ from engine import history, strategy as strategy_runtime, warmup_venue
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import Credentials
 from engine.live_lifecycle import Closer, Observer
-from engine.config import instrument_id
+from engine.config import MAX_ORDER_SUBMIT_RATE, instrument_id
 from engine.live_records import strategy_ids
 from engine.realtime import node_base
 from engine.live_session import Session
@@ -46,7 +46,7 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
         submission_recovery_policy=SubmissionRecoveryPolicy.RETAIN_UNRESOLVED))
     # The native per-order notional cap also blocks reductions. Each
     # entry is valued at the admission boundary; all remaining native risk stays on.
-    builder.with_risk_engine_config(LiveRiskEngineConfig(max_order_submit_rate="10/00:00:01"))
+    builder.with_risk_engine_config(LiveRiskEngineConfig(max_order_submit_rate=MAX_ORDER_SUBMIT_RATE))
     builder.with_delay_post_stop_secs(5)
     builder.add_exec_client("BINANCE", BinanceExecutionClientFactory(), BinanceExecutionClientConfig(
         account_id=AccountId(manifest["account_id"]), product_type=BinanceProductType.USD_M,

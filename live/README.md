@@ -257,8 +257,10 @@ run's orders the cache still holds as working (a stop that filled while no event
 and are not canceled: the run ends `venue_flat` on the read after the node stops. If that read fails, closes go from
 the cache.
 The STOP path submits at most five
-closes on each one-second tick, half the native submit rate of 10 orders a second, and the next ones once those are
-done, so a stop with many positions open stays under the rate. A close that rate still denies (the instances' own
+closes on each one-second tick, and the next ones once those are done, so a stop with many positions open stays well
+under the native submit rate, Binance's own 300 orders in 10 seconds (`engine.config.MAX_ORDER_SUBMIT_RATE`, the same
+in replay and Paper; Binance's other window, 1200 a minute, is held by Nautilus's Binance adapter, which waits rather
+than refuses). A close that rate still denies (the instances' own
 orders count toward it) was never sent: it marks the run failed like any denied order and is submitted again on a
 later tick. A close Binance certainly did not take (rc7's `submit-order-error:` rejection: not sent, or a definite
 answer such as a price outside PERCENT_PRICE) is sent again on a later tick, at most three times per position

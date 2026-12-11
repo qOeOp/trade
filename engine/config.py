@@ -111,6 +111,16 @@ class AccountContract(TypedDict):
     chunk_size: int
 
 
+# The native submit rate of replay, Paper and Live: Binance USD-M's own per-account order limit (exchangeInfo
+# rateLimits ORDERS: 300 per 10 seconds and 1200 per minute), owner 2026-12-12 「三条链路统一用 Binance 限额」 (#5168).
+# Nautilus's risk engine holds one submit window for the whole engine and denies an order past it (OrderDenied
+# RATE_LIMIT_EXCEEDED, never queued, in rc7 and rc10 alike); it counts submits, not cancels or modifies. Behind it in
+# Live, Nautilus's Binance adapter holds both Binance windows for every order request (cancels too) and waits instead
+# of refusing; a flow within this window never makes it wait for submits. Replay and Paper do not model the minute
+# window (a source would need over 20 orders a second for a whole minute).
+MAX_ORDER_SUBMIT_RATE = "300/00:00:10"
+
+
 ACCOUNT_CONTRACT: AccountContract = {
     "venue": "BINANCE",
     "oms_type": "HEDGING",  # a position per entry order, as the source's (Binance Hedge Mode in Live)
@@ -146,7 +156,7 @@ ACCOUNT_CONTRACT: AccountContract = {
     "time_bars_timestamp_on_close": True,
     "time_bars_skip_first_non_full_bar": False,
     "validate_data_sequence": True,
-    "max_order_submit_rate": "200/00:00:01",
+    "max_order_submit_rate": MAX_ORDER_SUBMIT_RATE,
     "chunk_size": 50_000,
 }
 
