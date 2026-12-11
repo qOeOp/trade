@@ -12,7 +12,10 @@ from nautilus_trader.model import FundingRateUpdate
 
 from engine.config import MINUTE_NS
 
-HOUR_NS = 60 * MINUTE_NS  # Binance's shortest funding interval
+# The first estimate after a settlement carries its rate only when it comes right after it (2026-11-15 probes); one
+# a feed gap delays longer is the next window's (#5171). Binance lists a settlement in its funding-rate history
+# within 2 to 21 s (engine.warmup_read.PUBLISH_NS).
+LATE_NS = MINUTE_NS
 
 
 @dataclass
@@ -24,6 +27,11 @@ class Cadence:
     # stream's)] from the settlement named before a feed gap through the update after it
     # (engine.warmup_read.published_settlements); None in a process that set none
     published: ClassVar[Callable[[Any, int, int, int], list[tuple[int, Any]]] | None] = None
+
+    def __post_init__(self) -> None:
+        # The last rate estimated for the settlement at next_funding_ns; not a field, so a checkpoint (asdict) keeps
+        # none and a restored cadence has the stream's rate where it would read it.
+        self.estimate: Any = None
 
     def mark(self, update) -> bool:
         """The first MARK of each minute passes."""
@@ -41,24 +49,35 @@ class Cadence:
         rate its funding-rate history then published); the sealing step accounts with the rate Binance publishes. A
         feed silent past more than one settlement (#4532) brings the rate of the latest only: the settlements and
         their rates are then Binance's published ones (`published`, set by the runner), read only when the first
-        estimate after a settlement comes an hour or more after it; one not published yet has the stream's rate. A settlement of the source's start hour is not here: a
-        declared history holds one stamped T, and the warm-up gives one stamped after T (engine.history, step 6). An
+        estimate after a settlement comes a minute or more after it (LATE_NS), when it is the next window's; one not
+        published yet has the stream's rate, the one named before the gap the last estimate before it. A settlement of
+        the source's start hour is not here: a declared history holds one stamped T, and the warm-up gives one stamped
+        after T (engine.history, step 6). An
         estimate before the named time that names a later one is no settlement: Binance moved it when it changed the
         funding interval. An estimate without a next funding time (Binance sent 0) is none either, and keeps the one
         known."""
         if update.next_funding_ns is None:
             return []
         settled, self.next_funding_ns = self.next_funding_ns, update.next_funding_ns
+        before, self.estimate = self.estimate, update.rate
         if settled is None or update.next_funding_ns <= settled or update.ts_event < settled:
             return []
         found: list[tuple[int, Any]] = [(settled, None)]
+        if update.ts_event < settled + LATE_NS:
+            return self._updates(update, found)
+        found = [(settled, before)]
         published = Cadence.published  # through the class: a partial is bound as a method on an instance
-        if published is not None and update.ts_event >= settled + HOUR_NS:
+        if published is not None:
             try:
-                found = published(update.instrument_id, settled, update.next_funding_ns, update.ts_event) or found
-            except (OSError, ValueError) as exc:  # the stream's own settlement still counts, as before #4532
+                found = [(stamp, before if rate is None and stamp == settled else rate) for stamp, rate in
+                         published(update.instrument_id, settled, update.next_funding_ns, update.ts_event) or found]
+            except (OSError, ValueError) as exc:  # the settlement still counts, at the last estimate before it
                 print(f"funding settlements of {update.instrument_id} after {settled} not read: {exc}",
                       file=sys.stderr, flush=True)
+        return self._updates(update, found)
+
+    @staticmethod
+    def _updates(update, found: list[tuple[int, Any]]) -> list[FundingRateUpdate]:
         return [FundingRateUpdate(update.instrument_id, update.rate if rate is None else Decimal(rate), stamp,
                                   update.ts_init, None, stamp) for stamp, rate in found]
 

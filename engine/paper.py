@@ -116,7 +116,7 @@ from engine import membership as membership_months
 from engine import paper_journal
 from engine.paper_journal import Journal, STOP_REASON, disk, journal, pausing, record_kline_events, request_stop
 from engine.paper_source import Holder, Membership, PaperInputs, fetch_at, paper_class, release_before
-from engine.paper_recorder import VENUE, Recorder, RecorderConfig, watch
+from engine.paper_recorder import VENUE, Recorder, RecorderConfig, signed, watch
 
 EXECUTION = "paper-bars"
 # The runner's exit status after its journal failed (ledger.run_journal.JOURNAL_FAILED_EXIT reads it: with a full disk the
@@ -253,7 +253,7 @@ def summary(args, loaded: LoadedStrategy, planned: list[PaperInputs], recorder: 
     positions = []
     for position in cache.positions_open():
         mark = recorder.marks.get(str(position.instrument_id))
-        positions.append({"position_id": str(position.id), "signed_qty": str(position.signed_qty),
+        positions.append({"position_id": str(position.id), "signed_qty": str(signed(position)),
                           "avg_px_open": str(position.avg_px_open), "mark": str(mark[1]) if mark else None,
                           "unrealized_pnl": str(position.unrealized_pnl(mark[1])) if mark else None})
     return {
