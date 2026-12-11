@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -423,6 +425,13 @@ def resolve_day(market: Market, ref: str | None) -> str:
         raise refuse("MARKET_DAY_UNRESOLVED", f"{ref!r} is after the newest day this market holds, {latest}",
                      missing=(ref,))
     return ref
+
+
+def files_digest(market: Market) -> str:
+    """A digest of the data files (path, size, modification time), which every import that writes a file changes."""
+    held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
+            for table in sorted(TABLES) for entry in entries(market, table)]
+    return hashlib.sha256(json.dumps(held).encode()).hexdigest()
 
 
 # Reading
