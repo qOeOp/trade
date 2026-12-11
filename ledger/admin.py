@@ -145,10 +145,12 @@ def _check_destination(profile: db.LedgerProfile, destination: Path) -> Path:
     return destination
 
 
-def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
-    """Sync the whole history to `target`; a first backup is made beside it and renamed once whole, since Dolt leaves
-    files without a manifest when its sync is interrupted or fails, which backup_head refuses. An existing backup whose head is no commit of the branch's history (a rewritten commit, or another
-    database's backup) is BACKUP_DIVERGED: dolt_backup would overwrite it silently."""
+def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> str:
+    """Sync the whole history to `target` and return the backup's head; a first backup is made beside it and renamed
+    once whole, since Dolt leaves files without a manifest when its sync is interrupted or fails, which backup_head
+    refuses. An existing backup whose head is no commit of the branch's history (a rewritten commit, or another
+    database's backup) is BACKUP_DIVERGED: dolt_backup would overwrite it silently. A commit landing after `head` was
+    read leaves a newer head in the backup; the backup is accepted when `head` is in that head's history."""
     try:
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         existing = target.is_dir() and any(target.iterdir())
@@ -173,14 +175,19 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
             cursor.execute("CALL DOLT_BACKUP('sync-url', %s)", (made.resolve().as_uri(),))
         if not existing:
             made.replace(target)
+        synced = backup_head(target)
+        with admin.cursor() as cursor:
+            holds = synced == head or synced is not None and server.cursor_rows(
+                cursor, "SELECT COUNT(*) FROM dolt_log(%s) WHERE commit_hash = %s", (synced, head))[0][0]
     except (pymysql.MySQLError, OSError) as exc:
         raise refuse("DOLT_BACKUP", f"dolt_backup sync to {target} failed: {str(exc.args[-1])[-300:]}",
                      missing=(str(target),)) from exc
     finally:
         admin.close()
-    if backup_head(target) != head:
-        raise refuse("DOLT_BACKUP", f"the backup head at {target} differs from the ledger head {head}",
-                     missing=(str(target),))
+    if synced is None or not holds:
+        raise refuse("DOLT_BACKUP", f"the backup head {synced} at {target} does not hold the ledger head {head} in "
+                                    f"its history", missing=(str(target),))
+    return synced
 
 
 def export(profile: db.LedgerProfile) -> dict:
@@ -197,5 +204,4 @@ def back_up(profile: db.LedgerProfile, destination: Path) -> dict:
         require_reader(conn)
         head = db.head_commit(conn)
     backup = backup_path(profile, destination)
-    sync_backup(profile, backup, head)
-    return {"ledger_commit": head, "backup_path": str(backup)}
+    return {"ledger_commit": sync_backup(profile, backup, head), "backup_path": str(backup)}

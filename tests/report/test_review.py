@@ -17,6 +17,7 @@ from shared import paths
 from registration import validation
 from replay import entry
 from report import comparison, review
+from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, source
 from tests.ledger.tsa import LocalAuthority
@@ -120,6 +121,25 @@ class TamperTests(unittest.TestCase):
         broken.mkdir(parents=True)
         (broken / "chunk").write_text("not a Dolt store")
         self.assertEqual(refused(admin.back_up, self.profile, broken.parent).code, "DOLT_BACKUP")
+
+    def test_2b_a_commit_landing_during_a_backup_is_backed_up_and_a_foreign_head_is_refused(self):
+        """#5183: the head read before the sync is in the history of the newer head the backup holds."""
+        syncing, destination = admin.sync_backup, self.backups / "racing"
+
+        def racing(profile, target, head):
+            self.admin_sql("CALL DOLT_COMMIT('--allow-empty', '-m', 'a concurrent commit')")
+            return syncing(profile, target, head)
+
+        with patch.object(admin, "sync_backup", racing):
+            try:
+                backed_up = admin.back_up(self.profile, destination)
+            except Refusal as exc:
+                self.fail(f"a backup holding the head read was refused: {exc}")
+        with self.reader() as conn:
+            self.assertEqual(backed_up["ledger_commit"], db.head_commit(conn))
+        self.assertEqual(admin.backup_head(Path(backed_up["backup_path"])), backed_up["ledger_commit"])
+        caught = refused(admin.sync_backup, self.profile, Path(backed_up["backup_path"]), "0" * 32)
+        self.assertEqual(caught.code, "DOLT_BACKUP", "a head the backup's history lacks is still refused")
 
     def test_3_the_out_of_sample_report_lists_the_registration_family_and_no_verdict(self):
         found = comparison.validation_report(self.profile, self.witnessed["registration_id"])
