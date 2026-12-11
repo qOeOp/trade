@@ -15,9 +15,9 @@ test("a Nautilus warning line: bold timestamp, yellow body, reset", () => {
   ]);
 });
 
-test("each colour Nautilus uses maps to a tone", () => {
+test("red, green and yellow map to a tone; blue, magenta, cyan and white keep the text colour", () => {
   const tone = (code) => ansiRuns(`${E}[${code}mx${E}[0m`)[0].tone;
-  assert.deepEqual(["1;31", "92", "94", "35", "36", "37"].map(tone), ["fail", "meets", "recommended", "recommended", "recommended", null]);
+  assert.deepEqual(["1;31", "92", "94", "35", "36", "37"].map(tone), ["fail", "meets", null, null, null, null]);
 });
 
 test("unknown and non-SGR sequences are stripped, plain text passes through", () => {

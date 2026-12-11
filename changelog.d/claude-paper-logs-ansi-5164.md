@@ -1,1 +1,1 @@
-- IDE (fix): the Paper run Logs panel renders Nautilus's ANSI colour codes (bold, red, yellow, green, blue, magenta, cyan, reset) with the theme's text tones and strips every other escape sequence, so no raw `[1m`/`[1;33m` fragments are shown (#5164).
+- IDE (fix): the Paper run Logs panel renders Nautilus's ANSI colour codes (bold, red, yellow, green, reset) with the theme's text tones, leaves blue, magenta and cyan in the text colour, and strips every other escape sequence, so no raw `[1m`/`[1;33m` fragments are shown (#5164).

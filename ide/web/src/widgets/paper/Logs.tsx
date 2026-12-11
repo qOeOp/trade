@@ -7,8 +7,8 @@ import { TextButton } from "../../ui/TextButton";
 
 type Log = { paper_id: number; source: string; text: string; sealed: boolean };
 
-// Nautilus's red, yellow, green and blue in the theme's text-safe tones; bold reads as the full text colour.
-const TONE: Record<AnsiTone, string> = { fail: "text-fail-fg", misses: "text-misses-fg", meets: "text-meets-fg", recommended: "text-recommended-fg" };
+// Nautilus's red, yellow and green in the theme's text-safe tones; bold reads as the full text colour.
+const TONE: Record<AnsiTone, string> = { fail: "text-fail-fg", misses: "text-misses-fg", meets: "text-meets-fg" };
 
 function LogText({ text }: { text: string }) {
   return ansiRuns(text).map((run, i) => run.tone || run.strong

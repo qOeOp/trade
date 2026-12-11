@@ -1,12 +1,13 @@
 // A log's ANSI escape sequences as styled runs. Nautilus colours its lines with SGR codes (bold, 1;31 red, 1;33
-// yellow, 92 green, 94 blue, 35 magenta, 36 cyan, 0 reset); each colour maps to a theme tone, and every other
-// escape sequence (cursor moves, OSC titles, unknown SGR) is dropped so no raw escape text is ever shown.
+// yellow, 92 green, 94 blue, 35 magenta, 36 cyan, 0 reset). Red, yellow and green map to a theme tone; blue, magenta
+// and cyan mark routine component chatter and keep the text colour, so colour stays a signal. Every other escape
+// sequence (cursor moves, OSC titles, unknown SGR) is dropped so no raw escape text is ever shown.
 
-export type AnsiTone = "fail" | "misses" | "meets" | "recommended";
+export type AnsiTone = "fail" | "misses" | "meets";
 export type AnsiRun = { text: string; tone: AnsiTone | null; strong: boolean };
 
-// 30-37 and their bright 90-97: red, green, yellow, blue, magenta, cyan; black and white keep the text colour.
-const TONES: Record<number, AnsiTone> = { 1: "fail", 2: "meets", 3: "misses", 4: "recommended", 5: "recommended", 6: "recommended" };
+// 30-37 and their bright 90-97: red, green and yellow; the others keep the text colour.
+const TONES: Record<number, AnsiTone> = { 1: "fail", 2: "meets", 3: "misses" };
 
 // CSI (ESC [ ... final byte), OSC (ESC ] ... BEL or ESC \), any other two-byte escape, or a lone ESC.
 const ESCAPE = /\x1b\[([0-?]*)[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?/g;
