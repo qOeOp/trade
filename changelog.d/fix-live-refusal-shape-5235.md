@@ -1,0 +1,1 @@
+- Live (fix): a `live` command refusal now prints the shared refusal shape (`code`, `message`, `missing`, `expected`, `write_status`, `operation_id`, `next_actions`) instead of only `code` and `message`; `write_status` is `not_written`, since every `live` command refuses before it writes (#5235).
