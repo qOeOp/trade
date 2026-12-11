@@ -57,6 +57,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(readings, {"trades": 3, "quote_changes": 2, "stale_side_adjustments": 0, "minutes_with_trades": 1,
                                     "trade_gap_max_ms": 990, "trade_gap_p99_ms": 980})
 
+    def test_a_day_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
+        # Terms observed after a tick change (0.01 to 0.10) must not push an earlier day by the newer tick.
+        day = table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False), (3, "100.05", 1_002, True)])
+        tick = quotes.increment(day.select(["price"]).to_batches(1), Decimal("0.10"))
+        self.assertEqual(tick, Decimal("0.01"))
+        rows, _ = derived(day, tick, quotes.State(), "t")
+        self.assertEqual((rows[-1][2], rows[-1][3]), (scaled("100.05"), scaled("100.06")))
+        # A thin day whose prices share a coarser divisor keeps the terms' increment; no trades keep it too.
+        self.assertEqual(quotes.increment(table([(1, "100.05", 1_000, True), (2, "100.10", 1_001, False)]).to_batches(),
+                                          Decimal("0.01")), Decimal("0.01"))
+        self.assertEqual(quotes.increment(iter(()), Decimal("0.10")), Decimal("0.10"))
+
     def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side_and_counted(self):
         state = quotes.State()
         rows, readings = derived(table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False),
