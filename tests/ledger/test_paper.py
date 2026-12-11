@@ -278,6 +278,8 @@ class ReadingTests(unittest.TestCase):
     def test_the_runner_and_the_seal_agree_on_the_exit_status_of_a_failed_journal(self):
         from engine import paper as runner
         self.assertEqual(runner.JOURNAL_FAILED_EXIT, run_journal.JOURNAL_FAILED_EXIT)
+        from engine import signals
+        self.assertEqual(signals.MEMORY_LIMIT_EXIT, run_journal.MEMORY_LIMIT_EXIT)
 
     def test_a_runner_killed_from_outside_ends_as_a_stop_with_what_it_journaled(self):
         found = run_journal.readings(ROW, journal(), 0, None, 137, None)

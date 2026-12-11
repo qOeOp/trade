@@ -110,6 +110,9 @@ class ResumePolicyTests(unittest.TestCase):
         """A restart would run into the limit that killed it (#4215): the run is sealed OUT_OF_MEMORY instead."""
         with mock.patch.object(runs, "_state", return_value={"OOMKilled": True, "ExitCode": 137}):
             self.refused()
+        # #5107: Docker may leave the flag false; the runner's parent then said it in the exit status.
+        with mock.patch.object(runs, "_state", return_value={"OOMKilled": False, "ExitCode": 4}):
+            self.refused()
 
     def test_changed_source_or_pinned_container_refuses(self):
         original = (self.root / "inputs/strategy.py").read_bytes()

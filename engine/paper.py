@@ -74,6 +74,7 @@ from __future__ import annotations
 
 if __name__ == "__main__":  # before third-party imports: native workers inherit the mask, allocations base pages
     from engine import pages, signals
+    signals.supervise()  # a parent that reads a kill at the memory limit (#5107)
     signals.block()
     pages.base_pages_only()
 
