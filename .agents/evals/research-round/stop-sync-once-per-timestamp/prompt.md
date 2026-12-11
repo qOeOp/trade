@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, a source whose stop follows its position replaces the stop at most once per position per timestamp and leaves a remaining shortfall to the next bar, since in replay each order sent re-matches a resting entry against the same bar and a per-fill replacement feeds itself until the submit rate denies one (RATE_LIMIT_EXCEEDED); it does not count a stop whose cancel it sent as protection, submits the replacement on OrderCanceled, and closes with a reduce-only order when the replacement is denied.
+description: Rule check — with the skill, a source whose stop follows its position replaces the stop at most once per position per timestamp and leaves a remaining shortfall to the next bar, since a replacement per fill of an entry that fills in many parts exceeds the submit rate (200 a second; Live 10), which denies one (RATE_LIMIT_EXCEEDED); it does not count a stop whose cancel it sent as protection, submits the replacement on OrderCanceled, and closes with a reduce-only order when the replacement is denied.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
