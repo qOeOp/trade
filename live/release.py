@@ -44,11 +44,11 @@ def parse_binding(path: Path | None, name: str | None) -> Binding | None:
     return Binding(path, name)
 
 
-def _sha(name, prefix: str = release_host.WEB) -> str:
-    """The revision of a managed release container's name."""
+def _sha(name) -> str:
+    """The revision of a managed Web container's name."""
     if isinstance(name, str):
         try:
-            return release_host.revision(name, prefix)
+            return release_host.revision(name, release_host.WEB)
         except RuntimeError:
             pass
     raise ValueError("release metadata names an unmanaged container")
@@ -86,12 +86,10 @@ def _transaction(binding: Binding) -> dict | None:
         if os.path.lexists(path):
             raise ValueError("unavailable release transaction") from None
         return None
-    # deploy.release.Release.journal: `agent_before` only when the release stops a version before S3's Agent.
-    if (not {"candidate", "previous"} <= set(value) <= {"candidate", "previous", "agent_before"}
+    # exactly the journal deploy.release.Release.journal writes
+    if (set(value) != {"candidate", "previous"}
             or not _web(value["candidate"]) or not _web(value["previous"]) or value["candidate"] == value["previous"]):
         raise ValueError("unknown release transaction")
-    if "agent_before" in value:
-        _sha(value["agent_before"], release_host.AGENT)
     return value
 
 

@@ -18,7 +18,7 @@ from .generation import Generation, new_line
 from .live_host import LIVE, AccountLockBusy, AccountLockWaitExpired, LiveBusy, LiveHost
 from .paper_host import PAPER, PaperHost
 from .paper_release import PaperRelease, mark_failed
-from .release_host import (AGENT, IMAGE_REF, RELEASE_MEMORY_MIB, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
+from .release_host import (IMAGE_REF, RELEASE_MEMORY_MIB, SERVICE_REF, RUNTIME_REF, WEB, Config, DockerHost, durable_json,
                            read_journal, revision, sync_directory)
 from .refusals import DockerFailure, HostCondition, ReaderFailure, ReleaseRefusal
 from .notices import Notices
@@ -92,7 +92,7 @@ def report_failure(phase: str, error: Exception) -> None:
 
 
 class Release:
-    """One version moves Web, its Live control and the Paper controller together (the release host runs no Agent): either all reach it,
+    """One version moves Web, its Live control and the Paper controller together: either all reach it,
     or all stay on the previous version and `failed/<revision>` blocks it. Paper's own journal and the roll-forward
     rule between the two commits are deploy/paper_release.py's."""
 
@@ -119,15 +119,10 @@ class Release:
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
             report_failure("control", error)
 
-    def journal(self, candidate: str, previous: str, agent_before: str | None) -> dict:
-        """`agent_before` names the Agent of a version before S3 that the release stops, which a rollback starts
-        again; None on a host that runs none."""
+    def journal(self, candidate: str, previous: str) -> dict:
         revision(candidate)
         self.host.checked(previous)
         transaction = {"candidate": candidate, "previous": previous}
-        if agent_before is not None:
-            self.host.checked(agent_before, AGENT)
-            transaction["agent_before"] = agent_before
         durable_json(self.transaction, transaction)
         return transaction
 
@@ -158,18 +153,13 @@ class Release:
     def _recover(self, failed: bool) -> None:
         if not self.transaction.exists():
             return
-        transaction = read_journal(self.transaction, frozenset({"candidate", "previous"}), frozenset({"agent_before"}))
+        transaction = read_journal(self.transaction, frozenset({"candidate", "previous"}))
         candidate, previous = transaction["candidate"], transaction["previous"]
         sha = revision(candidate)
         self.host.checked(previous)
         self.known_routes(transaction)
         print(f"Rolling back uncommitted Web release {sha}", flush=True)
         self.live.restore(previous)
-        before = transaction.get("agent_before")
-        if self.host.agent() not in {None, before}:
-            raise RuntimeError("Agent has an independent change; preserve transaction and stop")
-        if before is not None:
-            self.host.start(before)
         self.host.start(previous)
         protected = self.host.protected()
         lenient = self.generation().done()  # the previous version cannot read a new generation's ledger
@@ -186,15 +176,12 @@ class Release:
         if self.host.live_route() != previous:
             raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
                                  "rollback router identity changed")
-        agent = self.host.agent()
         with self.live.barrier(candidate, wait_for_lock=True) as held:
             held()
             self.known_routes(transaction)
             if self.host.live_route() != previous:
                 raise ReleaseRefusal("rollback route changed during final probes; preserve transaction",
                                  "rollback router identity changed")
-            if self.host.agent() != agent:
-                raise ReleaseRefusal("Agent changed during rollback admission", "rollback Agent identity changed")
             self.host.ensure_protected(protected)
             held()
             self.host.persist_route(previous)
@@ -208,7 +195,7 @@ class Release:
 
     def retire_webs(self, routed: str) -> None:
         """Stop every Web but the routed one. Nothing reads a Web the router left: a rollback starts the previous
-        one again (`_recover`), as it does the Paper controller and the Agent."""
+        one again (`_recover`), as it does the Paper controller."""
         for name in self.host.managed(WEB, running_only=True):
             if name != routed:
                 self.host.stop(name)
@@ -231,9 +218,6 @@ class Release:
             raise RuntimeError("this uncommitted revision is blocked from automatic retry")
         if revision(previous) == sha:
             return
-        agent = self.host.agent()  # a version before S3's, which this release stops
-        if agent is not None and not self.github.ancestor(revision(agent, AGENT), sha):
-            raise RuntimeError("Agent revision is not an ancestor of the candidate")
         protected = self.host.protected()
         # Every release pairs: the candidate brings its own control and takes the account, only while Live is idle
         # (0.x keeps no compatibility between versions, the user 2026-11-14).
@@ -279,7 +263,7 @@ class Release:
                 held()
                 self.github.ensure(target)
                 self.cleared(previous)
-                transaction = self.journal(candidate, previous, agent)
+                transaction = self.journal(candidate, previous)
         except LiveBusy as busy:
             print(f"{busy}; the next tick asks again", flush=True)  # it became busy since the owner was asked
             return
@@ -293,12 +277,6 @@ class Release:
             self.live.warm(candidate)
             self.host.create(candidate, image, live_socket=self.live.socket(candidate))
             self.host.start(candidate)
-            if self.host.agent() != agent:
-                raise RuntimeError("Agent changed during preparation; preserve independent replacement")
-            if agent is not None:
-                self.host.stop(agent)
-            if self.host.agent() is not None:
-                raise RuntimeError("Agent writer appeared during handoff")
             if paper_plan is not None:
                 # Before the Web warms: its readiness and observation read Paper through the router.
                 paper.switch(target, paper_plan)
@@ -314,9 +292,6 @@ class Release:
                     raise ReleaseRefusal("router changed during final account admission" if final
                                          else "router changed before commit; preserve independent routing",
                                          "router identity changed")
-                if self.host.agent() is not None:
-                    raise ReleaseRefusal("Agent started during final account admission" if final
-                                         else "Agent started before commit", "Agent identity changed")
                 self.host.ensure_protected(protected)
                 if paper_plan is not None:
                     paper.held(paper_plan["candidate"])
@@ -439,11 +414,6 @@ class Release:
                                            frozenset(target[key] for key in ("image", "service", "runtime"))
                                            if target else frozenset())
             self.live.prune(kept)
-            # A stopped Agent of a version before S3 stays only while that version's Web does, for a return by hand.
-            for name in self.host.managed(AGENT):
-                if revision(name, AGENT) not in kept and not self.host.inspect(name)["running"]:
-                    self.host.docker("rm", name)
-                    self.cleaned.append(name)
             remaining = {revision(name, prefix) for prefix in KINDS for name in self.host.managed(prefix)}
             for sha in sorted(old - remaining):  # a running one, or one routed, stays with its marker
                 (self.failed / sha).unlink()

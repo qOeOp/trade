@@ -15,7 +15,7 @@ from deploy import generation
 from deploy.live_host import LIVE, LiveHost
 from deploy.paper_host import PAPER, route_config as paper_route, route_name as paper_name
 from deploy.paper_release import PaperRelease
-from deploy.release_host import AGENT, WEB, Config, DockerHost, revision, route_config, route_name
+from deploy.release_host import WEB, Config, DockerHost, revision, route_config, route_name
 from deploy.refusals import HostCondition
 
 A, B, C, D = (letter * 40 for letter in "abcd")
@@ -76,7 +76,7 @@ class WebHost:
         self.config = Config(state=state)  # names no TRADE_RESEARCH_ORIGIN: nothing to compare a version's line with
         self.routes = state / DockerHost.ROUTES
         self.disk = self.live = WEB + A
-        self.containers = {WEB + A: True, AGENT + D: True}
+        self.containers = {WEB + A: True}
         self.calls = []
         self.readings = []  # each warm and health read: whether it read the Paper controller
         self.fail = None
@@ -106,12 +106,6 @@ class WebHost:
             for name, running in self.containers.items()
             if name.startswith(prefix) and (running or not running_only)
         ]
-
-    def agent(self):
-        names = [name for name, running in self.containers.items() if running and name.startswith(AGENT)]
-        if len(names) > 1:
-            raise AssertionError("two Agent writers")
-        return names[0] if names else None
 
     def protected(self):
         return json.loads(json.dumps(self.protected_identity))
@@ -145,12 +139,9 @@ class WebHost:
     def start(self, name):
         self.calls.append(("start", name))
         self.containers[name] = True
-        self.agent()  # assert the single-writer invariant at every process transition
 
     def stop(self, name):
         self.calls.append(("stop", name))
-        if name.startswith(AGENT):
-            assert (self.state / "transaction.json").exists(), "must journal before any Agent mutation"
         self.containers[name] = False
 
     def warm(self, name, protected, paper=True):
