@@ -1,6 +1,6 @@
 ---
 name: nautilus-report-analysis
-description: Derives descriptive statistics from a sealed run's stored cycles, daily returns and reproduced native reports (ratios, deflated Sharpe, capital use, exit-reason splits, per-instrument or per-month tables, holding times) beyond the product's single-run and comparison reports. Use before computing any such number from tables() of a run, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run (check both quote suitability and Binance's published depth).
+description: Derives descriptive statistics from a sealed run's stored cycles, daily returns and reproduced native reports (ratios, deflated Sharpe, capital use, exit-reason splits, excursions (MAE/MFE), per-instrument or per-month tables, holding times) beyond the product's single-run and comparison reports. Use before computing any such number from tables() of a run, before comparing two runs trade by trade or by drawdown, and before interpreting liquidation outcomes, fill sizes, liquidation prices or slippage of a quote-execution run (check both quote suitability and Binance's published depth).
 ---
 
 # Native report analysis
@@ -69,5 +69,7 @@ active ledger, its head; cycles under key `positions`; the docstring lists the r
   capacity.
 - [exit-reasons.md](references/exit-reasons.md): before reading net PnL by exit, an entry-plan ×
   exit-reason table or splitting contributions by exit.
+- [excursions.md](references/excursions.md): before computing the maximum adverse or favourable
+  excursion (MAE/MFE) of cycles, or setting a stop or target from them.
 - [depth.md](references/depth.md): before reading fill sizes, liquidation prices or slippage of a
   quote-execution run (`execution` is `quotes` in the run's summary).
