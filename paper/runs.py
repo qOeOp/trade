@@ -487,6 +487,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
+        require_held(profile)
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": membership["universe_rule"], "memory": memory, **asked}

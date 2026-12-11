@@ -14,10 +14,11 @@ import os
 from pathlib import Path
 import threading
 import time
+from typing import Literal
 
 from ledger import db
 from shared.files import atomic_write
-from shared.errors import Refusal, WriteStatus
+from shared.errors import Refusal
 from shared.refusals import refuse
 
 
@@ -51,7 +52,7 @@ def operation(profile: db.LedgerProfile, part: str = "paper-lifecycle"):
                 conn.rows("SELECT RELEASE_LOCK(%s)", (name,))
 
 
-def require_held(profile: db.LedgerProfile, write_status: WriteStatus = "not_written") -> None:
+def require_held(profile: db.LedgerProfile, write_status: Literal["not_written", "written"] = "not_written") -> None:
     """Refuse PAPER_LIFECYCLE_BUSY unless this thread still holds the lifecycle lock (operation). A ledger service
     restart ends the holding session and releases its lock without telling the holder, and another operation may take
     it (#5183); each step that cannot be undone checks first. `write_status` says what the operation wrote before."""
@@ -63,8 +64,7 @@ def require_held(profile: db.LedgerProfile, write_status: WriteStatus = "not_wri
         kept = False
     if not kept:
         raise refuse("PAPER_LIFECYCLE_BUSY", "the Paper lifecycle lock was released while this operation ran (the "
-                     "ledger service restarted); another operation may hold it now", write_status=write_status,
-                     operation_id=None if write_status != "unknown" else name)
+                     "ledger service restarted); another operation may hold it now", write_status=write_status)
 
 
 def serialized(function):

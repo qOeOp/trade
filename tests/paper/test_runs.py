@@ -444,6 +444,11 @@ class SealCollectTests(unittest.TestCase):
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
 
+    def setUp(self):
+        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
+        held.start()
+        self.addCleanup(held.stop)
+
     def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
         row = {"paper_id": 7, "write_status": "written", "source_sha256": "s" * 64, "ledger_commit": "l"}
@@ -507,6 +512,9 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
     source copy comes after every refusal that needs no write (memory admission, a running run of the source)."""
 
     def setUp(self):
+        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
+        held.start()
+        self.addCleanup(held.stop)
         service = Service()
         self.addCleanup(service.close)
         self.research = service.ledger("research")
