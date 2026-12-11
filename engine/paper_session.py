@@ -605,6 +605,7 @@ class Session:
             return
         recorder.minute = saved["minute"]
         recorder.marks = {iid: (value[0], Price.from_str(value[1])) for iid, value in saved["marks"].items()}
+        recorder.settling = dict(recorder.marks)  # the checkpoint's MARKs precede the settlements still to come
         found = saved.get("protection") or {}
         recorder.gaps.since, recorder.gaps.reported = dict(found.get("since", {})), set(found.get("reported", []))
         if self.held:

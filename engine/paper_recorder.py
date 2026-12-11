@@ -145,6 +145,7 @@ class Recorder(DataActor):
                      for position in self.cache.positions_open(instrument_id=update.instrument_id)]
         # A replay settles at the MARK at or before the settlement, not the one a feed gap's reconnect brings (#5171).
         mark = self.settling.get(iid)
+        mark = mark if mark is not None and mark[0] <= passed[0].ts_event else None
         for settled in passed:
             record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
                       "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,

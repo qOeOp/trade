@@ -1122,6 +1122,18 @@ class SnapshotTests(unittest.TestCase):
                                    return_value=cache):
                 recorder._snapshot()
         self.assertEqual(state.state.call_args.args[0]["positions"][0]["signed_qty"], "-0.300")
+        # a resumed run silent until after the settlement settles at its restored MARK
+        resumed = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        paper_session.Session.restore_recorder(SimpleNamespace(held=False, last_bar={}, saved={"recorder": {
+            "minute": None, "marks": {str(IID): [settlement - 120 * 10**9, "99.0"]}, "funding": {str(IID): settlement}}}),
+            resumed)
+        with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
+                mock.patch.object(Cadence, "published", None), paper_patch("journal") as journal:
+            resumed.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), settlement + 781 * 10**9,
+                                                  settlement + 781 * 10**9))
+            resumed.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))
+        [row] = [call.kwargs for call in journal.call_args_list if call.args[0] == "funding_settlement"]
+        self.assertEqual((row["mark"], row["mark_ts"]), ("99.0", settlement - 120 * 10**9))
 
 class CadenceTests(unittest.TestCase):
     def test_the_strategy_gets_the_first_mark_of_each_minute(self):
@@ -1155,10 +1167,12 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual([], cadence.funding(estimate(DAY + 2, settlement)))
         # #4224: an estimate whose next funding time Binance sent as 0 (Nautilus: None) does not forget the settlement
         self.assertEqual([], cadence.funding(estimate(DAY + 3, None)))
-        [settled] = cadence.funding(estimate(settlement + 3, following, "0.0002"))
-        self.assertEqual([], cadence.funding(estimate(settlement + 4, following)))
+        # the first estimate within a minute of the settlement carries the settled rate: nothing is read
+        with mock.patch.object(Cadence, "published", mock.Mock(side_effect=AssertionError("read"))):
+            [settled] = cadence.funding(estimate(settlement + 59 * 10**9, following, "0.0002"))
+        self.assertEqual([], cadence.funding(estimate(settlement + 60 * 10**9, following)))
         self.assertEqual((settled.ts_event, settled.ts_init, settled.next_funding_ns, settled.rate),
-                         (settlement, settlement + 3, settlement, Decimal("0.0002")))
+                         (settlement, settlement + 59 * 10**9, settlement, Decimal("0.0002")))
 
     def test_a_settlement_binance_moves_later_before_it_is_due_is_not_one(self):
         """Binance lengthens a funding interval (1 to 4 hours for HOTUSDT after 2026-11-12 20:00, its funding info
@@ -1235,15 +1249,6 @@ class CadenceTests(unittest.TestCase):
                 self.assertEqual([[(update.ts_event, update.rate) for update in each] for each in passed],
                                  [[(settlement, Decimal(expected))]] * 2)
                 self.assertEqual(len([url for url in urls if "fundingRate" in url]), 1)
-
-    def test_a_settlement_the_first_estimate_brings_right_after_it_keeps_the_streams_rate(self):
-        """The first estimate within a minute of the settlement carries the settled rate: no read."""
-        settlement = DAY + 8 * 3600 * 10**9
-        cadence = Cadence()
-        with mock.patch.object(Cadence, "published", mock.Mock(side_effect=AssertionError("read"))):
-            cadence.funding(estimate(settlement - 5, settlement, "0.0001"))
-            [settled] = cadence.funding(estimate(settlement + 59 * 10**9, settlement + 8 * 3600 * 10**9, "0.0002"))
-        self.assertEqual((settled.ts_event, settled.rate), (settlement, Decimal("0.0002")))
 
 class PlanTests(unittest.TestCase):
     def test_instances_keep_membership_from_the_input_start_and_a_non_member_is_refused(self):
