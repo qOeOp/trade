@@ -37,9 +37,6 @@ KILLED_EXIT = 137  # 128 + SIGKILL
 # The exit status of a runner whose journal could not be written (engine.paper.JOURNAL_FAILED_EXIT; a test keeps them
 # equal): with a full disk the summary is as likely missing as the journal's last lines, and this is what the seal has.
 JOURNAL_FAILED_EXIT = 3
-# The exit status of a runner the kernel killed at its memory limit, as its parent read it (engine.signals
-# .MEMORY_LIMIT_EXIT; a test keeps them equal): Docker's State.OOMKilled alone misses such kills (#5107).
-MEMORY_LIMIT_EXIT = 4
 
 
 # The reasons that leave a run's evidence untrusted (user 2026-11-01): it ran other code than declared, or

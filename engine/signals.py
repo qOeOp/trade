@@ -19,8 +19,8 @@ from pathlib import Path
 SIGNALS = {signal.SIGINT, signal.SIGTERM}
 WAKE = signal.SIGUSR1
 BLOCKED = SIGNALS | {WAKE}
-# The Paper runner's exit status once the kernel killed it at its container's memory limit (ledger.run_journal
-# .MEMORY_LIMIT_EXIT reads it; a test keeps them equal). Docker's State.OOMKilled alone misses such kills (#5107).
+# The Paper runner's exit status once the kernel killed it at its container's memory limit (paper.runs reads it):
+# Docker's State.OOMKilled alone misses such kills (#5107).
 MEMORY_LIMIT_EXIT = 4
 MEMORY_EVENTS = Path("/sys/fs/cgroup/memory.events")  # the container's own cgroup (v2, private cgroup namespace)
 

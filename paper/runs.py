@@ -41,7 +41,7 @@ from ledger import db, paper as records, run_journal, strategies
 from shared.files import atomic_write
 from shared.refusals import Refusal, refuse
 from runtime import container, image
-from engine import paper_checkpoint as checkpoint
+from engine import paper_checkpoint as checkpoint, signals
 from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
@@ -410,7 +410,7 @@ def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
 def _at_limit(state: dict | None) -> bool:
     """Docker's OOMKilled, or the exit status the runner's parent gives such a kill: Docker may leave the flag false
     (#5107)."""
-    return bool(state and (state.get("OOMKilled") or state.get("ExitCode") == run_journal.MEMORY_LIMIT_EXIT))
+    return bool(state and (state.get("OOMKilled") or state.get("ExitCode") == signals.MEMORY_LIMIT_EXIT))
 
 
 def _logs(name: str) -> bytes:
