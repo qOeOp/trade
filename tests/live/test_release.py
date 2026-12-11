@@ -23,7 +23,7 @@ from tests.helpers import refused
 
 OLD = "trade-release-web-" + "a" * 40
 NEW = "trade-release-web-" + "b" * 40
-JOURNAL = {"candidate": NEW, "previous": OLD, "agent_before": "trade-release-agent-" + "d" * 40}
+JOURNAL = {"candidate": NEW, "previous": OLD}
 
 
 class LiveReleaseMetadataTests(unittest.TestCase):
@@ -52,14 +52,9 @@ class LiveReleaseMetadataTests(unittest.TestCase):
 
     def test_transaction_keeps_only_previous_maintenance_even_after_persist(self):
         candidate = release.Binding(self.directory, NEW)
-        # As the release writes it (deploy.release.Release.journal), with and without a pre-S3 Agent (#4991).
+        # As the release writes it (deploy.release.Release.journal).
         writer = Release(SimpleNamespace(state=self.directory, checked=lambda *_: None), None, live=object())
-        for agent_before in (JOURNAL["agent_before"], None):
-            with self.subTest(agent_before=agent_before):
-                writer.journal(NEW, OLD, agent_before)
-                self._previous_keeps_maintenance(candidate)
-
-    def _previous_keeps_maintenance(self, candidate):
+        writer.journal(NEW, OLD)
         for route in (OLD, NEW):
             durable_json(self.route, route_config(route))
             self.refused()
@@ -74,8 +69,9 @@ class LiveReleaseMetadataTests(unittest.TestCase):
         self.refused(maintenance=True)
 
     def test_corrupt_ambiguous_missing_and_nonregular_metadata_are_unavailable(self):
-        for value in ({"candidate": NEW}, {**JOURNAL, "unexpected": 1}, {"previous": OLD, "agent_before": JOURNAL["agent_before"]},
-                      {**JOURNAL, "agent_before": None}, {**JOURNAL, "agent_before": NEW}, {**JOURNAL, "previous": NEW}, {**JOURNAL, "candidate": NEW + "-x"}):
+        for value in ({"candidate": NEW}, {"previous": OLD}, {**JOURNAL, "unexpected": 1},
+                      {**JOURNAL, "agent_before": "trade-release-agent-" + "d" * 40}, {**JOURNAL, "previous": NEW},
+                      {**JOURNAL, "candidate": NEW + "-x"}):
             with self.subTest(value=value):
                 durable_json(self.transaction, value)
                 self.refused()
@@ -280,7 +276,7 @@ with os.fdopen(descriptor, "rb") as locked:
     fcntl.flock(locked, fcntl.LOCK_EX)
     print(release.idle_locked(root), flush=True)
     sys.stdin.readline()
-    durable_json(metadata / "transaction.json", {"candidate": sys.argv[4], "previous": sys.argv[3], "agent_before": "trade-release-agent-" + "d" * 40})
+    durable_json(metadata / "transaction.json", {"candidate": sys.argv[4], "previous": sys.argv[3]})
     print("committed", flush=True)
 ''', self.root, self.release_state, OLD, NEW)
         self.assertEqual(self.line(host), "idle")

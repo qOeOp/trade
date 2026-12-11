@@ -23,9 +23,9 @@ HOUR = 3600 * 10**9
 HEALTHY = {path: {"status": 200, "ok": True} for path, _ in notices_module.WEB_HEALTH}
 
 
-def agent_changed() -> ReleaseRefusal:
+def router_changed() -> ReleaseRefusal:
     """A release refusal as deploy/release.py raises it."""
-    return ReleaseRefusal("Agent changed before commit", "Agent identity changed")
+    return ReleaseRefusal("router changed before commit; preserve independent routing", "router identity changed")
 
 
 class Telegram:
@@ -286,12 +286,12 @@ class Notices(unittest.TestCase):
         self.assertIn("origin history changed elsewhere", self.call.texts()[-1])
 
     def test_an_unsent_notice_is_retried_in_order_and_one_telegram_refuses_is_not(self):
-        failed = agent_changed()
+        failed = router_changed()
         runs = [{"id": 7, "candidate": "rsi2@3", "recovery": "PAPER_FAILED"}]
         self.tick(failed, runs, call=Telegram([telegram.Failure("network")]))
         self.assertEqual([line.split(" ", 3)[2:] for line in self.logged], [
-            ["release", "release:Agent identity changed not sent (network): retried next tick: \"Release tick failed "
-                        "on the host: Agent identity changed. Web and the Paper controller each stay on the route "
+            ["release", "release:router identity changed not sent (network): retried next tick: \"Release tick failed "
+                        "on the host: router identity changed. Web and the Paper controller each stay on the route "
                         "they last committed; see journalctl -u trade-release.service.\""],
             ["paper", "paper:7:PAPER_FAILED not sent (network): retried next tick: \"Paper run 7 (rsi2@3) stopped "
                       "and could not resume: PAPER_FAILED. It stays stopped with its account and originals; see the "
@@ -312,7 +312,7 @@ class Notices(unittest.TestCase):
         for failure in (*(telegram.Failure("http_4xx", status) for status in (401, 403, 404, 429)),
                         telegram.Failure("http_5xx", 500)):
             (self.state / "notices.json").unlink(missing_ok=True)
-            failed = RuntimeError(f"Agent changed before commit {failure.status}")
+            failed = RuntimeError(f"router changed before commit {failure.status}")
             limited = Telegram([failure])
             self.tick(failed, call=limited)
             self.assertIn(f" not sent ({failure.code}): retried next tick: ", self.logged[-1])
@@ -334,7 +334,7 @@ class Notices(unittest.TestCase):
         self.tick(failed)  # saved later: a failure still present is sent then
         self.assertEqual(len(self.call.texts()), 1)
         shutil.rmtree(self.root)  # a host whose first paired release has not run yet
-        self.tick(agent_changed())
+        self.tick(router_changed())
         self.assertEqual(len(self.call.texts()), 1)
 
 
@@ -460,12 +460,12 @@ class Tick(unittest.TestCase):
         host.disk_route.return_value = "trade-release-web-" + "a" * 40
         host.probe.return_value = {"runs": [], "ledger": None}
         notices = Mock()
-        error = agent_changed()
+        error = router_changed()
         with patch.object(release, "Release") as made, patch.object(release, "GitSource") as source:
             made.return_value.tick.side_effect = error
             with self.assertRaises(RuntimeError):
                 release.tick(host, notices)
-            notices.released.assert_called_once_with("Agent identity changed")
+            notices.released.assert_called_once_with("router identity changed")
             made.return_value.tick.side_effect = None
             release.tick(host, notices)
             notices.released.assert_called_with(None)

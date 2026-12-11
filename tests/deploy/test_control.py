@@ -196,10 +196,10 @@ class TickTests(unittest.TestCase):
 
     def test_a_journal_not_in_the_recovering_controls_format_is_refused_and_left_in_place(self):
         web = {"candidate": "trade-release-web-" + A, "previous": "trade-release-web-" + C}
-        for name, value in (("transaction.json", {**web, "agent": "trade-release-agent-" + C}),
+        for name, value in (("transaction.json", {**web, "unexpected": "trade-release-web-" + C}),
                             ("transaction.json", {"candidate": web["candidate"]}),
                             ("transaction.json", {**web, "previous": 7}),
-                            ("paper-transaction.json", {**web, "agent_before": "trade-release-agent-" + C}),
+                            ("paper-transaction.json", {**web, "unexpected": "trade-release-web-" + C}),
                             ("paper-transaction.json", ["not", "an", "object"])):
             with self.subTest(name=name, value=value):
                 path = self.state / name

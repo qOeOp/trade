@@ -14,10 +14,10 @@ from unittest.mock import Mock, patch
 
 from deploy.live_host import AccountLockBusy, AccountLockWaitExpired, LiveBusy
 from deploy.release import Release, failure_summary, report_failure
-from deploy.release_host import AGENT, WEB, Config, DockerHost
+from deploy.release_host import WEB, Config, DockerHost
 from deploy.refusals import ReleaseRefusal
 from live import state
-from tests.deploy._fakes import A, B, C, D, PAIR, SERVICE, PairHost, PairLive, paper_release
+from tests.deploy._fakes import A, B, C, PAIR, SERVICE, PairHost, PairLive, paper_release
 
 
 class Clock:
@@ -197,7 +197,7 @@ class LiveLockWaitTests(unittest.TestCase):
     def test_recovery_waits_for_reader_without_requiring_native_idle(self):
         self.fake_clock()
         self.live.prepare(A, PAIR)
-        self.release.journal(WEB + B, WEB + A, AGENT + D)
+        self.release.journal(WEB + B, WEB + A)
         self.host.live = WEB + B
         self.host.idle = "busy"
         self.host.inspect_hook = Mock(side_effect=AssertionError("recovery must not inspect idle"))
@@ -298,7 +298,7 @@ class LiveLockWaitTests(unittest.TestCase):
 
     def check_recovery_identity_change(self, replace, reason):
         self.live.prepare(A, PAIR)
-        self.release.journal(WEB + B, WEB + A, AGENT + D)
+        self.release.journal(WEB + B, WEB + A)
         self.durable_routes(WEB + B)
         self.host.live = WEB + B
         self.host.idle = "busy"
@@ -345,22 +345,6 @@ class LiveLockWaitTests(unittest.TestCase):
             self.release.apply(PAIR)
         self.assertEqual((self.host.disk, self.host.live), (WEB + A, WEB + A))
         self.assertIn("Primary release failure: CI eligibility changed", self.errors.getvalue())
-
-    def test_agent_change_during_wait_is_not_committed_or_undone(self):
-        self.fake_clock()
-        self.host.on_observe = self.hold_reader
-
-        def change():
-            self.release_reader()
-            self.host.containers[AGENT + B] = False  # the replacement
-            self.host.containers[AGENT + C] = True
-
-        self.clock.after_sleep = change
-        with self.assertRaisesRegex(RuntimeError, "Agent has an independent change"):
-            self.release.apply(PAIR)
-        self.assertEqual(self.host.disk, WEB + A)
-        self.assertEqual(self.host.agent(), AGENT + C)
-        self.assertTrue(self.release.transaction.exists(), "kept for the operator")
 
     def test_protected_change_during_wait_is_rechecked_before_commit(self):
         self.fake_clock()

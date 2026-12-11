@@ -1,5 +1,5 @@
-"""The Docker boundary of the release plane: fixed names, routes, image admission, the Web containers (and the
-Agent a version before the execution plane left) and the pruning of every managed kind. PaperHost and LiveHost build on it; Live reads its names and routes."""
+"""The Docker boundary of the release plane: fixed names, routes, image admission, the Web containers and the
+pruning of every managed kind. PaperHost and LiveHost build on it; Live reads its names and routes."""
 
 from dataclasses import dataclass
 import json
@@ -18,9 +18,6 @@ from .registry import Registry
 
 REVISION = re.compile(r"[0-9a-f]{40}\Z")
 WEB = "trade-release-web-"
-# The Agent container a version before the execution plane ran (docs/plans/remote-execution-plane-only-20261207.zh.md
-# S3): no version creates one now; a release stops the last one and only a rollback to that version starts it again.
-AGENT = "trade-release-agent-"
 # What compose (project `trade-ide`, deploy/compose.yaml and deploy/remote/) names: fixed, not settings.
 LEDGER = "trade-ide-ledger-1"
 MARKET_IMPORT = "trade-ide-market-import-1"
@@ -145,15 +142,15 @@ JOURNAL_FORMAT = "pending release journal is not in this control's format; left 
 JOURNAL_REFUSED = "pending journal not in this control's format"  # its failure_summary
 
 
-def read_journal(path: Path, keys: frozenset[str], optional: frozenset[str] = frozenset()) -> dict[str, str]:
-    """A pending release journal, read only when it has exactly the shape this control writes: `keys`, any of
-    `optional`, and string values. A newer control may recover an older one's journal (Release.tick); until 1.0 no
-    version reads another's format (CHANGELOG.md), so one this control did not write is refused, never guessed."""
+def read_journal(path: Path, keys: frozenset[str]) -> dict[str, str]:
+    """A pending release journal, read only when it has exactly the shape this control writes: `keys` and string
+    values. A newer control may recover an older one's journal (Release.tick); until 1.0 no version reads another's
+    format (CHANGELOG.md), so one this control did not write is refused, never guessed."""
     try:
         value = json.loads(path.read_text())
     except ValueError:
         raise ReleaseRefusal(JOURNAL_FORMAT, JOURNAL_REFUSED) from None
-    if (not isinstance(value, dict) or not keys <= value.keys() <= keys | optional
+    if (not isinstance(value, dict) or value.keys() != keys
             or not all(isinstance(item, str) for item in value.values())):
         raise ReleaseRefusal(JOURNAL_FORMAT, JOURNAL_REFUSED)
     return value
@@ -449,13 +446,6 @@ class DockerHost:
             if name.startswith(prefix) and REVISION.fullmatch(name.removeprefix(prefix))
         ]
 
-    def agent(self) -> str | None:
-        """The running Agent container of a version before S3, or None (as on every host since)."""
-        running = [name for name in self.managed(AGENT, running_only=True) if self.checked(name, AGENT)["running"]]
-        if len(running) > 1:
-            raise RuntimeError("multiple Agent writers; leave deployment unchanged")
-        return running[0] if running else None
-
     def protected(self) -> dict:
         names = [LEDGER, DOCKER_API]
         names += self.docker("ps", "--filter", "label=trade.paper.ledger", "--format", "{{.Names}}").splitlines()
@@ -599,22 +589,12 @@ class DockerHost:
         self.docker("network", "connect", FRONTEND, name)
 
     def start(self, name: str) -> None:
-        self.checked(name, AGENT if name.startswith(AGENT) else WEB)
+        self.checked(name)
         if not self.inspect(name)["running"]:
-            writer = name.startswith(AGENT)
-            if writer and self.agent() is not None:
-                raise RuntimeError("another Agent writer is already running")
             self.docker("start", name)
-            if writer:
-                try:
-                    if self.agent() != name:
-                        raise RuntimeError("Agent identity changed during start")
-                except RuntimeError:
-                    self.docker("stop", "--time", "20", name)
-                    raise
 
     def stop(self, name: str) -> None:
-        self.checked(name, AGENT if name.startswith(AGENT) else WEB)
+        self.checked(name)
         if self.exists(name) and self.inspect(name)["running"]:
             self.docker("stop", "--time", "20", name)
 

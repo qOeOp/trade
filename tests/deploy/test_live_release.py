@@ -17,9 +17,9 @@ from deploy.live_configuration import CONTROL
 from deploy.live_host import LIVE, LiveHost
 from deploy.release import Release, failure_summary
 from deploy.release_host import PULL_TIMEOUT_SECONDS, RELEASE_MEMORY_MIB
-from deploy.release_host import AGENT, FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
+from deploy.release_host import FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
 from deploy.refusals import ReleaseRefusal
-from tests.deploy._fakes import (A, B, C, D, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
+from tests.deploy._fakes import (A, B, C, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
 
 
@@ -51,7 +51,7 @@ class PairedReleaseTests(unittest.TestCase):
 
         self.release.clear = checked_clear
 
-    def test_two_releases_keep_their_companion_and_socket_without_agent_mounts(self):
+    def test_two_releases_keep_their_companion_and_socket(self):
         self.release.apply(PAIR)
         self.release.apply({**PAIR, "revision": C})
         self.assertEqual(self.host.disk, WEB + C)
@@ -60,7 +60,6 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.socket_mounts, {
             WEB + B: self.host.state / "live" / B / "socket",
             WEB + C: self.host.state / "live" / C / "socket"})
-        self.assertFalse(any(name.startswith(AGENT) for name in self.host.socket_mounts))
         self.assertEqual(self.host.controls, [("start", WEB + B), ("stop", WEB + A),
                                              ("start", WEB + C), ("stop", WEB + B)])
 
@@ -184,7 +183,7 @@ class PairedReleaseTests(unittest.TestCase):
             self.assertEqual(child.stdout.readline().strip(), "waiting")
             with self.assertRaises(subprocess.TimeoutExpired):
                 child.wait(timeout=.1)
-            self.release.journal(WEB + B, WEB + A, AGENT + D)
+            self.release.journal(WEB + B, WEB + A)
         self.assertEqual(child.communicate(timeout=5)[0].strip(), "acquired")
         self.assertEqual(child.returncode, 0)
 

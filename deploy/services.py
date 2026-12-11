@@ -19,7 +19,7 @@ import time
 
 from .live_host import LIVE, LiveBusy
 from .paper_host import PAPER
-from .release_host import (AGENT, DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
+from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
                            SERVICES, WEB, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, ReleaseRefusal
 from .source import GitSource
@@ -109,8 +109,8 @@ def brief(item: str) -> str:
 def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | None = None,
             wanted: dict[str, dict] | None = None) -> dict[str, str]:
     """The routed version against its admitted record on a tick that released nothing (doctor 20261122-33): its Web,
-    Paper controller and Live control by revision label and image digest, that no Agent runs (the release host has none), the routes, and every running
-    compose service by its version's definition (`follows`). One fact per version, so its notice is sent once: "vX.Y.Z
+    Paper controller and Live control by revision label and image digest, the routes, and every running compose service
+    by its version's definition (`follows`). One fact per version, so its notice is sent once: "vX.Y.Z
     live" with what stays for a return by hand, what this tick cleaned and the failed markers, or what differs; and
     one when the launcher or units installed outside the release's reach differ from the version's (`installed`).
     `present` and `wanted` are `followers` and `definitions` as this tick's follow read them (Release.follow)."""
@@ -131,8 +131,6 @@ def settled(release, cleaned: list[str], present: dict[str, tuple[str, dict]] | 
                           else None if route else "is not routed")
 
     release_container("Web", active, target["image"], host.live_route() == active)
-    if (agent := host.agent()) is not None:  # an older version's, which this version's release stops (Release.apply)
-        differs["Agent"] = f"of {revision(agent, AGENT)[:12]} is running; this version runs none"
     controller = PAPER + sha
     release_container("Paper controller", controller, target["service"],
                       paper.disk_route() == controller and paper.live_route() == controller)
