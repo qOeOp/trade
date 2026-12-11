@@ -1,0 +1,1 @@
+- IDE (fix): writes under `/api/agent/` need the page's same-origin request and token, as Paper's do (the page now carries the token whenever an agent service is configured, and the chat sends it); the chat service also refuses `same-site` requests and a `PUT`/`PATCH` body that is not JSON, and the research graph's head check reads only commit hashes as SQL (#5180).

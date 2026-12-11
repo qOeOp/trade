@@ -20,7 +20,7 @@ export class NoAnswer extends ApiError {}
 /** An error in one line: a refusal as `CODE: message`. */
 export const errorText = (e: unknown) => (e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
 
-/** The page's token for Paper, setup and Live writes; empty when none of them is configured. */
+/** The page's token for agent, Paper, setup and Live writes; empty when none of them is configured. */
 const paperToken = () => document.querySelector<HTMLMetaElement>('meta[name="trade-paper-token"]')?.content ?? "";
 
 // An expired sign-in: OAuth2 Proxy in front of a deployment answers every /api request 401 once its session cookie
