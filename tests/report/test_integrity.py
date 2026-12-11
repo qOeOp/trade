@@ -9,11 +9,10 @@ import contextlib
 import unittest
 from unittest.mock import patch
 
-from cli import replay_commands
 from ledger import db, metrics, problems, strategies
 from registration import availability, precheck, register, seams as registration_seams
 from replay import entry
-from report import candidates, comparison, measures, runs, seams, status
+from report import candidates, comparison, measures, runs, seams, single, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, duty_line, source
 from tests.registration.world import OUTCOMES, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld
@@ -158,7 +157,7 @@ class IntegrityTests(unittest.TestCase):
         """#4952: facts, availability, the annual-return interval and the tables share one read of a run."""
         trial_id, control = self.runs["ab"]["trial_id"], self.runs["a"]["trial_id"]
         with self.reads() as loads:
-            replay_commands.replay_report(self.profile, trial_id, None, None, True, None, None, False, False)
+            single.report(self.profile, trial_id, None, None, True, None, None, False, False)
         self.assertEqual(loads, [trial_id])
         with self.reads() as loads:
             comparison.compare(self.profile, self.registrations["ab"], trial_id)

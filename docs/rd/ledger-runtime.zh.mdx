@@ -307,7 +307,7 @@ Agent 只追加证据包和判断；结构化事实由代码写，资格和计�
 
 读账号有库级 SELECT，`ledger sql` 用它跑一条只读语句供诊断与历史核对；不是以读关键字开头的单条语句、或者碰服务器文件的写法，都拒绝（`WRITE_VIA_SQL`）。经济证据资格由正式读取入口判断，缺资格时遮蔽绩效指标；原始记录仍保留，能查到数值不等于它具有经济证据资格。账本是公开的，遮蔽从来不是访问控制。
 
-研究结论依据正式读取入口给出的资格和报告（`registration.assess`、`registration.mask`、`report.run_report`）；`ledger sql` 返回的原始数据可作诊断，不能替代合格的经济证据。
+研究结论依据正式读取入口给出的资格和报告（`registration.assess`、`registration.mask`、`report.report`）；`ledger sql` 返回的原始数据可作诊断，不能替代合格的经济证据。
 
 整体复核检查账本历史、记录与证据的一致性，不能证明 Agent 从未查询过原始数字。
 

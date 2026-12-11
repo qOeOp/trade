@@ -9,7 +9,6 @@ from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, OUTPUT, RUNTI
 from ledger import db
 from registration.precheck import PRECHECK_MAX_DAYS
 from shared import profiles
-from shared.refusals import refuse
 
 
 NOUNS = {"replay": "replays"}
@@ -42,53 +41,13 @@ def replay_run(args):
     return found, 0 if found.get("status") == "passed" else 1
 
 
-@db.reusing_pinned_reads()  # one read of the run across the report, its interval and its tables
-def replay_report(profile, trial_id: int | None, directory: str | None, at: str | None, tables: bool,
-                  reproduction: str | None, reproduction_trial: int | None, account: bool, exposures: bool,
-                  review: str | None = None) -> dict:
+def replay_report(args):
     """replay report: a sealed run's report (with --tables its drill-down tables, native ones from the
     run's kept directory or a verified reproduction), or an unsealed directory's report marked unverified."""
-    from report import runs
-    if directory is not None and trial_id is None:
-        given = [flag for flag, value in (("--review", review), ("--reproduction", reproduction),
-                                          ("--reproduction-trial", reproduction_trial), ("--at", at)) if value is not None]
-        given += [flag for flag, value in (("--tables", tables), ("--exposures", exposures)) if value]
-        if given:
-            raise refuse("USAGE_ERROR", f"{', '.join(given)} read a sealed run: give its --trial-id with --directory")
-        return {"source": "directory", **runs.directory_report(Path(directory), account=account)}
-    if trial_id is None:
-        raise refuse("USAGE_ERROR", "give --trial-id or --directory")
-    with db.read_as_of(profile, at) as conn:
-        at = conn.resolved_commit  # CF-11: every part of the report reads this one version
-        trial = conn.one("SELECT purpose FROM trial WHERE trial_id = %s", (trial_id,))
-    if directory and reproduction:
-        raise refuse("USAGE_ERROR", "give either --directory (original cache) or --reproduction (regenerated cache)")
-    cache_directory = directory or reproduction
-    if review is not None:
-        if trial is None or trial["purpose"] != "precheck" or directory is None:
-            raise refuse("USAGE_ERROR", "--review writes a precheck's reviewer directory: give its --trial-id and "
-                                        "--directory")
-        return {"source": "review", **runs.review_directory(profile, trial_id, Path(directory), Path(review), at)}
-    if trial is not None and trial["purpose"] == "precheck":
-        return {"source": "precheck", **runs.precheck_report(
-            profile, trial_id, at, directory=Path(cache_directory) if cache_directory else None,
-            reproduction=reproduction_trial, account=account, exposures=exposures)}
-    found = {"source": "sealed", **runs.run_report(profile, trial_id, at)}
-    if found["headline"] is not None:
-        from report import comparison
-        with db.read_as_of(profile, at) as conn:
-            found["annual_return_interval"] = comparison.annual_return_interval(conn, trial_id)
-    if tables or exposures or account or cache_directory:
-        found["tables"] = runs.tables(trial_id, profile, at, account=account, exposures=exposures,
-                                      directory=Path(cache_directory) if cache_directory else None,
-                                      reproduction=reproduction_trial)
-    return found
-
-
-def _replay_report(args):
+    from report import single
     # --directory alone reads no ledger, so it needs none to be found.
     profile = None if args.directory is not None and args.trial_id is None else research_profile(args)
-    return replay_report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
+    return single.report(profile, args.trial_id, args.directory, args.at, args.tables, args.reproduction,
                          args.reproduction_trial, args.account, args.exposures, args.review)
 
 
@@ -185,7 +144,7 @@ COMMANDS = [
                 "--trial-id N --directory DIR reads its orders, fills, account and order events after checking every "
                 "report file against the run's sealed capture. Without it they come only from replay reproduce, which "
                 "records an explore trial."),
-    command(_replay_report, "replay", "report", "a sealed result, precheck technical facts/cache, or unverified directory",
+    command(replay_report, "replay", "report", "a sealed result, precheck technical facts/cache, or unverified directory",
          (
         "the trial at --at (reader) and, for a sealed run, market daily returns from its market (a "
         "failure only empties the market measures); --directory or --reproduction files; --directory alone "
