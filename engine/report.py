@@ -459,7 +459,7 @@ class AccountReport:
     def __init__(self, engine, venue: Venue, directory: Path):
         self.engine, self.venue = engine, venue
         self.path = directory / WORKING
-        self.stream = self.path.open("w", newline="", encoding="utf-8")
+        self.path.write_bytes(b"")  # opened per drain: a refused replay leaves no open file
         self.stamps: list[int] = []  # each row's ts_event
         self.columns: list[str] | None = None  # the first batch's, which wrote the header
         self.last: str | None = None  # the last event written: a purge keeps the latest event
@@ -494,7 +494,8 @@ class AccountReport:
             if text.count("\n") != len(frame) + (self.columns is None):
                 raise RuntimeError("an account report row spans lines: its timestamps cannot be written after it")
             self.columns = self.columns or list(frame.columns)
-            self.stream.write(text)
+            with self.path.open("a", newline="", encoding="utf-8") as stream:
+                stream.write(text)
         if fresh:
             self.last = str(fresh[-1].event_id)
         if ts_now is not None:
@@ -506,7 +507,6 @@ class AccountReport:
         import pandas as pd
         assert index and index_label == "ts_event"
         self.drain(None)  # the events since the last chunk
-        self.stream.close()
         text = io.StringIO()
         pd.DataFrame(index=[pd.Timestamp(stamp, tz="UTC") for stamp in self.stamps]).to_csv(text, header=False)
         labels = iter(text.getvalue().splitlines())
