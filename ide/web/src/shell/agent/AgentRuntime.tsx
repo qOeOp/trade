@@ -4,6 +4,7 @@ import { AssistantRuntimeProvider, RuntimeAdapterProvider, useAui, useRemoteThre
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/ai-sdk";
 import { createAssistantStream } from "assistant-stream";
 import { agentApi } from "../../lib/agentApi";
+import { pageFetch } from "../../lib/transport";
 import { agentContext, type AgentContext } from "../../model/agentContext";
 import { useView } from "../../model/view";
 import { agents, chatControl, chosen, currentChoice } from "../../state/agent";
@@ -84,6 +85,8 @@ export function AgentRuntime({ children }: { children: ReactNode }) {
   const page = useRef<AgentContext | null>(null);
   const transport = useMemo(() => new AssistantChatTransport({
     api: "/api/agent/chat",
+    // with the page's token, as every write to the page's server (lib/transport.ts)
+    fetch: (input, init) => pageFetch(input instanceof Request ? input.url : String(input), init),
     body: () => {
       const choice = currentChoice(agents.get(), chosen.get());
       return { agent: choice?.agent, model: choice?.model, context: page.current ?? undefined };

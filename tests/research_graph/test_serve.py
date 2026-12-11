@@ -1056,7 +1056,11 @@ class AgentForwardTests(unittest.TestCase):
         self.server = started(self, serve.handler(hub, frozenset({"here:1"}), url))
 
     def post(self, path, body, **headers):
-        return ask(self, self.server, "POST", path, body, **{"Content-Type": "application/json", **headers})
+        page = ask(self, self.server, "GET", "/").read().decode()
+        token = re.search(r'name="trade-paper-token" content="([^"]+)"', page)[1]
+        return ask(self, self.server, "POST", path, body, **{"Content-Type": "application/json",
+                                                             "Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token,
+                                                             **headers})
 
     def test_a_chat_request_reaches_the_service_and_its_answer_streams_back(self):
         response = self.post("/api/agent/chat", b'{"q": 1}')
@@ -1083,6 +1087,8 @@ class AgentForwardTests(unittest.TestCase):
     def test_another_site_cannot_reach_the_service(self):
         self.assertEqual(self.post("/api/agent/chat", b"{}", **{"Sec-Fetch-Site": "cross-site"}).status, 403)
         self.assertEqual(self.post("/api/agent/chat", b"{}", Host="elsewhere:1").status, 403)
+        for headers in ({"Sec-Fetch-Site": "same-site"}, {serve.PAPER_TOKEN: "x"}, {serve.PAPER_TOKEN: ""}):
+            self.assertEqual(self.post("/api/agent/agents", b"{}", **headers).status, 403, headers)
         self.assertEqual(self.post("/api/view", b"{}").status, 404, "only agent paths take a body")
         self.assertEqual(self.seen, [])
 

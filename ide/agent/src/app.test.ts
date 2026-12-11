@@ -35,7 +35,9 @@ test("only the page's own requests are served", async () => {
   const { call } = setup();
   assert.equal((await call("/agents", { headers: { host: "evil.example:8766" } })).status, 403);
   assert.equal((await call("/agents", { headers: { "sec-fetch-site": "cross-site" } })).status, 403);
+  assert.equal((await call("/agents", { headers: { "sec-fetch-site": "same-site" } })).status, 403);
   assert.equal((await call("/agents", { method: "POST", body: "{}", headers: { "content-type": "text/plain" } })).status, 415);
+  assert.equal((await call("/agents/x", { method: "PUT", body: "{}", headers: { "content-type": "text/plain" } })).status, 415);
   assert.equal((await call("/agents")).status, 200);
 });
 

@@ -67,8 +67,8 @@ the page sees the key's last four characters) and the threads in `DIR/threads/`.
 active once a model passes its test: the key lists models, the model replies, and it calls a tool
 and uses the result. Its tools are the product's read-only commands, run as `uv run python -m
 cli.main` with `--ledger=PROFILE`; `agent/src/tools.ts` is the list, and the model can do nothing
-else. It checks the same Host and cross-site rules and takes
-only JSON bodies. `npm test` and `npm run check` in `agent/`. Design:
+else. It checks the same Host rule, refuses cross-site and same-site requests and takes
+only JSON bodies; the page's server lets an agent write through only with the page's token, as a Paper one. `npm test` and `npm run check` in `agent/`. Design:
 [`docs/plans/product-agent-chat-design.zh.md`](../docs/plans/product-agent-chat-design.zh.md).
 
 With `--paper=URL`, requests under `/api/paper/` go to the paper daemon (`python -m cli.main paper

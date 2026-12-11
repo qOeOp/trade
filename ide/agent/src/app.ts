@@ -1,8 +1,9 @@
 // The chat service's HTTP interface under /api/agent. The page reaches it through `ide.py serve
 // --agent=URL`, which checks Host and cross-site requests first; this service checks them again,
-// since on a workstation its own port is reachable too: only its own Host, never a cross-site
-// request, and every POST is JSON (a cross-origin JSON post needs a preflight, and no CORS header
-// is ever sent). Errors are { code, message }, as the product's refusals are.
+// since on a workstation its own port is reachable too: only its own Host, never a request from
+// another site or another origin of this one, and every write with a body is JSON (a cross-origin
+// JSON write needs a preflight, and no CORS header is ever sent). Errors are { code, message }, as
+// the product's refusals are.
 import { Hono, type Context as HonoContext } from "hono";
 import { z } from "zod";
 import { KeyRequired, PROVIDERS, publicAgent, type AgentStore } from "./agents.ts";
@@ -57,9 +58,10 @@ export function app(deps: Deps): Hono {
   const api = new Hono().basePath("/api/agent");
 
   api.use("*", async (c, next) => {
-    if (!deps.hosts.has(c.req.header("host") ?? "") || c.req.header("sec-fetch-site") === "cross-site")
+    const site = c.req.header("sec-fetch-site");
+    if (!deps.hosts.has(c.req.header("host") ?? "") || site === "cross-site" || site === "same-site")
       return refuse(c, 403, "FORBIDDEN", "requests come from the page itself");
-    if (c.req.method === "POST" && !(c.req.header("content-type") ?? "").startsWith("application/json"))
+    if (["POST", "PUT", "PATCH"].includes(c.req.method) && !(c.req.header("content-type") ?? "").startsWith("application/json"))
       return refuse(c, 415, "BAD_REQUEST", "the body must be application/json");
     await next();
     c.header("Cache-Control", "no-store");

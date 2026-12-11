@@ -30,7 +30,8 @@ With --execution-plane (the release host) the graph, every read behind it and `/
 RESEARCH_ON_WORKSTATION. Nothing is written anywhere.
 
 With an agent URL (the trade IDE's chat service, `ide/agent`), requests under `/api/agent/`
-pass the same Host and cross-site checks and are then forwarded to it as they are, the answer
+pass the same Host and cross-site checks, a write also the same-origin and token checks of a paper action below
+(an agent holds a provider's key, and a chat spends it), and are then forwarded to it as they are, the answer
 streamed back as it arrives; without one those paths do not exist and the page shows no agent.
 
 With a paper URL (the paper daemon, `python -m cli.main paper serve`), requests under `/api/paper/` are
@@ -755,7 +756,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
 
     def dressed(page: bytes) -> bytes:
         """The page with the metas only this service puts in it."""
-        if paper or setup or live_socket:
+        if agent or paper or setup or live_socket:
             page = page.replace(b"</head>", f'<meta name="trade-paper-token" content="{token}">'.encode() + b"</head>", 1)
         if execution:
             page = page.replace(b"</head>", b'<meta name="trade-plane" content="execution"></head>', 1)
@@ -898,7 +899,7 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.refuse(404, _failure("NOT_FOUND", urlsplit(self.path).path))
                 return
             target, limit, absent = targets[prefix]
-            if prefix in (PAPER, SETUP) and self.command != "GET" and (
+            if prefix in (AGENT, PAPER, SETUP) and self.command != "GET" and (
                     self.headers.get("Sec-Fetch-Site") != "same-origin"
                     or not secrets.compare_digest(self.headers.get(PAPER_TOKEN, "").encode(), token.encode())):
                 # A same-origin page may still hold the previous release's nonce. Only this
