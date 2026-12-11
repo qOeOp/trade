@@ -23,6 +23,7 @@ test("red, green and yellow map to a tone; blue, magenta, cyan and white keep th
 test("unknown and non-SGR sequences are stripped, plain text passes through", () => {
   const text = ansiRuns(`a${E}[2K${E}[5;10Hb${E}]0;title${E}\\c${E}[38;5;208md${E}(e${E}`).map((r) => r.text).join("");
   assert.equal(text, "abcd(e");
+  assert.deepEqual(ansiRuns(`${E}[38;5;31mx`), [{ text: "x", tone: null, strong: false }], "a 256-colour index is no colour");
   assert.deepEqual(ansiRuns("plain line"), [{ text: "plain line", tone: null, strong: false }]);
   assert.deepEqual(ansiRuns(""), []);
 });

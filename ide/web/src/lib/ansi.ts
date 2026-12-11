@@ -27,6 +27,7 @@ export function ansiRuns(text: string): AnsiRun[] {
     at = m.index + m[0].length;
     if (!m[0].startsWith("\x1b[") || !m[0].endsWith("m") || m[1] === undefined || !/^[\d;]*$/.test(m[1])) continue;
     for (const code of (m[1] || "0").split(";").map((c) => Number(c || "0"))) {
+      if (code === 38 || code === 48) break;  // an extended colour: its own parameters follow, read as none
       if (code === 0) { tone = null; strong = false; }
       else if (code === 1) strong = true;
       else if (code === 22) strong = false;
