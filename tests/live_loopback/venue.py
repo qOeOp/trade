@@ -122,6 +122,7 @@ class Venue:
         self.trades: list[dict] = []
         self.listen_keys: set[str] = set()
         self.requests: list[tuple[str, str, int]] = []  # (method, path, status), in arrival order
+        self.submitted: list[str] = []  # the client ID of every order and algo POST, in arrival order, answered or not
         self.subscriptions: list[str] = []
         self.planned: dict[str, list[Bar]] = {symbol: [] for symbol in symbols}
         self.faults: list[dict] = []
@@ -767,6 +768,8 @@ class Venue:
                     headers = {}
                 with venue.lock:
                     venue.requests.append((method, parts.path, status))
+                    if method == "POST" and parts.path in ("/fapi/v1/order", "/fapi/v1/algoOrder"):
+                        venue.submitted.append(str(params.get("newClientOrderId") or params.get("clientAlgoId")))
                 data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
