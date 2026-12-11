@@ -3,9 +3,10 @@
 The rule `RULE`: a trade whose buyer is the maker was a sell hitting the best bid, so its price is the
 best bid at that moment; a trade whose buyer is the taker lifted the best ask. Each side is carried
 forward until that side trades again. When the carried side has gone stale and crosses the fresh one,
-the stale side is pushed one price increment off the fresh side (counted, never silent). Every state
-change is kept: thinning to per-second extremes was measured to move a liquidation to the second's adverse
-extreme up to a second late.
+the stale side is pushed one price increment off the fresh side (counted, never silent); the increment is the
+day's own (`increment`), since a contract's increment changes over its history and its terms are observed only
+at import. Every state change is kept: thinning to per-second extremes was measured to move a liquidation to the
+second's adverse extreme up to a second late.
 
 Nothing here is a strategy or an exchange rule: it is the declared derivation the quote import applies to
 the stored complete aggTrades (market.aggtrades) before storing rows, with the checks that refuse a day the
@@ -34,6 +35,25 @@ from shared.refusals import refuse
 RULE = "binance-aggtrades-bbo-v1"
 CHUNK = 1 << 16  # trades turned into Python ints at a time
 TRADE_COLUMNS = ["transact_time", "agg_trade_id", "price", "first_trade_id", "last_trade_id", "is_buyer_maker"]
+PRICE_COLUMNS = ["transact_time", "price"]  # what `increment` reads (the time selects the day)
+
+
+def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
+    """The price increment one day of trades (agg_trade rows with a price column) was traded at: the greatest common
+    divisor of its prices and `newest`, the increment of the newest stored terms. The terms are observed at import
+    and an increment changes over a contract's history (BTCUSDT 0.01 to 0.10, SOLUSDT 0.0001 to 0.01), so the newest
+    alone is too coarse for earlier months; the prices alone could be too coarse on a thin day. `newest` itself
+    without trades, or when it is finer than the stored scale (derive refuses that where it pushes)."""
+    units = newest.scaleb(files.TRADE_SCALE)
+    if units != units.to_integral_value() or units <= 0:
+        return newest
+    found = int(units)
+    for batch in day:
+        if found == 1:
+            break
+        if batch.num_rows:
+            found = int(np.gcd(found, np.gcd.reduce(batch.column("price").to_numpy())))
+    return Decimal(found).scaleb(-files.TRADE_SCALE)
 
 
 @dataclass
@@ -186,7 +206,7 @@ def _import_quotes(market: files.Market, month: date, start_ms: int, end_ms: int
         raise refuse("MONTH_EXISTS", f"the market already holds {label} quotes of {stored}", missing=(label,))
     jobs = []
     for symbol in scope:
-        # The newest terms: like the bar import, the price increment is the one observed at import time.
+        # The newest terms cap each day's increment (`increment`).
         found = instrument.history(market, symbol)
         if not found:
             raise refuse("TERMS_UNKNOWN", f"{symbol}: the market holds no contract terms", missing=(symbol,))
@@ -204,32 +224,36 @@ def _import_quotes(market: files.Market, month: date, start_ms: int, end_ms: int
 
 def quote_month(job: dict) -> dict:
     """One contract's month of quotes, written as one file: {written, result}. Each day's trades are read from the
-    agg_trade files of `trades`. The day before the month carries the inference into it: read from the file holding
-    it, else from its archive (the trade import read the same one), else, unpublished for the contract's first
-    quotes, the inference starts cold on the first day."""
+    agg_trade files of `trades`, once for the day's price increment (`increment`, capped by `tick`) and once to
+    derive. The day before the month carries the inference into it: read from the file holding it, else from its
+    archive (the trade import read the same one), else, unpublished for the contract's first quotes, the inference
+    starts cold on the first day."""
     symbol, tick, start, end = job["symbol"], Decimal(job["tick"]), job["start"], job["end"]
     market = store.worker_market(job)
 
-    def trades(low: int) -> Iterator[pa.RecordBatch]:
+    def trades(low: int, columns: list[str] = TRADE_COLUMNS) -> Iterator[pa.RecordBatch]:
         """One UTC day's stored trades, row group by row group from the file holding it, read by path: neither the
         month's file nor the day is held whole (BTCUSDT 2021-06 held so took over 3 GB)."""
         for entry in job["trades"]:
             if entry.start_ms < low + DAY and entry.end_ms > low:
                 yield from files.file_batches(str(market.root / entry.relative), files.AGG_TRADE, None, low, low + DAY,
-                                              TRADE_COLUMNS)
+                                              columns)
 
     state = State()
     eve = clock.ms_day(start - DAY).isoformat()
     if any(entry.start_ms < start for entry in job["trades"]):
-        for _ in derive(trades(start - DAY), tick, state, f"{symbol} {eve}", {}):
+        eve_tick = increment(trades(start - DAY, PRICE_COLUMNS), tick)
+        for _ in derive(trades(start - DAY), eve_tick, state, f"{symbol} {eve}", {}):
             pass
         read_eve = True
     else:
-        found = aggtrades.eve(Path(job["cache"]), symbol, start, job["earlier"], aggtrades.State())
-        if found is not None:
-            for _ in derive(found, tick, state, f"{symbol} {eve}", {}):
+        archive = aggtrades.eve_archive(Path(job["cache"]), symbol, start, job["earlier"])
+        if archive is not None:  # parsed twice, never held: once for its increment, once to derive
+            eve_tick = increment(aggtrades.batches(archive, symbol, eve, aggtrades.State()), tick)
+            for _ in derive(aggtrades.batches(archive, symbol, eve, aggtrades.State()), eve_tick, state,
+                            f"{symbol} {eve}", {}):
                 pass
-        read_eve = found is not None
+        read_eve = archive is not None
     readings = {"trades": 0, "quote_changes": 0, "stale_side_adjustments": 0, "minutes_with_trades": 0,
                 "trade_gap_max_ms": 0, "trade_gap_p99_ms": 0}
     written_rows = 0
@@ -240,7 +264,8 @@ def quote_month(job: dict) -> dict:
         for low in range(start, end, DAY):
             day = clock.ms_day(low).isoformat()
             day_readings: dict = {}
-            for found in derive(trades(low), tick, state, f"{symbol} {day}", day_readings):
+            day_tick = increment(trades(low, PRICE_COLUMNS), tick)
+            for found in derive(trades(low), day_tick, state, f"{symbol} {day}", day_readings):
                 if found.num_rows:
                     yield pa.RecordBatch.from_arrays(
                         [pa.repeat(symbol, found.num_rows), found["ts"], found["agg_trade_id"], found["bid"],

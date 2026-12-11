@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from market import aggtrades, coverage, files, quotes, sources, store, universe
 from shared.errors import Refusal
@@ -56,6 +57,18 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rows, [(2, 1_010, scaled("100.00"), scaled("100.02")), (3, 2_000, scaled("99.99"), scaled("100.02"))])
         self.assertEqual(readings, {"trades": 3, "quote_changes": 2, "stale_side_adjustments": 0, "minutes_with_trades": 1,
                                     "trade_gap_max_ms": 990, "trade_gap_p99_ms": 980})
+
+    def test_a_day_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
+        # Terms observed after a tick change (0.01 to 0.10) must not push an earlier day by the newer tick.
+        day = table([(1, "100.00", 1_000, True), (2, "100.01", 1_001, False), (3, "100.05", 1_002, True)])
+        tick = quotes.increment(day.select(["price"]).to_batches(1), Decimal("0.10"))
+        self.assertEqual(tick, Decimal("0.01"))
+        rows, _ = derived(day, tick, quotes.State(), "t")
+        self.assertEqual((rows[-1][2], rows[-1][3]), (scaled("100.05"), scaled("100.06")))
+        # A thin day whose prices share a coarser divisor keeps the terms' increment; no trades keep it too.
+        self.assertEqual(quotes.increment(table([(1, "100.05", 1_000, True), (2, "100.10", 1_001, False)]).to_batches(),
+                                          Decimal("0.01")), Decimal("0.01"))
+        self.assertEqual(quotes.increment(iter(()), Decimal("0.10")), Decimal("0.10"))
 
     def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side_and_counted(self):
         state = quotes.State()
@@ -200,11 +213,11 @@ class RuleTests(unittest.TestCase):
                          (7, [(ts, f"{bid // unit}.00", f"{ask // unit}.00") for ts, bid, ask in rows]))
 
 
-def exchange(gap: bool = True) -> Exchange:
-    """BTCUSDT bars for January 2025 and aggTrades for 2024-12-31 through 2025-02-28; February's first day
-    has an aggTrade id gap when `gap`."""
+def exchange(gap: bool = True, tick: str = "0.01", walk: float = -0.02) -> Exchange:
+    """BTCUSDT bars for January 2025 and aggTrades for 2024-12-31 through 2025-02-28, the bid walking `walk` a minute
+    (upward, each minute's sell crosses the stale ask); February's first day has an aggTrade id gap when `gap`."""
     found = Exchange(server_time=day_ms(FEB))  # terms observed then: January's last day reads them
-    found.contract("BTCUSDT")
+    found.contract("BTCUSDT", tick=tick)
     start, end = day_ms(JAN), day_ms(FEB)
     found.klines("monthly", "LAST", "BTCUSDT", "2025-01", minutes(start, end))
     found.klines("monthly", "MARK", "BTCUSDT", "2025-01", minutes(start, end, mark=True))
@@ -212,7 +225,7 @@ def exchange(gap: bool = True) -> Exchange:
     identity = 1
     origin = day_ms(date(2024, 12, 31))
     for at in range(origin, day_ms(MAR), DAY):
-        rows = two_sided_trades(at, at + DAY, identity, base=2000.0 - 0.02 * ((at - origin) // MINUTE))  # one walk
+        rows = two_sided_trades(at, at + DAY, identity, base=2000.0 + walk * ((at - origin) // MINUTE), step=walk)
         identity += len(rows)
         if gap and at == day_ms(FEB):
             rows = rows[:10] + rows[11:]  # one aggTrade missing
@@ -352,6 +365,19 @@ class EveTests(unittest.TestCase):
         self.assertEqual(made[(JAN, FEB)][1:], (True, 0))  # January's file: no archive read
         self.assertEqual(made[(FEB,)][1:], (True, 1))  # the eve's archive
         self.assertEqual(made[(JAN, FEB)][0], made[(FEB,)][0])
+
+    def test_a_month_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
+        """Terms observed after a tick change (0.10) and trades at 0.01: each pushed stale ask sits 0.01 above the bid,
+        the eve's (read from its archive) included."""
+        cache = tempdir(self.addCleanup, prefix="market-cache-")
+        profile = directory(self.addCleanup)
+        with serving(exchange(gap=False, tick="0.10", walk=0.02)):
+            store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda _: None)
+            aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
+            found = quotes.import_quotes(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
+        stored = read(profile, "quote")
+        self.assertGreater(found["per_symbol"]["BTCUSDT"]["stale_side_adjustments"], 0)
+        self.assertEqual(max(pc.subtract(stored.column("ask"), stored.column("bid")).to_pylist()), scaled("0.01"))
 
 
 class PrecheckTests(unittest.TestCase):

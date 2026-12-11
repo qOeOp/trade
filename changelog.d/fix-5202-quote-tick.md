@@ -1,0 +1,1 @@
+- Market (fix): `market.import_quotes` pushes a stale side by each day's own price increment (the greatest common divisor of that day's trade prices and the newest stored terms' increment) instead of the increment observed at import, which was 10x too coarse for BTCUSDT before 2024-06 and SOLUSDT before its tick changes; quote months already stored are unchanged (#5202).

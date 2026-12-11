@@ -208,9 +208,10 @@ uv run --frozen python -m cli.main market import-quotes --month 2025-10 [--symbo
 
 `market import-quotes --month` writes one ended UTC month per contract (default: the month's universe members), one
 file each, from the contract's stored `agg_trade` file of the month, which must be held (`TRADES_NOT_HELD`); a month
-already held is `MONTH_EXISTS`. Every month, an earlier one included, is inferred with the price increment of the
-contract's newest stored terms row, not the increment in force that month: across a tick change a
-stale side that crosses is pushed today's increment off the fresh side. The `agg_trade_id` sequence
+already held is `MONTH_EXISTS`. A stale side that crosses is pushed one increment off the fresh side, each day's
+own: the greatest common divisor of that day's trade prices and the increment of the contract's newest stored terms
+row (`quotes.increment`), since terms are observed at import and a contract's tick changes over its history (BTCUSDT
+0.01 to 0.10). The `agg_trade_id` sequence
 must be contiguous within the day and continue the day before
 (`SEQUENCE_GAP`; an ID Binance repeats for a distinct later trade, one whose raw trade IDs follow the
 previous trade's, is a trade of its own and feeds the inference), the eve is read for the carried state, from the month
