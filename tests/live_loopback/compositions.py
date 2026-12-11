@@ -15,6 +15,9 @@ ends once its stop fills, or, with none at Binance, once the user closes it ther
 is stopped. The run directory sits on a tmpfs: the native cache's one-second health probe (appendfsync always) times
 out on a loaded workstation's disk. Every seed must end with nothing resting at the venue, the run's journalled
 position equal to the venue's, and no client order ID posted twice.
+
+Seeds failing at the time of writing, each a Live defect kept here as its regression case: 1, 2, 4, 8 (#5248),
+9 (#5249), 3 (#5250).
 """
 
 from collections import Counter
