@@ -23,10 +23,14 @@ const (
 
 var (
 	version     = regexp.MustCompile(`^/v[0-9]+(\.[0-9]+)?(/|$)`)
-	readable    = regexp.MustCompile(`^/(_ping|version|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|logs|stats)|networks|networks/[a-zA-Z0-9][a-zA-Z0-9_.-]*|images/[a-zA-Z0-9][a-zA-Z0-9._/:@-]*/json)$`)
-	lifecycle   = regexp.MustCompile(`^/(containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(attach|wait|stop|kill)|networks/bridge/connect)$`)
-	starting    = regexp.MustCompile(`^/containers/([a-zA-Z0-9][a-zA-Z0-9_.-]*)/start$`)
-	removable   = regexp.MustCompile(`^/(containers|networks)/[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	readable    = regexp.MustCompile(`^/(_ping|version|containers/json|networks|images/[a-zA-Z0-9][a-zA-Z0-9._/:@-]*/json)$`)
+	ofContainer = regexp.MustCompile(`^/containers/([a-zA-Z0-9][a-zA-Z0-9_.-]*)(/(json|logs|stats|attach|wait|stop|kill|start))?$`)
+	ofNetwork   = regexp.MustCompile(`^/networks/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
+	// The containers paper names: its runs' runner and egress and a comparison's stages (paper/runs.py,
+	// paper/compare.py), and the image probes (runtime/image.py). None of these can be read as an ID.
+	ownedName   = regexp.MustCompile(`^(trade-paper|runtime)-[a-zA-Z0-9_.-]+$`)
+	anID        = regexp.MustCompile(`^[0-9a-f]{1,64}$`) // a container's ID or a prefix of one
+	egress      = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*-egress$`)
 	paperNet    = regexp.MustCompile(`^trade-paper-[a-z0-9][a-z0-9_.-]*$`)
 	nonRoot     = regexp.MustCompile(`^[1-9][0-9]*:[0-9]+$`)
 	pullableTag = regexp.MustCompile(`^[a-zA-Z0-9_.:-]+$`)
@@ -37,6 +41,7 @@ var (
 		"Tmpfs", "Memory", "MemorySwap", "MemorySwappiness", "NanoCpus", "PidsLimit", "Mounts", "LogConfig")
 	mountFields   = fields("Type", "Source", "Target", "ReadOnly")
 	networkFields = fields("Name", "Driver", "IPAM", "Internal", "Labels")
+	connectFields = fields("Container", "EndpointConfig")
 	ipamFields    = fields("Driver")
 )
 
@@ -79,26 +84,40 @@ func (p *proxy) admit(r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	switch read := r.Method == http.MethodGet || r.Method == http.MethodHead; {
-	case read && readable.MatchString(route):
+	read := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if read && readable.MatchString(route) {
 		return nil
-	case r.Method == http.MethodDelete && removable.MatchString(route):
+	}
+	if found := ofContainer.FindStringSubmatch(route); found != nil && containerCalls[r.Method][found[3]] {
+		return p.owned(found[1], found[3] == "start")
+	}
+	if found := ofNetwork.FindStringSubmatch(route); found != nil && (read || r.Method == http.MethodDelete) {
+		if !paperNet.MatchString(found[1]) {
+			return fmt.Errorf("network %q is not a paper run's", found[1])
+		}
 		return nil
-	case r.Method != http.MethodPost:
-	case lifecycle.MatchString(route):
-		return nil
-	case route == "/images/create":
-		return p.rules.pull(r.URL.Query())
-	case route == "/containers/create":
-		return checked(r, p.rules.container)
-	case route == "/networks/create":
-		return checked(r, network)
-	default:
-		if name := starting.FindStringSubmatch(route); name != nil {
-			return p.starting(name[1])
+	}
+	if r.Method == http.MethodPost {
+		switch route {
+		case "/images/create":
+			return p.rules.pull(r.URL.Query())
+		case "/containers/create":
+			return checked(r, p.rules.container)
+		case "/networks/create":
+			return checked(r, network)
+		case "/networks/bridge/connect":
+			return checked(r, connect)
 		}
 	}
 	return errors.New("this call is not one the paper daemon makes")
+}
+
+// What paper does to one container, by method and the path's last segment ("" for the container itself).
+var containerCalls = map[string]map[string]bool{
+	http.MethodGet:    {"json": true, "logs": true, "stats": true},
+	http.MethodHead:   {"json": true, "logs": true, "stats": true},
+	http.MethodPost:   {"attach": true, "wait": true, "stop": true, "kill": true, "start": true},
+	http.MethodDelete: {"": true},
 }
 
 // route is the path without its API version. The engine decodes a path too, so one it could read
@@ -192,7 +211,7 @@ func empty(value any) bool {
 }
 
 // container checks a create against what runtime/container.py builds: the pinned runtime image, a read-only
-// root, every capability dropped, no privilege escalation, a process limit, the deployment's own user, no
+// root, every capability dropped, no privilege escalation, a process and a memory limit, the deployment's own user, no
 // network or a paper run's own, and bind mounts under the roots with only /reports writable. What runs inside
 // is not checked: the runtime image runs what it is told, and this decides only what that can reach.
 func (c rules) container(value object) (object, error) {
@@ -226,6 +245,9 @@ func (c rules) container(value object) (object, error) {
 	}
 	if limit, ok := host["PidsLimit"].(json.Number); !ok || strings.HasPrefix(limit.String(), "-") || empty(limit) {
 		return nil, errors.New("there is no process limit")
+	}
+	if limit, ok := host["Memory"].(json.Number); !ok || strings.HasPrefix(limit.String(), "-") || empty(limit) {
+		return nil, errors.New("there is no memory limit")
 	}
 	if mode, _ := host["NetworkMode"].(string); mode != "none" && !paperNet.MatchString(mode) {
 		return nil, fmt.Errorf("network %q is neither none nor a paper run's", mode)
@@ -361,4 +383,21 @@ func network(value object) (object, error) {
 		}
 	}
 	return kept, nil
+}
+
+// connect allows only what paper/runs.py does with bridge: attach a paper run's egress proxy, with no endpoint
+// settings, so no other container leaves its run's internal network.
+func connect(value object) (object, error) {
+	kept, err := keep(value, connectFields, "")
+	if err != nil {
+		return nil, err
+	}
+	name, _ := kept["Container"].(string)
+	if !egress.MatchString(name) {
+		return nil, fmt.Errorf("container %q is not a paper run's egress proxy", name)
+	}
+	if !empty(kept["EndpointConfig"]) {
+		return nil, errors.New("endpoint settings are set")
+	}
+	return object{"Container": name}, nil
 }

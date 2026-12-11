@@ -184,7 +184,8 @@ services:
       docker-api:
         condition: service_started
 
-  # The only way to Docker, for paper: exactly its calls, and of containers only those runtime/container.py builds
+  # The only way to Docker, for paper: exactly its calls, only on the containers and networks paper names, and of
+  # new containers only those runtime/container.py builds
   # (docker-api/check.go). The mount roots are the two directories paper's containers mount from; it sees them
   # at their own paths, read-only, to resolve a mount's symlinks.
   docker-api:
