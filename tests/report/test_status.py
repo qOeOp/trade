@@ -55,7 +55,7 @@ class OpenLinesStateTests(unittest.TestCase):
                                                   "dev_end": "2026-03-01", "market_day": MARKET_DAY})
         self.assertEqual(named["line"]["name"], other)
         self.assertIsNone(status.research_status(world.profile)["comparison"])
-        lines.close_line(world.profile, mine, b"rsi root summary", MARKET_DAYS)
+        lines.close_line(world.profile, mine, b"rsi root summary", lambda _: MARKET_DAYS)
         self.assertEqual(status.research_state(world.profile)["line"]["name"], other)
         ended = status.research_state(world.profile, mine)
         self.assertEqual(([gate["code"] for gate in ended["gates"]], ended["next_actions"][:1]),

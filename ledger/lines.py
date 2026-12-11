@@ -510,13 +510,13 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
 # Closing lines
 
 def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
-               market_days: tuple[date, date, Mapping],
+               market_days: Callable[[str], tuple[date, date, Mapping]],
                candidates: Callable[[db.LedgerConnection, int], list[dict]] = history_participants) -> dict:
     """End the line `line` with the Agent's summary (UTF-8, at most SUMMARY_LIMIT bytes, stored without
     surrounding blank space); the same summary again is a replay, another one LINE_CLOSED (a closing is never
     replaced). HISTORY_INCOMPLETE until every segment of its closing history test (history_plan, with
-    `market_days`: the market's first day, the day after its latest complete day and registration.seams.coverage
-    there) has a history run.
+    `market_days(the line's market day)`: the market's first day, the day after its latest complete day and
+    registration.seams.coverage there, where `line history` runs by default, #4549) has a history run.
     `candidates` gives the participants the test replays: every one by default; the product passes those whose
     run carries economic evidence (report.history.candidates)."""
     try:
@@ -529,11 +529,12 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
                      expected=f"1 to {SUMMARY_LIMIT} bytes of UTF-8 text")
     with db.connect(profile, "writer") as conn:
         record = read_line(conn, line)
+        days = market_days(str(record["market_day"]))
         if record["closed"]:
             if record["summary"] != text:
                 raise refuse("LINE_CLOSED", f"{record['name']} is already closed", missing=(record["name"],))
         else:
-            left = [item for item in history_plan(conn, record["line_id"], *market_days,
+            left = [item for item in history_plan(conn, record["line_id"], *days,
                                                   candidates(conn, record["line_id"]))
                     if item["window"] is not None and item["done"] is None]
             if left:

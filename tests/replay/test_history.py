@@ -405,7 +405,7 @@ class HistoryRunTests(unittest.TestCase):
                            registration=registration)
         self.assertEqual(passed["status"], "passed")
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])  # the fake market: 2025-11 to 2026-03
-        caught = refused(lines.close_line, world.profile, line, b"summary", days)
+        caught = refused(lines.close_line, world.profile, line, b"summary", lambda _: days)
         self.assertEqual(caught.code, "HISTORY_INCOMPLETE")
         self.assertEqual(len(caught.missing), 3, "2025 (from November), the control and the holdout")
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))
@@ -951,7 +951,7 @@ class HistoryRunTests(unittest.TestCase):
         self.assertEqual(read(), ([kept], 1, 1, [(early, runs[early], "SOURCE_REVIEW_FAILED"),
                                                  (late, runs[late], "SOURCE_REVIEW_FAILED")]))
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        caught = refused(lines.close_line, world.profile, line, b"summary", days)
+        caught = refused(lines.close_line, world.profile, line, b"summary", lambda _: days)
         self.assertEqual(caught.code, "HISTORY_INCOMPLETE", "of every participant, the ledger's own rule")
         locked = tempdir(self.addCleanup, prefix="locked-", dir="/tmp")
         locked.chmod(0o555)  # like a root-owned mount point: searchable, not writable
@@ -1159,8 +1159,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
             first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
             if not holds:
                 self.assertEqual((len(first["ran"]), first["held"]), (9, []), case)
-                closed = lines.close_line(world.profile, line, b"summary", (date(2025, 11, 1), date(2026, 4, 1),
-                                                                            MARKET_DAYS[2]))
+                closed = lines.close_line(world.profile, line, b"summary", lambda _: (date(2025, 11, 1), date(2026, 4, 1),
+                                                                                       MARKET_DAYS[2]))
                 self.assertEqual(closed["line"], line, "invalid runs of the strategies' own close the line as before")
                 continue
             self.assertEqual(len(first["ran"]), 6, f"two participants by three segments ran, all invalid ({case})")
@@ -1177,7 +1177,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             if case:
                 continue  # the hold's lifting is the same whatever words the finding has
             days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-            self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", days).code,
+            self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
                              "HISTORY_INCOMPLETE", "a held pair has no run")
             world.scenario = {"returns": [0.002, -0.001]}
             with rerun_differs():
@@ -1212,7 +1212,7 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual((reason["export_sha256"], reason["comparable_config_sha256"]),
                              (stored["export_sha256"], stored["comparable_config_sha256"]))
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
-        closed = lines.close_line(world.profile, line, b"summary", days)  # a skipped pair keeps its invalid run
+        closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)
 
     def test_a_run_that_never_judged_the_strategy_reruns_and_recovers(self):

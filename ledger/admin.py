@@ -183,6 +183,13 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> None:
                      missing=(str(target),))
 
 
+def export(profile: db.LedgerProfile) -> dict:
+    """`ledger export`: back_up to the profile's backup directory."""
+    if profile.backup_root is None:
+        raise refuse("BACKUP_TARGET_UNSET", f"profile {profile.name} declares no backup directory", missing=("backup",))
+    return back_up(profile, Path(profile.backup_root))
+
+
 def back_up(profile: db.LedgerProfile, destination: Path) -> dict:
     """Sync the full history to `<destination>/backup` (sync_backup); a backup of another history there is refused."""
     destination = _check_destination(profile, destination)
