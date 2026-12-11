@@ -112,15 +112,21 @@ def _stop(name: str) -> None:
                    check=False, timeout=60)
 
 
+WATCH_LOG = "watchdog.stderr.txt"  # beside each stage's <stage>.stderr.txt; not part of the capture
+
+
 def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes: bool) -> Callable[[], None]:
     """Start replay.watchdog over one trial in a session of its own, so that a SIGKILL of this process group does
     not reach it; returns what tells it the trial is sealed. The Docker clients do not inherit the pipe's write end
-    (file descriptors are not inherited), so only this process's end closes it."""
-    watcher = subprocess.Popen(
-        [sys.executable, "-m", "replay.watchdog", json.dumps(ledger.as_json()), str(trial_id), str(workdir),
-         "1" if table_hashes else "0", *names],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-        cwd=Path(__file__).resolve().parents[1])
+    (file descriptors are not inherited), so only this process's end closes it. Its stderr goes to WATCH_LOG in the
+    trial's working directory, which is kept for diagnosis, so that a seal it could not make leaves its reason."""
+    path = Path(workdir) / WATCH_LOG
+    with open(path, "ab") as log:
+        watcher = subprocess.Popen(
+            [sys.executable, "-m", "replay.watchdog", json.dumps(ledger.as_json()), str(trial_id), str(workdir),
+             "1" if table_hashes else "0", *names],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
+            cwd=Path(__file__).resolve().parents[1])
 
     def sealed() -> None:
         assert watcher.stdin is not None
@@ -129,6 +135,9 @@ def _watch(ledger, trial_id: int, workdir: Path, names: list[str], table_hashes:
             watcher.stdin.close()
         with suppress(subprocess.TimeoutExpired):
             watcher.wait(60)
+            with suppress(OSError):
+                if path.stat().st_size == 0:  # a watch that had nothing to say leaves no file
+                    path.unlink()
     return sealed
 
 
