@@ -20,6 +20,7 @@ import time
 from engine.config import utc_text
 from paper import compare, runs
 from replay import comparison, rerun
+from runtime import container
 
 DAY_NS = 86_400 * 10**9
 # The bar the boundary closes reaches the source 5 s after it and its orders after that: the cut is ten minutes on, and
@@ -33,11 +34,13 @@ COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay i
 
 def need_mib(run: dict, boundary: int) -> int:
     """The Paper memory (paper.runs.memory_state) a running run's comparison for `boundary` waits for: its replay
-    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far). Its own process runs in the
-    controller's container, whose limit is not Paper's."""
+    stages' limit (paper.compare.in_run_stage_mib, with the fills the run has so far) and its own process's
+    (runtime.container.compare_child_mib of the days it replays). The process runs in the controller's container, whose
+    limit holds it, but takes that memory from the host, which Paper's accounting otherwise does not see (#5241)."""
     readings = run.get("readings") or {}
-    return compare.in_run_stage_mib(
-        len(run.get("symbols") or ()), readings["input_start_ns"], boundary + CUT_NS, int(readings.get("fills") or 0))
+    start, until = readings["input_start_ns"], boundary + CUT_NS
+    return (compare.in_run_stage_mib(len(run.get("symbols") or ()), start, until, int(readings.get("fills") or 0))
+            + container.compare_child_mib((until - start) // DAY_NS))
 
 
 def root(key: str) -> Path:

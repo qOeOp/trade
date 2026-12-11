@@ -218,7 +218,9 @@ class PaperHost(DockerHost):
             "--name",
             name,
             "--init",
-            *contained("1024m", "0.75"),
+            # `paper serve` (354 MiB at handoff) and Gate B's comparison, its child, each times 1.5: the comparison as
+            # runtime.container.compare_child_mib sizes Live's for a run 90 days past its warm-up (#5241).
+            *contained("3136m", "0.75"),
             *self.common(),
             "--oom-score-adj",
             "500",
