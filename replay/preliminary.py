@@ -113,12 +113,22 @@ def _klines(market: files.Market, symbols: list[str], intervals: list[str], star
 
 
 def _funding(market: files.Market, symbols: list[str], start: int, end: int, fetched: dict) -> list[files.Written]:
+    last_by = {symbol: _last(market, "funding", symbol, "funding_time", start - SEARCH_MS, end) for symbol in symbols}
+    lows = {symbol: start if last is None else last + 1 for symbol, last in last_by.items()}
+    need = sorted((low, symbol) for symbol, low in lows.items() if low < end)
+    # One symbol-less page holds ~1 eight-hour settlement across ~822 contracts; split long-tail outliers onto
+    # per-symbol rest_funding and sweep the remaining bulk only when that costs fewer requests.
+    slot_ms = 8 * 60 * MINUTE
+    split = min(range(len(need) + 1),
+                key=lambda k: (k + (max(1, (end - need[k][0] + slot_ms - 1) // slot_ms) if k < len(need) else 0), -k))
+    by_symbol = sources.rest_funding_all(need[split][0], end, patient=False) if split < len(need) else {}
+    for low, symbol in need[:split]:
+        by_symbol[symbol] = sources.rest_funding(symbol, low, end, patient=False)
     new: dict[date, list[tuple]] = {}
     for symbol in symbols:
-        last = _last(market, "funding", symbol, "funding_time", start - SEARCH_MS, end)
-        low = start if last is None else last + 1
-        rows = [row for row in sources.rest_funding(symbol, low, end, patient=False)
-                if last is None or store.funding_slot(row[0]) != store.funding_slot(last)] if low < end else []
+        last, low = last_by[symbol], lows[symbol]
+        rows = [(at, rate) for at, rate in by_symbol.get(symbol, ())
+                if at >= low and (last is None or store.funding_slot(at) != store.funding_slot(last))] if low < end else []
         fetched.setdefault(symbol, {})["funding"] = len(rows)
         for month, part in _by_month([(symbol, at, rate) for at, rate in rows], lambda row: row[1]).items():
             new.setdefault(month, []).extend(part)

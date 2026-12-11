@@ -211,6 +211,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             from market import sources
             from runtime import container
             sources.REST_INTERVAL *= 2  # this process only, as the stage limits and its CPU priority
+            sources.FUNDING_INTERVAL *= 2
             container.STAGE_MEMORY, container.STAGE_CPUS = f"{IN_RUN_STAGE_MIB}m", IN_RUN_CPUS
             os.nice(10)
         assert sealed is not None

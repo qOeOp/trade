@@ -159,9 +159,16 @@ class Exchange:
             self.server_time += 3_600_000  # each observation is a later one, as the exchange's clock runs on
             return json.dumps({"serverTime": self.server_time, "symbols": self.info}).encode()
         symbol = query.get("symbol")
+        low, high = int(query["startTime"]), int(query["endTime"])
+        if parts.path == "/fapi/v1/fundingRate" and symbol is None:
+            rows = sorted(
+                (at, sym, rate) for sym, items in self.funding.items()
+                for at, rate in items if low <= at <= high
+            )
+            return json.dumps([{"symbol": sym, "fundingTime": at, "fundingRate": rate}
+                               for at, sym, rate in rows[:1000]]).encode()
         if symbol not in {item["symbol"] for item in self.info}:
             raise sources._bad_request(url, b'{"code":-1121,"msg":"Invalid symbol."}')
-        low, high = int(query["startTime"]), int(query["endTime"])
         if parts.path == "/fapi/v1/fundingRate":
             return json.dumps([{"symbol": symbol, "fundingTime": at, "fundingRate": rate}
                                for at, rate in self.funding.get(symbol, []) if low <= at <= high][:1000]).encode()

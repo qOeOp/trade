@@ -453,11 +453,44 @@ def rest_funding(symbol: str, start_ms: int, end_ms: int, patient: bool = True) 
                              missing=(symbol,))
             if start_ms <= int(item["fundingTime"]) < end_ms:
                 rows.append((int(item["fundingTime"]), str(item["fundingRate"])))
+        if len(page) < PAGE["/fapi/v1/fundingRate"]:
+            break
         following = int(page[-1]["fundingTime"]) + 1
         if following <= cursor:
             break
         cursor = following
     return rows
+
+
+def rest_funding_all(start_ms: int, end_ms: int, patient: bool = True) -> dict[str, list[tuple[int, str]]]:
+    """Every contract's (funding_time_ms, rate) settled in [start_ms, end_ms), in settlement order: without a symbol
+    `/fapi/v1/fundingRate` answers all contracts in time order (engine.klines.all_settlements)."""
+    if not isinstance(start_ms, int) or not isinstance(end_ms, int) or start_ms >= end_ms:
+        raise refuse("SOURCE_SHAPE", f"funding interval [{start_ms}, {end_ms}) is empty", missing=("interval",))
+    found: dict[str, dict[int, str]] = {}
+    cursor = start_ms
+    while cursor < end_ms:
+        page = _rest("/fapi/v1/fundingRate", {"startTime": cursor, "endTime": end_ms - 1,
+                                              "limit": PAGE["/fapi/v1/fundingRate"]}, patient)
+        if not isinstance(page, list):
+            raise refuse("SOURCE_SHAPE", "fundingRate did not answer a list", missing=("fundingRate",))
+        if not page:
+            break
+        for item in page:
+            if not isinstance(item, dict) or "symbol" not in item or "fundingTime" not in item or "fundingRate" not in item:
+                raise refuse("SOURCE_SHAPE", f"fundingRate: {item!r} lacks its symbol, time or rate",
+                             missing=("fundingRate",))
+            at = int(item["fundingTime"])
+            if start_ms <= at < end_ms:
+                found.setdefault(str(item["symbol"]), {})[at] = str(item["fundingRate"])
+        if len(page) < PAGE["/fapi/v1/fundingRate"]:
+            break
+        last = int(page[-1]["fundingTime"])
+        if last <= cursor:
+            raise refuse("SOURCE_SHAPE", f"fundingRate page at {cursor} holds one time only",
+                         missing=("fundingRate",))
+        cursor = last
+    return {symbol: sorted(rows.items()) for symbol, rows in found.items()}
 
 
 def rest_exchange_info() -> tuple[int, list[dict]]:
