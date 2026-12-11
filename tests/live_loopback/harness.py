@@ -45,8 +45,9 @@ MEMORY_CACHE = not Path("/opt/trade/redis/redis-server").exists()
 
 
 def needs_redis(test):
-    """Marks a test, or a class of tests, whose later start reloads the native cache. Only the runtime image's check
-    (.github/scripts/check-native-runtime.py) runs these: it selects them by this mark."""
+    """Marks a test, or a class of tests, whose later start reloads the native cache. The runtime image's check
+    (.github/scripts/check-native-runtime.py) runs the discovered ones (`test*.py`), selected by this mark; the opt-in
+    compositions.py carries it too but is run only by hand."""
     test.needs_redis = True
     return unittest.skipIf(MEMORY_CACHE, "a start again needs the runtime image's Redis")(test)
 

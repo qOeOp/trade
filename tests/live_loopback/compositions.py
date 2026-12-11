@@ -29,7 +29,7 @@ import unittest
 from engine.live_stop import ENDED_EVENTS
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
 
-SEEDS = range(1, 11)
+SEEDS = range(1, 10)  # seed 10 drew seed 6's trade and faults again
 FAULTS = ("disconnect", "unknown_submit", "lost_cancel", "ban")
 SUBMIT = {"order": "/fapi/v1/order", "algo": "/fapi/v1/algoOrder"}
 UNKNOWN = {"code": -1007, "msg": "Timeout waiting for response from backend server. Send status unknown; "
