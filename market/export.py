@@ -320,14 +320,14 @@ def write_funding(root: Path, instrument_id: str, rows: list[tuple[int, Decimal]
     return len(rows)
 
 
-def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str, size_precision: int) -> int:
+def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str | None, size_precision: int) -> int:
     """market.write_quotes: one QuoteTick per stored best bid/ask state (`rows` yields (ts_ms, bid, ask) integer
     batches in time order, prices at the trade scale they were inferred from); both sizes are `size` at the
     instrument's size precision (its max quantity: no depth is modeled)."""
     from nautilus_trader.model import Price, Quantity, QuoteTick
     scale = files.TRADE_SCALE
     factor = 10 ** (NAUTILUS_SCALE - scale)
-    quantity = Quantity.from_str(format(Decimal(size).quantize(Decimal(1).scaleb(-size_precision)), "f"))
+    quantity = Quantity.from_str(format(Decimal(size or 0).quantize(Decimal(1).scaleb(-size_precision)), "f"))
     written, last = 0, None
     pending = np.empty((0, 3), dtype=np.int64)
 
@@ -343,6 +343,9 @@ def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str, 
         block = np.array(batch, dtype=np.int64).reshape(-1, 3)
         if not len(block):
             continue
+        if size is None:  # inferred terms hold none: a quote to write is refused, never given an assumed size
+            raise refuse("QUOTE_SIZE_UNKNOWN", f"{instrument_id}: quote execution sizes each quote at exchangeInfo's "
+                         "LOT_SIZE max_quantity, which its terms lack", missing=(str(instrument_id),))
         if not _exact(block[:, 1], scale, price_precision) or not _exact(block[:, 2], scale, price_precision):
             raise refuse("QUOTE_INEXACT", f"{instrument_id}: a quote price is not exact at precision {price_precision}",
                          missing=(str(instrument_id),))
@@ -586,12 +589,10 @@ def _export_episode(job: dict, path: Path) -> dict:
         catalog.write_instruments([made])
         iid = InstrumentId.from_str(piece["instrument_id"])
         mark_precision = max(precision, needed_decimals(mark["close"], series.PRICE_SCALE))
-        quote_size = terms.get("max_quantity")  # None for inferred terms: no quotes can be exported
         first_ms = max(start, -(-piece["low_ns"] // 1_000_000))
         piece_end = piece["high_ns"] // 1_000_000 if piece["high_ns"] is not None else None
         quotes = write_quotes(catalog, iid, quote_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
-                              quote_size, size_increment) \
-            if job["include_quotes"] and quote_size is not None else 0
+                              terms["max_quantity"], size_increment) if job["include_quotes"] else 0
         trades = write_trades(catalog, iid, trade_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
                               size_increment) if job.get("include_trades") else None
         metrics = write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end)) \
@@ -622,7 +623,7 @@ def _export_episode(job: dict, path: Path) -> dict:
                        "missing_minutes": held["missing_count"],
                        "last_mark_unmatched": int(len(np.setxor1d(opens, mark["ts_open"]))),
                        "price_precision": precision, "price_precision_widened": record["price_precision_widened"],
-                       "mark_precision": mark_precision, "quote_size": quote_size if quotes else None,
+                       "mark_precision": mark_precision, "quote_size": terms["max_quantity"] if quotes else None,
                        "episode": piece["episode"]})
     assert record is not None  # split_episodes returns at least one piece
     receipt = {"format": FORMAT, "symbol": symbol, "market_day": market_day, "timeframe": TIMEFRAME, "start_ns": start_ns,

@@ -194,7 +194,8 @@ fresh one is pushed one price increment off it (counted in the import result, ne
 change is stored: thinning to each second's extremes was measured to move a liquidation to the second's
 adverse extreme up to a second late (2025-10-01: 84 USDT worse, 0.9 s later), so there is no thinned form.
 About 0.9M rows a day for BTCUSDT. Sizes are not
-observable and not stored; the exporter fills the instrument's `max_quantity` ("no depth modeled"). This is a
+observable and not stored; the exporter fills the instrument's `max_quantity` ("no depth modeled"), and refuses a quote of a
+contract without one (inferred terms) `QUOTE_SIZE_UNKNOWN` rather than assume a size. This is a
 declared approximate quote model: between two trades a side's true quote may have moved, and the error is
 two-sided (a stale side can sit inside the true spread). It is an inference, not an observation: the latest
 trade price need not be the best bid or ask an API order could have hit at that instant. Binance USD-M RPI
