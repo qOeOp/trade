@@ -703,7 +703,7 @@ class StreamTests(unittest.TestCase):
                 # Every fill, the liquidation's included, lies within the bid and ask the runner records for it (#5182).
                 write_fill_volumes(finished.cache.orders(), rows, root / "stream" / "fill_volumes.csv", "quotes")
                 beyond = fill_price_findings([{name: str(value) for name, value in row.items()}
-                                              for row in fills.to_dict("records")], root / "stream")
+                                              for row in fills.to_dict("records")], root / "stream", set())
             finally:
                 finished.engine.dispose()
             self.assertEqual(beyond, [])
