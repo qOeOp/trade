@@ -569,20 +569,26 @@ class LiveWebControlTests(unittest.TestCase):
         status.assert_called_once_with(self.root.resolve(), "retained")
         maintain.assert_called_once_with(self.root.resolve(), "retained")
 
-    def test_a_failing_maintenance_pass_is_logged_once_until_it_passes_again(self):
+    def test_a_failing_maintenance_step_is_logged_once_until_it_passes_again(self):
         with state.serialized(self.root):
-            state.private_directory(self.root / "runs" / "retained")
+            state.private_directory(self.root / "runs" / "logged-once")  # a run no other test fails
         said = io.StringIO()
-        with patch.dict(serve._failing, clear=True), redirect_stderr(said):
+        with redirect_stderr(said), patch.object(serve.control, "key_check_due", return_value=False):
             with patch.object(serve.runs, "observe_locked", side_effect=OSError("disk gone")):
                 serve.maintain_existing(self.config, binding=self.binding)
                 serve.maintain_existing(self.config, binding=self.binding)
-            with patch.object(serve.runs, "observe_locked", return_value={"state": "clean_stopped"}), \
-                    patch.object(serve.runs, "maintain_locked"):
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
                 serve.maintain_existing(self.config, binding=self.binding)
-        self.assertEqual(said.getvalue().splitlines(), [
-            "live run retained: maintenance failed (OSError: disk gone); the next pass retries",
-            "live run retained: maintenance passes again"])
+                serve.maintain_existing(self.config, binding=self.binding)
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                    patch.object(serve.runs, "write_months_locked"):
+                serve.maintain_existing(self.config, binding=self.binding)
+        self.assertEqual([line for line in said.getvalue().splitlines() if "logged-once" in line], [
+            "live run logged-once: maintenance failed (OSError: disk gone); the next pass retries",
+            "live run logged-once: membership write failed (OSError: market unreadable); the next pass retries",
+            "live run logged-once: maintenance passes again",
+            "live run logged-once: membership write passes again"])
 
     def test_maintenance_writes_the_next_months_membership_for_a_run_that_may_still_enter(self):
         with state.serialized(self.root):
