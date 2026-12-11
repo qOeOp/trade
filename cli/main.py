@@ -10,8 +10,9 @@ market profile in the profile directory. Runner arguments (window and instrument
 
 A result is one JSON object on stdout. A refusal is one JSON object on stderr with exit 1: code,
 message, missing, expected, write_status (not_written, written or unknown; rerun with operation_id
-when unknown) and next_actions, the commands that supply what is missing; a Live refusal (engine/live_errors.py)
-holds only code and message. A command that changes the
+when unknown) and next_actions, the commands that supply what is missing. A Live refusal (engine/live_errors.py)
+prints in the same shape, not_written with no next_actions: a `live` command refuses before it writes, and the
+Live page's own effects, keyed by request ID, answer the page instead. A command that changes the
 ledger commits it locally and returns without publishing: the ledger service under compose publishes what
 origin lacks every 5 minutes, and `ledger publish` publishes at once. Each command's --help lists what it
 reads, writes and returns and its main refusals.
@@ -96,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         _print(sys.stderr, shown)
         return 1
     except LiveRefusal as exc:
-        _print(sys.stderr, {"code": exc.code, "message": exc.message})
+        _print(sys.stderr, refusal_json(Refusal(exc.code, exc.message)))
         return 1
     try:
         _print(sys.stdout, result)

@@ -45,6 +45,17 @@ class HelpTests(unittest.TestCase):
         self.assertRegex(main.product_version(), r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 
+class LiveRefusalShapeTests(unittest.TestCase):
+    def test_a_live_refusal_prints_the_shared_shape(self):
+        """A `live` command refuses before it writes: the shared shape, not_written (#5235)."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(main.main(["live", "logs", "--root", "/nonexistent", "--run-id", "r", "--tail", "0"]), 1)
+        self.assertEqual(json.loads(err.getvalue()), {
+            "code": "LIVE_LOG_LIMIT", "message": "tail must be between 1 and 2000 lines", "missing": [],
+            "expected": None, "write_status": "not_written", "operation_id": None, "next_actions": []})
+
+
 class UsageRefusalTests(unittest.TestCase):
     """A command line the parser refuses is USAGE_ERROR carrying that command's usage line and options, with a
     note for runner arguments without -- and for --line on a command its registration binds; nothing runs."""
