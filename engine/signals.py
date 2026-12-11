@@ -34,9 +34,10 @@ def supervise() -> None:
     its cgroup's `oom_kill` count and exits MEMORY_LIMIT_EXIT. A kill from outside (`docker kill`, the stop timeout of
     `paper stop` or of a Docker or host restart) kills the parent itself, which still ends in 137. SIGTERM and SIGINT
     are passed on to the runner; its own exit status is kept, except MEMORY_LIMIT_EXIT, which reads 1 so that only
-    this parent says it. Returns in the runner; never in the parent."""
+    this parent says it. Returns in the runner, its signals blocked (`block`); never in the parent."""
     child = os.fork()
     if child == 0:
+        block()
         return
     for number in SIGNALS:
         signal.signal(number, functools.partial(_forward, child))

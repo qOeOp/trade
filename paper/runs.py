@@ -402,14 +402,9 @@ def _state(name: str) -> dict | None:
 
 
 def oom_killed(profile: db.LedgerProfile, paper_id: int) -> bool:
-    """Whether the kernel killed the run's runner at its memory limit: an end to seal OUT_OF_MEMORY, never one to
-    resume, since the runner would restart into the limit that killed it."""
-    return _at_limit(_state(names(profile, paper_id)["runner"]))
-
-
-def _at_limit(state: dict | None) -> bool:
-    """Docker's OOMKilled, or the exit status the runner's parent gives such a kill: Docker may leave the flag false
-    (#5107)."""
+    """Whether the runner was killed at its memory limit (OOMKilled, or its parent's exit status: Docker may leave the
+    flag false, #5107): an end to seal OUT_OF_MEMORY, never to resume into the same limit."""
+    state = _state(names(profile, paper_id)["runner"])
     return bool(state and (state.get("OOMKilled") or state.get("ExitCode") == signals.MEMORY_LIMIT_EXIT))
 
 
@@ -576,7 +571,7 @@ def _seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None, ask
     state = None if start_error else _state(named["runner"])
     files = run_journal.capture(row, directory / "out", directory / "egress" / "egress.log", runner_log,
                             state.get("ExitCode") if state else None, start_failed=start_error is not None,
-                            oom_killed=_at_limit(state), asked=asked)
+                            oom_killed=state is not None and oom_killed(profile, paper_id), asked=asked)
     with db.connect(profile, "writer") as conn:
         sealed = records.seal_paper_run(conn, paper_id, files)
     _collect(profile, paper_id)

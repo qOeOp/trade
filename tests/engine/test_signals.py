@@ -12,7 +12,7 @@ from engine.signals import MEMORY_LIMIT_EXIT
 # The runner under its parent (engine.signals.supervise), the cgroup's memory.events read from argv[1]; the runner
 # then does argv[2].
 SUPERVISED = """
-import os, signal, sys, time
+import os, signal, sys
 from pathlib import Path
 from engine import signals
 signals.MEMORY_EVENTS = Path(sys.argv[1])
@@ -20,9 +20,9 @@ signals.supervise()
 if sys.argv[2] == "killed":
     os.kill(os.getpid(), signal.SIGKILL)
 if sys.argv[2] == "stopped":
-    signal.signal(signal.SIGTERM, lambda *_: os._exit(7))
     print("ready", flush=True)
-    time.sleep(30)
+    signal.sigwait([signal.SIGTERM])
+    os._exit(7)
 os._exit(int(sys.argv[2]))
 """
 
