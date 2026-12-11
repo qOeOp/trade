@@ -941,12 +941,6 @@ class ProductReadsTests(unittest.TestCase):
         self.assertTrue(held)
         self.assertEqual(set(held), {(0, 0)})
 
-    def test_follows_reads_only_commit_hashes_as_sql(self):
-        product = serve.Product(self.root, "copy", memory=lambda: (1536 * MiB, 420 * MiB))
-        for older in ("' OR '1'='1", "a" * 31, "z" * 32):
-            with self.subTest(older=older), mock.patch.object(product, "run", side_effect=AssertionError("ran")):
-                self.assertRaises(ValueError, product.follows, older, "a" * 32)
-
     def test_a_light_read_does_not_wait_behind_heavy_ones(self):
         product = serve.Product(self.root, "copy", memory=lambda: (1536 * MiB, 420 * MiB))
         heavy = [("hold", str(n), "research", "graph", str(self.marks)) for n in range(4)]

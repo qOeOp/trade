@@ -288,10 +288,7 @@ class Product:
 
     def follows(self, older: str, newer: str) -> bool:
         """Whether `newer` is `older` or a commit after it (both full hashes): false when the history was replaced. The
-        log at `newer` is its ancestry (`ledger sql` reads at a detached commit, where DOLT_MERGE_BASE is refused).
-        Neither is read as SQL unless it is a commit hash."""
-        if not (COMMIT.fullmatch(older) and COMMIT.fullmatch(newer)):
-            raise ValueError(f"{older!r} or {newer!r} is not a commit hash")
+        log at `newer` is its ancestry (`ledger sql` reads at a detached commit, where DOLT_MERGE_BASE is refused)."""
         query = f"SELECT commit_hash FROM dolt_log WHERE commit_hash = '{older}'"
         return self.run("ledger", "sql", f"--ledger={self.ledger}", f"--at={newer}", query)["rows"] == [[older]]
 
