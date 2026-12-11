@@ -70,6 +70,9 @@ select`); its development period follows from the date and the start's contracts
 ## Offer lines and wait
 
 Present the latest recommendation and the line options ([recommendation.md](references/recommendation.md)).
+A session that ran or read a line's history trials, validation or summary (closing it, validating
+a candidate) first applies [earlier-generations.md](references/earlier-generations.md)'s No
+look-ahead to what it saw.
 
 - **Every option is a line that can start now:** no gate stops it; its start can be registered on
   the development period `line select` would give it (only a source that has never run, or a
