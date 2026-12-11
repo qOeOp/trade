@@ -800,6 +800,55 @@ def coded(limit: int, adopted: bool) -> bytes:
 
 
 @unittest.skipUnless(BINARY, SKIP)
+class SizingRetuneTests(unittest.TestCase):
+    """rsi@1, then P (a rule), S (P's code plus a sizing line) and T (S's code plus another line), each with a passed
+    research run on the same inputs: S trades P's cycles and T other ones, so S is a retune of P and T a core."""
+
+    def test_a_code_change_that_trades_its_parents_cycles_is_a_retune(self):
+        world = World("state-sizing")
+        self.addCleanup(world.close)
+        opened = [(1_800_000_000_000_000_000 + n * 3_600_000_000_000, n) for n in range(3)]
+
+        def sealed(trial_id: int, path: list[tuple[int, int]]) -> None:
+            def insert(conn, op):
+                conn.rows("INSERT INTO run (trial_id, failure_reasons, fingerprints, op_id) VALUES (%s, NULL, '{}', %s)",
+                          (trial_id, op))
+                # a reading of no fills, so the next registration needs no control run (its cycles are this test's)
+                conn.rows("INSERT INTO run_reading (trial_id, report, product_commit) VALUES (%s, %s, %s)",
+                          (trial_id, json.dumps({"activity": {"real_fills": {"passed": False, "code": "NO_FILLS",
+                                                                             "count": 0}}}), "f" * 40))
+                for seq, (at, held) in enumerate(path):
+                    conn.rows("INSERT INTO run_cycle (trial_id, seq, instrument_id, side, ts_opened_ns, ts_closed_ns, "
+                              "realized_pnl, commissions, funding) VALUES (%s, %s, 'BTCUSDT-PERP.BINANCE', 'long', %s, "
+                              "%s, 0, 0, 0)", (trial_id, seq, at, at + (held + 1) * 60_000_000_000))
+                return {"trial_id": trial_id}
+            db.write(world.conn, "ingest_fixture", {"trial_id": trial_id}, "run", insert)
+
+        def registered(ref: str, data: bytes, duties: list[str], path: list[tuple[int, int]] | None) -> int:
+            body = world.body([ref], {ref: world.prechecked(data)}, duties=duties,
+                              **({} if duties else {"comparison": None}))
+            registration = world.register(body)["registration_id"]
+            trial = world.research_trial(registration, data)
+            world.seal_run(trial, "invalid") if path is None else sealed(trial, path)
+            world.judge("interpretation", subjects=[{"role": "about", "registration_id": registration}])
+            return registration
+
+        registered("rsi@1", source("root"), [], None)
+        parent, ids = "rsi@1", []
+        for code, path in ((b"", opened), (b"SIZE = LIMIT * 2\n", opened), (b"SIZE = LIMIT * 2 + TAG.count('c')\n",
+                                                                           opened[:2])):
+            data = coded(5 + len(ids), True) + code  # each derived registration changes G3's header line
+            ref = strategies.publish_candidate(world.profile, data, "rsi", "Fixture", f"step {len(ids)}",
+                                               parent=parent, difference=f"step {len(ids)}")["candidate"]
+            ids.append((ref, registered(ref, data, ["G3"], path)))
+            parent = ref
+        self.assertNotEqual(iteration.rules_of(coded(5, True)), iteration.rules_of(coded(5, True) + b"SIZE = LIMIT * 2\n"))
+        (core, _), (_, retune), _ = ids
+        self.assertEqual(status.research_state(world.profile)["iteration"]["retunes"],
+                         [{"core": core, "count": 1, "registrations": [retune]}])
+
+
+@unittest.skipUnless(BINARY, SKIP)
 class IterationTests(unittest.TestCase):
     """A line from rsi@1 to P (a rule: G3 adopted), R1 (LIMIT only) and R2 (LIMIT, G3 back to default), each registered
     after its parent's one run was invalid: R1 and R2 are two retunes of the core P."""

@@ -34,9 +34,8 @@ diagnosis; attribution may remain unresolved. File a confirmed one as an `agent-
 only when it blocks the line's next step.
 
 For a coverage gap, zero-volume minutes, missing funding or an inferred-quote contract, period or
-liquidation use not yet validated, load `research-start` through the host's skill invocation tool
-(without one, read its entry and readiness reference) and return its readiness disposition (its
-input checks inside an existing line).
+liquidation use not yet validated, read `research-start`'s entry and readiness reference from the
+research worktree and return its readiness disposition (its input checks inside an existing line).
 
 | Stage | Commands | Read for this stage |
 |---|---|---|
@@ -115,11 +114,11 @@ batch. Do not add points or tune source within a batch.
 A candidate meets the targets on development data only on a plateau: every point of one registered
 grid holding it and its neighbours, each constant it tuned (sizing included) moved one step you
 state either way, one at a time, meets both. A peak whose neighbours miss is a miss. A registration
-whose candidates change only constants of their core, or only its sizing on the same trade path
-(core: the nearest ancestor whose change added, removed or altered another rule), is a retune, a neighbourhood grid included; its runs count as research
+whose candidates change only constants of their core, or code whose run trades its parent's cycles
+(a sizing change, or a rule that never fires; core: the nearest ancestor whose change added, removed or altered another rule), is a retune, a neighbourhood grid included; its runs count as research
 runs and trials like any other. After two retunes of one core, the next registration descending from
 it changes a rule: before each registration, read the count of the core it descends from in
-`research state --line LINE`'s `iteration.retunes` (a sizing change written as code counts there as a rule: add it) and give the count in its
+`research state --line LINE`'s `iteration.retunes` and give the count in its
 priority judgment.
 
 Keep iterating within the turn after interpreting results and recording priority. Reports,
