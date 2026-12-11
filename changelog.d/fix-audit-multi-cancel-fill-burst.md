@@ -1,0 +1,1 @@
+- Paper (fix): `engine.audit.venue_updates_before_cancel` accepts interleaved `OrderPendingCancel` and earlier-stamped `OrderUpdated` events from a single Sandbox partial-fill burst on a `reduce_only` order ending in `OrderCanceled`, preventing false `EVENT_OUT_OF_ORDER` seal failures (#5170).

@@ -252,30 +252,24 @@ def venue_cancel_lead(order_events: list[dict], fills_ns: list[int]) -> int | No
 
 def venue_updates_before_cancel(order_events: list[dict], fills_ns: list[int]) -> bool:
     """engine.venue_updates_before_cancel: on a live clock (Paper's Sandbox) the venue resizes a working reduce-only
-    order to its position after each partial fill of a burst, while the strategy, called on an earlier fill of that
-    burst, has already asked to cancel it: the venue's OrderUpdated events are recorded after the order's
-    OrderPendingCancel with earlier stamps. True when that is the order's only step back in time (its events are in
-    time order once its one request follows those updates), the order is reduce-only and ends OrderCanceled, and each
-    update follows a fill on its contract (`fills_ns`, sorted) stamped at most VENUE_CANCEL_LEAD_MAX_NS before the
-    request."""
+    order after each partial fill of a burst while the strategy queues cancel requests (each resize returns the order
+    to ACCEPTED, so later fills in the burst can queue another): OrderUpdated events are recorded after one or more
+    OrderPendingCancel requests with earlier stamps. True when that is the order's only step back in time (in order
+    once those requests follow those updates), reduce-only, ending OrderCanceled, and each update follows a fill on its
+    contract (`fills_ns`, sorted) within VENUE_CANCEL_LEAD_MAX_NS of the latest request."""
     if order_events[0].get("reduce_only") is not True or order_events[-1]["type"] != "OrderCanceled":
         return False
-    requests = [index for index, event in enumerate(order_events) if event["type"] == "OrderPendingCancel"]
-    if len(requests) != 1:
+    first = next((index for index, event in enumerate(order_events) if event["type"] == "OrderPendingCancel"), None)
+    if first is None or any(event["type"] not in ("OrderPendingCancel", "OrderUpdated") for event in order_events[first:-1]):
         return False
-    request = requests[0]
-    updates = order_events[request + 1:-1]
-    if not updates or any(event["type"] != "OrderUpdated" for event in updates):
+    requests = [event for event in order_events[first:-1] if event["type"] == "OrderPendingCancel"]
+    updates = [event for event in order_events[first:-1] if event["type"] == "OrderUpdated"]
+    ordered = [*order_events[:first], *updates, *requests, order_events[-1]]
+    if not updates or any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(ordered)):
         return False
-    ordered = [*order_events[:request], *updates, *order_events[request:request + 1], order_events[-1]]
-    if any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(ordered)):
-        return False
-    requested = int(order_events[request]["ts_event"])
-    for update in updates:
-        at = bisect.bisect_right(fills_ns, int(update["ts_event"]))
-        if at == 0 or requested - fills_ns[at - 1] > VENUE_CANCEL_LEAD_MAX_NS:
-            return False
-    return True
+    latest = int(requests[-1]["ts_event"])
+    return all((at := bisect.bisect_right(fills_ns, int(update["ts_event"]))) > 0
+               and latest - fills_ns[at - 1] <= VENUE_CANCEL_LEAD_MAX_NS for update in updates)
 
 
 def event_report_findings(events: list[dict], orders: list[dict], fills: list[dict],
