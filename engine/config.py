@@ -148,8 +148,9 @@ ACCOUNT_CONTRACT: AccountContract = {
     # Adaptive ordering visits the bar extreme nearer the open first. Consumed liquidity is on (owner 2026-12-12,
     # #5209): off, the venue matches a resting order against the same bar again after every command processed at
     # its timestamp, so fills grew with the source's own orders. A level's taken size returns only when the level's
-    # size changes, so a bar that repeats a price with the same quarter fills less there and a market order finding
-    # it taken is REJECTED ("No market"). Queue tracking stays off: on bars it never fills limits.
+    # size changes, so a bar that repeats a price with the same quarter fills less there, and market orders sent at
+    # one stamp share the close's quarter: one finding it all taken is REJECTED ("No market"), which fails the run.
+    # Queue tracking stays off: on bars it never fills limits.
     "bar_adaptive_high_low_ordering": True,
     "fill_model": "DefaultFillModel",
     "prob_fill_on_limit": "0.0",

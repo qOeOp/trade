@@ -250,14 +250,14 @@ class BurstStopTests(unittest.TestCase):
         filled = {count: len(replay(entry, script=sending(count), bars=3)[0]) for count in (0, 5)}
         self.assertEqual(filled, {0: 3, 5: 3})  # the entry's fills do not depend on what the source sends
 
-    def test_a_market_order_finding_its_quarter_taken_is_rejected(self):
+    def test_market_orders_at_one_stamp_share_the_close_quarter_and_the_one_finding_it_taken_is_rejected(self):
         def three(source, count):
             if count == 2:
-                for _ in range(3):
+                for size in ("5.000", "6.000", "5.000"):  # the first two take all of the close's quarter of 11
                     source.submit_order(source.order_factory.market(INSTRUMENT_ID, OrderSide.BUY,
-                                                                    Quantity.from_str("5.000")))
-        fills, orders, _ = replay(three)
-        self.assertEqual(fills, [("BUY", "5.000", "100.00")] * 2)  # the close's quarter of 10, taken by two
+                                                                    Quantity.from_str(size)))
+        fills, orders, _ = replay(three, volume=RISING)  # no level repeats: the stamp alone shares it
+        self.assertEqual(fills, [("BUY", "5.000", "100.00"), ("BUY", "6.000", "100.00")])
         self.assertEqual([status for _, status, _ in orders], ["FILLED", "FILLED", "REJECTED"])
 
 

@@ -172,10 +172,12 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
   shortfall to the next one-minute bar: a replacement per fill sends orders for every part an entry
   fills in, and across contracts they count against the order limit (Binance's 300 in 10 s, in
-  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`). Nautilus's simulated venue
-  (replay, Paper) resizes an accepted reduce-only order to its position after a fill, but not one
-  still submitted. Binance resizes nothing. To move or replace a stop, cancel it and submit the new one for the position on
-  its `OrderCanceled` (submitted first, the new one would hold more than the position); until then
+  replay, Paper and Live), which denies one (`RATE_LIMIT_EXCEEDED`); Binance resizes nothing. Under
+  `bars`, market orders sent at one timestamp share the bar's close level (a quarter of its volume):
+  one finding it all taken is REJECTED, which fails the run, where Binance would fill it. Close and
+  reverse with one order for the net quantity, or send the second order on the next bar. To move or
+  replace a stop, cancel it and submit the new one for the position on its `OrderCanceled`
+  (submitted first, the new one would hold more than the position); until then
   the old one still reads `ACCEPTED` and is no protection. A rejected cancel leaves it working; close
   with a reduce-only order when the new one is denied or rejected or its trigger is already passed.
   Honor a declared entry lifetime with native expiry or a
