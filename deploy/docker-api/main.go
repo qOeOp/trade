@@ -1,6 +1,6 @@
 // The compose project's Docker API proxy (the docker-api service): the only way to Docker, for the paper
 // daemon and the commands it runs. It allows exactly the calls they make, and of the containers only the
-// kind runtime/container.py builds (check.go). Everything else gets 403 and a line in its log.
+// kind runtime/container.py builds and only those paper names (check.go). Everything else gets 403 and a line in its log.
 //
 // A comparison's replay attaches for up to 3600 s (paper/serve.py), so nothing here times out a request once
 // its headers have arrived.
@@ -57,23 +57,33 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.engine.ServeHTTP(w, r)
 }
 
-// starting answers whether a container's bind mounts still hold when it starts: mount(2) follows symlinks
-// when the engine starts the container, not when it is created, and the daemon can write under the roots.
-// This stops a swap made before the start; one made between this check and the mount still wins
-// (measured, docs/plans/paper-compose-deployment.zh.md §4.2).
-func (p *proxy) starting(name string) error {
+// owned admits a call on a container paper names (ownedName). Named so, it is admitted as it is; an ID (`docker
+// run` attaches, waits and starts by the ID its create returned) is inspected and admitted when its container's
+// name is one. One unknown to the engine gets the engine's own answer.
+//
+// A start also has its bind mounts checked again: mount(2) follows symlinks when the engine starts the container,
+// not when it is created, and the daemon can write under the roots. This stops a swap made before the start; one
+// made between this check and the mount still wins (measured, docs/plans/paper-compose-deployment.zh.md §4.2).
+func (p *proxy) owned(name string, start bool) error {
+	if ownedName.MatchString(name) && !start {
+		return nil
+	}
+	if !ownedName.MatchString(name) && !anID.MatchString(name) {
+		return fmt.Errorf("container %q is not one paper runs", name)
+	}
 	response, err := p.client.Get("http://docker/containers/" + name + "/json")
 	if err != nil {
 		return fmt.Errorf("cannot inspect %s: %w", name, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
-		return nil // the engine gives its own answer
+		return nil
 	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("cannot inspect %s: %s", name, response.Status)
 	}
 	var found struct {
+		Name   string
 		Mounts []struct {
 			Type, Source, Destination string
 			RW                        bool
@@ -81,6 +91,12 @@ func (p *proxy) starting(name string) error {
 	}
 	if err := json.NewDecoder(response.Body).Decode(&found); err != nil {
 		return fmt.Errorf("cannot read the inspection of %s: %w", name, err)
+	}
+	if named := strings.TrimPrefix(found.Name, "/"); !ownedName.MatchString(named) {
+		return fmt.Errorf("container %q is not one paper runs", named)
+	}
+	if !start {
+		return nil
 	}
 	for _, mount := range found.Mounts {
 		if err := p.rules.mount(mount.Type, mount.Source, mount.Destination, !mount.RW); err != nil {

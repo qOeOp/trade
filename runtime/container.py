@@ -152,9 +152,11 @@ def _docker_run(identity: dict, mounts: list[tuple[Path, str, bool]], require_re
 def command(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], *,
             name: str) -> list[str]:
     """The identity probe's docker run argument list: the checks of `container_command` without requiring
-    /reports (the probe writes nothing), removed on exit."""
+    /reports (the probe writes nothing), with STAGE_MEMORY (docker-api refuses a container without a memory limit),
+    removed on exit."""
     identity = validate_identity(identity)
-    return _run(identity, mounts, module, argv, REPLAY_MODULES, False, [*_named(name), "--rm", "--network", "none"])
+    return _run(identity, mounts, module, argv, REPLAY_MODULES, False,
+                [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY])
 
 
 # Prints, as JSON, the source paths the image's own engine.config declares; images built before the probe reported
@@ -166,7 +168,7 @@ def declaration_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's declared source paths, isolated as the probe is, with no
     mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none"]),
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
             "-c", DECLARED_SOURCE_PATHS]
 
 
@@ -203,7 +205,8 @@ def execution_sources_command(identity: dict, *, name: str) -> list[str]:
     """The docker run argument list printing the image's engine/*.py hashes (EXECUTION_SOURCES), isolated as the probe
     is, with no mount, removed on exit."""
     identity = validate_identity(identity)
-    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none"]), "-c", EXECUTION_SOURCES]
+    return [*_docker_run(identity, [], False, [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
+            "-c", EXECUTION_SOURCES]
 
 
 def stage_peak(contracts: int, contract_months: int, fills: int) -> int:

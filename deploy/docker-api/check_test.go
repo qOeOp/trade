@@ -26,6 +26,7 @@ type engine struct {
 	calls   []string
 	bodies  []string
 	mounts  string // the Mounts of an inspection
+	name    string // the Name of an inspection
 	socket  string
 	release func()
 }
@@ -36,7 +37,7 @@ func newEngine(t *testing.T) *engine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := &engine{socket: filepath.Join(dir, "engine.sock"), mounts: "[]"}
+	found := &engine{socket: filepath.Join(dir, "engine.sock"), mounts: "[]", name: "/trade-paper-1-runner"}
 	listener, err := net.Listen("unix", found.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -52,12 +53,12 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.attach(w, r)
 		return
 	}
-	if strings.HasSuffix(r.URL.Path, "/json") && strings.Contains(r.URL.Path, "/gone/") {
+	if strings.HasSuffix(r.URL.Path, "/json") && strings.Contains(r.URL.Path, "gone/") {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if strings.HasSuffix(r.URL.Path, "/json") && strings.HasPrefix(r.URL.Path, "/containers/") {
-		_, _ = io.WriteString(w, `{"Mounts":`+e.mounts+`}`)
+		_, _ = io.WriteString(w, `{"Name":"`+e.name+`","Mounts":`+e.mounts+`}`)
 		return
 	}
 	body, _ := io.ReadAll(r.Body)
@@ -175,6 +176,8 @@ func TestCreateRefusals(t *testing.T) {
 		"both spellings":     {`"ReadonlyRootfs":true`, `"ReadonlyRootfs":false,"readonlyrootfs":true`},
 		"seccomp off":        {`"SecurityOpt":["no-new-privileges"]`, `"SecurityOpt":["seccomp=unconfined"]`},
 		"no process limit":   {`"PidsLimit":256`, `"PidsLimit":-1`},
+		"no memory limit":    {`"Memory":268435456`, `"Memory":0`},
+		"negative memory":    {`"Memory":268435456`, `"Memory":-1`},
 		"zero process limit": {`"PidsLimit":256`, `"PidsLimit":0`},
 		"restart":            {`"Name":"no"`, `"Name":"always"`},
 		"log driver":         {`"Type":"json-file"`, `"Type":"syslog"`},
@@ -238,7 +241,8 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 		{"POST", "/v1.52/containers/abc/wait?condition=removed"}, {"POST", "/containers/abc/stop?t=1"},
 		{"POST", "/containers/abc/kill"}, {"DELETE", "/v1.52/containers/abc?force=1"},
 		{"GET", "/v1.52/networks/trade-paper-1"}, {"DELETE", "/networks/trade-paper-1"},
-		{"POST", "/v1.52/networks/bridge/connect"},
+		{"GET", "/v1.52/containers/trade-live-0123456789ab-run1-runner/json"},
+		{"GET", "/v1.52/containers/trade-live-0123456789ab-run1-runner/stats?stream=0"},
 		{"GET", "/v1.52/images/" + pinned + "/json"},
 		{"POST", "/v1.52/images/create?fromImage=ghcr.io%2Fqoeop%2Ftrade-runtime&tag=main"},
 	}
@@ -259,6 +263,10 @@ func TestOnlyTheDaemonsCallsPass(t *testing.T) {
 		{"POST", "/images/create?fromSrc=-&repo=ghcr.io/qoeop/trade-runtime&tag=main"},
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime&fromSrc=-&tag=main"},
 		{"POST", "/images/create?fromImage=alpine&tag=latest"},
+		{"GET", "/containers/trade-ide-ledger-1/json"}, {"GET", "/containers/trade-live-k-1-runner/logs"},
+		{"POST", "/containers/trade-live-k-1-runner/stop"}, {"DELETE", "/containers/trade-live-k-1-runner"},
+		{"POST", "/containers/docker-api/stop"}, {"DELETE", "/containers/trade-ide-ide-1"},
+		{"GET", "/networks/trade-ide_default"}, {"DELETE", "/networks/bridge"},
 		{"POST", "/images/create?fromImage=ghcr.io/qoeop/trade-runtime"},
 		{"GET", "/images/../secrets/abc/json"}, {"POST", "/containers/x%2Fexec/stop"},
 		{"POST", "/containers//stop"}, {"POST", "/v1.52/containers/../exec/stop"},
@@ -334,7 +342,7 @@ func TestStartChecksTheMountsAgain(t *testing.T) {
 	if len(fake.calls) != 1 {
 		t.Fatalf("a refused start reached the engine: %v", fake.calls)
 	}
-	if code, text := call(t, server, "POST", "/containers/gone/start", ""); code != 200 {
+	if code, text := call(t, server, "POST", "/containers/trade-paper-gone/start", ""); code != 200 {
 		t.Fatalf("a missing container is the engine's to answer: %d %s", code, text)
 	}
 }
@@ -374,5 +382,66 @@ func TestRulesNeedTheirConfiguration(t *testing.T) {
 		if _, err := newRules("r", user, []string{"/a"}); err == nil {
 			t.Errorf("user %q: accepted", user)
 		}
+	}
+}
+
+// An ID is what `docker run` attaches, waits and starts by: its container is admitted only when paper names it.
+func TestAnIDIsAdmittedOnlyForAContainerPaperNames(t *testing.T) {
+	id := "/containers/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, name := range []string{"/trade-paper-1-runner", "/trade-paper-compare-k-1-native", "/runtime-probe-1-2"} {
+		fake, server, _ := newTestProxy(t)
+		fake.name = name
+		for _, item := range [][2]string{{"POST", id + "/wait"}, {"POST", id + "/start"}, {"DELETE", id}} {
+			if code, text := call(t, server, item[0], item[1], ""); code != 200 {
+				t.Errorf("%s %v refused: %d %s", name, item, code, text)
+			}
+		}
+	}
+	for _, name := range []string{"/trade-ide-ledger-1", "/trade-live-k-1-runner", "/docker-api", ""} {
+		fake, server, _ := newTestProxy(t)
+		fake.name = name
+		for _, item := range [][2]string{{"GET", id + "/logs"}, {"POST", id + "/kill"}, {"POST", id + "/start"}, {"DELETE", id}} {
+			if code, _ := call(t, server, item[0], item[1], ""); code != 403 {
+				t.Errorf("%q %v not refused: %d", name, item, code)
+			}
+		}
+		if len(fake.calls) != 0 {
+			t.Errorf("%q: a refused call reached the engine: %v", name, fake.calls)
+		}
+	}
+}
+
+// What docker 29.1.3 sends for `docker network connect bridge NAME` (recorded).
+const recordedConnect = `{"Container":"trade-paper-0123456789ab-7-egress","EndpointConfig":{"IPAMConfig":{"IPv4Address":"","IPv6Address":""},"Links":null,"Aliases":[],"DriverOpts":{},"GwPriority":0,"NetworkID":"","EndpointID":"","Gateway":"","IPAddress":"","MacAddress":"","IPPrefixLen":0,"IPv6Gateway":"","GlobalIPv6Address":"","GlobalIPv6PrefixLen":0,"DNSNames":null}}`
+
+func TestBridgeTakesOnlyAPaperRunsEgress(t *testing.T) {
+	fake, server, _ := newTestProxy(t)
+	if code, text := call(t, server, "POST", "/v1.47/networks/bridge/connect", recordedConnect); code != 200 {
+		t.Fatalf("refused the recorded connect: %d %s", code, text)
+	}
+	if fake.bodies[0] != `{"Container":"trade-paper-0123456789ab-7-egress"}` {
+		t.Fatalf("forwarded %s", fake.bodies[0])
+	}
+	for name, change := range map[string][2]string{
+		"a runner":        {"-7-egress", "-7-runner"},
+		"another service": {"trade-paper-0123456789ab-7-egress", "trade-ide-ledger-1"},
+		"an ID":           {"trade-paper-0123456789ab-7-egress", "0123456789ab"},
+		"an alias":        {`"Aliases":[]`, `"Aliases":["ledger"]`},
+		"a fixed address": {`"IPAddress":""`, `"IPAddress":"172.17.0.9"`},
+		"another field":   {`"Container":`, `"Force":true,"Container":`},
+		"no container":    {`"Container":"trade-paper-0123456789ab-7-egress",`, ``},
+	} {
+		if !strings.Contains(recordedConnect, change[0]) {
+			t.Fatalf("the recorded connect has no %s", change[0])
+		}
+		if code, _ := call(t, server, "POST", "/networks/bridge/connect", strings.Replace(recordedConnect, change[0], change[1], 1)); code != 403 {
+			t.Errorf("%s: not refused: %d", name, code)
+		}
+	}
+	if code, _ := call(t, server, "POST", "/networks/bridge/connect", ""); code != 403 {
+		t.Errorf("an empty body: not refused: %d", code)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("a refused connect reached the engine: %v", fake.calls)
 	}
 }
