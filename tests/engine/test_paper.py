@@ -88,6 +88,8 @@ class HoldTests(unittest.TestCase):
         self.assertEqual(seen, [("BTC", "bar", 1), ("ETH", "bar", 1), ("BTC", "mark", 1)])
         recorder = paper_recorder.Recorder.__new__(paper_recorder.Recorder)
         with mock.patch.object(paper_recorder.Recorder, "marks", {}, create=True), \
+                mock.patch.object(paper_recorder.Recorder, "settling", {}, create=True), \
+                mock.patch.object(paper_recorder.Recorder, "cadence", {}, create=True), \
                 mock.patch.object(paper_recorder.Recorder, "minute", None, create=True):
             paper_recorder.Recorder.on_mark_price(recorder, SimpleNamespace(instrument_id="X", ts_init=3, ts_event=3,
                                                                    value=None))
@@ -1078,7 +1080,9 @@ class SnapshotTests(unittest.TestCase):
         replay values the minute at its MARK bar's close (audit runs 52 to 54: 0.004 BTC at 63,813.67, the next
         minute's first mark, instead of 63,819.52, the minute's last)."""
         recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
-        position = SimpleNamespace(id="P-1", instrument_id=IID, signed_qty=Decimal(2), avg_px_open=Decimal(100),
+        from nautilus_trader.model import PositionSide, Quantity
+        position = SimpleNamespace(id="P-1", instrument_id=IID, quantity=Quantity.from_str("2"), side=PositionSide.LONG,
+                                   avg_px_open=Decimal(100),
                                    realized_pnl="0 USDT",
                                    unrealized_pnl=lambda price: f"{(price.as_decimal() - 100) * 2} USDT")
         cache = SimpleNamespace(account_for_venue=lambda venue: None, positions_open=lambda: [position],
@@ -1090,6 +1094,46 @@ class SnapshotTests(unittest.TestCase):
         snapshots = [call.kwargs for call in journal.call_args_list if call.args[0] == "snapshot"]
         self.assertEqual([(item["minute_ns"], item["unrealized_pnl"]) for item in snapshots], [(DAY, "2.00000000")])
 
+
+    def test_a_settlement_row_has_the_mark_before_it_and_exact_quantities(self):
+        """#5171: a feed back 781 s after a settlement journalled the MARK of the reconnect as the settlement's and the
+        float signed_qty of a position built from 0.1 and 0.2 (0.30000000000000004); the snapshot as well."""
+        from nautilus_trader.model import PositionSide, Quantity
+        settlement = DAY + 8 * 3600 * 10**9
+        recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        position = SimpleNamespace(id="P-1", instrument_id=IID, signed_qty=0.1 + 0.2, quantity=Quantity.from_str("0.300"),
+                                   side=PositionSide.SHORT, avg_px_open=Decimal(100), realized_pnl="0 USDT",
+                                   unrealized_pnl=lambda price: "0 USDT")
+        cache = SimpleNamespace(account_for_venue=lambda venue: None, orders_open=list,
+                                positions_open=lambda instrument_id=None: [position])
+        with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
+                mock.patch.object(Cadence, "published", None), paper_patch("journal") as journal:
+            recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str("100.0"), settlement - 30 * 10**9,
+                                                   settlement - 30 * 10**9))
+            recorder.on_funding_rate(estimate(settlement - 20 * 10**9, settlement))
+            for at in (settlement + 781 * 10**9, settlement + 781 * 10**9 + MINUTE_NS):
+                recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), at, at))
+            recorder.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))
+        [row] = [call.kwargs for call in journal.call_args_list if call.args[0] == "funding_settlement"]
+        self.assertEqual((row["mark"], row["mark_ts"], row["positions"]),
+                         ("100.0", settlement - 30 * 10**9, [{"position_id": "P-1", "signed_qty": "-0.300"}]))
+        with paper_patch("journal"), mock.patch.object(paper_journal, "JOURNAL") as state:
+            with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock,
+                                   return_value=cache):
+                recorder._snapshot()
+        self.assertEqual(state.state.call_args.args[0]["positions"][0]["signed_qty"], "-0.300")
+        # a resumed run silent until after the settlement settles at its restored MARK
+        resumed = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
+        paper_session.Session.restore_recorder(SimpleNamespace(held=False, last_bar={}, saved={"recorder": {
+            "minute": None, "marks": {str(IID): [settlement - 120 * 10**9, "99.0"]}, "funding": {str(IID): settlement}}}),
+            resumed)
+        with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
+                mock.patch.object(Cadence, "published", None), paper_patch("journal") as journal:
+            resumed.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), settlement + 781 * 10**9,
+                                                  settlement + 781 * 10**9))
+            resumed.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))
+        [row] = [call.kwargs for call in journal.call_args_list if call.args[0] == "funding_settlement"]
+        self.assertEqual((row["mark"], row["mark_ts"]), ("99.0", settlement - 120 * 10**9))
 
 class CadenceTests(unittest.TestCase):
     def test_the_strategy_gets_the_first_mark_of_each_minute(self):
@@ -1123,10 +1167,12 @@ class CadenceTests(unittest.TestCase):
         self.assertEqual([], cadence.funding(estimate(DAY + 2, settlement)))
         # #4224: an estimate whose next funding time Binance sent as 0 (Nautilus: None) does not forget the settlement
         self.assertEqual([], cadence.funding(estimate(DAY + 3, None)))
-        [settled] = cadence.funding(estimate(settlement + 3, following, "0.0002"))
-        self.assertEqual([], cadence.funding(estimate(settlement + 4, following)))
+        # the first estimate within a minute of the settlement carries the settled rate: nothing is read
+        with mock.patch.object(Cadence, "published", mock.Mock(side_effect=AssertionError("read"))):
+            [settled] = cadence.funding(estimate(settlement + 59 * 10**9, following, "0.0002"))
+        self.assertEqual([], cadence.funding(estimate(settlement + 60 * 10**9, following)))
         self.assertEqual((settled.ts_event, settled.ts_init, settled.next_funding_ns, settled.rate),
-                         (settlement, settlement + 3, settlement, Decimal("0.0002")))
+                         (settlement, settlement + 59 * 10**9, settlement, Decimal("0.0002")))
 
     def test_a_settlement_binance_moves_later_before_it_is_due_is_not_one(self):
         """Binance lengthens a funding interval (1 to 4 hours for HOTUSDT after 2026-11-12 20:00, its funding info
@@ -1146,12 +1192,12 @@ class CadenceTests(unittest.TestCase):
     def test_a_feed_gap_past_two_settlements_gives_each_with_its_published_rate(self):
         """#4532: a 1-hour contract's feed silent 70 minutes past 00:00 named 00:00 before the gap and 02:00 after it;
         the replay streams 00:00's and 01:00's settlements at the rates Binance published. So it does when Binance
-        moved the contract to 4 hours after 01:00 (the update names 04:00), and a settlement the history does not
-        list yet keeps the stream's rate."""
+        moved the contract to 4 hours after 01:00 (the update names 04:00). A settlement the history does not list yet
+        has the stream's rate, the one named before the gap the last estimate before it (#5171)."""
         hour, settlement = 3600 * 10**9, 1767225600 * 10**9  # 2026-01-01 00:00 UTC
         published = ((0, "0.00030000"), (1, "0.00020000"))
         for hours, listed, expected in ((1, published, ("0.0003", "0.0002")), (4, published, ("0.0003", "0.0002")),
-                                        (1, published[1:], ("0.0005", "0.0002")), (1, published[:1], ("0.0003", "0.0005"))):
+                                        (1, published[1:], ("0.0001", "0.0002")), (1, published[:1], ("0.0003", "0.0005"))):
             with self.subTest(hours=hours, listed=listed):
                 def get(url, _proxy, hours=hours, listed=listed):
                     if "fundingInfo" in url:
@@ -1171,6 +1217,38 @@ class CadenceTests(unittest.TestCase):
                                  [(settlement + n * hour, settlement + n * hour, Decimal(rate))
                                   for n, rate in enumerate(expected)])
 
+
+    def test_a_feed_gap_under_an_hour_across_a_settlement_gives_its_published_rate(self):
+        """#5171: the feed silent 13 minutes across 00:00 gave 00:00's settlement the rate of the next window's first
+        estimate (-0.009) instead of the rate Binance settled (-0.005), the strategy's callback included. Read like a
+        longer gap's, through one sweep for every contract the reconnect brings; a settlement the history does not list
+        yet has the last estimate before it."""
+        settlement, other = 1767225600 * 10**9, InstrumentId.from_str("ETHUSDT-PERP.BINANCE")
+        for listed, expected in ((True, "-0.005"), (False, "-0.004")):
+            with self.subTest(listed=listed):
+                urls = []
+
+                def get(url, _proxy, listed=listed):
+                    urls.append(url)
+                    if "fundingInfo" in url:
+                        return [{"symbol": name, "fundingIntervalHours": 1} for name in ("BTCUSDT", "ETHUSDT")]
+                    return [{"symbol": name, "fundingTime": settlement // 10**6 + 4, "fundingRate": "-0.00500000"}
+                            for name in ("BTCUSDT", "ETHUSDT")] if listed else []
+                cadences = {iid: Cadence() for iid in (IID, other)}
+                with mock.patch.object(Cadence, "published",
+                                       functools.partial(warmup_read.published_settlements, proxy_url=None, get=get)):
+                    for iid, cadence in cadences.items():
+                        self.assertEqual([], cadence.funding(FundingRateUpdate(
+                            iid, Decimal("-0.004"), settlement - 60 * 10**9, settlement - 60 * 10**9, None,
+                            settlement)))
+                    passed = [cadence.funding(FundingRateUpdate(iid, Decimal("-0.009"), settlement + 781 * 10**9 + n * 300_000_000,
+                                                                settlement + 781 * 10**9 + n * 300_000_000, None,
+                                                                settlement + 3600 * 10**9))
+                              for n, (iid, cadence) in enumerate(cadences.items())]
+                history.clear()
+                self.assertEqual([[(update.ts_event, update.rate) for update in each] for each in passed],
+                                 [[(settlement, Decimal(expected))]] * 2)
+                self.assertEqual(len([url for url in urls if "fundingRate" in url]), 1)
 
 class PlanTests(unittest.TestCase):
     def test_instances_keep_membership_from_the_input_start_and_a_non_member_is_refused(self):

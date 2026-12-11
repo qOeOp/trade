@@ -126,10 +126,12 @@ def published_settlements(instrument_id, settled_ns: int, next_ns: int, at_ns: i
     """engine.cadence.Cadence.published: after a live feed gap, the settlements from `settled_ns` (the one named before
     it) through `at_ns` (the first estimate after it, which names `next_ns`), as (settlement hour, rate): those Binance's
     funding-rate history lists, `settled_ns` always, and the one before `next_ns` by the contract's funding interval now
-    while the history does not list it yet. A settlement the history does not list has None, the stream's rate."""
+    while the history does not list it yet. A settlement the history does not list has None, the stream's rate. The
+    read ends a minute after the whole hour at or before `at_ns`, the last a settlement can fall on: the contracts a
+    reconnect brings back within the hour share one read (#5171)."""
+    end_ms = (at_ns // HOUR_NS * HOUR_NS + MINUTE_NS) // klines.NS_PER_MS
     held = dict((_slot(stamp * klines.NS_PER_MS), rate) for stamp, rate in TABLE.settled(
-        klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS, at_ns // klines.NS_PER_MS,
-        proxy_url, get, base))
+        klines.symbol(instrument_id), (settled_ns - HOUR_NS // 2) // klines.NS_PER_MS, end_ms, proxy_url, get, base))
     latest = next_ns - TABLE.intervals(proxy_url, get, base).get(klines.symbol(instrument_id), 8 * HOUR_NS)
     stamps = {settled_ns, *(stamp for stamp in held if settled_ns <= stamp <= at_ns)}
     if settled_ns < latest <= at_ns:

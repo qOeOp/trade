@@ -35,6 +35,12 @@ def bar_gap(previous_ns: int | None, ts_event: int) -> int:
     return max(0, (ts_event - previous_ns) // MINUTE_NS - 1)
 
 
+def signed(position) -> Decimal:
+    """A position's exact signed quantity (ledger.run_journal.signed_quantity): the native signed_qty is a float, which
+    a position built from 0.1 and 0.2 holds as 0.30000000000000004 (#5171)."""
+    return position.quantity.as_decimal() * (1 if position.side.name == "LONG" else -1)
+
+
 def watch(args, started_ns: int) -> None:
     """The runner's watcher, every second until the stop: the STOP file, the set duration (counted from the run's
     start, which a resumed runner keeps) and the strategy's runtime failures."""
@@ -67,6 +73,7 @@ class Recorder(DataActor):
         self.terms = config.terms
         self.last_bar: dict[str, int] = {}
         self.marks: dict[str, tuple[int, Price]] = {}
+        self.settling: dict[str, tuple[int, Price]] = {}  # the last MARK at or before each contract's next settlement
         self.cadence: dict[str, Cadence] = {}
         self.minute: int | None = None
         self.gaps = protection.Gaps()  # position ID -> since when it exceeded its resting stops (engine.protection)
@@ -121,7 +128,11 @@ class Recorder(DataActor):
             if self.minute is not None:
                 self._snapshot()  # at the minute's own marks: this one belongs to the next minute
             self.minute = minute
-        self.marks[str(update.instrument_id)] = (update.ts_event, update.value)
+        iid = str(update.instrument_id)
+        self.marks[iid] = (update.ts_event, update.value)
+        due = self.cadence[iid].next_funding_ns if iid in self.cadence else None
+        if due is None or update.ts_event <= due:
+            self.settling[iid] = (update.ts_event, update.value)
 
     @mutation
     def on_funding_rate(self, update):
@@ -130,9 +141,11 @@ class Recorder(DataActor):
         passed = self.cadence.setdefault(iid, Cadence()).funding(update)
         if not passed:
             return
-        positions = [{"position_id": str(position.id), "signed_qty": str(position.signed_qty)}
+        positions = [{"position_id": str(position.id), "signed_qty": str(signed(position))}
                      for position in self.cache.positions_open(instrument_id=update.instrument_id)]
-        mark = self.marks.get(iid)
+        # A replay settles at the MARK at or before the settlement, not the one a feed gap's reconnect brings (#5171).
+        mark = self.settling.get(iid)
+        mark = mark if mark is not None and mark[0] <= passed[0].ts_event else None
         for settled in passed:
             record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
                       "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
@@ -164,7 +177,7 @@ class Recorder(DataActor):
             mark = self.marks.get(str(position.instrument_id))
             positions.append({
                 "position_id": str(position.id), "instrument_id": str(position.instrument_id),
-                "signed_qty": str(position.signed_qty), "avg_px_open": str(position.avg_px_open),
+                "signed_qty": str(signed(position)), "avg_px_open": str(position.avg_px_open),
                 "mark": str(mark[1]) if mark else None,
                 "unrealized_pnl": str(position.unrealized_pnl(mark[1])) if mark else None,
                 "realized_pnl": str(position.realized_pnl)})
@@ -190,7 +203,7 @@ class Recorder(DataActor):
         than the allowance is journalled once per gap."""
         uncovered = {}
         for position in self.cache.positions_open():
-            held = position.quantity.as_decimal() * (1 if position.side.name == "LONG" else -1)
+            held = signed(position)
             stops = protection.stop_quantity(held, protection.of_position(self.cache, position))
             if stops < abs(held):
                 uncovered[str(position.id)] = (position, held, stops)
