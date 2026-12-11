@@ -168,16 +168,19 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   breach is not sent and the run is refused; naming `bracket`, `submit_order_list`,
   `add_exec_algorithm` or `close_all_positions` anywhere in the file is refused at load.
 - Keep one stop per position, submitted for the position's quantity on the entry's first fill, and a
-  target or partial exit as its own reduce-only order. On the stop's `OrderAccepted` and on each
-  later fill of its position, replace it when it holds less than the position. Nautilus's simulated
-  venue (replay, Paper) resizes an accepted reduce-only order to its position after a fill, but not
-  one still submitted: when an entry fills in parts at one timestamp, the stop sent on the first
-  part is accepted after the last and keeps the first part's quantity (`UNPROTECTED_POSITION`).
-  Binance resizes nothing, and a stop per fill breaches the rule above. To move a
-  stop, or replace one smaller than its position, cancel it and submit the new one for the position
-  on its `OrderCanceled`: submitted first, the new one would hold more than the position. A rejected
-  cancel leaves the old stop working; close with a reduce-only order when the new one is rejected or
-  its trigger is already passed. Honor a declared entry lifetime with native expiry or a
+  target or partial exit as its own reduce-only order. When the stop holds less than its position
+  (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
+  shortfall to the next one-minute bar: in replay, orders sent at a stamp make the venue match a
+  resting entry again against the same bar, so a replacement per fill feeds itself until the submit
+  rate (200 a second; Live 10) denies one (`RATE_LIMIT_EXCEEDED`). Nautilus's simulated venue
+  (replay, Paper) resizes an accepted reduce-only order to its position after a fill, but not one
+  still submitted: when an entry fills in parts at one timestamp, the stop sent on the first part is
+  accepted after the last and keeps the first part's quantity (`UNPROTECTED_POSITION`). Binance
+  resizes nothing. To move or replace a stop, cancel it and submit the new one for the position on
+  its `OrderCanceled` (submitted first, the new one would hold more than the position); until then
+  the old one still reads `ACCEPTED` and is no protection. A rejected cancel leaves it working; close
+  with a reduce-only order when the new one is denied or rejected or its trigger is already passed.
+  Honor a declared entry lifetime with native expiry or a
   cancellation Nautilus acknowledges; under 605 s, submit GTC and cancel on a timer. Under `bars`,
   native expiry fires at the first bar stamp at or after the deadline whose price differs from the
   last, but only after that bar's first price point that differs from the last has matched (its

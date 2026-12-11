@@ -7,7 +7,9 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
 - A reduce-only order is resized to what is left of its position and cancelled when the position closes
   (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
-  the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted).
+  the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted). Orders sent at a
+  stamp make the venue match a resting entry again against the same bar, so it fills again (the rule: replace a stop
+  at most once per timestamp; #5209).
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -217,6 +219,21 @@ class BurstStopTests(unittest.TestCase):
                 fills, orders, _ = replay(entry, script=script)
                 self.assertEqual(fills, [("BUY", "10.000", "100.00"), ("BUY", "5.000", "100.50")])
                 self.assertEqual(orders[-1], ("STOP_MARKET", "ACCEPTED", held))
+
+    def test_each_order_sent_at_a_stamp_fills_a_resting_entry_again_against_the_same_bar(self):
+        entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("500.000"),
+                                                            Price.from_str("101.50")))
+
+        def sending(count):
+            def on_order_filled(source, event):
+                if event.order_side == OrderSide.BUY and source.sent < count:
+                    source.sent += 1
+                    source.submit_order(source.order_factory.limit(
+                        INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.001"), Price.from_str("50.00")))
+            return type("Sender", (Script,), {"sent": 0, "on_order_filled": on_order_filled})
+
+        filled = {count: len(replay(entry, script=sending(count), bars=3)[0]) for count in (0, 5)}
+        self.assertEqual(filled, {0: 5, 5: 9})  # orders sent at the stamp make the venue match the entry again
 
 
 class NoHistory:
