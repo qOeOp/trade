@@ -1,9 +1,10 @@
 """Private HTTP -> fixed CLI integration with fake credentials and no venue or Docker calls."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 from datetime import datetime
 import hashlib
 import http.client
+import io
 import json
 from pathlib import Path
 import socket
@@ -567,6 +568,27 @@ class LiveWebControlTests(unittest.TestCase):
             serve.maintain_existing(self.config, binding=self.binding)
         status.assert_called_once_with(self.root.resolve(), "retained")
         maintain.assert_called_once_with(self.root.resolve(), "retained")
+
+    def test_a_failing_maintenance_step_is_logged_once_until_it_passes_again(self):
+        with state.serialized(self.root):
+            state.private_directory(self.root / "runs" / "logged-once")  # a run no other test fails
+        said = io.StringIO()
+        with redirect_stderr(said), patch.object(serve.control, "key_check_due", return_value=False):
+            with patch.object(serve.runs, "observe_locked", side_effect=OSError("disk gone")):
+                serve.maintain_existing(self.config, binding=self.binding)
+                serve.maintain_existing(self.config, binding=self.binding)
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                    patch.object(serve.runs, "write_months_locked", side_effect=OSError("market unreadable")):
+                serve.maintain_existing(self.config, binding=self.binding)
+                serve.maintain_existing(self.config, binding=self.binding)
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "running", "mode": "run"}), \
+                    patch.object(serve.runs, "write_months_locked"):
+                serve.maintain_existing(self.config, binding=self.binding)
+        self.assertEqual([line for line in said.getvalue().splitlines() if "logged-once" in line], [
+            "live run logged-once: maintenance failed (OSError: disk gone); the next pass retries",
+            "live run logged-once: membership write failed (OSError: market unreadable); the next pass retries",
+            "live run logged-once: maintenance passes again",
+            "live run logged-once: membership write passes again"])
 
     def test_maintenance_writes_the_next_months_membership_for_a_run_that_may_still_enter(self):
         with state.serialized(self.root):

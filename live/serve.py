@@ -277,6 +277,22 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
                 config.socket.unlink()
 
 
+# The failure each run's last maintenance step ended in, so a step that keeps failing is logged once.
+_failing: dict[str, str] = {}
+
+
+def _failed(step: str, exc: Exception) -> None:
+    said = f"{type(exc).__name__}: {exc}"
+    if _failing.get(step) != said:  # once per step and failure, not every pass
+        print(f"live run {step} failed ({said}); the next pass retries", file=sys.stderr)
+    _failing[step] = said
+
+
+def _passed(step: str) -> None:
+    if _failing.pop(step, None) is not None:
+        print(f"live run {step} passes again", file=sys.stderr)
+
+
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
@@ -289,8 +305,12 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
                 if observed["state"] in ("running", "interrupted") and observed.get("mode") == "run":
                     # the next month's membership, before a start reads it (engine.membership); until it is written
                     # the runner denies entries on the contract, and the next pass retries
-                    with suppress(Exception):
+                    try:
                         runs.write_months_locked(root, run_id, config.market_root, time.time_ns())
+                    except Exception as exc:
+                        _failed(f"{run_id}: membership write", exc)
+                    else:
+                        _passed(f"{run_id}: membership write")
                 if observed["state"] == "interrupted":
                     control.restart_interrupted_locked(root, run_id, time.time_ns())
                 elif observed["state"] == "running" and observed["mode"] == "run":
@@ -303,8 +323,10 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
                     observed = runs.observe_locked(root, run_id)
                     if observed["state"] == "running" and observed["mode"] == "run":
                         control.check_key_locked(root, run_id, time.monotonic(), code)
-        except Exception:
-            pass  # Unknown remains retained; the next pass tries again.
+        except Exception as exc:  # Unknown remains retained; the next pass tries again.
+            _failed(f"{run_id}: maintenance", exc)
+        else:
+            _passed(f"{run_id}: maintenance")
 
 
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:
