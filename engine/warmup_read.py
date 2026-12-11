@@ -262,8 +262,16 @@ def preread(instrument_ids, declared, funding: int, now_ns: int, proxy_url: str 
 
 def preread_source(loaded, instrument_ids, proxy_url: str | None, base: str | None = None) -> None:
     """preread for a Paper or Live runner's source (engine.load.LoadedStrategy) now, its summary on stdout."""
-    print("warm-up pre-read:", preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url,
-                                       base=base), flush=True)
+    print(preread_text(preread(instrument_ids, loaded.warmup, loaded.funding, time.time_ns(), proxy_url, base=base)),
+          flush=True)
+
+
+def preread_text(found: dict) -> str:
+    """preread's summary as one plain sentence."""
+    failed = "none failed" if not found["failed"] else (
+        f"{found['failed']} failed ({'; '.join(found['errors'])}); the warm-up at T reads what the pre-read lacks")
+    return (f"Warm-up pre-read: {found['reads']} reads of history up to {utc(found['cut_ns']):%Y-%m-%d %H:%M:%S} UTC took "
+            f"{found['seconds']:g} s, {failed}.")
 
 
 def forget(setups: int | None) -> None:

@@ -86,6 +86,26 @@ def _name(value) -> str | None:
     return None if value is None else getattr(value, "name", str(value))
 
 
+def deferral(found: str, waited: float | None) -> str:
+    """A deferred cut as one plain sentence: a running cut (`waited` seconds so far) waits for what the checkpoint
+    cannot hold yet, which is normal; the pause's final cut (None) could not write one."""
+    reason = found.removeprefix("PAPER_RECOVERY_UNAVAILABLE: ")
+    if waited is None:
+        return f"The final Paper checkpoint could not be written: {reason}."
+    normal = ("" if reason.startswith("the native checkpoint failed") else
+              " This is normal while an order or callback is in progress; the run keeps trading.")
+    return f"Paper checkpoint not written yet after {waited:.0f} s: {reason}.{normal}"
+
+
+def _words(name: str | None) -> str:
+    return str(name).lower().replace("_", " ")
+
+
+def _order(order) -> str:
+    """An order as the log names it: its contract first."""
+    return f"the {order.instrument_id} order {order.client_order_id}"
+
+
 def in_flight(order) -> bool:
     return not order.is_closed and _name(order.status) in IN_FLIGHT
 
@@ -103,26 +123,26 @@ def unrestorable(order) -> str | None:
         return None
     status, kind = _name(order.status), _name(order.order_type)
     if status in IN_FLIGHT:
-        return f"{order.client_order_id} is in flight ({status})"
+        return f"{_order(order)} is in flight ({_words(status)})"
     if getattr(order, "is_emulated", False) or _name(getattr(order, "emulation_trigger", None)) not in (None,
                                                                                                          "NO_TRIGGER"):
-        return f"{order.client_order_id} is emulated"
+        return f"{_order(order)} is emulated"
     if (_name(getattr(order, "contingency_type", None)) not in (None, "NO_CONTINGENCY")
             or getattr(order, "parent_order_id", None) or getattr(order, "linked_order_ids", None)):
-        return f"{order.client_order_id} is contingent or linked"
+        return f"{_order(order)} is contingent or linked"
     if kind in TRAILING and status == "ACCEPTED" and getattr(order, "is_activated", True):
-        return (f"{order.client_order_id} is an activated trailing stop, which a recovery would restore inactive "
+        return (f"{_order(order)} is an activated trailing stop, which a recovery would restore inactive "
                 f"(rc7 keeps no activation in the order's events)")
     if not (status == "ACCEPTED" or status == "TRIGGERED" and kind == "STOP_LIMIT"):
-        return f"{order.client_order_id} is {status}"
+        return f"{_order(order)} is {_words(status)}"
     # What a recovery could not prove untouched (`touched`) would only be refused there.
     if kind not in ("LIMIT", "STOP_MARKET", "STOP_LIMIT", "LIMIT_IF_TOUCHED", "MARKET_IF_TOUCHED", *TRAILING):
-        return f"{order.client_order_id} is a {kind}, which a recovery cannot check"
+        return f"{_order(order)} is a {kind}, which a recovery cannot check"
     if kind in TRAILING and getattr(order, "activation_price", None) is None:
-        return f"{order.client_order_id} is a trailing stop without an activation price, which a recovery cannot check"
+        return f"{_order(order)} is a trailing stop without an activation price, which a recovery cannot check"
     if (status == "ACCEPTED" and kind != "LIMIT"
             and _name(getattr(order, "trigger_type", None)) not in TRIGGERS):
-        return f"{order.client_order_id} triggers on {_name(order.trigger_type)}, which a recovery cannot check"
+        return f"{_order(order)} triggers on {_name(order.trigger_type)}, which a recovery cannot check"
     return None
 
 
@@ -561,8 +581,7 @@ class Session:
                 f"the native checkpoint failed: {type(exc).__name__}: {exc}"))
         else:
             if self.shown and now is not None:
-                print(f"Paper checkpoint published after {now - cast(float, self.deferred_at):.0f} s deferred",
-                      flush=True)
+                print(f"Paper checkpoint written after waiting {now - cast(float, self.deferred_at):.0f} s.", flush=True)
             self.error = self.deferred_at = self.shown = None
             return
         self.error = found
@@ -572,8 +591,7 @@ class Session:
             self.deferred_at = now if self.deferred_at is None else self.deferred_at
             shown = found != self.shown and now - self.deferred_at >= DEFER_SHOWN_S
         if shown:
-            since = "" if now is None else f" for {now - cast(float, self.deferred_at):.0f} s"
-            print(f"Paper checkpoint deferred{since}: {found}", flush=True)
+            print(deferral(found, None if now is None else now - cast(float, self.deferred_at)), flush=True)
             self.shown = found
 
     def final_cut(self, cache, signal: bool) -> None:

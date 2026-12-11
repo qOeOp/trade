@@ -21,7 +21,7 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from decimal import Decimal
 
-from engine import history, klines, run, warmup, warmup_read, warmup_venue
+from engine import history, klines, run, warmup, warmup_log, warmup_read, warmup_venue
 from market import export
 from engine.config import Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
@@ -790,12 +790,20 @@ class FetchTests(unittest.TestCase):
         done.update(done=True, requested=True, phases={"read_at_t": at + 16 * 10**9, "requested": at + 16 * 10**9,
                                                        "complete": at + 17 * 10**9})
         history.STATES["R1-ETHUSDT"]["thread"] = concurrent.futures.Future()  # still reading at T
-        with contextlib.redirect_stdout(io.StringIO()) as out:
+        summaries: list[dict] = []
+        summary = warmup_log.summary
+        with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(
+                warmup_log, "summary", lambda states: summaries.append(summary(states)) or summaries[-1]):
             sources["R1-ETHUSDT"]._warming_wait()
         self.assertEqual([code for code, _ in stopped], ["WARMUP_TIMEOUT"])
         self.assertIn("(reading at T)", stopped[0][1])
-        lines = {line.split(":", 1)[0]: json.loads(line.split(":", 1)[1]) for line in out.getvalue().splitlines()}
-        timeout, settled = lines["warm-up phases (timeout)"], lines["warm-up phases (settled)"]
+        timeout, settled = summaries
+        shown = out.getvalue().splitlines()  # #5167: plain sentences, no dict, JSON or nanosecond integer
+        self.assertEqual([line.split(" (", 1)[0] for line in shown], ["Warm-up phases"] * 2)
+        self.assertTrue(all("{" not in line and str(at) not in line for line in shown), shown)
+        self.assertIn("T = 2026-01-01 00:07:00 UTC; now 1 complete, 1 reading at T", shown[0])
+        self.assertIn("read at T by 1 (min 16 s, median 16 s, p90 16 s, max 16 s)", shown[0])
+        self.assertIn("no contract reached prime read, prime requested, prime answered", shown[0])
         self.assertEqual(timeout["now"], {"complete": 1, "reading at T": 1})
         self.assertEqual(timeout["phases"]["read_at_t"], {"contracts": 1, "seconds_after_t": [16.0, 16.0, 16.0, 16.0]})
         self.assertEqual(timeout["phases"]["prime_read"], {"contracts": 0, "seconds_after_t": None})
