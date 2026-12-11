@@ -172,7 +172,7 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   (check on its `OrderAccepted` and on later fills), replace it at most once per timestamp, leaving a
   shortfall to the next one-minute bar: in replay, orders sent at a stamp make the venue match a
   resting entry again against the same bar, so a replacement per fill feeds itself until the submit
-  rate (200 a second; Live 10) denies one (`RATE_LIMIT_EXCEEDED`). Nautilus's simulated venue
+  rate (Binance's 300 in 10 s, in replay, Paper and Live) denies one (`RATE_LIMIT_EXCEEDED`). Nautilus's simulated venue
   (replay, Paper) resizes an accepted reduce-only order to its position after a fill, but not one
   still submitted: when an entry fills in parts at one timestamp, the stop sent on the first part is
   accepted after the last and keeps the first part's quantity (`UNPROTECTED_POSITION`). Binance

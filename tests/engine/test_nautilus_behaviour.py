@@ -14,6 +14,9 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
   relies on it below a leverage of 3).
+- The risk engine's submit rate (engine.config.MAX_ORDER_SUBMIT_RATE, Binance's 300 orders in 10 s) lets a burst of
+  that many at one stamp through and denies the next one in the same window (OrderDenied RATE_LIMIT_EXCEEDED), not
+  queued; the window then reopens. Replay, Paper and Live share the constant.
 - A SUBMITTED order is in the cache's in-flight index: Live follows its submissions from that index alone
   (engine.live_session.follow_submissions, every second), never building each order the run ever sent.
 """
@@ -24,6 +27,7 @@ import tempfile
 import unittest
 
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
+from nautilus_trader.risk import RiskEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.model import (
@@ -68,6 +72,7 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
     account = ACCOUNT_CONTRACT
     engine = BacktestEngine(BacktestEngineConfig(
         trader_id=TraderId(account["trader_id"]), logging=LoggerConfig(stdout_level=LogLevel.ERROR),
+        risk_engine=RiskEngineConfig(max_order_submit_rate=account["max_order_submit_rate"]),
         data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                      time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
                                      validate_data_sequence=account["validate_data_sequence"])))
@@ -278,6 +283,20 @@ class SubmissionTests(unittest.TestCase):
         source.output.cleanup()
         self.assertEqual([status for _, status, _ in orders], ["FILLED", "FILLED", "ACCEPTED"])
         self.assertEqual([found for _, found in source.followed], [[cid] for cid, _ in source.followed])
+
+
+class SubmitRateTests(unittest.TestCase):
+    def test_a_burst_up_to_the_ten_second_window_passes_and_the_next_order_in_it_is_denied(self):
+        limit = int(ACCOUNT_CONTRACT["max_order_submit_rate"].split("/")[0])
+
+        def act(source, count):
+            for _ in range(limit + 1 if count == 2 else 1 if count == 3 else 0):  # bar 3 is a minute later
+                source.submit_order(source.order_factory.limit(
+                    INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.100"), Price.from_str("60.00")))
+        _, orders, source = replay(act, bars=3)
+        self.assertEqual(ACCOUNT_CONTRACT["max_order_submit_rate"], "300/00:00:10")
+        self.assertEqual([status for _, status, _ in orders].count("ACCEPTED"), limit + 1)
+        self.assertEqual(source.denied, ["RATE_LIMIT_EXCEEDED"])
 
 
 class MarginTests(unittest.TestCase):
