@@ -21,6 +21,7 @@ from engine.load import entry_windows
 from engine.report import write_native_reports
 from engine.run import ACCOUNT_CONTRACT, Replay, add_venue
 from market.instrument import ASSUMED
+from tests.engine.helpers import runner_market
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT, INSTRUMENT_ID, START, Bar, MarkPriceUpdate, fees
 
 
@@ -141,6 +142,8 @@ def native_case(root, case, mode="preclose"):
         replay = Replay(engine, engine.get_result(), observer, {"R1-AAA": START})
         window = parse_window(utc_text(START), None, utc_text(END))
         output = root / "reports"
+        runner_market(root, output, [item for item in data if isinstance(item, Bar)], engine.cache,
+                      Price.from_str("100.00"), START + 7 * BAR_NS - 1_000_000)
         summary, _ = write_native_reports(
             output, replay, {"AAA": source}, [{"coin": "AAA", "instrument_id": INSTRUMENT_ID, "counts": {}, "catalog_path": root}],
             {"market_day": "c" * 32},

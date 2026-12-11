@@ -830,6 +830,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         protection_findings, protection_info = protection(events, orders, fills, summary)
         findings.extend(protection_findings)
         coverage = None
+        lifecycle: tuple[dict, ...] = ()
         from engine.load import LIFECYCLE_COUNTS
         # Lifecycle: rebuilt from the coverage receipt beside the reports (engine.lifecycle_events), then
         # checked against the reports (engine.lifecycle_findings).
@@ -968,8 +969,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 amount = _money(adjustment["pnl_change"])
                 funding += amount
                 funding_by_time[int(adjustment["ts_event"])] += amount
-        findings += audit_prices.stop_findings(events, accounts, {row["instrument_id"]: _decimal(row["multiplier"])
-                                                                  for row in positions})
+        findings += audit_prices.stop_findings(events, accounts, positions)
         if seen_events != Counter({identity: 1 for identity in native_fills}):
             findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
         if position_fees != sum(commissions.values(), Decimal(0)):
@@ -1014,7 +1014,8 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
             elif live and summary.get("clock") != "live":
                 findings += audit_prices.open_equity_findings(run_dir, live, final_balance, summary)
             if summary.get("clock") != "live":
-                findings += audit_prices.fill_price_findings(fills, run_dir)
+                findings += audit_prices.fill_price_findings(fills, run_dir, {(item["instrument_id"], item["ts_event"]) for item in
+                                                              lifecycle if item["type"] == "InstrumentClose"})
             if any(row["account_id"] != accounts[0]["account_id"] for row in [*orders, *fills, *positions, *accounts]
                    if row["account_id"]):
                 findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the reports span different accounts"))

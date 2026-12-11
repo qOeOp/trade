@@ -66,12 +66,14 @@ def commission_findings(fills: list[dict], coverage: dict) -> list[str]:
     return findings
 
 
-def fill_price_findings(fills: list[dict], run_dir: Path) -> list[str]:
+def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple[str, int]]) -> list[str]:
     """engine.audit_prices.fill_price_findings: no replay fill is better than the market the replay offered it, a buy
     at or above `price_low` and a sell at or below `price_high` of its fill_volumes.csv row (engine.write_fill_volumes:
     the last execution bar's low and high, or the last quote's bid and ask). A worse price is the fill model's (a
     resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar) and
-    passes. One finding per fill."""
+    passes. The engine's own settlement fills (an EXPIRATION- order at a priced termination of its contract,
+    `settlements`: (instrument, ts) of each InstrumentClose, engine.lifecycle_findings) take the settlement price
+    and are not held to the market. One finding per fill."""
     path = run_dir / FILL_VOLUMES
     if not path.is_file():
         return [f"FILL_BEYOND_MARKET: there is no {FILL_VOLUMES}"] if fills else []
@@ -79,6 +81,9 @@ def fill_price_findings(fills: list[dict], run_dir: Path) -> list[str]:
         markets = {row["event_id"]: row for row in csv.DictReader(stream)}
     findings = []
     for fill in fills:
+        if fill["client_order_id"].startswith("EXPIRATION-") and \
+                (fill["instrument_id"], pd.Timestamp(fill["ts_event"]).value) in settlements:
+            continue
         market = markets.get(fill["event_id"]) or {}
         low, high, price = market.get("price_low"), market.get("price_high"), Decimal(fill["last_px"])
         if not low or not high:
@@ -90,14 +95,23 @@ def fill_price_findings(fills: list[dict], run_dir: Path) -> list[str]:
     return findings
 
 
-def stop_findings(events: list[dict], accounts: list[dict], multipliers: dict[str, Decimal]) -> list[str]:
+def stop_findings(events: list[dict], accounts: list[dict], positions: list[dict]) -> list[str]:
     """engine.audit_prices.stop_findings: after each timestamp's events, every working reduce-only stop (as
     engine.uncovered_intervals counts one: ACCEPTED, with an unfilled quantity) of a contract whose orders or fills
     changed then, on the closing side of a strategy's open positions there, is held to the account: its unfilled
     quantity (at most the side's) x the distance from the side's average open price to its trigger against the side x
     the contract's multiplier must not exceed the account's balance then (the latest account.csv total at or before
     that time). A stop past that bound protects nothing the account still has. One finding per stop; a stop with no
-    trigger price yet (a trailing stop before the engine sets one) is not checked."""
+    trigger price yet (a trailing stop before the engine sets one) is not checked. A position's side is its opening
+    order's (the positions report's opening_order_id), and at each timestamp the fills that open or add apply before
+    those that reduce: the history orders one nanosecond's orders by their IDs, not as the engine filled them."""
+    multipliers = {row["instrument_id"]: Decimal(row["multiplier"]) for row in positions}
+    sides_of_order = {event["client_order_id"]: event["order_side"] for event in events
+                      if event["type"] == "OrderInitialized"}
+    opening = {row["position_id"]: sides_of_order.get(row["opening_order_id"]) for row in positions}
+
+    def reduces(event: dict) -> bool:
+        return event["type"] == "OrderFilled" and opening.get(event.get("position_id")) not in (None, event["order_side"])
     balances = sorted((pd.Timestamp(row["ts_event"]).value, Decimal(row["total"])) for row in accounts)
     held: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> open quantity
     cost: defaultdict[str, Decimal] = defaultdict(Decimal)  # position ID -> open quantity x its open prices
@@ -112,7 +126,7 @@ def stop_findings(events: list[dict], accounts: list[dict], multipliers: dict[st
     at_balance = 0
     for timestamp in sorted(timeline):
         touched: set[tuple[str, str]] = set()
-        for event in timeline[timestamp]:
+        for event in sorted(timeline[timestamp], key=reduces):
             kind, identity = event["type"], event["client_order_id"]
             if kind == "OrderInitialized":
                 orders[identity] = {"scope": (event["strategy_id"], event["instrument_id"]),
@@ -140,13 +154,16 @@ def stop_findings(events: list[dict], accounts: list[dict], multipliers: dict[st
                 position, quantity, price = event["position_id"], Decimal(event["last_qty"]), Decimal(event["last_px"])
                 order["filled"] += quantity
                 if held[position] == 0:
-                    side_of[position] = (*order["scope"], "LONG" if event["order_side"] == "BUY" else "SHORT")
+                    opened = opening.get(position) or event["order_side"]
+                    side_of[position] = (*order["scope"], "LONG" if opened == "BUY" else "SHORT")
                     cost[position] = Decimal(0)
                 totals = sides[side_of[position]]
                 if (side_of[position][2] == "LONG") == (event["order_side"] == "BUY"):
                     change = quantity, quantity * price
+                elif held[position] > 0:
+                    change = -min(quantity, held[position]), -cost[position] * min(quantity, held[position]) / held[position]
                 else:
-                    change = -quantity, -cost[position] * quantity / held[position]
+                    change = Decimal(0), Decimal(0)  # engine.uncovered_intervals refuses a reduction below zero
                 held[position] += change[0]
                 cost[position] += change[1]
                 totals[0] += change[0]

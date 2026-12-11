@@ -476,12 +476,15 @@ reports; the source restores protection from the actual native position minus wo
 
 Prices are held to the market and the account (`engine.audit_prices`, #5182). No replay fill may be better than the
 market the runner records beside it in `fill_volumes.csv` (`price_low` and `price_high`: in bars execution the low and
-high of the last execution bar stamped at or before the fill, in quotes execution the bid and ask of the last quote):
-a buy below the low or a sell above the high is `FILL_BEYOND_MARKET`. Worse prices pass, since the fill model gives
+high of the last execution bar stamped at or before the fill, in quotes execution the lowest bid and highest ask
+of the last quote before its nanosecond and every quote at it, since a trade burst keeps several):
+a buy below the low or a sell above the high is `FILL_BEYOND_MARKET` (the engine's own `EXPIRATION-` fill at a
+priced termination takes the settlement price and is exempt). Worse prices pass, since the fill model gives
 them (a resting limit fills at its own price when a bar gaps through it, a market remainder a tick past the bar); on
 the working copies measured in December 2026 about a fifth of the fills were worse than their bar and none better. A
 working reduce-only stop whose unfilled quantity, from its side's average open price to its trigger, would lose more
-than the account balance then is `STOP_BEYOND_ACCOUNT`: it protects nothing the account still has. A replay that ends
+than the account balance then is `STOP_BEYOND_ACCOUNT`: it protects nothing the account still has (a position takes
+its opening order's side, and a nanosecond's opening fills apply before its reducing ones). A replay that ends
 with positions open must value exactly those in its last `exposures.csv.gz` rows, each unrealized PnL its notional
 less its quantity at the average open price, and its final equity is that balance plus their unrealized PnL
 (`OPEN_EQUITY_MISMATCH`). Funding stays reconciled to the account and not recomputed from rates: the engine settles

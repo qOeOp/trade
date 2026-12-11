@@ -329,11 +329,34 @@ class NativeAuditTests(unittest.TestCase):
                 if event["client_order_id"] == "stop" and event["type"] == "OrderInitialized":
                     event.update(trigger_price=trigger, quantity="1100")
                     break
-            found = [item for item in audit_prices.stop_findings(events, values["account"], {})]
+            found = audit_prices.stop_findings(events, values["account"], values["positions"])
             with self.subTest(trigger=trigger):
                 self.assertEqual(bool(found), refused, found)
                 if refused:
                     self.assertTrue(found[0].startswith("STOP_BEYOND_ACCOUNT: stop stop "), found)
+
+    def test_a_reduction_filled_in_its_entrys_nanosecond_does_not_hide_the_stop(self):
+        """#5182: one nanosecond's orders are written by ID, so a reduce-only fill may come before its entry's fill;
+        the position keeps its opening order's side and its stop is still held to the account."""
+        at = pd.Timestamp(ENTRY).value
+        scope = {"strategy_id": SCOPE["strategy_id"], "instrument_id": SCOPE["instrument_id"]}
+
+        def order(identity, side, kind, quantity, **extra):
+            return [{**scope, "client_order_id": identity, "type": "OrderInitialized", "ts_event": at,
+                     "order_side": side, "order_type": kind, "quantity": quantity, **extra},
+                    {**scope, "client_order_id": identity, "type": "OrderAccepted", "ts_event": at}]
+
+        def filled(identity, side, quantity):
+            return {**scope, "client_order_id": identity, "type": "OrderFilled", "ts_event": at, "order_side": side,
+                    "last_qty": quantity, "last_px": "100", "position_id": "position-1"}
+        events = [*order("0-target", "SELL", "LIMIT", "100", reduce_only=True), filled("0-target", "SELL", "100"),
+                  *order("1-entry", "BUY", "LIMIT", "2100", reduce_only=False), filled("1-entry", "BUY", "2100"),
+                  *order("2-stop", "SELL", "STOP_MARKET", "2000", reduce_only=True, trigger_price="0.01")]
+        positions = [{"position_id": "position-1", "opening_order_id": "1-entry",
+                      "instrument_id": SCOPE["instrument_id"], "multiplier": "1"}]
+        found = audit_prices.stop_findings(events, reports()["account"], positions)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("STOP_BEYOND_ACCOUNT: stop 2-stop "), found)
 
     def test_open_positions_final_equity_is_their_last_valuation(self):
         """#5182: with a position open at the end, final equity is the balance plus its last valued unrealized PnL."""

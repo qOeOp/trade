@@ -125,8 +125,9 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
     from the exported Catalogs; a minute without a bar has an empty volume. The ledger seals the fills'
     share of their minute's volume from it. With it, the prices the market offered the fill (`price_low`,
     `price_high`): in bars execution the low and high of the last execution bar stamped at or before it (a fill
-    between two bars meets the earlier one's close), in quotes execution the bid and ask of the last quote at or
-    before it; empty when there is none. The auditor refuses a buy below the low and a sell above the high
+    between two bars meets the earlier one's close), in quotes execution the lowest bid and highest ask of the last
+    quote before its nanosecond and every quote at it (the export keeps several states of a trade burst in one
+    millisecond, and the engine fills on each); empty when there is none. The auditor refuses a buy below the low and a sell above the high
     (engine.audit_prices.fill_price_findings)."""
     import numpy as np
     import pyarrow as pa
@@ -165,20 +166,28 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
         if not times:
             continue
         every = np.concatenate(times)
-        order = np.argsort(every, kind="stable")
+        order = np.argsort(every, kind="stable") if np.any(np.diff(every) < 0) else np.arange(len(every))
+        ordered = every[order]
         fill_times = np.array(sorted(set(stamps_of[instrument])), dtype=np.int64)
-        last = np.searchsorted(every[order], fill_times, side="right") - 1
+        # In bars execution the last bar at or before the fill; in quotes execution every state the engine may have
+        # matched it on: the last quote before its nanosecond and each quote at it (a trade burst keeps several).
+        last = np.searchsorted(ordered, fill_times, side="right") - 1
+        first = np.searchsorted(ordered, fill_times, side="left") - 1 if quotes else last
         starts = np.cumsum([0] + [len(part) for part in times])
         chosen: dict[int, list[tuple[int, int]]] = {}  # file -> (row in it, fill time)
-        for at, position in zip(fill_times.tolist(), last.tolist(), strict=True):
-            if position >= 0:
+        for at, begin, end in zip(fill_times.tolist(), first.tolist(), last.tolist(), strict=True):
+            for position in range(max(begin, 0), end + 1):
                 flat = int(order[position])
                 number = int(np.searchsorted(starts, flat, side="right")) - 1
                 chosen.setdefault(number, []).append((flat - int(starts[number]), at))
+        offered: dict[int, tuple[Decimal, Decimal]] = {}
         for number, picks in chosen.items():
             table = parquet.read_table(files[number], columns=[low, high]).take(pa.array([row for row, _ in picks]))
             for (_, at), lowest, highest in zip(picks, table[low].to_pylist(), table[high].to_pylist(), strict=True):
-                bounds[instrument, at] = (format(lowest.normalize(), "f"), format(highest.normalize(), "f"))
+                seen = offered.get(at)
+                offered[at] = (lowest, highest) if seen is None else (min(seen[0], lowest), max(seen[1], highest))
+        for at, (lowest, highest) in offered.items():
+            bounds[instrument, at] = (format(lowest.normalize(), "f"), format(highest.normalize(), "f"))
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
         writer.writerow(FILL_VOLUME_COLUMNS)
