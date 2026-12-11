@@ -35,6 +35,7 @@ from shared.refusals import refuse
 RULE = "binance-aggtrades-bbo-v1"
 CHUNK = 1 << 16  # trades turned into Python ints at a time
 TRADE_COLUMNS = ["transact_time", "agg_trade_id", "price", "first_trade_id", "last_trade_id", "is_buyer_maker"]
+PRICE_COLUMNS = ["transact_time", "price"]  # what `increment` reads (the time selects the day)
 
 
 def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
@@ -240,19 +241,19 @@ def quote_month(job: dict) -> dict:
 
     state = State()
     eve = clock.ms_day(start - DAY).isoformat()
-    # The eve only carries the state in, at the month's first day's increment: the same whether it is read from a
-    # stored file or from its archive (read once, not held).
-    eve_tick = increment(trades(start, ["transact_time", "price"]), tick)
     if any(entry.start_ms < start for entry in job["trades"]):
+        eve_tick = increment(trades(start - DAY, PRICE_COLUMNS), tick)
         for _ in derive(trades(start - DAY), eve_tick, state, f"{symbol} {eve}", {}):
             pass
         read_eve = True
     else:
-        found = aggtrades.eve(Path(job["cache"]), symbol, start, job["earlier"], aggtrades.State())
-        if found is not None:
-            for _ in derive(found, eve_tick, state, f"{symbol} {eve}", {}):
+        archive = aggtrades.eve_archive(Path(job["cache"]), symbol, start, job["earlier"])
+        if archive is not None:  # parsed twice, never held: once for its increment, once to derive
+            eve_tick = increment(aggtrades.batches(archive, symbol, eve, aggtrades.State()), tick)
+            for _ in derive(aggtrades.batches(archive, symbol, eve, aggtrades.State()), eve_tick, state,
+                            f"{symbol} {eve}", {}):
                 pass
-        read_eve = found is not None
+        read_eve = archive is not None
     readings = {"trades": 0, "quote_changes": 0, "stale_side_adjustments": 0, "minutes_with_trades": 0,
                 "trade_gap_max_ms": 0, "trade_gap_p99_ms": 0}
     written_rows = 0
@@ -263,7 +264,7 @@ def quote_month(job: dict) -> dict:
         for low in range(start, end, DAY):
             day = clock.ms_day(low).isoformat()
             day_readings: dict = {}
-            day_tick = increment(trades(low, ["transact_time", "price"]), tick)
+            day_tick = increment(trades(low, PRICE_COLUMNS), tick)
             for found in derive(trades(low), day_tick, state, f"{symbol} {day}", day_readings):
                 if found.num_rows:
                     yield pa.RecordBatch.from_arrays(

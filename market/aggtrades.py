@@ -248,13 +248,17 @@ def import_month(profile: dict, month: date, cache: Path, symbols: list[str], lo
                                   "the market holds no bars yet")
 
 
-def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State):
-    """`batches` of the day before the month from its archive, which carries the trade sequence into the month; None
-    when it is not published, which it may be only when the market holds no earlier file of the contract (not
-    `earlier`)."""
+def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | None:
+    """The archive of the day before the month, which carries the trade sequence into the month; None when it is not
+    published, which it may be only when the market holds no earlier file of the contract (not `earlier`)."""
     day = clock.ms_day(start - store.DAY).isoformat()
-    path = (sources.fetch_archive if earlier else sources.published)(cache, sources.aggtrades_key(symbol, day))
-    return None if path is None else batches(path, symbol, day, state)
+    return (sources.fetch_archive if earlier else sources.published)(cache, sources.aggtrades_key(symbol, day))
+
+
+def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State):
+    """`batches` of the day before the month from its archive (`eve_archive`); None when it is not published."""
+    path = eve_archive(cache, symbol, start, earlier)
+    return None if path is None else batches(path, symbol, clock.ms_day(start - store.DAY).isoformat(), state)
 
 
 def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool):
