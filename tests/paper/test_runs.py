@@ -84,7 +84,8 @@ for prefix, code, out in json.load(open({str(root / "replies.json")!r})):
 def locked_connection(test: unittest.TestCase) -> mock.Mock:
     """db.connect patched to one connection that grants the lifecycle lock, so a test calls the decorated operation."""
     conn = mock.Mock()
-    conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else []
+    conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith(("SELECT GET_LOCK", "SELECT IS_USED_LOCK")) \
+        else []
 
     @contextlib.contextmanager
     def connect(*args, **kwargs):
@@ -382,7 +383,8 @@ class SealCollectTests(unittest.TestCase):
                 mock.patch.object(runs, "_running", return_value=False), \
                 mock.patch.object(runs, "_logs", return_value=b""), mock.patch.object(runs, "_state", return_value=None), \
                 mock.patch.object(runs, "containers", side_effect=lambda _: list(present)), \
-                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)):
+                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)), \
+                mock.patch.object(runs, "require_held"):
             runs._seal.__wrapped__(profile, 7, None, None)  # without the cross-process lock
         return calls
 
@@ -441,6 +443,11 @@ class SealCollectTests(unittest.TestCase):
 
 class StartFailureTests(unittest.TestCase):
     """A declared run whose inputs cannot be written is sealed with START_FAILED, not left for the orphan sweep."""
+
+    def setUp(self):
+        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
+        held.start()
+        self.addCleanup(held.stop)
 
     def start(self, root, failing, sealing=None):
         profile = SimpleNamespace(database="paper", service_root=root.parent)
@@ -505,6 +512,9 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
     source copy comes after every refusal that needs no write (memory admission, a running run of the source)."""
 
     def setUp(self):
+        held = mock.patch.object(runs, "require_held")  # start is called without the cross-process lock
+        held.start()
+        self.addCleanup(held.stop)
         service = Service()
         self.addCleanup(service.close)
         self.research = service.ledger("research")

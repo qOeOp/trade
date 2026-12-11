@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import threading
 import time
+from typing import Literal
 
 from ledger import db
 from shared.files import atomic_write
@@ -41,13 +42,29 @@ def operation(profile: db.LedgerProfile, part: str = "paper-lifecycle"):
         name = lock_name(profile, part)
         if conn.rows("SELECT GET_LOCK(%s, %s)", (name, WAIT_SECONDS)) != [(1,)]:
             raise refuse("PAPER_LIFECYCLE_BUSY", "another Paper lifecycle operation is still in progress")
-        LOCAL.held = held | {key}
+        holders = getattr(LOCAL, "holders", {})
+        LOCAL.held, LOCAL.holders = held | {key}, {**holders, key: (conn, name)}
         try:
             yield conn
         finally:
-            LOCAL.held = held
+            LOCAL.held, LOCAL.holders = held, holders
             with suppress(Refusal):  # a lost connection: the server released the lock with its session
                 conn.rows("SELECT RELEASE_LOCK(%s)", (name,))
+
+
+def require_held(profile: db.LedgerProfile, write_status: Literal["not_written", "written"] = "not_written") -> None:
+    """Refuse PAPER_LIFECYCLE_BUSY unless this thread still holds the lifecycle lock (operation). A ledger service
+    restart ends the holding session and releases its lock without telling the holder, and another operation may take
+    it (#5183); each step that cannot be undone checks first. `write_status` says what the operation wrote before."""
+    key = (str(profile.service_root.resolve()), profile.database, "paper-lifecycle")
+    conn, name = LOCAL.holders[key]  # a KeyError: called outside the lifecycle lock
+    try:
+        kept = conn.rows("SELECT IS_USED_LOCK(%s) = CONNECTION_ID()", (name,)) == [(1,)]
+    except Refusal:  # the connection is gone, and its lock with it
+        kept = False
+    if not kept:
+        raise refuse("PAPER_LIFECYCLE_BUSY", "the Paper lifecycle lock was released while this operation ran (the "
+                     "ledger service restarted); another operation may hold it now", write_status=write_status)
 
 
 def serialized(function):

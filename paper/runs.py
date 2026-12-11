@@ -46,7 +46,7 @@ from market.universe import outside, selection
 from runtime.container import host_memory as _meminfo
 from paper.memory import (BUDGET_DEFAULT, EGRESS_MEMORY, budget, live_reserve, mib, runner_memory,
                           shortfall)
-from paper.recovery import bind, identity as recovery_identity, launched, operation, serialized
+from paper.recovery import bind, identity as recovery_identity, launched, operation, require_held, serialized
 
 
 # A runner's CPU limit, not a reservation: CPU is not admitted. A pool's warm-up must finish within 45 s of T; with 0.5
@@ -487,6 +487,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
+        require_held(profile)
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},
               "universe_rule": membership["universe_rule"], "memory": memory, **asked}
@@ -572,8 +573,10 @@ def _seal(profile: db.LedgerProfile, paper_id: int, start_error: str | None, ask
     files = run_journal.capture(row, directory / "out", directory / "egress" / "egress.log", runner_log,
                             state.get("ExitCode") if state else None, start_failed=start_error is not None,
                             oom_killed=state is not None and oom_killed(profile, paper_id), asked=asked)
+    require_held(profile)
     with db.connect(profile, "writer") as conn:
         sealed = records.seal_paper_run(conn, paper_id, files)
+    require_held(profile, "written")  # the daemon's next seal collects what the run left
     _collect(profile, paper_id)
     return {"paper_id": paper_id, **sealed}
 
@@ -654,6 +657,7 @@ def resume(profile: db.LedgerProfile, market: dict, paper_id: int) -> dict:
     if attempts >= CRASH_RESTARTS:
         raise refuse("PAPER_RECOVERY_UNAVAILABLE", f"this source reached {CRASH_RESTARTS} recovery attempts per hour")
     # Record before Docker: failures before the runner can journal still consume an attempt.
+    require_held(profile)
     launched(directory, "resume")
     if not _running(named["egress"]):
         _checked("start", named["egress"])
@@ -698,6 +702,7 @@ def _stop_runner(profile: db.LedgerProfile, paper_id: int) -> None:
         except Refusal as exc:
             if not isinstance(exc.__cause__, subprocess.TimeoutExpired):
                 raise
+            require_held(profile, "written")  # the STOP file above
             _checked("stop", "--time", str(STOP_KILL_SECONDS), named["runner"],
                      timeout=STOP_KILL_SECONDS + DOCKER_SECONDS)
 

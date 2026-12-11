@@ -1,0 +1,1 @@
+- Paper (fix): a lifecycle operation (seal, resume, stop) checks that it still holds the Paper lifecycle lock before each step it cannot undo, and refuses `PAPER_LIFECYCLE_BUSY` when a ledger service restart released the lock with its session; before, it went on unguarded while another operation could take the lock (#5183).
