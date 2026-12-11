@@ -3,6 +3,7 @@ each minute that differs."""
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 import csv
 from datetime import datetime
@@ -116,6 +117,19 @@ def mark_rounding(compared: Iterable[Mapping], minute: int, cut: int, marks: Map
     return total
 
 
+def _firsts(items: list[tuple[int, int]]) -> tuple[list[int], list[tuple[int, ...]]]:
+    """Rows by fill time ([(fill ns, position)]) and, for each prefix, its first LISTED positions: the rows filled by
+    a cut, found by one bisection, so that a differing minute reads no other row (#5082)."""
+    items.sort()
+    first: tuple[int, ...] = ()
+    firsts = [first]
+    for _, position in items:
+        if len(first) < LISTED or position < first[-1]:
+            first = tuple(sorted((*first, position)))[:LISTED]
+        firsts.append(first)
+    return [fill for fill, _ in items], firsts
+
+
 def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[int, Decimal],
                        compared: list[dict] | None, taken: Mapping[int, int],
                        paused: Iterable[tuple[int, int]] = (), marks: Mapping[str, Mapping[int, Decimal]] | None = None,
@@ -137,25 +151,33 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
     minute's end), before the minute's bar reached its source: the fills that bar caused fall in the next minute (audit
     runs 52 to 54, 2026-11-15: a BTC entry's commission and its open profit to the minute's MARK close, 0.10 to 0.12
     USDT)."""
+    names: list[str] = []
+    sides: tuple[list[tuple[int, int]], ...] = ([], [])  # rows of differing groups by each side's fill
+    same: list[tuple[int, int, int]] = []  # rows of agreeing groups filled on both sides: (run, replay, position)
+    for group in compared or []:
+        for row in group["orders"]:
+            fills = [((row[side] or {}).get("fill") or {}).get("ts_ns") for side in ("run", "replay")]
+            names.append((row["run"] or row["replay"])["order"])
+            if group["class"] != "same":
+                for fill, rows in zip(fills, sides, strict=True):
+                    if fill is not None:
+                        rows.append((fill, len(names) - 1))
+            elif fills[0] is not None and fills[1] is not None:
+                same.append((fills[0], fills[1], len(names) - 1))
+    (run_fills, run_firsts), (replay_fills, replay_firsts) = map(_firsts, sides)
+    same.sort()
+    reach = max((abs(a - b) for a, b, _ in same), default=0)  # an agreeing row's fills lie this close at most
     found = []
     for minute, value in run_equity:
         if minute not in replayed or abs(value - replayed[minute]) <= metrics.MONEY:
             continue
         run_cut, replay_cut = taken.get(minute, minute + MINUTE_NS), minute + MINUTE_NS - MILLISECOND_NS
-        differ: list[str] = []
-        timing: list[str] = []
-        for group in compared or []:
-            for row in group["orders"]:
-                run_fill = ((row["run"] or {}).get("fill") or {}).get("ts_ns")
-                replay_fill = ((row["replay"] or {}).get("fill") or {}).get("ts_ns")
-                name = (row["run"] or row["replay"])["order"]
-                if group["class"] != "same":
-                    if (run_fill is not None and run_fill <= run_cut) or (
-                            replay_fill is not None and replay_fill <= replay_cut):
-                        differ.append(name)
-                elif run_fill is not None and replay_fill is not None and (
-                        (run_fill <= run_cut) != (replay_fill <= replay_cut)):
-                    timing.append(name)
+        differ = [names[i] for i in sorted({*run_firsts[bisect_right(run_fills, run_cut)],
+                                            *replay_firsts[bisect_right(replay_fills, replay_cut)]})[:LISTED]]
+        low, high = (bisect_right(same, cut, key=lambda item: item[0]) for cut in
+                     (min(run_cut, replay_cut - reach), max(run_cut, replay_cut + reach)))
+        timing = [names[i] for i in sorted(i for a, b, i in same[low:high]
+                                           if (a <= run_cut) != (b <= replay_cut))[:LISTED]]
         down = any(minute <= resume and minute + MINUTE_NS > pause for pause, resume in paused)
         cause, orders = (("orders_differ", differ) if differ else ("fill_timing", timing) if timing
                          else ("held", []) if down else ("unexplained", []))
