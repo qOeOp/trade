@@ -20,6 +20,7 @@ from nautilus_trader.model import (
     Bar, BarType, CryptoPerpetual, Currency, InstrumentId, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId,
     Symbol, TraderId, Venue,
 )
+from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine.audit import audit
@@ -141,6 +142,16 @@ def audited_replay(output: Path, count: int = 12) -> dict:
         engine.add_data(data)
         engine.run()
         end = START + count * BAR_NS
+        # The Catalog the runner reads its bars from (engine.write_fill_volumes) and the last valuation its capital
+        # observer writes (engine.run.CapitalObserver); this engine has neither.
+        output.mkdir(parents=True, exist_ok=True)
+        ParquetDataCatalog(str(output.parent)).write_bars([item for item in data if isinstance(item, Bar)])
+        exposures = ExposureWriter(output / EXPOSURES)
+        mark = Price.from_str(FLAT[3])
+        for position in engine.cache.positions_open():
+            exposures.write((end - 1_000_000, str(position.id), str(position.notional_value(mark)),
+                             str(position.unrealized_pnl(mark)), str(position.realized_pnl)))
+        exposures.close()
         window = parse_window(utc_text(START), None, utc_text(end))
         observer = SimpleNamespace(timestamps=count, findings=[], lifecycle={}, carried=[])
         with contextlib.redirect_stdout(io.StringIO()):
@@ -149,7 +160,6 @@ def audited_replay(output: Path, count: int = 12) -> dict:
                                                     "catalog_path": output.parent}],
                                  {"market_day": "c" * 32, "engine_version": importlib.metadata.version("nautilus_trader")},
                                  window, ACCOUNT_CONTRACT, [], count)
-        ExposureWriter(output / EXPOSURES).close()  # the runner's observer writes it; this engine has none
         (output.parent / "input-coverage.json").write_text(json.dumps({
             "format": "execution-input-coverage-v1", "input_identity": {"market_day": "c" * 32},
             "effective_config": {"start": window.start, "trade_start": window.trade_start, "end": window.end},
