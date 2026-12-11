@@ -59,8 +59,8 @@ def rules_of(source: bytes) -> str:
     """A strategy source's rules: its syntax tree without docstrings (the duty header included) and with every
     number literal, every number spelled as a call's string argument (`Decimal("0.07")`), and arithmetic over number
     literals only, read as one placeholder. Two sources of equal rules differ only in such numbers: a change between
-    them is a retune (research-round). A rule written as another string, a flag or a new name is a rule; a sizing
-    change written as code reads as a rule change."""
+    them is a retune (research-round). A rule written as another string, a flag or a new name is a rule here; a sizing
+    change written as code reads as one, and `iteration` reads it as a retune when its runs trade its parent's path."""
     tree = ast.parse(source)
     for node in ast.walk(tree):
         body = getattr(node, "body", None)
@@ -144,9 +144,9 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
     """What the line's search has repeated or left alone, at the commit `conn` reads (research-round's counts):
 
     - `retunes`: per core with a retune on the line, as {core, count, registrations}: the line's registrations
-      (retries left out) whose every grid candidate is a retune of its parent (rules_of equal) with that core (the
-      nearest ancestor whose change is no retune; a root is a core). A sizing change written as code reads as a rule
-      change, so a count is a floor.
+      (retries left out) whose every grid candidate is a retune of its parent with that core (the nearest ancestor
+      whose change is no retune; a root is a core). A retune changes only numbers (rules_of equal) or trades its
+      parent's path (same_path: a sizing change written as code).
     - `gap` (_gap_reading): the recommended candidate's gap and `runs_without_narrowing`, after
       `approach_changed_through` (the newest trial a `Change of approach.` priority judgment names, superseded ones
       included).
@@ -158,7 +158,7 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
 
     Candidate, registration and subject rows are read once; sources only of the grid candidates and their ancestors up
     to their cores, the recommended candidate and each registration's first grid candidate's parent, each parsed
-    once."""
+    once; cycles only of runs whose summaries match, of a candidate whose rules differ from its parent's."""
     line_id = record["line_id"]
     names, parent_of = {}, {}
     for row in conn.dicts("SELECT strategy_id, revision, source_sha256, parent_source_sha256 FROM candidate"):
@@ -188,12 +188,52 @@ def iteration(conn: db.LedgerConnection, record: Mapping, recommended: str | Non
             parsed[sha] = rules_of(texts[sha])
         return parsed[sha]
 
+    runs_of: dict[str, list[dict]] = {}
+    cycles_of: dict[int, list[tuple]] = {}
+
+    def load_runs(shas: Iterable[str | None]) -> None:
+        """Each passed research run of `shas`: its inputs, window and configuration (`key`), and its cycles' count,
+        first and last opening and their sum in seconds (`summary`), so only runs that may match read their cycles."""
+        wanted = sorted({sha for sha in shas if sha is not None} - runs_of.keys())
+        runs_of.update((sha, []) for sha in wanted)
+        found = conn.rows_in("SELECT t.trial_id, t.source_sha256, t.export_sha256, t.comparable_config_sha256, "
+                             "t.execution, t.trade_start, t.trade_end FROM trial t JOIN run r ON r.trial_id = "
+                             "t.trial_id WHERE t.purpose = 'research' AND r.status = 'passed' AND t.source_sha256 "
+                             "IN ()", wanted, dicts=True)
+        summaries = {row[0]: tuple(row[1:]) for row in conn.rows_in(
+            "SELECT trial_id, COUNT(*), MIN(ts_opened_ns), MAX(ts_opened_ns), SUM(ts_opened_ns DIV 1000000000) FROM "
+            "run_cycle WHERE trial_id IN () GROUP BY trial_id", [row["trial_id"] for row in found])}
+        for row in found:
+            runs_of[row["source_sha256"]].append({
+                "trial_id": row["trial_id"], "summary": summaries.get(row["trial_id"]),
+                "key": (row["export_sha256"], row["comparable_config_sha256"], row["execution"], row["trade_start"],
+                        row["trade_end"])})
+
+    def cycles(trial_id: int) -> list[tuple]:
+        if trial_id not in cycles_of:
+            cycles_of[trial_id] = [tuple(row) for row in conn.rows(
+                "SELECT instrument_id, side, ts_opened_ns, ts_closed_ns FROM run_cycle WHERE trial_id = %s ORDER BY "
+                "seq", (trial_id,))]
+        return cycles_of[trial_id]
+
+    def same_path(sha: str, parent: str) -> bool:
+        """Whether a passed research run of `sha` trades the cycles (contract, side, opened, closed) of one of
+        `parent` on the same inputs, window and configuration: what changed in its source sized the trades and
+        changed none of them."""
+        load_runs([sha, parent])
+        return any(mine["summary"] is not None and mine["key"] == theirs["key"] and mine["summary"] == theirs["summary"]
+                   and cycles(mine["trial_id"]) == cycles(theirs["trial_id"])
+                   for mine in runs_of[sha] for theirs in runs_of[parent])
+
     def retune(sha: str) -> bool:
-        return parent_of[sha] is not None and rules(sha) == rules(parent_of[sha])
+        parent = parent_of[sha]
+        return parent is not None and (rules(sha) == rules(parent) or same_path(sha, parent))
 
     frontier = {sha for item in registrations.values() for sha in item["grid"]}
-    while frontier:  # walk each grid candidate up its retunes, reading each level's sources at once
+    while frontier:  # walk each grid candidate up its retunes, reading each level's sources and runs at once
         load([*frontier, *(parent_of[sha] for sha in frontier)])
+        differ = [sha for sha in frontier if parent_of[sha] is not None and rules(sha) != rules(parent_of[sha])]
+        load_runs([*differ, *(parent_of[sha] for sha in differ)])
         frontier = {parent_of[sha] for sha in frontier if retune(sha)}
 
     def core_of(sha: str) -> str:
