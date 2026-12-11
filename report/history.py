@@ -28,7 +28,9 @@ run and every passed history run, which the risk budget reads.
 A verdict needs every reading it is defined on (20261114-12, user 2026-11-15): a whole veto year whose run is
 invalid or missing, or has no daily returns, a part veto year without a passed run (20261120-01, user
 2026-11-21: an audit failure in it is not left out), a control without a run, or a holdout without a countable
-reading leaves the combined verdict undecided, and the summary's `missing` names each. A veto year the test
+reading leaves the combined verdict undecided, and the summary's `missing` names each; so does a rule that cannot
+read: no Sharpe bound on the pooled series (flat, as a candidate that never traded, or short) or no drawdown limit
+(a development run too short to draw paths from). A veto year the test
 plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading. A
@@ -211,6 +213,14 @@ def sharpe_upper(returns: Sequence[float]) -> float | None:
     return float(np.quantile(ratio * math.sqrt(365), 1 - ALPHA))
 
 
+def _steady(returns: Sequence[float]) -> float | None:
+    """The one daily return of a series of two blocks of days or more that never varies, when it is not zero: a
+    steady gain or loss has no spread to bound its Sharpe ratio by (sharpe_upper None), but its sign decides the
+    Sharpe rule. None otherwise (a varying, short or all-zero series)."""
+    values = np.asarray(returns, dtype=float)
+    return float(values[0]) if len(values) >= 2 * BLOCK_DAYS and np.ptp(values) == 0 and values[0] != 0 else None
+
+
 def drawdown_limit(development: Sequence[float], days: int) -> float | None:
     """The SURPRISE quantile of the daily-close maximum drawdowns (comparison.max_drawdown) of RESAMPLES paths of
     `days` days, circular blocks (BLOCK_DAYS) drawn from the `development` daily returns less their mean, on a stream
@@ -237,7 +247,7 @@ def _falsification(segments: list[tuple[str, list[float]]], development: Sequenc
     """Both rules on the read `segments` ((label, daily returns): whole veto years and the countable holdout): each
     segment's daily-close drawdown against its drawdown_limit (`surprise` when above) and, when the readings are
     `whole` (nothing missing), the Sharpe upper bound of the pooled days and its power (else None: a missing segment
-    could move it). `falsified_by` names the rules that hold; `false_falsification_at_most` bounds the chance a
+    could move it); a steady loss (_steady) falsifies by the Sharpe rule too. `falsified_by` names the rules that hold; `false_falsification_at_most` bounds the chance a
     candidate is falsified wrongly: ALPHA for the Sharpe rule plus 1 - SURPRISE per segment for the drawdown rule (a
     union bound)."""
     drawdowns = []
@@ -248,9 +258,10 @@ def _falsification(segments: list[tuple[str, list[float]]], development: Sequenc
                           "surprise": limit is not None and drawn > limit})
     pooled = [value for _, values in segments for value in values]
     upper = sharpe_upper(pooled) if whole else None
+    steady = _steady(pooled) if whole else None
     return {"sharpe_upper": upper, "days": len(pooled) if whole else None,
             "power": power(len(pooled)) if whole and pooled else None, "drawdowns": drawdowns,
-            "falsified_by": [*(["sharpe"] if upper is not None and upper < 0 else []),
+            "falsified_by": [*(["sharpe"] if (upper is not None and upper < 0) or (steady or 0) < 0 else []),
                              *(f"drawdown {item['segment']}" for item in drawdowns if item["surprise"])],
             "false_falsification_at_most": min(1.0, ALPHA + len(drawdowns) * (1 - SURPRISE))}
 
@@ -309,7 +320,10 @@ def _summary(cells: list[dict], returns: Mapping[int, list[float]], development:
              planned: Iterable[str], uncovered: Iterable[str] = ()) -> dict:
     """The falsification readings and the verdict (`planned`: the veto years the test plans, _veto; `development`:
     the research run's cell, whose daily returns the drawdown rule draws from). `missing` names what the verdict
-    lacks, in the order veto years, `control` (no control run: `control` False), `holdout`. `state` is `falsified`,
+    lacks, in the order veto years, `control` (no control run: `control` False), `holdout`, then the rules that could
+    not read: `sharpe` (with every segment read, no bound: an all-zero or short pooled series, such as a candidate
+    that never traded outside development; a steady gain or loss is read by its sign, _steady) and `development` (no drawdown limit: a development run of fewer than two
+    blocks of daily returns); a rule that cannot read never leaves a candidate unfalsified. `state` is `falsified`,
     `unfalsified` or `undecided`, a three-valued `or` of the rules (#3895, owner 2026-11-29): with a reading missing,
     a drawdown surprise on a segment read still falsifies (judged_on the parts it was found in: `veto`, `holdout` or
     both), since no missing reading can undo it; but not without a control run, which may yet void the row
@@ -324,6 +338,9 @@ def _summary(cells: list[dict], returns: Mapping[int, list[float]], development:
     segments = [*((f"veto {cell['label']}", returns[cell["trial_id"]]) for cell in years),
                 *([("holdout", returns[held["trial_id"]])] if held is not None else [])]
     found = _falsification(segments, returns.get(development["trial_id"], []), not missing)
+    pooled = [value for _, values in segments for value in values]
+    missing += [*(["sharpe"] if not missing and found["sharpe_upper"] is None and _steady(pooled) is None else []),
+                *(["development"] if any(item["limit"] is None for item in found["drawdowns"]) else [])]
     surprised = [part for part in ("veto", "holdout")
                  if any(item["surprise"] and item["segment"].startswith(part) for item in found["drawdowns"])]
     if missing and surprised and control:

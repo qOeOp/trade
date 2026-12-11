@@ -90,7 +90,7 @@ const Verdict = ({ state, tip: why }: { state: HistorySummary["state"]; tip: Rea
 );
 
 /** A row's summary as the command gives it: the veto years' counts and readings, the two falsification rules (the
- *  pooled Sharpe upper bound and the drawdown surprises), the Sharpe rule's power, the verdict, and, on every row with a
+ *  pooled Sharpe upper bound and the drawdown surprises), the Sharpe rule's false-alarm rate at a true Sharpe ratio of 1, the verdict, and, on every row with a
  *  reading, its holdout's Sharpe deflated at the line's participant count and, after a slash, at that count plus the
  *  line's earlier searches of the holdout. */
 function Summary({ row, line }: { row: HistoryRow; line: HistoryLine }) {
@@ -195,7 +195,7 @@ export function HistoryPage() {
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
           <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · warning mark: a drawdown surprise${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year still joins both rules)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
             + "The test only falsifies: a candidate is falsified when the 95% upper bound of the Sharpe ratio pooled over the whole veto years and the holdout is below zero (Sharpe UB), or when a segment draws down deeper than 99% of same-length paths drawn from its development run (DD surprise). "
-            + "False alarm: how often the Sharpe rule would falsify a strategy with a true annual Sharpe ratio of 1 over these days (lower is better; the rule's power). It tests, it does not validate, and picking by it is a choice among the participants."
+            + "False alarm: how often the Sharpe rule would falsify a strategy with a true annual Sharpe ratio of 1 over these days (lower is better; at a true ratio of 0 it is 5%, the rule's size). It tests, it does not validate, and picking by it is a choice among the participants."
             + (history ? ` ${history.falsification.limitation}` : "")} />
         </span>
       </div>

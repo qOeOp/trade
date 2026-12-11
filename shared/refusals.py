@@ -270,7 +270,10 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "HISTORY_UNDECIDED": ("Supply what the message names: `line history` for the candidate's open line (it resumes "
                           "where it stopped) or the economic evidence of its research run; then "
                           "read `research history` and pick a candidate it decided. A candidate without a passed "
-                          "research run before its line's first history trial is no participant: no test decides it.",),
+                          "research run before its line's first history trial is no participant: no test decides it. "
+                          "`sharpe` (an all-zero or short pooled series, such as a candidate that never traded outside "
+                          "development) or `development` (a development run too short to draw paths from) names a "
+                          "rule that cannot read: no rerun decides that candidate.",),
     "DESIGN_INVALID": ("Declare method, block_days, resamples, inner_resamples, seed, alpha, minimum_effect and "
                        "design_reason.",),
     "RETRY_NOT_ALLOWED": ("Retry only attempts whose replay was captured without a run, invalid or without "

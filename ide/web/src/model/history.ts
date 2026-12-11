@@ -52,10 +52,12 @@ export const priorGroups = (line: HistoryLine): string[] =>
   (line.holdout_prior_trials?.by_line ?? []).map((g) => `${g.line ?? "no line"}, ${g.purpose}: ${g.trials} ${g.trials === 1 ? "trial" : "trials"}`);
 
 /** A summary's `missing` in words, in the API's order: "veto 2022" is the 2022 veto year, the others the control run and
- *  a countable holdout; a name this page does not know is shown as it came. */
+ *  a countable holdout, then a rule that could not read (`sharpe`, `development`); a name this page does not know is
+ *  shown as it came. */
 export const missingWords = (missing: readonly string[] | undefined): string[] =>
   (missing ?? []).map((m) => m.startsWith("veto ") ? `the ${m.slice(5)} veto year` : m === "control" ? "the control run"
-    : m === "holdout" ? "a countable holdout" : m);
+    : m === "holdout" ? "a countable holdout" : m === "sharpe" ? "a Sharpe bound (the pooled series is all zero or short)"
+    : m === "development" ? "a drawdown limit (the development run is too short)" : m);
 /** The veto years among `missing`, as "the 2022 veto year". */
 export const missingYears = (missing: readonly string[] | undefined): string[] => missingWords((missing ?? []).filter((m) => m.startsWith("veto ")));
 /** "a", "a and b", "a, b and c". */
@@ -82,7 +84,7 @@ export function drawdownTip(s: HistorySummary): string {
 export function sharpeTip(s: HistorySummary): string {
   const f = s.falsification;
   if (f.sharpe_upper == null) return f.days == null ? "Not read: the Sharpe rule pools every whole veto year and the holdout, so it waits for each reading"
-    : "No bound: fewer than two blocks of days, or a flat series";
+    : "No bound: fewer than two blocks of days, or a series that never varies (a steady gain or loss is read by its sign)";
   return `The one-sided 95% upper bound of the annual Sharpe ratio over ${f.days} pooled days of the whole veto years and the holdout (block bootstrap): ${f.sharpe_upper < 0 ? "below zero, so falsified" : "not below zero"}`;
 }
 

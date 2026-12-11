@@ -204,6 +204,18 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(found["falsification"]["falsified_by"], ["drawdown veto 2020"])
         self.assertGreater(found["falsification"]["sharpe_upper"], 0, "the pooled days alone would not falsify it")
 
+    def test_a_rule_that_cannot_read_leaves_the_verdict_undecided(self):
+        flat = [0.0] * 365  # a candidate that never traded outside development
+        found = self.summary(self.cell("veto", flat), {**self.HOLDOUT, "returns": flat})
+        self.assertEqual(self.verdict(found), ("undecided", None, ["sharpe"]), "no Sharpe bound is no reading")
+        steady = self.summary(self.cell("veto", [0.001] * 365), {**self.HOLDOUT, "returns": [0.001] * 365})
+        self.assertEqual(self.verdict(steady), ("unfalsified", "veto and holdout", []), "a steady gain is read")
+        loss = self.summary(self.cell("veto", [-0.0001] * 365), {**self.HOLDOUT, "returns": [-0.0001] * 365})
+        self.assertEqual((self.verdict(loss), loss["falsification"]["falsified_by"]),
+                         (("falsified", "veto and holdout", []), ["sharpe"]), "a steady loss falsifies")
+        short = self.summary(self.cell("veto", GOOD), self.HOLDOUT, development=DEVELOPMENT[:10])
+        self.assertEqual(self.verdict(short), ("undecided", None, ["development"]), "no drawdown limit is no reading")
+
     def test_the_worst_mark_drawdown_observed_is_passed_through(self):
         found = self.summary(self.cell("veto", GOOD, drawdown=0.31), self.HOLDOUT)
         self.assertEqual((found["worst_mark_max_drawdown"], found["veto"]["worst_mark_max_drawdown"]), (0.31, 0.31))
