@@ -15,7 +15,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, coverage, files, quotes, sources, store, universe
+from market import aggtrades, coverage, files, instrument, quotes, sources, store, universe
 from shared.errors import Refusal
 from tests.market.directory import directory, forged, read, seed
 from tests.market.exchange import Exchange, day_ms, minutes, serving, two_sided_trades, MINUTE, DAY
@@ -310,6 +310,14 @@ class ImportQuotesTests(unittest.TestCase):
                                                   "include_quotes": True})
             self.assertEqual(without["pieces"][0]["counts"]["quote"], 0)
             self.assertEqual(with_quotes["pieces"][0]["counts"]["quote"], 5760)
+            # #5183: inferred terms hold no max_quantity, each quote's size: the stored quotes are refused, never
+            # dropped without a word (the run then read QUOTES_MISSING) or given an assumed size
+            inferred = {**instrument.terms(files.open_market(self.profile, "reader"), market_day, "BTCUSDT"),
+                        "terms_source": "inferred", "max_quantity": None}
+            with patch.object(export.instrument, "terms", return_value=inferred):
+                caught = assert_refused(self, "QUOTE_SIZE_UNKNOWN", export.export_episode,
+                                        {**job, "path": str(root / "inferred" / "BTCUSDT"), "include_quotes": True})
+            self.assertIn("BTCUSDT-PERP.BINANCE", caught.message)
             self.assertFalse((root / "bars" / "BTCUSDT" / "data" / "quotes").exists())
             streams = []
             for name in ("bars", "quotes"):
