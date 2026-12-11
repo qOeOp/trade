@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 from nautilus_trader.model import FundingRateUpdate
 
 from engine.config import MINUTE_NS
+from engine.warmup_log import utc
 
 # The first estimate after a settlement carries its rate only when it comes right after it (2026-11-15 probes); one
 # a feed gap delays longer is the next window's (#5171). Binance lists a settlement in its funding-rate history
@@ -72,7 +73,8 @@ class Cadence:
                 found = [(stamp, before if rate is None and stamp == settled else rate) for stamp, rate in
                          published(update.instrument_id, settled, update.next_funding_ns, update.ts_event) or found]
             except (OSError, ValueError) as exc:  # the settlement still counts, at the last estimate before it
-                print(f"funding settlements of {update.instrument_id} after {settled} not read: {exc}",
+                print(f"Funding settlements of {update.instrument_id} after {utc(settled)} could not be read ({exc}); the "
+                      f"settlement counts at the last estimate before it.",
                       file=sys.stderr, flush=True)
         return self._updates(update, found)
 

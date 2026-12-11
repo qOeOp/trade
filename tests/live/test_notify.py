@@ -206,14 +206,16 @@ class Sending(Base):
         self.assertEqual(notify.view(self.root)["dropped"], 1)
         self.assertEqual(self.tick(retry_at + 1).calls, [])
         # Every attempt's text and outcome is in the control's log; the token never is.
-        started = ': "Live run run-a (example) started."'
-        self.assertEqual(self.logged[0], "Notice 2026-11-09T00:00:00+00:00 live "
-                                         f"run-a:running:run not sent (network): retried later{started}")
-        self.assertEqual([line.split(" ", 3)[3] for line in self.logged[-7:-4]], [
-            f"run-a:running:run sent{started}", 'run-b:running:run sent: "Live run run-b (example) started."',
-            'run-c:running:run not sent (http_4xx): retried later: "Live run run-c (example) started."'])
-        self.assertEqual(self.logged[-1].split(" ", 3)[3],
-                         'run-c:running:run refused by Telegram (http_4xx): "Live run run-c (example) started."')
+        # #5167: plain sentences, a labelled UTC time, the failure in words, no JSON and no internal key.
+        self.assertEqual(self.logged[0], "Telegram notice not sent at 2026-11-09 00:00:00 UTC (Telegram could not be "
+                                         "reached); it is tried again in 10 s (attempt 1): Live run run-a (example) started.")
+        self.assertEqual([line.split(": ", 1)[1] for line in self.logged[-7:-4]], [
+            "Live run run-a (example) started.", "Live run run-b (example) started.", "Live run run-c (example) started."])
+        self.assertIn("(Telegram answered HTTP 401); it is tried again in 10 s (attempt 1)", "\n".join(self.logged))
+        self.assertTrue(self.logged[-1].startswith("Telegram notice refused at "), self.logged[-1])
+        self.assertIn("(Telegram answered HTTP 400); it is dropped, not tried again: Live run run-c (example) started.",
+                      self.logged[-1])
+        self.assertFalse(any('"' in line or "run-a:" in line for line in self.logged), self.logged)
         self.assertNotIn(TOKEN, "".join(self.logged))
 
     def test_daily_summary_comes_once_at_the_first_tick_of_the_utc_day_with_the_previous_days_fills(self):
