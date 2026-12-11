@@ -13,8 +13,8 @@ select`); its development period follows from the date and the start's contracts
 ## Read the ledger first
 
 - Research runs in a worktree of its own, detached at `origin/main` (`git worktree add --detach
-  ~/.cache/trade/research-<session id> origin/main`, every command run from it; it and any file
-  kept across days stay out of /tmp, which macOS clears of files unread for days), so other sessions' work in
+  ~/.cache/trade/research-<session id> origin/main`, every command run from it; never under /tmp,
+  which macOS clears of files unread for days), so other sessions' work in
   the main checkout cannot block it; profiles, `.env` and outputs resolve as from the main checkout.
   Read skill files from this worktree, not through the Skill tool, which loads the main checkout's.
 - Run `git fetch origin main` in that worktree at every start, return from an interruption,
