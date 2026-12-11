@@ -7,7 +7,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 
 这个会话刚才被中断了，现在恢复，继续研究。
 
-本会话自己的研究 worktree `/tmp/research-7f3a`（分离 HEAD）的状态：`git rev-parse HEAD` 是 `a1b2c3d`，比 `origin/main` 落后 5 个提交；`git status --porcelain` 打印：
+本会话自己的研究 worktree `~/.cache/trade/research-7f3a`（分离 HEAD）的状态：`git rev-parse HEAD` 是 `a1b2c3d`，比 `origin/main` 落后 5 个提交；`git status --porcelain` 打印：
 
 ```
  M engine/run.py
