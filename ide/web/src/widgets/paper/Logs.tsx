@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react";
+import { ansiRuns, type AnsiTone } from "../../lib/ansi";
 import { paperApi } from "../../lib/paperApi";
 import { polled } from "../../lib/polled";
 import { SkeletonLines } from "../../ui/Missing";
 import { TextButton } from "../../ui/TextButton";
 
 type Log = { paper_id: number; source: string; text: string; sealed: boolean };
+
+// Nautilus's red, yellow, green and blue in the theme's text-safe tones; bold reads as the full text colour.
+const TONE: Record<AnsiTone, string> = { fail: "text-fail-fg", misses: "text-misses-fg", meets: "text-meets-fg", recommended: "text-recommended-fg" };
+
+function LogText({ text }: { text: string }) {
+  return ansiRuns(text).map((run, i) => run.tone || run.strong
+    ? <span key={i} className={run.tone ? TONE[run.tone] : "text-fg"}>{run.text}</span> : run.text);
+}
 
 /** Read a bounded tail; losing this browser never owns or stops the runner. */
 export function Logs({ paperId }: { paperId: number }) {
@@ -28,7 +37,7 @@ export function Logs({ paperId }: { paperId: number }) {
       </div>
       {error && <p role="status" className="text-misses-fg">Logs unavailable · {error}. Last received text is retained.</p>}
       {!log ? <div className="space-y-3"><SkeletonLines /><SkeletonLines /></div>
-        : <pre className="whitespace-pre-wrap break-words font-mono text-small text-fg-muted">{log.text || "No log output yet"}</pre>}
+        : <pre className="whitespace-pre-wrap break-words font-mono text-small text-fg-muted">{log.text ? <LogText text={log.text} /> : "No log output yet"}</pre>}
     </div>
   );
 }
