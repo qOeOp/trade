@@ -8,12 +8,11 @@ import json
 import shutil
 import unittest
 
-from cli.replay_commands import replay_report
 from ledger import execution, metrics, problems
 from shared.errors import Refusal
 from registration import precheck
 from replay import entry, reproduce
-from report import status
+from report import single, status
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, SKIP
 from tests.replay.world import ReplayWorld
 from tests.helpers import refused
@@ -36,7 +35,7 @@ class PrecheckCacheTests(unittest.TestCase):
                                   ARGV, world.output(name))
 
     def report(self, trial_id, directory=None, regenerated=None, reproduction_trial=None):
-        return replay_report(self.world.profile, trial_id, str(directory) if directory else None, None, True,
+        return single.report(self.world.profile, trial_id, str(directory) if directory else None, None, True,
                              str(regenerated) if regenerated else None, reproduction_trial, True, True)
 
     def review(self, trial_id, verdict="passed"):
@@ -71,7 +70,7 @@ class PrecheckCacheTests(unittest.TestCase):
     def test_the_reviewer_directory_holds_the_technical_cache_and_no_economics(self):
         child = self.world.publish("reviewed")
         trial_id = self.checked(candidate=child["candidate"])["trial_id"]
-        written = replay_report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None,
+        written = single.report(self.world.profile, trial_id, str(self.world.output("original")), None, False, None,
                                 None, False, False, str(self.world.output("review")))
         directory = self.world.output("review")
         self.assertEqual(written["files"], sorted(path.name for path in directory.iterdir()))
@@ -85,9 +84,9 @@ class PrecheckCacheTests(unittest.TestCase):
         handed = "".join(path.read_text() for path in directory.iterdir())
         for economic in ("realized_pnl", "native_economics", "commission", "final_equity", "returns"):
             self.assertNotIn(economic, handed)
-        self.assertEqual(refused(replay_report, self.world.profile, trial_id, None, None, False, None, None, False,
+        self.assertEqual(refused(single.report, self.world.profile, trial_id, None, None, False, None, None, False,
                                  False, str(self.world.output("again"))).code, "USAGE_ERROR")
-        self.assertEqual(refused(replay_report, self.world.profile, trial_id, str(self.world.output("original")), None,
+        self.assertEqual(refused(single.report, self.world.profile, trial_id, str(self.world.output("original")), None,
                                  False, None, None, False, False, str(directory)).code, "PATH_EXISTS")
 
     def test_original_cache_rejects_modified_missing_extra_and_linked_reports(self):

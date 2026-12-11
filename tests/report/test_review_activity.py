@@ -7,7 +7,7 @@ import unittest
 from ledger import db, strategies
 from registration import availability, precheck, register, seams
 from replay import entry
-from report import runs
+from report import single
 from tests.ledger.dolt import BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, sha
 from tests.registration.world import RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld
@@ -51,7 +51,7 @@ class ReviewActivityTests(unittest.TestCase):
         run = entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
         self.assertEqual(run["status"], "passed")
         sealed_commit = db.head_commit(world.conn)
-        report = runs.run_report(world.profile, run["trial_id"])
+        report = single.report(world.profile, run["trial_id"])
         self.assertIsNotNone(report["headline"])
         with db.read_as_of(world.profile) as conn:
             value = availability.require(conn, {"trial_id": run["trial_id"]})

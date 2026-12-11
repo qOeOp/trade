@@ -25,7 +25,7 @@ from ledger import admin, execution, lines, strategies
 from market import lifecycle as market_lifecycle
 from registration import precheck
 from replay import entry, history, seams as replay_seams
-from report import graph, history as report_history, measures, runs, status
+from report import graph, history as report_history, measures, runs, single, status
 from runtime import container
 from runtime.container import STAGE_MEMORY_BYTES
 from tests.ledger.dolt import BINARY, MARKET_DAY, MARKET_DAYS, SKIP, product_bundle
@@ -457,7 +457,7 @@ class HistoryRunTests(unittest.TestCase):
         # 20261120-04: a sealed history run reads as a research run does, on the Runs page and in `replay report`,
         # and still enters no research comparison or ranking (the research_runs assertions below).
         control = cells["control"]["trial_id"]
-        report = runs.run_report(world.profile, control)
+        report = single.report(world.profile, control)
         self.assertEqual((report["availability"]["economic_evidence_available"], report["availability"]["reasons"]),
                          (True, []))
         self.assertIsNotNone(report["headline"], "its readings are not masked")

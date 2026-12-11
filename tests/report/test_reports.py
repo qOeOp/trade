@@ -12,13 +12,12 @@ import shutil
 import unittest
 from unittest import mock
 
-from cli.replay_commands import replay_report
 from ledger import db, metrics, strategies
 from shared.refusals import refuse
 from shared.errors import Refusal
 from registration import availability, duties, precheck, register
 from replay import entry, reproduce
-from report import candidates, comparison, graph, measures, runs, seams, status
+from report import candidates, comparison, graph, measures, runs, seams, single, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP
 from tests.registration.world import OUTCOMES, RUNNER_ARGV, RUNNER_WINDOW
 from tests.replay.world import ReplayWorld, registered_grid
@@ -138,12 +137,12 @@ class ReportTests(unittest.TestCase):
     def test_a_registered_run_reads_its_annual_return_with_the_declared_interval(self):
         with db.read_as_of(self.profile) as conn:
             found = comparison.annual_return_interval(conn, self.candidate["trial_id"])
-        point = runs.run_report(self.profile, self.candidate["trial_id"])["headline"]["annual_return"]["value"]
+        point = single.report(self.profile, self.candidate["trial_id"])["headline"]["annual_return"]["value"]
         self.assertLess(found["interval"][0], point)
         self.assertLess(point, found["interval"][1])
         self.assertEqual(found["coverage"], 0.95)
 
-        report = runs.run_report(self.profile, self.control["trial_id"])
+        report = single.report(self.profile, self.control["trial_id"])
         headline = report["headline"]
         self.assertAlmostEqual(headline["annual_return"]["value"], 1.000098 ** (365 / 31) - 1, places=12)
         self.assertEqual(headline["mark_max_drawdown"]["population"], "bars")
@@ -180,15 +179,15 @@ class ReportTests(unittest.TestCase):
         for slice_id, name in (("capital_scaled", "timing_term"), ("by_period", "residual_after_top5_days")):
             self.assertEqual(slices[slice_id][name]["definition_note"], measures.MEASURE_NOTES[name])
         self.assertEqual(report["availability"]["economic_evidence_available"], True)
-        bare = runs.run_report(self.profile, self.bare["trial_id"])
+        bare = single.report(self.profile, self.bare["trial_id"])
         self.assertEqual((bare["headline"], bare["slices"], bare["cost_basis"]), (None, None, None))
         self.assertEqual(bare["activity"]["real_fills"]["count"], 2, "diagnostics stay")
-        bad = runs.run_report(self.profile, self.bad["trial_id"])
+        bad = single.report(self.profile, self.bad["trial_id"])
         self.assertEqual((bad["status"], bad["headline"]), ("invalid", None))
         self.assertTrue(bad["failure_reasons"])
 
     def test_a_run_without_evidence_shows_no_money_in_its_activity_facts(self):
-        bare = runs.run_report(self.profile, self.bare["trial_id"])
+        bare = single.report(self.profile, self.bare["trial_id"])
         compounding = bare["activity"]["returns_compound_to_equity"]
         self.assertEqual(compounding, {"passed": True, "code": None})
         self.assertEqual(bare["activity"]["real_fills"], {"passed": True, "code": None, "count": 2})
@@ -202,16 +201,16 @@ class ReportTests(unittest.TestCase):
             before = conn.rows("SELECT to_commit FROM dolt_diff_run WHERE to_trial_id = %s AND diff_type = 'added'",
                                (self.candidate["trial_id"],))[0][0]
             parent = conn.rows("SELECT parent_hash FROM dolt_commit_ancestors WHERE commit_hash = %s", (before,))[0][0]
-        self.assertEqual(refused(runs.run_report, self.profile, self.candidate["trial_id"], parent).code, "UNKNOWN_RUN")
-        found = runs.run_report(self.profile, self.control["trial_id"], parent)
+        self.assertEqual(refused(single.report, self.profile, self.candidate["trial_id"], at=parent).code, "UNKNOWN_RUN")
+        found = single.report(self.profile, self.control["trial_id"], at=parent)
         self.assertEqual((found["ledger_commit"], str(found["market_day"])), (parent, MARKET_DAY),
                          "the market day the run read, where the IDE reads its bars")
-        self.assertEqual(refused(runs.run_report, self.profile, self.control["trial_id"], "no-such-tag").code,
+        self.assertEqual(refused(single.report, self.profile, self.control["trial_id"], at="no-such-tag").code,
                          "UNKNOWN_REF")
 
     def test_one_report_reads_one_ledger_version(self):
-        """CF-11: without --at, replay report resolves the head once and reads every part at that commit; the one
-        other head read is run_report's deliberate check that the run still has its evidence there."""
+        """CF-11: without --at, replay report resolves the head once and reads every part on that one pinned
+        connection; the one other head read is the deliberate check that the run still has its evidence there."""
         opened: list = []
         real = db.read_as_of
 
@@ -219,10 +218,10 @@ class ReportTests(unittest.TestCase):
             opened.append(at)
             return real(profile, at, *arguments, **options)
         with mock.patch.object(db, "read_as_of", side_effect=recording):
-            found = replay_report(self.profile, self.candidate["trial_id"], None, None, True, None, None, False, False)
+            found = single.report(self.profile, self.candidate["trial_id"], None, None, True, None, None, False, False)
         self.assertIsNotNone(found["annual_return_interval"])
         self.assertIn("tables", found)
-        self.assertEqual((opened[0], opened.count(None), set(opened) - {None}), (None, 2, {found["ledger_commit"]}))
+        self.assertEqual(opened, [None, None])
 
     def test_tables_give_the_cycles_and_series_and_native_detail_only_from_a_verified_reproduction(self):
         found = runs.tables(self.control["trial_id"], self.profile)
@@ -261,9 +260,9 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(detail["reproduction"])
         self.assertEqual(detail["positions"], stored["positions"])
         self.assertEqual(detail["null_reasons"], {"exposures": "NOT_REQUESTED: pass --exposures"})
-        shown = replay_report(self.profile, trial_id, str(directory), None, False, None, None, False, False)
+        shown = single.report(self.profile, trial_id, str(directory), None, False, None, None, False, False)
         self.assertEqual(len(shown["tables"]["fills"]), 2, "--directory alone reads the run's kept cache")
-        self.assertEqual(refused(replay_report, self.profile, trial_id, str(directory), None, True, str(directory),
+        self.assertEqual(refused(single.report, self.profile, trial_id, str(directory), None, True, str(directory),
                                  None, False, False).code, "USAGE_ERROR")
         for mode in ("changed", "missing", "extra"):
             clone = self.world.output(f"control-kept-{mode}")
@@ -309,7 +308,7 @@ class ReportTests(unittest.TestCase):
         found = explored["metrics"]
         self.assertTrue(found["exploration"])
         self.assertEqual(found["availability"]["unverified"], runs.UNVERIFIED)
-        sealed = runs.run_report(self.profile, self.control["trial_id"])
+        sealed = single.report(self.profile, self.control["trial_id"])
         self.assertEqual(found["headline"]["annual_return"]["value"], sealed["headline"]["annual_return"]["value"])
         self.assertIn(runs.UNVERIFIED, found["limitations"])
 
@@ -338,21 +337,21 @@ class ReportTests(unittest.TestCase):
                   "market_exposure": ("beta_basket", "alpha_basket"),
                   "by_regime": ("high_vol_days", "high_vol_mean_log", "high_vol_log_sum", "low_vol_days",
                                 "low_vol_mean_log", "low_vol_log_sum")}
-        single = {item["id"]: item["measures"] for item in runs.run_report(self.profile, self.control["trial_id"])["slices"]}
+        alone = {item["id"]: item["measures"] for item in single.report(self.profile, self.control["trial_id"])["slices"]}
         paired = comparison.compare(self.profile, self.child_registration, self.candidate["trial_id"])["attribution"]["slices"]
         for slice_id, names in basket.items():
             for name in names:
-                self.assertEqual(single[slice_id][name]["definition_note"], measures.BASKET_NOTE, name)
+                self.assertEqual(alone[slice_id][name]["definition_note"], measures.BASKET_NOTE, name)
                 self.assertEqual(paired[slice_id]["measures"][name]["definition_note"], measures.BASKET_NOTE, name)
         exposure = paired["market_exposure"]["measures"]
         for name in ("beta_basket", "alpha_basket"):
             self.assertEqual(exposure[name]["pairwise"]["definition_note"], measures.BASKET_NOTE, name)
-            self.assertIsNotNone(single["market_exposure"][name]["return_sum"], name)
+            self.assertIsNotNone(alone["market_exposure"][name]["return_sum"], name)
             self.assertIsNotNone(exposure[name]["pairwise"]["return_sum"], name)
         for name in ("beta_btc", "alpha_btc"):
-            self.assertNotIn("definition_note", single["market_exposure"][name], "BTC is not the basket")
+            self.assertNotIn("definition_note", alone["market_exposure"][name], "BTC is not the basket")
             self.assertNotIn("definition_note", exposure[name], "BTC is not the basket")
-            self.assertIsNotNone(single["market_exposure"][name]["return_sum"], name)
+            self.assertIsNotNone(alone["market_exposure"][name]["return_sum"], name)
             self.assertIsNotNone(exposure[name]["pairwise"]["return_sum"], name)
 
     def test_the_comparison_gives_the_test_attribution_pairs_and_predictions_in_one_entry(self):
@@ -526,7 +525,7 @@ class ReportTests(unittest.TestCase):
         listed = {item["trial_id"]: item for item in status.research_runs(self.profile)["runs"]}
         self.assertTrue(table)
         for row in table:
-            exposure = next(item["measures"] for item in runs.run_report(self.profile, row["trial_id"])["slices"]
+            exposure = next(item["measures"] for item in single.report(self.profile, row["trial_id"])["slices"]
                             if item["id"] == "market_exposure")
             for name in ("alpha_basket", "beta_basket"):
                 self.assertIsNotNone(exposure[name]["value"], name)

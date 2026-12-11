@@ -21,7 +21,7 @@ from ledger import db, evidence, judgments, lines, metrics, problems, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
-from report import candidates as report_candidates, correlation, iteration, measures, runs, seams, splits, status, testing
+from report import candidates as report_candidates, correlation, iteration, measures, seams, single, splits, status, testing
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, SOURCE, duty_line, market,
                                pinned, reviewed, source)
 from tests.registration.world import RUNNER_ARGV, World, capture as capture_fixture, config
@@ -370,7 +370,7 @@ class ComparisonTableTests(unittest.TestCase):
         self.assertEqual(table["candidates"], sorted(self.refs))
         self.assertEqual([item["trial_id"] for item in table["runs"]], [self.runs[ref]["trial_id"] for ref in self.refs])
         for item in table["runs"]:
-            report = runs.run_report(self.world.profile, item["trial_id"])
+            report = single.report(self.world.profile, item["trial_id"])
             measured_ = {**{name: value for item_ in report["slices"] for name, value in item_["measures"].items()},
                          **report["headline"]}
             self.assertEqual({name: item["measures"][name]["value"] for name in table["measures"]},
@@ -480,12 +480,12 @@ class ComparisonTableTests(unittest.TestCase):
         (apart,) = table["without_economic_evidence"]
         self.assertEqual((apart["candidate"], apart["trial_id"]), (second, trial_id))
         self.assertTrue(any(reason.startswith("SOURCE_REVIEW_FAILED") for reason in apart["reasons"]))
-        earlier = runs.run_report(self.world.profile, trial_id, before)
+        earlier = single.report(self.world.profile, trial_id, at=before)
         self.assertIsNotNone(earlier["headline"], "the historical reading stays readable")
         self.assertTrue(any("at the research head" in item and "SOURCE_REVIEW_FAILED" in item
                             for item in earlier["limitations"]))
         self.assertFalse(any("at the research head" in item
-                             for item in runs.run_report(self.world.profile, self.runs[first]["trial_id"], before)
+                             for item in single.report(self.world.profile, self.runs[first]["trial_id"], at=before)
                              ["limitations"]), "a run the head still qualifies carries no such note")
 
     def test_zz_the_full_state_and_the_runs_behind_read_their_runs_together(self):
@@ -710,7 +710,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.assertNotEqual(rows[first]["group"], rows[third]["group"])
         self.assertEqual({group["image_digest"] for group in listed["groups"]}, {IDENTITY["image_digest"], OTHER_DIGEST})
         for item in listed["runs"]:
-            headline = runs.run_report(self.world.profile, item["trial_id"])["headline"]
+            headline = single.report(self.world.profile, item["trial_id"])["headline"]
             self.assertEqual({key: item["measures"][key] for key in headline},
                              {key: value["value"] for key, value in headline.items()}, "the report's own values")
         for by, descending in (("sharpe_365", True), ("mark_max_drawdown", False)):
