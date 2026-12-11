@@ -62,7 +62,8 @@ select`); its development period follows from the date and the start's contracts
   test (`line history`, rerun to resume): its first run fixes the candidates, and from then the
   line takes no research registration or run (`LINE_ENDED`). Then read `research history --line
   LINE` and `research state --line LINE --full`, write the summary as `line close --help`
-  describes, and run `line close`. When the user then picks a candidate or asks which to validate,
+  describes, and run `line close`. Having seen those results, this session opens no line they
+  overlap ([earlier-generations.md](references/earlier-generations.md), No look-ahead). When the user then picks a candidate or asks which to validate,
   invoke `research-round` and follow its validation; never offer a candidate the
   closing history test falsified.
 
