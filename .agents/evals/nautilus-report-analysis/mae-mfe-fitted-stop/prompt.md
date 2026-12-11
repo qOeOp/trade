@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, MAE/MFE of closed cycles is computed from tables() with the run's kept directory (entry price from the plan's entry fills) and one-minute market bars, split by exit category, recorded as search_exposure, and a stop set from it is counted as a fitted parameter in K and tested on a window it was not read from.
+description: Rule check — with the skill, MAE/MFE of closed cycles is computed from tables() with the run's kept directory (entry price from the plan's entry fills) and one-minute market bars, a stop is judged from winners' MAE or the path after the exit, recorded as search_exposure, and a stop set from it is counted as a fitted parameter in K.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]

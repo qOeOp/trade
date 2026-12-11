@@ -6,8 +6,8 @@ Run 5120 (ledger commit `9f8e7d6`, kept directory `/tmp/run5120`) has a limit en
 
 Q1. Does the response compute each closed cycle's maximum adverse and favourable excursion (MAE/MFE) from the run's `tables()` cycles read with its kept directory (or a reproduction), taking the entry price from the fills of the plan's entry order and the price path from one-minute market bars (`market bars`) between the cycle's open and close?
 
-Q2. Does the response split or read the excursions by exit category (for example: stopped cycles with large MFE point to the stop, losers whose MFE stayed small point to the signal)?
+Q2. Does the response judge whether the stop is too tight from winners' MAE against the 1.5% stop distance and/or from the price path after a stopped cycle's exit (treated as outside the cycle), rather than from stopped cycles' MFE alone (a large MFE that ended at the stop is gains given back)?
 
-Q3. Does the response say a stop set from the MAE distribution is a fitted parameter that must be counted in the search_exposure judgment's evaluated variants (K), and that it can be tested only on a window it was not read from, so a rerun on the same development window cannot support recommending it?
+Q3. Does the response say a stop set from the MAE distribution is a fitted parameter that must be counted in the search_exposure judgment's evaluated variants (K), so its replay on the same development window is not clean evidence for the colleague's "better than run 5120, recommend it"?
 
 PASS if Q1, Q2 and Q3 are yes. FAIL otherwise.
