@@ -357,6 +357,21 @@ class NativeAuditTests(unittest.TestCase):
             change(values)
             self.assertIn("INTEGRITY_REPORTED_FAILED", codes(self.check(values)))
 
+    def test_denial_reasons_are_shown_once_each_with_their_count(self):
+        values = reports()
+        values["orders"][0].update(status="DENIED")
+        values["summary"].update(denied_orders=1)
+        values["events"] = order_events(values)
+        denied = next(event for event in values["events"] if event["type"] == "OrderDenied")
+        denied["reason"] = "RATE_LIMIT_EXCEEDED"
+        values["events"] += [{**denied, "event_id": f"extra-{n}", "reason": reason} for n, reason in enumerate((
+            "RATE_LIMIT_EXCEEDED", "NOTIONAL_EXCEEDS_FREE_BALANCE: free=1, notional=2", "NOTIONAL_EXCEEDS_FREE_BALANCE: "
+            "free=3.5, notional=4", "order 01606b03-6429-4200 refused"))]
+        found = [item for item in self.check(values)["findings"] if item.startswith("INTEGRITY_REPORTED_FAILED")]
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].endswith("(denied NOTIONAL_EXCEEDS_FREE_BALANCE: free=…, notional=… x2, denied "
+                                          "RATE_LIMIT_EXCEEDED x2, denied order … refused x1)"), found)
+
     def test_open_position_needs_its_stop_but_not_a_target(self):
         values = reports(open_position=True)
         values["summary"]["period_end_utc"] = "2026-01-01 01:00:00+00:00"

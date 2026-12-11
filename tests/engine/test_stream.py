@@ -939,6 +939,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(len(late), 5, result["findings"])  # five entries, one finding per order
         self.assertTrue(all("created at" in item for item in late))
         self.assertTrue(summary["integrity_findings"][0].startswith("ORDERS_DENIED_OR_REJECTED"))
+        self.assertIn("(rejected Market CCCUSDT-E1-PERP.BINANCE is CLOSED, cannot accept order … x", summary["integrity_findings"][0])
 
 
     def holes(self, gap_minutes: int) -> tuple[dict, BaseException | None]:
