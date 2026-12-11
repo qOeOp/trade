@@ -1,0 +1,1 @@
+- Registration (fix): `registration add` refuses a body that declares a comparison design without a control run (REGISTRATION_INVALID), a prediction without a slice that names a measure, and a prediction without a slice for a duty a catalogue slice measures (PREDICTION_INVALID); both are checked when a registration is written, not when a stored one is bound to a replay (#5183).

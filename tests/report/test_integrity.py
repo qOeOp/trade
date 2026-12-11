@@ -164,7 +164,7 @@ class IntegrityTests(unittest.TestCase):
         self.assertEqual(sorted(loads), sorted([trial_id, control]))
 
     def test_2_each_out_of_sample_member_is_tested_by_its_own_registered_design(self):
-        registered = self.world.plan(self.registrations["base"])["comparison"]
+        registered = self.world.plan(self.registrations["a"])["comparison"]
         designs = [{**registered, "seed": 3}, {**registered, "seed": 29, "block_days": 3}]
         first = self.out_of_sample("a", designs[0], "v:a", bind=True)
         self.out_of_sample("b", designs[1], "v:b", bind=True)
@@ -194,7 +194,7 @@ class IntegrityTests(unittest.TestCase):
         """A third registration of the same window that nothing binds, and a member whose bootstrap
         gives no p: the one observed p = 0.02 is corrected with m = 3 to 0.06, the family reads
         provisional and the limitation names the two members without a p."""
-        self.out_of_sample("ab", self.world.plan(self.registrations["base"])["comparison"], "v:ab", bind=False)
+        self.out_of_sample("ab", self.world.plan(self.registrations["a"])["comparison"], "v:ab", bind=False)
         ids = {op: registration_id for registration_id, op in self.world.service.sql(
             self.profile, "SELECT registration_id, op_id FROM validation_registration WHERE op_id IN ('v:a', 'v:b', "
                           "'v:ab')")}

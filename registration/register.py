@@ -71,8 +71,9 @@ def plan_schema() -> dict:
             "prediction": {
                 "description": "The falsifiable prediction: mechanism lists, for each changed duty, at least one "
                                "{slice, measure, direction (up or down), duty, reason} on the measure catalogue "
-                               "(slice null with a reason when no slice measures the duty); outcomes gives one "
-                               "next step for each of improved, not_significant, loss, zero_activity and invalid.",
+                               "(slice and measure null, with a reason, only when no catalogue slice measures the "
+                               "duty); outcomes gives one next step for each of improved, not_significant, loss, "
+                               "zero_activity and invalid.",
                 "type": "object", "required": ["mechanism", "outcomes"], "additionalProperties": False,
                 "properties": {
                     "mechanism": {"type": "array", "items": {
@@ -108,7 +109,7 @@ def plan_schema() -> dict:
             "comparison": {"description": "The declared paired test of the annual return against the control: "
                                           "method, block_days, resamples, inner_resamples, seed, alpha, "
                                           "minimum_effect and design_reason (values are uncalibrated examples, "
-                                          "locked with the registration); null when control_trial_id is null.",
+                                          "locked with the registration); null exactly when control_trial_id is null.",
                            "type": ["object", "null"]},
             "grid": {"description": "One to five published candidates (strategy_id@revision) with one parent and one "
                                     "published difference: the change this registration tests.",
@@ -490,6 +491,13 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     points, parent, _ = _check_plan(conn, plan)
     _check_sources(conn, plan["body"], given)
     chain = _retry_chain(conn, plan.get("retry_of"))
+    # Checked when a registration is written, except a rebuild of stored declarations (_runtime_transition keeps
+    # them fixed): a stored one is not judged again at binding or rebuild.
+    if not binding and not any(plan["body"] == prior["body"] and plan["comparison"] == prior["comparison"]
+                               for prior in chain):
+        if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
+            raise _invalid("a comparison design needs a control run to compare with", "comparison")
+        duties.check_slices(plan["body"])
     _check_lineage(conn, plan, parent, None if before_export else execution, binding)
     _check_window(execution, line)
     precheck.code_digests(conn, precheck.failed_sources(conn) | {point["source_sha256"] for point in points})  # one read

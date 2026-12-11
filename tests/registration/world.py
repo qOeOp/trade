@@ -284,6 +284,8 @@ class World:
                 "grid": list(grid), "conditions": "the full pool in the development window",
                 "prechecks": dict(reviews)}
         body.update(overrides)
+        if "comparison" not in overrides and body["control_trial_id"] is None:
+            body["comparison"] = None  # a design only with a control run
         return body
 
     def register(self, body: dict, **kwargs) -> dict:

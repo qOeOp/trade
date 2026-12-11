@@ -156,6 +156,8 @@ class CommandTests(unittest.TestCase):
                 "sources": [], "comparison": dict(DESIGN),
                 "grid": [ref], "conditions": "one contract, the development window", "prechecks": {ref: review}}
         body.update(overrides)
+        if "comparison" not in overrides and body["control_trial_id"] is None:
+            body["comparison"] = None  # a design only with a control run
         return body
 
     def prechecked(self, ref: str, name: str) -> int:
@@ -377,8 +379,8 @@ class CommandTests(unittest.TestCase):
                         "--difference", "widen the stop")
         self.assertEqual((child["candidate"], child["parent"]), ("fixture@2", "fixture@1"))
         child_review = self.prechecked("fixture@2", "child")
-        mechanism = [{"slice": None, "measure": None, "direction": "up", "duty": "F3",
-                      "reason": "no slice measures the stop"}]
+        mechanism = [{"slice": "trade_structure", "measure": "win_rate", "direction": "up", "duty": "F3",
+                      "reason": "a wider stop is hit less often"}]
         child_body = self.body("fixture@2", child_review, control_trial_id=ran["trial_id"],
                                changed_duties=["F3"],
                                prediction={"mechanism": mechanism, "outcomes": dict(OUTCOMES)},
