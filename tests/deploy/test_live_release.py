@@ -15,9 +15,10 @@ from unittest.mock import Mock, patch
 
 from deploy.live_configuration import CONTROL
 from deploy.live_host import LIVE, LiveHost
-from deploy.release import Release
-from deploy.release_host import RELEASE_MEMORY_MIB
+from deploy.release import Release, failure_summary
+from deploy.release_host import PULL_TIMEOUT_SECONDS, RELEASE_MEMORY_MIB
 from deploy.release_host import AGENT, FRONTEND, RUNTIME_REF, SERVICE_REF, SOURCE, WEB, Config, DockerHost
+from deploy.refusals import ReleaseRefusal
 from tests.deploy._fakes import (A, B, C, D, OWNER, PAIR, RUNTIME, SERVICE, TARGET, Crash, PairHost, PairLive,
                                  paper_release)
 
@@ -442,6 +443,11 @@ class LiveHostBoundaryTests(unittest.TestCase):
                 host.docker.side_effect = lambda *args, **kwargs: json.dumps(changed) if args[0] == "image" else ""
                 with self.assertRaisesRegex(RuntimeError, "differs from admission"):
                     host.pull(SERVICE, SERVICE_REF, B)
+        host.docker.side_effect = subprocess.TimeoutExpired(["docker", "pull", SERVICE], PULL_TIMEOUT_SECONDS)
+        with self.assertRaises(ReleaseRefusal) as raised:  # a timed-out pull names the image, nothing else
+            host.pull(SERVICE, SERVICE_REF, B)
+        self.assertEqual(failure_summary(raised.exception),
+                         f"docker pull {SERVICE} did not finish in {PULL_TIMEOUT_SECONDS} s")
 
     def test_retained_control_requires_bound_command_and_read_only_release_metadata(self):
         name = WEB + B

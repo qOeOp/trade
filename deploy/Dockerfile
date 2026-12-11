@@ -42,24 +42,34 @@ RUN npm ci --omit=dev --no-audit --no-fund
 FROM ghcr.io/astral-sh/uv:0.12.1@sha256:cf4eedcaa81655197f625739489effcbe71b61ceb1506f332c3facae5deceded AS uv
 FROM docker:29.1.3-cli@sha256:4fa0ee1f3a7e4354c4ea34558b6d4ee32859baf4973d4c8ccc8e7fe3dd730c04 AS docker
 
+# pyproject.toml and uv.lock with the project's own version set to 0: a release changes only that version, so the
+# dependency layer installed from these stays the same image layer across releases (issue 5176).
+FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS lock
+WORKDIR /lock
+COPY pyproject.toml uv.lock ./
+RUN python3 -c 'import tomllib; v = tomllib.load(open("pyproject.toml", "rb"))["project"]["version"]; edits = {"pyproject.toml": "\nversion = \"%s\"\n", "uv.lock": "\nversion = \"%s\"\nsource = { editable = \".\" }\n"}; texts = {name: open(name).read() for name in edits}; assert all(texts[name].count(edit % v) == 1 for name, edit in edits.items()), v; [open(name, "w").write(texts[name].replace(edit % v, edit % 0)) for name, edit in edits.items()]'
+
 # The product at this commit, with Dolt: what both targets share.
 FROM python:3.14-slim@sha256:f85c5697265c178cc6887276c55fe16cf3d14ca35c3df6a5eab3b360534a55d2 AS product
 
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates procps && rm -rf /var/lib/apt/lists/*
-COPY --from=dolt-download /dolt.tar.gz /tmp/dolt.tar.gz
-RUN tar -xzf /tmp/dolt.tar.gz -C /tmp && mv /tmp/dolt-linux-${TARGETARCH}/bin/dolt /usr/local/bin/dolt \
-    && rm -rf /tmp/dolt.tar.gz /tmp/dolt-linux-${TARGETARCH} && dolt version | grep -q 'dolt version 2.7.2'
+# The archive is mounted, not copied: a copied one stays in the image as its own layer after the extraction.
+RUN --mount=type=bind,from=dolt-download,source=/dolt.tar.gz,target=/tmp/dolt.tar.gz \
+    tar -xzf /tmp/dolt.tar.gz -C /tmp && mv /tmp/dolt-linux-${TARGETARCH}/bin/dolt /usr/local/bin/dolt \
+    && rm -rf /tmp/dolt-linux-${TARGETARCH} && dolt version | grep -q 'dolt version 2.7.2'
 
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /opt/trade
-COPY pyproject.toml uv.lock ./
+COPY --from=lock /lock/pyproject.toml /lock/uv.lock ./
 RUN uv sync --frozen --no-dev --no-cache --no-install-project
+# Each product command the services start is a new process, and none may write bytecode where it runs (the base
+# image ships none): compile the interpreter's library and the environment once, here, before the product sources
+# so a source change leaves this layer alone; the second compileall below compiles only what it finds uncompiled.
+RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')" /opt/trade/.venv
 COPY . ./
 RUN uv sync --frozen --no-dev --no-cache && git rev-parse HEAD
-# Each product command the services start is a new process, and none may write bytecode where it runs (the base
-# image ships none): compile the interpreter's library, the environment and the product once, here.
-RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')" /opt/trade
+RUN python -m compileall -q -j 0 /opt/trade
 # The services run as the host user, not the owner of /opt/trade: git reads the revision there only when it is
 # a safe directory.
 ENV PATH="/opt/trade/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_NO_SYNC=1 \
