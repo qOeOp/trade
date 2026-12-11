@@ -5,11 +5,10 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
   than a quarter fills in quarters, a market order's remainder fills one tick worse, and a bar whose quarter rounds to
   nothing fills nothing (engine/README.md, fills).
 - A reduce-only order is resized to what is left of its position and cancelled when the position closes
-  (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
-  submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
-  the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted). Orders sent at a
-  stamp make the venue match a resting entry again against the same bar, so it fills again (the rule: replace a stop
-  at most once per timestamp; #5209).
+  (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. A stop sent on
+  the first of two fills in one bar ends at the position. With consumed liquidity on (#5209), orders sent at a stamp
+  do not fill a resting entry again against the same bar; a level's taken size returns only when the level's size
+  changes, so a bar repeating a quarter fills less there and a market order finding it taken is REJECTED.
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -66,9 +65,10 @@ class Script(Strategy):
 
 
 def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrument=INSTRUMENT,
-           script=Script, algorithm=None, commander=None):
+           script=Script, algorithm=None, commander=None, prices=None):
     """(fills as (side, quantity, price), orders as (type, status, quantity), the source) of a replay of `bars` flat
-    one-minute bars of `volume`."""
+    one-minute bars of `volume`, or of each bar's volume in a list (a level's taken size returns only when the next
+    bar's quarter differs); `prices` maps a bar's number to its (open, high, low, close) instead of FLAT."""
     account = ACCOUNT_CONTRACT
     engine = BacktestEngine(BacktestEngineConfig(
         trader_id=TraderId(account["trader_id"]), logging=LoggerConfig(stdout_level=LogLevel.ERROR),
@@ -84,8 +84,9 @@ def replay(act=lambda source, count: None, *, volume="40.000", bars=6, instrumen
             engine.add_exec_algorithm(ExecutionAlgorithm(ExecutionAlgorithmConfig(exec_algorithm_id=algorithm)))
         source = script(act)
         engine.add_strategy(source)
-        prices = [Price.from_str(value) for value in FLAT]
-        engine.add_data([Bar(BAR_TYPE, *prices, Quantity.from_str(volume), START + index * BAR_NS,
+        volumes = [volume] * bars if isinstance(volume, str) else volume
+        engine.add_data([Bar(BAR_TYPE, *(Price.from_str(value) for value in (prices or {}).get(index, FLAT)),
+                             Quantity.from_str(volumes[index - 1]), START + index * BAR_NS,
                              START + index * BAR_NS) for index in range(1, bars + 1)])
         engine.run()
         fills = [(str(row["order_side"]).rsplit(".", 1)[-1], row["last_qty"], row["last_px"])
@@ -103,11 +104,19 @@ def on_second_bar(make):
     return act
 
 
+RISING = ["40.000", "44.000", "48.000", "52.000", "56.000", "60.000"]  # each bar's quarters differ: no level stays taken
+
+
 class BarExecutionTests(unittest.TestCase):
     def test_a_limit_larger_than_a_quarter_of_the_bar_fills_in_quarters(self):
         fills, _, _ = replay(on_second_bar(lambda factory: factory.limit(
+            INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("25.000"), Price.from_str("99.50"))), volume=RISING)
+        self.assertEqual(fills, [("BUY", "12.000", "99.50"), ("BUY", "13.000", "99.50")])  # the lows of bars 3, 4
+
+    def test_a_level_whose_quarter_repeats_stays_taken(self):
+        fills, _, _ = replay(on_second_bar(lambda factory: factory.limit(
             INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("25.000"), Price.from_str("99.50"))))
-        self.assertEqual(fills, [("BUY", "10.000", "99.50"), ("BUY", "10.000", "99.50"), ("BUY", "5.000", "99.50")])
+        self.assertEqual(fills, [("BUY", "10.000", "99.50")])  # equal flat bars: the low's 10 never returns
 
     def test_a_market_order_fills_a_quarter_at_the_price_and_the_rest_one_tick_worse(self):
         fills, _, _ = replay(on_second_bar(lambda factory: factory.market(
@@ -119,7 +128,7 @@ class BarExecutionTests(unittest.TestCase):
             return factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("0.002"), Price.from_str("99.50"))
         fills, orders, _ = replay(on_second_bar(limit), volume="0.001")  # one size step: a quarter rounds to 0
         self.assertEqual((fills, orders), ([], [("LIMIT", "ACCEPTED", "0.002")]))
-        fills, _, _ = replay(on_second_bar(limit), volume="0.004")
+        fills, _, _ = replay(on_second_bar(limit), volume=["0.004", "0.004", "0.004", "0.008", "0.004", "0.004"])
         self.assertEqual(fills, [("BUY", "0.001", "99.50"), ("BUY", "0.001", "99.50")])
 
 
@@ -215,17 +224,18 @@ class StopOnFirstFill(Script):
 
 
 class BurstStopTests(unittest.TestCase):
-    def test_a_stop_sent_on_the_first_of_two_fills_at_one_stamp_keeps_its_quantity_until_replaced(self):
-        entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("15.000"),
+    def test_a_stop_sent_on_the_first_of_two_fills_in_one_bar_ends_at_the_position(self):
+        entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("20.000"),
                                                             Price.from_str("100.50")))
-        for replace, held in ((False, "10.000"), (True, "15.000")):
+        prices = {2: ("101.00", "101.50", "100.80", "101.00"), 3: ("101.00", "101.00", "99.00", "99.00")}
+        for replace in (False, True):
             with self.subTest(replace=replace):
                 script = type("Probe", (StopOnFirstFill,), {"replace": replace})
-                fills, orders, _ = replay(entry, script=script)
-                self.assertEqual(fills, [("BUY", "10.000", "100.00"), ("BUY", "5.000", "100.50")])
-                self.assertEqual(orders[-1], ("STOP_MARKET", "ACCEPTED", held))
+                fills, orders, _ = replay(entry, script=script, volume=RISING, prices=prices)
+                self.assertEqual(fills, [("BUY", "12.000", "100.50"), ("BUY", "8.000", "100.50")])  # bar 3's low, close
+                self.assertEqual(orders[-1], ("STOP_MARKET", "ACCEPTED", "20.000"))
 
-    def test_each_order_sent_at_a_stamp_fills_a_resting_entry_again_against_the_same_bar(self):
+    def test_orders_sent_at_a_stamp_do_not_fill_a_resting_entry_again_against_the_same_bar(self):
         entry = on_second_bar(lambda factory: factory.limit(INSTRUMENT_ID, OrderSide.BUY, Quantity.from_str("500.000"),
                                                             Price.from_str("101.50")))
 
@@ -238,7 +248,17 @@ class BurstStopTests(unittest.TestCase):
             return type("Sender", (Script,), {"sent": 0, "on_order_filled": on_order_filled})
 
         filled = {count: len(replay(entry, script=sending(count), bars=3)[0]) for count in (0, 5)}
-        self.assertEqual(filled, {0: 5, 5: 9})  # orders sent at the stamp make the venue match the entry again
+        self.assertEqual(filled, {0: 3, 5: 3})  # the entry's fills do not depend on what the source sends
+
+    def test_market_orders_at_one_stamp_share_the_close_quarter_and_the_one_finding_it_taken_is_rejected(self):
+        def three(source, count):
+            if count == 2:
+                for size in ("5.000", "6.000", "5.000"):  # the first two take all of the close's quarter of 11
+                    source.submit_order(source.order_factory.market(INSTRUMENT_ID, OrderSide.BUY,
+                                                                    Quantity.from_str(size)))
+        fills, orders, _ = replay(three, volume=RISING)  # no level repeats: the stamp alone shares it
+        self.assertEqual(fills, [("BUY", "5.000", "100.00"), ("BUY", "6.000", "100.00")])
+        self.assertEqual([status for _, status, _ in orders], ["FILLED", "FILLED", "REJECTED"])
 
 
 class NoHistory:
