@@ -86,14 +86,22 @@ def _name(value) -> str | None:
     return None if value is None else getattr(value, "name", str(value))
 
 
+# The deferral reasons that are a wait for something in progress to finish (an order the venue has not answered or
+# has partly filled, a callback, a terms read, a row on its way), which a running cut is normally deferred by; any
+# other reason is a fault and is not called normal.
+WAITS = (" is in flight (", " is partially filled", "callback or timer remains pending",
+         "callback or an entry's terms read remains pending", "an entry waits for its terms read",
+         "has not reached the source")
+
+
 def deferral(found: str, waited: float | None) -> str:
-    """A deferred cut as one plain sentence: a running cut (`waited` seconds so far) waits for what the checkpoint
-    cannot hold yet, which is normal; the pause's final cut (None) could not write one."""
+    """A deferred cut as one plain sentence: a running cut (`waited` seconds so far), said to be normal when it waits
+    for something in progress (WAITS); the pause's final cut (None) could not write one."""
     reason = found.removeprefix("PAPER_RECOVERY_UNAVAILABLE: ")
     if waited is None:
         return f"The final Paper checkpoint could not be written: {reason}."
-    normal = ("" if reason.startswith("the native checkpoint failed") else
-              " This is normal while an order or callback is in progress; the run keeps trading.")
+    normal = (" This is normal while it is in progress; the run keeps trading and the checkpoint is written once it "
+              "finishes." if any(wait in reason for wait in WAITS) else "")
     return f"Paper checkpoint not written yet after {waited:.0f} s: {reason}.{normal}"
 
 

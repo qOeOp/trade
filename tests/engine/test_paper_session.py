@@ -147,10 +147,14 @@ class SessionTests(unittest.TestCase):
                                     + paper_session.unrestorable(order(kind="LIMIT", status="PARTIALLY_FILLED"))))
         self.assertEqual(paper_session.deferral(found, 61.4),
                          f"Paper checkpoint not written yet after 61 s: an order cannot be restored from the checkpoint: "
-                         f"the {IID} order O-1 is partially filled. This is normal while an order or callback is in "
-                         f"progress; the run keeps trading.")
-        self.assertNotIn("normal", paper_session.deferral("PAPER_RECOVERY_UNAVAILABLE: the native checkpoint failed: "
-                                                          "RuntimeError: broken pipe", 61))
+                         f"the {IID} order O-1 is partially filled. This is normal while it is in progress; the run "
+                         f"keeps trading and the checkpoint is written once it finishes.")
+        self.assertIn("normal", paper_session.deferral(str(checkpoint.fail("a strategy callback or timer remains pending")), 61))
+        for fault in ("the native checkpoint failed: RuntimeError: broken pipe",  # faults are not called normal
+                      "native cache readback differs from the owner; the checkpoint stays dirty",
+                      "an order cannot be restored from the checkpoint: "
+                      + str(paper_session.unrestorable(order(is_emulated=True)))):
+            self.assertNotIn("normal", paper_session.deferral(str(checkpoint.fail(fault)), 61), fault)
         self.assertTrue(paper_session.deferral(found, None).startswith("The final Paper checkpoint could not be written"))
 
     def test_a_deferral_the_next_attempt_clears_is_not_logged(self):
