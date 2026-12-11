@@ -63,7 +63,8 @@ class Overlay(unittest.TestCase):
             return rest_rows(*args, **kwargs)
         with tempfile.TemporaryDirectory() as temporary, \
                 mock.patch.object(sources, "rest_klines", klines), \
-                mock.patch.object(sources, "rest_funding", return_value=[(DAY_MS + 8 * 60 * MINUTE + 3, "0.0002")]):
+                mock.patch.object(sources, "rest_funding", return_value=[(DAY_MS + 8 * 60 * MINUTE + 3, "0.0002")]), \
+                mock.patch.object(sources, "rest_funding_all", side_effect=AssertionError("swept 1 symbol")):
             root = Path(temporary) / "market"
             profile, fetched = preliminary.overlay(self.market, ["BTCUSDT"], (DAY_MS + 5 * MINUTE) * 10**6,
                                                    (DAY_MS + 9 * 60 * MINUTE) * 10**6, False, root)
@@ -125,6 +126,31 @@ class Overlay(unittest.TestCase):
                                         (identity["image_ref"], source, entry_class)) or ["1-MINUTE", "3-MINUTE", "1-HOUR"]):
             self.assertEqual(rerun.kline_intervals(b"source", "S", "image"), ("1h", "3m"))
         self.assertEqual(asked_image, [("image", b"source", "S")])
+
+    def test_multi_symbol_funding_sweeps_bulk_and_splits_long_tail_outliers(self):
+        """#5169: when many contracts need a short funding tail, _funding sweeps them with one rest_funding_all
+        call, while splitting an unarchived long-tail outlier onto per-symbol rest_funding."""
+        bulk = [f"S{i}USDT" for i in range(6)]
+        outlier = "OUTUSDT"
+        end_ms = DAY_MS + 15 * 24 * 60 * MINUTE
+        tail_last = end_ms - 24 * 60 * MINUTE  # bulk already stored through day 14; outlier has none
+        directory.seed(self.market, month="2026-11", through="2026-11-16",
+                       terms=[(s, {"price_increment": "0.1", "size_increment": "0.001"}) for s in (*bulk, outlier)],
+                       bars={},
+                       funding={s: [(tail_last, Decimal("0.0001"))] for s in bulk},
+                       members=[(date(2026, 11, 1), s) for s in (*bulk, outlier)])
+        market = files.open_market(self.market, "import")
+        fetched: dict = {}
+        with files.lock(market), \
+                mock.patch.object(sources, "rest_funding_all",
+                                  return_value={s: [(end_ms - 60 * MINUTE, "0.0002")] for s in bulk}) as swept, \
+                mock.patch.object(sources, "rest_funding",
+                                  return_value=[(DAY_MS + 8 * 60 * MINUTE, "0.0003")]) as single:
+            preliminary._funding(market, [*bulk, outlier], DAY_MS, end_ms, fetched)
+        swept.assert_called_once_with(tail_last + 1, end_ms, patient=False)
+        single.assert_called_once_with(outlier, DAY_MS, end_ms, patient=False)
+        self.assertEqual(fetched[outlier]["funding"], 1)
+        self.assertTrue(all(fetched[s]["funding"] == 1 for s in bulk))
 
 
 class Limits(unittest.TestCase):

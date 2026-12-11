@@ -157,9 +157,19 @@ class SourceTests(unittest.TestCase):
         assert_refused(self, "SOURCE_SHAPE", sources.rest_klines, "LAST", "BTCUSDT", "3m", T0, T0 + MINUTE)
         assert_refused(self, "SOURCE_UNKNOWN_SYMBOL", sources.rest_klines, "MARK", "GONEUSDT", "1m", T0, T0 + MINUTE)
         self.exchange.funding["BTCUSDT"] = [(T0 + k * 8 * 3_600_000 + 3, "0.0001") for k in range(1500)]
+        before = len(self.exchange.requests)
         funding = sources.rest_funding("BTCUSDT", T0, T0 + 1200 * 8 * 3_600_000)
         self.assertEqual((len(funding), funding[0]), (1200, (T0 + 3, "0.0001")))
+        self.assertEqual(len(self.exchange.requests) - before, 2)  # 1000 + 200: stops on the short page, no empty 3rd
+        before = len(self.exchange.requests)
+        short = sources.rest_funding("BTCUSDT", T0, T0 + 3 * 8 * 3_600_000)
+        self.assertEqual((len(short), len(self.exchange.requests) - before), (3, 1))
+        self.exchange.funding["ETHUSDT"] = [(T0 + k * 8 * 3_600_000 + 3, "0.0002") for k in range(3)]
+        before = len(self.exchange.requests)
+        swept = sources.rest_funding_all(T0, T0 + 3 * 8 * 3_600_000)
+        self.assertEqual((len(swept["BTCUSDT"]), len(swept["ETHUSDT"]), len(self.exchange.requests) - before), (3, 3, 1))
         assert_refused(self, "SOURCE_SHAPE", sources.rest_funding, "BTCUSDT", T0, T0)
+        assert_refused(self, "SOURCE_SHAPE", sources.rest_funding_all, T0, T0)
 
     def test_exchange_info_terms_are_verbatim_and_complete(self):
         observed, listed = sources.rest_exchange_info()
