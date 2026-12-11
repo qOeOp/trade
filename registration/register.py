@@ -491,7 +491,10 @@ def validate(conn: db.LedgerConnection, plan: Mapping, execution: Mapping, bindi
     points, parent, _ = _check_plan(conn, plan)
     _check_sources(conn, plan["body"], given)
     chain = _retry_chain(conn, plan.get("retry_of"))
-    if not binding:  # checked when a registration is written: a stored one is not judged again at binding
+    # Checked when a registration is written, except a rebuild of stored declarations (_runtime_transition keeps
+    # them fixed): a stored one is not judged again at binding or rebuild.
+    if not binding and not any(plan["body"] == prior["body"] and plan["comparison"] == prior["comparison"]
+                               for prior in chain):
         if (plan["control_trial_id"] is None) != (plan["comparison"] is None):
             raise _invalid("a comparison design needs a control run to compare with", "comparison")
         duties.check_slices(plan["body"])

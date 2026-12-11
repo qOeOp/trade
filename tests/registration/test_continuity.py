@@ -178,6 +178,17 @@ class ContinuityTests(unittest.TestCase):
             with patch.object(self.world.market, "export_catalogs", changed_export):
                 self.assertEqual(refused(self.world.register, body).code, "RETRY_NOT_ALLOWED")
 
+    def test_a_rebuild_keeps_the_comparison_design(self):
+        """A root declares no design, so its rebuild cannot test this clause of the runtime transition (#5183)."""
+        execution = {column: "x" for column in register.EXECUTION_COLUMNS}
+        prior = {"execution": {**execution, "image_digest": "old"}, "body": {}, "comparison": dict(DESIGN), "grid": [],
+                 "control_trial_id": None}
+        plan = {"body": {}, "comparison": dict(DESIGN), "points": [], "control_trial_id": None}
+        rebuilt = {**execution, "image_digest": "new"}
+        self.assertTrue(register._runtime_transition(None, plan, rebuilt, prior))
+        self.assertFalse(register._runtime_transition(None, {**plan, "comparison": {**DESIGN, "seed": 8}}, rebuilt,
+                                                      prior))
+
     def test_a_mismatching_explore_is_still_an_unregistered_exposure(self):
         self.reproduction({"fixture": "different"})
         body = self.migrated_body()
