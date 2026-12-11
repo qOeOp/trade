@@ -139,12 +139,10 @@ def market_coverage(args):
 
 
 def market_state(args):
-    """The newest market day the market directory names and a digest of its data files (path, size, modification
-    time), which every import that writes a file changes."""
+    """The newest market day the market directory names and the digest of its data files (market.files.files_digest)."""
     from market import files as market_files
     market = market_files.open_market(profiles.market(args.market), "reader")
-    digest = market_files.files_digest(market)
-    return {"market_day": market_files.resolve_day(market, None), "files": digest}
+    return {"market_day": market_files.resolve_day(market, None), "files": market_files.files_digest(market)}
 
 
 def market_bars(args):
