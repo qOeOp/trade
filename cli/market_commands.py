@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -144,9 +143,8 @@ def market_state(args):
     time), which every import that writes a file changes."""
     from market import files as market_files
     market = market_files.open_market(profiles.market(args.market), "reader")
-    held = [[entry.relative, (stat := (market.root / entry.relative).stat()).st_size, stat.st_mtime_ns]
-            for table in sorted(market_files.TABLES) for entry in market_files.entries(market, table)]
-    return {"market_day": market_files.resolve_day(market, None), "files": hashlib.sha256(json.dumps(held).encode()).hexdigest()}
+    digest = market_files.files_digest(market)
+    return {"market_day": market_files.resolve_day(market, None), "files": digest}
 
 
 def market_bars(args):

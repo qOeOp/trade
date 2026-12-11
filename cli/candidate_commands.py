@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import hashlib
 from importlib.resources import files
 import os
 from pathlib import Path
@@ -87,18 +86,8 @@ def candidate_export(args):
     candidate = args.candidate
     _require_absent(paths.temporary_path(args.output, require_new=False), candidate)
     target = _new_temporary(args.output)
-    with db.read_as_of(research_profile(args), args.at) as conn:
-        row = strategies.read_candidate(conn, candidate)
-        commit = conn.resolved_commit
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
-        stream.write(row["source"])
-    if hashlib.sha256(target.read_bytes()).hexdigest() != row["source_sha256"]:
-        target.unlink(missing_ok=True)
-        raise refuse("LEDGER_CORRUPT", f"{target} does not reread to the source hash of {candidate}",
-                     missing=(candidate,))
-    return {"candidate": candidate, "source_sha256": row["source_sha256"], "path": str(target),
-            "bytes": len(row["source"]), "ledger_commit": commit, "notes": _workdir_notes(target.parent, candidate)}
+    exported = strategies.export_source(research_profile(args), candidate, target, args.at)
+    return {"candidate": candidate, **exported, "notes": _workdir_notes(target.parent, candidate)}
 
 
 def _header_block(template: str) -> str:

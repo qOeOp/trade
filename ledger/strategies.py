@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import os
+from pathlib import Path
 import re
 
 from ledger import db
@@ -112,6 +114,22 @@ def read_runnable(conn: db.LedgerConnection, ref: str) -> dict:
     found = read_candidate(conn, ref)
     check_source(found["source"], found["entry_class"])
     return found
+
+
+def export_source(profile: db.LedgerProfile, ref: str, target: Path, at: str | None = None) -> dict:
+    """Write the source bytes of `ref` at ledger version `at` (default: the research head) to the new file `target`,
+    reread against its content hash (a mismatch removes it: LEDGER_CORRUPT)."""
+    with db.read_as_of(profile, at) as conn:
+        row = read_candidate(conn, ref)
+        commit = conn.resolved_commit
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+        stream.write(row["source"])
+    if hashlib.sha256(target.read_bytes()).hexdigest() != row["source_sha256"]:
+        target.unlink(missing_ok=True)
+        raise refuse("LEDGER_CORRUPT", f"{target} does not reread to the source hash of {ref}", missing=(ref,))
+    return {"source_sha256": row["source_sha256"], "path": str(target), "bytes": len(row["source"]),
+            "ledger_commit": commit}
 
 
 def candidate_by_sha(conn: db.LedgerConnection, sha: str) -> dict:
