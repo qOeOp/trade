@@ -26,8 +26,8 @@ from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine.audit import audit
 from engine.config import parse_window, utc_text
-from engine.report import write_fill_volumes, write_native_reports
-from engine.run import ACCOUNT_CONTRACT, Replay, add_venue
+from engine.report import Replay, write_fill_volumes, write_native_reports
+from engine.run import ACCOUNT_CONTRACT, add_venue
 from market.instrument import ASSUMED
 from tests.engine.helpers import runner_market
 

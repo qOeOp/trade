@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from nautilus_trader.model import (
     InstrumentClose, InstrumentCloseType, InstrumentId, InstrumentStatus, MarketStatusAction, Price,
 )
@@ -105,7 +106,8 @@ class Probe(Strategy):
 
     def on_timer(self, event):
         now = self.clock.timestamp_ns()
-        self.seen.append(("timer", now))
+        account = self.portfolio.account(self.iid.venue)
+        self.seen.append(("timer", now, sum(event.ts_event >= now - 86_400_000_000_000 for event in account.events)))
         if now < self.trade_start or self.close is None:
             return
         held = self.cache.positions_open(instrument_id=self.iid, strategy_id=self.strategy_id)
@@ -321,6 +323,13 @@ def normal(frame) -> list[str]:
         {key: str(value) for key, value in row.items()}, sort_keys=True))) for row in rows.to_dict("records"))
 
 
+def account_rows(report, output: Path) -> list[str]:
+    """An account report as engine.report.write_reports writes it (account.csv), read back for `normal`: the streamed
+    replay writes its own while it runs (engine.run.AccountReport)."""
+    report.to_csv(output / "account.csv", index=True, index_label="ts_event")
+    return normal(pd.read_csv(output / "account.csv", index_col=0))
+
+
 def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_CONTRACT):
     from nautilus_trader.backtest import (
         BacktestDataConfig, BacktestEngineConfig, BacktestNode, BacktestRunConfig, BacktestVenueConfig,
@@ -403,7 +412,7 @@ def node_replay(rows, window, loaded, universe, output, chunk, account=ACCOUNT_C
     return {"iterations": result.iterations, "orders": normal(node.generate_orders_report(config.id)),
             "fills": normal(node.generate_fills_report(config.id)),
             "positions": normal(node.generate_positions_report(config.id)),
-            "account": normal(node.generate_account_report(config.id, venue=run.Venue("BINANCE"))),
+            "account": account_rows(node.generate_account_report(config.id, venue=run.Venue("BINANCE")), output),
             "seen": {key: value.seen for key, value in strategy_runtime.STRATEGIES.items()},
             "observer": (observer.timestamps, list(observer.findings), observer.lifecycle)}
 
@@ -653,9 +662,12 @@ class StreamTests(unittest.TestCase):
             (root / "stream").mkdir()
             node = node_replay(rows, window, loaded, universe, root / "node", 1)
             finished, _, _ = run.replay(rows, window, loaded, universe, root / "stream")
+            # Account events older than a day left the cache as it streamed (engine.report.AccountReport); the timers
+            # in `seen` read back the same last day as BacktestNode's, which keeps them all.
+            self.assertLess(len(finished.portfolio.account(run.Venue("BINANCE")).events), len(node["account"]) - 1)
             streamed = {"iterations": finished.result.iterations, "orders": normal(finished.orders()),
                         "fills": normal(finished.fills()), "positions": normal(finished.positions()),
-                        "account": normal(finished.account(run.Venue("BINANCE"))),
+                        "account": account_rows(finished.account(run.Venue("BINANCE")), root / "stream"),
                         "seen": {key: value.seen for key, value in strategy_runtime.STRATEGIES.items()},
                         "observer": (finished.observer.timestamps, list(finished.observer.findings),
                                      finished.observer.lifecycle)}
@@ -696,7 +708,7 @@ class StreamTests(unittest.TestCase):
             try:
                 streamed = {"iterations": finished.result.iterations, "orders": normal(finished.orders()),
                             "fills": normal(finished.fills()), "positions": normal(finished.positions()),
-                            "account": normal(finished.account(run.Venue("BINANCE"))),
+                            "account": account_rows(finished.account(run.Venue("BINANCE")), root / "stream"),
                             "seen": {key: value.seen for key, value in strategy_runtime.STRATEGIES.items()}}
                 fills = finished.fills().reset_index()
                 liquidations = [row for row in fills.to_dict("records") if str(row["client_order_id"]).startswith("LIQUIDATION")]

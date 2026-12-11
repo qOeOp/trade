@@ -16,9 +16,10 @@ from pathlib import Path
 from nautilus_trader.analysis import SharpeRatio
 from nautilus_trader.model import ClientOrderId, Position, Venue
 
-from engine.config import (EXECUTION_BAR_MINUTES, MARK_CARRY_MAX_MINUTES, MINUTE_NS, AccountContract, Refusal, Window,
-                           utc_text)
+from engine.config import (ACCOUNT_LOOKBACK_MINUTES, EXECUTION_BAR_MINUTES, MARK_CARRY_MAX_MINUTES, MINUTE_NS,
+                           AccountContract, Refusal, Window, utc_text)
 from engine.load import DAY_NS, LIFECYCLE_COUNTS, diagnostics
+from engine.compare import WORKING
 from engine.native_csv import refusal_reasons
 
 
@@ -436,3 +437,107 @@ def write_native_reports(output: Path, replay, strategies: dict, instruments: li
     payload = json.dumps(json_safe(summary), indent=2, allow_nan=False)
     (output / "summary.json").write_text(payload + "\n")  # not echoed to stdout: the capture keeps it once
     return summary, integrity_findings
+
+
+class AccountReport:
+    """The venue account's report (Nautilus's ReportProvider.generate_account_report), written while the replay runs.
+
+    After each chunk (stream), the account's new AccountState events go to a working file beside the reports, and those
+    older than ACCOUNT_LOOKBACK_MINUTES leave the native cache (Cache.purge_account_events), as in Live, so a strategy
+    reads back the same last day of them. Each event carries a margin for every instrument that holds
+    one, and the cache kept every event to the end, where the report converted them all at once. So a replay's memory
+    grew with contracts squared times days: at 209 contracts, 4.4 GiB at 8 days, and killed at 30 (#5082).
+
+    to_csv writes the bytes DataFrame.to_csv would write from the report built of every event at once:
+    - Each batch is Nautilus's own report of its events.
+    - The timestamps are formatted together at the end, as one index.
+    - Events stay in time order. The whole report's sort leaves an index in order as it is, and a batch out of
+      order is refused."""
+
+    BATCH = 1000
+
+    def __init__(self, engine, venue: Venue, directory: Path):
+        self.engine, self.venue = engine, venue
+        self.path = directory / WORKING
+        self.stream = self.path.open("w", newline="", encoding="utf-8")
+        self.stamps: list[int] = []  # each row's ts_event
+        self.columns: list[str] | None = None  # the first batch's, which wrote the header
+        self.last: str | None = None  # the last event written: a purge keeps the latest event
+
+    def drain(self, ts_now: int | None) -> None:
+        """Write the account's events since the last drain; with `ts_now` (a chunk's end), then purge those older
+        than the lookback from the cache."""
+        from types import SimpleNamespace
+        from nautilus_trader.analysis import ReportProvider
+        import pandas as pd
+        account = self.engine.portfolio.account(self.venue)
+        if account is None:
+            return
+        events = account.events
+        names = [str(event.event_id) for event in events]
+        if self.last is not None and self.last not in names:
+            raise RuntimeError("the account's last written event left the cache: the report would repeat or miss events")
+        fresh = events[names.index(self.last) + 1:] if self.last is not None else events
+        for low in range(0, len(fresh), self.BATCH):
+            batch = fresh[low:low + self.BATCH]
+            stamps = [event.ts_event for event in batch]
+            if any(later < earlier for earlier, later in zip([*self.stamps[-1:], *stamps], stamps, strict=False)):
+                raise RuntimeError("account events out of time order: the account report cannot be written in batches")
+            frame = ReportProvider.generate_account_report(SimpleNamespace(events=batch))
+            if frame.empty:
+                continue
+            if self.columns is not None and list(frame.columns) != self.columns:
+                raise RuntimeError("account report batches have different columns")
+            self.stamps += [int(stamp.value) for stamp in frame.index]
+            frame.index = pd.Index([""] * len(frame), dtype=object)  # each row's timestamp is written by to_csv
+            text = frame.to_csv(index=True, index_label="ts_event", header=self.columns is None)
+            if text.count("\n") != len(frame) + (self.columns is None):
+                raise RuntimeError("an account report row spans lines: its timestamps cannot be written after it")
+            self.columns = self.columns or list(frame.columns)
+            self.stream.write(text)
+        if fresh:
+            self.last = str(fresh[-1].event_id)
+        if ts_now is not None:
+            self.engine.cache.purge_account_events(ts_now, ACCOUNT_LOOKBACK_MINUTES * 60)
+
+    def to_csv(self, path: Path, index: bool = True, index_label: str | None = None) -> None:
+        """account.csv (engine.report.write_reports): the batches with each row's timestamp, formatted as one index."""
+        import io
+        import pandas as pd
+        assert index and index_label == "ts_event"
+        self.drain(None)  # the events since the last chunk
+        self.stream.close()
+        text = io.StringIO()
+        pd.DataFrame(index=[pd.Timestamp(stamp, tz="UTC") for stamp in self.stamps]).to_csv(text, header=False)
+        labels = iter(text.getvalue().splitlines())
+        with self.path.open(newline="", encoding="utf-8") as source, Path(path).open("w", newline="",
+                                                                                     encoding="utf-8") as target:
+            if self.columns is None:  # no event: an empty report, as pandas writes it
+                target.write("ts_event\n")
+            target.write(source.readline())  # the header
+            for line in source:
+                target.write(next(labels) + line)
+        self.path.unlink()
+
+
+class Replay:
+    """One finished engine run: its native reports, cache, portfolio, result and observer."""
+
+    def __init__(self, engine, result, observer, trade_start_by_strategy: dict[str, int],
+                 account_report: AccountReport | None = None):
+        self.engine, self.result, self.observer, self.account_report = engine, result, observer, account_report
+        self.trade_start_by_strategy = trade_start_by_strategy
+        self.cache = engine.cache
+        self.portfolio = engine.portfolio
+
+    def orders(self):
+        return self.engine.generate_orders_report()
+
+    def fills(self):
+        return self.engine.generate_fills_report()
+
+    def positions(self):
+        return self.engine.generate_positions_report()
+
+    def account(self, venue):  # the one stream wrote, else the engine's (a Replay a test builds)
+        return self.account_report or self.engine.generate_account_report(venue=venue)

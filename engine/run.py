@@ -404,28 +404,6 @@ def mark_timestamps(rows: list[dict]) -> int:
     return int(seen.sum()) + (len(np.unique(np.concatenate(other))) if other else 0)
 
 
-class Replay:
-    """One finished engine run: its native reports, cache, portfolio, result and observer."""
-
-    def __init__(self, engine: BacktestEngine, result, observer: CapitalObserver, trade_start_by_strategy: dict[str, int]):
-        self.engine, self.result, self.observer = engine, result, observer
-        self.trade_start_by_strategy = trade_start_by_strategy
-        self.cache = engine.cache
-        self.portfolio = engine.portfolio
-
-    def orders(self):
-        return self.engine.generate_orders_report()
-
-    def fills(self):
-        return self.engine.generate_fills_report()
-
-    def positions(self):
-        return self.engine.generate_positions_report()
-
-    def account(self, venue):
-        return self.engine.generate_account_report(venue=venue)
-
-
 # The input stream. BacktestNode, given one data configuration per contract and type, loads every
 # configuration whole and merge-sorts them before streaming chunks to its engine, so its memory grows
 # with the window. The runner streams the same events in the same order straight from the exported
@@ -622,7 +600,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
         following = next(pending, None)
 
 
-def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
+def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
     shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
     iterator, consumed = iter(events), 0
@@ -647,6 +625,7 @@ def stream(engine: BacktestEngine, events, chunk_size: int) -> int:
         consumed += len(chunk)
         if SHUTDOWN or strategy_runtime.BREACHES:
             return consumed
+        account_report.drain(end)  # the account's events after each chunk, purged but after the last
         start = end
     engine.end()
     return consumed
@@ -840,8 +819,10 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     observer = capital_observer(tuple(str(row["instrument_id"]) for row in rows), output_dir / report.EXPOSURES,
                                 tuple(str(row["instrument_id"]) for row in rows if row["episode"] is not None))
     engine.add_actor(observer)
+    account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
-    stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes, periods), account["chunk_size"])
+    stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes, periods), account["chunk_size"],
+           account_report)
     found = strategy_runtime.breaches()
     if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
@@ -858,7 +839,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
         raise Refusal("DATA_COUNT_MISMATCH", f"the engine consumed {result.iterations} events, the export receipts "
                                              f"and its declared klines hold {expected_iterations}")
     strategies = {row["coin"]: strategy_runtime.STRATEGIES.get(str(row["instrument_id"])) for row in rows}
-    finished = Replay(engine, result, observer, trade_start_by_strategy)
+    finished = report.Replay(engine, result, observer, trade_start_by_strategy, account_report)
     finished.observer.finish(finished.cache)
     return finished, strategies, limitations
 
