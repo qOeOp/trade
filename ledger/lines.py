@@ -519,17 +519,17 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
     registration.seams.coverage there, where `line history` runs by default, #4549) has a history run.
     `candidates` gives the participants the test replays: every one by default; the product passes those whose
     run carries economic evidence (report.history.candidates)."""
-    try:
-        text = summary.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise refuse("LINE_SUMMARY_INVALID", "the summary is not UTF-8", expected="UTF-8 text") from exc
-    text = text.strip()
-    if not text or len(summary) > SUMMARY_LIMIT:
-        raise refuse("LINE_SUMMARY_INVALID", "the summary is empty or too long",
-                     expected=f"1 to {SUMMARY_LIMIT} bytes of UTF-8 text")
     with db.connect(profile, "writer") as conn:
         record = read_line(conn, line)
-        days = market_days(str(record["market_day"]))
+        days = market_days(str(record["market_day"]))  # an unknown line and the market are refused before the summary
+        try:
+            text = summary.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise refuse("LINE_SUMMARY_INVALID", "the summary is not UTF-8", expected="UTF-8 text") from exc
+        text = text.strip()
+        if not text or len(summary) > SUMMARY_LIMIT:
+            raise refuse("LINE_SUMMARY_INVALID", "the summary is empty or too long",
+                         expected=f"1 to {SUMMARY_LIMIT} bytes of UTF-8 text")
         if record["closed"]:
             if record["summary"] != text:
                 raise refuse("LINE_CLOSED", f"{record['name']} is already closed", missing=(record["name"],))
