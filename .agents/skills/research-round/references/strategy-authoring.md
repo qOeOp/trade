@@ -210,7 +210,9 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
 - A plan is everything one signal submits: its entry, the stops and targets on its position, and
   any later order that reduces or closes it. Give every order exactly one tag
   `plan:PLAN-ID` (`tags`), unique
-  within the run. Other tags may sit beside it. Without a plan tag on every order the report's plan
+  within the run. Give each stop, target and later reducing order, as its first other tag, one of
+  `exit:stop`, `exit:target`, `exit:time`, `exit:signal` or `exit:universe` (leaving the universe):
+  a cycle keeps only that tag (`closing_order_tag`). Without a plan tag on every order the report's plan
   win rate is null.
 - A plan holds the one position its entry opens: name it in every stop and exit
   (`self.cache.position_id(entry.client_order_id)`), and when it goes flat cancel its remaining
