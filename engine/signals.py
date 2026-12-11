@@ -8,6 +8,7 @@ process handlers, and hands each to the runner's `request_stop`.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import signal
@@ -48,10 +49,8 @@ def supervise() -> None:
 
 
 def _forward(child: int, number: int, _frame) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError):  # the runner already ended
         os.kill(child, number)
-    except ProcessLookupError:
-        pass
 
 
 def _oom_kills() -> int:
