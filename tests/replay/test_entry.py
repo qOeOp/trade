@@ -4,6 +4,7 @@ sealed research replays become runs, and every failure is recorded rather than h
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -295,6 +296,8 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertTrue(register.retryable(self.world.conn, trial_id))
         self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, names, False, io.BytesIO(b"")),
                          "a trial already sealed is left as it is")
+        self.assertFalse(watchdog.watch(self.world.profile, trial_id, tempdir(self.addCleanup), [], False,
+                                        io.BytesIO(b"")), "killed before its first process record: nothing to seal")
 
         def unstartable(*args):
             raise BlockingIOError("no process left")
@@ -319,6 +322,24 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         watcher.stdin.close()  # the owner's end closes as its process ends
         self.assertEqual(watcher.wait(120), 0)
         self.assertEqual(execution.read_capture(self.world.conn, trial_id)["outcome"]["kind"], "interrupted")
+
+    def test_a_watch_that_cannot_seal_leaves_its_reason_in_the_working_directory(self):
+        """#5183: a ledger the watch cannot reach at its seal leaves the trial unsealed; its stderr says why."""
+        workdir = tempdir(self.addCleanup)
+        unreachable = dataclasses.replace(self.world.profile, service_root=tempdir(self.addCleanup))
+        (workdir / execution.PROCESS).write_text(json.dumps({"purpose": "explore", "stages": {}}))
+        started = []
+        real = subprocess.Popen
+
+        def popen(*args, **kwargs):
+            started.append(real(*args, **kwargs))
+            return started[-1]
+        with patch.object(seams.subprocess, "Popen", side_effect=popen):
+            seams.DEFAULT.watch(unreachable, 1, workdir, [], False)
+        watcher, = started
+        watcher.stdin.close()
+        self.assertNotEqual(watcher.wait(120), 0)
+        self.assertIn("Traceback", (workdir / seams.WATCH_LOG).read_text())
 
     def test_a_terminated_unrecorded_replay_stops_its_container(self):
         """#4219: a comparison's replay (no trial) stops its running stage on SIGTERM as on SIGINT."""
@@ -512,7 +533,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20)):
+                     range(18, 19), range(19, 20), range(20, 21)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -807,6 +828,24 @@ class SealedReplayTests(unittest.TestCase):
         self.assertEqual(refused(lambda: self.ingest(trial_id)).code, "RUN_ALREADY_INGESTED")
         self.assertEqual(refused(lambda: self.run_ref(self.refs[7])).code, "GRID_ALREADY_ATTEMPTED")
         shutil.rmtree(workdir)
+
+    def test_a_killed_replay_whose_capture_is_refused_for_size_is_spent_by_its_watch(self):
+        """#5183: the watch stores a capture refused for size as an invalid run, as the replay's own seal does."""
+        def watch(*args):
+            return lambda: None
+
+        def die(command, stdout, stderr, timeout):
+            raise SystemExit(137)
+        with self.keeps_directory(), seams.use(watch=watch, run=die), \
+                patch.object(entry.execution, "seal_capture", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.run_ref(self.refs[19])
+        (trial_id,), = self.rows("SELECT MAX(trial_id) FROM trial")
+        workdir = self.workdir(trial_id)
+        (workdir / "native.stderr.txt").write_bytes(b"logged before the kill\n" * 8)
+        with patch.object(execution, "CAPTURE_LIMIT", 64), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertFalse(watchdog.watch(self.world.profile, trial_id, workdir, [], False, io.BytesIO(b"")))
+        self.assertIn("EXECUTION_CAPTURE_LIMIT", said.getvalue())
+        self.assertEqual(self.rows("SELECT status FROM run WHERE trial_id = %s", (trial_id,)), [("invalid",)])
 
     def test_what_the_runner_wrote_but_the_report_cannot_read_makes_the_run_invalid(self):
         cases = [({"summary": {"market_day": "z" * 32}}, "COVERAGE_MISMATCH"),
