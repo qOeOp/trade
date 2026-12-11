@@ -22,6 +22,8 @@ from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import order_rules, strategy as strategy_runtime
 from engine import run
+from engine.audit_prices import fill_price_findings
+from engine.report import write_fill_volumes
 from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
 from engine.fill import fill_model
 from engine.load import load_strategy, read_market
@@ -698,8 +700,13 @@ class StreamTests(unittest.TestCase):
                             "seen": {key: value.seen for key, value in strategy_runtime.STRATEGIES.items()}}
                 fills = finished.fills().reset_index()
                 liquidations = [row for row in fills.to_dict("records") if str(row["client_order_id"]).startswith("LIQUIDATION")]
+                # Every fill, the liquidation's included, lies within the bid and ask the runner records for it (#5182).
+                write_fill_volumes(finished.cache.orders(), rows, root / "stream" / "fill_volumes.csv", "quotes")
+                beyond = fill_price_findings([{name: str(value) for name, value in row.items()}
+                                              for row in fills.to_dict("records")], root / "stream", set())
             finally:
                 finished.engine.dispose()
+            self.assertEqual(beyond, [])
             expected = sum(sum(row["counts"].values()) for row in rows)
             self.assertEqual((node["iterations"], streamed["iterations"]), (expected, expected))
             self.assertTrue(liquidations, "the levered short was not liquidated on these inputs")

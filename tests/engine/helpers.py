@@ -26,6 +26,24 @@ def write_csv(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
         writer.writerows(rows)
 
 
+def runner_market(catalog: Path, output: Path, bars: list, cache, mark, at: int) -> None:
+    """What the runner writes beside a bare BacktestEngine's reports: its execution bars in the Catalog at `catalog`
+    (engine.write_fill_volumes reads each fill's market there; an earlier call's bars are replaced) and its capital observer's last valuation, at `at`
+    and the price `mark`, of the positions open in `cache` (exposures.csv.gz)."""
+    from nautilus_trader.persistence import ParquetDataCatalog
+
+    from engine.report import EXPOSURES, ExposureWriter
+    import shutil
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(catalog / "data" / "bars", ignore_errors=True)  # an earlier case's bars at the same times
+    ParquetDataCatalog(str(catalog)).write_bars(bars)
+    exposures = ExposureWriter(output / EXPOSURES)
+    for position in cache.positions_open():
+        exposures.write((at, str(position.id), str(position.notional_value(mark)), str(position.unrealized_pnl(mark)),
+                         str(position.realized_pnl)))
+    exposures.close()
+
+
 def new_paper_session() -> mock.MagicMock:
     """engine.paper_session.Session of a new Paper run without the native cache: nothing saved, restored, refused,
     held or cut, and each start runs at once."""

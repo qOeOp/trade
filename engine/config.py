@@ -75,6 +75,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/warmup.py",
     "engine/history.py",
     "engine/native_csv.py",
+    "engine/audit_prices.py",
 )
 AUDIT_PATH = "engine/audit.py"
 

@@ -3,6 +3,7 @@ one fills at its limit, no fill lies beyond its limit or trigger price, and each
 nearer its open first."""
 
 import contextlib
+import csv
 import importlib.metadata
 import io
 import json
@@ -17,16 +18,18 @@ from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.common import LoggerConfig, LogLevel
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
-    Bar, BarType, CryptoPerpetual, Currency, InstrumentId, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId,
+    Bar, BarType, CryptoPerpetual, QuoteTick, Currency, InstrumentId, MarkPriceUpdate, OrderSide, Price, Quantity, StrategyId,
     Symbol, TraderId, Venue,
 )
+from nautilus_trader.persistence import ParquetDataCatalog
 from nautilus_trader.trading import Strategy, StrategyConfig
 
 from engine.audit import audit
 from engine.config import parse_window, utc_text
-from engine.report import EXPOSURES, ExposureWriter, write_native_reports
+from engine.report import write_fill_volumes, write_native_reports
 from engine.run import ACCOUNT_CONTRACT, Replay, add_venue
 from market.instrument import ASSUMED
+from tests.engine.helpers import runner_market
 
 
 BAR_NS = 60_000_000_000
@@ -141,6 +144,8 @@ def audited_replay(output: Path, count: int = 12) -> dict:
         engine.add_data(data)
         engine.run()
         end = START + count * BAR_NS
+        runner_market(output.parent, output, [item for item in data if isinstance(item, Bar)], engine.cache,
+                      Price.from_str(FLAT[3]), end - 1_000_000)
         window = parse_window(utc_text(START), None, utc_text(end))
         observer = SimpleNamespace(timestamps=count, findings=[], lifecycle={}, carried=[])
         with contextlib.redirect_stdout(io.StringIO()):
@@ -149,7 +154,6 @@ def audited_replay(output: Path, count: int = 12) -> dict:
                                                     "catalog_path": output.parent}],
                                  {"market_day": "c" * 32, "engine_version": importlib.metadata.version("nautilus_trader")},
                                  window, ACCOUNT_CONTRACT, [], count)
-        ExposureWriter(output / EXPOSURES).close()  # the runner's observer writes it; this engine has none
         (output.parent / "input-coverage.json").write_text(json.dumps({
             "format": "execution-input-coverage-v1", "input_identity": {"market_day": "c" * 32},
             "effective_config": {"start": window.start, "trade_start": window.trade_start, "end": window.end},
@@ -186,6 +190,30 @@ class FillModelTests(unittest.TestCase):
         self.assertEqual(exit_type("long", HIGH_NEARER), ["LIMIT"])
         self.assertEqual(exit_type("short", LOW_NEARER), ["LIMIT"])
         self.assertEqual(exit_type("short", HIGH_NEARER), ["STOP_MARKET"])
+
+
+class OrderFilled(SimpleNamespace):
+    """A native fill as write_fill_volumes reads it (its type name, time, contract and ID)."""
+
+
+class FillMarketTests(unittest.TestCase):
+    def test_a_quote_fill_is_bounded_by_every_state_of_its_nanosecond(self):
+        """#5182: the export keeps several quote states of a trade burst in one millisecond and the engine may fill on
+        any of them, so a quote fill's market spans the last state before its nanosecond and every state at it."""
+        stamp = START + BAR_NS
+        states = [(START, "100.00", "100.10"), (stamp, "100.30", "100.40"), (stamp, "99.50", "99.60")]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ParquetDataCatalog(temp).write_quote_ticks([
+                QuoteTick(INSTRUMENT_ID, Price.from_str(bid), Price.from_str(ask), Quantity.from_str("1.000"),
+                          Quantity.from_str("1.000"), at, at) for at, bid, ask in states])
+            fill = OrderFilled(ts_event=stamp, instrument_id=INSTRUMENT_ID, event_id="F-1")
+            order = SimpleNamespace(client_order_id="O-1", events=lambda: [fill])
+            write_fill_volumes([order], [{"instrument_id": INSTRUMENT_ID, "catalog_path": temp}],
+                               root / "fill_volumes.csv", "quotes")
+            with (root / "fill_volumes.csv").open(newline="") as stream:
+                row, = csv.DictReader(stream)
+        self.assertEqual((row["price_low"], row["price_high"]), ("99.5", "100.4"))
 
 
 class AuditedReplayTests(unittest.TestCase):

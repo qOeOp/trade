@@ -15,6 +15,7 @@ import unittest
 
 import pandas as pd
 
+from engine import audit_prices
 from engine.audit import audit, audit_main, event_report_findings, live_fill_changes, uncovered_intervals
 from engine.protection import ALLOWANCE_NS as BAR_NS
 from tests.engine.helpers import write_csv
@@ -61,7 +62,8 @@ def reports(open_position=False, short=False):
                 "quantity": "1" if open_position else "0",
                 "buy_qty": "0" if open_position and short else "1",
                 "sell_qty": "0" if open_position and not short else "1",
-                "ts_closed": "" if open_position else EXIT, "realized_pnl": "0 USDT" if open_position else "9 USDT"}
+                "ts_closed": "" if open_position else EXIT, "realized_pnl": "0 USDT" if open_position else "9 USDT",
+                "multiplier": "1", "avg_px_open": "100.0"}
     orders = [order("entry", entry["order_side"])]
     side = "BUY" if short else "SELL"
     orders[0]["linked_order_ids"] = "['stop']"
@@ -87,7 +89,12 @@ def reports(open_position=False, short=False):
                "final_equity_usdt": "100010" if open_position else "100009", "period_end_utc": EXIT,
                "input_start_utc": START, "period_start_utc": START,
                "trade_start_by_strategy": {SCOPE["strategy_id"]: pd.Timestamp(START).value}}
-    return {"orders": orders, "fills": fills, "positions": [position], "account": accounts, "summary": summary}
+    # The replay's last valuation, a millisecond before the end: marked at 110 the open position is 10 USDT up.
+    exposures = [{"ts_event_ns": pd.Timestamp(EXIT).value - 1_000_000, "position_id": "position-1",
+                  "notional_value": "90 USDT" if short else "110 USDT", "unrealized_pnl": "10 USDT",
+                  "realized_pnl": "0 USDT"}] if open_position else []
+    return {"orders": orders, "fills": fills, "positions": [position], "account": accounts, "summary": summary,
+            "exposures": exposures}
 
 
 def order_events(values):
@@ -108,7 +115,7 @@ def order_events(values):
         events.append({**scope, "type": "OrderAccepted", "event_id": identity + "-2", "ts_event": at})
         events += [{**scope, "type": "OrderFilled", "event_id": value.get("event_id"), "trade_id": value["trade_id"],
                     "order_side": value["order_side"], "last_qty": value["last_qty"],
-                    "position_id": "position-1", "ts_event": pd.Timestamp(value["ts_event"]).value}
+                    "last_px": value["last_px"], "position_id": "position-1", "ts_event": pd.Timestamp(value["ts_event"]).value}
                    for value in values["fills"] if value["client_order_id"] == identity]
         if row["status"] in ("CANCELED", "EXPIRED"):
             events.append({**scope, "type": "Order" + row["status"].title(), "event_id": identity + "-3",
@@ -142,6 +149,12 @@ class NativeAuditTests(unittest.TestCase):
             write_csv(self.root / f"{name}.csv", values[name])
         (self.root / "summary.json").write_text(json.dumps(values["summary"]))
         (self.root / "returns_series.csv").write_text("ts_event_ns,native_return\n")
+        markets = values.get("markets") or {row.get("event_id"): (row["last_px"], row["last_px"]) for row in values["fills"]}
+        write_csv(self.root / "fill_volumes.csv", [{"event_id": key, "price_low": low, "price_high": high}
+                                                   for key, (low, high) in markets.items()] or [{"event_id": ""}])
+        with gzip.open(self.root / "exposures.csv.gz", "wt", encoding="utf-8") as stream:
+            stream.write("ts_event_ns,position_id,notional_value,unrealized_pnl,realized_pnl\n")
+            stream.writelines(",".join(str(value) for value in row.values()) + "\n" for row in values.get("exposures", []))
         events = values["events"] if "events" in values else order_events(values)
         if events is not None:
             with gzip.open(self.root / "order_events.jsonl.gz", "wt", encoding="utf-8") as stream:
@@ -237,7 +250,7 @@ class NativeAuditTests(unittest.TestCase):
         for short in (False, True):
             value = self.check(reports(open_position=True, short=short))
             self.assertTrue(value["passed"], value["findings"])
-            self.assertIn("no position remains open", value["coverage_limits"][-1])
+            self.assertIn("valuation (exposures)", value["coverage_limits"][-1])
 
     def test_corrupt_order_fill_position_and_account_reports_are_rejected(self):
         changes = [
@@ -291,6 +304,71 @@ class NativeAuditTests(unittest.TestCase):
                 self.assertEqual(bool(mismatches), found is not None, mismatches)
                 if found:
                     self.assertIn(found, mismatches[0])
+
+    def test_a_fill_better_than_its_market_is_refused(self):
+        """#5182: a buy below its bar's low or a sell above its high is refused; a worse price is the fill model's."""
+        for side, market, refused in (("entry", ("101", "105"), True), ("entry", ("90", "99"), False),
+                                      ("close", ("100", "109"), True), ("close", ("111", "120"), False)):
+            values = reports()
+            values["markets"] = {"event-entry": ("100", "100"), "event-close": ("110", "110"),
+                                 f"event-{side}": market}
+            found = [item for item in self.check(values)["findings"] if item.startswith("FILL_BEYOND_MARKET")]
+            with self.subTest(side=side, market=market):
+                self.assertEqual(bool(found), refused, found)
+        values = reports()
+        values["markets"] = {"event-entry": ("100", "100")}
+        self.assertIn("FILL_BEYOND_MARKET", codes(self.check(values)))  # the close has no market
+
+    def test_a_stop_past_the_account_is_refused(self):
+        """#5182: a long's stop accepted where its quantity would lose more than the balance protects nothing."""
+        for trigger, refused in (("90", False), ("0.01", True)):
+            values = reports(open_position=True)
+            values["fills"][0]["last_qty"] = values["orders"][0]["quantity"] = values["orders"][0]["filled_qty"] = "1100"
+            events = order_events(values)
+            for event in events:
+                if event["client_order_id"] == "stop" and event["type"] == "OrderInitialized":
+                    event.update(trigger_price=trigger, quantity="1100")
+                    break
+            found = audit_prices.stop_findings(events, values["account"], values["positions"])
+            with self.subTest(trigger=trigger):
+                self.assertEqual(bool(found), refused, found)
+                if refused:
+                    self.assertTrue(found[0].startswith("STOP_BEYOND_ACCOUNT: stop stop "), found)
+
+    def test_a_reduction_filled_in_its_entrys_nanosecond_does_not_hide_the_stop(self):
+        """#5182: one nanosecond's orders are written by ID, so a reduce-only fill may come before its entry's fill;
+        the position keeps its opening order's side and its stop is still held to the account."""
+        at = pd.Timestamp(ENTRY).value
+        scope = {"strategy_id": SCOPE["strategy_id"], "instrument_id": SCOPE["instrument_id"]}
+
+        def order(identity, side, kind, quantity, **extra):
+            return [{**scope, "client_order_id": identity, "type": "OrderInitialized", "ts_event": at,
+                     "order_side": side, "order_type": kind, "quantity": quantity, **extra},
+                    {**scope, "client_order_id": identity, "type": "OrderAccepted", "ts_event": at}]
+
+        def filled(identity, side, quantity):
+            return {**scope, "client_order_id": identity, "type": "OrderFilled", "ts_event": at, "order_side": side,
+                    "last_qty": quantity, "last_px": "100", "position_id": "position-1"}
+        events = [*order("0-target", "SELL", "LIMIT", "100", reduce_only=True), filled("0-target", "SELL", "100"),
+                  *order("1-entry", "BUY", "LIMIT", "2100", reduce_only=False), filled("1-entry", "BUY", "2100"),
+                  *order("2-stop", "SELL", "STOP_MARKET", "2000", reduce_only=True, trigger_price="0.01")]
+        positions = [{"position_id": "position-1", "opening_order_id": "1-entry",
+                      "instrument_id": SCOPE["instrument_id"], "multiplier": "1"}]
+        found = audit_prices.stop_findings(events, reports()["account"], positions)
+        self.assertEqual(len(found), 1, found)
+        self.assertTrue(found[0].startswith("STOP_BEYOND_ACCOUNT: stop 2-stop "), found)
+
+    def test_open_positions_final_equity_is_their_last_valuation(self):
+        """#5182: with a position open at the end, final equity is the balance plus its last valued unrealized PnL."""
+        changes = [(lambda x: x["summary"].update(final_equity_usdt="100011"), "final equity"),
+                   (lambda x: x["exposures"][0].update(unrealized_pnl="11 USDT"), "unrealized"),
+                   (lambda x: x["exposures"].clear(), "last valuation")]
+        for change, detail in changes:
+            values = reports(open_position=True)
+            change(values)
+            found = [item for item in self.check(values)["findings"] if item.startswith("OPEN_EQUITY_MISMATCH")]
+            with self.subTest(detail=detail):
+                self.assertTrue(found and detail in found[0], found)
 
     def check_rates(self, values, rates):
         self.check(values)  # writes the default receipt

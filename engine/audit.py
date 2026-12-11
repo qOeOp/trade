@@ -26,7 +26,7 @@ from typing import TypedDict
 
 import pandas as pd
 
-from engine import protection as stop_coverage
+from engine import audit_prices, protection as stop_coverage
 from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS
 from engine.native_csv import dict_reader, refusal_reasons
 
@@ -63,8 +63,7 @@ FINDINGS: dict[str, str] = {
     "ACCOUNT_REPORT_INCONSISTENT": "total != locked + free, another currency or account, time disorder or no rows.",
     "SUMMARY_TOTALS_MISMATCH": "Starting balance, realized PnL, flat final equity or closed counts differ from the "
                                "summary.",
-    "COMMISSION_RATE_MISMATCH": "A fill's commission differs from its quantity x price x the export receipt's maker "
-                                "or taker rate, or its liquidity side or contract has no rate.",
+    **audit_prices.FINDINGS,
     "REPORT_PAYLOAD_INVALID": "A report field has a wrong type, reading or arithmetic failed, or the order event "
                               "history cannot be replayed (EVENT_PAYLOAD_INVALID).",
     "TRADE_START_INVALID": "Runner-owned per-strategy trading starts are missing, invalid or inconsistent with inputs.",
@@ -764,35 +763,6 @@ def live_fill_changes(fills: list[dict], positions: list[dict], balance_changes:
     return attributed, lags, found
 
 
-def commission_findings(fills: list[dict], coverage: dict) -> list[str]:
-    """Each fill's commission recomputed from its quantity, price and liquidity side at the maker or taker rate
-    its contract's export receipt assumes (engine.fee_model charges exactly those, multiplier 1), to within half
-    a unit of the reported amount's last place: the source runs in the runner's process, and a venue charging
-    other fees still writes reports that agree with each other."""
-    rates: dict[str, dict] = {}
-    for receipt in (coverage.get("export_receipts") or {}).values():
-        assumed = receipt.get("assumed") if isinstance(receipt, dict) else None
-        if not isinstance(assumed, dict):
-            continue
-        for piece in receipt.get("pieces") or []:
-            rates[str(piece.get("instrument_id"))] = {"MAKER": assumed.get("maker_fee"),
-                                                      "TAKER": assumed.get("taker_fee")}
-    findings = []
-    for fill in fills:
-        rate = (rates.get(fill["instrument_id"]) or {}).get(fill.get("liquidity_side"))
-        if rate is None:
-            findings.append(finding("COMMISSION_RATE_MISMATCH", f"fill {fill['event_id']} ({fill['instrument_id']}, "
-                                                                f"{fill.get('liquidity_side')}) has no receipt rate"))
-            continue
-        amount = fill["commission"].split()[0]
-        places = len(amount.partition(".")[2])
-        expected = _quantity(fill["last_qty"]) * _quantity(fill["last_px"]) * _decimal(rate)
-        if abs(_money(fill["commission"]) - expected) > Decimal(5).scaleb(-places - 1):
-            findings.append(finding("COMMISSION_RATE_MISMATCH", f"fill {fill['event_id']} commission {amount} differs "
-                                                                f"from {expected} ({fill['liquidity_side']} {rate})"))
-    return findings
-
-
 def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positions: list[dict], findings: list[str],
                    economics: dict, protection: dict | None) -> dict:
     """engine.generic_result: what the audit checks and leaves out, the reports' hashes and counts, and
@@ -805,12 +775,12 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
             "coverage_limits": ["No strategy signal or target geometry reconstruction",
                                 "Entry membership uses trusted input receipts and native reduce-only flags, not net-position inference",
                                 "Protection is the unfilled quantity of accepted reduce-only stop orders on the "
-                                "closing side; stop prices are not checked",
+                                "closing side; a stop's trigger is held only to the account balance",
                                 "Events of one nanosecond are applied together; an uncovered interval of at most "
                                 "one one-minute execution bar is allowed",
                                 "Funding uses native reported adjustments; no rate-based settlement recalculation",
                                 "Per-timestamp funding reconciliation excludes timestamps with concurrent fills",
-                                "Final equity is reconciled to balance only when no position remains open"],
+                                "Open positions' final value is the replay's own valuation (exposures), none on a live clock"],
             "findings": findings, "passed": not findings}
 
 
@@ -826,7 +796,8 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         ("fills", fills, scope_fields | {"client_order_id", "event_id", "trade_id", "order_side", "order_type",
                                        "last_qty", "last_px", "commission", "ts_event"}),
         ("positions", positions, scope_fields | {"position_id", "events", "adjustments", "commissions", "side", "quantity",
-                                               "buy_qty", "sell_qty", "ts_closed", "realized_pnl", "opening_order_id", "closing_order_id"}),
+                                               "buy_qty", "sell_qty", "ts_closed", "realized_pnl", "opening_order_id", "closing_order_id",
+                                               "multiplier", "avg_px_open"}),
         ("account", accounts, {"account_id", "currency", "base_currency", "total", "locked", "free", "ts_event"}),
     )
     for name, rows, fields in required:
@@ -859,6 +830,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         protection_findings, protection_info = protection(events, orders, fills, summary)
         findings.extend(protection_findings)
         coverage = None
+        lifecycle: tuple[dict, ...] = ()
         from engine.load import LIFECYCLE_COUNTS
         # Lifecycle: rebuilt from the coverage receipt beside the reports (engine.lifecycle_events), then
         # checked against the reports (engine.lifecycle_findings).
@@ -882,7 +854,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 findings.append(finding("LIFECYCLE_COVERAGE_MISMATCH", f"{COVERAGE} is unreadable: {exc}"))
             else:
                 findings.extend(lifecycle_findings(lifecycle, fills, positions, events, coverage))
-                findings.extend(commission_findings(fills, coverage))
+                findings.extend(audit_prices.commission_findings(fills, coverage))
         findings.extend(submission_findings(events, summary, coverage))
         findings.extend(entry_findings(events, summary, coverage))
         for row in orders:
@@ -932,17 +904,17 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         funding_by_time: defaultdict[int, Decimal] = defaultdict(Decimal)
         live, closed_pnl = [], []
         for position in positions:
-            events = _list(position["events"])
-            if not events or events[0]["client_order_id"] != position["opening_order_id"]:
+            fills_of = _list(position["events"])
+            if not fills_of or fills_of[0]["client_order_id"] != position["opening_order_id"]:
                 findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"opening order differs from the first position fill: {position['position_id']}"))
             if position["ts_closed"] and (
-                not events or events[-1]["client_order_id"] != position["closing_order_id"]
+                not fills_of or fills_of[-1]["client_order_id"] != position["closing_order_id"]
             ):
                 findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"closing order differs from the last position fill: {position['position_id']}"))
-            if any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(events)):
+            if any(int(left["ts_event"]) > int(right["ts_event"]) for left, right in pairwise(fills_of)):
                 findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"position fill events are out of time order: {position['position_id']}"))
             bought, sold, event_fees = Decimal(0), Decimal(0), Decimal(0)
-            for event in events:
+            for event in fills_of:
                 event_id = event["event_id"]
                 seen_events[event_id] += 1
                 reported_fill = native_fills.get(event_id)
@@ -967,7 +939,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 if (not identity and (field == "opening_order_id" or position["ts_closed"])) or (
                     identity and (order is None or _scope(order) != _scope(position)
                                   or quantities[identity] <= 0
-                                  or identity not in {event["client_order_id"] for event in events})
+                                  or identity not in {event["client_order_id"] for event in fills_of})
                 ):
                     findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", f"invalid position {field}: {position['position_id']}"))
             signed = _quantity(position["quantity"]) * (-1 if position["side"] == "SHORT" else 1)
@@ -997,6 +969,7 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 amount = _money(adjustment["pnl_change"])
                 funding += amount
                 funding_by_time[int(adjustment["ts_event"])] += amount
+        findings += audit_prices.stop_findings(events, accounts, positions)
         if seen_events != Counter({identity: 1 for identity in native_fills}):
             findings.append(finding("POSITION_FILL_COVERAGE_MISMATCH", "position events do not cover every fill exactly once"))
         if position_fees != sum(commissions.values(), Decimal(0)):
@@ -1038,6 +1011,11 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 findings.append(finding("SUMMARY_TOTALS_MISMATCH", "the account balance change differs from the realized PnL"))
             if not live and abs(final_balance - _decimal(summary["final_equity_usdt"])) > Decimal("0.00000001"):
                 findings.append(finding("SUMMARY_TOTALS_MISMATCH", "the flat account balance differs from the final equity"))
+            elif live and summary.get("clock") != "live":
+                findings += audit_prices.open_equity_findings(run_dir, live, final_balance, summary)
+            if summary.get("clock") != "live":
+                findings += audit_prices.fill_price_findings(fills, run_dir, {(item["instrument_id"], item["ts_event"]) for item in
+                                                              lifecycle if item["type"] == "InstrumentClose"})
             if any(row["account_id"] != accounts[0]["account_id"] for row in [*orders, *fills, *positions, *accounts]
                    if row["account_id"]):
                 findings.append(finding("ACCOUNT_REPORT_INCONSISTENT", "the reports span different accounts"))
