@@ -177,14 +177,14 @@ def sync_backup(profile: db.LedgerProfile, target: Path, head: str) -> str:
             made.replace(target)
         synced = backup_head(target)
         with admin.cursor() as cursor:
-            holds = synced == head or server.cursor_rows(
+            holds = synced == head or synced is not None and server.cursor_rows(
                 cursor, "SELECT COUNT(*) FROM dolt_log(%s) WHERE commit_hash = %s", (synced, head))[0][0]
     except (pymysql.MySQLError, OSError) as exc:
         raise refuse("DOLT_BACKUP", f"dolt_backup sync to {target} failed: {str(exc.args[-1])[-300:]}",
                      missing=(str(target),)) from exc
     finally:
         admin.close()
-    if not holds:
+    if synced is None or not holds:
         raise refuse("DOLT_BACKUP", f"the backup head {synced} at {target} does not hold the ledger head {head} in "
                                     f"its history", missing=(str(target),))
     return synced

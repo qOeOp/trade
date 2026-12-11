@@ -17,6 +17,7 @@ from shared import paths
 from registration import validation
 from replay import entry
 from report import comparison, review
+from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, source
 from tests.ledger.tsa import LocalAuthority
@@ -130,7 +131,10 @@ class TamperTests(unittest.TestCase):
             return syncing(profile, target, head)
 
         with patch.object(admin, "sync_backup", racing):
-            backed_up = admin.back_up(self.profile, destination)
+            try:
+                backed_up = admin.back_up(self.profile, destination)
+            except Refusal as exc:
+                self.fail(f"a backup holding the head read was refused: {exc}")
         with self.reader() as conn:
             self.assertEqual(backed_up["ledger_commit"], db.head_commit(conn))
         self.assertEqual(admin.backup_head(Path(backed_up["backup_path"])), backed_up["ledger_commit"])
