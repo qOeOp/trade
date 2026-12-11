@@ -96,9 +96,11 @@ A lost connection closes entries; it does not end the run (`engine/live_connecti
 `docs/plans/live-continuous-operation-design-20261110.zh.md` §3.2). A disconnect before the connected start is
 verified still ends the run, since nothing was admitted. After it, any Binance socket that goes down closes the entry
 gate: working entries get one native cancel each (REST, so a lost socket does not block it; an entry can still fill
-if the cancel is lost or loses the race, and its source protects it as usual). An entry the source submits, or one
-still waiting for its account check, passes every other entry check and is held unsent (`entry_held`; not in the
-native cache, so nothing counts or fills it). When the gate reopens it takes its account check as any entry
+if the cancel is lost or loses the race, and its source protects it as usual). Live does not arm Binance's
+`countdownCancelAll` as a dead man's switch: on Demo it cancelled every open order on the contract, the reduce-only
+stop of a held position included (#5194), so a host down past the countdown would leave the position unprotected.
+An entry the source submits, or one still waiting for its account check, passes every other entry check and is held
+unsent (`entry_held`; not in the native cache, so nothing counts or fills it). When the gate reopens it takes its account check as any entry
 and is sent once, unchanged (`entry_released`), if that happens within 60 seconds of its decision (for GTD, early
 enough that it leaves with more than 600 seconds before it expires, as any entry) and
 before the source receives another bar of the type it decided on. Otherwise the run ends with
