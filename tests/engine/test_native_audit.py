@@ -750,6 +750,22 @@ class PaperFillBurstTests(unittest.TestCase):
         self.assertEqual({item.split(":")[0] for item in replay}, {"EVENT_OUT_OF_ORDER"})
         self.assertEqual(len(replay), 3)
 
+    def test_interleaved_cancel_requests_and_resizes_in_one_burst_are_no_finding_on_a_live_clock_only(self):
+        """#5170: in Sandbox each OrderUpdated returns a PENDING_CANCEL reduce-only stop to ACCEPTED, so later fills
+        in the same burst can queue another OrderPendingCancel interleaved with earlier-stamped OrderUpdated events."""
+        events = copy.deepcopy(self.data["events"])
+        first_req = next(event for event in events if event["type"] == "OrderPendingCancel"
+                         and any(e["client_order_id"] == event["client_order_id"] and e["type"] == "OrderUpdated"
+                                 for e in events))
+        cid = first_req["client_order_id"]
+        updates = [i for i, e in enumerate(events) if e["client_order_id"] == cid and e["type"] == "OrderUpdated"]
+        self.assertGreaterEqual(len(updates), 2)
+        second_req = {**first_req, "ts_event": int(first_req["ts_event"]) + 500_000}
+        events.insert(updates[1], second_req)  # OrderPendingCancel -> OrderUpdated -> OrderPendingCancel -> OrderUpdated
+        self.assertEqual(event_report_findings(events, self.data["orders"], self.data["fills"], []), [])
+        replay = event_report_findings(events, self.data["orders"], self.data["fills"])
+        self.assertIn(f"EVENT_OUT_OF_ORDER: {cid} events go back in time", replay)
+
     def test_other_steps_back_around_a_cancel_request_stay_findings(self):
         requested: set[str] = set()
         crossed = []  # the exits resized after their cancel request was recorded
