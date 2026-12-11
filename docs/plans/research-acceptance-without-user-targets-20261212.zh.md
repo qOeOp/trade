@@ -517,12 +517,112 @@ U = E[ 1{路线推荐了候选} × (该候选的真实样本外 Sharpe − 0.5) 
 
 **只报告、不作关卡的读数：** 噪声路线被推荐的概率、误停率、用掉的运行次数（以及每 100 次运行的 U）、推荐了样本外 Sharpe ≤ 0 候选的比例、门 C 前向 12 个月后进入 Live 的候选的 U。
 
-**先校准，再比较。** 先前的模拟给旧流程的噪声推荐率是 0.1–3%，Sharpe 1.5 时成功率 79%，与账本不符：v0.4、v0.5 中 141 个开发期达标的运行，在留出期 0 个达标；v0.6 是 45 个中 1 个；开发期达标运行的年化中位数为 11%–27%，到留出期只剩 −2% 到 +4%（#4205）；#5188 测得样本内最佳落在样本外中位数之上的概率只有 0.45–0.56。校准步骤如下：
+**先校准，再比较。** 先前的模拟给旧流程的噪声推荐率是 0.1–3%，Sharpe 1.5 时成功率 79%，与账本不符：v0.4、v0.5 中 141 个开发期达标的运行，在留出期 0 个达标；v0.6 没有一个留出期达标（先前写的"45 个中 1 个"是误读：45 是一条路线的运行数，唯一有留出期读数的那次未达标）；开发期达标运行的年化中位数，到留出期只剩 −2% 到 +4%（#4205；按路线分的实测见下文"历史测量"）；#5188 测得样本内最佳落在样本外中位数之上的概率只有 0.45–0.56。校准步骤如下：
 
 - 自由参数：路线总体中真实优势的分布（含纯噪声路线的比例）、衰减、开发期专属拟合成分的出现概率与大小、改规则与调参的比例。
 - 账本可直接测出的量（每条路线的运行次数、年化波动）按测量值固定。
 - 拟合目标：让模拟的旧流程复现上面四组历史数字，并报告拟合程度。
 - 然后在校准后的路线总体上，以及在原来的格子上，比较新流程与旧流程。
+
+**历史测量（2026-12-12，只读）。** 数据来自公开 DoltHub `vincent/trade-research` 各代分支的浅克隆，只读、不写回；用主机 dolt 2.7.2。每条语句都在每个克隆里以 `dolt sql -r json -q '<SQL>'` 运行，结果在 Python 里按产品口径计算：年化 = `prod(1+r)^(365/days)-1`，Sharpe = 均值 / 样本标准差 × √365，"开发期达标" = `report.history._passes`（年化 ≥ 20% 且 MARK 最大回撤 ≤ 15%），"只改常数" = `report/iteration.py` 的 `rules_of` 判定。
+
+```sh
+cd "$(mktemp -d)"
+dolt clone --depth 1 --branch v0.4 vincent/trade-research c_v04   # head rah0i0u9ehq2besq95isujpun0lkqerm (close_line)
+dolt clone --depth 1 --branch v0.5 vincent/trade-research c_v05   # head fdui41v1djgecbfhd02k46me8knl99qr (close_line)
+dolt clone --depth 1 --branch v0.6 vincent/trade-research c_v06   # head jme298r9mot6kaqjhst7uhrger9lpnop (same head as the local v0.6 archive #5188/#5193 used)
+dolt clone --depth 1 --branch main vincent/trade-research c_main  # head ahjnmlf9ttv00b16dmhvm9kjg8atn42o (v0.7 line, open)
+```
+
+语句 lines：各线的开发窗口与是否已关；留出期 = 开发期结束后 2 年。
+
+```sql
+SELECT l.line_id, l.name, l.dev_start, l.dev_end, l.universe_rule, l.created_at, (SELECT MIN(c.created_at) FROM line_close c WHERE c.line_id = l.line_id) AS closed_at FROM research_line l ORDER BY l.line_id
+```
+
+语句 targets：各线目标（各代都是 20% / 15%，没有被替换过）。
+
+```sql
+SELECT target_id, line_id, scope_key, root_scope, annual_return, max_drawdown, supersedes, created_at FROM line_target ORDER BY target_id
+```
+
+语句 trials：研究与历史试验及其运行状态；历史试验按窗口分为对照（开发期）、留出、否决与前向。
+
+```sql
+SELECT t.trial_id, t.line_id, t.purpose, t.source_sha256, t.trade_start, t.trade_end, t.created_at, r.status, r.failure_reasons FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') ORDER BY t.trial_id
+```
+
+语句 readings：封存的 MARK 最大回撤。
+
+```sql
+SELECT rr.trial_id, JSON_EXTRACT(rr.report, '$.drawdown.mark_max_drawdown.value') AS mark_max_drawdown, JSON_EXTRACT(rr.report, '$.drawdown.years.value') AS dd_years FROM run_reading rr JOIN trial t ON t.trial_id = rr.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history')
+```
+
+语句 returns：通过的运行的日收益，用来算年化、波动、Sharpe、最差年和两两相关。
+
+```sql
+SELECT rt.trial_id, rt.ts_event_ns, rt.native_return FROM run_return rt JOIN trial t ON t.trial_id = rt.trial_id JOIN run r ON r.trial_id = t.trial_id WHERE t.line_id IS NOT NULL AND t.purpose IN ('research', 'history') AND r.status = 'passed' ORDER BY rt.trial_id, rt.ts_event_ns
+```
+
+语句 candidates：候选源码与父版本，用来判定改规则还是只改常数。
+
+```sql
+SELECT source_sha256, strategy_id, revision, parent_source_sha256, TO_BASE64(source) AS source_b64, created_at FROM candidate
+```
+
+语句 judgments：推荐判断及其推荐对象。
+
+```sql
+SELECT j.judgment_id, j.kind, j.line_id, j.supersedes, j.created_at, s.seq, s.role, s.source_sha256, s.trial_id, s.research_registration_id FROM judgment j LEFT JOIN judgment_subject s ON s.judgment_id = j.judgment_id WHERE j.kind = 'recommendation' ORDER BY j.judgment_id, s.seq
+```
+
+| 代 | 路线 | 计数运行（每线中位/最小/最大） | 开发期波动中位 | 开发期达标 | 达标运行的年化中位：开发 → 留出 | 达标运行的 Sharpe 中位：开发 → 留出 | 留出期同时达标 | 留出 Sharpe 对开发 Sharpe 的斜率（合并；线内） | 只改常数占比 |
+|---|---|---|---|---|---|---|---|---|---|
+| v0.4 | 3（全关） | 109（37/28/44） | 13.6% | 45 | 35.7% → −0.5% | 2.26 → −0.01 | 0 | 0.29；0.11、0.40、0.09 | 36.8% |
+| v0.5 | 3（全关） | 179（62/34/83） | 14.5% | 96 | 28.1% → −1.5% | 1.86 → −0.13 | 1（不是开发期达标者） | 0.30；0.47、0.22、0.66 | 47.7% |
+| v0.6 | 2（未关） | 67（33.5/22/45） | 15.5% | 24 | 只有 1 个有留出期读数：23.4% → −1.8% | — | 0 | — | 43.1% |
+| v0.7 | 1（未关） | 10 | 17.7% | 1 | — | — | 0 | — | 11.1% |
+
+- v0.4 与 v0.5 合并 288 次运行：留出 Sharpe ≈ 0.30 × 开发 Sharpe − 0.46（r = 0.52）；去掉各线均值后斜率 0.40（r = 0.65）。线内排名部分延续，但整体水平塌到 0 附近。
+- 每条线开发 Sharpe 最高的运行，在本线留出期 Sharpe 中的分位：0.82、0.54、0.18、0.88、0.92、0.18。按旧目标缺口选的最佳更差（两条线上为 0.05、0.08）。
+- 推荐候选几乎都是本线最后几次运行（40/46、28/37、27/28、34/35、84/84、60/62）。
+- 各线开发期日收益的平均两两相关：0.35、0.52、0.69、0.64、0.79、0.75（v0.4、v0.5），与 #5193 一致。
+- 口径核对："141 比 0"按上面定义完全复现（45 + 96，全部有留出期运行，没有一个留出期年化到 20%）。#4205 的"0/179"数的是 v0.5 全部运行、门槛 25%；按 20% 门槛，179 个里有 1 个两项都达标，但它不是开发期达标者。
+- 缺口：校准只能用 v0.4、v0.5 的 6 条已关路线；v0.6、v0.7 的留出期读数几乎都无效或没跑。
+
+**校准对比结果（2026-12-12，第四轮）：没有任何新流程配置严格优于旧流程。**
+
+- 模型：留出期与前向期各有一个整条线共享的环境下移项，与开发期专属的拟合成分分开建模。每条线的运行数、波动、改规则比例与两两相关按上面的实测固定。旧流程推荐最后一个达标的运行。
+- 校准：容差在拟合前写定，拟合中没有放宽。第一种模型结构一个向量都接受不了：线内斜率最高只到 0.19，样本内最佳的样本外分位也压不到 0.58 以下。加了"拟合集中度"和"改规则步长"两个参数后，8,000 个向量里有 725 个在一个种子上落入容差。换一个独立种子后仍落入的只有 123 个（17%），比较用这 123 个。
+- 被历史数据钉住的参数：纯噪声路线比例 0–0.30，最大真实优势 1.05–1.85，衰减 0.37–0.58，留出期环境下移 −0.52 到 −0.28，拟合成分大小 0.55–1.08（每次替换，不累积）。拟合成分出现的概率 0.30–0.68，没有被钉住。
+- 含义：在与历史相符的每个向量里，最高可得的真实样本外 Sharpe 只有 0.10–0.45，没有可交易的优势。所以在总体上，提高 U 的唯一办法是少推荐。
+
+| 流程（123 个向量的中位数） | 推荐率 | 噪声被推荐 | 推荐中样本外 ≤ 0 的比例 | 中位运行数 | U（门槛 0.5） |
+|---|---|---|---|---|---|
+| 旧流程 | 4.2% | 0 | 21% | 40.5 | −0.017 |
+| 新流程（已批准方案） | 68.9% | 36.4% | 55% | 10 | −0.380 |
+| 新流程，过拟合停线后不推荐 | 35.3% | 13.9% | 51% | 10 | −0.187 |
+| 新流程，B 换回留出期点阈值 | 1.4% | 0 | 17% | 10 | −0.006 |
+
+- **总体：**新流程在 123 个向量上全部不过。ΔU 的中位数在门槛 0.3 / 0.5 / 0.8 下分别为 −0.23 / −0.36 / −0.56。P 双方都是 0。
+- **格子：**已批准方案只过 945 格中的 85 格，都在优势大、不衰减的格子里。最好的配置是"B 换回点阈值"，过 430 格，但在有优势的格子里 P 最多少 0.53：它中位 5 次运行就停线，旧流程跑 40 次。在 144 种配置的网格里，没有一种能通过任何一个总体向量。
+- **逐个组件**（须在全部向量、三档门槛上成立；没有一项结论随门槛翻转）：
+  - 单独加到旧流程上，没有一项是改进。B 大幅变差（ΔU0.5 −0.47，推荐率升到 89%）。A4 略负（−0.011）。A1（0.95–0.99）与 A2 各种停线的差值都接近 0，区间跨 0。C 为 0。
+  - 在新流程内部起改进作用的，都是靠少推荐：B 的回撤规则、A1（以 0.98、0.99 为佳）、过拟合停线后不推荐、只有成功停线才推荐。没有一个组件提高了找到优势的能力。
+  - A3 不起作用：模型里所有候选在 3 倍杠杆内都可行。
+  - C 在 12 个月内一次都没拒绝过。置信序列的半宽约为 3.7 个年化 Sharpe，上界不会低于 0.5。一年的数据检验不了 0.5 这条线，这是 C 设计本身的问题。
+  - 滑点（每笔成交 2 bp、5 bp）不改变结论。它让 D 建议的注资比例中位数变为 1.000 和 0.988。
+- **对三批改动的裁定：**
+  - 门 B（PR #5264）不是改进。
+  - A4 略负，不是改进。删除用户目标本身无法单独模拟，它的效果取决于用什么正向样本外门槛来替代。
+  - C 不起作用，所以"删除验证登记与 C 同批合并"的理由不成立。删除验证登记（PR #5262）本身是中性的（从未用过），但删掉后不再有任何样本外确认路径。
+- **局限：**
+  - 校准出来的世界里没有优势，所以这次比较只量到"少推荐"，量不到"找优势"。
+  - 6 条线说明不了有优势的路线有多常见。
+  - 留出期通过率的二项区间忽略了同一路线内运行之间的聚集。
+  - 旧流程"取最后一个达标运行"的选取规则是拟合出来的假设。
+  - 接受集脆弱（17%）。
+  - 下一步交所有者决定。
 
 **逐个组件评估。** 在校准后的模拟中，一次加入或去掉一个组件：门 B、用 Sharpe 爬山并删除用户目标（A4）、A1 及其阈值、A2 的各种停线、检查段、过拟合停线后是否还能推荐、门 C。哪个组件不能提高 U（或在 P 上有损失），就不采用，或者只显示。模拟不了的组件写明理由：删除验证登记没有用量（`validation_registration = 0`），效果为中性，只与 C 同批合并。
 
