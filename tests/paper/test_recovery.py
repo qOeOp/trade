@@ -40,7 +40,9 @@ class ResumePolicyTests(unittest.TestCase):
         checkpoint.publish(self.root / "out", recovery.identity(self.row, b'{"membership":{}}'), rdb)
         self.profile = SimpleNamespace(service_root=self.root, database="test")
         self.conn = mock.Mock()
-        self.conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else []
+        self.kept = [(1,)]
+        self.conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else \
+            self.kept if sql.startswith("SELECT IS_USED_LOCK") else []
         @contextmanager
         def connection(*args, **kwargs):
             yield self.conn  # one that grants the lifecycle lock: resume is called as the CLI calls it
@@ -71,6 +73,14 @@ class ResumePolicyTests(unittest.TestCase):
         self.assertFalse(caught.message.startswith(caught.code), caught.message)  # the code is said once (#4169)
         self.docker.assert_not_called()
 
+    def test_a_lock_the_ledger_service_released_refuses_before_any_attempt(self):
+        """A ledger service restart releases the lifecycle lock with its session: resume starts nothing (#5183)."""
+        self.kept = [(0,)]
+        caught = refused(self.resume)
+        self.assertEqual((caught.code, caught.write_status), ("PAPER_LIFECYCLE_BUSY", "not_written"))
+        self.assertEqual(runs.launches(self.root / "out/launches.jsonl"), [])
+        self.docker.assert_not_called()
+
     def test_valid_resume_starts_original_container_and_keeps_same_id(self):
         found = self.resume()
         self.assertEqual(found, {"paper_id": 8, "state": "resuming", "write_status": "written"})
@@ -79,7 +89,7 @@ class ResumePolicyTests(unittest.TestCase):
                           ("start", runs.names(self.profile, 8)["runner"])])
         self.assertEqual([item["action"] for item in runs.launches(self.root / "out/launches.jsonl")], ["resume"])
         self.assertEqual([call.args[0].split("(")[0] for call in self.conn.rows.call_args_list],
-                         ["SELECT GET_LOCK", "SELECT RELEASE_LOCK"])
+                         ["SELECT GET_LOCK", "SELECT IS_USED_LOCK", "SELECT RELEASE_LOCK"])
 
     def test_a_checkpoint_bound_to_another_declaration_refuses(self):
         """bind and resume read one identity of the declaration: a checkpoint another run bound is not this run's."""

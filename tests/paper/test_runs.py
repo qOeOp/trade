@@ -84,7 +84,8 @@ for prefix, code, out in json.load(open({str(root / "replies.json")!r})):
 def locked_connection(test: unittest.TestCase) -> mock.Mock:
     """db.connect patched to one connection that grants the lifecycle lock, so a test calls the decorated operation."""
     conn = mock.Mock()
-    conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith("SELECT GET_LOCK") else []
+    conn.rows.side_effect = lambda sql, args=(): [(1,)] if sql.startswith(("SELECT GET_LOCK", "SELECT IS_USED_LOCK")) \
+        else []
 
     @contextlib.contextmanager
     def connect(*args, **kwargs):
@@ -382,7 +383,8 @@ class SealCollectTests(unittest.TestCase):
                 mock.patch.object(runs, "_running", return_value=False), \
                 mock.patch.object(runs, "_logs", return_value=b""), mock.patch.object(runs, "_state", return_value=None), \
                 mock.patch.object(runs, "containers", side_effect=lambda _: list(present)), \
-                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)):
+                mock.patch.object(runs, "_docker", side_effect=docker(calls, network)), \
+                mock.patch.object(runs, "require_held"):
             runs._seal.__wrapped__(profile, 7, None, None)  # without the cross-process lock
         return calls
 
