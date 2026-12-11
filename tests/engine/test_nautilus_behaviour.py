@@ -7,9 +7,9 @@ native case on the replay's own venue (engine.run.add_venue) so that an upgrade 
 - A reduce-only order is resized to what is left of its position and cancelled when the position closes
   (`sync_reduce_only_orders`); Binance does neither, which the strategy-authoring rules tell sources. An order still
   submitted is not resized: a stop sent on the first of two fills at one timestamp keeps that fill's quantity until
-  the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted). Each order sent at a
-  stamp matches a resting entry again against the same bar, so it fills again (the rule: replace a stop at most once
-  per timestamp; #5209).
+  the source replaces it (the strategy-authoring rule: check again on the stop's OrderAccepted). Orders sent at a
+  stamp make the venue match a resting entry again against the same bar, so it fills again (the rule: replace a stop
+  at most once per timestamp; #5209).
 - An unsent order routed to an execution algorithm ends CANCELED without reaching the venue (engine.unsent, Paper's
   cancel of an entry that waits for its terms read).
 - The risk engine denies an entry whose initial margin exceeds the free balance (order_rules' three-times-equity cap
@@ -233,7 +233,7 @@ class BurstStopTests(unittest.TestCase):
             return type("Sender", (Script,), {"sent": 0, "on_order_filled": on_order_filled})
 
         filled = {count: len(replay(entry, script=sending(count), bars=3)[0]) for count in (0, 5)}
-        self.assertEqual(filled, {0: 5, 5: 9})  # one more fill of 10 per order sent
+        self.assertEqual(filled, {0: 5, 5: 9})  # orders sent at the stamp make the venue match the entry again
 
 
 class NoHistory:
