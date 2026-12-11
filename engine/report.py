@@ -19,6 +19,7 @@ from nautilus_trader.model import ClientOrderId, Position, Venue
 from engine.config import (EXECUTION_BAR_MINUTES, MARK_CARRY_MAX_MINUTES, MINUTE_NS, AccountContract, Refusal, Window,
                            utc_text)
 from engine.load import DAY_NS, LIFECYCLE_COUNTS, diagnostics
+from engine.native_csv import refusal_reasons
 
 
 EXPOSURE_COLUMNS = ("ts_event_ns", "position_id", "notional_value", "unrealized_pnl", "realized_pnl")
@@ -334,7 +335,10 @@ def write_native_reports(output: Path, replay, strategies: dict, instruments: li
             if coded not in integrity_findings:
                 integrity_findings.append(coded)
     if denied_or_rejected:
-        integrity_findings.insert(0, "ORDERS_DENIED_OR_REJECTED: the orders report holds DENIED or REJECTED orders")
+        reasons = refusal_reasons(event.to_dict() for order in replay.cache.orders() for event in order.events()
+                                  if type(event).__name__ in ("OrderDenied", "OrderRejected"))
+        integrity_findings.insert(0, "ORDERS_DENIED_OR_REJECTED: the orders report holds DENIED or REJECTED orders"
+                                     + (f" ({reasons})" if reasons else ""))
     write_order_events(replay.cache.orders(), output / ORDER_EVENTS)
     write_fill_volumes(replay.cache.orders(), instruments, output / FILL_VOLUMES)
     for finding in capital_findings(replay.observer, expected_timestamps):

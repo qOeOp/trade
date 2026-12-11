@@ -28,7 +28,7 @@ import pandas as pd
 
 from engine import protection as stop_coverage
 from engine.config import MARK_CARRY_MAX_MINUTES, MINUTE_NS
-from engine.native_csv import dict_reader
+from engine.native_csv import dict_reader, refusal_reasons
 
 
 ORDER_EVENTS = "order_events.jsonl.gz"
@@ -844,7 +844,9 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
         findings.append(finding("IDENTITY_MISSING_OR_DUPLICATED", "a position ID is empty or repeats"))
     denied = sum(row["status"] == "DENIED" for row in orders)
     rejected = sum(row["status"] == "REJECTED" for row in orders)
+    integrity_at = None
     if not summary["integrity_passed"] or denied or rejected:
+        integrity_at = len(findings)
         findings.append(finding("INTEGRITY_REPORTED_FAILED", f"integrity_passed {summary['integrity_passed']}, {denied} denied, {rejected} rejected"))
     if denied != summary["denied_orders"] or rejected != summary["rejected_orders"]:
         findings.append(finding("DENIED_REJECTED_COUNT_MISMATCH", f"{denied} denied and {rejected} rejected orders, the summary says {summary['denied_orders']} and {summary['rejected_orders']}"))
@@ -852,6 +854,8 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
     economics, protection_info = {}, {}
     try:
         events = read_order_events(run_dir / ORDER_EVENTS)
+        if integrity_at is not None and (reasons := refusal_reasons(events)):
+            findings[integrity_at] += f" ({reasons})"
         protection_findings, protection_info = protection(events, orders, fills, summary)
         findings.extend(protection_findings)
         coverage = None
