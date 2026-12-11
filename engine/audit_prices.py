@@ -142,15 +142,15 @@ def stop_findings(events: list[dict], accounts: list[dict], multipliers: dict[st
                 if held[position] == 0:
                     side_of[position] = (*order["scope"], "LONG" if event["order_side"] == "BUY" else "SHORT")
                     cost[position] = Decimal(0)
-                side = sides[side_of[position]]
+                totals = sides[side_of[position]]
                 if (side_of[position][2] == "LONG") == (event["order_side"] == "BUY"):
                     change = quantity, quantity * price
                 else:
                     change = -quantity, -cost[position] * quantity / held[position]
                 held[position] += change[0]
                 cost[position] += change[1]
-                side[0] += change[0]
-                side[1] = side[1] + change[1] if side[0] else Decimal(0)
+                totals[0] += change[0]
+                totals[1] = totals[1] + change[1] if totals[0] else Decimal(0)
             working = (order["reduce_only"] and order["type"] in protection.STOP_TYPES and order["status"] == "ACCEPTED"
                        and order["quantity"] > order["filled"])
             (resting[order["scope"]].add if working else resting[order["scope"]].discard)(identity)
@@ -191,7 +191,8 @@ def open_equity_findings(run_dir: Path, positions: list[dict], final_balance: De
     if not path.is_file():
         return [f"OPEN_EQUITY_MISMATCH: {len(held)} positions are open at the end and there is no {EXPOSURES}"]
     end = pd.Timestamp(summary["period_end_utc"]).value
-    last, rows = None, []
+    last: int | None = None
+    rows: list[dict] = []
     with gzip.open(path, "rt", newline="", encoding="utf-8") as stream:
         for row in csv.DictReader(stream):
             stamp = int(row["ts_event_ns"])
