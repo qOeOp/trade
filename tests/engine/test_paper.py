@@ -558,7 +558,7 @@ class PauseTests(unittest.TestCase):
 
     @staticmethod
     def working(status: str, kind: str = "STOP_MARKET"):
-        return SimpleNamespace(is_closed=False, status=getattr(OrderStatus, status), client_order_id="O-1",
+        return SimpleNamespace(is_closed=False, status=getattr(OrderStatus, status), client_order_id="O-1", instrument_id=IID,
                                order_type=getattr(OrderType, kind), trigger_type=TriggerType.DEFAULT)
 
     def test_a_refused_recovery_journals_why_and_stops_without_cancelling_the_restored_orders(self):
