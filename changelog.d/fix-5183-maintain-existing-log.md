@@ -1,0 +1,1 @@
+- Live (fix): `live serve` logs a run whose maintenance pass fails (the run, the exception, that the next pass retries) once per failure, and when it passes again, instead of dropping the exception silently (#5183).

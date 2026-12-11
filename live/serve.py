@@ -277,6 +277,10 @@ def listener(config: configuration.Configuration, config_file: Path, *, binding:
                 config.socket.unlink()
 
 
+# The failure each run's last maintenance pass ended in, so a pass that keeps failing is logged once.
+_failing: dict[str, str] = {}
+
+
 def maintain_existing(config: configuration.Configuration, *, binding: release.Binding | None = None) -> None:
     """Inspect and finish existing host runs, and start an interrupted one again (control.restart_interrupted_locked:
     the runner reads the venue; the control reads no credential, only passes the run's own credential file)."""
@@ -303,8 +307,14 @@ def maintain_existing(config: configuration.Configuration, *, binding: release.B
                     observed = runs.observe_locked(root, run_id)
                     if observed["state"] == "running" and observed["mode"] == "run":
                         control.check_key_locked(root, run_id, time.monotonic(), code)
-        except Exception:
-            pass  # Unknown remains retained; the next pass tries again.
+        except Exception as exc:  # Unknown remains retained; the next pass tries again.
+            said = f"{type(exc).__name__}: {exc}"
+            if _failing.get(run_id) != said:  # once per run and failure, not every pass
+                print(f"live run {run_id}: maintenance failed ({said}); the next pass retries", file=sys.stderr)
+            _failing[run_id] = said
+        else:
+            if _failing.pop(run_id, None) is not None:
+                print(f"live run {run_id}: maintenance passes again", file=sys.stderr)
 
 
 def serve(config_file: Path, *, binding: release.Binding | None = None) -> None:

@@ -1,9 +1,10 @@
 """Private HTTP -> fixed CLI integration with fake credentials and no venue or Docker calls."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 from datetime import datetime
 import hashlib
 import http.client
+import io
 import json
 from pathlib import Path
 import socket
@@ -567,6 +568,21 @@ class LiveWebControlTests(unittest.TestCase):
             serve.maintain_existing(self.config, binding=self.binding)
         status.assert_called_once_with(self.root.resolve(), "retained")
         maintain.assert_called_once_with(self.root.resolve(), "retained")
+
+    def test_a_failing_maintenance_pass_is_logged_once_until_it_passes_again(self):
+        with state.serialized(self.root):
+            state.private_directory(self.root / "runs" / "retained")
+        said = io.StringIO()
+        with patch.dict(serve._failing, clear=True), redirect_stderr(said):
+            with patch.object(serve.runs, "observe_locked", side_effect=OSError("disk gone")):
+                serve.maintain_existing(self.config, binding=self.binding)
+                serve.maintain_existing(self.config, binding=self.binding)
+            with patch.object(serve.runs, "observe_locked", return_value={"state": "clean_stopped"}), \
+                    patch.object(serve.runs, "maintain_locked"):
+                serve.maintain_existing(self.config, binding=self.binding)
+        self.assertEqual(said.getvalue().splitlines(), [
+            "live run retained: maintenance failed (OSError: disk gone); the next pass retries",
+            "live run retained: maintenance passes again"])
 
     def test_maintenance_writes_the_next_months_membership_for_a_run_that_may_still_enter(self):
         with state.serialized(self.root):
