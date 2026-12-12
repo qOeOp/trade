@@ -7,7 +7,7 @@ import { paneView, Primitive, type Scope } from "./primitive";
 import { lastAtOrBefore } from "../../lib/search";
 import { spacing } from "./viewAnchor";
 
-export type SpanLook = { fill: string; edge: string };
+type SpanLook = { fill: string; edge: string };
 
 /** On a time scale of `times()` (s, one a slot, oldest first): the left edge of the slot holding `t`, or its right edge (`end`). */
 export const slotEdge = (times: () => readonly number[]) => (chart: IChartApi, t: number, end: boolean): number | null => {
