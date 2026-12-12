@@ -441,37 +441,98 @@ def write_native_reports(output: Path, replay, strategies: dict, instruments: li
     return summary, integrity_findings
 
 
-class AccountReport:
-    """The venue account's report (Nautilus's ReportProvider.generate_account_report), written while the replay runs.
-
-    After each chunk (stream), the account's new AccountState events go to a working file beside the reports, and those
-    older than ACCOUNT_LOOKBACK_MINUTES leave the native cache (Cache.purge_account_events), as in Live, so a strategy
-    reads back the same last day of them. Each event carries a margin for every instrument that holds
-    one, and the cache kept every event to the end, where the report converted them all at once. So a replay's memory
-    grew with contracts squared times days: at 209 contracts, 4.4 GiB at 8 days, and killed at 30 (#5082).
+class AccountSpool:
+    """An account report (Nautilus's ReportProvider.generate_account_report) written in batches to a file as a run goes:
+    a replay's (AccountReport) and Paper's (engine.paper_account). Each event carries a margin for every instrument
+    that holds one, and keeping them all to build the report at the end grew with contracts squared times days: at 209
+    contracts, 4.4 GiB at 8 days, and killed at 30 (#5082).
 
     to_csv writes the bytes DataFrame.to_csv would write from the report built of every event at once:
-    - Each batch is Nautilus's own report of its events.
+    - Each batch is Nautilus's own report of its events; each row keeps its ts_event before it in the file.
     - The timestamps are formatted together at the end, as one index.
     - Events stay in time order. The whole report's sort leaves an index in order as it is, and a batch out of
-      order is refused."""
+      order is refused.
+    A spool reopened (`resume`) continues the file as it is: a Paper recovery cuts it back to its checkpoint first."""
 
     BATCH = 1000
 
+    def __init__(self, path: Path, resume: bool = False):
+        self.path = path
+        self.columns: list[str] | None = None  # the header's, written with the first batch
+        self.stamp: int | None = None  # the last row's ts_event
+        if not resume or not path.is_file():
+            path.write_bytes(b"")  # opened per write: a refused run leaves no open file
+            return
+        with path.open("rb") as stream:
+            header = stream.readline()
+            if header:
+                self.columns = header.decode().rstrip("\n").split(",")[1:]
+                stream.seek(max(len(header), path.stat().st_size - (1 << 22)))  # a row is far below 4 MiB
+                rows = stream.read().splitlines()
+                self.stamp = int(rows[-1].split(b",", 1)[0]) if rows else None
+
+    def write(self, events: list) -> None:
+        from types import SimpleNamespace
+        from nautilus_trader.analysis import ReportProvider
+        import pandas as pd
+        for low in range(0, len(events), self.BATCH):
+            batch = events[low:low + self.BATCH]
+            stamps = [event.ts_event for event in batch]
+            if any(later < earlier for earlier, later in zip([*([self.stamp] if self.stamp is not None else []),
+                                                              *stamps], stamps, strict=False)):
+                raise RuntimeError("account events out of time order: the account report cannot be written in batches")
+            frame = ReportProvider.generate_account_report(SimpleNamespace(events=batch))
+            if frame.empty:
+                continue
+            if self.columns is not None and list(frame.columns) != self.columns:
+                raise RuntimeError("account report batches have different columns")
+            written = [int(stamp.value) for stamp in frame.index]
+            frame.index = pd.Index([""] * len(frame), dtype=object)  # each row's timestamp is written by to_csv
+            lines = frame.to_csv(index=True, index_label="ts_event", header=self.columns is None).splitlines(True)
+            if len(lines) != len(frame) + (self.columns is None):
+                raise RuntimeError("an account report row spans lines: its timestamps cannot be written after it")
+            rows = lines[1:] if self.columns is None else lines
+            text = "".join(lines[:1] if self.columns is None else []) + "".join(
+                f"{stamp}{row}" for stamp, row in zip(written, rows, strict=True))
+            self.columns = self.columns or list(frame.columns)
+            with self.path.open("a", newline="", encoding="utf-8") as stream:
+                stream.write(text)
+            self.stamp = written[-1]
+
+    def to_csv(self, path: Path, index: bool = True, index_label: str | None = None) -> None:
+        """account.csv (engine.report.write_reports): the batches with each row's timestamp, formatted as one index."""
+        import io
+        import pandas as pd
+        assert index and index_label == "ts_event"
+        with self.path.open(newline="", encoding="utf-8") as source:
+            source.readline()
+            stamps = [int(line.split(",", 1)[0]) for line in source]
+        text = io.StringIO()
+        pd.DataFrame(index=[pd.Timestamp(stamp, tz="UTC") for stamp in stamps]).to_csv(text, header=False)
+        labels = iter(text.getvalue().splitlines())
+        with self.path.open(newline="", encoding="utf-8") as source, Path(path).open("w", newline="",
+                                                                                     encoding="utf-8") as target:
+            if self.columns is None:  # no event: an empty report, as pandas writes it
+                target.write("ts_event\n")
+            target.write(source.readline())  # the header
+            for line in source:
+                target.write(next(labels) + line[line.index(","):])
+
+
+class AccountReport(AccountSpool):
+    """The venue account's report, written while the replay runs (AccountSpool). After each chunk (stream), the
+    account's new AccountState events go to a working file beside the reports, and those older than
+    ACCOUNT_LOOKBACK_MINUTES leave the native cache (Cache.purge_account_events), as in Live, so a strategy reads back
+    the same last day of them."""
+
     def __init__(self, engine, venue: Venue, directory: Path):
+        super().__init__(directory / WORKING)
         self.engine, self.venue = engine, venue
-        self.path = directory / WORKING
-        self.path.write_bytes(b"")  # opened per drain: a refused replay leaves no open file
-        self.stamps: list[int] = []  # each row's ts_event
-        self.columns: list[str] | None = None  # the first batch's, which wrote the header
         self.last: str | None = None  # the last event written: a purge keeps the latest event
 
     def drain(self, ts_now: int | None) -> None:
         """Write the account's events since the last drain; with `ts_now` (a chunk's end), then purge those older
         than the lookback from the cache."""
-        from types import SimpleNamespace
-        from nautilus_trader.analysis import ReportProvider
-        import pandas as pd
         account = self.engine.portfolio.account(self.venue)
         if account is None:
             return
@@ -480,45 +541,15 @@ class AccountReport:
         if self.last is not None and self.last not in names:
             raise RuntimeError("the account's last written event left the cache: the report would repeat or miss events")
         fresh = events[names.index(self.last) + 1:] if self.last is not None else events
-        for low in range(0, len(fresh), self.BATCH):
-            batch = fresh[low:low + self.BATCH]
-            stamps = [event.ts_event for event in batch]
-            if any(later < earlier for earlier, later in zip([*self.stamps[-1:], *stamps], stamps, strict=False)):
-                raise RuntimeError("account events out of time order: the account report cannot be written in batches")
-            frame = ReportProvider.generate_account_report(SimpleNamespace(events=batch))
-            if frame.empty:
-                continue
-            if self.columns is not None and list(frame.columns) != self.columns:
-                raise RuntimeError("account report batches have different columns")
-            self.stamps += [int(stamp.value) for stamp in frame.index]
-            frame.index = pd.Index([""] * len(frame), dtype=object)  # each row's timestamp is written by to_csv
-            text = frame.to_csv(index=True, index_label="ts_event", header=self.columns is None)
-            if text.count("\n") != len(frame) + (self.columns is None):
-                raise RuntimeError("an account report row spans lines: its timestamps cannot be written after it")
-            self.columns = self.columns or list(frame.columns)
-            with self.path.open("a", newline="", encoding="utf-8") as stream:
-                stream.write(text)
+        self.write(fresh)
         if fresh:
             self.last = str(fresh[-1].event_id)
         if ts_now is not None:
             self.engine.cache.purge_account_events(ts_now, ACCOUNT_LOOKBACK_MINUTES * 60)
 
     def to_csv(self, path: Path, index: bool = True, index_label: str | None = None) -> None:
-        """account.csv (engine.report.write_reports): the batches with each row's timestamp, formatted as one index."""
-        import io
-        import pandas as pd
-        assert index and index_label == "ts_event"
         self.drain(None)  # the events since the last chunk
-        text = io.StringIO()
-        pd.DataFrame(index=[pd.Timestamp(stamp, tz="UTC") for stamp in self.stamps]).to_csv(text, header=False)
-        labels = iter(text.getvalue().splitlines())
-        with self.path.open(newline="", encoding="utf-8") as source, Path(path).open("w", newline="",
-                                                                                     encoding="utf-8") as target:
-            if self.columns is None:  # no event: an empty report, as pandas writes it
-                target.write("ts_event\n")
-            target.write(source.readline())  # the header
-            for line in source:
-                target.write(next(labels) + line)
+        super().to_csv(path, index, index_label)
         self.path.unlink()
 
 

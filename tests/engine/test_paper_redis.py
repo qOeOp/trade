@@ -55,6 +55,7 @@ class NativeReadbackTests(unittest.TestCase):
 
     def test_successful_marker_does_not_hide_a_failed_earlier_native_write(self):
         backend = NativeCache.__new__(NativeCache)
+        backend.trimming = None
         marker = b'unique marker'
         backend.reader = SimpleNamespace(read=lambda _: [marker], load_all=lambda: {
             "accounts": {}, "orders": {}, "positions": {}})
@@ -70,6 +71,7 @@ class NativeReadbackTests(unittest.TestCase):
 class NativeHealthTests(unittest.TestCase):
     def cache(self, poll=None, returncode=None):
         backend = NativeCache.__new__(NativeCache)
+        backend.trimming = None
         backend.port = 12345
         backend.process = SimpleNamespace(poll=lambda: poll, returncode=returncode)
         backend.unanswered = None

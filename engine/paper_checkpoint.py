@@ -19,6 +19,9 @@ from engine.config import Refusal, atomic, sync_directory
 
 FORMAT = "paper-native-checkpoint-v1"
 HASH = re.compile(r"[0-9a-f]{64}\Z")
+# The run's account report as it is written (engine.paper_account): a cut binds its bytes, as it binds the journal's,
+# and a recovery cuts it back to them (account events after a cut are not in its checkpoint).
+ACCOUNT_SPOOL = "account.spool"
 
 
 def fail(message: str) -> Refusal:
@@ -83,7 +86,9 @@ def read(output: Path, identity: str) -> dict:
         found = json.loads(path.read_bytes())
         if (found["format"] != FORMAT or found["identity"] != identity
                 or not HASH.fullmatch(found["cache_sha256"]) or not HASH.fullmatch(found["journal_sha256"])
-                or type(found["journal_bytes"]) is not int or found["journal_bytes"] < 0):
+                or type(found["journal_bytes"]) is not int or found["journal_bytes"] < 0
+                or not HASH.fullmatch(found["account_sha256"])
+                or type(found["account_bytes"]) is not int or found["account_bytes"] < 0):
             raise ValueError("checkpoint identity or cut is invalid")
     except (KeyError, TypeError, ValueError) as exc:
         raise fail(f"native checkpoint is invalid: {exc}") from exc
@@ -97,12 +102,31 @@ def read(output: Path, identity: str) -> dict:
     cache = root / f"{found['cache_sha256']}.rdb"
     if digest(cache) != found["cache_sha256"]:
         raise fail("the native checkpoint original has changed")
+    if head_digest(output / ACCOUNT_SPOOL, found["account_bytes"]) != found["account_sha256"]:
+        raise fail("the checkpoint's account report is missing, shorter or changed")
     return found
 
 
-def publish(output: Path, identity: str, rdb: Path, journal: Prefix | None = None) -> dict:
-    """Called only after the owner has saved hooks, drained the native FIFO and frozen Redis. `journal` carries the
-    journal's hash from the previous cut; without it the whole journal is read."""
+def head_digest(path: Path, size: int) -> str | None:
+    """The SHA-256 of the first `size` bytes of `path`; None when it is missing, a symlink or shorter."""
+    if path.is_symlink() or not path.is_file() or path.stat().st_size < size:
+        return None
+    found = hashlib.sha256()
+    with path.open("rb") as stream:
+        remaining = size
+        while remaining:
+            data = stream.read(min(remaining, 1 << 20))
+            if not data:
+                return None
+            found.update(data)
+            remaining -= len(data)
+    return found.hexdigest()
+
+
+def publish(output: Path, identity: str, rdb: Path, journal: Prefix | None = None, account: Prefix | None = None) -> dict:
+    """Called only after the owner has saved hooks, written its account report, drained the native FIFO and frozen
+    Redis. `journal` and `account` carry the journal's and the account report's hashes from the previous cut; without
+    them the whole file is read."""
     root = output / "recovery"
     root.mkdir(parents=True, exist_ok=True)
     journal = journal or Prefix(output / "events.jsonl")
@@ -120,8 +144,10 @@ def publish(output: Path, identity: str, rdb: Path, journal: Prefix | None = Non
         finally:
             temporary.unlink(missing_ok=True)
     size, journal_hash = journal.digest()
+    account_size, account_hash = (account or Prefix(output / ACCOUNT_SPOOL)).digest()
     found = {"format": FORMAT, "identity": identity, "cache_sha256": cache_hash,
-             "journal_bytes": size, "journal_sha256": journal_hash}
+             "journal_bytes": size, "journal_sha256": journal_hash,
+             "account_bytes": account_size, "account_sha256": account_hash}
     atomic(root / "current.json", json.dumps(found, sort_keys=True).encode())
     (root / "dirty").unlink(missing_ok=True)
     sync_directory(root)

@@ -81,6 +81,7 @@ class SessionTests(unittest.TestCase):
         backend.root.mkdir()
         loaded = SimpleNamespace(strategy_class=cls, warmup=())
         result = Session(backend, mock.Mock(), loaded, saved, 1, 2, warm_at)
+        result.account = mock.Mock()
         result.ready = True
         self.addCleanup(strategy_runtime.clear_failures)
         return result
@@ -387,6 +388,7 @@ class SessionTests(unittest.TestCase):
                 (root / "events.jsonl").write_bytes(b"")
                 backend = SimpleNamespace(output=root, root=root / "recovery", accounts=lambda value=accounts: value)
                 session = Session(backend, mock.Mock(), SimpleNamespace(strategy_class=cls, warmup=()), saved, 1, 2, T)
+                session.account = mock.Mock()
                 self.assertEqual(session.fallen, fallen)
                 self.assertEqual(session.held, bool(accounts) or cls is Empty)
 
@@ -460,7 +462,9 @@ class BackfillTests(unittest.TestCase):
         backend.root.mkdir()
         loaded = SimpleNamespace(strategy_class=Hooks, warmup=warmup)
         saved = {"sources": {IID: {"cadence": {}}} if sources else {}, "cut_ns": cut}
-        return Session(backend, mock.Mock(), loaded, saved, 1, 2, warm_at, release=mock.Mock())
+        session = Session(backend, mock.Mock(), loaded, saved, 1, 2, warm_at, release=mock.Mock())
+        session.account = mock.Mock()
+        return session
 
     def test_the_back_fill_starts_at_the_bucket_of_the_cut_and_t_never_ends_a_crossed_bucket(self):
         first = T - 4 * QUARTER  # the quarter the cut is in

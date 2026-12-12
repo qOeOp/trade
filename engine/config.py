@@ -120,9 +120,10 @@ class AccountContract(TypedDict):
 # of refusing; a flow within this window never makes it wait for submits. Replay and Paper do not model the minute
 # window (a source would need over 20 orders a second for a whole minute).
 MAX_ORDER_SUBMIT_RATE = "300/00:00:10"
-# The account states a strategy can read back: Live purges older ones (engine.live_node), and so does a replay as it
-# streams (engine.report.AccountReport).
+# The account states a strategy can read back: Live purges older ones every ACCOUNT_PURGE_MINUTES (engine.live_node),
+# Paper too (engine.paper_account), and a replay as it streams (engine.report.AccountReport).
 ACCOUNT_LOOKBACK_MINUTES = 24 * 60
+ACCOUNT_PURGE_MINUTES = 60
 
 
 ACCOUNT_CONTRACT: AccountContract = {

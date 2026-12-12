@@ -259,6 +259,7 @@ class Session:
         self.holding = False
         self.ready = False
         self.recorder: Any = None
+        self.account: Any = None  # engine.paper_account.PaperAccount, which engine.paper sets
         self.cache: Any = None
         self.starts: list = []
         self.expected_starts = 0
@@ -562,7 +563,9 @@ class Session:
         return None
 
     def try_cut(self, cache) -> None:
-        """The running cut, on the stop timer's every tick, at most CUT_SHARE of the time."""
+        """The account report and purge (engine.paper_account) and the running cut, on the stop timer's every tick; the
+        cut at most CUT_SHARE of the time."""
+        self.account.tick(cache)
         began = time.monotonic()
         if began < self.next_cut:
             return
@@ -708,6 +711,8 @@ class Session:
                      "funding": {iid: item.next_funding_ns for iid, item in recorder.cadence.items()},
                      "protection": {"since": recorder.gaps.since, "reported": sorted(recorder.gaps.reported)},
                  }}
+        if cache is not None:
+            self.account.write(cache)  # the cut binds the account report up to the checkpoint's last state
         self.journal.sync()
         return self.backend.snapshot(cache, value)
 

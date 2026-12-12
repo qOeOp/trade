@@ -22,6 +22,7 @@ from nautilus_trader.trading import Strategy
 
 from engine import (boundary, history, klines, order_rules, paper, paper_journal, paper_recorder,
                     paper_session, paper_source, realtime, warmup_read, warmup_venue)
+from engine.paper_account import PaperAccount
 from engine.paper_redis import CacheUnavailable
 from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
@@ -971,7 +972,7 @@ class StartedTests(unittest.TestCase):
                                        strategy_class=cls.__name__, strategy_sha256="x", universe=root / "u.json",
                                        terms=root / "terms.json", proxy_url=None)
                 written = mock.Mock(failure=None)
-                backend = mock.Mock(output=root, **{"state.return_value": None})
+                backend = mock.Mock(output=root, restored=None, **{"state.return_value": None})
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend) as native, \
                         mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0)), \
@@ -1053,7 +1054,7 @@ class LoadRefusalTests(unittest.TestCase):
                 args = SimpleNamespace(symbols=["BTCUSDT"], output=root / "out", strategy_file=root / "strategy.py",
                                        strategy_class="S", strategy_sha256="x", universe=root / "u.json",
                                        terms=root / "terms.json", proxy_url=None)
-                backend = mock.Mock(output=args.output, **{"state.return_value": None})
+                backend = mock.Mock(output=args.output, restored=None, **{"state.return_value": None})
                 with mock.patch.object(paper_journal, "JOURNAL", None), mock.patch.object(paper_journal, "SESSION", None), \
                         mock.patch.object(paper, "NativeCache", return_value=backend), \
                         mock.patch.object(paper, "load_strategy",
@@ -1713,7 +1714,7 @@ class NativeReportTests(unittest.TestCase):
         native = pd.DataFrame(orders or [], columns=["client_order_id", "status", "filled_qty", "liquidity_side"])
         with mock.patch("nautilus_trader.analysis.ReportProvider.generate_orders_report",
                         return_value=native.set_index("client_order_id")):
-            paper.write_native_reports(output, cache)
+            paper.write_native_reports(output, cache, PaperAccount(output, SimpleNamespace(restored=None)))
         return (pd.read_csv(output / paper.REPORTS / "account.csv", dtype=str),
                 pd.read_csv(output / paper.REPORTS / "orders.csv", dtype=str, keep_default_na=False))
 
@@ -1738,6 +1739,52 @@ class NativeReportTests(unittest.TestCase):
         self.assertEqual(list(zip(account["total"], account["locked"], strict=True)),
                          [("100000.00000000", "0.00000000"), ("100000.00000000", "333.00000000"),
                           ("99998.50000000", "0.00000000")])
+
+    def test_a_report_written_as_the_run_goes_across_purges_and_a_resume_is_the_whole_runs(self):
+        """#5271: the account report is written as the run goes while states older than a day leave the cache, and a
+        recovery continues it from its checkpoint: its bytes are those of the report of every state at once."""
+        from nautilus_trader.analysis import ReportProvider
+        from nautilus_trader.model import MarginAccount
+        from engine.paper_account import account_states
+        hour = 60 * MINUTE_NS
+        states = [self.state(str(100000 - n), str(n % 3 * 100), ((n % 3 * 100, 0),) if n % 3 else (),
+                             ts=DAY + n * 5 * hour) for n in range(12)]
+        paused = DAY + 31 * hour
+        restated = self.state(str(100000 - 6), ts=paused + 10**9)  # the Sandbox's, of the state before the pause
+        output = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (output / "events.jsonl").write_bytes(b"")
+
+        def cache(account):
+            return SimpleNamespace(account_for_venue=lambda venue: account)
+
+        first = MarginAccount(states[0], True)
+        report = PaperAccount(output, SimpleNamespace(restored=None))
+        report.write(cache(first))
+        for n in range(1, 7):
+            first.apply(states[n])
+            report.write(cache(first))
+            if n == 6:
+                first.purge_account_events(states[n].ts_event, 86_400)
+        self.assertEqual(len(first.events), 5)  # the last day's: states 0 and 1 are older
+        # The native cache restores the account at the cut with its states repeated (rc7 appends one per update).
+        second = MarginAccount(first.events[0], True)
+        for event in [event for event in first.events for _ in (0, 1)][1:]:
+            second.apply(event)
+        (output / "events.jsonl").write_text(f'{{"kind": "resumed", "wall_ns": {paused}}}\n', encoding="utf-8")
+        resumed = PaperAccount(output, SimpleNamespace(restored={"account_bytes": 0},
+                                                       accounts=lambda: {"BINANCE-SANDBOX-001": second}))
+        second.apply(restated)
+        for n in range(7, 12):
+            second.apply(states[n])
+            resumed.write(cache(second))
+            if n == 9:
+                second.purge_account_events(states[n].ts_event, 86_400)
+        resumed.spool.to_csv(output / "streamed.csv", index=True, index_label="ts_event")
+        every = [*[state for state in states[:7] for _ in (0, 1)], restated, *states[7:]]
+        ReportProvider.generate_account_report(SimpleNamespace(events=account_states(every, [paused]))).to_csv(
+            output / "whole.csv", index=True, index_label="ts_event")
+        self.assertEqual((output / "streamed.csv").read_bytes(), (output / "whole.csv").read_bytes())
+        self.assertEqual((output / "streamed.csv").read_bytes().count(b"\n"), 13)  # 12 states, the restatement out
 
     def test_a_state_that_restates_nothing_stays_and_a_run_never_resumed_keeps_its_first(self):
         start = self.state("100000")

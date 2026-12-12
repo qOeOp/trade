@@ -34,6 +34,7 @@ HEALTH_SECONDS = 2.0
 # later; both checks must hold, so one late check after a long stall is not enough on its own.
 STALL_SECONDS = 30.0
 STALL_PINGS = 5
+TRIM_READ = 32  # the account states a trim reads at a time (redis_child reads at most 32 values a reply)
 
 
 class CacheUnavailable(Exception):
@@ -50,6 +51,15 @@ class NativeCache:
         self.working = tempfile.TemporaryDirectory(prefix="paper-native-cache-")
         self.restored = checkpoint.read(output, identity) if (output / "events.jsonl").exists() else None
         self.journal = checkpoint.Prefix(output / "events.jsonl")
+        spool = output / checkpoint.ACCOUNT_SPOOL
+        if self.restored:
+            with spool.open("r+b") as stream:  # read checked its bytes up to the cut: what follows is not in it
+                stream.truncate(self.restored["account_bytes"])
+        else:
+            spool.write_bytes(b"")
+        self.account = checkpoint.Prefix(spool)
+        self.trader_id = trader_id
+        self.trimming: tuple[str, str] | None = None  # (account, first event kept) the Redis list is still to start at
         directory = Path(self.working.name)
         self.rdb = directory / "dump.rdb"
         if self.restored:
@@ -126,6 +136,32 @@ class NativeCache:
     def accounts(self) -> dict:
         return self.reader.load_all()["accounts"]
 
+    def trim(self, account: str | None = None, first: str | None = None) -> bool:
+        """Start the native cache's list of the account's states at `first`, the oldest event the owner kept after a
+        purge (engine.paper_account): Nautilus purges only the cache in memory, and Redis appends every state, so the
+        checkpoint's readback would differ and Redis would grow with the run (#5271). Whether no trim is left to do;
+        `first` may not have reached Redis yet, and a cut finishes the trim after its FIFO barrier (`_freeze`)."""
+        if account is not None and first is not None:
+            self.trimming = (account, first)
+        if self.trimming is None:
+            return True
+        key = f"trader-{self.trader_id}:accounts:{self.trimming[0]}"
+        needle = f'"event_id":"{self.trimming[1]}"'.encode()
+        start = 0
+        while True:
+            found = redis_child.command(self.port, "LRANGE", key, str(start), str(start + TRIM_READ - 1),
+                                        timeout=SECONDS, largest=1 << 24)
+            assert isinstance(found, list)
+            if not found:
+                return False
+            index = next((start + offset for offset, value in enumerate(found) if needle in value), None)
+            if index is not None:
+                if index and redis_child.command(self.port, "LTRIM", key, str(index), "-1", timeout=SECONDS) != b"OK":
+                    raise checkpoint.fail("the native cache refused to trim the account's states")
+                self.trimming = None
+                return True
+            start += TRIM_READ
+
     def open_contracts(self) -> set[str]:
         """The contracts of the checkpoint's unfinished orders, which a recovery checks (engine.paper_session.touched)."""
         return {str(order.instrument_id) for order in self.reader.load_all()["orders"].values() if not order.is_closed}
@@ -194,6 +230,8 @@ class NativeCache:
         # The adapter logs some failed writes and keeps processing. A successful marker alone
         # proves FIFO progress, not that earlier economic writes succeeded. Verify native
         # deserialization against the owner's frozen native objects before publishing any cut.
+        if not self.trim():  # every write has reached Redis: the first event the purge kept is there
+            raise checkpoint.fail("the native cache does not hold the account's first event the purge kept")
         loaded = self.reader.load_all()
         if any(self._native(loaded[key].values()) != values for key, values in expected.items()):
             raise checkpoint.fail("native cache readback differs from the owner; the checkpoint stays dirty")
@@ -203,7 +241,7 @@ class NativeCache:
             raise checkpoint.fail(f"the native cache snapshot failed: {exc}") from exc
         if saved != b"OK":
             raise checkpoint.fail("the native cache snapshot failed")
-        found = checkpoint.publish(self.output, self.identity, self.rdb, self.journal)
+        found = checkpoint.publish(self.output, self.identity, self.rdb, self.journal, self.account)
         # Only current and actually-used originals are retained. Unused generations are working cache.
         for old in self.root.glob("*.rdb"):
             if old.name != f"{found['cache_sha256']}.rdb":
