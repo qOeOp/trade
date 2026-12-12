@@ -87,6 +87,8 @@ test("the structure rules refuse each variant they guard", () => {
     [add('export const a = <span onClick={f}>x</span>;\n'), /a clickable <span> without keyboard access/],
     [add('export const a = <li onClick={f} tabIndex={0}>x</li>;\n'), /a clickable <li> without keyboard access/],
     [add("import { Shell } from '../shell/Shell';\n"), /widgets\/ may not import shell\//],
+    [add('export const a = () => import(`../shell/Shell`);\n'), /widgets\/ may not import shell\//],
+    [add('export const a = <label onClick={f}>x</label>;\n'), /a clickable <label> without keyboard access/],
     [add('export const a = () => import("../shell/Shell");\n'), /widgets\/ may not import shell\//],
     [add('export const a = "px-5";\n'), /spacing px-5 off the design steps/],
     [add('export const a = "hover:gap-[10px]";\n'), /spacing hover:gap-\[10px\] off the design steps/],
@@ -97,7 +99,7 @@ test("the structure rules refuse each variant they guard", () => {
   const root = mkdtempSync(join(tmpdir(), "check-rules-structure-"));
   try {
     for (const [change, refusal] of cases) assert.match(check(root, change), refusal);
-    assert.equal(check(root, add("import { v } from '../theme/roles';\nexport const a = <span style={{\n  width: 4,\n}} tabIndex={0} onKeyDown={f} onClick={f} className=\"p-(--gap) px-4\" />;\n")), "");
+    assert.equal(check(root, add("import { v } from '../theme/roles';\nexport const a = <span style={{\n  width: 4, outlineOffset: 2, backgroundSize: \"cover\",\n}} tabIndex={0} onKeyDown={f} onClick={f} className=\"p-(--gap) px-4\" />;\n")), "");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
