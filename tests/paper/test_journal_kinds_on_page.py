@@ -15,7 +15,7 @@ WRITERS = {"paper.py": "journal", "paper_journal.py": "journal", "paper_source.p
 PAGE = ROOT / "ide" / "web" / "src" / "model" / "paper.ts"
 # Lines the page reads but does not list: bars and Binance's kline send times (paper/serve.py NOT_LISTED), the source's
 # metrics and warm-up digests and the account snapshots (evidence for `paper compare` and the equity path).
-NOT_EVENTS = {"bar", "kline_event", "metrics", "warmup", "snapshot"}
+NOT_EVENTS = {"bar", "kline_events", "metrics", "warmup", "snapshot"}
 MADE_BY_PAGE = {"restart"}  # ide/web/src/model/joined.ts: where one run of a chain took over from the one before
 
 

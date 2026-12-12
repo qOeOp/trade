@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 
-from engine.kline_events import LATE_NS
+from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, sent_times
 from ledger import run_journal
 from paper.compare import Fell
 
@@ -39,7 +39,7 @@ def blocks(path: Path, offset: int) -> Iterator[tuple[int, bytes]]:
                 yield offset, data[:end]
 
 
-NOT_LISTED = ("bar", "kline_event")  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
+NOT_LISTED = ("bar", KLINE_EVENTS)  # kept as counts (a bar) or matched to their bar (engine.kline_events), not listed
 PRECISION = 1 << 10  # ns: what a page's timestamp may be off by (a double holds one to 256 ns), with room
 
 
@@ -160,7 +160,7 @@ def batch(lines: Iterable[dict], instrument: str | None) -> tuple[list[dict], di
 # journal almost every line is a bar or kline event, most of which a stream never sends. engine.paper writes a line as
 # json.dumps (default separators): in a line with one "{" (no nested object), `"kind": "bar"` is its own kind, and a
 # quote inside a string is escaped, so no string holds that text.
-KLINE_KIND, BAR_KIND = b'"kind": "kline_event"', b'"kind": "bar"'
+KLINE_KIND, BAR_KIND = b'"kind": "%s"' % KLINE_EVENTS.encode(), b'"kind": "bar"'
 WALL_NS = re.compile(rb'"wall_ns": \d+[,}]')
 BAR_CLOSE = re.compile(rb'"close": "([^"\\]+)"')
 BAR_TIME = re.compile(rb'"ts_event": (\d+)[,}]')
@@ -297,9 +297,9 @@ class Journal:
                 if (bar := self.last_bars.pop(str(line.get("instrument_id")), None)) is not None:
                     self.lines.append(bar)
                 self.lines.append(line)
-            elif line["kind"] == "kline_event":
-                if isinstance(line.get("event_ns"), int):
-                    self._sent((str(line.get("instrument_id")), line.get("ts_event") or 0), line["event_ns"])
+            elif line["kind"] == KLINE_EVENTS:
+                for iid, close, sent in sent_times(line):
+                    self._sent((iid, close), sent)
             elif line["kind"] != UNREAD:
                 self.lines.append(line)
         self._forget(self.receipts)

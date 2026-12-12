@@ -18,7 +18,7 @@ from nautilus_trader.live import LiveDataEngineConfig, LiveNode, LiveNodeBuilder
 from nautilus_trader.model import FundingRateUpdate, TraderId
 from nautilus_trader.persistence import DataCatalogConfig
 
-from engine import history, metrics
+from engine import history, kline_events, metrics
 from engine.config import ACCOUNT_CONTRACT
 from engine.report import ORDER_EVENTS, write_order_events, write_reports
 
@@ -76,8 +76,8 @@ class MarketRows:
       (warmup_digest; period FUNDING for the funding settlements).
     - ``metrics``: an open interest and long/short ratio row the source was handed (engine.metrics), values as text or
       null; ``metrics_unsubscribed``: the source stopped following a contract's metrics.
-    - ``kline_event``: Binance's event time of a closed one-minute kline; ``kline_socket``: the side connection's state
-      (engine.kline_events)."""
+    - ``kline_events``: Binance's event times of the one-minute klines of a close read at once; ``kline_socket``: the
+      side connection's state (engine.kline_events)."""
 
     def __init__(self, write: Callable[..., None]):
         self._write = write
@@ -114,8 +114,8 @@ class MarketRows:
         KlineEvents) read since the last call."""
         for state, at, reason in klines.drain_states():
             self._write("kline_socket", state=state, at_ns=at, **({"reason": reason} if reason else {}))
-        for iid, close, sent in klines.drain():
-            self._write("kline_event", instrument_id=iid, ts_event=close, event_ns=sent)
+        for fields in kline_events.lines(klines.drain()):
+            self._write("kline_events", **fields)
 
 
 def late_aggregate(bar, now: int) -> bool:

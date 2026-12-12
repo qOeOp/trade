@@ -36,8 +36,8 @@ unexplained difference that the replay made alone (a group or an order only the 
 suspect. Once the paths part, the positions they trade from differ, so each later difference up to the next
 agreeing group is a consequence of that first one.
 
-A live bar is late when the run received it more than LATE_NS after Binance sent it (its kline_event,
-engine.kline_events): only the run's own delay (user 2026-11-18). A bar with no kline_event is neither late nor on
+A live bar is late when the run received it more than LATE_NS after Binance sent it (its event time E,
+engine.kline_events): only the run's own delay (user 2026-11-18). A bar with no E is neither late nor on
 time: it counts as the side connection's gap, with the reason, when that connection was down then (its kline_socket
 lines), else as unknown.
 
@@ -61,7 +61,7 @@ import json
 from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
-from engine.kline_events import LATE_NS, received
+from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_times
 from ledger import metrics
 from replay.rows import Contracts, Sent
 from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
@@ -361,7 +361,7 @@ def _alone(group: Mapping, sides: tuple[str, ...]) -> bool:
 SPAN = ("bars", "first_ts_event", "last_ts_event")
 DIGEST = (*SPAN, "sha256")
 # The market rows run_record keeps, by kind, and the key it keeps each under.
-RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_event": "kline_events", "kline_socket": "kline_sockets",
+RECORD_KINDS = {"bar": "bars", "warmup": "warmup", "kline_socket": "kline_sockets",
                 "late_aggregate": "late_aggregates", "metrics": "metrics", "metrics_unsubscribed": "metrics"}
 
 
@@ -380,6 +380,9 @@ def run_record(market: Iterable[Mapping], **run) -> dict:
     for row in market:  # one pass keeping the market rows alone: a sealed Paper journal is read, never held (#4783)
         if (into := RECORD_KINDS.get(row["kind"])) is not None:
             kept[into].append(row)
+        elif row["kind"] == KLINE_EVENTS:
+            for iid, close, sent in sent_times(row):
+                kept["kline_events"].append({"instrument_id": iid, "ts_event": close, "event_ns": sent})
     warmup: dict[str, dict[str, dict]] = {}
     for row in kept.pop("warmup"):
         warmup.setdefault(row["instrument_id"], {})[row["period"]] = {key: row.get(key) for key in DIGEST}
@@ -390,7 +393,7 @@ def bars(run_bars: Iterable[Mapping], archive: Mapping[str, list[list]], start: 
          events: Iterable[Mapping] = (), sockets: Iterable[Mapping] = (), starts: Iterable[int] = ()) -> dict[str, dict]:
     """Per contract, the one-minute bars the run's source received against the archive's: {missing: closes of
     archive bars no live bar matched, late: closes of live bars received (ts_init) more than LATE_NS after Binance
-    sent them (their kline_event in `events`, engine.kline_events), unknown: closes of live bars with no kline_event,
+    sent them (their E in `events`, engine.kline_events), unknown: closes of live bars with no E,
     side_down: {close: reason} of those with none while the side connection was down (`sockets`: its kline_socket
     lines, `starts`: the run's process starts, engine.kline_events.received), sent: {close: ns from the close to Binance sending it}, early: {close: ns by which the source's clock stamped
     (ts_init) the live bar before its close}, differing: {close: {field: [live, archive]}}, live_only}.

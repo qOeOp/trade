@@ -194,8 +194,7 @@ class LiveEvidenceTests(unittest.TestCase):
         observer.tick(None)
         self.assertEqual([{key: value for key, value in row.items() if key != "wall_ns"} for row in rows(self.output)],
                          [{"kind": "kline_socket", "state": "up", "at_ns": 58_000_000_000},
-                          {"kind": "kline_event", "instrument_id": "AAAUSDT-PERP.BINANCE", "ts_event": 59_999_000_000,
-                           "event_ns": 60_005_000_000},
+                          {"kind": "kline_events", "ts_event": 59_999_000_000, "sent_ms": [["AAAUSDT", 6]]},
                           {"kind": "kline_socket", "state": "down", "at_ns": 61_000_000_000, "reason": "closed"}])
         self.assertEqual(observer.observe.call_count, 2)
 

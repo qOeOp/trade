@@ -16,6 +16,7 @@ import tracemalloc
 import unittest
 from unittest import mock
 
+from engine import kline_events
 from ledger import db, paper, run_journal, strategies
 from shared import clock
 from tests.ledger.dolt import BINARY, DAY, SKIP, Service, sha, source
@@ -29,6 +30,11 @@ MINUTE = 60 * 10**9
 
 def line(kind: str, wall_ns: int, **fields) -> dict:
     return {"kind": kind, "wall_ns": wall_ns, **fields}
+
+
+def kline(wall_ns: int, instrument_id: str, ts_event: int, event_ns: int) -> dict:
+    """The kline_events line of one contract's close sent at `event_ns` (engine.kline_events.lines)."""
+    return line("kline_events", wall_ns, **kline_events.lines([(instrument_id, ts_event, event_ns)])[0])
 
 
 def snapshot(minute_ns: int, balance: str, unrealized: str | None) -> dict:
@@ -427,13 +433,15 @@ class ReadingTests(unittest.TestCase):
                 iid, at = f"C{index}USDT-PERP.BINANCE", close + (30 * 10**9 if minute % 7 == index else 2 * 10**6)
                 bar = line("bar", at, instrument_id=iid, ts_event=close, ts_init=at, open="101.5", high="102.25",
                            low="100.75", close="101.125", volume="12345.678")
-                sent = line("kline_event", close + 10**6, instrument_id=iid, ts_event=close, event_ns=close + 10**6)
+                sent = kline(close + 10**6, iid, close, close + 10**6)
                 # a close's event journaled before its bar, after it, or not at all; the metrics no reading reads
                 lines += [[sent, bar], [bar, sent], [bar]][(minute + index) % 3] + [
                     line("metrics", close + 3 * 10**6, instrument_id=iid, ts_event=close, open_interest="123456.789",
                          long_short_ratio="1.2345", taker_buy_sell_ratio="0.9876", top_trader_ratio="1.1111")]
         late = sum(len(item["late"]) for item in received([item for item in lines if item["kind"] == "bar"],
-                                                          [item for item in lines if item["kind"] == "kline_event"]).values())
+                                                          [dict(zip(("instrument_id", "ts_event", "event_ns"), sent, strict=True))
+                                                           for item in lines if item["kind"] == "kline_events"
+                                                           for sent in kline_events.sent_times(item)]).values())
         data = "".join(json.dumps(item) + "\n" for item in lines).encode()
         with tempfile.TemporaryDirectory() as root:
             out = Path(root, "out")

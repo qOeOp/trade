@@ -32,7 +32,7 @@ from shared.errors import Refusal
 from paper import compare, journal as paper_journal, runs, serve
 from replay import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
-from tests.ledger.test_paper import ROW, journal, line, snapshot, START, MINUTE
+from tests.ledger.test_paper import ROW, journal, kline, line, snapshot, START, MINUTE
 from tests.helpers import refused
 
 
@@ -334,19 +334,19 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(sum(item["kind"] == "bar" for item in running.lines), 3, "a bar before each position event")
 
     def test_late_bars_count_the_runs_own_delay_after_binance_sent_each_bar_as_the_seal_does(self):
-        """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_event,
+        """User 2026-11-18: a bar is late when received (ts_init) more than 2 s after Binance sent it (its kline_events,
         engine.kline_events), Binance's own delay aside; neither line kind is listed for the page."""
         iid, late = "BTCUSDT-PERP.BINANCE", 2 * 10**9
         closes = [START + i * MINUTE - 10**6 for i in (1, 2, 3, 4)]
         sent = [close + 10**6 + 3 * 10**9 for close in closes]  # Binance sent every bar 3 s after its close
         lines = [line("started", START, source_sha256="s"),
                  line("bar", 0, instrument_id=iid, ts_event=closes[0], ts_init=sent[0] + late),  # on time
-                 line("kline_event", 0, instrument_id=iid, ts_event=closes[0], event_ns=sent[0]),
-                 line("kline_event", 0, instrument_id=iid, ts_event=closes[1], event_ns=sent[1]),  # before its bar
+                 kline(0, iid, closes[0], sent[0]),
+                 kline(0, iid, closes[1], sent[1]),  # before its bar
                  line("bar", 0, instrument_id=iid, ts_event=closes[1], ts_init=sent[1] + late + 1),  # late
                  line("bar", 0, instrument_id=iid, ts_event=closes[2], ts_init=sent[2] + late + 1),  # unknown
                  line("bar", 0, instrument_id=iid, ts_event=closes[3], ts_init=sent[3] + late + 1),
-                 line("kline_event", 0, instrument_id=iid, ts_event=closes[3], event_ns=sent[3])]  # late
+                 kline(0, iid, closes[3], sent[3])]  # late
         with tempfile.TemporaryDirectory() as root:
             path = Path(root, "events.jsonl")
             write(path, lines)
@@ -368,7 +368,7 @@ class JournalTests(unittest.TestCase):
                 for contract in range(3):
                     iid, close = f"C{contract}USDT-PERP.BINANCE", START + minute * MINUTE - 10**6
                     sent = close + 2 * 10**8
-                    lines += [line("kline_event", sent, instrument_id=iid, ts_event=close, event_ns=sent),
+                    lines += [kline(sent, iid, close, sent),
                               line("bar", sent + 5 * 10**8 + after_ns, instrument_id=iid, ts_event=close,
                                    ts_init=sent + 5 * 10**8)]
             return lines
@@ -386,8 +386,7 @@ class JournalTests(unittest.TestCase):
                         sum_open_interest="1000") for i in range(10)]
         down = [line("bar", 0, instrument_id=iid, ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8)
                 for i in range(hours * 60)]  # the side connection was down: no kline_event
-        missed = [line("kline_event", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + i * MINUTE,
-                       event_ns=START + i * MINUTE + 10**6) for i in range(hours * 60)]  # its bars never came
+        missed = [kline(0, "ETHUSDT-PERP.BINANCE", START + i * MINUTE, START + i * MINUTE + 10**6) for i in range(hours * 60)]  # its bars never came
         with tempfile.TemporaryDirectory() as root:
             path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
             write(path, [*journal(), *metrics, *down, *missed])
@@ -421,8 +420,7 @@ class JournalTests(unittest.TestCase):
         bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
             line("bar", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE, ts_init=START + i * MINUTE + 10**8,
                  open="1.0", high="1.0", low="1.0", close="1.0", volume="10.0"),
-            line("kline_event", 0, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
-                 event_ns=START + i * MINUTE + 10**6))]
+            kline(0, f"C{c}USDT-PERP.BINANCE", START + i * MINUTE, START + i * MINUTE + 10**6))]
         with tempfile.TemporaryDirectory() as root:
             path, plain = Path(root, "events.jsonl"), Path(root, "plain.jsonl")
             write(path, [*journal(), *bars], '{"kind": "snapshot", "wall')
@@ -774,7 +772,7 @@ def pool_journal(minutes: int) -> list[dict]:
     """`long_journal()` and an ETHUSDT kline event and bar a minute, the bars no stream of BTCUSDT sends."""
     eth = "ETHUSDT-PERP.BINANCE"
     return [*long_journal(minutes), *(item for at in range(3, minutes) for item in (
-        line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
+        kline(START + at * MINUTE + 2, eth, START + at * MINUTE, 1),
         line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
 
 
@@ -909,9 +907,9 @@ class ResumeTests(unittest.TestCase):
         odd = [line("order", START + 5, detail={"kind": "bar", "instrument_id": eth}),  # nested: not a bar
                line("log", START + 6, message='"kind": "bar" {'),  # the text inside a string
                {"kind": "bar", "wall_ns": "late", "instrument_id": eth, "ts_event": 1, "close": "1"},  # unreadable
-               {"kind": "kline_event", "wall_ns": 1.5, "instrument_id": eth, "ts_event": 1}]  # unreadable
+               {"kind": "kline_events", "wall_ns": 1.5, "ts_event": 1, "sent_ms": []}]  # unreadable
         lines = [*long_journal(6), *odd, *(item for at in range(3, 6) for item in (
-            line("kline_event", START + at * MINUTE + 2, instrument_id=eth, ts_event=START + at * MINUTE, event_ns=1),
+            kline(START + at * MINUTE + 2, eth, START + at * MINUTE, 1),
             line("bar", START + at * MINUTE + 3, instrument_id=eth, ts_event=START + at * MINUTE, close="3900.5")))]
         with tempfile.TemporaryDirectory() as root, mock.patch.object(paper_journal, "CHUNK_BYTES", 512):
             path = Path(root, "events.jsonl")
@@ -1191,8 +1189,7 @@ class StreamTests(unittest.TestCase):
         bars = [entry for i in range(minutes) for c in range(contracts) for entry in (
             line("bar", START + i * MINUTE + 2, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
                  ts_init=START + i * MINUTE + 1, close="1.0", volume="10.0"),
-            line("kline_event", START + i * MINUTE + 1, instrument_id=f"C{c}USDT-PERP.BINANCE", ts_event=START + i * MINUTE,
-                 event_ns=START + i * MINUTE))]
+            kline(START + i * MINUTE + 1, f"C{c}USDT-PERP.BINANCE", START + i * MINUTE, START + i * MINUTE))]
         plain = "".join(json.dumps(item) + "\n" for item in [*journal(), *bars]).encode()
         with db.connect(self.profile, "writer") as writer:
             records.seal_paper_run(writer, self.row["paper_id"], {
@@ -1250,7 +1247,7 @@ class StreamTests(unittest.TestCase):
         iid, close = "BTCUSDT-PERP.BINANCE", START + 2 * MINUTE - 10**6
         others = [line("bar", 0, instrument_id="ETHUSDT-PERP.BINANCE", ts_event=START + minute * MINUTE,
                        ts_init=START + minute * MINUTE + 10**8) for minute in range(3, 70)]
-        lines = [*journal(), line("kline_event", 0, instrument_id=iid, ts_event=close, event_ns=close + 10**9), *others,
+        lines = [*journal(), kline(0, iid, close, close + 10**9), *others,
                  line("bar", 0, instrument_id=iid, ts_event=close, ts_init=close + 4 * 10**9)]
         self.assertEqual(run_journal.late_bars(lines), 1)
         capture = "".join(json.dumps(item) + "\n" for item in lines).encode()

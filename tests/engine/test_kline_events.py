@@ -29,6 +29,36 @@ class Messages(unittest.TestCase):
         self.assertEqual(events.drain(), [])
 
 
+class Lines(unittest.TestCase):
+    def test_every_reader_takes_from_the_journal_line_the_times_the_side_connection_read(self):
+        """#5172: a close's event times share one line; the page, the seal and the comparison read each E back, and the
+        late bars they count are received()'s of the same times."""
+        from ledger import run_journal
+        from paper import journal
+        from replay import comparison
+        close, minute = CLOSE_MS * 10**6, 60 * 10**9
+        found = [(f"C{c}USDT-PERP.BINANCE", close + m * minute, close + m * minute + 10**6 + (c * 1500 + m) * 10**6)
+                 for m in range(3) for c in range(4)]
+        found.append(("C0USDT-PERP.BINANCE", close, close + 9 * 10**9))  # a repeat: the first of a close stands
+        lines = [{"kind": "started", "wall_ns": close - minute, "source_sha256": "s"}]
+        lines += [{"kind": kline_events.KIND, "wall_ns": close + 2 * minute, **row} for row in kline_events.lines(found)]
+        self.assertEqual(len(lines), 4, "one line per close")
+        self.assertEqual(sorted(sent for row in lines[1:] for sent in kline_events.sent_times(row)), sorted(found))
+        bars = [{"kind": "bar", "wall_ns": sent + 10**7, "instrument_id": iid, "ts_event": at,
+                 "ts_init": sent + (3 * 10**9 if index % 3 else 10**6)} for index, (iid, at, sent) in enumerate(found[:-1])]
+        events = [{"instrument_id": iid, "ts_event": at, "event_ns": sent} for iid, at, sent in found]
+        late = sum(len(item["late"]) for item in kline_events.received(bars, events).values())
+        self.assertGreater(late, 0)
+        self.assertLess(late, len(bars))
+        page = journal.Journal()
+        page.add(lines + bars)
+        record = comparison.run_record(lines + bars)
+        self.assertEqual(sorted(tuple(row.values()) for row in record["kline_events"]), sorted(found))
+        self.assertEqual((page.late_bars, run_journal.late_bars(lines + bars),
+                          sum(len(item["late"]) for item in kline_events.received(record["bars"], record["kline_events"]).values())),
+                         (late, late, late))
+
+
 class Received(unittest.TestCase):
     def test_late_is_the_runs_own_delay_after_binance_sent_the_bar(self):
         close = CLOSE_MS * 10**6
