@@ -159,6 +159,24 @@ class LiveTests(unittest.TestCase):
             node.dispose()
             session.node = None
 
+    def test_a_held_or_finishing_build_journals_each_instance_native_events(self):
+        """#5250: an inherited stop that fills during a hold reaches the journal as a trading start's would."""
+        class PositionClosed:  # a native position event's shape (engine.live_source.native_event)
+            position_id, signed_qty = "P-1", 0.0
+        for mode in ("held", "finish"):
+            with self.subTest(mode=mode):
+                session = live.Session(self.manifest, self.output, mode, account_verified=True)
+                node = live.build_node(session, self.credentials, RedisCacheConfig(host="127.0.0.1", port=1))
+                try:
+                    session.keepers["BTCUSDT"].on_position_event(PositionClosed())
+                finally:
+                    node.dispose()
+                    session.node, session.keepers = None, {}
+                    del node
+                    gc.collect()  # one LiveNode per thread
+                row = [row for row in self.events() if row["event"] == "position"][-1]
+                self.assertEqual(row["native"], {"type": "PositionClosed", "position_id": "P-1", "signed_qty": 0.0})
+
     def test_commands_require_post_connect_account_and_disconnect_only_closes_entries(self):
         session = live.Session(self.manifest, self.output, "run")
         node = live.build_node(session, self.credentials, RedisCacheConfig(host="127.0.0.1", port=1),
