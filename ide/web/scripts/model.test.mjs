@@ -144,6 +144,9 @@ import { loader, namespace } from "./load.mjs";
     assert.deepEqual(paperIssues(run({ state: "failed", failures: 27, reason: "SOURCE_UNREACHABLE: HTTP 403" })),
       [{ text: "Not compared with replay", tone: "misses" }], "the 2026-12-12 workstation reading: no notice is sent there");
     assert.deepEqual(paperIssues(run({ state: "waiting", failures: 1 })), [{ text: "Not compared with replay", tone: "misses" }]);
+    assert.deepEqual(paperIssues(run({ state: "comparing", failures: 27 })), [{ text: "Not compared with replay", tone: "misses" }],
+      "a retry under way keeps the mark");
+    assert.deepEqual(paperIssues(run({ state: "comparing", failures: 0 })), []);
     assert.deepEqual(paperIssues(run({ state: "failed", failures: 1 })), [], "a retry may still pass");
     assert.deepEqual(paperIssues(run({ state: "agrees", failures: 0 })), []);
   });

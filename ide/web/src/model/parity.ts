@@ -10,12 +10,12 @@ export const DIVERGED = "Diverges from replay";
 /** What the mark means, with the comparison's own reason and boundary. */
 export const divergedText = (run: PaperRun): string =>
   `Compared with its replay up to ${run.parity?.boundary ?? "a day boundary"}: ${run.parity?.reason ?? "a difference with no known cause"}`;
-/** Whether nothing has compared the run with its replay for a while, by the release host's notice's rule
- *  (deploy/notices.py parity-failed): two failed tries in a row (hourly retries included), or a boundary passed while
- *  waiting for memory. A workstation sends no notice, so the page is where it shows. */
+/** Whether nothing has compared the run with its replay for a while: two failed tries in a row (hourly retries
+ *  included), still so while the next try runs, or a boundary passed while waiting for memory (the release host's
+ *  notice, deploy/notices.py parity-failed). A workstation sends no notice, so the page is where it shows. */
 export const uncompared = (run: PaperRun): boolean => {
   const state = run.parity?.state, failures = run.parity?.failures ?? 0;
-  return state === "failed" && failures >= 2 || state === "waiting" && failures >= 1;
+  return (state === "failed" || state === "comparing") && failures >= 2 || state === "waiting" && failures >= 1;
 };
 /** That mark in a few words. */
 export const UNCOMPARED = "Not compared with replay";
