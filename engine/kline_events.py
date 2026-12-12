@@ -3,17 +3,19 @@
 rc7's Binance data client reads the kline stream's event time E and drops it: a bar carries its close (``ts_event``)
 and the moment the client received it (``ts_init``) only, and no hook reaches the raw message (rc9 the same;
 docs/plans/late-bar-exchange-time-20261118.zh.md). So Paper and Live keep a second connection to the same public
-streams, through the run's proxy when it has one, and journal each closed kline's E as a ``kline_event`` line
-(``instrument_id``, ``ts_event``: its close as Nautilus stamps the bar, ``event_ns``: E).
+streams, through the run's proxy when it has one, and journal the closed klines' E as ``kline_events`` lines, one
+per close read at once (KIND, sent_times): ``ts_event``, the close as Nautilus stamps the bar, and ``sent_ms``, a
+[symbol, E − close in ms] pair per contract. E and the close are whole milliseconds, so that is E itself (#5172: a
+line per kline took ~45 MB a day of a 209-contract run's journal).
 
 A bar is late when the client received it more than LATE_NS after Binance sent it (``ts_init − event_ns``): only our
-side's delay. How long after the close Binance sent it is evidence, never a cause. A bar with no ``kline_event`` (this
+side's delay. How long after the close Binance sent it is evidence, never a cause. A bar with no E (this
 connection was down, or the run started or resumed in that minute) is unknown, neither late nor on time.
 
 The connection never stops the run: a failure reconnects after a pause. Each change of its state is journalled as a
 ``kline_socket`` line (``state``: ``up`` or ``down``; ``at_ns``: the host's time it was up from, or last shown alive
 at: its last frame; ``reason`` on a ``down``: closed, silent, refused or error), and a process begins with it down
-(``starting``) until its first ``up``. A bar with no ``kline_event`` while it was down counts apart from the unknown
+(``starting``) until its first ``up``. A bar with no E while it was down counts apart from the unknown
 ones, with the reason (docs/plans/late-bar-exchange-time-20261118.zh.md).
 """
 from __future__ import annotations
@@ -30,7 +32,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from engine.config import instrument_id
+from engine.config import instrument_id, symbol_of
 
 HOST = "fstream.binance.com"
 PORT = 443
@@ -40,6 +42,25 @@ MILLISECOND_NS = 1_000_000
 SILENCE_SECONDS = 30  # a kline stream pushes several times a second; this long without a frame is a dead link
 RETRY_SECONDS = (1, 2, 5, 10, 30)
 STARTING = "starting"  # the reason a process's side connection is down before its first up: derived, never stored
+KIND = "kline_events"  # the journal line of the closes' event times
+
+
+def lines(found: Iterable[tuple[str, int, int]]) -> list[dict]:
+    """The KIND lines' fields of closed klines (instrument ID, close, E) read at once, by close in order."""
+    by_close: dict[int, list[list]] = {}
+    for iid, close, sent in found:
+        by_close.setdefault(close, []).append([symbol_of(iid), (sent - close) // MILLISECOND_NS])
+    return [{"ts_event": close, "sent_ms": sent} for close, sent in sorted(by_close.items())]
+
+
+def sent_times(line: Mapping) -> Iterator[tuple[str, int, int]]:
+    """(instrument ID, close, E in ns) of each closed kline a KIND line holds."""
+    close = line.get("ts_event")
+    if not isinstance(close, int):
+        return
+    for item in line.get("sent_ms") or ():
+        if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) and type(item[1]) is int:
+            yield instrument_id(item[0]), close, close + item[1] * MILLISECOND_NS
 
 
 class Refused(ConnectionError):
@@ -86,11 +107,12 @@ def _down(timeline: list[tuple[int, str | None]], first: int, last: int) -> str 
 def received(bars: Iterable[Mapping], events: Iterable[Mapping], sockets: Iterable[Mapping] = (),
              starts: Iterable[int] = ()) -> dict[str, dict]:
     """Per contract, its one-minute bars by when Binance sent them: {late: closes the client received more than
-    LATE_NS after Binance sent them, unknown: closes with no kline_event while the side connection was up, side_down:
+    LATE_NS after Binance sent them, unknown: closes with no E while the side connection was up, side_down:
     {close: why the side connection was down} for those with none while it was down at some moment from the close to
     LATE_NS after the client received the bar (it reads the same message about when the client does), sent: {close:
     ns from the close (its last millisecond) to Binance sending it}}. `bars`: journal ``bar`` lines (instrument_id,
-    ts_event, ts_init); `events`: ``kline_event`` lines, the first of a close standing; `sockets`: ``kline_socket``
+    ts_event, ts_init); `events`: E of each close as (instrument_id, ts_event, event_ns) mappings (sent_times), the
+    first of a close standing; `sockets`: ``kline_socket``
     lines; `starts`: when each of the run's processes began (its side connection down until its first ``up``)."""
     timeline = _timeline(sockets, starts)
     sent: dict[tuple[str, int], int] = {}

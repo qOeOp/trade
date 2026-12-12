@@ -19,7 +19,7 @@ import tempfile
 import zlib
 
 from engine.config import ACCOUNT_CONTRACT, instrument_id, symbol_of
-from engine.kline_events import LATE_NS, MILLISECOND_NS
+from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, MILLISECOND_NS, sent_times
 from ledger import metrics
 from shared import clock
 
@@ -401,7 +401,7 @@ def killed(asked: bool, summary: dict | None, exit_code: int | None, oom_killed:
 
 
 def late_bars(lines: Lines) -> int:
-    """The bars the run received more than LATE_NS after Binance sent their close (its first kline_event: the `late`
+    """The bars the run received more than LATE_NS after Binance sent their close (its first kline_events E: the `late`
     of engine.kline_events.received). A bar is matched only to its own close's events, so the closes are matched a few
     UTC days at a time, at most LATE_CLOSES of them per pass over the journal: a seal never holds the run's closes."""
     read = Reading.of(lines)
@@ -432,7 +432,7 @@ def _late_chunks(per_day: Counter) -> list[set[int]]:
 
 
 class _LateBars:
-    """late_bars of the bars closing on `days` (on any day for None): each close's first kline_event time, and the
+    """late_bars of the bars closing on `days` (on any day for None): each close's first event time (its kline_events), and the
     receipts of the bars journaled before it."""
 
     def __init__(self, days: set[int] | None) -> None:
@@ -445,15 +445,15 @@ class _LateBars:
 
     def see(self, line: dict) -> None:
         close = line.get("ts_event")
-        if line["kind"] not in ("bar", "kline_event") or not isinstance(close, int) or \
+        if line["kind"] not in ("bar", KLINE_EVENTS) or not isinstance(close, int) or \
                 self.days is not None and close // DAY_NS not in self.days:
+            return
+        if line["kind"] == KLINE_EVENTS:
+            for iid, _, sent in sent_times(line):
+                self._sent.setdefault((self._names.setdefault(iid, iid), close), sent)
             return
         iid = str(line.get("instrument_id"))
         key = (self._names.setdefault(iid, iid), close)
-        if line["kind"] == "kline_event":
-            if isinstance(line.get("event_ns"), int) and key not in self._sent:
-                self._sent[key] = line["event_ns"]
-            return
         self.bars += 1
         if isinstance(line.get("ts_init"), int):
             if key in self._sent:

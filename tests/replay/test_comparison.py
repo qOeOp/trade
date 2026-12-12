@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from engine import kline_events
 from engine.config import utc_text
 from replay import comparison, equity, rerun
 
@@ -51,9 +52,14 @@ def archived(minutes: int, closes: dict[int, str] | None = None) -> list[list]:
              (closes or {}).get(i, "100.0"), "5"] for i in range(minutes)]
 
 
+def kline_row(i: int) -> dict:
+    """The run's kline_events line of bar `i`'s close (sent())."""
+    return {"kind": "kline_events", **kline_events.lines([(BTC, close_of(i), sent(i)["event_ns"])])[0]}
+
+
 def sent(i: int, delay: int = 10**6) -> dict:
-    """The kline_event of bar `i`: Binance sent it `delay` after its close's last millisecond."""
-    return {"kind": "kline_event", "instrument_id": BTC, "ts_event": close_of(i), "event_ns": close_of(i) + 10**6 + delay}
+    """Binance's event time E of bar `i` as bars() reads it: sent `delay` after its close's last millisecond."""
+    return {"instrument_id": BTC, "ts_event": close_of(i), "event_ns": close_of(i) + 10**6 + delay}
 
 
 def compared(run_events: list[dict], replay_events: list[dict], minutes: int = 40, *, skip: tuple[int, ...] = (),
@@ -260,7 +266,7 @@ class Attribution(unittest.TestCase):
         end = START + 4 * MINUTE  # 17:30, the 5-minute bucket's end before the group's decision
         late = {"kind": "late_aggregate", "bar_type": five, "ts_event": end - 10**6, "wall_ns": end + 90 * 10**9}
         market = [{"kind": "bar", **bar(i), "ts_init": close_of(i) + 10**7} for i in range(40)]
-        market += [sent(i) for i in range(40)]
+        market += [kline_row(i) for i in range(40)]
         archive = {"BTCUSDT": archived(40)}
         for rows, cause in (([], "unexplained"), ([late], "late_aggregate"),
                             ([late | {key: late[key] + 10 * MINUTE for key in ("ts_event", "wall_ns")}], "unexplained")):  # after the decision
@@ -329,7 +335,7 @@ class Attribution(unittest.TestCase):
         market = [row for i in range(6) for row in (
             {"kind": "bar", **bar(i, "100.5" if i == 2 else "100.0"), "ts_init": close_of(i) + 10**7},
             {"kind": "bar", **bar(i), "instrument_id": eth, "ts_init": close_of(i) + 5 * 10**9},
-            {"kind": "kline_event", **sent(i)})]
+            kline_row(i))]
         market.append({"kind": "bar", **bar(2), "ts_init": close_of(2) + 5 * 10**9})  # a revised repeat, last
         archive = {"BTCUSDT": archived(6), "ETHUSDT": archived(6)}
         found = []

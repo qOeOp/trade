@@ -482,8 +482,8 @@ Each Live run keeps what a replay of its source needs for comparison in `evidenc
 - `market.jsonl`, the market rows Paper journals (`engine.realtime.MarketRows`): every one-minute bar the source
   received (`bar`; a longer period's klines are Binance's, which a replay's export holds), per contract and period the digest of each
   history its warm-up delivered (`warmup`: `bars`, `first_ts_event`, `last_ts_event`, `sha256`; period `FUNDING` for
-  the funding settlements), Binance's time for each closed kline and its side connection's state (`kline_event`,
-  `kline_socket`), each metrics row it received (`metrics`: `ts_event` and the four values, a missing ratio null; it
+  the funding settlements), Binance's time for each closed kline, one row per close (`kline_events`: `ts_event` and a
+  `[symbol, ms after the close]` pair per contract), and its side connection's state (`kline_socket`), each metrics row it received (`metrics`: `ts_event` and the four values, a missing ratio null; it
   reached the source at `ts_event + 5 min`), and each unsubscribe from a contract's metrics it followed
   (`metrics_unsubscribed`: `instrument_id`). What arrives after a stop request reaches neither the source nor the
   file. Quotes, trades, MARKs and funding rates are not kept: `live compare` settles funding at Binance's published

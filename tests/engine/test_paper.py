@@ -490,7 +490,7 @@ class KlineEventTests(unittest.TestCase):
         self.assertEqual(calls.mock_calls[:4], [
             mock.call.journal("kline_socket", state="up", at_ns=58_000_000_000),
             mock.call.journal("kline_socket", state="down", at_ns=61_000_000_000, reason="silent"),
-            mock.call.journal("kline_event", instrument_id=str(IID), ts_event=59_999_000_000, event_ns=60_005_000_000),
+            mock.call.journal("kline_events", ts_event=59_999_000_000, sent_ms=[["BTCUSDT", 6]]),
             mock.call.try_cut(mock.ANY)])
 
 
