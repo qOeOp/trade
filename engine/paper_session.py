@@ -144,14 +144,8 @@ def unrestorable(order) -> str | None:
     if not (status == "ACCEPTED" or status == "TRIGGERED" and kind == "STOP_LIMIT"):
         return f"{_order(order)} is {_words(status)}"
     # What a recovery could not prove untouched (`touched`) would only be refused there.
-    if kind not in ("LIMIT", "STOP_MARKET", "STOP_LIMIT", "LIMIT_IF_TOUCHED", "MARKET_IF_TOUCHED", *TRAILING):
-        return f"{_order(order)} is a {kind}, which a recovery cannot check"
-    if kind in TRAILING and getattr(order, "activation_price", None) is None:
-        return f"{_order(order)} is a trailing stop without an activation price, which a recovery cannot check"
-    if (status == "ACCEPTED" and kind != "LIMIT"
-            and _name(getattr(order, "trigger_type", None)) not in TRIGGERS):
-        return f"{_order(order)} triggers on {_name(order.trigger_type)}, which a recovery cannot check"
-    return None
+    found = _level(order, status)
+    return found if isinstance(found, str) else None
 
 
 def _level(order, status: str):

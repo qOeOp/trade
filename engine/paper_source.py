@@ -25,7 +25,6 @@ from engine.config import EXECUTION_BAR_MINUTES
 from engine.load import LoadedStrategy
 from engine import membership as membership_months
 from engine import paper_journal
-from engine.paper_journal import MARKET, journal, mutation
 
 # The order in which data callbacks were held, across strategies (release_before).
 SEQUENCE = itertools.count()
@@ -113,7 +112,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
         if violation(self, order, position_id, client_id, params):
             return super().submit_order(order, position_id, client_id, params)  # the order rules report it
         if not order.is_reduce_only and not self._paper_membership.member_at(now):
-            journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
+            paper_journal.journal("entry_not_sent", code="PAPER_NOT_A_MEMBER", instrument_id=self._paper_instrument_id,
                     client_order_id=str(order.client_order_id), ts_ns=now)
             return None
         if paper_journal.SESSION.submitted(order):
@@ -149,7 +148,7 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
         """Journalled: `paper compare` expects no row after it (replay.comparison.compare_metrics), as Live does."""
         if instrument_id in self._metrics_followed:
             self._paper_subscription_changes = True  # a recovery's on_start would follow it again
-            MARKET.metrics_unsubscribed(instrument_id)
+            paper_journal.MARKET.metrics_unsubscribed(instrument_id)
         super()._metrics_unfollow(instrument_id)
 
     def unsubscribe_bars(self, bar_type, *args, **kwargs):
@@ -157,12 +156,12 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
         self._paper_subscriptions.discard(str(bar_type))
         return super().unsubscribe_bars(bar_type, *args, **kwargs)
 
-    @mutation
+    @paper_journal.mutation
     def _warming_begin(self):
         """Journal the history the source received; a recovering source then loads its saved state. Every source
         gets here once all have warmed (engine.history.begin); they start with the recorder once the recovery's
         checks pass (engine.paper_session.Session.start)."""
-        MARKET.warmup(self._paper_instrument_id, self._warming_state()["delivered"])
+        paper_journal.MARKET.warmup(self._paper_instrument_id, self._warming_state()["delivered"])
         session = paper_journal.SESSION
         session.restore_source(self, self._paper_instrument_id)
         session.start(lambda: _begin(self))
@@ -280,7 +279,7 @@ def _late(self, event) -> None:
     """PAPER_RELEASE_LATE: a fill stamped before a dispatch whose held callbacks already ran reached the cache after
     them, so they ran without it."""
     if type(event).__name__ == "OrderFilled" and event.ts_event <= self._paper_released_ns:
-        journal("release_late", code="PAPER_RELEASE_LATE", client_order_id=str(event.client_order_id),
+        paper_journal.journal("release_late", code="PAPER_RELEASE_LATE", client_order_id=str(event.client_order_id),
                 ts_event=event.ts_event, released_ns=self._paper_released_ns)
 
 
@@ -289,14 +288,14 @@ def _repeated(self, bar) -> bool:
     again, revised or not (rc7's validate_data_sequence passes an equal stamp). It is journalled and the source does
     not see it, or it decides twice on one bar, as engine.live_connection.bar does for Live. A replay never repeats a
     bar, so this keeps parity. A longer kline received late is journalled first (MarketRows.kline)."""
-    MARKET.kline(bar)
+    paper_journal.MARKET.kline(bar)
     kind = bar.bar_type
     if not (isinstance(kind, BarType) and kind.is_externally_aggregated()):
         return False
     latest = self.__dict__.setdefault("_paper_latest_bar", {})
     previous = latest.get(str(kind))
     if previous is not None and bar.ts_event <= previous:
-        journal("bar_repeated", bar_type=str(kind), after_ns=previous, received_ns=bar.ts_event)
+        paper_journal.journal("bar_repeated", bar_type=str(kind), after_ns=previous, received_ns=bar.ts_event)
         return True
     latest[str(kind)] = bar.ts_event
     return False
@@ -342,7 +341,7 @@ def paper_callbacks(strategy_class: type) -> dict:
         row = getattr(data, "data", None)
         handed = isinstance(row, strategy_runtime.Metrics)
         if handed:
-            MARKET.metrics(row)
+            paper_journal.MARKET.metrics(row)
         if source["on_data"] and handed:
             boundary.event(self, data.ts_init, lambda: source["on_data"](self, data), trigger=data)
         elif source["on_data"]:
@@ -352,7 +351,8 @@ def paper_callbacks(strategy_class: type) -> dict:
         """A PRE_CLOSE the runner hands the source (engine.delisting), journalled as the recorder journals a native
         status, then held as its on_instrument_status. It comes on the recorder's timer, not a data dispatch, so it
         releases no held callback, as a metrics row (on_data above)."""
-        journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status), source="delisting")
+        paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status),
+                              source="delisting")
         if found.get("on_instrument_status"):
             _hold(self, found["on_instrument_status"], status, status, release=False)
 
@@ -361,20 +361,20 @@ def paper_callbacks(strategy_class: type) -> dict:
         _hold(self, source["on_funding_rate"], update, update)
 
     def on_order_event(self, event):
-        journal("order", strategy_id=str(event.strategy_id), **_event_fields(event))
+        paper_journal.journal("order", strategy_id=str(event.strategy_id), **_event_fields(event))
         _late(self, event)
         if source["on_order_event"]:
             return source["on_order_event"](self, event)
 
     def on_position_event(self, event):
-        journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
+        paper_journal.journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
         if source["on_position_event"]:
             return source["on_position_event"](self, event)
 
     callbacks = {**found, **held, "on_mark_price": on_mark_price, "on_funding_rate": on_funding_rate,
                  "on_order_event": on_order_event, "on_position_event": on_position_event, "on_data": on_data,
                  "_status_handed": _status_handed, "_warming_settled": _warming_settled, "_runner_reads_funding": bool(source["on_funding_rate"])}
-    return {**{name: mutation(value) if callable(value) else value for name, value in callbacks.items()},
+    return {**{name: paper_journal.mutation(value) if callable(value) else value for name, value in callbacks.items()},
             "clock": property(_paper_clock), "_boundary_hand": _boundary_hand}
 
 
@@ -404,7 +404,7 @@ class Holder(Strategy):
         self._paper_reader: threading.Thread | None = None
         strategy_runtime.STRATEGIES[inputs.instrument_id] = self
 
-    @mutation
+    @paper_journal.mutation
     def on_start(self):
         session = paper_journal.SESSION
         if self._paper_instrument_id not in session.working:
@@ -414,7 +414,7 @@ class Holder(Strategy):
             return self._held_read()
         self.clock.set_time_alert_ns("held-read", when, self._held_read)
 
-    @mutation
+    @paper_journal.mutation
     def _held_read(self, _event=None):
         session, iid, proxy_url = paper_journal.SESSION, self._paper_instrument_id, self._paper_proxy_url
         instrument = self.cache.instrument(InstrumentId.from_str(iid))
@@ -433,7 +433,7 @@ class Holder(Strategy):
         self._paper_reader.start()
         self.clock.set_timer("held-read-wait", warmup_venue.WAIT, callback=self._held_wait)
 
-    @mutation
+    @paper_journal.mutation
     def _held_wait(self, _event=None):
         if self._paper_reader is None or self._paper_reader.is_alive():
             return
@@ -446,13 +446,13 @@ class Holder(Strategy):
             if str(order.instrument_id) == self._paper_instrument_id and not order.is_reduce_only:
                 self.cancel_order(order.client_order_id)
 
-    @mutation
+    @paper_journal.mutation
     def on_order_event(self, event):
-        journal("order", strategy_id=str(event.strategy_id), **_event_fields(event))
+        paper_journal.journal("order", strategy_id=str(event.strategy_id), **_event_fields(event))
 
-    @mutation
+    @paper_journal.mutation
     def on_position_event(self, event):
-        journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
+        paper_journal.journal("position", strategy_id=str(event.strategy_id), **_event_fields(event))
 
 
 NOW = time.time_ns  # the instant a membership is read at (a test sets it)
@@ -463,5 +463,6 @@ class Membership(membership_months.Membership):
 
     def __init__(self, symbol: str, intervals, known_until_ns: int, months: Path | None):
         super().__init__(symbol, intervals, known_until_ns, months, now=lambda: NOW(),
-                         record=lambda kind, **fields: journal(kind, **fields), stale_code="PAPER_MEMBERSHIP_STALE")
+                         record=lambda kind, **fields: paper_journal.journal(kind, **fields),
+                         stale_code="PAPER_MEMBERSHIP_STALE")
 

@@ -19,7 +19,7 @@ from engine import strategy as strategy_runtime
 from engine.load import load_strategy
 from engine.paper_session import Session
 from tests.engine import test_fill_model as fixture
-from tests.engine.helpers import paper_patch, paper_start
+from tests.engine.helpers import paper_start
 from tests.helpers import refused
 
 JAN = int(datetime(2026, 1, 10, tzinfo=UTC).timestamp() * 1e9)
@@ -52,7 +52,8 @@ class Clocked(unittest.TestCase):
         self.lines: list[tuple[str, dict]] = []
         paper_start(self)
         self.enterContext(mock.patch.object(paper_source, "NOW", lambda: self.now))
-        self.enterContext(paper_patch("journal", lambda kind, **fields: self.lines.append((kind, fields))))
+        self.enterContext(mock.patch.object(paper_journal, "journal",
+                                            lambda kind, **fields: self.lines.append((kind, fields))))
 
     def month(self, members: list[str]) -> bytes:
         data = json.dumps({"members": members}).encode()

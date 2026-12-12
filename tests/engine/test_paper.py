@@ -28,7 +28,7 @@ from engine.cadence import Cadence
 from engine.config import MINUTE_NS, Refusal
 from engine.load import DAY_NS
 from ledger import run_journal
-from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_patch, paper_start
+from tests.engine.helpers import READ_WAIT_S, order_indexes, new_paper_session, paper_start
 from tests.helpers import refused
 
 DAYS = 200  # a declared WARMUP 1-DAY
@@ -124,7 +124,7 @@ class HoldTests(unittest.TestCase):
         seen: list = []
         btc = self.source(seen)
         kind = BarType.from_str("BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
-        with paper_patch("journal") as journal:
+        with mock.patch.object(paper_journal, "journal") as journal:
             for at, stamp in ((10, MINUTE_NS), (11, MINUTE_NS), (12, 0), (13, 2 * MINUTE_NS), (14, 3 * MINUTE_NS)):
                 btc.on_bar(SimpleNamespace(bar_type=kind, ts_event=stamp, ts_init=at))
         self.assertEqual(seen, [("BTC", "bar", 10), ("BTC", "bar", 13)])  # the last still held for its dispatch
@@ -142,7 +142,7 @@ class HoldTests(unittest.TestCase):
         late = end + realtime.AGGREGATE_LATE_NS
         minute = BarType.from_str("BTCUSDT-PERP.BINANCE-1-MINUTE-LAST-EXTERNAL")
         rows = realtime.MarketRows(lambda kind, **fields: written.append((kind, fields)))
-        with paper_patch("MARKET", rows):
+        with mock.patch.object(paper_journal, "MARKET", rows):
             with mock.patch.object(realtime.time, "time_ns", return_value=late):
                 btc.on_bar(SimpleNamespace(bar_type=kind, ts_event=stamped, ts_init=1))  # not yet late
             with mock.patch.object(realtime.time, "time_ns", return_value=late + 1):
@@ -156,7 +156,8 @@ class HoldTests(unittest.TestCase):
         self.now[0] = DAY + 5
         btc.on_bar(self.bar(2))  # releases the first bar, held at DAY
         filled = type("OrderFilled", (), {"strategy_id": "R1-BTCUSDT", "client_order_id": "O-1", "ts_event": DAY})()
-        with paper_patch("journal") as journal, mock.patch.object(paper_source, "_event_fields", return_value={}):
+        with mock.patch.object(paper_journal, "journal") as journal, \
+                mock.patch.object(paper_source, "_event_fields", return_value={}):
             btc.on_order_event(filled)
             filled.ts_event = DAY + 1  # matched by the second bar, whose callbacks still wait
             btc.on_order_event(filled)
@@ -361,7 +362,7 @@ class TradeSubscriptionTests(unittest.TestCase):
             for value in held:
                 value.clear()
             recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
-            with self.subTest(code=code), paper_patch("journal") as journal, \
+            with self.subTest(code=code), mock.patch.object(paper_journal, "journal") as journal, \
                     mock.patch.object(recorder, "_protection"):
                 recorder.on_stop_timer(None)
                 self.assertFalse(paper_journal.STOP.is_set())
@@ -421,7 +422,7 @@ class JournalFailureTests(unittest.TestCase):
                     with self.assertRaises(OSError):
                         journal.sync()
                 else:
-                    with paper_patch("atomic", side_effect=self.FULL):
+                    with mock.patch.object(paper_journal, "atomic", side_effect=self.FULL):
                         journal.state({})
                 self.assertEqual((stops, journal.failure is not None), (["stop"], True))
 
@@ -504,7 +505,8 @@ class CacheLivenessTests(unittest.TestCase):
         recorder = paper_recorder.Recorder(paper_recorder.RecorderConfig([str(IID)], {}))
         health = mock.Mock()
         session = SimpleNamespace(backend=SimpleNamespace(health=health), ready=True, held=False, try_cut=mock.Mock())
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal") as journal, \
+        with mock.patch.object(paper_journal, "SESSION", session), \
+                mock.patch.object(paper_journal, "journal") as journal, \
                 mock.patch.object(recorder, "_protection"), \
                 mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock):
             recorder.on_stop_timer(None)
@@ -525,7 +527,8 @@ class CacheLivenessTests(unittest.TestCase):
         health = mock.Mock(side_effect=CacheUnavailable("gone"))
         session = SimpleNamespace(backend=SimpleNamespace(health=health), ready=True, supported=False, saved=None,
                                   held=False, holding=False)
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal") as journal, \
+        with mock.patch.object(paper_journal, "SESSION", session), \
+                mock.patch.object(paper_journal, "journal") as journal, \
                 mock.patch.object(recorder, "_protection"), \
                 mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock,
                                   return_value=SimpleNamespace(orders_open=list, positions_open=list)):
@@ -562,7 +565,8 @@ class PauseTests(unittest.TestCase):
     @staticmethod
     def working(status: str, kind: str = "STOP_MARKET"):
         return SimpleNamespace(is_closed=False, status=getattr(OrderStatus, status), client_order_id="O-1", instrument_id=IID,
-                               order_type=getattr(OrderType, kind), trigger_type=TriggerType.DEFAULT)
+                               order_type=getattr(OrderType, kind), trigger_type=TriggerType.DEFAULT,
+                               price=Price.from_str("1.0"), trigger_price=Price.from_str("1.0"))
 
     def test_a_refused_recovery_journals_why_and_stops_without_cancelling_the_restored_orders(self):
         """A disk refusing the dirty marker, written on the node's timer, stops it as the journal's failure: an
@@ -584,7 +588,8 @@ class PauseTests(unittest.TestCase):
                                           held=False, saved={"sources": {}}, before_stop=mock.Mock(),
                                           try_cut=mock.Mock())
                 with mock.patch.object(paper_journal, "SESSION", session), \
-                        mock.patch.object(paper_journal, "JOURNAL", failed), paper_patch("journal") as journal:
+                        mock.patch.object(paper_journal, "JOURNAL", failed), \
+                        mock.patch.object(paper_journal, "journal") as journal:
                     self.recorder.on_stop_timer(None)
                     self.recorder.on_stop_timer(None)
                 self.assertEqual(paper_journal.STOP_REASON, [stop_reason])
@@ -601,7 +606,7 @@ class PauseTests(unittest.TestCase):
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock(), output=Path("out")), ready=False,
                                   refused=None, restore_deadline=0.0, supported=False, held=True,
                                   saved={"sources": {}}, before_stop=mock.Mock(), try_cut=mock.Mock())
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             self.recorder.on_stop_timer(None)
         self.assertEqual(session.refused, "native initialization did not complete")
         self.assertEqual(paper_journal.STOP_REASON, ["PAPER_RECOVERY_UNAVAILABLE"])
@@ -612,7 +617,7 @@ class PauseTests(unittest.TestCase):
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
                                   due=mock.Mock(return_value=None))
         handle = self.recorder.handle
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
@@ -630,7 +635,7 @@ class PauseTests(unittest.TestCase):
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(),
                                   due=mock.Mock(return_value=None))
         handle = self.recorder.handle
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
@@ -647,7 +652,7 @@ class PauseTests(unittest.TestCase):
         session = SimpleNamespace(backend=SimpleNamespace(health=mock.Mock()), ready=True, refused=None, held=False,
                                   supported=True, saved=None, before_stop=mock.Mock(), try_cut=mock.Mock(), due=due)
         handle = self.recorder.handle
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop("SIGTERM")
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
@@ -691,7 +696,8 @@ class PauseTests(unittest.TestCase):
                 entry = paper.paper_terms.Entry(str(IID), SimpleNamespace(client_order_id="O-1"), send, mock.Mock())
                 entry.reading.changed = []
                 entry.reading.done.set()
-                with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal") as journal, \
+                with mock.patch.object(paper_journal, "SESSION", session), \
+                        mock.patch.object(paper_journal, "journal") as journal, \
                         mock.patch.object(paper.paper_terms, "QUEUE", [entry]), \
                         mock.patch.object(paper.strategy_runtime, "breaches", return_value=breach), \
                         mock.patch.object(paper.checkpoint, "dirty"):
@@ -708,7 +714,7 @@ class PauseTests(unittest.TestCase):
         session = SimpleNamespace(ready=True, supported=True, held=False, saved={"sources": {}},
                                   refused="an order cannot wait for T",
                                   command=mock.Mock(return_value="an order cannot wait for T"))
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             self.recorder.on_stop_timer(None)
         self.cancel.assert_called_once_with(self.source, IID)
         session.command.assert_not_called()
@@ -723,7 +729,7 @@ class PauseTests(unittest.TestCase):
         session = SimpleNamespace(ready=True, supported=False, held=True, holding=False, saved={"sources": {}},
                                   refused=None)
         with mock.patch.dict(paper.strategy_runtime.STRATEGIES, {str(IID): holder}, clear=True), \
-                mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+                mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             self.recorder.on_stop_timer(None)
         holder.cancel_all_orders.assert_called_once_with(IID)
         self.cancel.assert_not_called()
@@ -737,7 +743,7 @@ class PauseTests(unittest.TestCase):
                 self.assertEqual(paper_journal.pausing(), pausing, reason)
 
     def stop(self, session, reason: str = "SIGTERM") -> None:
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             paper_journal.request_stop(reason)
             self.recorder.on_stop_timer(None)
             self.recorder.on_stop_timer(None)
@@ -774,8 +780,8 @@ class PauseTests(unittest.TestCase):
                 self.assertFalse(paper_journal.pausing(), "the user's stop and the duration cancel")
         # The duration counts from the run's start, which a resumed process keeps: a resume started an hour after
         # the start of a half-hour run stops at once, not half an hour later.
-        with tempfile.TemporaryDirectory() as name, paper_patch("STOP", threading.Event()), \
-                paper_patch("STOP_REASON", []):
+        with tempfile.TemporaryDirectory() as name, mock.patch.object(paper_journal, "STOP", threading.Event()), \
+                mock.patch.object(paper_journal, "STOP_REASON", []):
             watched = threading.Thread(target=paper_recorder.watch, daemon=True,
                                        args=(SimpleNamespace(duration_seconds=1800, output=Path(name)), time.time_ns() - 3600 * 10**9))
             watched.start()
@@ -793,7 +799,7 @@ class PauseTests(unittest.TestCase):
         self.assertTrue(session.holding)
         self.cancel.assert_not_called()
         self.positions.clear()  # the stop filled while the pause waited for the order in flight
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             self.recorder.on_stop_timer(None)
             self.assertFalse(session.holding)
             self.assertFalse(paper_journal.pausing())
@@ -808,7 +814,7 @@ class PauseTests(unittest.TestCase):
     def test_a_held_run_ends_once_flat_and_cancels_what_is_left(self):
         session = self.unprotocolled(held=True, saved={"sources": {}})
         self.positions[:] = ["P-1"]
-        with mock.patch.object(paper_journal, "SESSION", session), paper_patch("journal"):
+        with mock.patch.object(paper_journal, "SESSION", session), mock.patch.object(paper_journal, "journal"):
             self.recorder.on_stop_timer(None)
             self.assertFalse(paper_journal.STOP.is_set())
             session.try_cut.assert_called_once()
@@ -978,7 +984,7 @@ class StartedTests(unittest.TestCase):
                         mock.patch.object(paper, "load_strategy", return_value=SimpleNamespace(strategy_class=cls, warmup=(), funding=0)), \
                         mock.patch.object(paper, "read_universe"), \
                         mock.patch.object(paper, "strategy_metadata", return_value={"strategy_entry_class": "S"}), \
-                        mock.patch.object(paper, "Journal", return_value=written), \
+                        mock.patch.object(paper_journal, "Journal", return_value=written), \
                         mock.patch.object(paper, "plan", side_effect=StopIteration), \
                         self.assertRaises(StopIteration):
                     paper._main(args)
@@ -1089,7 +1095,7 @@ class SnapshotTests(unittest.TestCase):
         cache = SimpleNamespace(account_for_venue=lambda venue: None, positions_open=lambda: [position],
                                 orders_open=list)
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                paper_patch("journal") as journal:
+                mock.patch.object(paper_journal, "journal") as journal:
             for at, price in ((DAY, "100.0"), (DAY + 59 * 10**9, "101.0"), (DAY + MINUTE_NS, "105.0")):
                 recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str(price), at, at))
         snapshots = [call.kwargs for call in journal.call_args_list if call.args[0] == "snapshot"]
@@ -1108,7 +1114,7 @@ class SnapshotTests(unittest.TestCase):
         cache = SimpleNamespace(account_for_venue=lambda venue: None, orders_open=list,
                                 positions_open=lambda instrument_id=None: [position])
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), paper_patch("journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
             recorder.on_mark_price(MarkPriceUpdate(IID, Price.from_str("100.0"), settlement - 30 * 10**9,
                                                    settlement - 30 * 10**9))
             recorder.on_funding_rate(estimate(settlement - 20 * 10**9, settlement))
@@ -1118,7 +1124,7 @@ class SnapshotTests(unittest.TestCase):
         [row] = [call.kwargs for call in journal.call_args_list if call.args[0] == "funding_settlement"]
         self.assertEqual((row["mark"], row["mark_ts"], row["positions"]),
                          ("100.0", settlement - 30 * 10**9, [{"position_id": "P-1", "signed_qty": "-0.300"}]))
-        with paper_patch("journal"), mock.patch.object(paper_journal, "JOURNAL") as state:
+        with mock.patch.object(paper_journal, "journal"), mock.patch.object(paper_journal, "JOURNAL") as state:
             with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock,
                                    return_value=cache):
                 recorder._snapshot()
@@ -1129,7 +1135,7 @@ class SnapshotTests(unittest.TestCase):
             "minute": None, "marks": {str(IID): [settlement - 120 * 10**9, "99.0"]}, "funding": {str(IID): settlement}}}),
             resumed)
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                mock.patch.object(Cadence, "published", None), paper_patch("journal") as journal:
+                mock.patch.object(Cadence, "published", None), mock.patch.object(paper_journal, "journal") as journal:
             resumed.on_mark_price(MarkPriceUpdate(IID, Price.from_str("105.0"), settlement + 781 * 10**9,
                                                   settlement + 781 * 10**9))
             resumed.on_funding_rate(estimate(settlement + 782 * 10**9, settlement + 8 * 3600 * 10**9))
@@ -1304,7 +1310,7 @@ class TermsTests(unittest.TestCase):
         self.addCleanup(paper_journal.STOP_REASON.clear)
         cache = SimpleNamespace(instrument=lambda iid: None if missing else SimpleNamespace(**loaded))
         with mock.patch.object(paper_recorder.Recorder, "cache", new_callable=mock.PropertyMock, return_value=cache), \
-                paper_patch("journal") as journal:
+                mock.patch.object(paper_journal, "journal") as journal:
             recorder._check_terms()
         return journal
 
@@ -1341,7 +1347,7 @@ class TermsTests(unittest.TestCase):
             item.reading.changed = changed
             item.reading.done.set()
             paper.paper_terms.QUEUE.append(item)
-        with paper_patch("journal") as journal:
+        with mock.patch.object(paper_journal, "journal") as journal:
             paper.paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=paper_journal.STOP.is_set())
         self.assertEqual(sent, [])
         self.assertEqual(paper_journal.STOP_REASON, ["TERMS_CHANGED"])
@@ -1369,7 +1375,7 @@ class EntryTermsTests(unittest.TestCase):
                         mock.patch.object(order_rules.OrderRules, "_runner_submit_held", held),
                         mock.patch.object(paper.paper_terms, "strategy_ns", lambda _: 0),
                         mock.patch.object(paper_journal, "SESSION", new_paper_session()),
-                        paper_patch("journal", self.journal),
+                        mock.patch.object(paper_journal, "journal", self.journal),
                         mock.patch.object(paper_source, "denied_exiting", lambda *_: False),
                         mock.patch.object(paper_source, "violation", lambda *_: None),
                         mock.patch("time.sleep")):
