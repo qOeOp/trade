@@ -43,7 +43,7 @@ def config(port: int) -> RedisCacheConfig:
     return RedisCacheConfig(**connection(port))
 
 
-def _reply(stream: BinaryIO) -> bytes | int | list:
+def _reply(stream: BinaryIO, largest: int = 65536) -> bytes | int | list:
     line = stream.readline(65537)
     if len(line) > 65536 or not line.endswith(b"\r\n"):
         raise OSError("incomplete native cache response")
@@ -57,7 +57,7 @@ def _reply(stream: BinaryIO) -> bytes | int | list:
         return int(value)
     if kind == b"$":
         size = int(value)
-        if not 0 <= size <= 65536:
+        if not 0 <= size <= largest:
             raise OSError("invalid native cache payload length")
         payload = stream.read(size + 2)
         if len(payload) != size + 2 or not payload.endswith(b"\r\n"):
@@ -67,12 +67,13 @@ def _reply(stream: BinaryIO) -> bytes | int | list:
         count = int(value)
         if not 0 <= count <= 32:
             raise OSError("invalid native cache response count")
-        return [_reply(stream) for _ in range(count)]
+        return [_reply(stream, largest) for _ in range(count)]
     raise OSError("unsupported native cache response")
 
 
-def command(port: int, *parts: str, timeout: float = 1) -> bytes | int | list:
-    """One unauthenticated command to the local child; an error reply raises OSError."""
+def command(port: int, *parts: str, timeout: float = 1, largest: int = 65536) -> bytes | int | list:
+    """One unauthenticated command to the local child; an error reply raises OSError. `largest`: the longest value
+    taken (an account state carries a margin for every contract holding one)."""
     payload = b"*" + str(len(parts)).encode() + b"\r\n"
     for part in parts:
         value = part.encode()
@@ -80,7 +81,7 @@ def command(port: int, *parts: str, timeout: float = 1) -> bytes | int | list:
     with socket.create_connection(("127.0.0.1", port), timeout=timeout) as connection:
         connection.sendall(payload)
         with connection.makefile("rb") as stream:
-            return _reply(stream)
+            return _reply(stream, largest)
 
 
 def start(directory: Path, options: list[str], stdout: IO) -> tuple[subprocess.Popen, int]:

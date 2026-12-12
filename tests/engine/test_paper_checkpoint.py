@@ -18,6 +18,7 @@ class CheckpointTests(unittest.TestCase):
         self.output = Path(directory.name)
         self.identity = "a" * 64
         (self.output / "events.jsonl").write_bytes(b'{"kind":"started"}\n')
+        (self.output / checkpoint.ACCOUNT_SPOOL).write_bytes(b"ts_event,a\n1,x\n")
         self.rdb = self.output / "native.rdb"
         self.rdb.write_bytes(b"opaque-native-original")
         checkpoint.dirty(self.output)
@@ -57,6 +58,17 @@ class CheckpointTests(unittest.TestCase):
         (self.output / "events.jsonl").write_bytes(original)
         (self.output / "recovery" / f"{self.point['cache_sha256']}.rdb").write_bytes(b"changed")
         self.refuses()
+        (self.output / "recovery" / f"{self.point['cache_sha256']}.rdb").write_bytes(self.rdb.read_bytes())
+        # The account report (#5271): a tail after the cut is not in the checkpoint (a recovery cuts it back,
+        # engine.paper_redis); a shorter or changed one is refused.
+        spool = self.output / checkpoint.ACCOUNT_SPOOL
+        account = spool.read_bytes()
+        spool.write_bytes(account + b"2,y\n")
+        self.assertEqual(checkpoint.read(self.output, self.identity), self.point)
+        for changed in (account[:-1], account.replace(b"x", b"z")):
+            with self.subTest(changed=changed):
+                spool.write_bytes(changed)
+                self.refuses()
 
     def test_a_cut_hashes_only_the_journal_appended_since_the_previous_cut(self):
         """The runner cuts every second; a whole-journal hash each time grew with the run (#4191)."""

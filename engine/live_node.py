@@ -12,7 +12,7 @@ from engine import history, strategy as strategy_runtime, warmup_venue
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import Credentials
 from engine.live_lifecycle import Keeper, Observer
-from engine.config import ACCOUNT_LOOKBACK_MINUTES, MAX_ORDER_SUBMIT_RATE, instrument_id
+from engine.config import ACCOUNT_LOOKBACK_MINUTES, ACCOUNT_PURGE_MINUTES, MAX_ORDER_SUBMIT_RATE, instrument_id
 from engine.live_records import strategy_ids
 from engine.realtime import node_base
 from engine.live_session import Session
@@ -21,7 +21,6 @@ from engine.live_source import live_source
 ENTRY_GATE = ExecAlgorithmId("LIVE-GATE")
 # The native adapter's environment of each Live environment (engine.live_venue.VENUES): DEMO is Binance Demo Trading.
 NATIVE = {"live": BinanceEnvironment.LIVE, "demo": BinanceEnvironment.DEMO}
-ACCOUNT_PURGE_MINUTES = 60
 
 
 def build_node(session: Session, credentials: Credentials, cache_config, loaded=None,

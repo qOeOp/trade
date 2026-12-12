@@ -7,7 +7,6 @@ import hashlib
 import time
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from collections.abc import Callable
 
 from nautilus_trader.adapters.binance import (
@@ -126,22 +125,22 @@ def late_aggregate(bar, now: int) -> bool:
     return end is not None and now - end > AGGREGATE_LATE_NS
 
 
-def write_cache_reports(directory: Path, cache, venue, account_events: list | None = None,
-                        unfilled_liquidity: bool = True) -> None:
+def write_cache_reports(directory: Path, cache, venue, account_report=None, unfilled_liquidity: bool = True) -> None:
     """A running node's native cache as a replay writes its reports and order events (write_reports,
     write_order_events), into a directory the caller made: Paper's end (engine.paper) and Live's evidence
-    (engine.live_evidence). Paper passes its account's states (`account_events`, engine.paper.account_states) and
-    writes an order without a fill with no liquidity side (`unfilled_liquidity` False, without_unfilled_liquidity)."""
+    (engine.live_evidence). Paper passes the account report it wrote as it ran (`account_report`,
+    engine.paper_account) and writes an order without a fill with no liquidity side (`unfilled_liquidity` False,
+    without_unfilled_liquidity)."""
     import pandas as pd
     from nautilus_trader.analysis import ReportProvider
     orders, account = cache.orders(), cache.account_for_venue(venue)
-    if account is not None and account_events is not None:
-        account = SimpleNamespace(events=account_events)  # all the native account report reads
+    if account_report is None:
+        account_report = ReportProvider.generate_account_report(account) if account is not None else pd.DataFrame()
     orders_report = ReportProvider.generate_orders_report(orders)
     write_reports(directory, cache, orders_report if unfilled_liquidity else without_unfilled_liquidity(orders_report),
                   ReportProvider.generate_fills_report(orders),
                   ReportProvider.generate_positions_report(cache.positions(), cache.position_snapshots()),
-                  ReportProvider.generate_account_report(account) if account is not None else pd.DataFrame())
+                  account_report)
     write_order_events(orders, directory / ORDER_EVENTS)
 
 

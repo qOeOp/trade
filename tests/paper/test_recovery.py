@@ -34,6 +34,7 @@ class ResumePolicyTests(unittest.TestCase):
         self.terms = {"BTCUSDT": {"price_increment": "0.10", "size_increment": "0.001"}}
         (self.root / "inputs/terms.json").write_text(json.dumps(self.terms, sort_keys=True))
         (self.root / "out/events.jsonl").write_bytes(b'{}\n')
+        (self.root / "out/account.spool").write_bytes(b"")
         rdb = self.root / "cache.rdb"
         rdb.write_bytes(b"isolated policy fixture; native decoding is verified by the runtime")
         checkpoint.dirty(self.root / "out")
