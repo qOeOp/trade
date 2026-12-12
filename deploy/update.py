@@ -596,9 +596,10 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         if why is not None and not args.check:
             raise RuntimeError(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; update "
                                "once they end")
-        # With no runner running, the controller this recreates may still be resuming or sealing an ended run.
+        # With no runner running, the running controller this recreates may still be resuming or sealing an ended run;
+        # a stopped one has nothing in progress and `up -d` starts it again.
         stirring = in_progress(docker, reader) if not busy and how not in ("cutover", "pending") and docker(
-            "inspect", "--format", "{{.Id}}", PAPER, check=False) else None
+            "inspect", "--format", "{{.State.Running}}", PAPER, check=False).strip() == "true" else None
         if stirring is not None and not args.check:
             raise RuntimeError(f"Paper is not idle: {stirring}; update once it is")
         if args.check:

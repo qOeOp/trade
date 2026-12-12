@@ -253,6 +253,7 @@ class Workstation(Fake):
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
+        self.controller = True  # whether the Paper controller runs
         self.runtime = RUNTIME  # the runtime image the Paper controller starts new runs on
         self.starting, self.states = 0, ["running"]  # its listing: runs starting, each run's state
         self.listing: dict | None = None  # another listing answer
@@ -278,6 +279,8 @@ class Workstation(Fake):
             return json.dumps([{"Name": f"/{name}", "Id": f"{name}-{self.restart and self.started_up}",
                                 "RestartCount": 0, "State": {"Running": True, "StartedAt": "t", "OOMKilled": False}}
                                for name in args[2:]])
+        if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Running}}":
+            return f"{str(self.controller).lower()}\n"
         if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
             return json.dumps(["python", "-m", "cli.main", "paper", "serve", f"--runtime={self.runtime}"])
         if args[:2] == ("exec", PAPER) and CONTROLLER_PROBE in args:
@@ -720,7 +723,6 @@ class MainTests(unittest.TestCase):
             data = Path(directory)
             docker = Workstation(data, fill(data))
             docker.line, docker.states = "v0.5", ["ended"]
-            docker.answers[("inspect", "--format", "{{.Id}}", PAPER)] = "paper-id\n"
             before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
             (data / ".env").write_text(before)
             with self.assertRaisesRegex(RuntimeError, "Paper is not idle: a Paper operation is in progress"):
