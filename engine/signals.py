@@ -35,12 +35,16 @@ def supervise() -> None:
     `paper stop` or of a Docker or host restart) kills the parent itself, which still ends in 137. SIGTERM and SIGINT
     are passed on to the runner; its own exit status is kept, except MEMORY_LIMIT_EXIT, which reads 1 so that only
     this parent says it. Returns in the runner, its signals blocked (`block`); never in the parent."""
+    # Blocked across the fork, so a stop that arrives before the parent's forwarding handlers exist waits for them
+    # rather than killing the parent and leaving the runner, which blocks them, an orphan that never ends.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     child = os.fork()
     if child == 0:
         block()
         return
     for number in SIGNALS:
         signal.signal(number, functools.partial(_forward, child))
+    signal.pthread_sigmask(signal.SIG_SETMASK, previous)
     _, status = os.waitpid(child, 0)
     if os.WIFSIGNALED(status):
         killed = os.WTERMSIG(status)
