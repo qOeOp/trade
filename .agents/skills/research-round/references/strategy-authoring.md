@@ -67,8 +67,10 @@ header template, the entry class, the two hooks and a sizing helper.
   declares `PAPER_RECOVERY = 1` and implements `on_save` and `on_load` (the protocol is in Paper
   trading, `paper/README.md`). Write a candidate meant for Paper or Live with it when it is created
   (adding it later is a new version): `on_save` returns all the source's own state as
-  `dict[str, bytes]` and `on_load` sets it back. Before proposing it for Paper, check in a /tmp
-  script that a new instance given `on_load` of the old one's `on_save` holds the same state.
+  `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
+  `on_load` sets it back; nothing rebuilds it from state after the save. Before proposing it for
+  Paper, check in a /tmp script that a new instance, from the file executed again in a fresh module
+  (shared state reset), given `on_load` of the old one's `on_save` holds the same state.
   `paper start` refuses a source that never names all three (`PAPER_RECOVERY_UNDECLARED`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
@@ -223,7 +225,8 @@ flag) is `METRICS_NOT_SERVED`; report the rows received and the empty ratios rea
   how one batch of signals shares capital, what happens to an opportunity that gets none (smaller,
   later or skipped), and that exit orders only reduce. Callback order and engine denials are not an
   allocation rule. A rule merged from another version is still allocated in the same account and
-  registered as one change.
+  registered as one change. A ranking over the pool is computed by one instance subscribed to every
+  contract and shared; N instances each following N contracts cost about N³.
 - A cap on order size as a share of bar volume is a constant in the file. An entry is one order,
   so cap it on a volume window longer than one minute; a one-minute cap makes the position a random
   function of one minute's volume.
