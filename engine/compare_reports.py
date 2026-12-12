@@ -225,11 +225,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
     result = compare_reports(args.reference, args.candidate)
-    output = json.dumps(result, indent=2) + "\n"
-    if args.receipt:
-        args.receipt.write_text(output)
-    print(output)
+    print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["passed"] else 1)
