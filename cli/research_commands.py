@@ -275,9 +275,9 @@ COMMANDS = [
         "development-period Sharpe; segments replay several at once, as many as Docker's memory (less what its "
         "containers hold) has room for at each segment's own stage limit (twice a measured bound from its contracts "
         "and its run's fills, at most 16 GiB); a segment with a passed history run is skipped, so a rerun resumes; "
-        "then one more per segment whose latest run is invalid (replaces) unless it would repeat (skipped) or held",
+        "then one more per segment whose latest run is invalid (replaces) unless it would repeat (skipped)",
         "line, market_day, ran [{source_sha256, segment, run, history_trial_id, status, replaces (the invalid history "
-        "trial a rerun supersedes, else null)}], held, skipped [{source_sha256, segment, run, held or skipped: "
+        "trial a rerun supersedes, else null)}], skipped [{source_sha256, segment, run, skipped: "
         "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
         "run, reasons}] (the participants left out), segments_without_trading",
