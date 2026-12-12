@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -72,6 +72,34 @@ test("the contrast rule refuses a text token under 4.5:1 on its surface", () => 
   const root = mkdtempSync(join(tmpdir(), "check-rules-contrast-"));
   try {
     for (const [change, refusal] of cases) assert.match(check(root, change), refusal);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The rules whose patterns have missed before or hold many variants: a property on its own line in a style, a
+// clickable element other than a row, a single-quoted or dynamic import, spacing, a stretched control.
+test("the structure rules refuse each variant they guard", () => {
+  const add = (body) => (r) => { mkdirSync(join(r, "src/widgets")); writeFileSync(join(r, "src/widgets/X.tsx"), body); };
+  const cases = [
+    [add('export const a = <div style={{\n  color: "x",\n}} />;\n'), /X\.tsx:2 {2}colour in an inline style/],
+    [add('export const a = <div style={{ backgroundColor: c }} />;\n'), /colour in an inline style/],
+    [add('export const a = <span onClick={f}>x</span>;\n'), /a clickable <span> without keyboard access/],
+    [add('export const a = <li onClick={f} tabIndex={0}>x</li>;\n'), /a clickable <li> without keyboard access/],
+    [add("import { Shell } from '../shell/Shell';\n"), /widgets\/ may not import shell\//],
+    [add('export const a = () => import(`../shell/Shell`);\n'), /widgets\/ may not import shell\//],
+    [add('export const a = <label onClick={f}>x</label>;\n'), /a clickable <label> without keyboard access/],
+    [add('export const a = () => import("../shell/Shell");\n'), /widgets\/ may not import shell\//],
+    [add('export const a = "px-5";\n'), /spacing px-5 off the design steps/],
+    [add('export const a = "hover:gap-[10px]";\n'), /spacing hover:gap-\[10px\] off the design steps/],
+    [add('export const a = <div style={{ padding: "10px" }} />;\n'), /inline padding 10px off the design steps/],
+    [add('export const a = <TextButton className={x ? "h-9" : ""} />;\n'), /<TextButton> given a height by its caller/],
+    [add('export const a = "md:h-8";\n'), /a viewport breakpoint sizing/],
+  ];
+  const root = mkdtempSync(join(tmpdir(), "check-rules-structure-"));
+  try {
+    for (const [change, refusal] of cases) assert.match(check(root, change), refusal);
+    assert.equal(check(root, add("import { v } from '../theme/roles';\nexport const a = <span style={{\n  width: 4, outlineOffset: 2, backgroundSize: \"cover\",\n}} tabIndex={0} onKeyDown={f} onClick={f} className=\"p-(--gap) px-4\" />;\n")), "");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

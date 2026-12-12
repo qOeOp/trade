@@ -28,6 +28,7 @@ const failures = [];
 const fail = (f, rule, line) => failures.push(`${f.rel}${line ? `:${line}` : ""}  ${rule}`);
 const lines = (f, re, rule) => f.text.split("\n").forEach((l, i) => { if (re.test(l)) fail(f, rule, i + 1); });
 // className values may use Tailwind arbitrary values with var(--…); strip them before scanning styles.
+const lineOf = (text, at) => text.slice(0, at).split("\n").length;
 const withoutClasses = (t) => t.replace(/className=(\{`[^`]*`\}|"[^"]*")/g, "className=\"\"");
 
 for (const f of all) {
@@ -41,12 +42,15 @@ for (const f of code) {
   if (f.rel !== "icons/Icon.tsx") lines(f, /dangerouslySetInnerHTML/, "dangerouslySetInnerHTML outside icons/Icon.tsx");
   // ui/ holds the generic controls; a feature composes them, so its <button>s all look and behave alike.
   if (top !== "ui") lines(f, /<button\b|\.Trigger\b/, "<button> or a Radix trigger outside ui/");
-  if (top !== "ui") lines(f, /style=\{\{[^}]*\b(color|background|fill|stroke|border\w*)\s*:/, "colour in an inline style outside ui/");
+  // The whole style={{…}} is read, so a property on its own line counts; backgroundColor, outlineColor and the like too.
+  if (top !== "ui") for (const style of f.text.matchAll(/style=\{\{([\s\S]*?)\}\}/g))
+    for (const m of style[1].matchAll(/\b(\w*[cC]olor|background|fill|stroke|outline|border\w*)\s*:/g))
+      fail(f, "colour in an inline style outside ui/", lineOf(f.text, style.index + 8 + m.index));
   lines(f, /\b(text|rounded)-\[/, "arbitrary text-[…] or rounded-[…] class (use a token)");
   if (f.rel !== "lib/storage.ts") lines(f, /\blocalStorage\b/, "localStorage outside lib/storage.ts");
   const size = Buffer.byteLength(f.text);
   if (size > MAX_BYTES) fail(f, `${size} bytes (at most ${MAX_BYTES})`);
-  for (const m of f.text.matchAll(/from "(\.{1,2}\/[^"]+)"/g)) {
+  for (const m of f.text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'`](\.{1,2}\/[^"'`]+)["'`]/g)) {
     const target = relative(SRC, resolve(dirname(f.path), m[1])).split("/")[0];
     if (target === top || !(top in MAY)) continue;
     if (!MAY[top].includes(target)) fail(f, `${top}/ may not import ${target}/`);
@@ -70,7 +74,6 @@ const SIZED_BY_VIEWPORT = /(?<![\w-])(?:[\w-]+:)*(?:max-)?(?:sm|md|lg|xl|2xl|min
 // the opening tag is read, so a class built in a ternary or a helper call counts too.
 const CONTROL = /<(FormButton|IconButton|TextButton)\b((?:=>|[^>])*?)\/?>/g;
 const STRETCHED = /(?<![\w-])(?:[\w-]+:)*(min-h|h|size)-/;
-const lineOf = (text, at) => text.slice(0, at).split("\n").length;
 for (const f of code) {
   const text = uncommented(f.text);
   for (const m of text.matchAll(SPACE)) if (!STEPS.has(m[3]) && !freeSpace(m[3])) fail(f, `spacing ${m[0].trim()} off the design steps`, lineOf(text, m.index));
@@ -84,8 +87,10 @@ for (const f of code) {
     if ([...m[2].matchAll(/"([^"]*)"|`([^`]*)`/g)].some((q) => STRETCHED.test(q[1] ?? q[2]))) fail(f, `<${m[1]}> given a height by its caller`, lineOf(text, m.index));
   // A clickable row takes focus and opens on Enter or Space as on a click (ui/activates gives both); a picture
   // (role="img") is picked by where the pointer is and has its own keys.
-  for (const m of text.matchAll(/<(tr|div)\b((?:=>|[^>])*?)\/?>/g))
-    if (/\sonClick=/.test(m[2]) && !(/\btabIndex=\{0\}/.test(m[2]) && /\sonKeyDown=/.test(m[2])) && !/\brole="img"/.test(m[2]))
+  // Any element but the focusable ones; a chart's SVG marks are picked with the chart's keys (ui/chartKeys).
+  const MARK = /^(?:g|rect|circle|path|line|polyline|polygon|ellipse|text|tspan|svg|use|image|foreignObject)$/;
+  for (const m of text.matchAll(/<(?!(?:a|button|input|select|textarea|option|summary)\b)([a-z][\w-]*)\b((?:=>|[^>])*?)\/?>/g))
+    if (!MARK.test(m[1]) && /\sonClick=/.test(m[2]) && !(/\btabIndex=\{0\}/.test(m[2]) && /\sonKeyDown=/.test(m[2])) && !/\brole="img"/.test(m[2]))
       fail(f, `a clickable <${m[1]}> without keyboard access (spread ui/activates)`, lineOf(text, m.index));
   // A resizer is a keyboard Tab stop: without a name it is a blank "separator" that says nothing of the split it resizes.
   for (const m of text.matchAll(/<Separator\b((?:=>|[^>])*?)\/?>/g))

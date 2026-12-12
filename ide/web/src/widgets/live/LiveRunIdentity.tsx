@@ -21,7 +21,7 @@ export function LiveRunId({ id }: { id: string }) {
 }
 
 /** The run's host status and phase, as label/value pairs. */
-export function liveRunStatus(run: LiveRun): readonly (readonly [string, ReactNode])[] {
+function liveRunStatus(run: LiveRun): readonly (readonly [string, ReactNode])[] {
   const state = run.hostState;
   const mode = run.host.find((fact) => fact.label === "Mode")?.value;
   const alert = run.heldAlert;

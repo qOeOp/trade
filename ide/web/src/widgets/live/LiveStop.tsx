@@ -26,7 +26,7 @@ export function StopEffects({ snap: { held, entries, stops }, phone = false }: {
   );
 }
 
-export type StopRequest = ReturnType<typeof useStopRequest>;
+type StopRequest = ReturnType<typeof useStopRequest>;
 
 /** A desktop stop in two clicks, inline (no dialog): the first arms it and shows what stopping does, the second
  *  within CONFIRM_MS sends it, but not within SETTLE_MS of the first; otherwise it disarms. Switching runs disarms it
