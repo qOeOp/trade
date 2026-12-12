@@ -118,6 +118,10 @@ mechanism beat the current process.
 
 - Code changes: `uv run --frozen python .github/scripts/run-tests.py` (the tests `unittest discover` finds, one
   process per module, several at once, as CI runs them; Dolt integration tests: `README.md`).
+  While developing, run only the affected test modules (`uv run --frozen python -m unittest <module>`); run the
+  full command once on the final tree before the PR opens, and again after a rebase that changed product code.
+- Wait on CI or a long command with one background watch or notification (e.g. `gh pr checks <n> --watch`
+  in the background), never repeated polling or sleep loops.
 - Skill text is product code: a skill change follows `.agents/README.md`.
 - All GitHub issues and pull requests (titles, bodies, and comments) are written in English; quote a
   user's decision verbatim as said.
