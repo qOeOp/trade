@@ -794,11 +794,16 @@ class CompareOutputTests(unittest.TestCase):
     def daemon(self, root):
         return new_daemon(profile=SimpleNamespace(database="paper"), compare_root=lambda: root)
 
-    def compare(self, daemon, stamp, fails=None):
+    def compare(self, daemon, stamp, fails=None, during=None):
         def cli(*args, **kwargs):
+            if args[0] == "delete":
+                return {"paper_id": 3}
             output = Path(args[args.index("--output") + 1])
             output.mkdir()
             (output / "replay").mkdir()
+            if during:  # what the replay writes after it lands in its output again
+                during()
+                output.mkdir(exist_ok=True)
             if fails:
                 raise fails
             (output / "comparison.json").write_text(json.dumps({"format": comparison.FORMAT, "output": output.name}))
@@ -835,9 +840,19 @@ class CompareOutputTests(unittest.TestCase):
             daemon.compare_root = lambda: root
             self.assertNotEqual(daemon.compared(3)["state"], "comparing", "it can be asked again")
 
+            daemon.parity.root = root / "in-run"  # Gate B's, from the run's days running
+            (daemon.parity.root / "3-86400000000000").mkdir(parents=True)
+            (daemon.parity.root / "31-86400000000000").mkdir()
+            daemon.parity.known[3] = {"state": "agrees", "boundary_ns": 86400000000000}
             daemon.cli = mock.Mock(return_value={"paper_id": 3})
             daemon.delete(3)
-            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z"])
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
+            self.assertEqual([path.name for path in daemon.parity.root.iterdir()], ["31-86400000000000"])
+            self.assertEqual(daemon.parity.of(3), {"state": "none"})
+
+            self.compare(daemon, "20261109T000004Z", during=lambda: daemon.delete(3))  # it ends after the delete
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
+            self.assertEqual(daemon.compared(3), {"paper_id": 3, "state": "none"})
 
 
 def resumed(lines: list[dict], resume: serve.Resume, listed: int = 0) -> list[dict]:

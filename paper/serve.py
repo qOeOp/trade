@@ -66,7 +66,6 @@ DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form wait
 # Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
 # metrics behind the bars): how much later a month file can come than the market day that holds it
 MONTHS_SECONDS = 60
-COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
 # What a command line child gets of this process's environment: the docker client's and the product's own.
 CHILD_ENV = (*container.DOCKER_ENV, memory.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -284,6 +283,7 @@ class Daemon:
             if paper_id in self.stopping:
                 raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is being stopped")
         found = self.cli("delete", "--paper-id", str(paper_id))
+        self.parity.forget(paper_id)  # first: a comparison ending from here on keeps nothing
         with self.lock:
             self.comparing.pop(paper_id, None)
         for path in self.compare_outputs(paper_id):
@@ -320,7 +320,7 @@ class Daemon:
         return {"paper_id": paper_id, "source": source, "text": text, "sealed": bool(sealed)}
 
     def compare_root(self) -> Path:
-        return Path(tempfile.gettempdir()) / f"trade-paper-compare-{runs.ledger_key(self.profile)}"
+        return parity.compare_root(runs.ledger_key(self.profile))
 
     def compare_outputs(self, paper_id: int) -> list[Path]:
         """A run's comparison outputs, oldest first. The temporary directory outlives this process."""
@@ -343,19 +343,19 @@ class Daemon:
 
         def run() -> None:
             try:
-                market = self.market_args()
-                self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *market,
+                self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *self.market_args(),
                          *(["--preliminary"] if preliminary else []),
-                         "--timeout-seconds", str(COMPARE_SECONDS - 60), timeout=COMPARE_SECONDS)
+                         "--timeout-seconds", str(parity.COMPARE_SECONDS - 60), timeout=parity.COMPARE_SECONDS)
                 found: dict[str, object] = {"state": "done"}
-                # Only the latest is read (compared()); a failed one leaves nothing to read.
-                stale = [path for path in self.compare_outputs(paper_id) if path != output]
+                stale = [path for path in self.compare_outputs(paper_id) if path != output]  # compared() reads the latest
             except Failure as exc:
                 found, stale = {"state": "failed", "error": exc.body}, [output]
-            for path in stale:
+            deleted = paper_id in self.parity.forgotten  # deleted meanwhile (delete): nothing is kept
+            for path in [output] if deleted else stale:  # a failed one leaves nothing to read
                 shutil.rmtree(path, ignore_errors=True)
             with self.lock:
-                self.comparing[paper_id] = found
+                if not deleted:
+                    self.comparing[paper_id] = found
 
         threading.Thread(target=run, daemon=True).start()
         return {"paper_id": paper_id, "state": "comparing"}
