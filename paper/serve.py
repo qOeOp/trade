@@ -66,7 +66,6 @@ DEFAULTS_SECONDS = 60  # an uncalibrated example value: a page's start form wait
 # Between `paper months` of the same months due while the latest market day does not hold them yet (the followed
 # metrics behind the bars): how much later a month file can come than the market day that holds it
 MONTHS_SECONDS = 60
-COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
 # What a command line child gets of this process's environment: the docker client's and the product's own.
 CHILD_ENV = (*container.DOCKER_ENV, memory.BUDGET_ENV, "TRADE_LEDGER_HOME", "RESEARCH_DOLT_BINARY", "DOLT_ROOT_PATH", server.DOLT_HOST)
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -288,6 +287,7 @@ class Daemon:
             self.comparing.pop(paper_id, None)
         for path in self.compare_outputs(paper_id):
             shutil.rmtree(path, ignore_errors=True)
+        self.parity.forget(paper_id)
         self.journals.pop(paper_id, None)
         return found
 
@@ -320,7 +320,7 @@ class Daemon:
         return {"paper_id": paper_id, "source": source, "text": text, "sealed": bool(sealed)}
 
     def compare_root(self) -> Path:
-        return Path(tempfile.gettempdir()) / f"trade-paper-compare-{runs.ledger_key(self.profile)}"
+        return parity.compare_root(runs.ledger_key(self.profile))
 
     def compare_outputs(self, paper_id: int) -> list[Path]:
         """A run's comparison outputs, oldest first. The temporary directory outlives this process."""
@@ -346,7 +346,7 @@ class Daemon:
                 market = self.market_args()
                 self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *market,
                          *(["--preliminary"] if preliminary else []),
-                         "--timeout-seconds", str(COMPARE_SECONDS - 60), timeout=COMPARE_SECONDS)
+                         "--timeout-seconds", str(parity.COMPARE_SECONDS - 60), timeout=parity.COMPARE_SECONDS)
                 found: dict[str, object] = {"state": "done"}
                 # Only the latest is read (compared()); a failed one leaves nothing to read.
                 stale = [path for path in self.compare_outputs(paper_id) if path != output]

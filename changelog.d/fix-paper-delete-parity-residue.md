@@ -1,0 +1,1 @@
+- Paper (fix): deleting a Paper run also removes its daily in-run comparisons (`trade-paper-compare-<key>/in-run/<id>-*` in the temporary directory) and the controller's memory of them; before, they stayed on disk after the run was gone. `paper.parity` now owns the comparison root and the comparison timeout `paper serve` shares (#5338).

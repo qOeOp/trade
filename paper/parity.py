@@ -48,9 +48,15 @@ def need_mib(run: dict, boundary: int) -> int:
 KEPT = "unjudged.json"
 
 
+def compare_root(key: str) -> Path:
+    """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: a sealed run's (paper.serve)
+    beside the running runs' (root). The temporary directory outlives the controller."""
+    return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}"
+
+
 def root(key: str) -> Path:
-    """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: never sealed."""
-    return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}" / "in-run"
+    """Where the running runs' comparisons of the Paper database `key` are kept."""
+    return compare_root(key) / "in-run"
 
 
 def result(output: Path, boundary: int) -> dict | None:
@@ -213,6 +219,13 @@ class Gate:
         for path in self.root.glob(f"{paper_id}-*"):
             if path != output:
                 shutil.rmtree(path, ignore_errors=True)
+
+    def forget(self, paper_id: int) -> None:
+        """Drop a deleted run's comparisons, kept and known."""
+        with self.lock:
+            self.known.pop(paper_id, None)
+        for path in self.root.glob(f"{paper_id}-*"):
+            shutil.rmtree(path, ignore_errors=True)
 
     def of(self, paper_id: int) -> dict:
         """A run's latest comparison: this process's (waiting, comparing, failed or a result), else the latest kept

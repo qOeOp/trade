@@ -835,9 +835,15 @@ class CompareOutputTests(unittest.TestCase):
             daemon.compare_root = lambda: root
             self.assertNotEqual(daemon.compared(3)["state"], "comparing", "it can be asked again")
 
+            daemon.parity.root = root / "in-run"  # Gate B's, from the run's days running
+            (daemon.parity.root / "3-86400000000000").mkdir(parents=True)
+            (daemon.parity.root / "31-86400000000000").mkdir()
+            daemon.parity.known[3] = {"state": "agrees", "boundary_ns": 86400000000000}
             daemon.cli = mock.Mock(return_value={"paper_id": 3})
             daemon.delete(3)
-            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z"])
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
+            self.assertEqual([path.name for path in daemon.parity.root.iterdir()], ["31-86400000000000"])
+            self.assertEqual(daemon.parity.of(3), {"state": "none"})
 
 
 def resumed(lines: list[dict], resume: serve.Resume, listed: int = 0) -> list[dict]:
