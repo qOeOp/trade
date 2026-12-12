@@ -20,8 +20,6 @@ from engine.paper_session import in_flight, unrestorable
 from engine.cadence import Cadence
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS
 from engine import paper_journal
-from engine.paper_journal import (MARKET, STOP, STOP_REASON, disk, journal, mutation, pausing, record_kline_events,
-                                  request_stop)
 from engine.paper_source import Holder, release_before
 
 VENUE = ACCOUNT_CONTRACT["venue"]
@@ -46,16 +44,16 @@ def watch(args, started_ns: int) -> None:
     start, which a resumed runner keeps) and the strategy's runtime failures."""
     deadline = None if args.duration_seconds is None else started_ns + args.duration_seconds * 10**9
     written = 0
-    while not STOP.is_set():
+    while not paper_journal.STOP.is_set():
         if (args.output / "STOP").exists():
-            request_stop("STOP_FILE")
+            paper_journal.request_stop("STOP_FILE")
         elif deadline is not None and time.time_ns() >= deadline:
-            request_stop("DURATION")
+            paper_journal.request_stop("DURATION")
         total = sum(receipt["count"] for receipt in strategy_runtime.FAILURES)
         if total != written:
-            disk(strategy_runtime.write_failures)
+            paper_journal.disk(strategy_runtime.write_failures)
             written = total
-        STOP.wait(1)
+        paper_journal.STOP.wait(1)
 
 
 @dataclass
@@ -98,29 +96,29 @@ class Recorder(DataActor):
             self.subscribe_instrument_status(iid)
         self.subscribe_socket_state()
 
-    @mutation
+    @paper_journal.mutation
     def on_socket_state(self, event):
-        journal("socket", endpoint=event.endpoint, state=str(event.state), ts_event=event.ts_event)
+        paper_journal.journal("socket", endpoint=event.endpoint, state=str(event.state), ts_event=event.ts_event)
 
-    @mutation
+    @paper_journal.mutation
     def on_instrument_status(self, status):
         release_before(status)
-        journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status))
+        paper_journal.journal("instrument_status", instrument_id=str(status.instrument_id), status=repr(status))
 
-    @mutation
+    @paper_journal.mutation
     def on_bar(self, bar):
         release_before(bar)
         iid = str(bar.bar_type.instrument_id)
         missing = bar_gap(self.last_bar.get(iid), bar.ts_event)
         if missing:
-            journal("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
+            paper_journal.journal("data_gap", instrument_id=iid, missing_bars=missing, after_ts=self.last_bar[iid],
                     before_ts=bar.ts_event)
         self.last_bar[iid] = bar.ts_event
-        MARKET.bar(bar)
+        paper_journal.MARKET.bar(bar)
         if not self.checked_account:
             self._check_account()
 
-    @mutation
+    @paper_journal.mutation
     def on_mark_price(self, update):
         release_before(update)
         minute = update.ts_event // MINUTE_NS
@@ -134,7 +132,7 @@ class Recorder(DataActor):
         if due is None or update.ts_event <= due:
             self.settling[iid] = (update.ts_event, update.value)
 
-    @mutation
+    @paper_journal.mutation
     def on_funding_rate(self, update):
         release_before(update)
         iid = str(update.instrument_id)
@@ -150,15 +148,15 @@ class Recorder(DataActor):
             record = {"instrument_id": iid, "settlement_ns": settled.ts_event, "stream_rate": str(settled.rate),
                       "mark": str(mark[1]) if mark else None, "mark_ts": mark[0] if mark else None,
                       "positions": positions}
-            journal("funding_settlement", **record)
+            paper_journal.journal("funding_settlement", **record)
 
     def _check_terms(self) -> None:
         """TERMS_CHANGED: each loaded contract has the market's terms and the rates its leverage is set from."""
         for iid in self.instrument_ids:
             changed = paper_terms.loaded(self.terms[str(iid)], self.cache.instrument(iid))
             if changed:
-                journal("refusal", code="TERMS_CHANGED", instrument_id=str(iid), changed=changed)
-                request_stop("TERMS_CHANGED")
+                paper_journal.journal("refusal", code="TERMS_CHANGED", instrument_id=str(iid), changed=changed)
+                paper_journal.request_stop("TERMS_CHANGED")
 
     def _check_account(self) -> None:
         account = self.cache.account_for_venue(Venue(VENUE))
@@ -166,8 +164,8 @@ class Recorder(DataActor):
             return
         self.checked_account = True
         if "SANDBOX" not in str(account.id):
-            journal("refusal", code="PAPER_EXEC_CLIENT_NOT_SANDBOX", account_id=str(account.id))
-            request_stop("PAPER_EXEC_CLIENT_NOT_SANDBOX")
+            paper_journal.journal("refusal", code="PAPER_EXEC_CLIENT_NOT_SANDBOX", account_id=str(account.id))
+            paper_journal.request_stop("PAPER_EXEC_CLIENT_NOT_SANDBOX")
 
     def _snapshot(self) -> None:
         account = self.cache.account_for_venue(Venue(VENUE))
@@ -194,7 +192,7 @@ class Recorder(DataActor):
                       (Money.from_str(value).as_decimal() for value in unrealized if value is not None), Decimal(0)))}
         # The journal keeps the account totals; the positions and orders behind them are already journalled
         # as events, and state.json carries them for the live view.
-        journal("snapshot", **totals)
+        paper_journal.journal("snapshot", **totals)
         if paper_journal.JOURNAL is not None:
             paper_journal.JOURNAL.state({**totals, "positions": positions, "orders": orders})
 
@@ -209,45 +207,47 @@ class Recorder(DataActor):
                 uncovered[str(position.id)] = (position, held, stops)
         for key in self.gaps.update(self.clock.timestamp_ns(), uncovered):
             position, held, stops = uncovered[key]
-            journal("protection_gap", position_id=key, instrument_id=str(position.instrument_id), position=str(held),
-                    stop_quantity=str(stops), since_ns=self.gaps.since[key])
+            paper_journal.journal("protection_gap", position_id=key, instrument_id=str(position.instrument_id),
+                                  position=str(held), stop_quantity=str(stops), since_ns=self.gaps.since[key])
 
     def on_stop_timer(self, _event):
         session = paper_journal.SESSION
-        record_kline_events()
+        paper_journal.record_kline_events()
         self._protection()
-        if not STOP.is_set():
+        if not paper_journal.STOP.is_set():
             try:
                 session.backend.health()
             except CacheUnavailable as exc:
                 # The cache holds the checkpoint's originals and the native writes; a run which trades on without it
                 # cannot be recovered and says nothing about it (finding 20261114-34). It stops like a refused one.
-                journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
-                request_stop("PAPER_CACHE_UNAVAILABLE")
+                paper_journal.journal("refusal", code="PAPER_CACHE_UNAVAILABLE", reason=str(exc))
+                paper_journal.request_stop("PAPER_CACHE_UNAVAILABLE")
                 return  # the next tick runs the stop sequence
-        if not session.ready and not STOP.is_set() and (
+        if not session.ready and not paper_journal.STOP.is_set() and (
                 session.refused or time.monotonic() >= session.restore_deadline):
             # A refusal by the disk stops the run as the journal's failure (paper_journal.disk), not out of the timer.
-            disk(lambda: checkpoint.dirty(session.backend.output))
+            paper_journal.disk(lambda: checkpoint.dirty(session.backend.output))
             # Latched, so a start that completes after the deadline starts nothing (Session.maybe_begin).
             session.refused = session.refused or "native initialization did not complete"
-            journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=session.refused)
-            request_stop("PAPER_RECOVERY_UNAVAILABLE")
+            paper_journal.journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=session.refused)
+            paper_journal.request_stop("PAPER_RECOVERY_UNAVAILABLE")
         found = strategy_runtime.breaches()
-        if found is not None and not STOP.is_set():
+        if found is not None and not paper_journal.STOP.is_set():
             code, subscriptions = found
-            journal("refusal", code=code, subscriptions=subscriptions)
-            request_stop(code)
+            paper_journal.journal("refusal", code=code, subscriptions=subscriptions)
+            paper_journal.request_stop(code)
             return  # the next tick runs the stop sequence
         if paper_terms.QUEUE:  # a callback of the run: it sends orders (Session.callback), unless refused (Session.submitted)
             with session.callback():
-                paper_terms.release(journal, request_stop, stopping=STOP.is_set() or bool(session.refused))
-        if self.delisting and session.ready and not STOP.is_set():
+                paper_terms.release(paper_journal.journal, paper_journal.request_stop,
+                                    stopping=paper_journal.STOP.is_set() or bool(session.refused))
+        if self.delisting and session.ready and not paper_journal.STOP.is_set():
             self.delisting.tick(lambda source, status: source._status_handed(status))
-        if session.held and session.ready and not STOP.is_set() and not self.cache.positions_open():
-            request_stop("HELD_FLAT")  # the held run's positions are closed: it ends (engine.paper_session, held)
+        if session.held and session.ready and not paper_journal.STOP.is_set() and not self.cache.positions_open():
+            # The held run's positions are closed: it ends (engine.paper_session, held).
+            paper_journal.request_stop("HELD_FLAT")
             return  # the next tick runs the stop sequence, which cancels what is left
-        if not STOP.is_set():
+        if not paper_journal.STOP.is_set():
             session.try_cut(self.cache)
             return
         open_orders = self.cache.orders_open()
@@ -257,8 +257,9 @@ class Recorder(DataActor):
             # hold (in flight ones are waited for); otherwise it cancels and ends as before.
             session.holding = bool(self.cache.positions_open()) and not any(
                 unrestorable(order) and not in_flight(order) for order in unclosed(self.cache, {}))
-            journal("stop_requested", reason=STOP_REASON[0] if STOP_REASON else None, open_orders=len(open_orders))
-            if not pausing():
+            reason = paper_journal.STOP_REASON[0] if paper_journal.STOP_REASON else None
+            paper_journal.journal("stop_requested", reason=reason, open_orders=len(open_orders))
+            if not paper_journal.pausing():
                 self._cancel_all()
             return
         if session.holding and not session.supported and not self.cache.positions_open():
@@ -275,13 +276,13 @@ class Recorder(DataActor):
                        for strategy in strategy_runtime.STRATEGIES.values())
                    or bool(paper_terms.QUEUE) or any(in_flight(order) for order in unclosed(self.cache, {}))
                    or bool(session.ready and session.due(self.cache, time.time_ns()))
-                   ) if pausing() else open_orders
+                   ) if paper_journal.pausing() else open_orders
         if self.handle is None or pending and time.monotonic() - self.stopping_since < STOP_CANCEL_SECONDS:
             return
-        if pausing():
+        if paper_journal.pausing():
             session.before_stop(self.cache)
-        paper_terms.release(journal, request_stop, stopping=True, final=True)
-        journal("stopping", open_orders=len(open_orders))
+        paper_terms.release(paper_journal.journal, paper_journal.request_stop, stopping=True, final=True)
+        paper_journal.journal("stopping", open_orders=len(open_orders))
         self.handle.stop()
         self.handle = None
 

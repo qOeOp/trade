@@ -115,7 +115,6 @@ from engine.config import (ACCOUNT_CONTRACT, atomic, Refusal, instrument_id, lev
 from engine.load import LoadedStrategy, diagnostics, load_strategy, strategy_id, strategy_metadata
 from engine import membership as membership_months
 from engine import paper_journal
-from engine.paper_journal import Journal, STOP_REASON, disk, journal, pausing, record_kline_events, request_stop
 from engine.paper_source import Holder, Membership, PaperInputs, fetch_at, paper_class, release_before
 from engine.paper_recorder import VENUE, Recorder, RecorderConfig, signed, watch
 
@@ -265,7 +264,7 @@ def summary(args, loaded: LoadedStrategy, planned: list[PaperInputs], recorder: 
         "account": dict(ACCOUNT_CONTRACT, execution=EXECUTION, default_leverage=args.leverage),
         "fees": {"maker": str(args.maker_fee), "taker": str(args.taker_fee)},
         "symbols": args.symbols, "started_ns": started_ns, "stopped_ns": time.time_ns(),
-        "stop_reason": STOP_REASON[0] if STOP_REASON else "node_stopped",
+        "stop_reason": paper_journal.STOP_REASON[0] if paper_journal.STOP_REASON else "node_stopped",
         "instances": instances,
         "balance_total": str(account.balance_total(usdt)) if account else None,
         "positions_at_stop": positions,
@@ -297,7 +296,7 @@ def main(argv: list[str] | None = None) -> None:
     if found:
         raise Refusal("PAPER_CREDENTIALS_PRESENT", "exchange credential variables are in the environment: " +
                       ", ".join(found) + "; start the runner with an allowlisted environment")
-    with Signals(request_stop):
+    with Signals(paper_journal.request_stop):
         failed = _main(args)
     if failed:
         sys.exit(JOURNAL_FAILED_EXIT)
@@ -313,7 +312,7 @@ def _main(args) -> bool:
     except Refusal as exc:
         if not exc.code.startswith("CONTENT_HASH_") and (paper_journal.JOURNAL is not None or
                                                           not (args.output / "events.jsonl").exists()):
-            written = Journal(args.output)
+            written = paper_journal.Journal(args.output)
             written.write("refusal", code=exc.code, reason=str(exc))
             written.close()
         raise
@@ -339,7 +338,8 @@ def _run(args) -> bool:
     warm_at = warmup_venue.start_at(time.time_ns())
     start_ns = saved["input_start_ns"] if saved else warm_at
     warm_at = max(warm_at, start_ns)
-    paper_journal.JOURNAL = written = Journal(args.output, on_failure=lambda: request_stop(JOURNAL_WRITE_FAILED))
+    paper_journal.JOURNAL = written = paper_journal.Journal(
+        args.output, on_failure=lambda: paper_journal.request_stop(JOURNAL_WRITE_FAILED))
     catalog = Path(tempfile.mkdtemp(prefix="paper-warmup-"))
     try:
         paper_journal.SESSION = session = Session(backend, written, loaded, saved, started_ns, start_ns, warm_at,
@@ -349,17 +349,18 @@ def _run(args) -> bool:
         warm_at = session.warm_at  # a recovery that back-fills an aggregation may move it (Session.crossed)
         if saved:
             backend.retain_attempt()
-            journal("resumed", execution=EXECUTION)
+            paper_journal.journal("resumed", execution=EXECUTION)
             if session.fallen:
                 # The source's recovery is refused and the run is held (Session.hold); `paper compare` reads the
                 # held start from this line following `resumed` (paper.compare.held_since).
-                journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE", reason=f"{session.fallen}; the run is held")
+                paper_journal.journal("refusal", code="PAPER_RECOVERY_UNAVAILABLE",
+                                      reason=f"{session.fallen}; the run is held")
         else:
             # The runner's own protocol verdict (paper_session.declares_recovery), which the page and paper compare
             # read; not in strategy_metadata, which also feeds the replay summary.
-            journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
+            paper_journal.journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
                     recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
-            journal("waiting", until_ns=start_ns)
+            paper_journal.journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
         Cadence.published = functools.partial(warmup_read.published_settlements, proxy_url=args.proxy_url)
@@ -379,21 +380,21 @@ def _run(args) -> bool:
             node.run()
         finally:
             kline_events.stop()
-            record_kline_events()
-            disk(lambda: checkpoint.dirty(args.output))
+            paper_journal.record_kline_events()
+            paper_journal.disk(lambda: checkpoint.dirty(args.output))
             result = summary(args, loaded, planned, recorder, node, started_ns)
             result["runtime_failures"] = len(strategy_runtime.FAILURES)
             if strategy_runtime.FAILURES:
-                disk(strategy_runtime.write_failures)
-            disk(lambda: atomic(args.output / "summary.json",
+                paper_journal.disk(strategy_runtime.write_failures)
+            paper_journal.disk(lambda: atomic(args.output / "summary.json",
                                            json.dumps(result, default=str, indent=2, sort_keys=True).encode()))
-            journal("summary_written", stop_reason=result["stop_reason"])
+            paper_journal.journal("summary_written", stop_reason=result["stop_reason"])
             try:
                 write_native_reports(args.output, node.cache, session.account)
             except Exception as exc:  # the seal then audits nothing and says so
-                journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
-            if pausing():
-                session.final_cut(node.cache, signal=STOP_REASON[0] in ("SIGTERM", "SIGINT"))
+                paper_journal.journal("reports_failed", error=f"{type(exc).__name__}: {exc}")
+            if paper_journal.pausing():
+                session.final_cut(node.cache, signal=paper_journal.STOP_REASON[0] in ("SIGTERM", "SIGINT"))
             node.dispose()
     finally:
         written.close()
