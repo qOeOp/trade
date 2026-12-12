@@ -839,10 +839,10 @@ def metrics(reports: Reports) -> dict:
 def participation(fills: list[dict], volumes: list[dict], multiplier: Mapping[str, Decimal],
                   execution: str | None) -> dict:
     """capital.participation@1: each fill's quantity (times its contract multiplier) over the LAST
-    volume of its minute's one-minute execution bar (engine.write_fill_volumes), every fill weighted
-    equally: median, p95, p99 (nearest rank) and maximum; the largest summed quantity of one contract in
-    one minute over that minute's volume; the fills without a bar, in a zero-volume minute and above
-    their minute's volume. The engine's settlement and liquidation fills are counted apart. A capacity
+    volume of the one-minute execution bar it met (engine.write_fill_volumes), every fill weighted
+    equally: median, p95, p99 (nearest rank) and maximum; the largest summed quantity of one contract on
+    one bar over that bar's volume; the fills without a bar, on a zero-volume bar and above their bar's
+    volume. The engine's settlement and liquidation fills are counted apart. A capacity
     description of the run under its execution mode (a bars market order is not held to the volume, a
     quotes order fills whole), never a measure of fill quality."""
     by_event = {row["event_id"]: row for row in volumes}

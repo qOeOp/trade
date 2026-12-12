@@ -611,9 +611,9 @@ class StreamTests(unittest.TestCase):
                             run.NautilusDataType.Bar, identifiers=[f"{rows[0]['instrument_id']}-1-MINUTE-LAST-EXTERNAL"])}
                 self.assertTrue(fills)
                 self.assertEqual(sorted(row["event_id"] for row in volumes), sorted(row["event_id"] for row in fills))
-                for row in volumes:
+                for row in volumes:  # the last bar stamped at or before the fill (bars execution)
                     opened = int(row["bar_ts_open_ns"])
-                    self.assertEqual(opened, int(row["ts_event_ns"]) // (60 * 10**9) * 60 * 10**9)
+                    self.assertEqual(opened, max(at for at in bars if at + 60 * 10**9 - 1_000_000 <= int(row["ts_event_ns"])))
                     self.assertEqual(Decimal(row["bar_volume"]), bars[opened])
                 self.assertTrue(summary["integrity_passed"], summary["integrity_findings"])
                 (root / "input-coverage.json").write_text(json.dumps({
