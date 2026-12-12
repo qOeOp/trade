@@ -43,6 +43,10 @@ shared by findings closed in those days, is one restatement closing its object's
 file, its test a case of an existing one, unless its description says why none holds; otherwise that is the finding.
 Report nothing unproven; stop at the change's reach.
 
+The first check of a change is always this full one. Fixes to its findings are checked by a fresh session given only
+the earlier findings and the fix diff, its BASE the checked head: each finding is probed again, and what the fix
+changes is checked as above. The full check runs again only when the change's scope grew beyond those fixes.
+
 ## Themed audit
 
 An overall audit takes one theme; a full one runs when the user names it or before a new version line. Read the
