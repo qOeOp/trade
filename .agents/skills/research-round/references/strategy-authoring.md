@@ -68,10 +68,14 @@ header template, the entry class, the two hooks and a sizing helper.
   trading, `paper/README.md`). Write a candidate meant for Paper or Live with it when it is created
   (adding it later is a new version): `on_save` returns all the source's own state as
   `dict[str, bytes]`, state its instances share (class attributes, module globals) included, and
-  `on_load` sets it back; nothing rebuilds it from state after the save. Before proposing it for
+  `on_load` sets it back whole, replacing shared state rather than merging into it; nothing rebuilds
+  it from state after the save, and `on_historical_*` never write shared state (one instance's
+  warm-up may run after another's `on_load`). Before proposing it for
   Paper, check in a /tmp script that a new instance, from the file executed again in a fresh module
   (shared state reset), given `on_load` of the old one's `on_save` holds the same state.
-  `paper start` refuses a source that never names all three (`PAPER_RECOVERY_UNDECLARED`); one that
+  `paper start` refuses a source that never names all three (`PAPER_RECOVERY_UNDECLARED`), and one
+  whose replay of the market's last two days, recovered as Paper recovers it after each day close,
+  orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market
   reached one of them while it was down (a GTD that expired meanwhile: before its expiry; a trailing

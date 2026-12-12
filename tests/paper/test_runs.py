@@ -21,6 +21,7 @@ from paper import memory, recovery, runs
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
+from shared.refusals import refuse
 from tests.helpers import refused
 
 # A source that declares Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
@@ -460,6 +461,7 @@ class StartFailureTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=[]), \
                 mock.patch.object(runs, "selection", return_value=("c" * 32, MEMBER, ["BTCUSDT"])), \
                 mock.patch.object(runs, "_terms", return_value={}), mock.patch.object(runs, "admit"), \
+                mock.patch.object(runs, "recovery_diverges"), \
                 mock.patch.object(runs.records, "open_paper_run", return_value=row), \
                 mock.patch.object(runs, "run_dir", return_value=root), \
                 mock.patch.object(runs, "write_months"), mock.patch.object(runs, "bind", side_effect=failing), \
@@ -506,6 +508,29 @@ class StartFailureTests(unittest.TestCase):
                 runs.start.__wrapped__(profile, {}, None, "example@1", ["BTCUSDT"], None, 1, research=profile)
 
 
+class RecoveryCheckTests(unittest.TestCase):
+    def test_the_check_replays_the_days_before_the_market_day_and_refuses_what_it_does_not_pass(self):
+        """`paper start`'s recovery check (engine.recovery): two days and an hour to the market day's first hour, the
+        runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start."""
+        from replay import entry
+        diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
+                    "message": "Refusal RECOVERY_DIVERGES in recovery_check: orders differ"}
+        unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
+        for found, code in (({"status": "passed", "problems": []}, None),
+                            ({"status": "invalid", "problems": [diverged]}, "PAPER_RECOVERY_DIVERGES"),
+                            ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
+            with self.subTest(code=code), mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
+                check = (runs.recovery_diverges, {}, "2026-12-10", b"source", "S", "image", ["BTCUSDT"], "3")
+                if code is None:
+                    check[0](*check[1:])
+                else:
+                    self.assertEqual(refused(*check).code, code)
+                argv = replay.call_args.args[5]
+                self.assertEqual(argv[argv.index("--start") + 1:argv.index("--start") + 2], ["2026-12-08T00:00:00Z"])
+                self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
+                self.assertIn("--recovery-check", argv)
+
+
 @unittest.skipUnless(BINARY, SKIP)
 class RefusedStartWritesNothingTests(unittest.TestCase):
     """A refused `paper start` says write_status not_written, so it leaves the Paper database as it was: the
@@ -528,8 +553,9 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
             return conn.rows("SELECT COUNT(*) FROM paper_source")[0][0]
 
     def start(self, *, present=(), admit=None, declared=None, candidate="start@1", membership=None, universe=None,
-              symbols=None):
-        """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool)."""
+              symbols=None, checked=None):
+        """`universe`: the market's whole membership, chosen from by the real selection (`symbols`, None the pool).
+        `checked`: what the recovery check raises (runs.recovery_diverges), nothing by default."""
         membership = membership or MEMBER
         chosen = mock.patch.object(runs, "selection", return_value=("c" * 32, membership, ["BTCUSDT"])) \
             if universe is None else mock.patch("market.universe.membership_path", return_value=universe)
@@ -537,12 +563,18 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
                 mock.patch.object(runs, "containers", return_value=list(present)), chosen, \
                 mock.patch("market.files.open_market"), mock.patch("market.files.resolve_day", return_value="c" * 32), \
                 mock.patch.object(runs, "_terms", return_value={}), \
+                mock.patch.object(runs, "recovery_diverges", side_effect=checked), \
                 mock.patch.object(runs, "memory_state", return_value={
                     "budget": 3584, "reserved": 3584 if admit == "full" else 0, "host_available": None,
                     "free": 0 if admit == "full" else 3584, "room": 3584, "smallest": 640}), \
                 mock.patch.object(runs.records, "open_paper_run", side_effect=declared or AssertionError("declared")):
             runs.start.__wrapped__(self.profile, {}, None, candidate, symbols, None, research=self.research,
                                    pool=symbols is None)
+
+    def test_a_source_whose_recovery_diverges_is_refused_before_its_copy(self):
+        caught = refused(self.start, checked=refuse("PAPER_RECOVERY_DIVERGES", "differ"))
+        self.assertEqual((caught.code, caught.write_status), ("PAPER_RECOVERY_DIVERGES", "not_written"))
+        self.assertEqual(self.copies(), 0)
 
     def test_a_start_refused_for_memory_copies_no_source(self):
         caught = refused(self.start, admit="full")

@@ -194,7 +194,12 @@ it is never marked or taken as held. `paper start` cannot load the class (only t
 before any write it refuses a source whose text never names one of `PAPER_RECOVERY`, `on_save` and `on_load`, as an
 identifier or a string (`PAPER_RECOVERY_UNDECLARED`, user delegation 2026-11-21): the source check refuses `getattr`,
 `setattr`, `vars`, `exec` and dunders, so such a source fails the runner's check unless it builds the name from
-pieces. One that names all three starts and gets the runner's verdict.
+pieces. One that names all three starts and gets the runner's verdict, after the recovery check (`engine.recovery`,
+#5268): before any write, `paper start` replays the source on its image over the run's contracts from two days before
+the market day to its first hour, then replays it again recovered as Paper recovers it after each of the two day
+closes (every instance saved, rebuilt from the source executed again in a fresh module, warmed, loaded, then started
+together), and refuses it when the orders differ (`PAPER_RECOVERY_DIVERGES`) or the replay ends without that verdict
+(`PAPER_RECOVERY_UNCHECKED`). The start holds its lifecycle lock for that replay, a few minutes for the pool.
 
 A recovery of a `PAPER_RECOVERY` source whose interruption crossed a funding settlement its source or recorder was
 following, one due by the recovery's T included, is held the same way instead of refused (user 2026-11-17, and

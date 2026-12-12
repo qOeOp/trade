@@ -83,7 +83,7 @@ from engine.load import (
     terms_approximations,
     trading_end,
 )
-from engine import history, warmup
+from engine import history, recovery, warmup
 from engine.strategy import Metrics, metrics_data_type
 
 
@@ -166,6 +166,7 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
         strategy_runtime.require_source_config(self, kwargs["strategy_id"])
         self._replay_input_start_ns = config.trade_start_ns
         strategy_runtime.STRATEGIES[config.instrument_id] = self  # type: ignore[assignment]  # self is a combined Strategy subclass
+        self._runner_inputs = config  # what engine.recovery builds the instance again from
 
     def shutdown_system(self, reason=None):
         SHUTDOWN.append(reason)  # the streamed run stops feeding, as BacktestNode does
@@ -368,42 +369,6 @@ def capital_observer(instrument_ids: tuple[str, ...], exposure_path: Path,
     return CapitalObserver(CapitalObserverConfig(tuple(instrument_ids), str(exposure_path), tuple(lifecycle_ids)))
 
 
-def mark_timestamps(rows: list[dict]) -> int:
-    """engine.mark_timestamps: distinct MARK update times over every contract, from the exported Parquet
-    files' ts_event column. Updates stamped on a minute close (the export's) fill one bitmap over the
-    files' minute range; any other stamp is counted exactly on its own."""
-    import numpy as np
-    import pyarrow.parquet as parquet
-    paths = []
-    for row in rows:
-        found = sorted((Path(row["catalog_path"]) / "data").glob("mark_prices/**/*.parquet"))
-        if not found and (row.get("counts") or {}).get("mark"):
-            raise Refusal("EXPORT_MARKS_UNREADABLE", f"{row.get('symbol')}: the receipt counts MARK updates but "
-                                                     "no MARK file exists")
-        paths += found
-    columns, low, high = [], None, None
-    for path in paths:
-        try:
-            values = parquet.read_table(path, columns=["ts_event"])["ts_event"].to_numpy().astype(np.int64)
-        except Exception as exc:
-            raise Refusal("EXPORT_MARKS_UNREADABLE", f"{path}: {type(exc).__name__}: {exc}") from exc
-        columns.append(values)
-        if len(values):
-            low = values.min() if low is None else min(low, values.min())
-            high = values.max() if high is None else max(high, values.max())
-    if low is None:
-        return 0
-    base = low - low % MINUTE_NS
-    seen = np.zeros((high - base) // MINUTE_NS + 1, dtype=bool)
-    other = []
-    for values in columns:
-        closes = (values + 1_000_000) % MINUTE_NS == 0
-        seen[(values[closes] - base) // MINUTE_NS] = True
-        if not closes.all():
-            other.append(np.unique(values[~closes]))
-    return int(seen.sum()) + (len(np.unique(np.concatenate(other))) if other else 0)
-
-
 # The input stream. BacktestNode, given one data configuration per contract and type, loads every
 # configuration whole and merge-sorts them before streaming chunks to its engine, so its memory grows
 # with the window. The runner streams the same events in the same order straight from the exported
@@ -602,7 +567,8 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
 
 def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
-    shutdown a source requested during a chunk ends the feed (the engine already ended the run)."""
+    shutdown a source requested during a chunk ends the feed (the engine already ended the run). A recovery check's
+    cut (engine.recovery.Cuts) ends a chunk, even within one ts_init, and runs after it."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
@@ -610,9 +576,11 @@ def stream(engine: BacktestEngine, events, chunk_size: int, account_report: repo
         return 0
     start = None
     while following is not None:
-        chunk = [following]
-        following = None
+        chunk, following, cut = [following], None, None
         for event in iterator:
+            if isinstance(event, recovery.Cuts):
+                following, cut = next(iterator, None), event
+                break
             if len(chunk) < chunk_size or event.ts_init == chunk[-1].ts_init:
                 chunk.append(event)
             else:
@@ -626,6 +594,8 @@ def stream(engine: BacktestEngine, events, chunk_size: int, account_report: repo
         if SHUTDOWN or strategy_runtime.BREACHES:
             return consumed
         account_report.drain(end)  # the account's events after each chunk, purged but after the last
+        if cut is not None and following is not None:
+            cut(chunk[-1].ts_init, whole=following.ts_init != chunk[-1].ts_init)
         start = end
     engine.end()
     return consumed
@@ -755,13 +725,13 @@ def with_margins(made: CryptoPerpetual, rates: tuple[str, str]) -> CryptoPerpetu
 
 
 def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dict, output_dir: Path,
-           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False):
+           account: AccountContract = ACCOUNT_CONTRACT, *, metrics: bool = False, cuts=None):
     """engine.replay: one venue and engine of the `account` environment, each contract's one-minute bars, MARK
     and funding updates, lifecycle events and (quote environment) quotes streamed in time order, one strategy
     instance per contract whose lifecycle (and declared history) holds in the window, and exactly one capital
     observer; afterwards the native result is checked against the receipts. With `metrics` (--metrics) every
-    trading month of an active contract must hold exported metrics. Returns (Replay, instances by coin,
-    limitations)."""
+    trading month of an active contract must hold exported metrics; a recovery check's run is cut (`cuts`,
+    engine.recovery). Returns (Replay, instances by coin, limitations)."""
     stamps = history_stamps(rows, window, strategy)
     settled = funding_settlements(rows, strategy)
     planned, limitations = plan_instances(rows, window, strategy, stamps, settled)
@@ -815,14 +785,16 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
             funding_history=[[update.ts_event, str(update.rate)] for update in warmup.funding_history(
                 settled.get(str(row["instrument_id"]), []), trade_start, strategy.funding)],
         )))
-    del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
     observer = capital_observer(tuple(str(row["instrument_id"]) for row in rows), output_dir / report.EXPOSURES,
                                 tuple(str(row["instrument_id"]) for row in rows if row["episode"] is not None))
     engine.add_actor(observer)
     account_report = report.AccountReport(engine, Venue(account["venue"]), output_dir)
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
-    stream(engine, market_events(rows, window.start_ns, window.end_ns, quotes, periods), account["chunk_size"],
-           account_report)
+    events = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
+    if cuts is not None:
+        events = cuts.mark(strategy, events, settled, trade_start_by_strategy.values(), window.end_ns)
+    del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
+    stream(engine, events, account["chunk_size"], account_report)
     found = strategy_runtime.breaches()
     if found is not None or SHUTDOWN:  # a source that ended its own run left events unread: no data mismatch
         observer.abandon()
@@ -884,7 +856,7 @@ def main(argv: list[str] | None = None) -> None:
         stage = "replay"
         account = execution_account(config.execution, config.margin_rates, config.starting_balance, config.leverage)
         finished, strategies, limitations = replay(rows, window, strategy, universe, config.output, account,
-                                                   metrics=config.metrics)
+                                                   metrics=config.metrics, cuts=recovery.cuts(config.recovery_check))
         stage = "reports"
         identity = {
             **strategy_metadata(strategy), **runtime_source_metadata(), **executed,
@@ -893,7 +865,10 @@ def main(argv: list[str] | None = None) -> None:
             "market_day": config.market_day,
         }
         _, findings = report.write_native_reports(config.output, finished, strategies, rows, identity, window,
-                                                  account, limitations, mark_timestamps(rows))
+                                                  account, limitations, report.mark_timestamps(rows))
+        if config.recovery_check and not findings:
+            stage = "recovery_check"
+            recovery.check(config.strategy_file, rows, window, strategy, universe, account, finished, config.metrics)
     except Exception as exc:
         strategy_runtime.execution_failure(stage, exc, None)
         raise

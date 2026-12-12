@@ -65,6 +65,7 @@ RUNTIME_SOURCE_PATHS = (
     "engine/__init__.py",
     "engine/config.py",
     "engine/run.py",
+    "engine/recovery.py",
     "engine/load.py",
     "engine/report.py",
     "engine/compare.py",
@@ -299,6 +300,8 @@ REFUSALS: dict[str, str] = {
     "PAPER_NOT_IN_UNIVERSE": "A paper run's contract is not in the universe at its input start.",
     "PAPER_RECOVERY_UNAVAILABLE": "Paper has no consistent native checkpoint or cannot safely continue it; the "
                                   "original run is retained instead of starting a new account.",
+    "RECOVERY_DIVERGES": "A replay recovered as Paper recovers it (engine.recovery) made other decisions than the "
+                         "uninterrupted replay, or its instances did not start again.",
     # engine.main
     "NATIVE_EXECUTION_FAILED": "A strategy constructor or callback raised during the replay.",
     "INTEGRITY_FINDINGS": "The summary's integrity findings are not empty.",
@@ -399,6 +402,9 @@ def build_parser() -> argparse.ArgumentParser:
     inputs.add_argument("--metrics", action="store_true",
                         help="every trading month of an active contract holds exported metrics (custom data); not "
                              "part of the effective configuration, the export receipts count them")
+    inputs.add_argument("--recovery-check", action="store_true",
+                        help="replay again with a simulated Paper recovery at each cut and refuse a source whose "
+                             "orders differ (engine.recovery); not part of the effective configuration")
     window = parser.add_argument_group("window")
     window.add_argument("--start", required=True, help="ISO-8601 datetime with explicit Z or UTC offset")
     window.add_argument("--end", required=True, help="ISO-8601 datetime with explicit Z or UTC offset")
@@ -435,6 +441,7 @@ class RunnerConfiguration:
     metrics: bool = False
     starting_balance: str = ACCOUNT_CONTRACT["starting_balance_usdt"]  # canonical decimal text
     leverage: str = ACCOUNT_CONTRACT["default_leverage"]  # canonical integer text
+    recovery_check: bool = False
 
 
 def starting_balance_of(text: str) -> str:
@@ -498,7 +505,8 @@ def parse_configuration(argv: list[str] | None = None) -> RunnerConfiguration:
                                args.execution_binding, args.market_root, args.market_day,
                                args.universe, tuple(args.symbols), window, args.output, args.execution,
                                margin_rates_of(args.execution, args.initial_margin, args.maintenance_margin),
-                               args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage))
+                               args.metrics, starting_balance_of(args.starting_balance), leverage_of(args.leverage),
+                               args.recovery_check)
 
 
 def read_regular_file(path: Path) -> bytes:

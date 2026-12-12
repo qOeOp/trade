@@ -116,15 +116,15 @@ class LoadRefusalTests(unittest.TestCase):
 
     def test_mark_timestamps_count_distinct_stamps_and_refuse_a_missing_file(self):
         rows = [catalog(self.root, np.arange(0, 30)), catalog(self.root, np.arange(20, 50), symbol="BBBUSDT")]
-        self.assertEqual(run.mark_timestamps(rows), 50)
-        self.assertEqual(run.mark_timestamps([]), 0)
+        self.assertEqual(report.mark_timestamps(rows), 50)
+        self.assertEqual(report.mark_timestamps([]), 0)
         empty = self.root / "CCCUSDT"
         empty.mkdir()
         marks = [{"symbol": "CCCUSDT", "catalog_path": empty, "counts": {"mark": 3}}]
-        self.assertEqual(refused(run.mark_timestamps, marks, error=config.Refusal).code, "EXPORT_MARKS_UNREADABLE")
+        self.assertEqual(refused(report.mark_timestamps, marks, error=config.Refusal).code, "EXPORT_MARKS_UNREADABLE")
         broken = next((rows[0]["catalog_path"] / "data" / "mark_prices").rglob("*.parquet"))
         broken.write_bytes(b"not parquet")
-        self.assertEqual(refused(run.mark_timestamps, rows, error=config.Refusal).code, "EXPORT_MARKS_UNREADABLE")
+        self.assertEqual(refused(report.mark_timestamps, rows, error=config.Refusal).code, "EXPORT_MARKS_UNREADABLE")
 
     def test_diagnostics_are_a_json_dict_apart_from_the_native_facts(self):
         class Source:

@@ -1,0 +1,115 @@
+"""The recovery check (engine.recovery, #5268): a replay recovered as Paper recovers it at each cut makes the same
+orders as the uninterrupted one only if on_save carries the state the source's instances share."""
+
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from engine import recovery, run
+from engine.config import ACCOUNT_CONTRACT, Refusal, parse_window, utc_text
+from engine.load import load_strategy, read_market
+from tests.engine.test_stream import DAYS, END, START, contract
+
+NS = 10**6
+SRC = '''
+from decimal import Decimal
+from nautilus_trader.model import BarType, OrderSide
+from nautilus_trader.trading import Strategy
+
+class Ranked(Strategy):
+    WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
+    PAPER_RECOVERY = 1
+    RANK = {}
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.pending, self.last = instrument_id, None, None
+
+    def on_historical_bars(self, bars):
+        if "15-MINUTE" in str(bars[0].bar_type):
+            self.last = float(bars[-1].close)
+
+    def on_start(self):
+        self.subscribe_bars(BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL"))
+        self.subscribe_bars(BarType.from_str(f"{self.iid}-15-MINUTE-LAST-EXTERNAL"))
+
+    def on_bar(self, bar):
+        if "15-MINUTE" in str(bar.bar_type):
+            close = float(bar.close)
+            if self.last:
+                Ranked.RANK.setdefault(str(bar.ts_event), {})[str(self.iid)] = close / self.last
+            self.last, self.pending = close, str(bar.ts_event)
+            return
+        if self.pending is None:
+            return
+        ranks = Ranked.RANK.get(self.pending, {})
+        self.pending = None
+        if len(ranks) < 3:
+            return
+        if max(ranks, key=ranks.get) == str(self.iid):
+            instrument = self.cache.instrument(self.iid)
+            self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, instrument.make_qty(Decimal("0.001")),
+                                                       bar.close))
+
+    def on_save(self):
+        state = {"state": f"{self.pending}|{self.last}".encode()}
+        SAVE_SHARED
+        return state
+
+    def on_load(self, saved):
+        pending, last = saved["state"].decode().split("|")
+        self.pending = None if pending == "None" else pending
+        self.last = None if last == "None" else float(last)
+        LOAD_SHARED
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+# Each instance ranks the contracts on a 15-minute close in a class attribute and buys on the next minute if it
+# ranks first; "bad" leaves the ranking out of on_save, "good" saves it and sets it back whole.
+VARIANTS = {"bad": ("pass", "pass"),
+            "good": ('state["rank"] = ";".join(f"{ts},{iid},{value!r}" for ts, found in Ranked.RANK.items() for iid, value in found.items()).encode()',
+          'Ranked.RANK.clear()\n        for item in filter(None, saved["rank"].decode().split(";")):\n            ts, iid, value = item.split(",")\n            Ranked.RANK.setdefault(ts, {})[iid] = float(value)')}
+
+
+
+class RecoveryCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.symbols = ["AAAUSDT", "BBBUSDT", "CCCUSDT", "DDDUSDT"]
+        for seed, symbol in enumerate(self.symbols):
+            contract(self.root / "market", symbol, np.arange(DAYS * 1440), [], seed=seed + 1)
+        self.rows = read_market(self.root / "market", self.symbols, "c" * 32, START * NS, END * NS)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def check(self, name: str) -> None:
+        """engine.recovery.check on the uninterrupted replay of the `name` variant."""
+        save, load = VARIANTS[name]
+        path = self.root / f"{name}.py"
+        path.write_text(SRC.replace("SAVE_SHARED", save).replace("LOAD_SHARED", load))
+        loaded = load_strategy(path, "Ranked", hashlib.sha256(path.read_bytes()).hexdigest())
+        window = parse_window(utc_text(START * NS), utc_text((START + 3 * 3_600_000) * NS), utc_text(END * NS))
+        pool = {symbol: ((0, 10**20),) for symbol in self.symbols}
+        out = self.root / f"out-{name}"
+        out.mkdir()
+        finished, _, _ = run.replay(self.rows, window, loaded, pool, out, cuts=recovery.cuts(True))
+        self.assertTrue(finished.cache.orders())
+        recovery.check(path, self.rows, window, loaded, pool, ACCOUNT_CONTRACT, finished, False)
+
+    def test_shared_state_left_out_of_on_save_is_refused_and_saved_whole_passes(self):
+        with self.assertRaises(Refusal) as caught:
+            self.check("bad")
+        self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
+        self.check("good")
+
+if __name__ == "__main__":
+    unittest.main()

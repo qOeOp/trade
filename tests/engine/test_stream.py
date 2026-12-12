@@ -22,7 +22,7 @@ from nautilus_trader.model import (
 from nautilus_trader.persistence import ParquetDataCatalog
 
 from engine import order_rules, strategy as strategy_runtime
-from engine import run
+from engine import report, run
 from engine.audit_prices import fill_price_findings
 from engine.report import write_fill_volumes
 from engine.config import ACCOUNT_CONTRACT, Refusal, execution_account, parse_window, read_universe, utc_text
@@ -600,7 +600,7 @@ class StreamTests(unittest.TestCase):
             try:
                 summary, _ = write_native_reports(output, finished, strategies, rows,
                                                   {"market_day": "c" * 32}, window, ACCOUNT_CONTRACT,
-                                                  limitations, run.mark_timestamps(rows))
+                                                  limitations, report.mark_timestamps(rows))
                 self.assertEqual(summary["trade_start_by_strategy"], {"R1-AAA": window.trade_start_ns})
                 self.assertEqual(strategies["AAA"].trade_start, 0)
                 with (output / "fills.csv").open(newline="") as stream:
