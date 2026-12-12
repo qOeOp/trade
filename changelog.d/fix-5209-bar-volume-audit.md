@@ -1,0 +1,1 @@
+- Replay (audit): in bars execution the native audit refuses a run in which a limit-priced order's fills at one timestamp exceed four quarters of its one-minute bar's volume (`FILL_ABOVE_BAR_VOLUME`). With consumed liquidity on (#5209) no such fill is expected; the check catches fills that come from the source's own order traffic re-matching the bar rather than from the market.

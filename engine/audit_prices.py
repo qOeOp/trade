@@ -1,5 +1,5 @@
-"""The research audit's price checks (engine.audit): each fill's commission at its receipt rate and its price against
-the market the replay offered it, each covering stop's trigger against the account it could lose, and the final equity
+"""The research audit's price checks (engine.audit): each fill's commission at its receipt rate, its price against
+the market the replay offered it and, in bars execution, a limit's fills at one timestamp against its bar's volume, each covering stop's trigger against the account it could lose, and the final equity
 of a replay that ends with positions open (#5182).
 
 They read the reports and the event history, never market data themselves: a fill's market is the runner's record of
@@ -11,12 +11,13 @@ from __future__ import annotations
 import csv
 import gzip
 from collections import defaultdict
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
 import pandas as pd
 
 from engine import protection
+from engine.config import EXECUTION_BAR_MINUTES, MINUTE_NS
 
 EXPOSURES = "exposures.csv.gz"  # engine.report.EXPOSURES, written by a replay's capital observer
 FILL_VOLUMES = "fill_volumes.csv"  # engine.report.FILL_VOLUMES: each fill's bar volume and market prices
@@ -25,6 +26,8 @@ FINDINGS: dict[str, str] = {
                                 "or taker rate, or its liquidity side or contract has no rate.",
     "FILL_BEYOND_MARKET": "A replay's buy filled below the low, or its sell above the high, of the bar or quote in force "
                           "(fill_volumes.csv), or the reports name no market for a fill.",
+    "FILL_ABOVE_BAR_VOLUME": "In bars execution, a limit-priced order's fills at one timestamp exceed four quarters "
+                             "of its bar's volume, each rounded up to the size step (#5209).",
     "STOP_BEYOND_ACCOUNT": "A working reduce-only stop would close its quantity only after a loss larger than the "
                            "account's balance, measured from its side's average open price.",
     "OPEN_EQUITY_MISMATCH": "A replay ends with positions open, and its last valuation does not hold exactly those, "
@@ -92,6 +95,38 @@ def fill_price_findings(fills: list[dict], run_dir: Path, settlements: set[tuple
         elif (price < Decimal(low)) if fill["order_side"] == "BUY" else (price > Decimal(high)):
             findings.append(f"FILL_BEYOND_MARKET: fill {fill['event_id']} ({fill['instrument_id']}, {fill['order_side']} "
                             f"{fill['order_type']}) at {price} at {fill['ts_event']}, the market offered {low} to {high}")
+    return findings
+
+
+def volume_findings(orders: list[dict], fills: list[dict], run_dir: Path) -> list[str]:
+    """engine.audit_prices.volume_findings: in bars execution each of a bar's four prices offers a resting order a
+    quarter of the bar's volume, rounded to the size step, and with consumed liquidity on (ACCOUNT_CONTRACT, #5209) a
+    taken level is not offered again at that stamp, so a limit-priced order's fills at one timestamp stay within four
+    rounded-up quarters of its bar's fill_volumes.csv volume. Market-priced orders are not held to it: their remainder
+    fills a tick worse. One finding per order and timestamp. Only a fill at its minute's bar stamp is checked: one
+    between stamps (an order sent from a timer or another feed) met the previous bar, whose volume the file does not
+    hold, and a fill without a bar volume is not checked."""
+    path = run_dir / FILL_VOLUMES
+    if not path.is_file():
+        return []
+    close = EXECUTION_BAR_MINUTES * MINUTE_NS - 1_000_000  # a bar's stamp after its open (engine.write_fill_volumes)
+    with path.open(newline="", encoding="utf-8") as stream:
+        bars = {row["event_id"]: row.get("bar_volume") or "" for row in csv.DictReader(stream)
+                if row.get("bar_ts_open_ns") and row.get("ts_event_ns")
+                and int(row["ts_event_ns"]) == int(row["bar_ts_open_ns"]) + close}
+    kinds = {row["client_order_id"]: row["type"] for row in orders}
+    filled: defaultdict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
+    for row in fills:
+        if "LIMIT" in kinds.get(row["client_order_id"], "") and bars.get(row["event_id"]):
+            filled[row["client_order_id"], row["ts_event"], bars[row["event_id"]]] += Decimal(row["last_qty"])
+    findings = []
+    for (identity, stamp, volume), quantity in filled.items():
+        exponent = quantity.as_tuple().exponent  # the fills' size step, as Nautilus writes them
+        if not isinstance(exponent, int):
+            raise ValueError(f"order {identity} has a non-finite fill quantity at {stamp}")
+        step = Decimal(1).scaleb(exponent)
+        if quantity > (Decimal(volume) / 4 / step).to_integral_value(ROUND_CEILING) * step * 4:
+            findings.append(f"FILL_ABOVE_BAR_VOLUME: order {identity} filled {quantity} at {stamp}, bar volume {volume}")
     return findings
 
 

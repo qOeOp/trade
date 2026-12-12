@@ -20,6 +20,8 @@ from engine.audit import audit, audit_main, event_report_findings, live_fill_cha
 from engine.protection import ALLOWANCE_NS as BAR_NS
 from tests.engine.helpers import write_csv
 
+BAR_CLOSE = 59_999_000_000  # a one-minute bar's stamp after its open
+
 
 START = "2026-01-01 00:00:00+00:00"
 ENTRY = "2026-01-01 00:05:00+00:00"
@@ -150,7 +152,11 @@ class NativeAuditTests(unittest.TestCase):
         (self.root / "summary.json").write_text(json.dumps(values["summary"]))
         (self.root / "returns_series.csv").write_text("ts_event_ns,native_return\n")
         markets = values.get("markets") or {row.get("event_id"): (row["last_px"], row["last_px"]) for row in values["fills"]}
-        write_csv(self.root / "fill_volumes.csv", [{"event_id": key, "price_low": low, "price_high": high}
+        stamps = {row["event_id"]: pd.Timestamp(row["ts_event"]).value for row in values["fills"] if "event_id" in row}
+        write_csv(self.root / "fill_volumes.csv", [{"event_id": key, "price_low": low, "price_high": high,
+                                                    "ts_event_ns": stamps.get(key, ""),  # each fill at its bar's stamp
+                                                    "bar_ts_open_ns": stamps[key] - BAR_CLOSE if key in stamps else "",
+                                                    "bar_volume": values.get("bar_volume", "")}
                                                    for key, (low, high) in markets.items()] or [{"event_id": ""}])
         with gzip.open(self.root / "exposures.csv.gz", "wt", encoding="utf-8") as stream:
             stream.write("ts_event_ns,position_id,notional_value,unrealized_pnl,realized_pnl\n")
@@ -168,6 +174,18 @@ class NativeAuditTests(unittest.TestCase):
             self.assertEqual(value["native_economics"]["reported_funding_usdt"], "1")
             self.assertEqual(value["native_economics"]["fill_commissions_usdt"], "2")
             self.assertIn("native report identity", value["scope"])
+
+    def test_a_bars_run_refuses_a_limit_filled_above_its_bar_volume_at_one_stamp(self):
+        """#5209: in bars execution a limit fills at most its bar's four quarters at the bar's stamp, read from the
+        bar volumes the runner wrote beside the reports."""
+        def bars(volume):
+            values = reports()
+            values["summary"]["execution"] = "bars"
+            values["bar_volume"] = volume
+            return [item.split(":")[0] for item in self.check(values)["findings"]]
+        self.assertEqual(bars("4"), [])
+        self.assertEqual(bars(""), [])  # a minute without a bar is not checked
+        self.assertEqual(bars("0"), ["FILL_ABOVE_BAR_VOLUME"] * 2)
 
     def test_a_live_clock_counts_an_account_update_as_the_fill_it_follows_within_a_second(self):
         """Paper's Sandbox stamps the account update a fill causes after the fill (user 2026-11-12, option A): on a
@@ -921,3 +939,35 @@ class PaperFillBurstTests(unittest.TestCase):
                 self.assertFalse(attributed & unmatched)
                 if name != "an extra change":
                     self.assertTrue(found, "the position's attributed changes no longer equal its PnL")
+
+
+
+class VolumeFindingsTests(unittest.TestCase):
+    """engine.audit_prices.volume_findings: a limit's fills at one bar stamp within four rounded-up quarters (#5209)."""
+
+    def found(self, kind, quantities, volume, stamps=None, opened=0):
+        orders = [{"client_order_id": "O-1", "type": kind}]
+        stamps = stamps or [BAR_CLOSE] * len(quantities)
+        fills = [{"client_order_id": "O-1", "event_id": f"E-{index}", "last_qty": quantity, "ts_event": str(stamp)}
+                 for index, (quantity, stamp) in enumerate(zip(quantities, stamps, strict=True))]
+        with tempfile.TemporaryDirectory() as directory:
+            write_csv(Path(directory) / "fill_volumes.csv",
+                      [{"event_id": row["event_id"], "ts_event_ns": row["ts_event"], "bar_ts_open_ns": opened,
+                        "bar_volume": volume} for row in fills])
+            return audit_prices.volume_findings(orders, fills, Path(directory))
+
+    def test_a_limit_is_held_to_four_quarters_of_its_bar_at_one_stamp(self):
+        self.assertEqual(self.found("LIMIT", ["10.000"] * 4, "40.000"), [])
+        expected = [f"FILL_ABOVE_BAR_VOLUME: order O-1 filled 50.000 at {BAR_CLOSE}, bar volume 40.000"]
+        self.assertEqual(self.found("LIMIT", ["10.000"] * 5, "40.000"), expected)
+        self.assertEqual(self.found("STOP_LIMIT", ["10.000"] * 5, "40.000"), expected)
+        self.assertEqual(self.found("LIMIT", ["10.000"] * 5, "40.000", stamps=[BAR_CLOSE] * 4 + [BAR_CLOSE + 1]), [])
+
+    def test_a_fill_between_bar_stamps_met_the_previous_bar_and_is_not_held_to_its_minute(self):
+        self.assertEqual(self.found("LIMIT", ["10.000"], "4.000", stamps=[30_000_000_000]), [])
+
+    def test_quarters_round_up_to_the_size_step_and_market_orders_are_not_held(self):
+        # Nautilus rounds a quarter of 0.002 to one step of 0.001; four of them exceed the bar's volume legitimately.
+        self.assertEqual(self.found("LIMIT", ["0.001"] * 4, "0.002"), [])
+        self.assertEqual(self.found("MARKET", ["10.000", "90.000"], "40.000"), [])
+        self.assertEqual(self.found("STOP_MARKET", ["10.000", "90.000"], "40.000"), [])

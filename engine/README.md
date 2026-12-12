@@ -493,6 +493,12 @@ less its quantity at the average open price, and its final equity is that balanc
 (`OPEN_EQUITY_MISMATCH`). Funding stays reconciled to the account and not recomputed from rates: the engine settles
 it, and no measured run had a funding settlement at the stamp of a fill.
 
+In bars execution a limit-priced order's fills at one timestamp may not exceed four quarters of its bar's
+`fill_volumes.csv` volume, each rounded up to the size step (`FILL_ABOVE_BAR_VOLUME`): with consumed liquidity on, a
+level once taken is not offered again at that stamp. Without it the venue matches a resting order again after every
+command at the stamp, and those fills come from the source's own order traffic, not the market (#5209). Market-priced orders are not
+held to it (their remainder fills a tick worse).
+
 The auditor (`python -m engine.audit --run REPORTS --output FILE`) exits 0 when the run passes, 1
 with findings (the result is written) and 2 without auditing when a report or the event history is
 missing or the summary is unreadable. It reads the coverage receipt `input-coverage.json` from the

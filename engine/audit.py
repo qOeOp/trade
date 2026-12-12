@@ -768,7 +768,7 @@ def generic_result(run_dir: Path, orders: list[dict], fills: list[dict], positio
     """engine.generic_result: what the audit checks and leaves out, the reports' hashes and counts, and
     the findings; it adds no finding."""
     return {"run": str(run_dir),
-            "scope": "native report identity, links, submission timing, entry membership, protection history and reported economics",
+            "scope": "native report identity, links, submission timing, entry membership, protection history, limit fills within bar volume and reported economics",
             "file_sha256": {name: _sha(run_dir / name) for name in REPORTS if (run_dir / name).is_file()},
             "native_orders": len(orders), "native_fills": len(fills), "native_positions": len(positions),
             "native_economics": economics, **(protection or {}),
@@ -857,6 +857,8 @@ def generic_audit(run_dir: Path, summary: dict) -> dict:
                 findings.extend(audit_prices.commission_findings(fills, coverage))
         findings.extend(submission_findings(events, summary, coverage))
         findings.extend(entry_findings(events, summary, coverage))
+        if summary.get("execution") == "bars":
+            findings += audit_prices.volume_findings(orders, fills, run_dir)
         for row in orders:
             original, filled = _quantity(row["quantity"]), _quantity(row["filled_qty"])
             if original <= 0 or filled > original or row["side"] not in {"BUY", "SELL"}:
