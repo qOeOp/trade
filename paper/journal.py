@@ -157,7 +157,7 @@ def batch(lines: Iterable[dict], instrument: str | None) -> tuple[list[dict], di
 
 
 # A stream's journal lines are tested on their bytes before any is parsed (sent_chunks): of a ~200-contract pool's
-# journal almost every line is a bar or kline event, most of which a stream never sends. engine.paper writes a line as
+# journal almost every line is a bar, most of which a stream never sends. engine.paper writes a line as
 # json.dumps (default separators): in a line with one "{" (no nested object), `"kind": "bar"` is its own kind, and a
 # quote inside a string is escaped, so no string holds that text.
 KLINE_KIND, BAR_KIND = b'"kind": "%s"' % KLINE_EVENTS.encode(), b'"kind": "bar"'
