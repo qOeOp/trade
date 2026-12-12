@@ -327,6 +327,12 @@ def _outcome(future: Future) -> str:
     return "skipped" if "skipped" in result else f"{result['status']} as {result['history_trial_id']}"
 
 
+def _raised(future: Future) -> bool:
+    """Whether an ended segment attempt raised what stops the test: anything but a Refusal (run_history)."""
+    error = future.exception()
+    return error is not None and not isinstance(error, Refusal)
+
+
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
                 memory: Callable[[], tuple[int, int]] | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
@@ -334,11 +340,15 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
-    participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
+    participants left out for want of economic evidence. A segment refused before its run sealed (a Refusal: the
+    participant's image of another contract, another effective configuration, an export refused, killed at the whole
+    stage limit) does not stop the others, since each segment's inputs and run are its own: it is reported
+    (`refused`, with the refusal's code and message) and counted in `left` or `invalid_left`, as it has no new run,
+    and `line history` exits 1 (#5311). Without `at` it runs at the line's own market day (#4549:
     a run bound to a lifecycle bundle replays on that bundle's day, or on a later day whose bundle extends it:
     _lifecycle, #4676). A market day `at` before the line's own is refused
-    (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises lets those running finish and starts
-    no other; the first such error in that order is raised."""
+    (HISTORY_MARKET_DAY_EARLY, 20261122-20, user 2026-11-22): its market can end inside the holdout. A segment that raises
+    anything else lets those running finish and starts no other; the first such error in that order is raised."""
     source = registration_seams.current.market(market)
     with db.connect(ledger, "reader") as conn:
         record = lines.open_line(conn, line)
@@ -379,7 +389,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         exports = _Exports(Counter(key for key in planned if key is not None))
 
         def failed() -> bool:
-            return any(slot is not None and slot.done() and slot.exception() is not None for slot in slots)
+            return any(slot is not None and slot.done() and _raised(slot) for slot in slots)
         # SIGTERM out through the stop and the exports' removal, as SIGINT goes (entry._terminate_as_interrupt).
         with (entry._terminate_as_interrupt(), contextlib.ExitStack() as cleanup, seams.use(run=stages.run),
               ThreadPoolExecutor(len(chosen), thread_name_prefix="history") as pool):
@@ -412,18 +422,21 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
             except BaseException:
                 stages.stop()  # the pool's exit then waits for the running segments to seal as interrupted
                 raise
-        started = [slot for slot in slots if slot is not None]
-        for future in started:
-            failure = future.exception()
-            if failure is not None:
-                raise failure
-        ran = [future.result() for future in started]
-        rest = [item for item, slot in zip(chosen, slots, strict=True) if slot is None] + todo[len(chosen):]
+        started = [(item, slot) for item, slot in zip(chosen, slots, strict=True) if slot is not None]
+        for _, future in started:
+            if _raised(future):
+                raise future.exception()  # type: ignore[misc]
+        ran = [future.result() for _, future in started if future.exception() is None]
+        refused = [{"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
+                    "code": error.code, "message": error.message}
+                   for item, future in started if isinstance(error := future.exception(), Refusal)]
+        rest = [item for item, slot in zip(chosen, slots, strict=True) if slot is None or slot.exception() is not None
+                ] + todo[len(chosen):]
     else:
-        rest = todo
+        rest, refused = todo, []
     return {"line": record["name"], "market_day": market_day,
             "ran": [item for item in ran if "skipped" not in item],
-            "skipped": [item for item in ran if "skipped" in item],
+            "skipped": [item for item in ran if "skipped" in item], "refused": refused,
             "left": sum(item["done"] is None for item in rest),
             "invalid_left": sum(item["done"] is not None for item in rest),
             "participants": len({item["source_sha256"] for item in plan}), "without_economic_evidence": without,
