@@ -1,5 +1,5 @@
 """What a workstation update recreates, refuses and removes, with Docker faked."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timedelta, UTC
 import io
 import json
@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 
 from deploy import generation, update
-from deploy.paper_host import CONTROLLER_STOP, PaperHost, open_runs
+from deploy.paper_host import CONTROLLER_PROBE, CONTROLLER_STOP, PaperHost, open_runs
 from deploy.release_host import Config
 from tests.deploy._fakes import version_image
 from deploy.update import (FIRST_START, LEDGER, PAPER, Cutover, Docker, main, paper_busy, plan, read_env, relation, removable,
@@ -77,12 +77,14 @@ class PaperTests(unittest.TestCase):
             docker = Fake({("ps", "--filter"): "trade-paper-x-runner\n"})
             source = Mock()
             source.git.return_value = "services: {}\n"
-            # Not a new data generation (no ledger yet): the runner refuses the update.
+            # Not a new data generation (no ledger yet): the runner cannot keep running and refuses the update.
             with patch("deploy.update.services", return_value={}), \
                     patch("deploy.update.channel_source", return_value=(source, "deploy")), \
                     patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
-                    patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
-                    redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
+                    patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
+                                                                             "TRADE_RUNTIME_IMAGE": RUNTIME})), \
+                    redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                        RuntimeError, "cannot keep running .* there is no ledger to compare"):
                 main(["--env", str(env), "--arch", "arm64"], docker)
             self.assertEqual(env.read_text(), f'TRADE_DATA="{directory}"\nTRADE_IDE_IMAGE=old\n')
             self.assertFalse((Path(directory) / "deploy").exists())
@@ -223,6 +225,7 @@ class CleanTests(unittest.TestCase):
 
 
 SERVICE = "ghcr.io/qoeop/trade-service@sha256:" + "e" * 64
+RUNTIME = "ghcr.io/qoeop/trade-runtime@sha256:" + "f" * 64
 BASE = "https://doltremoteapi.dolthub.com/owner/research"
 HEAD = "h" * 32
 REFUSAL = '{"code": "SCHEMA_MISMATCH", "message": "research schema version 1, this code expects 2", "expected": "2"}'
@@ -246,9 +249,21 @@ class Workstation(Fake):
         self.health = "healthy"  # the version's ledger container's health, "" without a check
         self.first_start = ""  # the state its first-start port answers, "" without one
         self.before = "healthy"  # the health of the ledger container an `up` finds
+        self.started_up = False  # whether the whole-project `up -d` ran
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
+        self.runtime = RUNTIME  # the runtime image the Paper controller starts new runs on
+        self.starting, self.states = 0, ["running"]  # its listing: runs starting, each run's state
+        self.listing: dict | None = None  # another listing answer
+        self.restart = False  # whether `up -d` restarts a run container
+        self.drained: int | None = None  # the index of the call before the lifecycle lock was taken and released
+
+    @contextmanager
+    def barrier(self, command):
+        self.barrier_command = command
+        self.drained = len(self.calls)
+        yield lambda: None
 
     def __call__(self, *args: str, check: bool = True) -> str:
         self.calls.append(args)
@@ -259,6 +274,17 @@ class Workstation(Fake):
             return json.dumps({"status": 200, "runs": runs})
         if args[:2] == ("ps", "--filter"):
             return "".join(f"trade-paper-{paper_id}-runner\n" for paper_id in self.open)
+        if args[:2] == ("container", "inspect"):
+            return json.dumps([{"Name": f"/{name}", "Id": f"{name}-{self.restart and self.started_up}",
+                                "RestartCount": 0, "State": {"Running": True, "StartedAt": "t", "OOMKilled": False}}
+                               for name in args[2:]])
+        if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
+            return json.dumps(["python", "-m", "cli.main", "paper", "serve", f"--runtime={self.runtime}"])
+        if args[:2] == ("exec", PAPER) and CONTROLLER_PROBE in args:
+            return json.dumps(self.listing or {"status": 200, "runs": True, "starting": self.starting,
+                                               "states": self.states})
+        if args[0] == "compose" and "up" in args and "-d" in args:
+            self.started_up = True
         if args[:2] == ("volume", "ls"):
             return "\n".join(sorted(self.volumes))
         if args[:2] == ("volume", "rm"):
@@ -655,12 +681,14 @@ class MainTests(unittest.TestCase):
                     "state": "running", "revision": None, "hash": None, "definition": "compose.yaml"}}), \
                 patch("deploy.update.channel_source", return_value=(source, "deploy")), \
                 patch("deploy.update.records", return_value=iter(())), patch("deploy.update.hand_off", return_value=None), \
-                patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE})), \
+                patch("deploy.update.resolve", return_value=(ADMITTED, {"TRADE_SERVICE_IMAGE": SERVICE,
+                                                                         "TRADE_RUNTIME_IMAGE": RUNTIME})), \
+                patch("deploy.update.lifecycle_barrier", docker.barrier), patch("deploy.update.time.sleep"), \
                 patch("deploy.update.urllib.request.urlopen", hub), redirect_stdout(io.StringIO()):
             main(["--env", str(env), "--arch", "arm64"], docker)
         return env
 
-    def test_a_running_paper_run_refuses_an_update_of_the_same_line_and_is_sealed_by_a_cutover(self):
+    def test_a_running_paper_run_keeps_running_through_its_line_and_is_sealed_by_a_cutover(self):
         for line in ("v0.5", "v0.6"):
             with self.subTest(line=line), tempfile.TemporaryDirectory() as directory:
                 data = Path(directory)
@@ -669,10 +697,15 @@ class MainTests(unittest.TestCase):
                 (data / ".env").write_text(f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n")
                 busy = ("Paper runner trade-paper-7-runner",)
                 if line == "v0.5":
-                    with self.assertRaisesRegex(RuntimeError, "Paper is not idle"):
-                        self.update(data, docker, DoltHub("data"), busy)
+                    self.update(data, docker, DoltHub("data"), busy)
                     self.assertEqual(docker.stops, [], "a version of the same line leaves Paper runs alone")
-                    self.assertFalse([call for call in docker.calls if call[0] == "compose"])
+                    self.assertEqual(docker.open, {7: 2})
+                    up = docker.calls.index(next(call for call in docker.calls if call[0] == "compose" and "up" in call))
+                    self.assertLess(docker.drained, up, "the lifecycle lock is taken and released before the move")
+                    self.assertLess(docker.calls.index(("pull", "--quiet", SERVICE)), docker.drained,
+                                    "the images are pulled before the check, so the move follows it within seconds")
+                    self.assertEqual(docker.barrier_command[:2] + docker.barrier_command[-4:],
+                                     ["docker", "run", "-m", "paper.release", "barrier", "--ledger=paper"])
                 else:
                     with patch("deploy.update.generation.probe", return_value=("data", "2", "v0.5")):
                         self.update(data, docker, DoltHub("data"), busy)
@@ -681,6 +714,33 @@ class MainTests(unittest.TestCase):
                     archive = next(index for index, call in enumerate(docker.calls)
                                    if generation.ARCHIVER_SCRIPT in call)
                     self.assertLess(stop, archive, "the runs are sealed before the archive")
+
+    def test_runs_keep_running_only_on_the_runtime_with_no_paper_operation_and_untouched(self):
+        busy = ("Paper runner trade-paper-7-runner",)
+        for name, change, refusal in (
+                ("another runtime", {"runtime": "ghcr.io/qoeop/trade-runtime@sha256:" + "0" * 64},
+                 "new runs would start on runtime image .*f{64}, not .*0{64}"),
+                ("a run is starting", {"starting": 1}, "a Paper operation is in progress"),
+                ("a run is stopping", {"states": ["running", "stopping"]}, "a Paper operation is in progress"),
+                ("an unreadable listing", {"listing": {"status": 502}}, "did not list its runs \\(HTTP 502\\)"),
+                ("a runner restarted", {"restart": True}, "run containers changed during the update: "
+                                                          "trade-paper-7-runner")):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                data = Path(directory)
+                docker = Workstation(data, fill(data))
+                docker.line, docker.open = "v0.5", {7: 2}
+                for key, value in change.items():
+                    setattr(docker, key, value)
+                before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
+                (data / ".env").write_text(before)
+                with self.assertRaisesRegex(RuntimeError, refusal):
+                    self.update(data, docker, DoltHub("data"), busy)
+                self.assertEqual(docker.stops, [])
+                ups = [call for call in docker.calls if call[0] == "compose" and "up" in call]
+                if name != "a runner restarted":
+                    self.assertEqual(ups, [], "refused before anything moved")
+                    self.assertEqual((data / ".env").read_text(), before)
+
         with tempfile.TemporaryDirectory() as directory:  # a comparison still refuses a cutover
             data = Path(directory)
             docker = Workstation(data, fill(data))

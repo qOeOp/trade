@@ -13,12 +13,15 @@ from .release_host import (BACKEND, DOCKER_API_NETWORK, LEDGER, PAPER_ROUTER, UN
 from .refusals import DockerFailure, ReaderFailure
 
 # Like release_host.PROBE: selected public facts, the HTTP status or the error class, never a body.
+# The listing's facts are whether it is a list, how many runs are starting and each run's state (`quiet`). The optional
+# second argument is the Host the controller is asked under (a workstation's allows only paper:8767).
 CONTROLLER_PROBE = """import json,sys,urllib.error,urllib.request
-path=sys.argv[1]
+path,host=sys.argv[1],(sys.argv[2:] or ["paper-router:8767"])[0]
 try:
- with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8767"+path,headers={"Host":"paper-router:8767"}),timeout=20) as r:
+ with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8767"+path,headers={"Host":host}),timeout=20) as r:
   d=json.load(r)
-  out={"status":r.status,"runs":isinstance(d.get("runs"),list)} if path.endswith("/runs") else {"status":r.status,"runtime":d.get("runtime"),"active":d.get("active")}
+  runs=d.get("runs") if isinstance(d.get("runs"),list) else None
+  out={"status":r.status,"runs":runs is not None,"starting":len(d.get("starting") or []),"states":[x.get("state") for x in runs or []]} if path.endswith("/runs") else {"status":r.status,"runtime":d.get("runtime"),"active":d.get("active")}
 except urllib.error.HTTPError as e:
  e.close(); out={"status":e.code}
 except Exception as e:
@@ -55,6 +58,62 @@ DATABASES = ("research", "paper")
 # 8 per CPU, and keeps its peak; measured in the release image, a page's streams left 477 MiB instead of 134 (#4901).
 MALLOC_ARENAS = 2
 GENERATION = re.compile(r"[0-9]{1,4}\Z")
+PAPER_LISTING_SECONDS = 3  # past the Paper controller's listing cache (paper/serve.py LIST_SECONDS)
+# Paper states whose run the controller is about to stop, resume or seal: a lifecycle operation is due.
+PAPER_OPERATIONS = frozenset({"stopping", "ended", "unsealed"})
+
+
+def quiet(starting: int, states) -> bool:
+    """No Paper operation is in progress: no run is starting, stopping, or ended or unsealed and so about to be resumed
+    or sealed. Open runs and their containers are allowed (the user, 2026-11-16, 「放宽」): runners never reach the
+    ledger, and what the controller does with an open run across a restart either fails before any effect or replays,
+    and is retried every 15 s. Both the release host's service moves and a workstation's update ask it."""
+    return not starting and not any(state in PAPER_OPERATIONS for state in states)
+
+
+def barrier_run(reader: list[str], service: str) -> list[str]:
+    """`docker run` arguments of the disposable helper that holds the Paper lifecycle lock (paper/release.py barrier)
+    with `reader` (`profiles`) in a container of service image `service`. It has no Docker socket, run writes or role."""
+    return ["run", "--rm", "-i", "--init", "--read-only", *limits("512m", "0.5"), "--oom-score-adj", "500", *reader,
+            "--entrypoint", "python", service, "-m", "paper.release", "barrier", "--ledger=paper"]
+
+
+@contextmanager
+def lifecycle_barrier(command: list[str]):
+    """Hold the Paper lifecycle lock through `command` (a `docker` invocation of `barrier_run`) and yield `held`, which
+    checks it is still held: a lifecycle operation admitted before it has finished, and none begins while it holds."""
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
+    )
+    assert process.stdin is not None and process.stdout is not None  # both are PIPE
+    stdin, stdout = process.stdin, process.stdout
+
+    def read(expected: str, seconds: int = 20) -> None:
+        if not select.select([stdout], [], [], seconds)[0] or stdout.readline().strip() != expected:
+            raise RuntimeError("Paper lifecycle barrier was lost or did not become ready")
+
+    def held() -> None:
+        if process.poll() is not None:
+            raise RuntimeError("Paper lifecycle barrier process exited")
+        stdin.write("held\n")
+        stdin.flush()
+        read("held")
+
+    try:
+        read("locked", 150)
+        held()
+        yield held
+    finally:
+        with suppress(OSError):
+            stdin.close()
+        process.stdin = None
+        try:
+            process.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            process.communicate(timeout=15)
+        if process.returncode != 0:
+            raise RuntimeError("Paper lifecycle barrier did not release cleanly")
 
 
 def open_runs(docker, name: str) -> list[dict]:
@@ -307,62 +366,7 @@ class PaperHost(DockerHost):
     def warm_controller(self, name: str, protected: dict) -> None:
         until_ready(lambda: self.controller_health(name), 180, 3, lambda: self.ensure_protected(protected))
 
-    @contextmanager
     def barrier(self, service: str):
-        # A disposable helper has no Docker socket, run writes or role. It only holds GET_LOCK.
-        root = self.state / "docker"
-        command = [
-            "docker",
-            "--config",
-            str(root),
-            "--host",
-            "unix:///var/run/docker.sock",
-            "run",
-            "--rm",
-            "-i",
-            "--init",
-            "--read-only",
-            *limits("512m", "0.5"),
-            "--oom-score-adj",
-            "500",
-            *self.common(),
-            "--entrypoint",
-            "python",
-            service,
-            "-m",
-            "paper.release",
-            "barrier",
-            "--ledger=paper",
-        ]
-        process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
-        )
-        assert process.stdin is not None and process.stdout is not None  # both are PIPE
-        stdin, stdout = process.stdin, process.stdout
-
-        def read(expected: str, seconds: int = 20) -> None:
-            if not select.select([stdout], [], [], seconds)[0] or stdout.readline().strip() != expected:
-                raise RuntimeError("Paper lifecycle barrier was lost or did not become ready")
-
-        def held() -> None:
-            if process.poll() is not None:
-                raise RuntimeError("Paper lifecycle barrier process exited")
-            stdin.write("held\n")
-            stdin.flush()
-            read("held")
-
-        try:
-            read("locked", 150)
-            held()
-            yield held
-        finally:
-            with suppress(OSError):
-                stdin.close()
-            process.stdin = None
-            try:
-                process.communicate(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                process.communicate(timeout=15)
-            if process.returncode != 0:
-                raise RuntimeError("Paper lifecycle barrier did not release cleanly")
+        """The Paper lifecycle lock (lifecycle_barrier), held by a helper of service image `service`."""
+        return lifecycle_barrier(["docker", "--config", str(self.state / "docker"), "--host",
+                                  "unix:///var/run/docker.sock", *barrier_run(self.common(), service)])
