@@ -74,6 +74,18 @@ Tests, demos and engineering trials of product code write only to an isolated Do
   fact, why existing fields, relations or derivation cannot express it) and record the decision
   under `docs/plans/`.
 
+## Changing the research process
+
+A change to how research selects, accepts, climbs or stops (gates, thresholds, targets, progress
+statistics, stop rules, skill rules that steer research) is made only after a preregistered experiment
+shows it beats the current process: the objective, the cells and the pass rule are fixed before the
+run, the comparison is paired, any simulation is first calibrated to the ledger's history, and the
+change loses on no criterion while strictly gaining on at least one. A paper or a plausible argument
+motivates an experiment; it does not replace one. A change that does not pass is not made, however
+sound it looks; its result is recorded on its issue and under `docs/plans/`. Method and precedent:
+`docs/plans/research-acceptance-without-user-targets-20261212.zh.md` (§9A), where no proposed
+mechanism beat the current process.
+
 ## Where things go
 
 - Persistent research data lives only in the Dolt ledger (with its `dolt_backup` copy and its public
