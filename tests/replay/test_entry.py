@@ -306,6 +306,32 @@ class ExploreAndPrecheckTests(unittest.TestCase):
         self.assertEqual(execution.read_capture(self.world.conn, explored["trial_id"])["outcome"]["kind"], "completed",
                          "a watch that cannot start leaves the replay and its own seal as they were")
 
+    def test_a_replay_killed_before_its_first_process_record_stays_retryable(self):
+        """#5267: a trial with neither capture nor run is retryable when its working directory shows no container
+        started, and only then."""
+        def killed(name: str, **seam) -> tuple[int, Path]:
+            workdir = Path(tempfile.gettempdir()) / f"replay-5267-{name}-{os.getpid()}"
+            self.addCleanup(shutil.rmtree, workdir, True)
+            with seams.use(watch=lambda *args: lambda: None, **seam), \
+                    patch.object(entry.execution, "seal_capture", side_effect=SystemExit), self.assertRaises(SystemExit):
+                self.explore(name, output=workdir)
+            (trial_id,), = self.world.service.sql(self.world.profile, "SELECT MAX(trial_id) FROM trial")[0:1]
+            self.assertEqual(execution.read_capture(self.world.conn, trial_id)["status"], "missing")
+            return trial_id, workdir
+
+        def before_record(*args, **kwargs):  # killed while building the first container command
+            raise SystemExit(137)
+
+        def while_running(command, stdout, stderr, timeout):
+            raise SystemExit(137)
+        unstarted, workdir = killed("unstarted", container_command=before_record)
+        self.assertFalse((workdir / execution.PROCESS).exists())
+        self.assertTrue(register.retryable(self.world.conn, unstarted))
+        started, _ = killed("started", run=while_running)
+        self.assertFalse(register.retryable(self.world.conn, started), "its process record shows a container started")
+        shutil.rmtree(workdir)
+        self.assertFalse(register.retryable(self.world.conn, unstarted), "nothing shows it started no container")
+
     def test_the_watch_runs_in_a_session_of_its_own_and_seals_when_its_owner_ends(self):
         """#4559: the real watch process, outside the owner's process group, seals once the pipe closes unsaid."""
         trial_id, workdir, names = self.killed("killed-process")
@@ -533,7 +559,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20), range(20, 21)):
+                     range(18, 19), range(19, 20), range(20, 21), range(21, 22)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -732,6 +758,16 @@ class SealedReplayTests(unittest.TestCase):
                            (self.registration_of[self.refs[4]], self.refs[4]))
         stored = self.run_ref(self.refs[4], output=output)
         self.assertEqual([(stored["trial_id"],)], opened)
+
+    def test_a_new_directory_whose_trial_never_started_is_kept_for_its_retry(self):
+        """#5267: without --output the same replay cannot take the trial up; its directory shows the retry it may."""
+        before = self.kept()
+        with self.keeps_directory("replay directory kept: "), \
+                patch.object(entry, "execute", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_ref(self.refs[20])
+        kept, = set(self.kept()) - set(before)
+        self.assertEqual(((kept / execution.WORKDIR_MARKER).is_file(), (kept / execution.PROCESS).exists()),
+                         (True, False))
 
     def test_inputs_changed_during_the_replay_make_it_invalid(self):
         self.world.scenario = {"tamper_export": True}

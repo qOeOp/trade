@@ -28,7 +28,7 @@ from engine.compare import TABLES, WORKING
 from engine.config import RUNTIME_CONTRACT
 from ledger import db, evidence, problems
 from shared.errors import Refusal
-from shared.paths import read_regular
+from shared.paths import read_regular, temporary_roots
 from shared.refusals import refuse
 
 
@@ -70,6 +70,21 @@ def require_marker(workdir: Path, trial: Mapping) -> None:
     if marker != {"trial_id": trial["trial_id"], "op_id": trial["op_id"]}:
         raise refuse("EXECUTION_IDENTITY", f"{workdir} is not the working directory trial {trial['trial_id']} started "
                                            "in", missing=(WORKDIR_MARKER,))
+
+
+def started_no_container(trial: Mapping) -> bool:
+    """Whether a working directory directly under a temporary root holds the marker of `trial` (trial_id, op_id)
+    and no process record (`PROCESS`): its replay ended before starting any container, since replay.entry writes
+    that record before each one."""
+    for root in temporary_roots():
+        try:
+            directories = [path for path in root.iterdir() if not path.is_symlink()]
+        except OSError:
+            continue
+        for workdir in directories:
+            if _json(read_regular(workdir / WORKDIR_MARKER)) == {"trial_id": trial["trial_id"], "op_id": trial["op_id"]}:
+                return not (workdir / PROCESS).exists() and not (workdir / PROCESS).is_symlink()
+    return False
 
 
 def _json(data: bytes | None):

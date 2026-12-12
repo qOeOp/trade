@@ -292,12 +292,16 @@ def _sealing_review_scope(conn: db.LedgerConnection, trial_id: int) -> dict:
 
 def retryable(conn: db.LedgerConnection, trial_id: int) -> bool:
     """Whether a consumed attempt may be tried again: it has a capture but no run (whatever the capture's
-    outcome: a completed replay whose seal failed is kept as the failure record), its run is invalid, or qualification
+    outcome: a completed replay whose seal failed is kept as the failure record), it has neither but its kept working
+    directory shows it started no container (ledger.execution.started_no_container), its run is invalid, or qualification
     finds no economic evidence in it by the facts fixed when it was sealed (its reading and the
     precheck review its registration cited): a later source review does not make a passed attempt retryable."""
     run = conn.one("SELECT trial_id, status FROM run WHERE trial_id = %s", (trial_id,))
     if run is None:
-        return ledger_execution.read_capture(conn, trial_id)["status"] == "captured"
+        if ledger_execution.read_capture(conn, trial_id)["status"] == "captured":
+            return True
+        trial = conn.one("SELECT trial_id, op_id FROM trial WHERE trial_id = %s", (trial_id,))
+        return trial is not None and ledger_execution.started_no_container(trial)
     if run["status"] == "invalid":
         return True
     scope = _sealing_review_scope(conn, trial_id)
@@ -376,7 +380,8 @@ def _check_retry(conn: db.LedgerConnection, chain: list[dict], plan: Mapping, ex
             consumed = True
             run = conn.one("SELECT status FROM run WHERE trial_id = %s", (trial_id,))
             if not retryable(conn, trial_id) and not (transition and run is not None and run["status"] == "passed"):
-                why = ("has neither an execution capture nor a run" if run is None else
+                why = ("has neither an execution capture nor a run, and no working directory directly under a "
+                       "temporary root shows it started no container" if run is None else
                        "was neither interrupted nor invalid and has economic evidence; rebuilding it on another image "
                        "requires the same research declarations, source grid, configuration and inputs")
                 raise refuse("RETRY_NOT_ALLOWED",

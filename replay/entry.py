@@ -645,7 +645,11 @@ def seal(ledger: db.LedgerProfile, revision: Mapping, runtime: str | None, input
     except BaseException:
         if (workdir / execution.PROCESS).exists():
             print(f"replay directory kept for diagnosis: {workdir}", file=sys.stderr)
-        else:  # no container started: nothing in it to diagnose
+        elif output is None and (workdir / execution.WORKDIR_MARKER).exists():
+            # no container started; the same --output again would take the trial up, a new directory cannot
+            print(f"replay directory kept: while it stays it shows the trial started no container, so a retry_of "
+                  f"registration may retry it: {workdir}", file=sys.stderr)
+        else:  # no container started: the same replay again takes its trial up
             shutil.rmtree(workdir, ignore_errors=True)
         raise
     found = {"trial_id": trial_id, "status": stored["status"],

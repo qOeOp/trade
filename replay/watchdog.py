@@ -10,7 +10,7 @@ stored as an invalid run with its recovery material, as there). What it cannot d
 replay.seams keeps in the trial's working directory. It acts only on its own trial, and only after the process
 that ran it has ended; a capture already there (the process sealed and ended before writing DONE) is left as it is. A
 process killed before its first process record started no container and leaves nothing to seal: its trial stays
-without a capture.
+without a capture, retryable while its working directory shows that (register.retryable).
 """
 
 from __future__ import annotations

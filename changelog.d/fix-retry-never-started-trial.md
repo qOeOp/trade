@@ -1,0 +1,1 @@
+- Research (fix): a research or validation trial whose replay was killed before it started any container (no capture, no run) is retryable through `retry_of` while its working directory, directly under a temporary root, holds the trial's marker and no `process.json`; a replay without `--output` keeps that directory instead of removing it (#5267).
