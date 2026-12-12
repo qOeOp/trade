@@ -267,13 +267,14 @@ class Session:
     def follow_submissions(self, cache, now: float) -> None:
         """The run's SUBMITTED orders, on the monotonic clock `now` (SUBMISSION_QUERY_SECONDS). Read from the native
         in-flight index, which holds every SUBMITTED order: Cache.orders would build each order the run ever sent,
-        every second for as long as the run lasts."""
+        every second for as long as the run lasts. A held start only asks (#5248): it admits no entry, so it closes no
+        gate, and the bound is left to the start that trades again, as before."""
         found = {str(order.client_order_id): order for order in owned(cache.orders_inflight, self.manifest)
                  if order.status == OrderStatus.SUBMITTED}
         self.submitted = {cid: self.submitted.get(cid, [now, now]) for cid in found}
         for cid, times in self.submitted.items():
             since, asked = times
-            if now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
+            if self.mode != "held" and now - since >= SUBMISSION_UNRESOLVED_SECONDS and not self.stopping:
                 self.failed = True
                 self.event("submission_unresolved", strict=False, client_order_id=cid, seconds=int(now - since))
                 self.begin_stop("submission_unresolved")
@@ -281,9 +282,10 @@ class Session:
                 times[1] = now
                 order = found[cid]
                 Strategy.query_order(self.owner(order.strategy_id), order)
-                # No further entry while one may be at Binance unknown to the run: the gate reopens as after a
-                # reconnect, once the order is settled and two comparisons with the venue agree.
-                live_connection.close_entries(self, "unverified", withdraw=False, client_order_id=cid)
+                if self.mode != "held":
+                    # No further entry while one may be at Binance unknown to the run: the gate reopens as after a
+                    # reconnect, once the order is settled and two comparisons with the venue agree.
+                    live_connection.close_entries(self, "unverified", withdraw=False, client_order_id=cid)
 
     def check_mark(self, cache, now: float) -> bool:
         """Whether a position of the run is open; with one open on a contract and no mark price of that contract for

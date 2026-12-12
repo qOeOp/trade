@@ -174,8 +174,8 @@ def dispatch_entry(session: Session) -> None:
                 session.account_observation = None
                 live_observation.start_observation(session, "entry")
                 return
-            if live_connection.phantom(session, native_cache(session.any_source()), snapshot):
-                live_connection.venue_flat_exit(session, snapshot)  # the STOP path journals the waiting entries
+            if live_connection.phantom(session, cache := native_cache(session.any_source()), snapshot):
+                live_connection.venue_flat_exit(session, cache, snapshot)  # the STOP path journals the waiting entries
                 return
             raise Refusal("LIVE_CONNECTION_UNVERIFIED", "Binance's positions or orders differ from the native cache "
                                                         f"in two reads, so no entry is sent: {differences}")
