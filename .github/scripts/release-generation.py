@@ -12,7 +12,7 @@ other version may raise any part.
 
 A version of the line it follows also keeps every open Paper run going on its old runtime image beside the new
 controller (deploy/paper_release.py; deploy/update.py kept_running, the owner 2026-12-12, #5290), so a version
-whose changes hold a breaking Paper entry (a `- Breaking` changelog entry naming Paper before its first colon: the
+whose changes hold a breaking Paper entry (a `- Breaking` changelog entry that names Paper anywhere, in any case: the
 version's section of CHANGELOG.md and changelog.d/ at REF) must raise the line as well: an old runner's journal is
 not read by the new controller (#5332).
 """
@@ -25,7 +25,7 @@ import sys
 SOURCES = {"ledger/db.py": {"SCHEMA_VERSION": int, "PAPER_SCHEMA_VERSION": int}, "market/universe.py": {"RULE": str}}
 NAMES = tuple(name for names in SOURCES.values() for name in names)
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
-BREAKING_PAPER = re.compile(r"- Breaking\b[^:\n]*\bPaper\b")
+BREAKING_PAPER = re.compile(r"- Breaking\b.*\bpaper", re.I)
 
 
 def generations(text: str, source: str = "ledger/db.py") -> dict[str, int | str]:
@@ -51,17 +51,14 @@ def parse(version: str) -> tuple[int, int, int]:
 
 def refusal(version: str, previous: str, before: dict[str, int | str], after: dict[str, int | str]) -> str | None:
     """Why `version` may not follow `previous` with these generations, or None."""
-    if before == after:
+    line = next_line(version, previous)
+    if before == after or line is None:
         return None
-    new, old = parse(version), parse(previous)
     changed = ", ".join(f"{name} {before[name]} -> {after[name]}" for name in NAMES if before[name] != after[name])
-    if old[0] == 0 and new[:2] == old[:2]:
-        return (f"{version} changes the data generation since v{previous} ({changed}), which starts a new data "
-                f"generation on every deployment; until 1.0 that needs a new minor version: release {old[0]}.{old[1] + 1}.0")
-    if old[0] > 0 and new[0] == old[0]:
-        return (f"{version} changes the data generation since v{previous} ({changed}), which starts a new data "
-                f"generation on every deployment; from 1.0 that needs a new major version: release {old[0] + 1}.0.0")
-    return None
+    part = "minor" if parse(previous)[0] == 0 else "major"
+    return (f"{version} changes the data generation since v{previous} ({changed}), which starts a new data "
+            f"generation on every deployment; {'until' if part == 'minor' else 'from'} 1.0 that needs a new {part} "
+            f"version: release {line}")
 
 
 def next_line(version: str, previous: str) -> str | None:

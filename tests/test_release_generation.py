@@ -55,10 +55,12 @@ class BreakingPaperTests(unittest.TestCase):
     def test_a_patch_holding_a_breaking_paper_entry_is_refused(self):
         self.assertIn("release 0.8.0", guard.breaking_paper("0.7.4", "0.7.3", "- Paper (fix): x\n" + self.ENTRY))
         self.assertIn("release 2.0.0", guard.breaking_paper("1.1.0", "1.0.3", "- Breaking (replay, Paper, Live): y"))
+        for text in ("- Breaking: Paper's journal records a late_aggregate row", "- Breaking (paper journal): x"):
+            self.assertIn("release 0.8.0", guard.breaking_paper("0.7.4", "0.7.3", text), text)
 
     def test_a_new_line_or_a_breaking_entry_without_paper_passes(self):
         self.assertIsNone(guard.breaking_paper("0.8.0", "0.7.3", self.ENTRY))
-        for text in ("- Breaking (replay): z", "- Paper (fix): z", "- Breaking (replay): a Paper run's x: y"):
+        for text in ("- Breaking (replay): z", "- Paper (fix): a breaking change for z", "- Live: Breaking paper"):
             self.assertIsNone(guard.breaking_paper("0.7.4", "0.7.3", text), text)
 
     def test_the_entries_are_the_versions_section_and_the_pending_files(self):
