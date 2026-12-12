@@ -19,11 +19,24 @@ documentation and the papers it cites).
      the research process" decides it; write down the smallest improvement the experiment would have
      to detect and the sample size that needs.
    - **C, trading method** (a signal, feature, model, sizing or risk rule). Add it to the open
-     research-direction issue, merged with what is there; never open one issue per project. Each entry
-     gives the source and its location, the mechanism, the kind of line it fits, a variant budget, its
-     control, and the data it needs with whether the market directory holds it (`market coverage`) or
-     it is outside data (data.md).
-4. Report every idea with its bin and verdict, and say for each bin where its ideas go: A not done
-   (a defect to its own issue), B to a preregistered experiment, C to the research-direction issue.
-   The verdict at intake is only "worth trying" or "does not fit here", with the reason; never "does
-   not work", which only variants tried on a line can show.
+     research-direction issue, merged with what is there; never open one issue per project. Each
+     entry gives the source and its location, the mechanism, the kind of line it fits, its control,
+     and:
+     - evidence: the mechanism's papers searched, not only those the project cites, recorded as in
+       SKILL.md step 5; its strongest grade (idea only, in-sample, out-of-sample in the source, or
+       replicated later by others on other data); and where a source (a paper, the project's
+       benchmark or case study) shows it fails;
+     - the target it acts on (maximum drawdown, annual return or holdout robustness), with
+       research-round's gap on the line that shows that target binds, or "not shown";
+     - the effect it must detect on that line (from the source or the gap to the target) and a
+       variant budget the line's sample can resolve at that effect, never a default count; an
+       underpowered family is inconclusive;
+     - the data, from the `market coverage` output for the line's contracts and window (run it;
+       never cite another issue's reading), naming the contracts a kind covers when it is not all of
+       them, or outside data (data.md).
+4. Rank the C entries to try first, by evidence, then a target shown to bind, then data held, and
+   lead the report with that short list. Report every idea with its bin and verdict, and say for
+   each bin where its ideas go: A not done (a defect to its own issue), B to a preregistered
+   experiment, C to the research-direction issue. The verdict at intake is only "worth trying" or
+   "does not fit here", with the reason; never "does not work", which only variants tried on a line
+   can show.
