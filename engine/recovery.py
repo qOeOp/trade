@@ -114,6 +114,11 @@ class Recovery(Cuts):
                    if history.STATES[str(instance._runner_inputs.strategy_id)]["done"]
                    and str(instance._runner_inputs.strategy_id) not in order_rules.WARMING]
         saved = [instance.save() for _, instance in started]
+        # An instance that has not started yet and warms at this T on its own (listed then) is not one of the recovered
+        # process's: the recovered ones start together without it (engine.history.begin), and it warms afterwards.
+        ids = {str(inputs.strategy_id) for inputs, _ in started}
+        apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
+                 if strategy_id not in ids and other["at"] == at and not other["begun"]}
         runner, loaded = self.fresh(), list[Any]()
         instance: Any
         for (inputs, instance), state in zip(started, saved, strict=True):
@@ -127,9 +132,10 @@ class Recovery(Cuts):
             instance._warming_setup(StrategyId(str(inputs.strategy_id)), contract, at, vars(runner)["_runner_warmup"],
                                     self.funding, settlements=warmup.funding_history(
                                         self.settled.get(inputs.instrument_id, []), at, self.funding))
-            # Its own warm-up, then on_load (engine.paper_source.PaperSource._warming_begin).
+            # Once every recovered instance has warmed, each one's on_load (engine.paper_source.PaperSource._warming_begin).
             instance.__dict__["_warming_begin"] = functools.partial(self._load, instance, state, loaded)
             self._history(instance, contract, at, vars(runner)["_runner_warmup"])
+        history.STATES.update(apart)
         if len(loaded) != len(started):
             raise Refusal("RECOVERY_DIVERGES", f"{len(started) - len(loaded)} of {len(started)} instances did not warm "
                                                "again in a simulated Paper recovery")
