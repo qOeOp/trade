@@ -4,6 +4,7 @@ version; any other version passes."""
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("release_generation", ROOT / ".github/scripts/release-generation.py")
@@ -46,6 +47,28 @@ class GenerationGuardTests(unittest.TestCase):
             guard.generations("SCHEMA_VERSION = 2\n")
         with self.assertRaises(SystemExit):
             guard.generations("SCHEMA_VERSION = '2'\nPAPER_SCHEMA_VERSION = 1\n")
+
+
+class BreakingPaperTests(unittest.TestCase):
+    ENTRY = "- Breaking — Paper, Live (fix): Binance's send time is journalled as one row per close (#5172).\n"
+
+    def test_a_patch_holding_a_breaking_paper_entry_is_refused(self):
+        self.assertIn("release 0.8.0", guard.breaking_paper("0.7.4", "0.7.3", "- Paper (fix): x\n" + self.ENTRY))
+        self.assertIn("release 2.0.0", guard.breaking_paper("1.1.0", "1.0.3", "- Breaking (replay, Paper, Live): y"))
+
+    def test_a_new_line_or_a_breaking_entry_without_paper_passes(self):
+        self.assertIsNone(guard.breaking_paper("0.8.0", "0.7.3", self.ENTRY))
+        for text in ("- Breaking (replay): z", "- Paper (fix): z", "- Breaking (replay): a Paper run's x: y"):
+            self.assertIsNone(guard.breaking_paper("0.7.4", "0.7.3", text), text)
+
+    def test_the_entries_are_the_versions_section_and_the_pending_files(self):
+        changelog = "# Changelog\n\n## Unreleased\n\n## 0.7.4 (2026-12-13)\n\n- A\n\n## 0.7.3 (2026-12-11)\n\n- B\n"
+        files = {"HEAD:CHANGELOG.md": changelog, "HEAD:changelog.d/c.md": "- C\n"}
+        def git(*args):
+            return "changelog.d/c.md\nchangelog.d/README\n" if args[0] == "ls-tree" else files[args[1]]
+        with mock.patch.object(guard, "git", git):
+            found = guard.entries("0.7.4", "HEAD")
+        self.assertEqual((("- A" in found, "- B" in found, "- C" in found)), (True, False, True))
 
 
 if __name__ == "__main__":

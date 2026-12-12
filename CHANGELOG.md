@@ -29,7 +29,7 @@ of its line's name, when it reaches that version
 So a version whose ledger schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`) or market
 universe rule (`RULE` in `market/universe.py`, which the market directory records) differs from the newest release's
 must raise the line: the workflow refuses a patch version that changes either
-(`.github/scripts/release-generation.py`). Starting the workflow for a new line is also the owner's authority for its
+(`.github/scripts/release-generation.py`). It refuses one, too, whose entries hold a breaking Paper change (a `- Breaking` entry naming Paper before its first colon): a version of the same line keeps open Paper runs going on their old runtime beside the new controller. Starting the workflow for a new line is also the owner's authority for its
 new ledger.
 
 A commit that changes only documentation builds no image and is never admitted, so its tag never reaches the host:

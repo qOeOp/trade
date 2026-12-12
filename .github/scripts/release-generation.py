@@ -9,6 +9,12 @@ starts a new data generation on every deployment, even with the same schema
 which the market directory records: a deployment's cutover builds its market anew) differ from the newest release
 tag's must raise the line: until 1.0 the minor version (0.5.1 -> 0.6.0, never 0.5.2), from 1.0 the major version. Any
 other version may raise any part.
+
+A version of the line it follows also keeps every open Paper run going on its old runtime image beside the new
+controller (deploy/paper_release.py; deploy/update.py kept_running, the owner 2026-12-12, #5290), so a version
+whose changes hold a breaking Paper entry (a `- Breaking` changelog entry naming Paper before its first colon: the
+version's section of CHANGELOG.md and changelog.d/ at REF) must raise the line as well: an old runner's journal is
+not read by the new controller (#5332).
 """
 
 import ast
@@ -19,6 +25,7 @@ import sys
 SOURCES = {"ledger/db.py": {"SCHEMA_VERSION": int, "PAPER_SCHEMA_VERSION": int}, "market/universe.py": {"RULE": str}}
 NAMES = tuple(name for names in SOURCES.values() for name in names)
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)\Z")
+BREAKING_PAPER = re.compile(r"- Breaking\b[^:\n]*\bPaper\b")
 
 
 def generations(text: str, source: str = "ledger/db.py") -> dict[str, int | str]:
@@ -57,6 +64,34 @@ def refusal(version: str, previous: str, before: dict[str, int | str], after: di
     return None
 
 
+def next_line(version: str, previous: str) -> str | None:
+    """The version that starts the next line when `version` stays on `previous`'s, else None."""
+    new, old = parse(version), parse(previous)
+    if old[0] == 0 and new[:2] == old[:2]:
+        return f"{old[0]}.{old[1] + 1}.0"
+    if old[0] > 0 and new[0] == old[0]:
+        return f"{old[0] + 1}.0.0"
+    return None
+
+
+def breaking_paper(version: str, previous: str, entries: str) -> str | None:
+    """Why `version` may not follow `previous` with these changelog `entries`, or None."""
+    found = [line for line in entries.splitlines() if BREAKING_PAPER.match(line)]
+    line = next_line(version, previous)
+    if not found or line is None:
+        return None
+    return (f"{version} holds a breaking Paper change ({found[0][:120]}), and Paper runs keep running on their old "
+            f"runtime through a version of the same line: release {line}")
+
+
+def entries(version: str, ref: str) -> str:
+    """The changelog entries `version` releases at `ref`: its CHANGELOG.md section and the files of changelog.d/."""
+    text = git("show", f"{ref}:CHANGELOG.md")
+    section = re.search(rf"^## {re.escape(version)} \(.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    files = [name for name in git("ls-tree", "--name-only", ref, "changelog.d/").split() if name.endswith(".md")]
+    return "\n".join([section[1] if section else "", *(git("show", f"{ref}:{name}") for name in files)])
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
@@ -71,7 +106,7 @@ def main(version: str, ref: str = "HEAD") -> None:
                                                                               source).items()}
     after = {key: value for source in SOURCES for key, value in generations(git("show", f"{ref}:{source}"),
                                                                              source).items()}
-    reason = refusal(version, previous, before, after)
+    reason = refusal(version, previous, before, after) or breaking_paper(version, previous, entries(version, ref))
     if reason:
         raise SystemExit(reason)
     print(f"{version}: data generation {after} {'unchanged' if before == after else 'starts with this version'}")
