@@ -63,6 +63,15 @@ class SubmissionTests(unittest.TestCase):
         self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS + 1)
         self.assertEqual(len(self.events("submission_unresolved")), 1)
 
+    def test_a_held_start_asks_for_an_inherited_order_and_neither_closes_the_gate_nor_stops(self):
+        self.session.mode, self.session.sources = "held", {}
+        keeper = mock.Mock()
+        self.session.keepers = {SYMBOL: keeper}
+        self.follow(1000.0)
+        self.follow(1000.0 + live_session.SUBMISSION_UNRESOLVED_SECONDS)
+        self.assertEqual(self.query.call_args_list, [mock.call(keeper, self.order)])
+        self.assertEqual((self.session.connection.closed, self.session.stopping, self.session.failed), ({}, False, False))
+
     def test_a_settled_order_is_no_longer_followed(self):
         self.follow(1000.0)
         self.order.status = OrderStatus.ACCEPTED

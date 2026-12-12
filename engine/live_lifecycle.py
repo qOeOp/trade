@@ -185,7 +185,7 @@ class Observer(Strategy):
                 if session.mode in ("run", "finish") and live_connection.phantom(session, self.cache, snapshot):
                     # A start again on a flat account whose reloaded cache still holds a position: its close came
                     # while no process heard it (finding 20261114-25). Nothing of this start is in flight.
-                    live_connection.venue_flat_exit(session, snapshot)
+                    live_connection.venue_flat_exit(session, self.cache, snapshot)
                 session.finish_stop()
             except Exception:
                 session.lose_connection("connected_account_unverified")
@@ -193,7 +193,9 @@ class Observer(Strategy):
         if healthy and now - self.last_query >= ACCOUNT_QUERY_SECONDS:
             self.query_account(AccountId(session.manifest["account_id"]))
             self.last_query = now
-        if session.mode in ("run", "finish"):
+        if session.mode in ("run", "finish", "held"):
+            # A held start settles the SUBMITTED entries it inherited too: one Binance filled while no process heard
+            # it would otherwise be cancelled for the whole hold and settled only by the next start (#5248).
             session.follow_submissions(self.cache, now)
         if not session.observe_stop_intent():
             commands.end_canceled(session, self)

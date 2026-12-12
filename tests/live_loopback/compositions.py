@@ -47,13 +47,16 @@ def plan(seed: int) -> dict:
 
 
 def journalled_position(run) -> Decimal:
-    """The run's net position as its journal shows it: each native position's latest signed quantity."""
+    """The run's net position as its journal shows it: each native position's latest signed quantity, or what Binance
+    still held of it where the run journalled it closed outside the run (`venue_closed`)."""
     latest: dict[str, Decimal] = {}
     for row in run.events():
         native = row.get("native") or {}
         if row.get("event") == "position" and native.get("type") in ("PositionOpened", "PositionChanged",
                                                                      "PositionClosed"):
             latest[native["position_id"]] = Decimal(str(native.get("signed_qty", 0)))
+        elif row.get("event") == "venue_closed" and row["position_id"] in latest:
+            latest[row["position_id"]] = Decimal(row["venue"]).copy_sign(latest[row["position_id"]])
     return sum(latest.values(), Decimal(0))
 
 

@@ -187,7 +187,7 @@ fake exchange, not on Binance). Two rules bound what the run does on such a cach
   `entry_reread` whose `positions` is empty was caused by such orders; they are in its `observation`.
 - When Binance holds nothing at all (no position on any symbol, no open or conditional order) and the cache still
   holds a position of the run, there is nothing to close and a close could only be rejected: the run records
-  `venue_flat` with that read, sends nothing and ends (exit 0 unless it had failed otherwise), as a reconciliation
+  `venue_closed` (venue `0`) for each such position (issue 5248), then `venue_flat` with that read, sends nothing and ends (exit 0 unless it had failed otherwise), as a reconciliation
   that finds the account flat does. The control releases the slot (`venue_flat`); the next run starts from a fresh
   native identity. This is judged at three points: when a start again on a flat account has connected and its
   reloaded cache still holds a position (nothing of that start is in flight); at an entry's second disagreeing read;
@@ -365,7 +365,10 @@ agree; an order Binance holds or filled settles at its own state and fill as soo
 SUBMITTED after 120 s fails the run through the STOP path (`submission_unresolved`); Nautilus then ends the start
 with the order unresolved, and the run is `unresolved`. While such an order is unsettled, rc7's position check may book
 Binance's position as an EXTERNAL one; the run's own comparison then keeps entries closed and its stop ends
-`unresolved` with the venue flat.
+`unresolved` with the venue flat. A held start asks Binance for the SUBMITTED orders it inherited too (issue 5248), so an
+entry Binance filled while no process heard it settles at its fill during the hold and is no longer cancelled; a held
+start closes no gate and applies no 120 s bound, which the start that trades again applies to what is still unsettled.
+A hold that finds the account flat with such an order still SUBMITTED asks for it before it ends.
 
 STOP disables opening decisions, cancels owned opening orders, repeating the cancel every 5 seconds while one
 stays open (after a request with an unknown outcome, as a native cancel-all scoped to the order's side, because

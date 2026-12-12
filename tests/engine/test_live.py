@@ -823,7 +823,7 @@ class LiveTests(unittest.TestCase):
         session.account_reader = mock.Mock()
         session.account_reader.snapshot.return_value = snapshot
         session.node, session.sources = mock.Mock(), {"BTCUSDT": mock.Mock()}
-        phantom = SimpleNamespace(strategy_id=self.instance, id="P-1", is_open=True)
+        phantom = SimpleNamespace(strategy_id=self.instance, id="P-1", is_open=True, quantity="0.002")
         observer = SimpleNamespace(session=session, last_query=live.time.monotonic(), cache=native_cache_mock())
         observer.cache.positions.return_value = observer.cache.orders.return_value = []
         observer.cache.orders_inflight.return_value = []
@@ -838,7 +838,7 @@ class LiveTests(unittest.TestCase):
         session.node.handle.return_value.stop.assert_called_once()  # the STOP path stops the node at once
         session.sources["BTCUSDT"].close_position.assert_not_called()
         rows = self.events()
-        self.assertEqual([row["event"] for row in rows][-3:], ["started", "venue_flat", "stopping"])
+        self.assertEqual([row["event"] for row in rows][-4:], ["started", "venue_closed", "venue_flat", "stopping"])
         self.assertFalse(session.failed)
         self.assertFalse(live.resumable(self.output))  # venue_flat ends the run
 
@@ -855,7 +855,7 @@ class LiveTests(unittest.TestCase):
 
             def run():
                 if venue_flat:
-                    live_connection.venue_flat_exit(session, self.flat_snapshot())
+                    live_connection.venue_flat_exit(session, node.cache, self.flat_snapshot())
                 session.finish_stop()
                 session.native_flat = session.stopping and not session.interrupting
             node.run.side_effect = run
@@ -1023,8 +1023,9 @@ class LiveTests(unittest.TestCase):
         def ends_flat_at_binance(session, *_, **__):
             node = mock.Mock(cache=native_cache_mock())
             node.cache.orders.return_value = node.cache.orders_open.return_value = []
-            node.cache.positions_open.return_value = [object()]  # the cache still holds the position
-            node.run.side_effect = lambda: live_connection.venue_flat_exit(session, self.flat_snapshot())
+            # the cache still holds the position
+            node.cache.positions_open.return_value = [SimpleNamespace(id="P-1", quantity="0.002")]
+            node.run.side_effect = lambda: live_connection.venue_flat_exit(session, node.cache, self.flat_snapshot())
             return node
 
         for failed, expected in ((False, 0), (True, 1)):
@@ -1038,6 +1039,8 @@ class LiveTests(unittest.TestCase):
                     self.assertEqual(live.execute(args), expected)
                 ending = [row["event"] for row in self.events() if row["event"] in live.ENDED_EVENTS]
                 self.assertEqual(ending, ["venue_flat"])  # no unresolved beside it
+                [closed] = [row for row in self.events() if row["event"] == "venue_closed"]  # one instance
+                self.assertEqual((closed["position_id"], closed["native"], closed["venue"]), ("P-1", "0.002", "0"))
                 (self.output / "events.jsonl").write_text(events)
 
     def test_a_stop_venue_flat_takes_a_final_read_and_refuses_when_binance_is_not_flat(self):

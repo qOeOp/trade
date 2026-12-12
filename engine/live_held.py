@@ -110,7 +110,8 @@ def held_tick(session, cache, now: float) -> None:
     """A resumed run holding around an open position reads the account until it is flat (its exchange stops, or the
     user at Binance); then it ends this start so the next one trades again (engine.live, design §3.4). Each read
     that is not flat is judged for stops and working entries (held_verdict). A flat read with a position still in the
-    cache (a stop's fill rc7's reconciliation dropped) first queries the run's open orders natively (#4025)."""
+    cache (a stop's fill rc7's reconciliation dropped), or with an inherited order still SUBMITTED (an entry Binance
+    filled while no process heard it, #5248), first queries the run's open orders natively (#4025)."""
     state = session.connection
     if state.observation is None:
         if state.last_compare is None or now - state.last_compare >= HELD_READ_SECONDS:
@@ -131,7 +132,7 @@ def held_tick(session, cache, now: float) -> None:
         if exc.code == "LIVE_ACCOUNT_NOT_FLAT":
             held_verdict(session, snapshot)
         return
-    if state.phantom_ns is None and owned(cache.positions_open, session.manifest):
+    if state.phantom_ns is None and (owned(cache.positions_open, session.manifest) or session.submitted):
         state.phantom_ns = snapshot["observed_ns"]
         for order in owned(cache.orders, session.manifest):
             if not order.is_closed:

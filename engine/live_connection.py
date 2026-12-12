@@ -412,11 +412,14 @@ def phantom(session, cache, snapshot: dict) -> bool:
     return bool(owned(cache.positions_open, session.manifest))
 
 
-def venue_flat_exit(session, snapshot: dict) -> None:
+def venue_flat_exit(session, cache, snapshot: dict) -> None:
     """End the run as a reconciliation that finds the whole account flat does (engine.live venue_flat): nothing is
     sent, since a close of a position Binance no longer holds can only be rejected; the read is the record, and the
-    next run starts from a fresh native identity."""
+    next run starts from a fresh native identity. Each position of the run the cache still holds open is journalled
+    `venue_closed` (Binance holds none of it), as the STOP path journals a leg closed outside the run (#5248)."""
     observation = keep(session.output, "final-account", snapshot)
+    for position in owned(cache.positions_open, session.manifest):
+        session.event("venue_closed", strict=False, position_id=str(position.id), native=str(position.quantity), venue="0")
     session.venue_flat = True
     session.event("venue_flat", strict=False, observation=observation, native_positions=True)
     session.begin_stop("venue_flat")
@@ -606,7 +609,7 @@ def judge(session, cache, snapshot: dict) -> None:
         # flight explains that, and native reconciliation had its cycle. The run ends there (venue_flat_exit).
         if state.phantom_ns is not None and \
                 snapshot["observed_ns"] - state.phantom_ns >= (COMPARE_SPACING_SECONDS - 1) * 1_000_000_000:
-            venue_flat_exit(session, snapshot)
+            venue_flat_exit(session, cache, snapshot)
             return
         if state.phantom_ns is None:
             state.phantom_ns = snapshot["observed_ns"]
