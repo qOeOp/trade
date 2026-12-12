@@ -748,6 +748,32 @@ class HistoryRunTests(unittest.TestCase):
                                         "WHERE t.purpose = 'history' AND r.trial_id IS NULL"),
                         "the rerun's trial opened before the close and stays without a run")
 
+    def test_a_research_replay_running_while_its_line_closes_stores_no_run(self):
+        """#5299: a research trial opened before the line's closing began may still run when the line closes; its run
+        would join the closed line's participants."""
+        world = self.world
+        line = world.line["line"]
+        registration, (first, late) = registered_grid(world, ["first", "late"])
+        entry.run(world.profile, world.market, MARKET_DAY, first, None, RUNNER_ARGV, registration=registration)
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])  # the fake market: 2025-11 to 2026-03
+        execute = entry.execute
+
+        def close_during_replay(*args, **kwargs):
+            execute(*args, **kwargs)
+            with patch.object(entry, "execute", execute), \
+                    patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
+                history.run_history(world.profile, world.market, MARKET_DAY, line)
+            lines.close_line(world.profile, line, b"closed while a research replay runs", lambda _: days)
+
+        before = world.conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id "
+                                 "WHERE t.purpose = 'research'")
+        with patch.object(entry, "execute", close_during_replay):
+            caught = refused(entry.run, world.profile, world.market, MARKET_DAY, late, None, RUNNER_ARGV,
+                             registration=registration)
+        self.assertEqual(caught.code, "LINE_ENDED")
+        self.assertEqual(world.conn.rows("SELECT COUNT(*) FROM run r JOIN trial t ON t.trial_id = r.trial_id "
+                                         "WHERE t.purpose = 'research'"), before, "no research run after the close")
+
     def test_veto_years_not_replayed_yet_leave_the_verdict_undecided(self):
         """Gemini audit 2026-11-22: with a passed control and holdout and no veto year replayed, the holdout alone
         decided and a Live run took the candidate; with one year of three, that year alone."""

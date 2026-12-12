@@ -201,7 +201,7 @@ METRIC_ERRORS = (ValueError, ArithmeticError, KeyError, TypeError, IndexError)  
 
 def _run_trial(conn: db.LedgerConnection, trial_id: int, require_new: bool) -> dict:
     """The trial a run is stored for; `require_new` (called in the run's own write): RUN_ALREADY_INGESTED once it has
-    a run, LINE_ENDED for a history trial whose line was closed meanwhile (#5299), so a closed line's evidence never
+    a run, LINE_ENDED for a trial whose line was closed meanwhile (#5299), so a closed line's evidence never
     changes. Any write committed meanwhile, the line's close included, makes the write rerun on the new head."""
     trial = conn.one("SELECT trial_id, purpose, source_sha256, line_id, op_id FROM trial WHERE trial_id = %s",
                      (trial_id,))
@@ -212,12 +212,12 @@ def _run_trial(conn: db.LedgerConnection, trial_id: int, require_new: bool) -> d
                                               "working copy", expected=" | ".join(RUN_PURPOSES))
     if require_new and conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):
         raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run", missing=(str(trial_id),))
-    if require_new and trial["purpose"] == "history":
+    if require_new:
         closed = conn.one("SELECT l.name FROM line_close c JOIN research_line l ON l.line_id = c.line_id "
                           "WHERE c.line_id = %s", (trial["line_id"],))
         if closed is not None:
-            raise refuse("LINE_ENDED", f"{closed['name']} was closed while history trial {trial_id} ran; its run "
-                                       "is not stored", missing=(closed["name"],))
+            raise refuse("LINE_ENDED", f"{closed['name']} was closed while trial {trial_id} ran; its run is not "
+                                       "stored", missing=(closed["name"],))
     return trial
 
 
