@@ -11,9 +11,14 @@ with `docker run` or `python -m engine.run` directly.
 | `config.py` | The runtime contract, the fixed account, arguments, window parsing, the effective configuration, the runtime source identity, `--describe` and the runner's refusal codes |
 | `load.py` | The hash-checked strategy source and its run identity, the exported market Catalogs, universe membership, the source's diagnostics, shared membership intersection, entry scopes and the lifecycle events rebuilt from the coverage receipt |
 | `run.py` | The streamed `BacktestEngine` run, replay input construction and importable dynamic classes, lifecycle episodes, the capital observer, its expected MARK count and findings, and the execution binding check |
+| `history.py` | The runner's warm-up at the trading start, one flow for replay, Paper and Live |
 | `warmup.py` | The `WARMUP` declaration, the history ranges and adjacency it requires, and the bars a replay derives for it |
+| `order_rules.py` | The order rules for replay, Paper and Live: a command that breaks one is not sent |
+| `protection.py` | Stop-loss coverage, one judgment for the research audit, Paper and Live |
+| `recovery.py` | The recovery check (`engine.run --recovery-check`): whether a source's Paper recovery reproduces its decisions |
 | `strategy.py` | Shared native allocation, callback/cache/clock evidence boundaries, subscription declarations and the process-local failure/source registry |
 | `fill.py` | The existing native fill-model factory shared by Replay and Sandbox |
+| `native_csv.py` | The CSV parsing contract for native reports inside the image and on the host, and the display line of their refusal reasons |
 | `report.py` | Native reports, `order_events.jsonl.gz`, `fill_volumes.csv`, the `exposures.csv.gz` writer and `summary.json` with its statistics |
 | `audit.py` | Independent audit of every run's native reports, submission timing, entry membership, stop protection and lifecycle terminations; its finding codes |
 | `audit_prices.py` | The audit's price checks: commissions at the receipt rate, fills within their market, stops within the account, open positions' final equity |

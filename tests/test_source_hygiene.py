@@ -17,10 +17,10 @@ from tests.test_package_layers import ISOLATED, RANK, ROOT, module_name, product
 
 
 MAX_LINES = 800
-# Product modules over MAX_LINES, each with the most lines it may have (measured 2026-11-28). Lower a cap when its
-# module shrinks and remove the entry once the module is under MAX_LINES; never raise one or add one: split instead.
+# Product modules over MAX_LINES, each capped at its length. A module that shrinks lowers its cap, and one under
+# MAX_LINES leaves the list; never raise a cap or add one: split instead.
 OVERSIZED = {
-    "engine/audit.py": 1099,
+    "engine/audit.py": 1077,
     "engine/run.py": 894,
     "ide/research_graph/serve.py": 1130,
     "ledger/metrics.py": 994,
@@ -125,8 +125,9 @@ class SourceHygieneTests(unittest.TestCase):
                    for _, path in product_files()}
         over = {path: length for path, length in lengths.items() if length > OVERSIZED.get(path, MAX_LINES)}
         self.assertEqual(over, {}, "split these modules: each is over its cap (OVERSIZED, else MAX_LINES)")
-        under = sorted(path for path in OVERSIZED if lengths.get(path, 0) <= MAX_LINES)
-        self.assertEqual(under, [], "these are under the limit now: remove them from OVERSIZED")
+        slack = {path: lengths.get(path, 0) for path, cap in OVERSIZED.items()
+                 if lengths.get(path, 0) < cap or cap <= MAX_LINES}
+        self.assertEqual(slack, {}, "these shrank: lower each cap to its length, or remove it under MAX_LINES")
 
     def test_every_top_level_definition_is_used(self):
         self.assertEqual(unused_definitions(), [], "delete these: nothing outside the tests uses them")
