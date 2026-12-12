@@ -11,7 +11,7 @@ function fixture() {
   const f = { runs: { [A]: [run('quality', A), run('ide-image', A)], [B]: [run('quality', B), run('ide-image', B)] },
     images: [run('ide-image', B), run('ide-image', A)], versions: { [A]: '0.4.4', [B]: '0.5.0' },
     staged: [{ revision: B, image: 'ide' }], releases: [], dispatches: [], sleeps: 0, onSleep() {},
-    assessed: [], admits: false, checks: {} };
+    assessed: [], admits: false, checks: {}, published: [], actor: 'someone' };
   const actions = {
     listWorkflowRunsForRepo() {},
     async listWorkflowRuns({ workflow_id, page }) {
@@ -36,14 +36,16 @@ function fixture() {
       return encode(JSON.stringify(f.staged[Number(ref.slice('staged-'.length))]));
     },
     async createRelease(args) { f.releases.push(args); },
+    async listReleases() { return { data: f.published }; },
   };
   f.github = { rest: { actions, checks, repos }, async paginate(method, args) {
     if (method === checks.listForRef) return f.checks[args.ref] ?? [];
     assert.equal(method, actions.listWorkflowRunsForRepo); return f.runs[args.head_sha] ?? [];
   } };
-  let clock = 0;
-  f.go = (merged = B, started = A) => release({ github: f.github, context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77 },
-    core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', now: () => clock,
+  let clock = Date.parse('2026-12-12T08:00:00Z');
+  f.go = (merged = B, started = A, emergency = '') => release({ github: f.github,
+    context: { repo: { owner: 'qOeOp', repo: 'trade' }, sha: started, runId: 77, actor: f.actor },
+    core: { info() {} }, version: '0.5.0', merged, notes: '- An entry.\n', emergency, now: () => clock,
     sleep: async () => { f.sleeps++; clock += 60 * 1000; f.onSleep(f); },
     assess: async (job, sha) => { f.assessed.push([sha, job.own]); return { revision: sha, image: f.admits ? 'ide' : null }; } });
   return f;
@@ -120,4 +122,25 @@ test('a commit main-ready withheld and then moved past is decided here, once its
   k.onSleep = (m) => { if (m.sleeps === 2) m.checks[B][0].status = 'completed'; };
   await k.go();
   assert.deepEqual([g.releases, k.assessed, k.sleeps, k.releases[0].target_commitish], [[], [[B, undefined]], 2, B]);
+});
+
+test('no second version on one UTC day, unless the owner states an emergency, whose reason the notes carry', async () => {
+  const today = [{ tag_name: 'v0.4.4', draft: false, published_at: '2026-12-12T00:30:00Z' }];
+  const f = fixture(); f.published = today;
+  await assert.rejects(f.go(), /v0.4.4 was released on this UTC day; release again after 00:00 UTC/);
+  const g = fixture(); g.published = today;
+  await assert.rejects(g.go(B, A, 'the release host cannot start Paper'), /Only the owner \(qoeop\) may start an emergency release, not someone/);
+  for (const h of [f, g]) assert.deepEqual([h.releases, h.dispatches], [[], []]);
+  const k = fixture(); k.published = today; k.actor = 'qOeOp';
+  await k.go(B, A, 'the release host cannot start Paper');
+  assert.equal(k.releases[0].body, '- An entry.\n\nEmergency release (the owner waived the one-version-a-day rule after v0.4.4): the release host cannot start Paper\n');
+  // With no version released that UTC day there is nothing to waive, and the notes claim no waiver.
+  const n = fixture(); n.actor = 'qOeOp';
+  await n.go(B, A, 'the release host cannot start Paper');
+  assert.equal(n.releases[0].body, '- An entry.\n');
+  // The day before, a draft or another tag shape does not count.
+  const m = fixture(); m.published = [{ tag_name: 'v0.4.4', draft: false, published_at: '2026-12-11T23:59:59Z' },
+    { tag_name: 'v0.5.0', draft: true, created_at: '2026-12-12T01:00:00Z' }, { tag_name: 'line/v0', published_at: '2026-12-12T01:00:00Z' }];
+  await m.go();
+  assert.equal(m.releases[0].body, '- An entry.\n');
 });

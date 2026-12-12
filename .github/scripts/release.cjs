@@ -6,6 +6,26 @@ const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const STAGING = 'main-ready';
 const ready = require('./release-ready.cjs');
 const MINUTE = 60 * 1000;
+// Only the owner may waive the release rules, each time with a reason the notes carry (the owner, 2026-12-12).
+const OWNER = 'qoeop';
+
+// The version tag released on the UTC day of `at`, or null: no two versions are released on one UTC day (the owner,
+// 2026-12-12, 「补丁版也过门槛、不同日连发」).
+async function releasedOn(github, repo, at) {
+  const day = new Date(at).toISOString().slice(0, 10);
+  const releases = (await github.rest.repos.listReleases({ ...repo, per_page: 30 })).data;
+  return releases.find((item) => /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(item.tag_name) && !item.draft
+    && (item.published_at ?? item.created_at)?.slice(0, 10) === day)?.tag_name ?? null;
+}
+
+// The rules a release must pass, or what the owner's emergency waives: the notes the release carries.
+async function admissible(github, repo, actor, emergency, notes, at) {
+  if (emergency.trim() && actor.toLowerCase() !== OWNER) throw Error(`Only the owner (${OWNER}) may start an emergency release, not ${actor}`);
+  const today = await releasedOn(github, repo, at);
+  if (!today) return notes;
+  if (!emergency.trim()) throw Error(`${today} was released on this UTC day; release again after 00:00 UTC`);
+  return `${notes.trimEnd()}\n\nEmergency release (the owner waived the one-version-a-day rule after ${today}): ${emergency.trim()}\n`;
+}
 
 const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
   (await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` })).data.status);
@@ -49,7 +69,7 @@ async function admitted(github, repo, sha, before) {
   return false;
 }
 
-module.exports = async function release({ github, context, core, version, merged, notes,
+module.exports = async function release({ github, context, core, version, merged, notes, emergency = '',
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)), now = Date.now, minutes = 180, assess = ready.assess }) {
   const repo = context.repo;
   if (`${repo.owner}/${repo.repo}`.toLowerCase() !== 'qoeop/trade') throw Error('Unexpected repository');
@@ -82,8 +102,10 @@ module.exports = async function release({ github, context, core, version, merged
     }
     await wait(`${STAGING} to admit ${sha}`);
   }
+  const body = await admissible(github, repo, context.actor, emergency, notes, now());
   await github.rest.repos.createRelease({ ...repo, tag_name: `v${version}`, target_commitish: sha, name: `v${version}`,
-    body: notes, make_latest: 'true' });
+    body, make_latest: 'true' });
   await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });
   core.info(`Released v${version} on ${sha}; release-ready admits it to deploy-ready`);
 };
+module.exports.admissible = admissible;
