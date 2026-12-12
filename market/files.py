@@ -161,7 +161,7 @@ class Written:
     """A file written beside its place (`write_file`), and its place's (inode, mtime) when the import read it."""
     relative: str
     temporary: str
-    stamp: tuple[int, int] | None
+    stamp: tuple[int, int, int] | None
 
 
 @dataclass
@@ -172,7 +172,7 @@ class Market:
     role: str
     locked: bool = False
     pending: dict[str, Written] = field(default_factory=dict, repr=False)  # written, not yet placed: an import reads them
-    seen: dict[str, tuple[int, int] | None] = field(default_factory=dict, repr=False)  # read under the import lock
+    seen: dict[str, tuple[int, int, int] | None] = field(default_factory=dict, repr=False)  # read under the import lock
 
     @property
     def empty(self) -> bool:
@@ -200,12 +200,15 @@ def _sync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def _stamp(path: Path) -> tuple[int, int] | None:
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """A file's change stamp. The kernel sets ctime to now on every write, rename and attribute change, and no call
+    sets it back: a file replaced or rewritten since has another. Not st_ino: Docker Desktop's bind mounts renumber an
+    unchanged file (#5337)."""
     try:
         found = path.stat()
     except FileNotFoundError:
         return None
-    return found.st_ino, found.st_mtime_ns
+    return found.st_ctime_ns, found.st_mtime_ns, found.st_size
 
 
 def file_bytes(market: Market, entry: DataFile) -> pa.Buffer:

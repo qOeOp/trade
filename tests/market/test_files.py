@@ -329,9 +329,11 @@ class Refusals(Directory):
         market = self.importer()
         with files.lock(market):
             list(files.read_table(market, None, "quote"))
+            before = target.stat()
             copy = target.with_name("copy")
-            shutil.copy(target, copy)
+            shutil.copy2(target, copy)  # the same bytes, size and mtime: only the replacement's ctime tells
             os.replace(copy, target)
+            self.assertEqual((target.stat().st_mtime_ns, target.stat().st_size), (before.st_mtime_ns, before.st_size))
             written = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN + 1])])
             with self.refusal("CONCURRENT_IMPORT"):
                 files.place(market, [written])
