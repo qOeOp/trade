@@ -702,6 +702,8 @@ class MainTests(unittest.TestCase):
                     self.assertEqual(docker.open, {7: 2})
                     up = docker.calls.index(next(call for call in docker.calls if call[0] == "compose" and "up" in call))
                     self.assertLess(docker.drained, up, "the lifecycle lock is taken and released before the move")
+                    self.assertLess(docker.calls.index(("pull", "--quiet", SERVICE)), docker.drained,
+                                    "the images are pulled before the check, so the move follows it within seconds")
                     self.assertEqual(docker.barrier_command[:2] + docker.barrier_command[-4:],
                                      ["docker", "run", "-m", "paper.release", "barrier", "--ledger=paper"])
                 else:

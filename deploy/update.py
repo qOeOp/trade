@@ -580,6 +580,11 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         found, how = ({}, "pending") if pending else cutover.assess(running, args.check)
         # A new data generation ends the open runs (Cutover.seal_paper); otherwise they keep running when they can.
         kept = bool(busy) and not comparing and how != "cutover"
+        if kept and not args.check:
+            # Pulled first, so the move follows the check below within seconds: nothing holds a new start back (no
+            # write barrier on a workstation), and the compose pull after the writes finds the images here.
+            for image in values.values():
+                docker("pull", "--quiet", image)
         why = kept_running(docker, how, values["TRADE_RUNTIME_IMAGE"], None if args.check else profiles(
             cutover.user, Path(data))) if kept else None
         if why is not None and not args.check:
@@ -630,7 +635,8 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     containers = run_containers(docker) if kept else {}
     docker(*base, "up", "-d")
     now = run_containers(docker) if kept else {}
-    changed = sorted(name for name, identity in containers.items() if now.get(name) != identity)
+    # One gone is a run that ended meanwhile (its seal removes it); compose never removes a container not its own.
+    changed = sorted(name for name, identity in containers.items() if now.get(name) not in (None, identity))
     if changed:
         raise RuntimeError(f"Paper run containers changed during the update: {', '.join(changed)}; see the Paper page")
     after, wanted = services(docker), hashes(docker, base)
