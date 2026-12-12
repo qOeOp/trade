@@ -14,10 +14,6 @@ stays in the ledger. Replays are deterministic, so a failure of the strategy's o
 image and configuration all equal those of an invalid run that ran to its end and judged the strategy is skipped and
 reported (`skipped`, _unchanged); it still runs once any of them differs or the invalid run did not settle or never
 judged (interrupted, a host failure, a stage that did not start).
-A segment whose inputs two sources' runs failed on (_Holds: the same export and the same audit finding the inputs
-made, _signatures) is
-held for the other participants: not replayed, and reported with that reason (`held`) until a rerun on another
-export or one that passes lifts it; a held pair has no run, so `line close` still refuses the line.
 
 Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
 `reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
@@ -44,11 +40,10 @@ import math
 import re
 import subprocess
 import sys
-from pathlib import Path
 import threading
 
 from ledger import db, evidence, execution, lines, metrics, strategies, trials
-from market import lifecycle, notices
+from market import notices
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, seams
 from report import history as report_history, measures
@@ -250,90 +245,6 @@ class _Exports:
                 registration_inputs.cleanup(self.held.pop(key, None))
 
 
-# Audit findings (engine.audit.FINDINGS) the inputs make whatever a strategy does: bars ending without a termination,
-# lifecycle receipts, counts or events that do not reconcile.
-INPUT_FINDINGS = frozenset({
-    "DATA_ENDS_WITHOUT_TERMINATION", "LIFECYCLE_COVERAGE_MISSING", "LIFECYCLE_COVERAGE_MISMATCH",
-    "LIFECYCLE_BUNDLE_MISSING", "LIFECYCLE_COUNT_MISMATCH", "LIFECYCLE_EVENT_INVALID", "LIFECYCLE_DUPLICATE_EVENT"})
-# Findings of a position or order a strategy left open at a termination, or an order after one: the inputs' only when
-# no notice announced it, so the export derived it from where the data ends (_derived); before a noticed one the
-# strategy should have left.
-TERMINATION_FINDINGS = frozenset({"POSITION_OPEN_AT_TERMINATION", "ORDER_OPEN_AT_TERMINATION", "LATE_ORDER_EVENT"})
-# The findings whose detail starts with the contract they are about.
-NAMES_CONTRACT = TERMINATION_FINDINGS | {"DATA_ENDS_WITHOUT_TERMINATION"}
-
-
-def _signatures(reasons) -> set[tuple[str, str | None]]:
-    """(finding code, contract or None) of each audit finding among a run's failure reasons the inputs may have made:
-    INPUT_FINDINGS and TERMINATION_FINDINGS, the latter the inputs' only on a contract _derived holds. The sealed
-    finding is "<code>: <detail>" (engine.audit.finding), its detail starting with the contract for NAMES_CONTRACT."""
-    found = set()
-    for item in reasons or ():
-        locator = item.get("locator") if isinstance(item, dict) and item.get("code") == "AUDIT_FINDINGS" else None
-        if isinstance(locator, str) and ": " in locator:
-            code, detail = locator.split(": ", 1)
-            if code in INPUT_FINDINGS or code in TERMINATION_FINDINGS:
-                found.add((code, (detail.split() or [""])[0].rstrip(":") if code in NAMES_CONTRACT else None))
-    return found
-
-
-def _derived(exported: dict) -> frozenset[str]:
-    """The contracts of an export (registration.inputs.market_inputs) whose termination no notice announced: a piece
-    whose lifecycle episode cites no source (market.derived_episode) and ends. Read from the export's receipts, which
-    its export_sha256 covers (registration.inputs.export_fingerprint), not from the audit's words, which runtimes
-    before #4569 do not write (#4666)."""
-    found = set()
-    for symbol in exported["symbols"]:
-        receipt = json.loads((Path(exported["root"]) / symbol / registration_inputs.RECEIPT).read_text(encoding="utf-8"))
-        for piece in receipt.get("pieces") or ():
-            episode = piece.get("episode") if isinstance(piece, dict) else None
-            if (isinstance(episode, dict) and episode.get("sources") == []
-                    and lifecycle.termination(episode) is not None):
-                found.add(str(piece.get("instrument_id")))
-    return frozenset(found)
-
-
-class _Holds:
-    """What the line's history runs show of each export (#4552, 「都授权」 2026-12-05): a segment's export holds
-    when the latest history runs of two sources on it (the same export_sha256) are invalid on the same finding the
-    inputs made (_signatures, a termination finding only on a contract the export derived: _derived) of the same
-    contract; a participant with no failing run there is then held on it, not replayed, since
-    its run would meet the inputs every participant shares. A source's later run on the export replaces what its
-    earlier one showed, so a rerun that passes there lifts the hold, and another export (another market day or
-    exporter) is never held by this one."""
-
-    def __init__(self, rows: list[dict]):
-        self.lock = threading.Lock()
-        self.seen: dict[str, dict[str, tuple[int, set]]] = {}  # export -> source -> (trial, signatures)
-        for row in rows:  # in trial order: the latest run of a source on an export is the last
-            if row["status"] is not None:
-                self.record(row["export_sha256"], row["source_sha256"], row["trial_id"],
-                            _signatures(db.json_column(row["failure_reasons"])) if row["status"] == "invalid" else set())
-
-    def record(self, export: str, source: str, trial_id: int, signatures: set) -> None:
-        with self.lock:
-            self.seen.setdefault(export, {})[source] = (trial_id, signatures)
-
-    def held(self, export: str, source: str, derived: frozenset[str]) -> dict | None:
-        """Why `source` is held on `export`, whose derived terminations are `derived` (_derived), None when it is not."""
-        with self.lock:
-            runs = {other: (trial_id, {(code, contract) for code, contract in signatures
-                                       if code not in TERMINATION_FINDINGS or contract in derived})
-                    for other, (trial_id, signatures) in self.seen.get(export, {}).items()}
-        if source in runs and runs[source][1]:
-            return None  # its own run failed there: it reruns (or not) as any invalid segment does
-        found: dict[tuple, dict[str, int]] = {}
-        for other, (trial_id, signatures) in runs.items():
-            for signature in signatures:
-                found.setdefault(signature, {})[other] = trial_id
-        shared = sorted((signature, by) for signature, by in found.items() if len(by) >= 2)
-        if not shared:
-            return None
-        (code, contract), by = shared[0]
-        return {"reason": "SHARED_INPUT_FAILURE", "export_sha256": export, "finding": code, "contract": contract,
-                "history_trial_ids": sorted(by.values())}
-
-
 # Failure reasons of a replay that judged the strategy: the audit's findings on its reports, a runtime failure it
 # recorded, a runner refusal. A replay that never got that far (a Docker client exiting 125-127, a stage killed for
 # memory, reports missing) shows none of them, whatever its outcome reads, and may end otherwise next time.
@@ -361,10 +272,9 @@ def _unchanged(item: dict, stored: dict, replaced: dict | None, export: str, eff
 
 
 def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
-             exports: _Exports, holds: _Holds, stages: _Stages, memory: int) -> dict:
+             exports: _Exports, stages: _Stages, memory: int) -> dict:
     """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
-    stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it,
-    unless `holds` holds it on that export (then `held` gives why). Its lifecycle bundle is the one _lifecycle loads
+    stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it. Its lifecycle bundle is the one _lifecycle loads
     at `market_day`; the trial's input identity and runner arguments name that bundle."""
     window = item["window"]
     with db.connect(ledger, "reader") as conn:
@@ -389,10 +299,6 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
-        held = holds.held(export, item["source_sha256"], _derived(exported))
-        if held is not None:
-            return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
-                    "held": held}
         unchanged = _unchanged(item, stored, replaced, export, effective)
         if unchanged is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
@@ -403,8 +309,6 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     finally:
         if own:
             registration_inputs.cleanup(exported)
-    holds.record(export, item["source_sha256"], sealed["trial_id"],
-                 _signatures(sealed["failure_reasons"]) if sealed["status"] == "invalid" else set())
     return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
 
@@ -420,16 +324,14 @@ def _outcome(future: Future) -> str:
     if error is not None:
         return f"failed ({error.code})" if isinstance(error, Refusal) else f"failed ({type(error).__name__})"
     result = future.result()
-    return ("held" if "held" in result else "skipped" if "skipped" in result
-            else f"{result['status']} as {result['history_trial_id']}")
+    return "skipped" if "skipped" in result else f"{result['status']} as {result['history_trial_id']}"
 
 
 def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, limit: int | None = None,
                 memory: Callable[[], tuple[int, int]] | None = None) -> dict:
     """Run the segments of `line`'s closing history test that have no history run, then once more those whose
     latest history run is invalid, at most `limit` runs in all, several at once as `memory` (default
-    `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the
-    segments held on inputs two sources' runs failed on (`held`, with the reason: _Holds), the invalid ones not
+    `engine_memory`) has room for their reservations; returns what ran in that order (`replaces`: the invalid history trial a rerun supersedes, else None), the invalid ones not
     replayed since their rerun could not change (`skipped`, with the reason: _unchanged), the
     segments left without a run (`left`) and with an invalid run not replayed this time (`invalid_left`), and the
     participants left out for want of economic evidence. Without `at` it runs at the line's own market day (#4549:
@@ -462,10 +364,6 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
         coverages = _coverages(conn, chosen)
         needs = _needs(conn, chosen, covered["members"], coverages) if chosen else []
         planned = [_planned_key(conn, item, market_day, coverages[item["trial_id"]]) for item in chosen]
-        holds = _Holds(conn.dicts(
-            "SELECT t.trial_id, t.source_sha256, t.export_sha256, r.status, r.failure_reasons FROM trial t "
-            "LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
-            "ORDER BY t.trial_id", (record["line_id"],)))
     ran = []
     if chosen:
         _progress(f"{record['name']} at {market_day}: {len(chosen)} of {len(todo)} segments to replay")
@@ -492,7 +390,7 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
                             not running or sum(needs[index] for index in running.values()) + needs[queue[0]] <= room)):
                         index = queue.pop(0)
                         attempt = pool.submit(_segment, ledger, market, market_day, record["line_id"], chosen[index],
-                                              planned[index], exports, holds, stages, needs[index])
+                                              planned[index], exports, stages, needs[index])
                         slots[index], running[attempt] = attempt, index
                         _progress(f"started {chosen[index]['label']} of {chosen[index]['trial_id']}")
                     if not running:
@@ -524,8 +422,8 @@ def run_history(ledger: db.LedgerProfile, market, at: str | None, line: str, lim
     else:
         rest = todo
     return {"line": record["name"], "market_day": market_day,
-            "ran": [item for item in ran if "held" not in item and "skipped" not in item],
-            "held": [item for item in ran if "held" in item], "skipped": [item for item in ran if "skipped" in item],
+            "ran": [item for item in ran if "skipped" not in item],
+            "skipped": [item for item in ran if "skipped" in item],
             "left": sum(item["done"] is None for item in rest),
             "invalid_left": sum(item["done"] is not None for item in rest),
             "participants": len({item["source_sha256"] for item in plan}), "without_economic_evidence": without,
