@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from cli import research_commands
 from ledger import admin, execution, lines, strategies
+from market import lifecycle as market_lifecycle
 from registration import precheck
 from replay import entry, history, seams as replay_seams
 from report import graph, history as report_history, measures, runs, single, status
@@ -1118,6 +1119,18 @@ class ConcurrentHistoryTests(unittest.TestCase):
         """#5297 (「按主方案实现」 2026-12-12, replacing the #4552 hold): when every participant's run of a segment fails
         on the same input finding, each still replays and seals its invalid run, so the line closes on them."""
         world = self.world("history-shared-failure", returns=([0.002, -0.001], [0.003, -0.001], [0.001, 0.0]))
+        export = world.market.export_catalogs
+        # The export derives the contract's termination from where its data ends, as the removed hold required.
+        episode = market_lifecycle.derived_episode("AAAUSDT", "AAAUSDT-PERP.BINANCE", 1786752000 * 10**9)
+
+        def ending(*args, **kwargs):
+            done = export(*args, **kwargs)
+            receipt = done["receipts"].get("AAAUSDT")
+            if receipt is not None:
+                receipt["pieces"][0]["episode"] = episode
+                (Path(done["root"]) / "AAAUSDT" / "export.json").write_text(json.dumps(receipt))
+            return done
+        self.enterContext(patch.object(world.market, "export_catalogs", ending))
         line = world.line["line"]
         world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
                           "findings": ["POSITION_OPEN_AT_TERMINATION: AAAUSDT-PERP.BINANCE position P-1 (S-1, A-1) "
@@ -1126,6 +1139,9 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual((len(first["ran"]), first["left"]), (9, 0), "three participants by three segments ran")
         self.assertNotIn("held", first)
         self.assertTrue(all(item["status"] == "invalid" for item in first["ran"]))
+        again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        self.assertEqual((again["ran"], [item["skipped"]["reason"] for item in again["skipped"]]),
+                         ([], ["RERUN_UNCHANGED"] * 9), "the same export repeats nothing")
         closed = lines.close_line(world.profile, line, b"summary", lambda _: (date(2025, 11, 1), date(2026, 4, 1),
                                                                                MARKET_DAYS[2]))
         self.assertEqual(closed["line"], line)
