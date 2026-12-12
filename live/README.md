@@ -354,7 +354,9 @@ native cancel each through the run's registered identity (`entry_cancel_requeste
 raises is `entry_cancel_failed`), repeated every 5 seconds while the order stays open. An entry order still at
 Binance in a read begun after that (the cancel was lost or refused, or the native cache does not hold the order, so
 nothing could be sent) is reported with `entries_kept`. The check tells; it does not act: a held start places no stop
-and closes nothing, and the drawdown brake does not run while it holds. The Live page and Telegram say what the
+and closes nothing, and the drawdown brake does not run while it holds. It journals each instance's native order and
+position events as a trading start does (issue 5250): an inherited stop that fills during the hold closes the position
+in the run's journal too. The Live page and Telegram say what the
 latest check found, a position with no stop in its own words.
 
 An order whose submission Binance's answer did not settle (the answer, its user-stream events and the queries for it
