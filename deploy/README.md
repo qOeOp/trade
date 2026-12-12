@@ -162,6 +162,12 @@ The ledger service, the paper daemon and the market import restart with Docker. 
 `service.json` has no socket is run this way: host commands reach it over TCP, and `ledger service stop`
 refuses it (`docker compose stop ledger`).
 
+A workstation running Paper must stay awake. In system sleep Docker's VM sleeps too, so every running run misses those
+minutes: each journals a `data_gap` per contract, its stops are not watched meanwhile, and nothing backfills the
+minutes afterwards (a production Mac lost 4 to 5 hours of a 209-contract pool's bars over one evening, #5291). On
+macOS keep it awake while runs run, by the Energy settings for a machine on power or with `caffeinate -s` (on power,
+lid open); a lid closed without an external display still sleeps.
+
 ## Image versions
 
 A deployment runs images by digest, so a pull cannot change what it runs. A tag only finds an image.
