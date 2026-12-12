@@ -1,0 +1,1 @@
+- Paper (fix): the recovery check at `paper start` no longer refuses a source that saves its shared state whole when a contract lists after the check's cut: the simulated recovery now builds every instance on the fresh module, as a new process does, not only those started by the cut (#5331).

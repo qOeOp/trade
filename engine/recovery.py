@@ -114,20 +114,21 @@ class Recovery(Cuts):
                    if history.STATES[str(instance._runner_inputs.strategy_id)]["done"]
                    and str(instance._runner_inputs.strategy_id) not in order_rules.WARMING]
         saved = [instance.save() for _, instance in started]
-        # An instance that has not started yet and warms at this T on its own (listed then) is not one of the recovered
-        # process's: the recovered ones start together without it (engine.history.begin), and it warms afterwards.
         ids = {str(inputs.strategy_id) for inputs, _ in started}
-        apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
-                 if strategy_id not in ids and other["at"] == at and not other["begun"]}
         runner, loaded = self.fresh(), list[Any]()
         instance: Any
+        # The new process builds every instance on its one module, those not started yet too; they keep their warm-up.
+        for instance in list[Any](strategy_runtime.STRATEGIES.values()):
+            if (strategy_id := str(instance._runner_inputs.strategy_id)) not in ids:
+                warming = history.STATES[strategy_id]
+                self._build(runner, instance._runner_inputs, instance)
+                history.STATES[strategy_id] = warming
+        # An instance that has not started yet and warms at this T on its own (listed then) is not one of the recovered
+        # process's: the recovered ones start together without it (engine.history.begin), and it warms afterwards.
+        apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
+                 if strategy_id not in ids and other["at"] == at and not other["begun"]}
         for (inputs, instance), state in zip(started, saved, strict=True):
-            built = runner(inputs)  # registers itself, as a new process's instance does
-            instance.__class__ = type(built)
-            fresh = dict(vars(built))
-            vars(instance).clear()
-            vars(instance).update(fresh)
-            strategy_runtime.STRATEGIES[inputs.instrument_id] = instance
+            self._build(runner, inputs, instance)
             contract = InstrumentId.from_str(inputs.instrument_id)
             instance._warming_setup(StrategyId(str(inputs.strategy_id)), contract, at, vars(runner)["_runner_warmup"],
                                     self.funding, settlements=warmup.funding_history(
@@ -142,6 +143,16 @@ class Recovery(Cuts):
         for instance in loaded:  # every on_start once all have loaded (engine.paper_session.Session.maybe_begin)
             history.Warming._warming_begin(instance)
         self.count += 1
+
+    @staticmethod
+    def _build(runner: type, inputs, instance) -> None:
+        """`instance`'s Python state and class replaced by those of a new instance of `runner`."""
+        built = runner(inputs)  # registers itself, as a new process's instance does
+        instance.__class__ = type(built)
+        fresh = dict(vars(built))
+        vars(instance).clear()
+        vars(instance).update(fresh)
+        strategy_runtime.STRATEGIES[inputs.instrument_id] = instance
 
     @staticmethod
     def _load(instance, state: dict, loaded: list) -> None:
