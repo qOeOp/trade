@@ -253,6 +253,7 @@ class Workstation(Fake):
         self.refusal = REFUSAL  # what the version's ledger check of an unread database prints
         self.open: dict[int, int] = {}  # the Paper controller's unsealed runs: how many more looks each stays open
         self.stops: list[int] = []  # the runs asked to stop
+        self.controller = True  # whether the Paper controller runs
         self.runtime = RUNTIME  # the runtime image the Paper controller starts new runs on
         self.starting, self.states = 0, ["running"]  # its listing: runs starting, each run's state
         self.listing: dict | None = None  # another listing answer
@@ -278,6 +279,8 @@ class Workstation(Fake):
             return json.dumps([{"Name": f"/{name}", "Id": f"{name}-{self.restart and self.started_up}",
                                 "RestartCount": 0, "State": {"Running": True, "StartedAt": "t", "OOMKilled": False}}
                                for name in args[2:]])
+        if args[:2] == ("inspect", "--format") and args[2] == "{{.State.Running}}":
+            return f"{str(self.controller).lower()}\n"
         if args[:2] == ("inspect", "--format") and args[2] == "{{json .Config.Cmd}}":
             return json.dumps(["python", "-m", "cli.main", "paper", "serve", f"--runtime={self.runtime}"])
         if args[:2] == ("exec", PAPER) and CONTROLLER_PROBE in args:
@@ -714,6 +717,19 @@ class MainTests(unittest.TestCase):
                     archive = next(index for index, call in enumerate(docker.calls)
                                    if generation.ARCHIVER_SCRIPT in call)
                     self.assertLess(stop, archive, "the runs are sealed before the archive")
+
+    def test_an_ended_run_with_no_runner_refuses_an_update_of_the_same_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            docker = Workstation(data, fill(data))
+            docker.line, docker.states = "v0.5", ["ended"]
+            before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
+            (data / ".env").write_text(before)
+            with self.assertRaisesRegex(RuntimeError, "Paper is not idle: a Paper operation is in progress"):
+                self.update(data, docker, DoltHub("data"))
+            self.assertIsNotNone(docker.drained, "the lifecycle lock is taken and released before the listing")
+            self.assertFalse([call for call in docker.calls if call[0] == "compose" and "up" in call])
+            self.assertEqual((data / ".env").read_text(), before)
 
     def test_runs_keep_running_only_on_the_runtime_with_no_paper_operation_and_untouched(self):
         busy = ("Paper runner trade-paper-7-runner",)
