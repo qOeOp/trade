@@ -1,0 +1,1 @@
+- Paper (fix): `engine.signals.supervise` blocks SIGINT and SIGTERM across its fork until the parent's forwarding handlers exist, so a stop that reaches a just-started Paper container is passed on to the runner instead of killing PID 1 and leaving the runner behind (#5316).

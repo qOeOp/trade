@@ -10,17 +10,21 @@ from pathlib import Path
 from engine.signals import MEMORY_LIMIT_EXIT
 
 # The runner under its parent (engine.signals.supervise), the cgroup's memory.events read from argv[1]; the runner
-# then does argv[2].
+# then does argv[2]. "stopped late" holds the parent between fork and its handlers, where a stop once killed it and left
+# the runner an orphan that never ended (it hung its module's run).
 SUPERVISED = """
-import os, signal, sys
+import os, signal, sys, time
 from pathlib import Path
 from engine import signals
 signals.MEMORY_EVENTS = Path(sys.argv[1])
+if sys.argv[2] == "stopped late":
+    fork = os.fork
+    os.fork = lambda: (pid := fork()) and (time.sleep(0.5) or pid)
 signals.supervise()
 if sys.argv[2] == "killed":
     os.kill(os.getpid(), signal.SIGKILL)
-if sys.argv[2] == "stopped":
-    print("ready", flush=True)
+if sys.argv[2].startswith("stopped"):
+    print(os.getpid(), flush=True)
     signal.sigwait([signal.SIGTERM])
     os._exit(7)
 os._exit(int(sys.argv[2]))
@@ -55,10 +59,12 @@ class SupervisedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             events = Path(tmp, "memory.events")
             events.write_text(f"low 0\nhigh 0\nmax 3\noom 1\noom_kill {oom_kills}\noom_group_kill 0\n")
+            # stderr is the test's own pipe, so a runner left behind cannot hold the module's output open
             with subprocess.Popen([sys.executable, "-c", SUPERVISED, str(events), then], stdout=subprocess.PIPE,
-                                  text=True) as process:
-                if then == "stopped":
-                    self.assertEqual(process.stdout.readline().strip(), "ready")
+                                  stderr=subprocess.PIPE, text=True) as process:
+                if then.startswith("stopped"):
+                    runner = int(process.stdout.readline())
+                    self.addCleanup(lambda: subprocess.run(["kill", "-9", str(runner)], capture_output=True))
                     process.send_signal(signal.SIGTERM)  # to the parent, as `docker stop` sends it to PID 1
                 return process.wait(timeout=20)
 
@@ -68,3 +74,4 @@ class SupervisedTests(unittest.TestCase):
         self.assertEqual(self.run_supervised(1, "3"), 3)  # the runner's own status is kept
         self.assertEqual(self.run_supervised(0, str(MEMORY_LIMIT_EXIT)), 1)  # only the parent says it
         self.assertEqual(self.run_supervised(0, "stopped"), 7)  # SIGTERM is passed on to the runner
+        self.assertEqual(self.run_supervised(0, "stopped late"), 7)  # also before the parent's handlers exist
