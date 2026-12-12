@@ -1,6 +1,6 @@
 """Runner arguments (`registration.runner_inputs`, `registration.container_runner_args`) and the product checkout's
-git gates (`registration.require_current` for research, `registration.require_fresh` for validation): what
-registration and replay do with the runner arguments and the product checkout they are given.
+git gate (`registration.require_current`): what registration and replay do with the runner arguments and the
+product checkout they are given.
 """
 
 from __future__ import annotations
@@ -112,23 +112,6 @@ def runner_inputs(runner_argv: list[str]) -> dict:
 
 def _git(root: Path, *argv: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *argv], capture_output=True, text=True, check=False, timeout=120)
-
-
-def require_fresh(root: Path) -> None:
-    """Validation: refuse unless the product checkout's HEAD contains origin's latest main commit; uncommitted
-    or untracked files in its work tree are not checked."""
-
-    def stale(why: str):
-        return refuse("STALE_CHECKOUT", why, missing=(str(root),))
-    inside = _git(root, "rev-parse", "--is-inside-work-tree")
-    if inside.returncode or inside.stdout.strip() != "true":
-        raise stale(f"{root} is not a git work tree")
-    listed = _git(root, "ls-remote", "origin", "refs/heads/main")
-    heads = [line.split()[0] for line in listed.stdout.splitlines() if line.strip()]
-    if listed.returncode or len(heads) != 1:
-        raise stale("the main commit of origin cannot be queried")
-    if _git(root, "merge-base", "--is-ancestor", heads[0], "HEAD").returncode:
-        raise stale(f"HEAD does not contain origin main {heads[0]}")
 
 
 def require_current(root: Path) -> None:

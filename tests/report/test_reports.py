@@ -520,7 +520,6 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((found["valid_research_runs"], found["diagnostic_only_research_runs"],
                           found["invalid_research_runs"], found["unfinished_research_attempts"]), (2, 1, 1, 0))
         self.assertGreater(found["trials"], found["research_attempts"], "prechecks and explorations count as trials")
-        self.assertEqual(found["validation"], {"registered": 0, "bound": 0, "unbound": 0, "unwitnessed": 0})
 
     def test_the_comparison_table_and_the_run_listing_give_the_reports_basket_alpha_and_beta(self):
         table = status.research_status(self.profile)["comparison"]["runs"]

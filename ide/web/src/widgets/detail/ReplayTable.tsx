@@ -21,10 +21,10 @@ const PLACEHOLDERS: Trial[] = [{ trial_id: 1, purpose: "research" }, { trial_id:
 /** Trial and Elig are as wide as their headers, so Trial starts under the section title and Elig sits a column
  *  gap after Sharpe. */
 const FIT = { trial: "w-[calc(5ch+1rem)]", elig: "w-[calc(4ch+1rem)]" };
-/** In a card too narrow for the six columns side by side (below 32.3em, 388px of 12px text, Validation would
- *  touch its return), a row takes two lines of three: what the trial is (Trial, Use, Elig) above its readings
+/** In a card too narrow for the six columns side by side (below 32.3em, 388px of 12px text, a ten-letter
+ *  purpose would touch its return), a row takes two lines of three: what the trial is (Trial, Use, Elig) above its readings
  *  (Annual return, Drawdown, Sharpe), every column right-aligned. The child numbers are the order of `cols`; the first
- *  two tracks are never narrower than 1234.56% and Validation. */
+ *  two tracks are never narrower than 1234.56% and a ten-letter purpose. */
 const STACK = [
   "@max-[32.3em]:[&_tr]:grid @max-[32.3em]:[&_tr]:grid-cols-[calc(8ch+--spacing(4))_minmax(calc(10ch+--spacing(4)),1fr)_1fr]",
   "@max-[32.3em]:[&_tr>*]:h-auto @max-[32.3em]:[&_tr>*]:w-auto @max-[32.3em]:[&_tr>*]:py-0.5 @max-[32.3em]:[&_tr>*]:content-center @max-[32.3em]:[&_tr>*]:text-right",
@@ -32,8 +32,8 @@ const STACK = [
   "@max-[32.3em]:[&_tr>:is(:nth-child(1),:nth-child(2),:nth-child(6))]:border-b-0 @max-[32.3em]:[&_tr>:is(:nth-child(1),:nth-child(2),:nth-child(6))]:pb-0",
 ].join(" ");
 /** A version's trials: purpose, readings against the targets, and whether each kept its evidence. On the
- *  Runs page the replay its backtest draws is selected; on any page a sealed run with evidence (research,
- *  validation or history) shows its backtest there, and a precheck or explore replay says why it cannot. The trial number and every reading align right, the
+ *  Runs page the replay its backtest draws is selected; on any page a sealed run with evidence (research
+ *  or history) shows its backtest there, and a precheck or explore replay says why it cannot. The trial number and every reading align right, the
  *  purpose left (right too on two lines). */
 export function ReplayTable({ trials, targets, loading = false }: { trials: Trial[]; targets: Targets | null; loading?: boolean }) {
   // A cell's function is its component: a new one each render would rebuild every cell.

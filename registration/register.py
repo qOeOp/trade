@@ -284,7 +284,7 @@ def _check_grid(conn: db.LedgerConnection, grid: list[str]) -> tuple[list[dict],
 
 def _sealing_review_scope(conn: db.LedgerConnection, trial_id: int) -> dict:
     """The source reviews fixed when a run was sealed: the precheck review its registration cited for its source
-    (a validation run cites none)."""
+    (a history run cites none)."""
     return {"review_ids": [review for (review,) in conn.rows(
         "SELECT g.source_review_id FROM trial t JOIN registration_grid_point g ON g.registration_id = "
         "t.research_registration_id AND g.source_sha256 = t.source_sha256 WHERE t.trial_id = %s", (trial_id,))]}

@@ -1,4 +1,4 @@
-"""Trials (`ledger.open_trial`) and the sealed runs of research and validation trials (`ledger.ingest_run`,
+"""Trials (`ledger.open_trial`) and the sealed runs of research and history trials (`ledger.ingest_run`,
 `ledger.ingest_capture_refusal`, `ledger.reseal_reading`).
 
 Every replay writes one trial row before its container starts: purpose, the executed source's content
@@ -7,8 +7,7 @@ coverage receipt's bytes (market day, universe rule, lifecycle bundle, export co
 configuration, execution mode, starting balance, instruments), never taken from the caller. The row, its
 instruments and start bundle, and the registration checks (the injected binder, so the ledger never imports
 registration code) land in one transaction and one commit; any refusal rolls all of them back and no
-container may start. While a validation registration has no trial, no other trial of its candidate may
-trade inside its window.
+container may start.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ from shared.errors import Refusal
 from shared.refusals import refuse
 
 
-PURPOSES = ("explore", "precheck", "research", "validation", "history")
+PURPOSES = ("explore", "precheck", "research", "history")
 UNBOUND = ("explore", "precheck")
 EPOCH = datetime(1970, 1, 1)
 MINUTE_NS = 60 * 10**9
@@ -42,12 +41,12 @@ COVERED_CONFIG_KEYS = ("market_day", "universe_sha256")
 # Keys the trial row holds as its window and instruments; a precheck may differ from its registration in them.
 CONFIG_SET_ASIDE = frozenset(("start", "trade_start", "end", "symbols"))
 
-# Checks a research or validation trial against its registration before the row is written, inside the
-# trial's transaction, and returns the registration columns of the row (line_id, research_registration_id or
-# validation_registration_id). It is given the row's other values, with `instruments` and `input_coverage` (the
+# Checks a research or history trial against its registration or line before the row is written, inside the
+# trial's transaction, and returns the registration columns of the row (line_id, research_registration_id). It
+# is given the row's other values, with `instruments` and `input_coverage` (the
 # parsed coverage receipt).
 Binder = Callable[[db.LedgerConnection, Mapping], Mapping]
-BOUND_COLUMNS = frozenset(("line_id", "research_registration_id", "validation_registration_id"))
+BOUND_COLUMNS = frozenset(("line_id", "research_registration_id"))
 
 
 def utc(ns: int) -> datetime:
@@ -108,19 +107,6 @@ def execution_identity(receipt: bytes) -> dict:
             "starting_balance": balance, "instruments": sorted(set(symbols))}
 
 
-def _require_unreserved(conn: db.LedgerConnection, source_sha256: str, trade_start: datetime,
-                        trade_end: datetime, own: int | None) -> None:
-    """Refuse a trial trading inside the window of a validation registration of its source that has no trial
-    (`own`: the registration this trial runs)."""
-    reserved = conn.rows("SELECT v.registration_id FROM validation_registration v WHERE v.source_sha256 = %s AND "
-                         "v.window_start < %s AND %s < v.window_end AND NOT v.registration_id <=> %s AND NOT EXISTS "
-                         "(SELECT 1 FROM trial b WHERE b.validation_registration_id = v.registration_id) "
-                         "ORDER BY v.registration_id", (source_sha256, trade_end, trade_start, own))
-    if reserved:
-        raise refuse("OUT_OF_SAMPLE_RESERVED", f"the trading window overlaps the unbound validation registration "
-                                               f"{reserved[0][0]} of this source", missing=(str(reserved[0][0]),))
-
-
 def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runtime_identity: Mapping,
                input_coverage: bytes, window: Mapping, start_context: Mapping, binder: Binder | None = None) -> dict:
     """Write the trial row, its instruments and start bundle and run the registration checks as one write;
@@ -129,7 +115,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     `runtime_identity`: image_ref, image_digest, platform, runtime_contract, build_revision and `inspection`
     (the probe report). `input_coverage`: the coverage receipt bytes. `window`: start, trade_start, end in UTC
     nanoseconds. `start_context`: argv (the runner's, container paths only), workdir, source_bytes. The binder
-    of a research or validation trial gives its line and registration (Binder). Inside the caller's write the
+    of a research or history trial gives its line and registration (Binder). Inside the caller's write the
     trial joins it; otherwise this call commits it.
     """
     if purpose not in PURPOSES:
@@ -195,8 +181,6 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
             c.many("INSERT INTO trial_instrument (trial_id, symbol) VALUES (%s, %s)",
                    [(trial_id, symbol) for symbol in columns["instruments"]])
         bundle = execution.start_bundle(c, trial_id, input_coverage, source)
-        _require_unreserved(c, source_sha256, row["trade_start"], row["trade_end"],
-                            bound.get("validation_registration_id"))
         return {"trial_id": trial_id, "start_bundle": bundle}
 
     def replay(c, row):
@@ -208,7 +192,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
     return {**written["record"], "replayed": written["replayed"], "ledger_commit": written["commit"]}
 
 
-RUN_PURPOSES = ("research", "validation", "history")
+RUN_PURPOSES = ("research", "history")
 SEALED_REPORTS = (metrics.SUMMARY, *metrics.REPORT_FILES.values())
 # Refusals of the coverage check that come from what the runner wrote: they make the run invalid.
 CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", *coverage.LIFECYCLE_REFUSALS})
@@ -296,8 +280,7 @@ def _sealed_report(capture: Mapping, trial_id: int, files: Mapping[str, bytes],
 
 
 def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_identity: Mapping, *,
-               host_reasons: list[dict] | tuple = (), checkout: Path | None = None,
-               admit: Callable[[db.LedgerConnection, int], None] | None = None) -> dict:
+               host_reasons: list[dict] | tuple = (), checkout: Path | None = None) -> dict:
     """Store one sealed replay as a run in one write; returns {trial_id, status, failure_reasons}.
 
     Only the trial's original capture decides: its stages, outcome, audit result, runtime failures,
@@ -308,8 +291,6 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
     they only add reasons. The effective configuration and its hash come from the start receipt's
     sealed coverage receipt (`engine.config.config_sha256`), never from the caller. `checkout` is the
     product checkout whose HEAD names the metrics code (default: this repository).
-    `admit` is called inside the write after the run's rows, with the trial, and refuses a run that may not be
-    stored (registration.validation.require_unretried, a layer above).
     """
     workdir = Path(workdir)
     trial = _run_trial(conn, trial_id, require_new=False)  # a retry of the same write replays below
@@ -380,8 +361,6 @@ def ingest_run(conn: db.LedgerConnection, trial_id: int, workdir: Path, input_id
                          row["ts_closed_ns"], row["realized_pnl"], row["commissions"], row["funding"],
                          row["open_unrealized"], row["plan_tag"], row["closing_order_type"], row["closing_order_tag"])
                         for row in cycle_rows])
-        if admit is not None:
-            admit(c, trial_id)
         return {"trial_id": trial_id, "status": status, "failure_reasons": reasons}
 
     written = db.write(conn, "ingest_run", payload, "run", insert, lambda c, row: run_record(row),
@@ -393,12 +372,10 @@ RESEAL = "reseal"  # the write kind of a reseal: db.write commits it as `reseal:
 
 
 def reseal_reading(conn: db.LedgerConnection, trial_id: int, reproduction_id: int, workdir: Path,
-                   capture: Mapping, checkout: Path | None,
-                   admit: Callable[[db.LedgerConnection, int], None]) -> dict:
+                   capture: Mapping, checkout: Path | None) -> dict:
     """Replace the reading of the passed run `trial_id` with the report the current metrics code (`checkout`'s HEAD)
     computes from the verified files of its reproduction `reproduction_id` in `workdir`, in one `reseal:<op_id>`
-    commit; a reading the current code computes alike is left as it is. `admit` is called inside the write
-    after the update, with the trial, and refuses a reading that may not be stored (as in ingest_run). Returns
+    commit; a reading the current code computes alike is left as it is. Returns
     {product_commit, previous_product_commit, resealed, ledger_commit[, op_id]}."""
     files = _verified_files(execution.read_capture(conn, reproduction_id), reproduction_id, workdir)
     reasons, sealed = _sealed_report(capture, trial_id, files, checkout)
@@ -419,7 +396,6 @@ def reseal_reading(conn: db.LedgerConnection, trial_id: int, reproduction_id: in
     def update(c, op_id):
         c.rows("UPDATE run_reading SET report = %s, product_commit = %s, op_id = %s WHERE trial_id = %s",
                (db.canonical_json(report), revision, op_id, trial_id))
-        admit(c, trial_id)
         return {"trial_id": trial_id}
 
     written = db.write(conn, RESEAL, payload, "run_reading", update, attempts=db.WRITE_ATTEMPTS)
@@ -433,17 +409,8 @@ def run_record(row: Mapping) -> dict:
             "failure_reasons": (db.json_column(reasons)) or []}
 
 
-def latest_research(conn: db.LedgerConnection, source_sha256: str) -> int | None:
-    """The trial of the latest passed research run of a source, by seal order (run.sealed_seq: the ledger head
-    when it was sealed), not trial launch order or wall-clock ties."""
-    found = conn.rows("SELECT r.trial_id FROM run r JOIN trial t ON t.trial_id = r.trial_id WHERE t.purpose = "
-                      "'research' AND t.source_sha256 = %s AND r.status = 'passed' ORDER BY r.sealed_seq DESC "
-                      "LIMIT 1", (source_sha256,))
-    return found[0][0] if found else None
-
-
 def ingest_capture_refusal(conn: db.LedgerConnection, trial_id: int, workdir: Path, host_error: Mapping) -> None:
-    """Store a research or validation replay whose capture was refused for size: its recovery material
+    """Store a sealed replay (research or history) whose capture was refused for size: its recovery material
     and an invalid run (failure reason EXECUTION_CAPTURE_LIMIT) in one write, so the trial is spent.
 
     The recovery material is no evidence and its trial can never be sealed or pass afterwards.

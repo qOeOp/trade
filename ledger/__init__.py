@@ -3,6 +3,5 @@ one module per kind of record or administration task, the compose service, its f
 read-only mirror among them (service, first_run, replica).
 
 The research-chain chapters and database pages state the rules; `ledger.<name>` in them is the
-function `<name>` in this package. Functions are not re-exported here: `ledger.witness` is both a
-module and a function.
+function `<name>` in this package. Functions are not re-exported here.
 """

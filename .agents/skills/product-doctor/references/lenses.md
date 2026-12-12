@@ -8,7 +8,7 @@ running, cut short and at a limit.
 ## Correctness
 
 - **results** [market]: a read-only invariant scan over every contract of the active market.
-- **flow** [single pool quotes metrics trades validation]: research end to end on a temporary ledger and market,
+- **flow** [single pool quotes metrics trades]: research end to end on a temporary ledger and market,
   `line select` to `line close` (also on quote execution and a strategy reading metrics), then Paper and `paper compare` (a pool candidate also started on its last replay's contracts and on
   `--universe pool`), then Live's research-side refusals, short windows, no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.

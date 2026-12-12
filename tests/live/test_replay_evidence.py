@@ -121,8 +121,7 @@ class ReplayEvidenceTests(LiveFixture):
 
 
     def test_preparation_needs_a_candidate_its_closing_history_test_passed(self):
-        """20261120-06 (user 2026-11-21): the check validation registration makes (report.history.require_unfalsified),
-        read at the research commit, before the replay evidence."""
+        """20261120-06 (user 2026-11-21): report.history.require_unfalsified, read at the research commit, before the replay evidence."""
         self.explore()  # replay evidence that would back the run
         with patch.object(runs.admission, "unfalsified", UNFALSIFIED):
             self.assertEqual(self.refused("untested"), "LIVE_HISTORY_UNDECIDED", "the line has no history trial")

@@ -1,5 +1,5 @@
 """The read-time views that facts recorded after sealing must not bend: a retry after a later source
-review, each out-of-sample member's own design, and a run whose records no longer verify. One
+review and a run whose records no longer verify. One
 throwaway ledger whose lineage is base, a and b (both children of base) and ab and sibling (both
 children of a); the tests run in order and the later ones tamper with it. Never the active ledger."""
 
@@ -12,7 +12,7 @@ from unittest.mock import patch
 from ledger import db, metrics, problems, strategies
 from registration import availability, precheck, register, seams as registration_seams
 from replay import entry
-from report import candidates, comparison, measures, runs, seams, single, status
+from report import candidates, comparison, seams, single, status
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, duty_line, source
 from tests.registration.world import OUTCOMES, RUNNER_ARGV, capture
 from tests.replay.world import ReplayWorld
@@ -87,10 +87,6 @@ class IntegrityTests(unittest.TestCase):
         self.world = self.__class__.world
         self.profile = self.world.profile
 
-    def series(self, name: str) -> list[float]:
-        with db.read_as_of(self.profile) as conn:
-            return [value for _, value, _ in measures.run_facts(conn, self.runs[name]["trial_id"])["returns"]]
-
     def test_1_a_source_review_recorded_after_sealing_does_not_make_a_passed_attempt_retryable(self):
         trial_id = self.world.open_precheck(BASE)
         capture(self.world.conn, trial_id, BASE)
@@ -115,30 +111,6 @@ class IntegrityTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def out_of_sample(self, name: str, design: dict, op: str, bind: bool) -> int:
-        """Tampering: an out-of-sample registration of `name`'s candidate on the window its research run
-        traded, registered before that window; with `bind`, that run stands in for its validation replay."""
-        trial_id = self.runs[name]["trial_id"]
-        window = "(SELECT trade_start FROM trial WHERE trial_id = %s), window_end = (SELECT trade_end FROM trial WHERE trial_id = %s)"
-        statements = [
-            (f"INSERT INTO comparison_design ({', '.join(register.DESIGN_KEYS)}) VALUES "
-             f"({', '.join(['%s'] * len(register.DESIGN_KEYS))})", tuple(design[key] for key in register.DESIGN_KEYS)),
-            ("INSERT INTO validation_registration (source_sha256, market_day, universe_rule, window_start, window_end, "
-             "comparison_design_id, retry_of, op_id, created_at) SELECT source_sha256, market_day, universe_rule, "
-             "'2100-01-01', '2100-02-01', LAST_INSERT_ID(), NULL, %s, UTC_TIMESTAMP(6) FROM trial WHERE trial_id = %s",
-             (op, trial_id)),
-            (f"UPDATE validation_registration SET created_at = '2000-01-01', window_start = {window} WHERE op_id = %s",
-             (trial_id, trial_id, op))]
-        if bind:
-            statements.append(("UPDATE trial SET purpose = 'validation', research_registration_id = NULL, "
-                               "validation_registration_id = (SELECT registration_id FROM validation_registration "
-                               "WHERE op_id = %s) WHERE trial_id = %s", (op, trial_id)))
-        self.admin_sql(*statements, (f"CALL DOLT_COMMIT('-a', '-m', 'tamper: out-of-sample registration {op}', "
-                                     "'--skip-verification')", None))
-        (registration_id,), = self.world.service.sql(
-            self.profile, "SELECT registration_id FROM validation_registration WHERE op_id = %s", (op,))
-        return registration_id
-
     @contextlib.contextmanager
     def reads(self):
         """The trial IDs of the runs read from the ledger inside the block (metrics.load_runs, which load_run reads
@@ -162,57 +134,6 @@ class IntegrityTests(unittest.TestCase):
         with self.reads() as loads:
             comparison.compare(self.profile, self.registrations["ab"], trial_id)
         self.assertEqual(sorted(loads), sorted([trial_id, control]))
-
-    def test_2_each_out_of_sample_member_is_tested_by_its_own_registered_design(self):
-        registered = self.world.plan(self.registrations["a"])["comparison"]
-        designs = [{**registered, "seed": 3}, {**registered, "seed": 29, "block_days": 3}]
-        first = self.out_of_sample("a", designs[0], "v:a", bind=True)
-        self.out_of_sample("b", designs[1], "v:b", bind=True)
-        with self.reads() as loads:
-            found = comparison.validation_report(self.profile, first)
-        self.assertEqual(sorted(loads), sorted({*loads}), "each bound run is read once")
-        with db.read_as_of(self.profile) as conn:
-            run_limits = runs.report_of(conn, self.runs["a"]["trial_id"])["limitations"]
-        self.assertTrue(run_limits)
-        self.assertEqual([item for item in run_limits if item not in found["limitations"]], [],
-                         "the bound run's sealed and availability limitations")
-        members = {member["candidate"]: member for member in found["family"]["members"]}
-        own = comparison.single(self.series("b"), designs[1], 2)["p_one_sided"]
-        borrowed = comparison.single(self.series("b"), designs[0], 2)["p_one_sided"]
-        self.assertNotEqual(own, borrowed, "the fixture designs give different p values")
-        self.assertEqual(members[self.refs["b"]]["p_one_sided"], own)
-        self.assertEqual(members[self.refs["a"]]["p_one_sided"], found["single"]["p_one_sided"])
-        self.assertEqual(found["single"]["design"], designs[0])
-        # a complete family: Holm over its two observed p values, nothing provisional
-        self.assertEqual((found["family"]["size"], found["family"]["provisional"], found["family"]["missing_p"]),
-                         (2, False, []))
-        self.assertEqual([members[self.refs[name]]["p_holm"] for name in ("a", "b")],
-                         comparison.holm([members[self.refs[name]]["p_one_sided"] for name in ("a", "b")]))
-        self.assertFalse(any(item.startswith("FAMILY_PROVISIONAL") for item in found["limitations"]))
-
-    def test_2b_a_family_with_missing_p_is_corrected_over_its_registered_size_and_read_provisional(self):
-        """A third registration of the same window that nothing binds, and a member whose bootstrap
-        gives no p: the one observed p = 0.02 is corrected with m = 3 to 0.06, the family reads
-        provisional and the limitation names the two members without a p."""
-        self.out_of_sample("ab", self.world.plan(self.registrations["a"])["comparison"], "v:ab", bind=False)
-        ids = {op: registration_id for registration_id, op in self.world.service.sql(
-            self.profile, "SELECT registration_id, op_id FROM validation_registration WHERE op_id IN ('v:a', 'v:b', "
-                          "'v:ab')")}
-        real, observed = comparison.single, self.series("a")
-
-        def one_observed(values, design, family_size):
-            return {**real(values, design, family_size), "p_one_sided": 0.02 if values == observed else None}
-
-        with patch.object(comparison, "single", one_observed):
-            found = comparison.validation_report(self.profile, ids["v:a"])
-        family = found["family"]
-        members = {member["registration_id"]: member for member in family["members"]}
-        self.assertEqual((family["size"], family["provisional"], family["missing_p"]),
-                         (3, True, [ids["v:b"], ids["v:ab"]]))
-        self.assertEqual((members[ids["v:a"]]["p_one_sided"], members[ids["v:a"]]["p_holm"]), (0.02, 0.06))
-        self.assertEqual([(members[ids[op]]["p_one_sided"], members[ids[op]]["p_holm"]) for op in ("v:b", "v:ab")],
-                         [(None, None), (None, None)])
-        self.assertEqual(family["interval_coverage"], 1 - found["single"]["design"]["alpha"] / 3)
 
     def test_3_a_run_whose_records_do_not_verify_does_not_stop_the_lists_and_counts(self):
         trial_id = self.runs["sibling"]["trial_id"]

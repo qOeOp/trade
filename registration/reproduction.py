@@ -96,7 +96,7 @@ def differing_tables(fingerprint: Mapping, recorded: Mapping) -> list[str]:
                   if (fingerprint[table] or {}).get("sha256") != (recorded[table] or {}).get("sha256"))
 
 
-ANCHORS = ("precheck", "research", "validation", "history")  # the purposes a reproduction can reproduce
+ANCHORS = ("precheck", "research", "history")  # the purposes a reproduction can reproduce
 
 
 def matcher(conn: db.LedgerConnection, trial_ids: Collection[int] | None = None) -> Callable[[int, int], bool]:

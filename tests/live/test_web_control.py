@@ -1,7 +1,6 @@
 """Private HTTP -> fixed CLI integration with fake credentials and no venue or Docker calls."""
 
 from contextlib import ExitStack, redirect_stderr
-from datetime import datetime
 import hashlib
 import http.client
 import io
@@ -172,7 +171,6 @@ class LiveWebControlTests(unittest.TestCase):
         stack.enter_context(patch("market.universe.selection", side_effect=lambda market, at, symbols, now: (
             "c", {**self.MEMBERSHIP, "membership": {symbol: self.MEMBERSHIP["membership"].get(symbol, [])
                                                     for symbol in symbols}}, symbols)))
-        stack.enter_context(patch("registration.validation.candidate_registrations", return_value=[]))
         stack.enter_context(patch("engine.load.load_strategy"))
         stack.enter_context(patch("live.runs.read_universe"))
         stack.enter_context(patch.object(runs.image, "resolve", return_value=identity))
@@ -613,19 +611,3 @@ class LiveWebControlTests(unittest.TestCase):
             with serve.listener(self.config, self.config_file):
                 self.fail("second listener accepted")
         self.assertEqual(self.config.socket.stat().st_ino, inode)
-
-    def test_review_registration_datetimes_survive_direct_http_read(self):
-        original = {"research_at": "a" * 32, "validations": [
-            {"registration_id": 1, "window_start": datetime(2026, 1, 1),
-             "window_end": datetime(2026, 2, 1), "status": "unbound"}]}
-        with patch.object(control.runs, "read_manifest", return_value=(self.root, {})), \
-                patch.object(control, "_profile", return_value=object()), \
-                patch.object(control.runs, "review", return_value=original):
-            review = control._review(self.config, self.root, "example")
-        with patch.object(serve, "read", return_value={"review": review}):
-            status, body = self.call("GET", "/api/live/runs/example")
-        self.assertEqual(status, 200)
-        row = body["data"]["review"]["validations"][0]
-        self.assertEqual(row["window_start"], "2026-01-01T00:00:00")
-        self.assertEqual(row["window_end"], "2026-02-01T00:00:00")
-

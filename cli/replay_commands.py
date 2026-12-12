@@ -36,8 +36,7 @@ def replay_run(args):
     from replay import entry
     profile = research_profile(args)
     found = entry.run(profile, profiles.market(args.market), args.market_day, args.candidate, args.runtime,
-                      list(args.runner_argv), args.registration, args.validation,
-                      Path(args.output) if args.output else None)
+                      list(args.runner_argv), args.registration, Path(args.output) if args.output else None)
     return found, 0 if found.get("status") == "passed" else 1
 
 
@@ -73,7 +72,7 @@ COMMANDS = [
         "metrics_note, next_actions; exit 0 even when invalid",
         "ENTRY_CLASS_INVALID; NOT_TEMPORARY_PATH, PATH_EXISTS (--output); RUNTIME_UNAVAILABLE; UNIVERSE_EMPTY; "
         "WINDOW_OUTSIDE_DEVELOPMENT (the trading window leaves --line's development period); LINE_UNKNOWN, "
-        "LINE_ENDED; OUT_OF_SAMPLE_RESERVED (the window overlaps an unbound validation registration of this source); "
+        "LINE_ENDED; "
         "RUNNER_OPTION_RESERVED; RUNTIME_NOT_CI_BUILT (the image is no CI build of this repository; any branch's "
         "passes)"),
          LEDGER, MARKET, MARKET_DAY,
@@ -97,8 +96,7 @@ COMMANDS = [
         "NOT_TEMPORARY_PATH, PATH_EXISTS; UNIVERSE_EMPTY; "
         "WINDOW_OUTSIDE_DEVELOPMENT (outside --line's development period, or without --line outside the period a "
         "line opened today would get or inside an open line's holdout); LINE_HISTORY_SHORT (without --line: no line "
-        "could open on the instruments); LINE_UNKNOWN, LINE_ENDED; "
-        "OUT_OF_SAMPLE_RESERVED"),
+        "could open on the instruments); LINE_UNKNOWN, LINE_ENDED"),
          LEDGER, MARKET, market_day(required=True), CANDIDATE,
          RUNTIME,
          option("--line", help="the open research line whose development period the trading window lies in; without "
@@ -111,32 +109,28 @@ COMMANDS = [
                 "cited with matching execution identity; other prior replays can still expose the source. A precheck "
                 "that failed before any market data reached a strategy (in loading or reading inputs, or because no "
                 "contract's warm-up or lifecycle gave it a strategy instance) is no exposure."),
-    command(replay_run, "replay", "run", "a sealed research or validation replay (runner arguments as registered)", (
+    command(replay_run, "replay", "run", "a sealed research replay (runner arguments as registered)", (
         "the candidate and the registration (writer, head); the market at --market-day (default: the research "
         "registration's market day, else head), exported fresh; the runtime image (default: the research "
         "registration's); "
-        "the checkout's HEAD (with --validation it must contain origin/main)",
-        "the trial naming its research or validation registration, its start receipt and execution capture, one "
+        "the checkout's HEAD",
+        "the trial naming its research registration, its start receipt and execution capture, one "
         "run row and, when passed, its reading, daily returns and cycles; a "
         "working directory under /tmp, removed once stored unless it is the new --output directory, kept as the "
         "run's native report cache (kept and named on stderr after a failure)",
         "purpose, strategy, trial_id, status, failure_reasons, image_ref, ledger_commit, path (with --output); "
         "exit 1 unless passed",
-        "REGISTRATION_REQUIRED (not exactly one of --registration, --validation); REGISTRATION_UNKNOWN; "
+        "REGISTRATION_UNKNOWN; "
         "EXECUTION_MISMATCH (window, instruments, image, config or inputs differ from the registration); "
         "SOURCE_MISMATCH (the candidate is not in the grid); SOURCE_PRECHECK_REQUIRED, SOURCE_PRECHECK_FAILED; "
-        "GRID_ALREADY_ATTEMPTED; REGISTRATION_TOO_LATE; STALE_CHECKOUT (research: HEAD is not the fetched "
-        "origin/main or the work tree is not clean; validation: HEAD lacks the remote's main); "
-        "validation: RUNTIME_NOT_MAIN, "
-        "REGISTRATION_CONSUMED, WINDOW_MISMATCH, RETRY_NOT_ALLOWED (a retry was registered before this run was "
-        "stored); LINE_ENDED (the registration's line is closed, or, for a "
-        "research run, its closing has begun: it has a history trial); "
+        "GRID_ALREADY_ATTEMPTED; STALE_CHECKOUT (HEAD is not the fetched "
+        "origin/main or the work tree is not clean); LINE_ENDED (the registration's line is closed, or its "
+        "closing has begun: it has a history trial); "
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
          CANDIDATE,
          option("--runtime", help=RUNTIME_HELP + " (default: the research registration's image, else the main tag)"),
-         option("--registration", type=int, help="research registration ID (or --validation)"),
-         option("--validation", type=int, help="validation registration ID (or --registration)"),
+         option("--registration", required=True, type=int, help="research registration ID"),
          option("--output", help="new directory under the temporary root that keeps the run's native reports as a "
                                  "cache (read with replay report --directory)"),
          runner=True,
@@ -201,7 +195,7 @@ COMMANDS = [
         "image), REPRODUCTION_CONFIG_DIFFERS: nothing written; REPRODUCTION_MISMATCH (fingerprints or sealed facts "
         "differ): the trial is written; RUNTIME_NOT_MAIN; UNKNOWN_RUN, "
         "UNKNOWN_CANDIDATE; NOT_TEMPORARY_PATH, "
-        "PATH_EXISTS; OUT_OF_SAMPLE_RESERVED"), LEDGER, MARKET,
+        "PATH_EXISTS"), LEDGER, MARKET,
          option("--trial-id", required=True, type=int, help="original trial holding a result or precheck"), OUTPUT,
          option("--image", help="replay on this CI image of main instead (a run after a product update); default: "
                                 "the newest image the run reached, else its own"),
@@ -220,8 +214,7 @@ COMMANDS = [
         "the reading is unchanged), ledger_commit, op_id",
         "RUN_NOT_PASSED (no passed run with a reading); REPRODUCTION_MISMATCH (any fingerprint table differs, also "
         "on another image): the reproduction trial is written, the reading is not; REPORT_UNREADABLE (the current "
-        "metrics code cannot read the reproduction); RETRY_NOT_ALLOWED (a validation attempt already retried would "
-        "count with the new reading): the reproduction trial is written, the reading is not; replay reproduce's refusals"), LEDGER, MARKET,
+        "metrics code cannot read the reproduction); replay reproduce's refusals"), LEDGER, MARKET,
          option("--trial-id", required=True, type=int, help="the passed run whose reading to replace"), OUTPUT,
          option("--image", help="as replay reproduce --image"),
          epilog="Runs replay reproduce, which records an explore trial. Only when every native report equals the "

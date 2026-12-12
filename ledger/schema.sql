@@ -100,7 +100,7 @@ CREATE TABLE line_target (
   CHECK (annual_return > 0)
 );
 
--- A comparison method committed by a research or validation registration.
+-- A comparison method committed by a research registration.
 CREATE TABLE comparison_design (
   design_id INT AUTO_INCREMENT PRIMARY KEY,
   method VARCHAR(60) NOT NULL,
@@ -177,41 +177,16 @@ CREATE TABLE research_registration (
   CHECK (JSON_TYPE(body) = 'OBJECT')
 );
 
--- The out-of-sample registration of one candidate: its window lies after the registration, except for a
--- retry, which keeps the original's candidate, membership rule and window.
-CREATE TABLE validation_registration (
-  registration_id INT AUTO_INCREMENT PRIMARY KEY,
-  source_sha256 CHAR(64) NOT NULL,
-  market_day DATE NOT NULL,
-  universe_rule VARCHAR(60) NOT NULL,
-  window_start DATETIME(6) NOT NULL,
-  window_end DATETIME(6) NOT NULL,
-  comparison_design_id INT NOT NULL,
-  retry_of INT NULL,
-  op_id VARCHAR(160) NOT NULL UNIQUE,
-  created_at DATETIME(6) NOT NULL,
-  UNIQUE KEY validation_registration_identity (registration_id, source_sha256, universe_rule, window_start,
-                                               window_end),
-  FOREIGN KEY (source_sha256) REFERENCES candidate (source_sha256),
-  FOREIGN KEY (comparison_design_id) REFERENCES comparison_design (design_id),
-  FOREIGN KEY (retry_of, source_sha256, universe_rule, window_start, window_end)
-    REFERENCES validation_registration (registration_id, source_sha256, universe_rule, window_start, window_end),
-  CHECK (window_start < window_end),
-  CHECK (retry_of IS NULL OR retry_of < registration_id),
-  CHECK (retry_of IS NOT NULL OR window_start > created_at)
-);
-
 -- One row per replay attempt, written before its container starts. Its execution identity is derived by
 -- the writer from the image inspection and the coverage receipt, never taken from the caller.
 CREATE TABLE trial (
   trial_id INT AUTO_INCREMENT PRIMARY KEY,
-  purpose ENUM('explore', 'precheck', 'research', 'validation', 'history') NOT NULL,
+  purpose ENUM('explore', 'precheck', 'research', 'history') NOT NULL,
   source_sha256 CHAR(64) NOT NULL,
   -- An explore source need not be published; every other purpose runs a candidate.
   candidate_sha256 CHAR(64) AS (IF(purpose = 'explore', NULL, source_sha256)) STORED NULL,
   line_id INT NULL,
   research_registration_id INT NULL,
-  validation_registration_id INT NULL,
   -- <repository>@sha256:<digest>; readers take the digest after the '@' (ledger.db.IMAGE_DIGEST)
   image_ref VARCHAR(300) NOT NULL,
   platform VARCHAR(40) NOT NULL,
@@ -234,19 +209,15 @@ CREATE TABLE trial (
   INDEX trial_line (line_id),
   UNIQUE KEY trial_review_target (trial_id, source_sha256, purpose),
   UNIQUE KEY trial_grid_point (research_registration_id, source_sha256),
-  UNIQUE KEY trial_validation (validation_registration_id),
   FOREIGN KEY (candidate_sha256) REFERENCES candidate (source_sha256),
   FOREIGN KEY (line_id) REFERENCES research_line (line_id),
   FOREIGN KEY (research_registration_id, line_id, image_ref, market_day, universe_rule, export_sha256,
                comparable_config_sha256)
     REFERENCES research_registration (registration_id, line_id, image_ref, market_day, universe_rule,
                                       export_sha256, comparable_config_sha256),
-  FOREIGN KEY (validation_registration_id, source_sha256, universe_rule, trade_start, trade_end)
-    REFERENCES validation_registration (registration_id, source_sha256, universe_rule, window_start, window_end),
   FOREIGN KEY (lifecycle_bundle) REFERENCES evidence_bundle (bundle),
   CHECK (purpose NOT IN ('research', 'history') OR line_id IS NOT NULL),
   CHECK ((purpose = 'research') = (research_registration_id IS NOT NULL)),
-  CHECK ((purpose = 'validation') = (validation_registration_id IS NOT NULL)),
   CHECK (input_start <= trade_start AND trade_start < trade_end),
   CHECK (JSON_TYPE(runner_argv) = 'ARRAY')
 );
@@ -267,7 +238,7 @@ CREATE TABLE source_review (
   trial_id INT NOT NULL,
   source_sha256 CHAR(64) NOT NULL,
   -- the trial's purpose type: a foreign key pairs equal column types
-  purpose ENUM('explore', 'precheck', 'research', 'validation', 'history') AS ('precheck') STORED NOT NULL,
+  purpose ENUM('explore', 'precheck', 'research', 'history') AS ('precheck') STORED NOT NULL,
   verdict ENUM('passed', 'failed') NOT NULL,
   api_status ENUM('passed', 'failed', 'unresolved') NOT NULL,
   api_note TEXT NOT NULL,
@@ -435,17 +406,6 @@ CREATE TABLE judgment_subject (
   CHECK (role = 'about' OR source_sha256 IS NOT NULL)
 );
 
--- RFC 3161 token of the commit that inserted a validation registration (ledger/witness.py); its time is the
--- token's genTime, verified offline against the pinned roots.
-CREATE TABLE witness (
-  commit_hash CHAR(32) PRIMARY KEY,
-  registration_id INT NOT NULL UNIQUE,
-  token LONGBLOB NOT NULL,
-  FOREIGN KEY (registration_id) REFERENCES validation_registration (registration_id),
-  CHECK (LENGTH(commit_hash) = 32),
-  CHECK (LENGTH(token) > 0)
-);
-
 -- Server time, never a client value or a commit date (`--date` can forge those).
 CREATE TRIGGER candidate_created BEFORE INSERT ON candidate FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER research_line_created BEFORE INSERT ON research_line FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
@@ -453,7 +413,6 @@ CREATE TRIGGER line_close_created BEFORE INSERT ON line_close FOR EACH ROW SET N
 CREATE TRIGGER line_target_created BEFORE INSERT ON line_target FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER evidence_bundle_created BEFORE INSERT ON evidence_bundle FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER research_registration_created BEFORE INSERT ON research_registration FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
-CREATE TRIGGER validation_registration_created BEFORE INSERT ON validation_registration FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER trial_created BEFORE INSERT ON trial FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER source_review_created BEFORE INSERT ON source_review FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER judgment_created BEFORE INSERT ON judgment FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);

@@ -1,4 +1,4 @@
-"""ledger: the research ledger's administration and reads (init, service, temp, sql, witness, review, export,
+"""ledger: the research ledger's administration and reads (init, service, temp, sql, review, export,
 publish, mirror, sync)."""
 
 from __future__ import annotations
@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cli.common import AT, LEDGER, command, option, research_profile
-from ledger import admin, control, db, sql, witness
+from ledger import admin, control, db, sql
 from ledger import publish as publication
 from shared import profiles
 from shared.refusals import refuse
@@ -62,14 +62,6 @@ def ledger_sync(args):
 
 def ledger_temp(args):
     return control.temp(args.root)
-
-
-def ledger_witness(args):
-    """Timestamp every out-of-sample registration commit that has none yet."""
-    with db.connect(research_profile(args), "writer") as conn:
-        synced = witness.sync_witness(conn, args.tsa_url)
-    found = {"checked": len(synced["witnessed"]) + synced["already"] + len(synced["failed"]), **synced}
-    return found, 1 if found["failed"] else 0
 
 
 def ledger_review(args):
@@ -192,24 +184,14 @@ COMMANDS = [
         "INTO OUTFILE, INTO DUMPFILE, LOAD_FILE or GET_LOCK); "
         "INVALID_REF, UNKNOWN_REF (--at); SQL_STATEMENT_FAILED (the server's error)"), LEDGER,
          option("query", help="one SELECT, SHOW, DESCRIBE, EXPLAIN, WITH, TABLE or VALUES statement"), AT),
-    command(ledger_witness, "ledger", "witness", "timestamp out-of-sample registrations without a witness", (
-        "out-of-sample registration commits and witness rows (writer); the pinned TSA roots",
-        "sends each unwitnessed registration commit's hash to the RFC 3161 authority and records the verified "
-        "token as one ledger commit each",
-        "checked, already, witnessed [{commit, registration_ids, stamped_at}], failed [{commit, reason, "
-        "registration_ids}]; exit 1 when any failed (an unreachable authority, or WITNESS_INVALID: a token does "
-        "not verify or its time is out of range; later commits are still tried and earlier tokens stay)",
-        "nothing"), LEDGER,
-         option("--tsa-url", help="the only RFC 3161 timestamp authority to ask (default: DigiCert, "
-                                  "then Sectigo when DigiCert grants no token)")),
     command(ledger_review, "ledger", "review", "the review at one exact version of the commits after --since", (
         "the ledger at --at (reader, which must hold no write privilege): the commits after --since (every commit "
-        "without it), their row changes, constraint checks, readings, witnesses, runs and captures; the backup's "
+        "without it), their row changes, constraint checks, readings, runs and captures; the backup's "
         "head, read through linked table files",
         "nothing",
         "at, since, commit, tables_checked, *_checked counts, history, ok, findings [{code, table, record_id, commit, "
-        "detail}] (a changed or removed commitment row, a reading replaced outside a reseal commit, a witness "
-        "commit that adds no registration of its own, a run whose stored facts differ from its capture; "
+        "detail}] (a changed or removed commitment row, a reading replaced outside a reseal commit, "
+        "a run whose stored facts differ from its capture; "
         "HISTORY_REWRITTEN when --since is no ancestor, and then every commit is checked), "
         "limitations (HISTORY_UNCHECKED without a backup); exit 1 when not ok",
         "LEDGER_PERMISSION (the reader holds a write privilege); INVALID_REF, UNKNOWN_REF (--at); backup "

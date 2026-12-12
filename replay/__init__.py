@@ -1,4 +1,4 @@
-"""The one replay entry (entry): explorations, prechecks, and sealed research and validation replays,
+"""The one replay entry (entry): explorations, prechecks, and sealed research and history replays,
 each with its trial and start receipt written before the container starts, the runner, the
 independent auditor and the semantic fingerprint run in one pinned image, the execution capture
 sealed whatever the outcome, and sealed replays stored as runs whose status the ledger derives from

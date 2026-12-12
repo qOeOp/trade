@@ -28,7 +28,7 @@ function PickedFrom({ counts, own }: { counts: NonNullable<SummaryWidget["trial_
   const independent = read.kind === "reading" || (read.kind === "ready" && read.newer) ? "How many independent trials the research runs amount to is being read."
     : found == null ? "How many independent trials the research runs amount to is not available."
     : `Correlated as they are, the research runs amount to ${found.toFixed(1)} independent trials.`;
-  return <>{`Research runs of every line on this line's contracts over an overlapping window, ${own} of them this line's (${counts.all_purpose_trials} trials with precheck, explore and validation, ${counts.trials_with_sweeps} with ${counts.sweep_variants} variants assessed offline); the more picked from, the more the best one is likely to overstate. ${independent}`}</>;
+  return <>{`Research runs of every line on this line's contracts over an overlapping window, ${own} of them this line's (${counts.all_purpose_trials} trials with precheck, explore and history, ${counts.trials_with_sweeps} with ${counts.sweep_variants} variants assessed offline); the more picked from, the more the best one is likely to overstate. ${independent}`}</>;
 }
 
 // The current recommendation's readout against the targets (or that it is ineligible now, CF-08), how many runs it was chosen from (the

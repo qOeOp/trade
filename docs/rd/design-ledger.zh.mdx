@@ -6,7 +6,7 @@
 
 ## 存什么，怎么存
 
-账本只存回放给不回来的东西（AGENTS.md）：决定与声明（登记、判断、源码审查、研究线、样本外登记）；不会重现的观察（失败日志、来源原件、时间戳令牌）；复现其余一切所需的最小身份（完整策略源码，每个独立策略一个 UTF-8 文件；运行时镜像摘要；市场日；配置与输入身份）；以及封存时算出的读数（审计与资格判定、指标、报告度量、周期、日收益）和原生报告的指纹。原生报告和其他回放产出都是缓存：重新生成到 `/tmp`，用语义报告比对去核对指纹。能从已存数据推出的值一律不存，读时现算。市场目录的规则另见[市场目录](#def-table-market_directory)。
+账本只存回放给不回来的东西（AGENTS.md）：决定与声明（登记、判断、源码审查、研究线）；不会重现的观察（失败日志、来源原件）；复现其余一切所需的最小身份（完整策略源码，每个独立策略一个 UTF-8 文件；运行时镜像摘要；市场日；配置与输入身份）；以及封存时算出的读数（审计与资格判定、指标、报告度量、周期、日收益）和原生报告的指纹。原生报告和其他回放产出都是缓存：重新生成到 `/tmp`，用语义报告比对去核对指纹。能从已存数据推出的值一律不存，读时现算。市场目录的规则另见[市场目录](#def-table-market_directory)。
 
 表分三层：
 
@@ -20,7 +20,7 @@
 
 CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不一样：写账号能在会话里关掉外键检查，所以外键挡的是产品代码的错误，`ledger review` 事后对新提交逐个外键查对不上的行（CONSTRAINT_VIOLATED）。
 
-<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design ||--o{ research_registration : design\n  comparison_design ||--o{ validation_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  validation_registration ||--o| trial : binds\n  candidate ||--o{ validation_registration : source\n  validation_registration ||--o{ validation_registration : retry_of\n  validation_registration ||--o| witness : stamped\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
+<Mermaid chart={"erDiagram\n  candidate ||--o{ candidate : parent\n  candidate ||--o{ research_line : start\n  research_line ||--o{ line_close : closes\n  research_line ||--o{ line_target : targets\n  line_target ||--o{ line_target : supersedes\n  research_line ||--o{ research_registration : registers\n  research_registration ||--o{ research_registration : retry_of\n  comparison_design ||--o{ research_registration : design\n  research_registration ||--o{ registration_grid_point : grid\n  candidate ||--o{ registration_grid_point : source\n  source_review ||--o{ registration_grid_point : review\n  trial ||--o{ source_review : precheck\n  candidate ||--o{ trial : source\n  research_line ||--o{ trial : line\n  research_registration ||--o{ trial : identity\n  registration_grid_point ||--o| trial : consumes\n  trial ||--o{ trial_instrument : instruments\n  trial ||--o| trial_capture : capture\n  trial_capture ||--o{ trial_file : files\n  trial ||--o{ evidence_bundle : bundles\n  evidence_bundle ||--o{ evidence : paths\n  evidence_content ||--o{ evidence : content\n  trial ||--o| run : seals\n  run ||--o| run_reading : reading\n  run ||--o{ run_return : returns\n  run ||--o{ run_cycle : cycles\n  research_line ||--o{ judgment : judgments\n  judgment ||--o{ judgment : supersedes\n  judgment ||--o{ judgment_subject : subjects\n"} />
 
 ## 候选与源码审查
 
@@ -30,7 +30,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 - 内容寻址：同一份字节再发布按 `op_id` 返回原记录；名字（`strategy_id`, `revision`）唯一。
 - 父版本用哈希指向，有父版本就必须写出差异，不能指向自己。
-- 非探索的试验、研究登记网格点、判断主体和样本外登记都用源码哈希指向候选。
+- 非探索的试验、研究登记网格点和判断主体都用源码哈希指向候选。
 
 ### `source_review` [#def-table-source_review]
 
@@ -62,7 +62,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 ### `comparison_design` [#def-table-comparison_design]
 
-比较方法：研究登记或样本外登记承诺的配对检验参数（块长、重抽样次数、种子、显著性水平、最小效应和理由）。事前定下，检验才不能事后挑参数。
+比较方法：研究登记承诺的配对检验参数（块长、重抽样次数、种子、显著性水平、最小效应和理由）。事前定下，检验才不能事后挑参数。
 
 - 与引用它的登记同一提交写入；参数范围由 CHECK 挡住，理由不能为空。
 
@@ -72,7 +72,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 - 执行身份由写入方从镜像检查和覆盖回执推出，不取调用方给的值。
 - 试验行、合约行和开始证据包同一提交写入后才启动容器。
-- 研究试验以复合外键对上登记的执行身份和一个网格点；样本外试验以复合外键对上登记的源码、范围规则和窗口，一次样本外登记只绑定一次试验。
+- 研究试验以复合外键对上登记的执行身份和一个网格点。
 - 探索和预检的交易窗口只能落在研究线开发期内（`WINDOW_OUTSIDE_DEVELOPMENT`）；保留期、开发期之前的历史和保留期之后只在关线时以 history 试验回放。
 - 工作目录只参与 `op_id` 的哈希，不存：换目录重跑是另一次试验。
 
@@ -93,7 +93,7 @@ CHECK、ENUM、主键和唯一键对写账号成立，绕不过去。外键不�
 
 ## 运行与读数
 
-研究、样本外和关线历史回放各封存一个运行。运行行、逐日收益和持仓周期是承诺，只追加；报告读数单独一张表，可以凭指纹重封替换。
+研究和关线历史回放各封存一个运行。运行行、逐日收益和持仓周期是承诺，只追加；报告读数单独一张表，可以凭指纹重封替换。
 
 ### `run` [#def-table-run]
 
@@ -169,22 +169,6 @@ Agent 判断：一条线上的推荐、优先级、解读或搜索暴露，基�
 
 判断主体：判断针对的候选、试验或研究登记，每行恰好一个，与判断同一提交写入。
 
-## 样本外登记与时间见证
-
-### `validation_registration` [#def-table-validation_registration]
-
-样本外登记：用户发起的一次性检验声明，存一个候选、范围规则、窗口和比较方法。窗口起点晚于登记时刻，执行只绑定一次。
-
-- 重试保持原登记的候选、范围规则和窗口，不受起点晚于登记的限制。
-- 样本外试验以复合外键对上本行的候选、范围规则和窗口；一次登记只绑定一次试验。
-
-### `witness` [#def-table-witness]
-
-时间见证：插入样本外登记的那个提交的 RFC 3161 时间戳凭证，证明登记早于窗口起点就已存在。时间取凭证的 genTime，按钉住的根证书离线核验；凭证不会重现，所以存。
-
-- 一次登记至多一个见证。
-- `ledger review` 报告见证的提交不是插入其登记的提交，或不在本分支历史里（WITNESS_UNBOUND）。
-
 ## 模式版本、写入协调与复核
 
 ### `ledger_schema` [#def-table-ledger_schema]
@@ -204,7 +188,6 @@ Dolt 为每张表自动维护的系统表：`dolt_diff_<table>` 给出两次提�
 - 承诺层出现非新增的行：ROW_CHANGED
 - `run_reading` 的改动不是重封提交，或重封提交同时写了承诺行：READING_REPLACED_OUTSIDE_RESEAL
 - 新增或改动的行对不上它的外键：CONSTRAINT_VIOLATED
-- 见证凭证盖章的提交不是插入其登记的提交：WITNESS_UNBOUND
 - 上次检查的提交或最新备份的头不在当前历史里：HISTORY_REWRITTEN；备份落后：BACKUP_BEHIND
 
 ## 读取入口与研究史 [#read-entry-points]
@@ -240,7 +223,7 @@ Dolt 为每张表自动维护的系统表：`dolt_diff_<table>` 给出两次提�
 - **达标**（`meets_targets`）：两者都通过；这次检验没有完整的否决年时只看保留期（`judged_on` 写明读了什么）。
 - **无法判定**：判定要用到的读数缺一个，`missing` 写明缺的是哪一段；这时若有对照运行、且已读出的否决段或保留期有一段不达标，合并结论就是不达标（`judged_on` 写那一段，缺的读数改变不了它），否则合并结论是空（三值“与”，#3895，用户 2026-11-29）。按市场当前的首日和最近完整日，检验计划里有可交易窗口、却还没有历史试验的否决年也算缺（`line history --limit` 或中途失败会留下这种段）；没有可交易窗口的段不算。保留期自己的结论照常给出，但通过不当作达标。保留期运行的终点早于计划保留期终点与市场当前最近完整日次日中较早的那个，这一格标 `cut`（截断），不读进结论，`missing` 记 `holdout`；只跑了保留期前一截就判达标，等于事后截短留出窗（20261122-20，用户 2026-11-22：「授权」）。
 
-这是证伪检验，不是样本外验证：按它挑候选，是在 `participants` 这些候选之中做选择，选择效应要算进去。保留期只是这条线没用过：同季度开的线共享同一段保留期，`holdout_prior_trials` 读出本账本里先前搜过它的计数试验；账本外的搜索读不到，由关线总结写明。样本外验证是用户另行发起的一次性检验（<Ref id="table:validation_registration" />）。
+这是证伪检验，不是样本外验证：按它挑候选，是在 `participants` 这些候选之中做选择，选择效应要算进去。保留期只是这条线没用过：同季度开的线共享同一段保留期，`holdout_prior_trials` 读出本账本里先前搜过它的计数试验；账本外的搜索读不到，由关线总结写明。
 
 ## Paper 库 [#paper-db]
 
@@ -341,4 +324,3 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 
 - 随 K 线导入写；这个月已有名单时，算出的须与已存行相同，否则 UNIVERSE_CHANGED。
 - 放到位前核对最新月份：成员在该月前一 UTC 日有带量的 LAST K 线、成员有条款、范围规则等于当前规则；任一失败 DATA_TESTS_FAILED。
-- 样本外绑定时在登记的市场日与本次市场日下逐行比对登记前各月名单。

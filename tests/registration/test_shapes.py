@@ -166,8 +166,8 @@ class ComparabilityTests(unittest.TestCase):
         execution = self.identity()
         run = {"trial_id": 1, "status": "passed", "purpose": "research", **execution}
         comparability.check_comparable(run, execution)
-        comparability.check_comparable({**run, "purpose": "validation"}, execution)
-        for changed in ({"status": "invalid"}, {"status": None}, {"purpose": "explore"}, {"purpose": "precheck"}):
+        for changed in ({"status": "invalid"}, {"status": None}, {"purpose": "explore"}, {"purpose": "precheck"},
+                        {"purpose": "history"}):
             with self.subTest(changed=changed):
                 self.assertEqual(refused(comparability.check_comparable, {**run, **changed}, execution).code,
                                  "RUN_NOT_PASSED")

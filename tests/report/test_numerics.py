@@ -1,5 +1,4 @@
-"""The report's numerical functions on hand-checkable fixtures: the paired and single bootstraps,
-Holm's correction, the regressions, the read-time measures and the one trade pairing algorithm."""
+"""The report's numerical functions on hand-checkable fixtures: the paired bootstrap, the regressions, the read-time measures and the one trade pairing algorithm."""
 
 from __future__ import annotations
 
@@ -166,48 +165,6 @@ class PairedTests(unittest.TestCase):
         self.assertEqual(refused(comparison.paired, [0.0] * 4, [0.0] * 4, {**DESIGN, "resamples": 10}, 1).code,
                          "REGISTRATION_INVALID")
         self.assertEqual(refused(comparison.paired, [0.0] * 4, [0.0] * 4, DESIGN, 0).code, "REGISTRATION_INVALID")
-
-
-class SingleAndHolmTests(unittest.TestCase):
-    def test_the_single_series_gives_the_mean_and_p_of_the_log_returns_and_the_headline_sharpe(self):
-        returns = [0.01, -0.005, 0.02, 0.0, -0.01, 0.015]
-        found = comparison.single(returns, DESIGN, 3)
-        logs = [math.log1p(value) for value in returns]
-        self.assertAlmostEqual(found["mean_daily_log"], sum(logs) / 6, places=15)
-        mean = sum(returns) / 6
-        deviation = math.sqrt(sum((value - mean) ** 2 for value in returns) / 5)
-        self.assertAlmostEqual(found["sharpe_365"], mean / deviation * math.sqrt(365), places=12)
-        self.assertEqual(found["interval_coverage"], 1 - 0.05 / 3)
-        self.assertTrue(0 < found["p_one_sided"] <= 1)
-        indices = comparison.block_indices(np.random.default_rng(DESIGN["seed"]), 6, DESIGN["block_days"],
-                                           DESIGN["resamples"])
-        resampled = np.asarray(returns)[indices]
-        ratios = resampled.mean(axis=1) / np.std(resampled, axis=1, ddof=1) * math.sqrt(365)
-        low, high = np.quantile(ratios, [0.05 / 3 / 2, 1 - 0.05 / 3 / 2])
-        sharpe = found["sharpe_365"]
-        self.assertIsNotNone(found["sharpe_interval"], "a varying series' resamples give the basic interval")
-        for value, wanted in zip(found["sharpe_interval"], (2 * sharpe - high, 2 * sharpe - low), strict=True):
-            self.assertAlmostEqual(value, float(wanted), places=9)
-        self.assertNotIn("A resample without variation leaves the Sharpe ratio interval empty", found["limitations"])
-        flat = comparison.single([0.01] * 6, DESIGN, 1)
-        self.assertEqual((flat["p_one_sided"], flat["sharpe_365"]), (None, None))
-        self.assertEqual(refused(comparison.single, [0.01] * 3, DESIGN, 1).code, "COMPARISON_UNAVAILABLE")
-        self.assertEqual(refused(comparison.single, [0.01] * 6, DESIGN, 0).code, "COMPARISON_UNAVAILABLE")
-
-    def test_holm_steps_down_keeps_the_order_and_caps_at_one(self):
-        self.assertEqual(comparison.holm([0.01, 0.04, 0.03]), [0.03, 0.06, 0.06])
-        self.assertEqual(comparison.holm([0.6, 0.2]), [0.6, 0.4])
-        self.assertEqual(comparison.holm([0.9, 0.8]), [1.0, 1.0])
-        # a registered family larger than the observed p values: each missing p counts as larger than every observed one
-        self.assertEqual(comparison.holm([0.02], 3), [0.06])
-        self.assertEqual(comparison.holm([0.04, 0.01], 4), [0.12, 0.04])
-        self.assertEqual(comparison.holm([0.6, 0.2], 2), comparison.holm([0.6, 0.2]))
-        for bad in ([], [1.2], [-0.1], [float("nan")]):
-            with self.subTest(bad=bad):
-                self.assertEqual(refused(comparison.holm, bad).code, "COMPARISON_UNAVAILABLE")
-        for family_size in (1, 2.0, True):
-            with self.subTest(family_size=family_size):
-                self.assertEqual(refused(comparison.holm, [0.1, 0.2], family_size).code, "COMPARISON_UNAVAILABLE")
 
 
 class RegressionTests(unittest.TestCase):

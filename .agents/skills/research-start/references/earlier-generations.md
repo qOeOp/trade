@@ -10,10 +10,10 @@ never a record, figure or source of this ledger. Read no more than below, and re
 - **No look-ahead.** The new line's holdout is the 8 quarters `line select --help` gives. Read an
   old line (`research_line`; this ledger's closed lines too) only if its `dev_end` is no later than that holdout's start, and of it only
   its research registrations' bodies and the judgments (`judgment`) created before its first
-  `history` trial. Never its `line_close` summary (`line list --full`), validation trials, history trials ending after
+  `history` trial. Never its `line_close` summary (`line list --full`), history trials ending after
   that start, or anything later: they report the 8 quarters after its `dev_end` and beyond.
   What this session already saw counts as read: a session that ran or read any of these (a closing
-  `line history`, `research history`, a validation, a summary) designs, offers and researches no line whose
+  `line history`, `research history`, a summary) designs, offers and researches no line whose
   holdout starts before they end. It tells the user once that a fresh session started with
   `research-start` opens that line; if the user keeps the line here, its `Earlier generations.`
   judgment names the old lines and segments this session saw.

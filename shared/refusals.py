@@ -118,19 +118,14 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                    "yet closed, ends with `line history` (it resumes), then `line close`. Line-less targets: `line targets --default`.",),
     "TARGETS_INVALID": ("Pass both targets as the user stated them, as fractions (0.15 for 15%).",),
     # Trials
-    "BINDING_NOT_ALLOWED": ("Run explorations and prechecks without a registration; bind a validation registration "
-                            "only to a validation replay.",),
-    "BINDING_REQUIRED": ("Register first (`registration add` or `validation registration`), then replay.",),
+    "BINDING_NOT_ALLOWED": ("Run explorations and prechecks without a registration.",),
+    "BINDING_REQUIRED": ("Register first (`registration add`), then replay.",),
     "SOURCE_NOT_PUBLISHED": ("Publish it with `candidate publish`, then replay.",),
     "RUNTIME_NOT_PINNED": ("Resolve the runtime image by digest and inspect it, then replay.",),
     "TRIAL_INPUT_INCOMPLETE": ("Export the market inputs for the window again, then replay.",),
-    "OUT_OF_SAMPLE_RESERVED": ("Run the validation the user registered; other trials of this candidate may not "
-                               "touch its window until it is bound.",),
     "TRIAL_NOT_FOUND": ("List trials with `ledger sql` on the `trial` table.",),
     "EXECUTION_IDENTITY": ("Replay through `replay run`, `replay precheck` or `replay explore`, which write both "
                            "together.",),
-    "REGISTRATION_TOO_LATE": ("Stamp it with `ledger witness` before the window starts, or register a later "
-                              "window.",),
     "SOURCE_MISMATCH": ("Replay a source of the registered grid (or the registered candidate), or register "
                         "again.",),
     "LINEAGE_MISMATCH": ("Register only candidates published from the parent with one and the same "
@@ -177,7 +172,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                              "(`--runtime ghcr.io/qoeop/trade-runtime:main`).",),
     "RUNTIME_CONTRACT_MISMATCH": ("Replay on a runtime image this release built; a contract change starts a new "
                                   "ledger.",),
-    "REGISTRATION_REQUIRED": ("Pass --registration <id> or --validation <id>, not both.",),
+    "REGISTRATION_REQUIRED": ("Pass the research registration with --registration <id>.",),
     "EXPORT_CHANGED_BEFORE_EXECUTION": ("Export the inputs again (rerun the same command).",),
     "REPRODUCTION_IMAGE_DIFFERS": ("Reproduce it without --image, or precheck the source again on the new image.",),
     "REPRODUCTION_CONFIG_DIFFERS": ("The run cannot move to this image: keep it as history on the image it reached; "
@@ -206,20 +201,15 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                  "(research-round feedback.md).",),
     "OP_ID_CONFLICT": ("Use a new operation ID, or omit it to derive one from the content.",),
     "NO_LAST_REPLAY": ("Name the contracts (--symbols or --universe pool), or replay the candidate in research first.",),
-    # Witness
-    "NOT_REGISTRATION_COMMIT": ("Pass the commit that added the validation registration (`ledger witness`).",),
-    "WITNESS_INVALID": ("Run `ledger witness` again to request a new token.",),
     # Registration (registration/register.py)
     "REGISTRATION_INVALID": ("Fix the field the message names (its description is quoted), then run "
                              "`registration add` again.",),
     "SOURCES_REQUIRED": ("Pass the originals with `registration add --source`, or add them with `evidence add` "
                          "and cite their bundle names.",),
     "RESEARCH_LINE_REQUIRED": ("Select a research line with `line select`, then register.",),
-    "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`); replay a "
-                        "validation only inside its registered window after it has ended.",),
-    "CONFIG_MISMATCH": ("For validation, keep the original registration's account terms; later research cannot "
-                        "replace that baseline. If terms must change, stop and ask the user about a new "
-                        "future-window registration.",),
+    "WINDOW_MISMATCH": ("Register the research line's window exactly (read it with `research state`).",),
+    "CONFIG_MISMATCH": ("Replay through the product entry point, which writes the configuration the runner reads; a "
+                        "run whose native summary names another configuration stays invalid.",),
     "SOURCE_ALREADY_EXPOSED": ("Preserve the exposure record. Use retry_of only for an earlier registration that "
                                "actually consumed this source; such a rebuild on another image cites a new precheck "
                                "on that image. Without retry_of only the cited precheck is exempt, so a new precheck "
@@ -244,7 +234,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                    "--kind recommendation --based-on COMMIT`), and a `priority` judgment for the next steps; the "
                    "recommendation clears the stop."),
     # Comparability (registration/comparability.py)
-    "RUN_NOT_PASSED": ("Choose a passed research or validation run as the control.",),
+    "RUN_NOT_PASSED": ("Choose a passed research run as the control.",),
     "COMPARABILITY_MISMATCH": ("Choose a comparable control, or replay the control under the new execution "
                                "identity first.",),
     "IDENTITY_MALFORMED": ("Replay through the product entry points, which record complete identities.",),
@@ -262,35 +252,22 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "REVIEW_INVALID": ("Write only the four items api, causal, activity and readiness to the --items file, each "
                        "{status, note}; pass trial_id as --trial-id and verdict as --verdict.",),
     "PRECHECK_CAPTURE_MISSING": ("Run `replay precheck` for the source and review that trial.",),
-    # Validation (registration/validation.py)
-    "CANDIDATE_UNKNOWN": ("Pass a candidate shown by `candidate list` as strategy_id@revision.",),
-    # The closing history test's verdict (report/history.py), required by validation and Live
+    # The closing history test's verdict (report/history.py), required by Live
     "CANDIDATE_FALSIFIED": ("Pick another candidate whose line's closing history test meets the targets "
-                            "(`research history`); a falsified candidate takes no validation or Live run.",),
+                            "(`research history`); a falsified candidate takes no Live run.",),
     "HISTORY_UNDECIDED": ("Supply what the message names: `line history` for the candidate's open line (it resumes "
                           "where it stopped), the line's targets, or the economic evidence of its research run; then "
                           "read `research history` and pick a candidate it decided. A candidate without a passed "
                           "research run before its line's first history trial is no participant: no test decides it.",),
-    "DESIGN_INVALID": ("Declare method, block_days, resamples, inner_resamples, seed, alpha, minimum_effect and "
-                       "design_reason.",),
     "RETRY_NOT_ALLOWED": ("Retry only attempts whose replay was captured without a run, invalid or without "
                           "economic evidence. For a research runtime rebuild, keep the declarations, source grid, "
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "
-                          "control first. Validation retries keep the original candidate, window, universe "
-                          "rule and test design; bind a retry the chain already holds instead of registering "
-                          "another; a run refused because a retry was registered first is not stored again: bind that "
-                          "retry; an attempt already retried keeps its reading. A poor result is no reason to retry.",),
-    "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` or "
-                             "`validation_registration` table.",),
-    "REGISTRATION_CONSUMED": ("Register a new validation; a bound registration stays consumed.",),
+                          "control first. A poor result is no reason to retry.",),
+    "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
     "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),
-    "MEMBERSHIP_CHANGED": ("Replay with the registered universe rule and the baseline research run's selection "
-                           "(its symbols, or the whole universe) on a market day that keeps the registered "
-                           "months and covers the window.",),
-    "COVERAGE_INCOMPLETE": ("Export the market inputs for the whole warm-up and trading interval again.",),
     # Export and backup (ledger/admin.py)
     "EXPORT_PATH_INVALID": ("Declare a backup directory outside the service directory and any checkout, new or "
                             "holding this ledger's `backup`, on a mounted volume this user can write. A directory "

@@ -152,34 +152,13 @@ test("a decided verdict keeps its tips; without the field the old words stand", 
     "Short of the targets on the whole veto years read, which no reading of the 2019-10 veto year can change", "#4072");
 });
 
-test("the picked replay's way on: nothing with nothing picked; Validate only when its row's verdict meets the targets", () => {
+test("the picked replay's way on: its version when Details shows one of its trials on the page, else nothing", () => {
   const meets = row(1, [cell("holdout", "holdout", 0.4, 0.1, { trial_id: 11 })], {}, {}, { meets_targets: true });
-  const misses = row(2, [cell("holdout", "holdout", 0.4, 0.1, { trial_id: 12 })]);
-  const undecided = { ...row(3, []), summary: decided({}, {}, { meets_targets: null }) }, unreproduced = { ...row(4, []), summary: null };
-  const lines = [{ ...line([meets, misses, undecided, unreproduced]), line: "momentum" }];
+  const lines = [{ ...line([meets]), line: "momentum" }];
   assert.equal(h.pickedWay(lines, { version: null, trial: null }), null);
   assert.equal(h.pickedWay(lines, { version: "c@1", trial: null }), null, "Details shows no trial of it");
   assert.equal(h.pickedWay(lines, { version: "other@1", trial: 1 }), null, "not a participant on the page");
-  assert.deepEqual(h.pickedWay(lines, { version: "c@1", trial: 11 }), { line: "momentum", version: "c@1", validate: true });
-  assert.equal(h.pickedWay(lines, { version: "c@2", trial: 12 }).validate, false);
-  assert.equal(h.pickedWay(lines, { version: "c@3", trial: 1 }).validate, false, "an undecided verdict is not a meeting one");
-  assert.equal(h.pickedWay(lines, { version: "c@4", trial: 1 }).validate, false, "a control that differs has no verdict");
-});
-
-test("Validate is offered only when no line's closing test falsifies the same source (#4173)", () => {
-  const passes = row(1, [cell("holdout", "holdout", 0.4, 0.1, { trial_id: 11 })], {}, {}, { meets_targets: true });
-  const elsewhere = (verdict) => ({ ...line([{ ...row(5, []), source_sha256: "s1", candidate: "c@1", summary: decided({}, {}, { meets_targets: verdict }) }]), line: "strict" });
-  const way = (other) => h.pickedWay([{ ...line([passes]), line: "momentum" }, other], { version: "c@1", trial: 11 });
-  assert.deepEqual(way(elsewhere(false)), { line: "momentum", version: "c@1", validate: false }, "another line judged it short of its targets");
-  assert.equal(way(elsewhere(true)).validate, true, "both lines meet their targets");
-  assert.equal(way(elsewhere(null)).validate, true, "another line leaving it undecided does not falsify it");
-  assert.equal(way(line([])).validate, true, "a line that did not test it");
-});
-
-test("Validate's message names the line and the version and asks the Agent to register out-of-sample validation", () => {
-  const ask = h.validationAsk("momentum", "mom@3");
-  assert.equal(ask, "On the Line-close history page I picked mom@3 of line momentum: its closing history test meets the targets. "
-    + "I want to register out-of-sample validation for it. Read its verdict in `research history`, then propose a window rule and universe.");
+  assert.equal(h.pickedWay(lines, { version: "c@1", trial: 11 }), "c@1");
 });
 
 test("a cell's colour follows the measure shown; the headers that order the rows", () => {

@@ -1,5 +1,4 @@
-"""The comparison report and the out-of-sample report (`report.compare`, `report.paired`, `report.single`,
-`report.holm`, `report.validation_report`).
+"""The comparison report (`report.compare`, `report.paired`).
 
 The comparison has one entry: it reads the registration, checks both sides' comparability and
 economic evidence, runs the paired circular block bootstrap on the two sides' daily account returns
@@ -18,10 +17,10 @@ from typing import overload
 
 import numpy as np
 
-from ledger import db, metrics, strategies, witness
+from ledger import db, metrics
 from shared.errors import Refusal
 from shared.refusals import refuse
-from registration import availability, comparability, precheck, register, validation
+from registration import availability, comparability, precheck, register
 from report import attribution as report_attribution, measures, runs
 
 
@@ -45,11 +44,6 @@ SINGLE_LIMITATIONS = (
     "p is a tail probability under the null model, not the probability that the strategy works",
     "The test design values are uncalibrated method examples",
     "The single-series block bootstrap assumes the daily returns are roughly stationary and weakly dependent")
-VALIDATION_LIMITATIONS = (
-    "p is a tail probability under the null model, not the probability that the strategy works",
-    "The test design values are uncalibrated method examples",
-    "Economic evidence is a read-time view; it rewrites no stored conclusion",
-    "Holm's step-down correction corresponds to no single interval; the family interval coverage is Bonferroni")
 POWER = 0.8  # the power of the detectable effect; an uncalibrated example value
 
 
@@ -218,68 +212,6 @@ def paired(left: Sequence, right: Sequence, design: dict, grid_points: int) -> d
             "limitations": limitations}
 
 
-def single(returns: Sequence, design: dict, family_size: int = 1) -> dict:
-    """The single-series circular block bootstrap of an out-of-sample window's daily returns: the mean
-    log return with basic and studentized intervals and the one-sided p of a mean not above zero, and
-    the headline's Sharpe ratio (`measures.sharpe_365`, on simple returns) with a basic interval on the
-    same resamples; no verdict."""
-    register.validate_design(design)
-    if not isinstance(family_size, int) or isinstance(family_size, bool) or family_size < 1:
-        raise refuse("COMPARISON_UNAVAILABLE", "family_size must be a positive integer", missing=("family_size",))
-    simple = _series(returns, "returns")
-    values = np.log1p(simple)
-    days = len(values)
-    _two_blocks(days, design["block_days"])
-    alpha = design["alpha"] / family_size
-    observed = float(values.mean())
-    sharpe = measures.sharpe_365(simple.tolist())
-    outer = _outer(values, design["block_days"], design["resamples"], design["seed"], alpha)
-    limitations = list(SINGLE_LIMITATIONS)
-    if outer["p"] is None:
-        limitations.append("DEGENERATE_SE: the bootstrap standard error is zero; p is empty")
-    sharpe_interval = None
-    if sharpe is not None:
-        resampled = simple[outer["indices"]]
-        spread = _deviation(resampled, axis=1)
-        if np.all(spread > 0):
-            ratios = resampled.mean(axis=1) / spread * math.sqrt(365)
-            s_low, s_high = np.quantile(ratios, [alpha / 2, 1 - alpha / 2])
-            sharpe_interval = [2 * sharpe - float(s_high), 2 * sharpe - float(s_low)]
-        else:
-            limitations.append("A resample without variation leaves the Sharpe ratio interval empty")
-    studentized, degenerate = _studentized(values, outer, design, alpha, limitations)
-    return {"method": design["method"], "days": days, "mean_daily_log": observed,
-            "mean_log_basic_interval": outer["basic"],
-            "mean_log_studentized_interval": studentized, "sharpe_365": sharpe, "sharpe_interval": sharpe_interval,
-            "p_one_sided": outer["p"], "interval_coverage": 1 - alpha,
-            "degenerate_nested_samples": degenerate, "predeclared_alpha": design["alpha"],
-            "predeclared_minimum_effect": design["minimum_effect"], "design": dict(design),
-            "limitations": limitations}
-
-
-def holm(p_values: Sequence[float], family_size: int | None = None) -> list[float]:
-    """Holm's step-down adjusted p values in the original order over a registered family of
-    family_size tests (default: the number of p values): sorted ascending, the k-th smallest times
-    (m - k + 1), made monotone by a running maximum and cut at 1. Family members without a p are not
-    in the list; they count in m as larger than every observed p, so the observed values are
-    corrected with the full m."""
-    values = list(p_values)
-    if not values or any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value)
-                         or not 0 <= value <= 1 for value in values):
-        raise refuse("COMPARISON_UNAVAILABLE", "Holm's correction needs a nonempty list of p values in [0, 1]",
-                     missing=("p_values",))
-    m = len(values) if family_size is None else family_size
-    if not isinstance(m, int) or isinstance(m, bool) or m < len(values):
-        raise refuse("COMPARISON_UNAVAILABLE", f"Holm's family size must be an integer of at least the {len(values)} "
-                                               "observed p values", missing=("family_size",))
-    order = sorted(range(len(values)), key=lambda index: values[index])
-    adjusted, running = [0.0] * len(values), 0.0
-    for rank, index in enumerate(order):
-        running = max(running, min(1.0, values[index] * (m - rank)))
-        adjusted[index] = running
-    return adjusted
-
-
 # The comparison
 
 def trade_window_series(facts: Mapping, side: str) -> list[tuple[int, float, object]]:
@@ -425,140 +357,3 @@ def intervals_cross_zero(evidence: Mapping) -> bool | None:
                                              "annual_return_difference_interval", "max_drawdown_difference_interval")]
     readable = [interval for interval in found if interval and None not in interval]
     return all(low <= 0 <= high for low, high in readable) if readable else None
-
-
-# The out-of-sample report
-
-def _witness(conn: db.LedgerConnection, commit: str | None) -> dict:
-    if commit is None:
-        return {"stamped_at": None, "verified": False}
-    try:
-        moment = witness.stamped_at(conn, commit)
-    except Refusal:
-        return {"stamped_at": None, "verified": False}
-    return {"stamped_at": moment, "verified": moment is not None}
-
-
-def _bound(conn: db.LedgerConnection, registration_id: int) -> tuple[dict | None, dict | None]:
-    """(binding, run row) of a validation registration: its validation trial and that trial's run."""
-    trial = conn.one("SELECT trial_id, purpose, created_at FROM trial WHERE validation_registration_id = %s",
-                     (registration_id,))
-    if trial is None:
-        return None, None
-    run = conn.one(f"SELECT r.trial_id, r.status, t.purpose, t.source_sha256, {db.TRIAL_IMAGE_DIGEST} FROM run r "
-                   "JOIN trial t ON t.trial_id = r.trial_id WHERE r.trial_id = %s", (trial["trial_id"],))
-    return {"registration_id": registration_id, "trial_id": trial["trial_id"], "purpose": trial["purpose"],
-            "bound_at": trial["created_at"]}, run
-
-
-def _single_of(conn: db.LedgerConnection, run: Mapping | None, design: dict, family_size: int) -> tuple[dict | None,
-                                                                                                          str | None]:
-    if run is None or run["status"] != "passed":
-        return None, "the bound replay has no passed run"
-    value = availability.assess(conn, run)
-    if not value["economic_evidence_available"]:
-        return None, "the bound run has no economic evidence"
-    facts = measures.run_facts(conn, run["trial_id"])
-    try:
-        series = trade_window_series(facts, "validation")
-        return single([item for _, item, _ in series], design, family_size), None
-    except Refusal as exc:
-        return None, f"{exc.code}: {exc.message}"
-
-
-def validation_report(profile, registration_id: int, at: str | None = None) -> dict:
-    """The out-of-sample report of one validation registration: the registration, its witness, the
-    bound run's single-run measures behind the qualification view, the single-series test, Holm's
-    correction across the registrations of the same window and universe rule, and every
-    out-of-sample registration of the same candidate; no verdict."""
-    with db.read_as_of(db.profile(profile), at) as conn, db.reusing_pinned_reads():  # each run read once
-        row = conn.one("SELECT * FROM validation_registration WHERE registration_id = %s", (registration_id,))
-        if row is None:
-            raise refuse("REGISTRATION_UNKNOWN", f"no validation registration {registration_id} on this version",
-                         missing=(str(registration_id),))
-        design = register.read_design(conn, row["comparison_design_id"])
-        limitations = list(VALIDATION_LIMITATIONS)
-        origin = validation.original_registration(conn, row)
-        witness_commit = validation.birth_commit(conn, origin["registration_id"])
-        output: dict
-        output = {"registration_id": registration_id, "ledger_commit": db.head_commit(conn),
-                  "product_commit": availability.report_revision(),
-                  "registration": {"candidate": strategies.name(strategies.candidate_by_sha(conn, row["source_sha256"])),
-                                   "source_sha256": row["source_sha256"],
-                                   "window_start": row["window_start"], "window_end": row["window_end"],
-                                   "universe_rule": row["universe_rule"], "market_day": row["market_day"],
-                                   "design": design, "registered_at": row["created_at"], "retry_of": row["retry_of"]},
-                  "witness": {"registration_id": origin["registration_id"], "commit_hash": witness_commit,
-                              **_witness(conn, witness_commit)},
-                  "binding": None, "availability": None, "metrics": None, "single": None}
-        if output["witness"]["stamped_at"] is None:
-            limitations.append("UNWITNESSED: the original registration commit has no verified timestamp token")
-        binding, run = _bound(conn, registration_id)
-        # The reservation (ledger.trials) holds only this exact source; a variant can still read the window.
-        output["window_read_before_binding"] = conn.dicts(
-            "SELECT trial_id, purpose, source_sha256, trade_start, trade_end, created_at FROM trial WHERE created_at > %s "
-            "AND trade_start < %s AND %s < trade_end AND trial_id <> %s AND (%s IS NULL OR created_at < %s) ORDER BY trial_id",
-            (origin["created_at"], row["window_end"], row["window_start"], (binding or {}).get("trial_id", -1),
-             (binding or {}).get("bound_at"), (binding or {}).get("bound_at")))
-        # One member per original registration; its p is the latest attempt's on its retry chain (a retry keeps
-        # the original's candidate, window, universe rule and design).
-        registered = conn.dicts("SELECT g.registration_id, g.retry_of, c.strategy_id, c.revision, "
-                                "g.comparison_design_id FROM validation_registration g JOIN candidate c ON "
-                                "c.source_sha256 = g.source_sha256 WHERE g.window_start = %s AND g.window_end = %s AND "
-                                "g.universe_rule = %s ORDER BY g.registration_id",
-                                (row["window_start"], row["window_end"], row["universe_rule"]))
-        latest: dict[int, dict] = {}
-        for item in registered:
-            latest[validation.original_registration(conn, item)["registration_id"]] = item
-        family_rows = [{**latest[item["registration_id"]], "original": item["registration_id"]}
-                       for item in registered if item["retry_of"] is None]
-        family_size = len(family_rows)
-        if binding is None:
-            limitations.append("UNBOUND: no validation replay is bound to the registration")
-        else:
-            output["binding"] = {"trial_id": binding["trial_id"],
-                                 "purpose": binding["purpose"], "status": (run or {}).get("status", "unfinished"),
-                                 "bound_at": binding["bound_at"]}
-            if run is None:
-                limitations.append("UNFINISHED: the bound replay stored no run")
-            else:
-                report = runs.report_of(conn, run["trial_id"])
-                output["availability"] = report["availability"]
-                limitations.extend(report["limitations"])  # the run's sealed and availability limitations
-                output["metrics"] = None if report["headline"] is None else {
-                    "headline": report["headline"], "slices": report["slices"], "cost_basis": report["cost_basis"],
-                    "closed_by_year": report["closed_by_year"], "capital": report["capital"],
-                    "exposures_table": {"reader": "report.tables", "trial_id": run["trial_id"], "exposures": True,
-                                        "needs": "the directory and trial ID replay.reproduce returns (a verified "
-                                                 "reproduction)"}}
-                output["single"], why = _single_of(conn, run, design, family_size)
-                if why:
-                    limitations.append(f"NO_SINGLE_TEST: {why}")
-        members = []
-        for member in family_rows:
-            _, member_run = _bound(conn, member["registration_id"])
-            own = register.read_design(conn, member["comparison_design_id"])
-            tested, _ = (output["single"], None) if member["registration_id"] == registration_id else \
-                _single_of(conn, member_run, own, family_size)  # each member's p by its own registered design
-            members.append({"registration_id": member["original"], "latest_attempt": member["registration_id"],
-                            "candidate": f"{member['strategy_id']}@{member['revision']}", "design": own,
-                            "trial_id": (member_run or {}).get("trial_id"),
-                            "p_one_sided": None if tested is None else tested["p_one_sided"], "p_holm": None})
-        with_p = [member for member in members if member["p_one_sided"] is not None]
-        missing_p = [member["registration_id"] for member in members if member["p_one_sided"] is None]
-        if with_p:  # m is the registered family; a member without a p counts as larger than every observed one
-            corrected = holm([member["p_one_sided"] for member in with_p], family_size)
-            for member, adjusted in zip(with_p, corrected, strict=True):
-                member["p_holm"] = adjusted
-        if missing_p:
-            limitations.append(f"FAMILY_PROVISIONAL: {len(missing_p)} of {family_size} registered members have no p "
-                               f"yet (registrations {', '.join(str(item) for item in missing_p)}); Holm corrects the "
-                               f"observed p over all {family_size} with each missing p counted as larger than every "
-                               "observed p")
-        output["family"] = {"window_start": row["window_start"], "window_end": row["window_end"],
-                            "universe_rule": row["universe_rule"], "size": family_size,
-                            "provisional": bool(missing_p), "missing_p": missing_p, "members": members,
-                            "interval_coverage": 1 - design["alpha"] / family_size}
-        output["same_candidate_registrations"] = validation.candidate_registrations(conn, row["source_sha256"])
-    output["limitations"] = runs.dedupe(limitations)
-    return output

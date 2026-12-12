@@ -572,7 +572,7 @@ class BindTests(unittest.TestCase):
         exc = self.refused_trial(registration, data, window=shifted)
         self.assertEqual((exc.code, exc.missing), ("WINDOW_MISMATCH", ("window",)))
         seq = self.world.seq()
-        exc = refused(trials.open_trial, self.world.conn, "validation", sha(data), RUNTIME,
+        exc = refused(trials.open_trial, self.world.conn, "history", sha(data), RUNTIME,
                       self.world.receipt(registration), LINE_WINDOW, self.world.start(data),
                       register.Binder(registration, sha(data)))
         self.assertEqual((exc.code, exc.missing, self.world.seq()), ("BINDING_NOT_ALLOWED", ("purpose",), seq),

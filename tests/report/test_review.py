@@ -1,27 +1,23 @@
-"""The whole-ledger review, export and backup, the out-of-sample report and the cross-image comparison
-on throwaway ledgers, including ledgers tampered with through the administrator account the way
-the review exists to find. Never the active ledger."""
+"""The whole-ledger review, export and backup and the cross-image comparison on throwaway ledgers, including
+ledgers tampered with through the administrator account the way the review exists to find. Never the active
+ledger."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
-import shutil
 import subprocess
 import unittest
 from unittest.mock import patch
 
-from ledger import admin, db, execution, witness
+from ledger import admin, db, execution
 from shared import paths
-from registration import validation
 from replay import entry
-from report import comparison, review
+from report import review
 from shared.errors import Refusal
 from shared.refusals import refuse
 from tests.ledger.dolt import BINARY, MARKET_DAY, SKIP, source
-from tests.ledger.tsa import LocalAuthority
-from tests.registration.world import DESIGN, RUNNER_ARGV, World
+from tests.registration.world import RUNNER_ARGV, World
 from tests.replay.world import ReplayWorld, registered_grid
 from tests.helpers import refused, tempdir
 
@@ -33,34 +29,18 @@ def codes(found: dict) -> list[str]:
     return sorted({item["code"] for item in found["findings"]})
 
 
-@unittest.skipUnless(BINARY and shutil.which("openssl"), SKIP)
+@unittest.skipUnless(BINARY, SKIP)
 class TamperTests(unittest.TestCase):
-    """A registration world: a fixture run without a capture or reading, two validation registrations
-    (one unwitnessed), a backup, and then the administrator's tampering."""
+    """A registration world: a fixture run without a capture or reading, a backup, and then the administrator's
+    tampering."""
 
     @classmethod
     def setUpClass(cls):
         cls.world = world = World("tamper")
         cls.addClassCleanup(world.close)
-        cls.authority = LocalAuthority()
-        cls.addClassCleanup(cls.authority.close)
-        roots = patch.object(witness, "_roots", lambda: cls.authority.roots)
-        roots.start()
-        cls.addClassCleanup(roots.stop)
         cls.registration = world.register(world.body(["rsi@1"], {"rsi@1": world.prechecked(source("root"))}))[
             "registration_id"]
         cls.fixture_run = world.seal_run(world.research_trial(cls.registration, source("root")))
-        other = world.publish("other", parent=None)
-        window = (datetime(2030, 1, 1, tzinfo=UTC), datetime(2030, 2, 1, tzinfo=UTC))
-        arguments = {"window_start": window[0], "window_end": window[1], "universe_rule": "usdt-perp-listed30d-v1",
-                     "market": MARKET_DAY, "design": DESIGN, "retry_of": None, "market_profile": world.market,
-                     # the fixture's candidates have no closing history test (report.history.require_unfalsified)
-                     "unfalsified": lambda conn, source_sha256, market: None}
-        with patch.object(witness, "_post", side_effect=cls.authority.respond):
-            cls.witnessed = validation.validation_register(world.profile, "rsi@1", op_id="v:witnessed", **arguments)
-        with patch.object(witness, "_post", side_effect=OSError("offline")):
-            cls.unwitnessed = validation.validation_register(world.profile, other["candidate"], op_id="v:unwitnessed",
-                                                             **arguments)
         cls.backups = tempdir(cls.addClassCleanup, prefix="backups-", dir="/tmp")
         cls.profile = replace(world.profile, backup_root=cls.backups / "export")
 
@@ -84,11 +64,8 @@ class TamperTests(unittest.TestCase):
             found = review.review_all(conn)
         self.assertEqual(found["history"]["status"], "no_backup")
         self.assertEqual(found["limitations"], [review.HISTORY_UNCHECKED])
-        self.assertEqual(codes(found), ["CAPTURE_MISSING", "SEALED_RESULT_MISSING", "WITNESS_MISSING"])
-        self.assertEqual((found["runs_checked"], found["registrations_checked"], found["validations_checked"]),
-                         (1, 1, 2))
-        missing = [item for item in found["findings"] if item["code"] == "WITNESS_MISSING"]
-        self.assertEqual([item["record_id"] for item in missing], [str(self.unwitnessed["registration_id"])])
+        self.assertEqual(codes(found), ["CAPTURE_MISSING", "SEALED_RESULT_MISSING"])
+        self.assertEqual((found["runs_checked"], found["registrations_checked"]), (1, 1))
         with db.connect(self.profile, "writer") as writer:
             self.assertEqual(refused(review.review_all, writer).code, "LEDGER_PERMISSION")
         backed_up = admin.back_up(self.profile, self.profile.backup_root)
@@ -140,29 +117,6 @@ class TamperTests(unittest.TestCase):
         self.assertEqual(admin.backup_head(Path(backed_up["backup_path"])), backed_up["ledger_commit"])
         caught = refused(admin.sync_backup, self.profile, Path(backed_up["backup_path"]), "0" * 32)
         self.assertEqual(caught.code, "DOLT_BACKUP", "a head the backup's history lacks is still refused")
-
-    def test_3_the_out_of_sample_report_lists_the_registration_family_and_no_verdict(self):
-        found = comparison.validation_report(self.profile, self.witnessed["registration_id"])
-        self.assertEqual(found["registration"]["candidate"], "rsi@1")
-        self.assertTrue(found["witness"]["verified"])
-        self.assertEqual(found["witness"]["registration_id"], self.witnessed["registration_id"])
-        self.assertEqual(found["witness"]["commit_hash"], self.witnessed["ledger_commit"])
-        self.assertEqual((found["binding"], found["metrics"], found["single"]), (None, None, None))
-        self.assertTrue(any(item.startswith("UNBOUND") for item in found["limitations"]))
-        self.assertEqual([member["registration_id"] for member in found["family"]["members"]],
-                         [self.witnessed["registration_id"], self.unwitnessed["registration_id"]])
-        self.assertEqual(found["family"]["interval_coverage"], 1 - DESIGN["alpha"] / 2)
-        self.assertEqual((found["family"]["provisional"], found["family"]["missing_p"]),
-                         (True, [self.witnessed["registration_id"], self.unwitnessed["registration_id"]]))
-        self.assertTrue(any(item.startswith("FAMILY_PROVISIONAL: 2 of 2 ") for item in found["limitations"]))
-        self.assertEqual([item["status"] for item in found["same_candidate_registrations"]], ["unbound"])
-        unwitnessed = comparison.validation_report(self.profile, self.unwitnessed["registration_id"])
-        self.assertFalse(unwitnessed["witness"]["verified"])
-        self.assertEqual(unwitnessed["witness"]["registration_id"], self.unwitnessed["registration_id"])
-        self.assertEqual(unwitnessed["witness"]["commit_hash"], self.unwitnessed["ledger_commit"])
-        self.assertIsNone(unwitnessed["witness"]["stamped_at"])
-        self.assertTrue(any(item.startswith("UNWITNESSED") for item in unwitnessed["limitations"]))
-        self.assertEqual(refused(comparison.validation_report, self.profile, 999).code, "REGISTRATION_UNKNOWN")
 
     def test_4_a_registration_added_in_its_trials_own_commit_is_found(self):
         with self.reader() as conn:

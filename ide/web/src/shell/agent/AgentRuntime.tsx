@@ -94,8 +94,7 @@ export function AgentRuntime({ children }: { children: ReactNode }) {
   }), []);
   const runtime = useRemoteThreadListRuntime({ runtimeHook: () => useChatRuntime({ transport }), adapter: threads });
   useEffect(() => {
-    chatControl.set({ newThread: () => void runtime.threads.switchToNewThread(),
-                      draft: async (text) => { await runtime.threads.switchToNewThread(); runtime.thread.composer.setText(text); } });
+    chatControl.set({ newThread: () => void runtime.threads.switchToNewThread() });
     return () => chatControl.set(null);
   }, [runtime]);
   return <AssistantRuntimeProvider runtime={runtime}><PageContext into={page} />{children}</AssistantRuntimeProvider>;

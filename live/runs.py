@@ -32,9 +32,6 @@ from live import host as host_runtime
 from live import admission, key, state
 
 
-VALIDATION_NOTE = ("status is the bound run's audit status (unbound, bound, passed, invalid), no verdict on returns: "
-                   "read validation report --validation N. A registration covers this candidate on its "
-                   "universe_rule.")
 # The runner's flat events and the states they end a run in; venue_flat is the whole account at Binance only.
 FLAT = {"clean_stop": "clean_stopped", "reconciled_flat": "reconciled_flat", "venue_flat": "venue_flat"}
 ENDED = {*FLAT.values(), "not_armed", "preflight_complete", "preflight_failed"}
@@ -521,18 +518,15 @@ def _market_terms(market_root: Path, symbols: list[str]) -> dict:
 
 def review(research: db.LedgerProfile, manifest: dict) -> dict:
     """What the operator reads before start: the pinned source and image and the facts at the run's research commit,
-    no gate and no conclusion. An absent candidate is refused, so an empty list means no registration."""
-    from registration import validation
+    no gate and no conclusion. An absent candidate is refused."""
     candidate, source, research_at = manifest["candidate"], manifest["source"], manifest["research_at"]
     with db.read_as_of(research, research_at) as reader:
         found = strategies.read_candidate(reader, f"{candidate['strategy_id']}@{candidate['revision']}")
         if found["source_sha256"] != source["source_sha256"]:
             raise state.fail("LIVE_IDENTITY_CHANGED", "the prepared source is not this candidate's")
-        registrations = validation.candidate_registrations(reader, found["source_sha256"])
     return {"research_at": research_at, "candidate": candidate, "source_sha256": source["source_sha256"],
             "entry_class": source["entry_class"], "image_ref": manifest["runtime"]["image_ref"],
-            "evidence": manifest["evidence"],
-            "validations": registrations, "validation_note": VALIDATION_NOTE}
+            "evidence": manifest["evidence"]}
 
 
 def require_confirmed_locked(root: Path, run_id: str, source_sha256: str) -> None:

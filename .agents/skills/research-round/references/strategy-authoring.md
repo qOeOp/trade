@@ -260,7 +260,7 @@ native reports. Never run the replay with `docker run` or `python -m engine...` 
 ## Live
 
 A candidate written to the rules below runs in Live as it is: replay, Paper and Live run the one file
-and its validations cover it. Write a candidate that may go to Live this way when it is created, as a
+and its research and history replays cover it. Write a candidate that may go to Live this way when it is created, as a
 candidate version replayed like any other; Live accepts no other file. What Live enforces during a run
 is in `live/README.md`.
 

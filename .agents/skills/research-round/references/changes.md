@@ -4,9 +4,6 @@ Read after the replay image (it changes only with the replay code or its locked 
 with Paper or Live), the market data, the runtime contract or the line's execution environment (`--execution`), its trade ticks (`--trade-ticks`) or its metrics
 (`--metrics`) change, so that earlier runs no longer share the execution identity of new ones.
 
-For an ongoing out-of-sample validation, follow [validation.md](validation.md); the rebuild
-registrations below concern development research, not another validation opportunity.
-
 - Move a run before a comparison or recommendation reads it: a control before a registration
   compares against it, the recommended candidate and its control before a recommendation. A run
   nothing reads stays behind, out of the line's comparison table until it moves.
