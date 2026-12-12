@@ -251,7 +251,7 @@ class GateTests(unittest.TestCase):
                      {"candidate": "a@1", "symbols": ["BTCUSDT"], "universe": "pool"}):
             with self.subTest(body):
                 caught = refused(daemon.start, body, error=serve.Failure)
-            self.assertEqual(caught.body["code"], "USAGE_ERROR")
+            self.assertEqual((caught.status, caught.body["code"]), (400, "USAGE_ERROR"))
         # A non-ASCII coin is a contract as replay takes it (engine.config.SYMBOL): it reaches `paper start`.
         daemon.start({"candidate": "a@1", "symbols": ["币安人生USDT"]})
         daemon.cli.assert_called_once_with("start", "--candidate", "a@1", "--symbols", "币安人生USDT", "--research-ledger", "r")

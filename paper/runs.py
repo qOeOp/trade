@@ -104,15 +104,16 @@ def _limits(names_: list[str]) -> dict[str, int]:
 
 def host_runs() -> list[dict]:
     """The Paper and Live containers running on the Docker host, of every ledger: {name, kind (paper or live), role, labels}."""
-    found = _checked("ps", "--no-trunc", "--filter", "status=running", "--format", "{{json .}}")
-    result = []
-    for line in found.splitlines():
-        item = json.loads(line)
-        labels = dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair)
-        for kind, label in (("paper", LABEL), ("live", LIVE_LABEL)):
-            if f"{label}.role" in labels:
-                result.append({"name": item["Names"], "kind": kind, "role": labels[f"{label}.role"], "labels": labels})
-    return result
+    return [{"name": item["Names"], "kind": kind, "role": labels[f"{label}.role"], "labels": labels}
+            for item, labels in _ps("--filter", "status=running")
+            for kind, label in (("paper", LABEL), ("live", LIVE_LABEL)) if f"{label}.role" in labels]
+
+
+def _ps(*args: str) -> list[tuple[dict, dict[str, str]]]:
+    """`docker ps --no-trunc` with `args`: each container's JSON and its labels."""
+    found = [json.loads(line) for line in _checked("ps", "--no-trunc", *args, "--format", "{{json .}}").splitlines()]
+    return [(item, dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair))
+            for item in found]
 
 
 _used: dict = {}
@@ -218,16 +219,10 @@ def run_dir(profile: db.LedgerProfile, paper_id: int) -> Path:
 
 def containers(profile: db.LedgerProfile) -> list[dict]:
     """This ledger's paper containers: {name, paper_id, role, source_sha256, running}."""
-    found = _checked("ps", "--all", "--no-trunc", "--filter", f"label={LABEL}.ledger={ledger_key(profile)}",
-                     "--format", "{{json .}}")
-    result = []
-    for line in found.splitlines():
-        item = json.loads(line)
-        labels = dict(pair.split("=", 1) for pair in item.get("Labels", "").split(",") if "=" in pair)
-        result.append({"name": item["Names"], "paper_id": int(labels.get(f"{LABEL}.id", "0")),
-                       "role": labels.get(f"{LABEL}.role"), "source_sha256": labels.get(f"{LABEL}.source"),
-                       "running": item.get("State") == "running"})
-    return result
+    return [{"name": item["Names"], "paper_id": int(labels.get(f"{LABEL}.id", "0")),
+             "role": labels.get(f"{LABEL}.role"), "source_sha256": labels.get(f"{LABEL}.source"),
+             "running": item.get("State") == "running"}
+            for item, labels in _ps("--all", "--filter", f"label={LABEL}.ledger={ledger_key(profile)}")]
 
 
 def _source_running(present: list[dict], source_sha256: str) -> bool:
