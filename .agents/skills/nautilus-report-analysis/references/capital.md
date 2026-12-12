@@ -14,8 +14,8 @@ Capital use is the context for drawdown and for the holding structure: read it f
   readings, it cannot answer capital questions: say so and put it in the limitations.
 - Participation answers capacity questions, when size could be large against minute volume. Read
   the run report's `capital.participation`, sealed from the engine's per-fill minute volumes
-  and never recomputed. It gives each fill's quantity, whatever its order type, over its minute's
-  LAST volume, weighted by count: the median, p95, p99 and maximum. It also gives `minute_max`, the
+  and never recomputed. It gives each fill's quantity, whatever its order type, over the LAST volume of
+  the bar it met, weighted by count: the median, p95, p99 and maximum. It also gives `minute_max`, the
   most one contract filled in one minute over that minute's volume. Fills with no bar, on zero
   volume, above the volume, and the engine's own settlement and liquidation fills are counted apart.
   Read the values under the run's execution environment. Each fill's row is in `reports/fill_volumes.csv`
@@ -23,7 +23,8 @@ Capital use is the context for drawdown and for the holding structure: read it f
 - When the reading is null (`limitations` says why), compute it from that directory instead.
   Take the fills from `tables()` and divide each fill's quantity by the volume of that instrument's
   one-minute LAST bar at the run's market day (`market bars --market-day DAY --symbol SYMBOL --start T0 --end T1 --output FILE`:
-  `ts_open_ms`, `volume`). A fill at T belongs to the bar opening at T floored to the minute. Give the same
+  `ts_open_ms`, `volume`). A fill at T belongs, under bars execution, to the last bar closed by T (`ts_open_ms` + 59,999 ≤ T),
+  under quotes execution to the bar opening at T floored to the minute. Give the same
   figures, and say whether fills are weighted by count or by quantity. Record what you computed as a
   `search_exposure` judgment (the research-round skill's next decision).
 - Read it against the fill model. Each bar's open, high, low and close each offer a quarter of the
