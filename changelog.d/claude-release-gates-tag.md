@@ -1,0 +1,1 @@
+- The release workflow refuses a second version on one UTC day, patches included; only the owner may waive it, starting the workflow with `emergency` set to the reason, which the release notes carry (#5300).

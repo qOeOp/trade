@@ -14,7 +14,10 @@ the version in `pyproject.toml`, follows it in `uv.lock` and runs `python .githu
 deleted; when `pyproject.toml` already carries the version, the entries join its section), and sets it to merge once
 its checks pass. It then waits until `main-ready` admits the commit carrying that version, or until that commit's
 push runs have ended and its checks and tested artifacts admit it as `main-ready` would, and creates the GitHub
-release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. The bump pull request needs the
+release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. No two versions are released on
+one UTC day, patches included: the workflow refuses before the bump, and again before the release, while a version
+released that UTC day exists. Only the owner may waive that, in an emergency, by starting it with `emergency` set to
+the reason (`-f emergency=...`), which the release notes then carry. The bump pull request needs the
 `RELEASE_TOKEN` secret ([`release.yml`](.github/workflows/release.yml) says why and which token).
 
 A version's line is `v0.<minor>` before 1.0 and `v<major>` from 1.0; the line is raised exactly when the previous
