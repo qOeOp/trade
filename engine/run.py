@@ -792,7 +792,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
     events = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
     if cuts is not None:
-        events = cuts.mark(strategy, events, settled, trade_start_by_strategy.values(), window.end_ns)
+        events = cuts.mark(events, settled, trade_start_by_strategy.values(), window.end_ns)
     del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
     stream(engine, events, account["chunk_size"], account_report)
     found = strategy_runtime.breaches()

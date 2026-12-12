@@ -302,6 +302,7 @@ REFUSALS: dict[str, str] = {
                                   "original run is retained instead of starting a new account.",
     "RECOVERY_DIVERGES": "A replay recovered as Paper recovers it (engine.recovery) made other decisions than the "
                          "uninterrupted replay, or its instances did not start again.",
+    "RECOVERY_UNCHECKED": "A recovery check's window had no cut after an instance started, so it recovered nothing.",
     # engine.main
     "NATIVE_EXECUTION_FAILED": "A strategy constructor or callback raised during the replay.",
     "INTEGRITY_FINDINGS": "The summary's integrity findings are not empty.",

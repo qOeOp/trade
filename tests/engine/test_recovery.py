@@ -92,15 +92,15 @@ class RecoveryCheckTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def check(self, name: str) -> None:
+    def check(self, name: str, trade_start_ms: int = START + 3 * 3_600_000) -> None:
         """engine.recovery.check on the uninterrupted replay of the `name` variant."""
         save, load = VARIANTS[name]
         path = self.root / f"{name}.py"
         path.write_text(SRC.replace("SAVE_SHARED", save).replace("LOAD_SHARED", load))
         loaded = load_strategy(path, "Ranked", hashlib.sha256(path.read_bytes()).hexdigest())
-        window = parse_window(utc_text(START * NS), utc_text((START + 3 * 3_600_000) * NS), utc_text(END * NS))
+        window = parse_window(utc_text(START * NS), utc_text(trade_start_ms * NS), utc_text(END * NS))
         pool = {symbol: ((0, 10**20),) for symbol in self.symbols}
-        out = self.root / f"out-{name}"
+        out = self.root / f"out-{name}-{trade_start_ms}"
         out.mkdir()
         finished, _, _ = run.replay(self.rows, window, loaded, pool, out, cuts=recovery.cuts(True))
         self.assertTrue(finished.cache.orders())
@@ -112,6 +112,9 @@ class RecoveryCheckTests(unittest.TestCase):
             self.check("bad")
         self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
         self.check("good")
+        with self.assertRaises(Refusal) as caught:  # no day ends after the start: nothing to recover, no verdict
+            self.check("good", START + 25 * 3_600_000)
+        self.assertEqual(caught.exception.code, "RECOVERY_UNCHECKED")
 
 if __name__ == "__main__":
     unittest.main()

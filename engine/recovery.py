@@ -7,7 +7,7 @@ class executed again in a fresh module, as a new process builds it (class attrib
 is warmed again at the cut (engine.history, the replay's own warm-up): its history, then on_load of what it saved; once
 every instance has loaded, their on_start in turn (Paper's order: engine.paper_source, engine.paper_session). The
 native cache, positions, orders and account stay as they were, as Paper restores them. The cuts, at each of the first
-CLOSES bucket ends C of the source's longest declared period (a day without one) after the first instance has started: after
+CLOSES UTC day ends C after the first instance has started: after
 every event stamped C or earlier, and after half of the first group of events stamped later (some contracts have had
 it, others not, as each Paper source's boundary is its own). Every order the instances submit, without its IDs, must
 be the same in both runs, or the check refuses (RECOVERY_DIVERGES)."""
@@ -33,13 +33,10 @@ IDS = frozenset({"client_order_id", "event_id", "order_list_id", "parent_order_i
 SHOWN = 3  # the differing decisions a refusal names
 
 
-def closes(loaded, starts: Iterable[int], end_ns: int) -> list[int]:
-    """The first CLOSES bucket ends of the longest declared period (1-DAY without one) after the first instance's
-    start and before the window's end."""
-    periods = [period for period, _ in loaded.warmup if period != "1-MINUTE"] or ["1-DAY"]
-    step = max(warmup.period_ns(period) for period in periods)
-    first = min(starts) // step * step + step
-    return [at for at in range(first, end_ns, step)][:CLOSES]
+def closes(starts: Iterable[int], end_ns: int) -> list[int]:
+    """The first CLOSES UTC day ends after the first instance's start and before the window's end."""
+    first = min(starts) // history.DAY_NS * history.DAY_NS + history.DAY_NS
+    return [at for at in range(first, end_ns, history.DAY_NS)][:CLOSES]
 
 
 class Cuts:
@@ -47,11 +44,11 @@ class Cuts:
 
     count = 0
 
-    def mark(self, loaded, events: Iterable, settled: dict[str, list], starts: Iterable[int], end_ns: int) -> Iterator:
+    def mark(self, events: Iterable, settled: dict[str, list], starts: Iterable[int], end_ns: int) -> Iterator:
         """The replay's events with this object after the last event stamped at or before each of `closes` and after
         half of the group stamped next; `settled` are the contracts' funding settlements (engine.run.replay)."""
         self.settled = settled
-        iterator, pending, given = iter(events), closes(loaded, starts, end_ns), False
+        iterator, pending, given = iter(events), closes(starts, end_ns), False
         event = next(iterator, None)
         while event is not None:
             if pending and given and event.ts_init > pending[0]:
@@ -116,6 +113,8 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
                          cuts=recovery)
         recovered = decisions(again.cache.orders())
         again.engine.dispose()
+    if not recovery.count:
+        raise Refusal("RECOVERY_UNCHECKED", "no instance had started before a cut, so nothing was recovered")
     compare(uninterrupted, recovered, recovery.count)
     print(json.dumps({"recovery_check": {"orders": len(uninterrupted), "recoveries": recovery.count}}),
           file=sys.stderr, flush=True)

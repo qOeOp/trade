@@ -514,7 +514,7 @@ class RecoveryCheckTests(unittest.TestCase):
         runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start."""
         from replay import entry
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
-                    "message": "Refusal RECOVERY_DIVERGES in recovery_check: orders differ"}
+                    "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
         for found, code in (({"status": "passed", "problems": []}, None),
                             ({"status": "invalid", "problems": [diverged]}, "PAPER_RECOVERY_DIVERGES"),
@@ -529,6 +529,11 @@ class RecoveryCheckTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--start") + 1:argv.index("--start") + 2], ["2026-12-08T00:00:00Z"])
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
+        metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}
+        with mock.patch.object(entry, "replay_unrecorded", side_effect=[
+                {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
+            runs.recovery_diverges({}, "2026-12-10", b"source", "S", "image", ["BTCUSDT"], "3")
+        self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
 
 
 @unittest.skipUnless(BINARY, SKIP)

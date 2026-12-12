@@ -409,11 +409,15 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     try:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
                                         f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
+        if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
+            # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
+            found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
+                                            scratch / "metrics", f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     problems = found["problems"]
     # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
-    diverged = [item for item in problems if str(item.get("locator", "")).startswith("recovery_check:")]
+    diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
     if diverged:
         raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions than "
                                                 f"the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
