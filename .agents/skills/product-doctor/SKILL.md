@@ -43,10 +43,11 @@ shared by findings closed in those days, is one restatement closing its object's
 file, its test a case of an existing one, unless its description says why none holds; otherwise that is the finding.
 Report nothing unproven; stop at the change's reach.
 
-This full check runs once. Fixes to its findings are checked by a fresh session given only those findings and the fix
-diff, BASE the checked head: what the fix changes is checked as above, and each finding is probed again; one reading as
-it did at the checked head is still the change's, fixed before the merge, not an issue. The growth stated stays the
-`net` against the change's own base. The full check runs again only when the scope grew beyond those fixes.
+The first check is this full one. Fixes to its findings are checked by a fresh session given only those findings, the
+fix diff and the change's base: what the fix changes is checked as above with BASE the checked head, and each finding
+is probed again; one reading as it did at the checked head is still the change's, fixed before the merge, not an
+issue. The growth stated stays the `net` against the change's base. The full check runs again only when the scope grew
+beyond those fixes.
 
 ## Themed audit
 
