@@ -113,6 +113,8 @@ class CiPathsTests(unittest.TestCase):
     def test_without_named_paths_the_workflows_own_push_paths_select(self):
         workflow = self.repo / ".github/workflows/web.yml"
         workflow.parent.mkdir(parents=True)
+        (self.repo / ".github/scripts").mkdir(parents=True)
+        (self.repo / ".github/scripts/run-tests.py").write_text("SKIPPED_ELSEWHERE = {}\n")
         workflow.write_text("name: web\non:\n  push:\n    branches: [main]\n    # the page\n    paths:\n"
                             "      - web/**\n      - '!web/README.md'\n  pull_request:\n    branches: [main]\n")
         self.commit_files("web/README.md")
@@ -122,6 +124,36 @@ class CiPathsTests(unittest.TestCase):
         self.commit_files("web/page.ts")
         self.assertEqual(self.select("", workflow=reference), (0, "changed=true\n"))
         workflow.write_text("name: web\non:\n  push:\n    branches: [main]\n")
+        code, output = self.select("", workflow=reference)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(output, "")
+
+    def test_a_module_a_test_left_to_the_workflow_imports_selects_it_on_a_pull_request(self):
+        # quality skips tests.web.test_cache because web.yml runs it; the host code that test imports is no push path.
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        (self.repo / ".github/workflows/web.yml").write_text(
+            "name: web\non:\n  push:\n    branches: [main]\n    paths:\n      - tests/web/**\n")
+        (self.repo / ".github/scripts").mkdir(parents=True)
+        (self.repo / ".github/scripts/run-tests.py").write_text(
+            'SKIPPED_ELSEWHERE = {"tests.web.test_cache": "web.yml (its cache)", "tests.other": "other.yml (other)"}\n')
+        sources = {"tests/__init__.py": "", "tests/web/__init__.py": "", "tests/other.py": "import unused\n",
+                   "tests/web/test_cache.py": "import json\nfrom live import compare\n",
+                   "live/__init__.py": "", "live/compare.py": "def f():\n    from .state import x\n",
+                   "live/state.py": "from shared.clock import now\n", "shared/__init__.py": "", "shared/clock.py": "",
+                   "unused/__init__.py": "", "unused/other.py": ""}
+        for name, text in sources.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        self.git("add", ".")
+        self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "commit", "-qm", "sources")
+        reference = "owner/repo/.github/workflows/web.yml@refs/pull/1/merge"
+        for changed, expected in (("shared/clock.py", "true"), ("live/__init__.py", "true"),
+                                  ("unused/other.py", "false"), ("unused/__init__.py", "false")):
+            self.base = self.git("rev-parse", "HEAD").stdout.strip()
+            self.commit_files(changed)
+            with self.subTest(changed=changed):
+                self.assertEqual(self.select("", workflow=reference), (0, f"changed={expected}\n"))
+        (self.repo / ".github/scripts/run-tests.py").write_text('SKIPPED_ELSEWHERE = {"tests.web.gone": "web.yml (x)"}\n')
         code, output = self.select("", workflow=reference)
         self.assertNotEqual(code, 0)
         self.assertEqual(output, "")
@@ -220,8 +252,20 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn("      - uses: ./.github/actions/gate\n        with:\n          needs: ${{ toJSON(needs) }}\n"
                               + (f"          always: {always}\n" if always else ""), gate)
 
+    def test_each_test_quality_leaves_to_a_workflow_runs_there_when_its_imports_change(self):
+        spec = importlib.util.spec_from_file_location("ci_paths", SELECTOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        skipped = module.skipped_elsewhere((ROOT / ".github/scripts/run-tests.py").read_text())
+        for name, where in skipped.items():
+            with self.subTest(module=name):
+                self.assertIn(Path(where.split()[0]).stem, PUSH_FILTERED)
+                self.assertTrue((ROOT / ".github/workflows" / where.split()[0]).is_file())
+        files = module.test_imports(ROOT, ".github/workflows/runtime-image.yml")
+        self.assertTrue({"live/compare.py", "replay/comparison.py", "tests/live_loopback/harness.py"} <= set(files))
+
     def test_a_push_filtered_workflow_selects_with_its_own_push_paths(self):
-        # release-ready.cjs reads "no push run" as "nothing to release": a PR selects exactly what a push would run.
+        # release-ready.cjs reads "no push run" as "nothing to release": a PR selects at least what a push would run.
         for name in PUSH_FILTERED:
             changes = section((ROOT / f".github/workflows/{name}.yml").read_text(), "\n  changes:\n")
             with self.subTest(workflow=name):
