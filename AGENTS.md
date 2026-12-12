@@ -78,11 +78,16 @@ Tests, demos and engineering trials of product code write only to an isolated Do
 
 A change to how research selects, accepts, climbs or stops (gates, thresholds, targets, progress
 statistics, stop rules, skill rules that steer research) is made only after a preregistered experiment
-shows it beats the current process: the objective, the cells and the pass rule are fixed before the
-run, the comparison is paired, any simulation is first calibrated to the ledger's history, and the
-change loses on no criterion while strictly gaining on at least one. A paper or a plausible argument
-motivates an experiment; it does not replace one. A change that does not pass is not made, however
-sound it looks; its result is recorded on its issue and under `docs/plans/`. Method and precedent:
+shows it beats the current process: the objective, the cells, the pass rule and the smallest
+improvement the experiment can detect are fixed before the run, the comparison is paired, any
+simulation is first calibrated to the ledger's history and its calibrated world contains the effect
+the change is meant to find, and the change loses on no criterion while strictly gaining on at least
+one. A paper or a plausible argument motivates an experiment; it does not replace one. A change that
+does not pass is not made, however sound it looks; its result is recorded on its issue and under
+`docs/plans/`. An experiment too small to detect that improvement is inconclusive, not a rejection:
+the change is not made and its issue stays open until enough evidence exists. A trading method inside
+a strategy (a signal, a sizing or risk rule) is research content that `research-round` tries as
+hypotheses with variants on a line; this section does not apply to it. Method and precedent:
 `docs/plans/research-acceptance-without-user-targets-20261212.zh.md` (§9A), where no proposed
 mechanism beat the current process.
 
