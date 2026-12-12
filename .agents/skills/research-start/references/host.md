@@ -1,5 +1,3 @@
-# Host
-
 ## Goal
 
 1. If no Goal tool exists, ask the user to activate the exact `/goal <objective>` command, written
@@ -17,7 +15,7 @@
      nothing; without one, end the turn blocked.
   2. Once the ledger answers, continue only if it is the same ledger and `research state --line
      LINE --history` holds what you last read; otherwise say what changed once and stop.
-- **Import lagging:** wait the same way while a running `market-import` is `lagging` on
+- **Import lagging:** wait the same way while `market-import` is `lagging` on
   months a line needs, telling the user once the months left.
 - **Background work:** while replays or subagents you started run in the background and nothing
   else can go on, end the turn to wait for their completion notice (with the host's `blocked`

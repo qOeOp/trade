@@ -72,8 +72,8 @@ Api, causal and readiness are source properties, activity this precheck's; each 
   1. Once an active-ledger precheck of a source sealed a fill or a position on a contract the
      registration trades, its first registration can cite no other. Before that single precheck,
      find the window where every such path runs by publishing and prechecking the source on a
-     `ledger temp` ledger, reading which paths ran, never returns. Its service runs until
-     stopped: stop it (`ledger service stop --ledger <profile>`) once the probe is done.
+     `ledger temp` ledger, reading which paths ran, never returns. Stop its service
+     (`ledger service stop --ledger <profile>`) once the probe is done.
   2. A precheck that traded and left activity `unresolved` ends the revision: drop it with a
      priority judgment (a root before its line: tell the user). Neither precheck it again nor
      change a rule or constant to get a new source past the refusal.
@@ -85,6 +85,8 @@ Api, causal and readiness are source properties, activity this precheck's; each 
 
 `replay explore` records an explore trial in the active ledger, which counts as exposure to its
 data, and is never economic evidence.
+
+### Environment
 
 Choose the execution environment, the runner argument `--execution` (never the source), before a
 line's first precheck. Pass the same runner arguments except the window to every precheck,
@@ -122,6 +124,8 @@ notional N on equity E at maintenance rate m needs (E/N - m)/(1 + m), about +99%
 3. Compare those times with submission; never script against the market package. Report
    unobserved branches as such. Native execution-state and lifecycle reactions retain their own
    event-ordering contracts. An input-clock failure follows [diagnosis.md](references/diagnosis.md).
+
+### Batches and stopping
 
 Complete every registered grid point once before reading performance or registering another
 batch. Do not add points or tune source within a batch.
