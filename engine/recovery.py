@@ -84,9 +84,13 @@ def check(config, rows: list[dict], window, loaded, pool: dict, account, finishe
     finished.engine.dispose()
     fresh()  # the recovered run's instances are built on a fresh module too
     recovery = Recovery(fresh, {str(row["instrument_id"]): str(row["catalog_path"]) for row in rows}, loaded.funding)
+    receipts = strategy_runtime.FAILURE_PATH
     with tempfile.TemporaryDirectory(prefix="recovery-check-") as scratch:
-        again, _, _ = replay(rows, window, loaded, pool, Path(scratch), account, metrics=config.metrics,
-                         cuts=recovery)
+        try:
+            again, _, _ = replay(rows, window, loaded, pool, Path(scratch), account, metrics=config.metrics,
+                                 cuts=recovery)
+        finally:  # the run's failures, this check's refusal included, stay the run's receipts
+            strategy_runtime.FAILURE_PATH = receipts
         recovered = decisions(again.cache.orders())
         again.engine.dispose()
     if not recovery.count:

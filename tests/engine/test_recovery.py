@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from engine import recovery, run
+from engine import recovery, run, strategy as strategy_runtime
 from engine.config import ACCOUNT_CONTRACT, Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
 from tests.engine.test_stream import DAYS, END, START, contract
@@ -104,8 +104,11 @@ class RecoveryCheckTests(unittest.TestCase):
         out.mkdir()
         finished, _, _ = run.replay(self.rows, window, loaded, pool, out, cuts=recovery.cuts(True))
         self.assertTrue(finished.cache.orders())
-        recovery.check(SimpleNamespace(strategy_file=path, metrics=False), self.rows, window, loaded, pool,
-                       ACCOUNT_CONTRACT, finished, run.replay, run._runner_class)
+        try:
+            recovery.check(SimpleNamespace(strategy_file=path, metrics=False), self.rows, window, loaded, pool,
+                           ACCOUNT_CONTRACT, finished, run.replay, run._runner_class)
+        finally:  # the refusal's receipt reaches the run's output, which paper start reads
+            self.assertEqual(strategy_runtime.FAILURE_PATH, out / "runtime_failures.jsonl")
 
     def test_shared_state_left_out_of_on_save_is_refused_and_saved_whole_passes(self):
         with self.assertRaises(Refusal) as caught:

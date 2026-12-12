@@ -866,7 +866,7 @@ def main(argv: list[str] | None = None) -> None:
         }
         _, findings = report.write_native_reports(config.output, finished, strategies, rows, identity, window,
                                                   account, limitations, report.mark_timestamps(rows))
-        if config.recovery_check and not findings:
+        if config.recovery_check and not findings and not strategy_runtime.FAILURES:
             stage = "recovery_check"
             recovery.check(config, rows, window, strategy, universe, account, finished, replay, _runner_class)
     except Exception as exc:
