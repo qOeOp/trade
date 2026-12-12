@@ -347,15 +347,15 @@ class Daemon:
                          *(["--preliminary"] if preliminary else []),
                          "--timeout-seconds", str(parity.COMPARE_SECONDS - 60), timeout=parity.COMPARE_SECONDS)
                 found: dict[str, object] = {"state": "done"}
-                # Only the latest is read (compared()); a failed one leaves nothing to read.
-                stale = [path for path in self.compare_outputs(paper_id) if path != output]
+                stale = [path for path in self.compare_outputs(paper_id) if path != output]  # compared() reads the latest
             except Failure as exc:
                 found, stale = {"state": "failed", "error": exc.body}, [output]
-            with self.lock:
-                if not (deleted := paper_id in self.parity.forgotten):  # deleted meanwhile (delete): nothing is kept
-                    self.comparing[paper_id] = found
-            for path in [output] if deleted else stale:
+            deleted = paper_id in self.parity.forgotten  # deleted meanwhile (delete): nothing is kept
+            for path in [output] if deleted else stale:  # a failed one leaves nothing to read
                 shutil.rmtree(path, ignore_errors=True)
+            with self.lock:
+                if not deleted:
+                    self.comparing[paper_id] = found
 
         threading.Thread(target=run, daemon=True).start()
         return {"paper_id": paper_id, "state": "comparing"}
