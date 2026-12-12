@@ -22,6 +22,7 @@ documentation and the papers it cites).
      gives the source and its location, the mechanism, the kind of line it fits, a variant budget, its
      control, and the data it needs with whether the market directory holds it (`market coverage`) or
      it is outside data (data.md).
-4. Report every idea with its bin and destination. The verdict at intake is only "worth trying" or
+4. Report every idea with its bin and verdict, and say for each bin where its ideas go: A not done
+   (a defect to its own issue), B to a preregistered experiment, C to the research-direction issue. The verdict at intake is only "worth trying" or
    "does not fit here", with the reason; never "does not work", which only variants tried on a line
    can show.
