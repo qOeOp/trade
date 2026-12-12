@@ -123,6 +123,7 @@ class Gate:
         self.lock = threading.Lock()
         self.known: dict[int, dict] = {}  # each running run's latest comparison while this process knows it
         self.busy = False  # one at a time
+        self.forgotten: set[int] = set()  # deleted runs: a comparison still running for one keeps nothing (forget)
 
     def check(self, run: dict, now: int | None = None) -> None:
         """Start a running run's comparison for its latest boundary after its input start once WAIT_NS has passed
@@ -194,9 +195,12 @@ class Gate:
             found |= {"reason": f"{body.get('code')}: {body.get('message')}"[:300] if isinstance(body, dict)
                       else type(exc).__name__}
         with self.lock:
+            self.busy = False
+            if paper_id in self.forgotten:
+                shutil.rmtree(output, ignore_errors=True)
+                return
             failures = (self.known.get(paper_id) or {}).get("failures", 0) + 1 if found["state"] == "failed" else 0
             self.keep(paper_id, found | {"at": time.time(), "failures": failures})
-            self.busy = False
 
     def keep(self, paper_id: int, found: dict) -> None:
         """Hold `found` as the run's latest (the caller holds the lock). A failed or waiting boundary is also written
@@ -221,9 +225,10 @@ class Gate:
                 shutil.rmtree(path, ignore_errors=True)
 
     def forget(self, paper_id: int) -> None:
-        """Drop a deleted run's comparisons, kept and known."""
+        """Drop a deleted run's comparisons, kept and known, and any its running comparison would keep."""
         with self.lock:
             self.known.pop(paper_id, None)
+            self.forgotten.add(paper_id)
         for path in self.root.glob(f"{paper_id}-*"):
             shutil.rmtree(path, ignore_errors=True)
 

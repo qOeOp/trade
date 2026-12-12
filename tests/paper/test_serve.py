@@ -845,6 +845,10 @@ class CompareOutputTests(unittest.TestCase):
             self.assertEqual([path.name for path in daemon.parity.root.iterdir()], ["31-86400000000000"])
             self.assertEqual(daemon.parity.of(3), {"state": "none"})
 
+            self.compare(daemon, "20261109T000004Z")  # one that answers after the delete keeps nothing
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["31-20261108T000000Z", "in-run"])
+            self.assertEqual(daemon.compared(3), {"paper_id": 3, "state": "none"})
+
 
 def resumed(lines: list[dict], resume: serve.Resume, listed: int = 0) -> list[dict]:
     """serve.resumed of `lines` as one chunk, flattened."""

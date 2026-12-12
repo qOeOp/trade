@@ -352,10 +352,14 @@ class Daemon:
                 stale = [path for path in self.compare_outputs(paper_id) if path != output]
             except Failure as exc:
                 found, stale = {"state": "failed", "error": exc.body}, [output]
+            with self.lock:
+                if paper_id in self.parity.forgotten:  # deleted meanwhile (delete): nothing is kept
+                    found, stale = {}, [output]
+                    self.comparing.pop(paper_id, None)
+                else:
+                    self.comparing[paper_id] = found
             for path in stale:
                 shutil.rmtree(path, ignore_errors=True)
-            with self.lock:
-                self.comparing[paper_id] = found
 
         threading.Thread(target=run, daemon=True).start()
         return {"paper_id": paper_id, "state": "comparing"}

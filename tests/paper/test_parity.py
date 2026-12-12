@@ -126,6 +126,17 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"], "only the latest is kept")
 
+    def test_a_run_deleted_while_compared_keeps_nothing(self):
+        compare = self.daemon.cli
+
+        def deleted_meanwhile(*args, **kwargs):
+            self.gate.forget(3)
+            return compare(*args, **kwargs)
+        self.daemon.cli = deleted_meanwhile
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual((list(self.root.iterdir()), self.gate.of(3)), ([], {"state": "none"}))
+        self.assertFalse(self.gate.busy)
+
     def test_a_run_started_after_the_boundary_waits_for_the_next(self):
         self.gate.check({"paper_id": 3, "readings": {"input_start_ns": D + 60 * 10**9}},
                                  D + parity.WAIT_NS)
