@@ -200,7 +200,8 @@ METRIC_ERRORS = (ValueError, ArithmeticError, KeyError, TypeError, IndexError)  
 
 
 def _run_trial(conn: db.LedgerConnection, trial_id: int, require_new: bool) -> dict:
-    trial = conn.one("SELECT trial_id, purpose, source_sha256, op_id FROM trial WHERE trial_id = %s", (trial_id,))
+    trial = conn.one("SELECT trial_id, purpose, source_sha256, line_id, op_id FROM trial WHERE trial_id = %s",
+                     (trial_id,))
     if trial is None:
         raise refuse("TRIAL_NOT_FOUND", f"no trial {trial_id}", missing=(str(trial_id),))
     if trial["purpose"] not in RUN_PURPOSES:
@@ -208,6 +209,10 @@ def _run_trial(conn: db.LedgerConnection, trial_id: int, require_new: bool) -> d
                                               "working copy", expected=" | ".join(RUN_PURPOSES))
     if require_new and conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):
         raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run", missing=(str(trial_id),))
+    if require_new and trial["purpose"] == "history" and conn.rows(
+            "SELECT 1 FROM line_close WHERE line_id = %s", (trial["line_id"],)):
+        # checked in the run's own write: a line closed while its history trial ran takes no later run (#5299)
+        raise refuse("LINE_ENDED", f"the line of history trial {trial_id} is closed", missing=(str(trial_id),))
     return trial
 
 

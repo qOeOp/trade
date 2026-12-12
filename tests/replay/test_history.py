@@ -1215,6 +1215,31 @@ class ConcurrentHistoryTests(unittest.TestCase):
         closed = lines.close_line(world.profile, line, b"summary", lambda _: days)  # a skipped pair keeps its invalid run
         self.assertEqual(closed["line"], line)
 
+    def test_a_rerun_sealed_after_the_line_closed_is_refused(self):
+        """#5299: `line close` lands while a rerun of an invalid segment is between its container and its seal; the
+        seal refuses LINE_ENDED in its own write, so no history run is stored after the line's line_close row."""
+        world = self.world("history-close-during-rerun")
+        line = world.line["line"]
+        world.scenario = {"returns": [0.002, -0.001], "audit_passed": False, "audit_exit": 1,
+                          "findings": ["ORDER_FILL_MISMATCH: O-1 fill F-1 differs"]}
+        first = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        self.assertTrue(first["ran"] and all(item["status"] == "invalid" for item in first["ran"]))
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        execute = entry.execute
+
+        def closing(*args, **kwargs):
+            done = execute(*args, **kwargs)
+            lines.close_line(world.profile, line, b"summary", lambda _: days)  # every segment has a run: it closes
+            return done
+        world.scenario = {"returns": [0.002, -0.001]}
+        with rerun_differs(), patch.object(entry, "execute", closing):
+            with contextlib.suppress(Refusal):
+                history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        late = world.conn.rows("SELECT r.trial_id FROM run r JOIN trial t ON t.trial_id = r.trial_id "
+                               "WHERE t.purpose = 'history' AND r.trial_id NOT IN %s", ([item["history_trial_id"]
+                                                                                        for item in first["ran"]],))
+        self.assertEqual(late, [], "no history run is sealed onto the closed line")
+
     def test_a_run_that_never_judged_the_strategy_reruns_and_recovers(self):
         """#4552 doctor check: a Docker client exiting 125 seals a completed outcome with no reports; the rerun on the
         same export, image and configuration still runs, and passes."""
