@@ -283,11 +283,11 @@ class Daemon:
             if paper_id in self.stopping:
                 raise Failure(409, "PAPER_RUN_ACTIVE", f"paper run {paper_id} is being stopped")
         found = self.cli("delete", "--paper-id", str(paper_id))
+        self.parity.forget(paper_id)  # first: a comparison ending from here on keeps nothing
         with self.lock:
             self.comparing.pop(paper_id, None)
         for path in self.compare_outputs(paper_id):
             shutil.rmtree(path, ignore_errors=True)
-        self.parity.forget(paper_id)
         self.journals.pop(paper_id, None)
         return found
 
@@ -343,8 +343,7 @@ class Daemon:
 
         def run() -> None:
             try:
-                market = self.market_args()
-                self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *market,
+                self.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *self.market_args(),
                          *(["--preliminary"] if preliminary else []),
                          "--timeout-seconds", str(parity.COMPARE_SECONDS - 60), timeout=parity.COMPARE_SECONDS)
                 found: dict[str, object] = {"state": "done"}
@@ -353,12 +352,9 @@ class Daemon:
             except Failure as exc:
                 found, stale = {"state": "failed", "error": exc.body}, [output]
             with self.lock:
-                if paper_id in self.parity.forgotten:  # deleted meanwhile (delete): nothing is kept
-                    found, stale = {}, [output]
-                    self.comparing.pop(paper_id, None)
-                else:
+                if not (deleted := paper_id in self.parity.forgotten):  # deleted meanwhile (delete): nothing is kept
                     self.comparing[paper_id] = found
-            for path in stale:
+            for path in [output] if deleted else stale:
                 shutil.rmtree(path, ignore_errors=True)
 
         threading.Thread(target=run, daemon=True).start()
