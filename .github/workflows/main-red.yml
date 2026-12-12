@@ -7,7 +7,8 @@ name: main-red
 #
 # A record, not a gate: the step may fail without failing the job. This run's check lands on main's head when it starts,
 # which can be a later commit than the failed one, and release-ready admits a commit only when every check on it
-# succeeded (or was skipped).
+# succeeded (or was skipped), so release-ready.yml decides again when this run ends. No concurrency group: GitHub would
+# cancel a pending run a newer one replaces, losing its report and leaving a cancelled check on main's head.
 
 on:
   # zizmor flags every workflow_run trigger: it runs with the base repository's token on events a fork can cause.
@@ -19,11 +20,6 @@ on:
     branches: [main]
 
 permissions: {}
-
-# One filing at a time, so two failures of one check open one issue.
-concurrency:
-  group: main-red
-  cancel-in-progress: false
 
 jobs:
   file:
@@ -56,11 +52,12 @@ jobs:
           required="$(gh api "repos/$GH_REPO/rules/branches/main" \
             --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')"
           jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '.jobs[]' | jq -s .)"
-          failing="$(jq -r --argjson required "$required" \
-            '.[] | select((.name as $name | $required | index($name)) and (.conclusion | IN("success", "skipped") | not)) | .name' \
-            <<<"$jobs")"
+          gates="$(jq -c --argjson required "$required" '[.[] | select(.name as $name | $required | index($name))]' <<<"$jobs")"
+          failing="$(jq -r '.[] | select(.conclusion | IN("success", "skipped") | not) | .name' <<<"$gates")"
           # A run that ended before its gate reported (startup failure, cancelled before the gate): its workflow names it.
-          if [ -z "$failing" ]; then failing="$WORKFLOW"; fi
+          # A run whose gates all passed failed outside them (docs-pages' deploy): no required check failed.
+          if [ "$gates" = "[]" ]; then failing="$WORKFLOW"; fi
+          if [ -z "$failing" ]; then echo "every required check of this run passed"; exit 0; fi
           others="$(jq -r '[.[] | select(.conclusion | IN("success", "skipped") | not) | "`\(.name)` (\(.conclusion // .status))"] | join(", ")' <<<"$jobs")"
           short="${HEAD_SHA:0:9}"
           while IFS= read -r check; do

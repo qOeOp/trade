@@ -283,10 +283,15 @@ class MainRedTests(unittest.TestCase):
         self.assertEqual(titles, ["ci: required check `runtime-image-gate` failed on main"])
         titles = [call[call.index("--title") + 1] for call in self.file([], [], workflow="ide-web")]
         self.assertEqual(titles, ["ci: required check `ide-web` failed on main"])
+        jobs = [{"name": "quality", "conclusion": "success"}, {"name": "deploy", "conclusion": "failure"}]
+        self.assertEqual(self.file(jobs, []), [])
 
     def test_it_watches_every_workflow_that_reports_a_required_check_on_main(self):
         watched = re.search(r"workflows: \[(.*)\]", self.SOURCE)[1].split(", ")
         self.assertEqual(set(watched), {*GATES, "runtime-image"})
+        # its check can land on main's head, so release-ready decides again when it ends
+        release_ready = (ROOT / ".github/workflows/release-ready.yml").read_text()
+        self.assertIn("main-red", re.search(r"workflow_run:.*?\n    workflows: \[(.*?)\]", release_ready, re.S)[1].split(", "))
         for name in watched:
             self.assertTrue((ROOT / f".github/workflows/{name}.yml").read_text().startswith(f"name: {name}\n"))
 
