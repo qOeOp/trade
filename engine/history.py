@@ -21,7 +21,9 @@ source's on_start and on_historical_bars aside. At T the runner:
    engine.paper_session.Session.backfill hands the source Binance's klines of the buckets closed since;
 4. checks every response: the requested bars, ascending and adjacent, and (Paper and Live) exactly the bars written;
 5. hands each history to the source's on_historical_bars once and the funding settlements (a replay's from its export,
-   engine.warmup.funding_history) to its on_historical_funding_rates once, then runs its on_start (`_warming_begin`);
+   engine.warmup.funding_history) to its on_historical_funding_rates once; once every instance warming at T has
+   warmed, it runs their on_start in the order they were set up (`_warming_begin`, `begin`), so no on_start runs
+   before another's history has arrived, in replay, Paper and Live alike (#5323);
 6. (Paper and Live) gives the settlement of T's hour that a replay streams after on_start to the source's
    on_funding_rate (`_warming_settled`), when the source subscribed to its contract's funding by the end of on_start;
    the live stream (engine.cadence) passed it before the source subscribed. A replay streams one stamped after T and
@@ -55,6 +57,8 @@ DAY_NS = 24 * HOUR_NS
 
 # Per strategy ID: an instance's warm-up, out of the source's reach.
 STATES: dict[str, dict] = {}
+# Per strategy ID: an instance that has warmed and waits for the others warming at its T (`begin`).
+WARMED: dict[str, Warming] = {}
 ACTORS: list[WarmupActor] = []
 # What Paper and Live hold for a process's run (engine.warmup_venue, engine.warmup_read: outside the replay image)
 # registers here how clear drops it.
@@ -68,6 +72,7 @@ def kline_end(bar) -> int | None:
 
 def clear() -> None:
     STATES.clear()
+    WARMED.clear()
     ACTORS.clear()
     for drop in CLEARS:
         drop()
@@ -92,6 +97,22 @@ def requests(at: int, declared, since: dict[str, int] | None = None) -> list[tup
         found.append(("minutes", "1-MINUTE", min(since.values()) + MINUTE_NS - warmup.MILLISECOND_NS,
                       at - warmup.MILLISECOND_NS))
     return found
+
+
+def begin(at: int) -> None:
+    """Once every instance warming at T has warmed, start each in the order they were set up: its on_start
+    (`_warming_begin`; Paper's also waits for engine.paper_session.Session.start's recovery checks), then drop what only
+    its warm-up read. Paper and Live warm every instance at one T; a replay instance listed later, or whose history
+    first holds later, warms at its own. A failed warm-up starts none of its T: the run is refused or stops
+    (`_warming_failed`)."""
+    peers = [(strategy_id, state) for strategy_id, state in STATES.items() if state["at"] == at and not state["begun"]]
+    if any(strategy_id not in WARMED for strategy_id, _ in peers):
+        return
+    for strategy_id, state in peers:
+        source, state["begun"] = WARMED.pop(strategy_id), True
+        source._warming_begin()
+        release(state)
+        source._warming_over(completed=True)
 
 
 def release(state: dict) -> None:
@@ -135,9 +156,11 @@ class Warming:
         order_rules.WARMING.add(str(strategy_id))
         order_rules.CONTRACTS[str(strategy_id)] = instrument_id
         STATES[str(strategy_id)] = {
-            "at": at, "instrument_id": instrument_id, "declared": declared, "funding": funding, "fetch": fetch,
+            "strategy_id": str(strategy_id), "at": at, "instrument_id": instrument_id, "declared": declared,
+            "funding": funding, "fetch": fetch,
             "settlements": settlements if fetch is None else None, "pending": set(), "received": {}, "expected": {},
             "delivered": {}, "result": None, "thread": None, "priming": None, "primed": False, "requested": False, "done": False,
+            "begun": False,
             "follow": fetch is not None and follows and at % HOUR_NS == 0, "subscribed": False, "following": [],
             "reads": fetch is not None and reads, "since": dict(since or {})}
 
@@ -221,9 +244,8 @@ class Warming:
         if state["funding"]:
             state["delivered"][warmup.FUNDING] = settled
             self._source_on_historical_funding_rates(list(settled))
-        self._warming_begin()
-        release(state)
-        self._warming_over(completed=True)
+        WARMED[state["strategy_id"]] = self
+        begin(state["at"])
 
     def _warming_stop(self, code: str, text: str) -> None:
         state = self._warming_state()
@@ -251,7 +273,7 @@ class Warming:
         return super().subscribe_funding_rates(instrument_id, *args, **kwargs)  # type: ignore[misc]
 
     def _warming_begin(self) -> None:
-        """Lift the order gate and run the source's on_start; Paper first passes its recovery barrier. The
+        """Lift the order gate and run the source's on_start (`begin`); Paper first passes its recovery checks. The
         settlement of T's hour then goes to a source subscribed to its contract's funding (step 6)."""
         order_rules.WARMING.discard(str(Strategy.strategy_id.__get__(self, type(self))))
         self._source_on_start()

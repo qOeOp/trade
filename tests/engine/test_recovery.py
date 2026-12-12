@@ -12,7 +12,7 @@ import numpy as np
 from engine import recovery, run, strategy as strategy_runtime
 from engine.config import ACCOUNT_CONTRACT, Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
-from tests.engine.test_stream import DAYS, END, START, contract
+from tests.engine.test_stream import DAY, DAYS, END, START, contract
 
 NS = 10**6
 SRC = '''
@@ -80,6 +80,50 @@ VARIANTS = {"bad": ("pass", "pass"),
 
 
 
+# Each instance decides on its own 15-minute closes only and saves all it keeps: nothing shared between instances.
+OWN = '''
+from decimal import Decimal
+from nautilus_trader.model import BarType, OrderSide
+from nautilus_trader.trading import Strategy
+
+class Own(Strategy):
+    WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
+    PAPER_RECOVERY = 1
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.last = instrument_id, None
+
+    def on_historical_bars(self, bars):
+        if "15-MINUTE" in str(bars[0].bar_type):
+            self.last = float(bars[-1].close)
+
+    def on_start(self):
+        self.subscribe_bars(BarType.from_str(f"{self.iid}-15-MINUTE-LAST-EXTERNAL"))
+
+    def on_bar(self, bar):
+        close = float(bar.close)
+        if self.last and close > self.last:
+            instrument = self.cache.instrument(self.iid)
+            self.submit_order(self.order_factory.limit(self.iid, OrderSide.BUY, instrument.make_qty(Decimal("0.001")),
+                                                       bar.close))
+        self.last = close
+
+    def on_save(self):
+        return {"last": repr(self.last).encode()}
+
+    def on_load(self, saved):
+        text = saved["last"].decode()
+        self.last = None if text == "None" else float(text)
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+
+
 class RecoveryCheckTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -93,11 +137,15 @@ class RecoveryCheckTests(unittest.TestCase):
         self.temp.cleanup()
 
     def check(self, name: str, trade_start_ms: int = START + 3 * 3_600_000) -> None:
-        """engine.recovery.check on the uninterrupted replay of the `name` variant."""
-        save, load = VARIANTS[name]
+        """engine.recovery.check on the uninterrupted replay of the `name` variant (or OWN, for "own")."""
         path = self.root / f"{name}.py"
-        path.write_text(SRC.replace("SAVE_SHARED", save).replace("LOAD_SHARED", load))
-        loaded = load_strategy(path, "Ranked", hashlib.sha256(path.read_bytes()).hexdigest())
+        if name == "own":
+            path.write_text(OWN)
+        else:
+            save, load = VARIANTS[name]
+            path.write_text(SRC.replace("SAVE_SHARED", save).replace("LOAD_SHARED", load))
+        entry = "Own" if name == "own" else "Ranked"
+        loaded = load_strategy(path, entry, hashlib.sha256(path.read_bytes()).hexdigest())
         window = parse_window(utc_text(START * NS), utc_text(trade_start_ms * NS), utc_text(END * NS))
         pool = {symbol: ((0, 10**20),) for symbol in self.symbols}
         out = self.root / f"out-{name}-{trade_start_ms}"
@@ -118,6 +166,12 @@ class RecoveryCheckTests(unittest.TestCase):
         with self.assertRaises(Refusal) as caught:  # no day ends after the start: nothing to recover, no verdict
             self.check("good", START + 25 * 3_600_000)
         self.assertEqual(caught.exception.code, "RECOVERY_UNCHECKED")
+
+    def test_an_instance_listed_at_the_cut_does_not_hold_the_recovered_instances_start(self):
+        """#5323: the recovered instances start together (engine.history.begin) without one that warms at the cut's
+        T on its own, as it does in the uninterrupted replay."""
+        self.rows[3] = {**self.rows[3], "episode": {"start_ns": (START + DAY) * NS, "events": []}}
+        self.check("own")
 
 if __name__ == "__main__":
     unittest.main()

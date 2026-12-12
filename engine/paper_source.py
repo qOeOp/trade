@@ -159,8 +159,9 @@ class _PaperConfigured(boundary.Ordered, warmup_venue.Warming, metrics.Feed, del
 
     @mutation
     def _warming_begin(self):
-        """Journal the history the source received; a recovering source then loads its saved state. The sources
-        and the recorder start together once all have warmed (engine.paper_session.Session.start)."""
+        """Journal the history the source received; a recovering source then loads its saved state. Every source
+        gets here once all have warmed (engine.history.begin); they start with the recorder once the recovery's
+        checks pass (engine.paper_session.Session.start)."""
         MARKET.warmup(self._paper_instrument_id, self._warming_state()["delivered"])
         session = paper_journal.SESSION
         session.restore_source(self, self._paper_instrument_id)

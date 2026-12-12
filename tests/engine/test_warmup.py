@@ -277,6 +277,34 @@ class FundingTests(unittest.TestCase):
                          (hourly[-2:], []))
 
 
+SHARED = '''
+from nautilus_trader.trading import Strategy
+
+
+class Shared(Strategy):
+    """Its instances share one log of the histories they receive and their on_start calls."""
+
+    WARMUP = {"1-MINUTE": 2}
+    LOG = []
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid, self.seen = str(instrument_id), self.LOG
+
+    def on_historical_bars(self, bars):
+        self.LOG.append(("history", self.iid))
+
+    def on_start(self):
+        self.LOG.append(("start", self.iid))
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+
+
 class ReplayWarmupTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -322,6 +350,25 @@ class ReplayWarmupTests(unittest.TestCase):
             self.assertEqual(first[2:], (expected.ts_event, str(expected.open), str(expected.high), str(expected.low),
                                          str(expected.close), str(expected.volume)))
         self.assertFalse(any("warm-up first holds" in item for item in limitations))
+
+    def test_every_instance_warming_at_t_has_its_history_before_any_on_start(self):
+        """#5323: as a Paper start (engine.paper_session.Session.start) and Live, in the order the instances were set
+        up, so a source whose instances share state initializes it in the same order in all three."""
+        symbols = ["AAAUSDT", "BBBUSDT", "CCCUSDT"]
+        for seed, symbol in enumerate(symbols[1:], 2):
+            contract(self.root / "market", symbol, np.arange(DAYS * 1440), [], seed=seed)
+        rows = read_market(self.root / "market", symbols, "c" * 32, START * NS, END * NS)
+        path = self.root / "shared.py"
+        path.write_text(SHARED)
+        loaded = load_strategy(path, "Shared", hashlib.sha256(path.read_bytes()).hexdigest())
+        window = parse_window(utc_text(START * NS), utc_text((START + 60 * MIN) * NS), utc_text(END * NS))
+        output = self.root / "shared"
+        output.mkdir()
+        finished, strategies, _ = run.replay(rows, window, loaded, {symbol: ((0, 10**20),) for symbol in symbols},
+                                             output)
+        finished.engine.dispose()
+        iids = [f"{symbol}-PERP.BINANCE" for symbol in symbols]
+        self.assertEqual(strategies["AAA"].seen, [("history", iid) for iid in iids] + [("start", iid) for iid in iids])
 
     def test_an_instance_waits_for_its_history_and_without_one_the_replay_is_refused(self):
         # The export's daily bars: the first day is complete, the second is not.
@@ -727,14 +774,15 @@ class FetchTests(unittest.TestCase):
         warmup_read.PRIMED[("catalog", str(IID))] = at
         warmup_read.TABLE.held[("rest", None)] = {"rows": {"BTCUSDT": {0: "0.0001"}}}
         sources[0]._warming_complete()
-        first = history.STATES["R1-BTCUSDT"]
-        self.assertEqual(seen, [{"1-MINUTE": ["bar"]}])
-        self.assertEqual((first["received"], first["delivered"], first["thread"]), ({}, {}, None))
-        self.assertEqual(first["expected"], {("backfill", "15-MINUTE"): ["kline"]})
+        self.assertEqual(seen, [])  # #5323: no instance starts before every instance warming at its T has warmed
         self.assertTrue(warmup_read.PREREAD and warmup_read.PRIMED and warmup_read.TABLE.held)  # the other contract reads them
         with warmup_read.TABLE.lock:  # a failed instance's funding read still running: the node's thread does not wait
             sources[1]._warming_complete()
-            self.assertEqual(len(seen), 2)
+            self.assertEqual(seen, [{"1-MINUTE": ["bar"]}] * 2)
+        for sid in ("R1-BTCUSDT", "R1-ETHUSDT"):
+            state = history.STATES[sid]
+            self.assertEqual((state["received"], state["delivered"], state["thread"]), ({}, {}, None))
+            self.assertEqual(state["expected"], {("backfill", "15-MINUTE"): ["kline"]})
         deadline = time.monotonic() + 5
         while (warmup_read.PREREAD or warmup_read.PRIMED or warmup_read.TABLE.held) and time.monotonic() < deadline:
             time.sleep(0.01)
