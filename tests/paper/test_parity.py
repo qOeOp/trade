@@ -141,6 +141,45 @@ class Scheduling(unittest.TestCase):
         found = self.gate.of(3)
         self.assertEqual((found["state"], found["failures"], found["reason"]), ("failed", 2, "SOURCE_UNREACHABLE: 429"))
 
+    def test_failures_in_a_row_outlive_a_restart_and_a_failed_boundary_drops_an_earlier_agreement(self):
+        """Production 2026-12-12: 27 failed tries read back after a restart as the day before's `agrees`."""
+        self.check(D + parity.WAIT_NS)
+        self.assertEqual(self.gate.of(3)["state"], "agrees")
+        self.daemon.cli = mock.Mock(side_effect=serve.Failure(409, "SOURCE_UNREACHABLE", "403"))
+        self.check(D + DAY + parity.WAIT_NS)
+        self.gate.known[3]["at"] -= parity.RETRY_SECONDS
+        self.check(D + DAY + parity.WAIT_NS)
+        self.gate.known.clear()  # a restart reads it back
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found.get("failures"), found.get("boundary_ns"), found.get("reason")),
+                         ("failed", 2, D + DAY, "SOURCE_UNREACHABLE: 403"))
+        self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"])
+        self.check(D + DAY + parity.WAIT_NS)  # tried again at once, and still counted
+        self.assertEqual(self.gate.of(3)["failures"], 3)
+
+    def test_a_boundary_left_failed_or_waiting_in_check_outlives_a_restart(self):
+        self.check(D + parity.WAIT_NS)
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED - 1}):
+            self.check(D + DAY + parity.WAIT_NS)  # too big even with every run stopped
+        self.gate.known.clear()
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("failed", 1))
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
+            self.check(D + 2 * DAY + parity.WAIT_NS)
+            self.check(D + 3 * DAY + parity.WAIT_NS)
+        self.gate.known.clear()
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("waiting", 2))
+
+    def test_a_try_that_wrote_a_comparison_and_then_failed_reads_back_failed(self):
+        cli = self.daemon.cli
+
+        def written_then_failed(*args, **kwargs):
+            cli(*args, **kwargs)
+            raise serve.Failure(409, "REPLAY_TIMEOUT", "late")
+        self.daemon.cli = written_then_failed
+        self.check(D + parity.WAIT_NS)
+        self.gate.known.clear()
+        self.assertEqual((self.gate.of(3)["state"], self.gate.of(3).get("failures")), ("failed", 1))
+
     def test_it_waits_for_free_paper_memory_and_a_boundary_left_waiting_counts_as_a_failure(self):
         with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
             self.check(D + parity.WAIT_NS)

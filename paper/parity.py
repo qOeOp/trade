@@ -43,6 +43,11 @@ def need_mib(run: dict, boundary: int) -> int:
             + container.compare_child_mib((until - start) // DAY_NS))
 
 
+# A boundary not judged (failed or waiting): its state, reason and failures in a row, beside where its comparison.json
+# would be, so a restart does not forget them (latest).
+KEPT = "unjudged.json"
+
+
 def root(key: str) -> Path:
     """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: never sealed."""
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}" / "in-run"
@@ -66,14 +71,32 @@ def result(output: Path, boundary: int) -> dict | None:
     return verdict | {"state": "diverged" if reason else "agrees", "reason": reason}
 
 
+def unjudged(output: Path, boundary: int) -> dict | None:
+    """A boundary's failed or waiting state from its KEPT file (Gate.keep), or None."""
+    try:
+        found = json.loads((output / KEPT).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(found, dict) or found.get("state") not in ("failed", "waiting") or \
+            type(found.get("failures")) is not int:
+        return None
+    return {"state": found["state"], "boundary_ns": boundary, "failures": found["failures"],
+            "reason": found.get("reason") if isinstance(found.get("reason"), str) else None}
+
+
 def latest(kept: Path, paper_id: int) -> dict | None:
-    """The run's latest comparison kept under `kept` (root), or None."""
+    """The run's latest boundary kept under `kept` (root): failed or waiting when it was left so (a later try's
+    comparison.json cannot outweigh its failure), else its result; None without one."""
     found = []
-    for path in kept.glob(f"{paper_id}-*/comparison.json"):
-        boundary = path.parent.name.rsplit("-", 1)[1]
-        if boundary.isdigit():
-            found.append((int(boundary), path.parent))
-    return result(max(found)[1], max(found)[0]) if found else None
+    for name in ("comparison.json", KEPT):
+        for path in kept.glob(f"{paper_id}-*/{name}"):
+            named = path.parent.name.rsplit("-", 1)[1]
+            if named.isdigit():
+                found.append((int(named), path.parent))
+    if not found:
+        return None
+    boundary, output = max(found)
+    return unjudged(output, boundary) or result(output, boundary)
 
 
 def shown(found: dict | None) -> dict | None:
@@ -122,21 +145,21 @@ class Gate:
         need, free = need_mib(run, boundary), state["free"]
         with self.lock:
             if need > state["room"]:
-                self.known[paper_id] = {"state": "failed", "boundary_ns": boundary, "at": time.time(),
-                                        "failures": failures + 1,
-                                        "reason": f"the comparison needs {need} MiB of Paper memory; Paper has "
-                                                  f"{state['room']} MiB with every run stopped"}
+                self.keep(paper_id, {"state": "failed", "boundary_ns": boundary, "at": time.time(),
+                                     "failures": failures + 1,
+                                     "reason": f"the comparison needs {need} MiB of Paper memory; Paper has "
+                                               f"{state['room']} MiB with every run stopped"})
                 return
             if free < need:
-                self.known[paper_id] = {"state": "waiting", "boundary_ns": boundary, "at": time.time(),
-                                        "failures": failures,
-                                        "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"}
+                self.keep(paper_id, {"state": "waiting", "boundary_ns": boundary, "at": time.time(),
+                                     "failures": failures,
+                                     "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"})
                 return
             if self.busy:
                 return
             self.busy = True
-            self.known[paper_id] = {"state": "comparing", "boundary_ns": boundary, "at": time.time(),
-                                    "failures": failures}
+            self.keep(paper_id, {"state": "comparing", "boundary_ns": boundary, "at": time.time(),
+                                 "failures": failures})
         threading.Thread(target=self.compare, args=(paper_id, boundary), daemon=True).start()
 
     def compare(self, paper_id: int, boundary: int) -> None:
@@ -149,27 +172,47 @@ class Gate:
         try:
             before = len(runs.launches(launched))
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-            shutil.rmtree(output, ignore_errors=True)  # a failed try of the same boundary
+            for path in output.glob("*"):  # a failed try of the same boundary; its KEPT state stays until this ends
+                if path.name != KEPT:
+                    shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
             self.owner.cli("compare", "--paper-id", str(paper_id), "--output", str(output), *self.owner.market_args(),
                            "--preliminary", "--until", utc_text(boundary + CUT_NS),
                            "--timeout-seconds", str(COMPARE_SECONDS - 60), timeout=COMPARE_SECONDS)
             if len(runs.launches(launched)) != before:
-                shutil.rmtree(output, ignore_errors=True)
+                (output / "comparison.json").unlink(missing_ok=True)
                 found |= {"reason": "the run resumed during the comparison"}
             else:
                 found = result(output, boundary) or found | {"reason": "the comparison wrote no result"}
-            for path in self.root.glob(f"{paper_id}-*"):
-                if path != output:  # only the latest boundary's is read (of)
-                    shutil.rmtree(path, ignore_errors=True)
         except Exception as exc:  # the next pass tries again
             body = getattr(exc, "body", None)  # paper.serve.Failure: a refusal's code and message
             found |= {"reason": f"{body.get('code')}: {body.get('message')}"[:300] if isinstance(body, dict)
                       else type(exc).__name__}
         with self.lock:
-            failures = (self.known.get(paper_id) or {}).get("failures", 0)
-            self.known[paper_id] = found | {"at": time.time(),
-                                            "failures": failures + 1 if found["state"] == "failed" else 0}
+            failures = (self.known.get(paper_id) or {}).get("failures", 0) + 1 if found["state"] == "failed" else 0
+            self.keep(paper_id, found | {"at": time.time(), "failures": failures})
             self.busy = False
+
+    def keep(self, paper_id: int, found: dict) -> None:
+        """Hold `found` as the run's latest (the caller holds the lock). A failed or waiting boundary is also written
+        (KEPT) for a restart and a judged one clears it; but while comparing, only the latest boundary stays (of)."""
+        self.known[paper_id] = found
+        output = self.root / f"{paper_id}-{found['boundary_ns']}"
+        if found["state"] == "comparing":
+            return
+        try:
+            if found["state"] in ("failed", "waiting"):
+                output.mkdir(mode=0o700, parents=True, exist_ok=True)
+                written = output / f".{KEPT}"  # whole or not at all for a reader in another process (paper list)
+                written.write_text(json.dumps({key: found.get(key) for key in ("state", "failures", "reason")}),
+                                   encoding="utf-8")
+                written.replace(output / KEPT)
+            else:
+                (output / KEPT).unlink(missing_ok=True)
+        except OSError:  # an unwritable temporary root keeps it in this process only
+            pass
+        for path in self.root.glob(f"{paper_id}-*"):
+            if path != output:
+                shutil.rmtree(path, ignore_errors=True)
 
     def of(self, paper_id: int) -> dict:
         """A run's latest comparison: this process's (waiting, comparing, failed or a result), else the latest kept
