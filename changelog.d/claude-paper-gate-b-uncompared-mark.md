@@ -1,0 +1,1 @@
+- IDE (fix): a running Paper run whose Gate B comparison with its replay failed twice in a row, or passed a day boundary waiting for memory, is marked "Not compared with replay" on its row and in its issues, by the release host notice's own rule; a workstation sends no notice, so it showed nothing (#5289).

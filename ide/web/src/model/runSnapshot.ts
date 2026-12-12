@@ -9,7 +9,7 @@ import { amount, fixed, symbolOf, type Listing, type PaperRun } from "../lib/pap
 import { START } from "./chain";
 import { heldGap } from "./liveHeld";
 import { heldOnInterruption, HELD_ON_RESTART, unprotected, UNPROTECTED } from "./recovery";
-import { diverged, DIVERGED } from "./parity";
+import { diverged, DIVERGED, uncompared, UNCOMPARED } from "./parity";
 import type { LiveRun } from "./liveTrading";
 
 /** A held position; `stops` are the triggers of the working orders protecting it, nearest the mark first (none, or not known: empty). */
@@ -158,12 +158,14 @@ export function paperHeld(run: PaperRun): Held[] {
   });
 }
 
-/** What a paper run's listing says needs a look: missing, late and late-handled bars, exceptions and protection gaps. */
+/** What a paper run's listing says needs a look: an unprotected position, a divergence from its replay or no comparison
+ *  with it, missing, late and late-handled bars, exceptions and protection gaps. */
 export function paperIssues(run: PaperRun): { text: string; tone: "misses" | "fail" }[] {
   const l = run.readings, issues: { text: string; tone: "misses" | "fail" }[] = [];
   if (!l) return issues;
   if (unprotected(run).length) issues.push({ text: UNPROTECTED, tone: "fail" });
   if (diverged(run)) issues.push({ text: DIVERGED, tone: "fail" });
+  if (uncompared(run)) issues.push({ text: UNCOMPARED, tone: "misses" });
   if (l.protection_gaps) issues.push({ text: plural(l.protection_gaps, "protection gap"), tone: "fail" });
   if (l.missing_bars) issues.push({ text: plural(l.missing_bars, "missing bar"), tone: "misses" });
   if (l.late_bars) issues.push({ text: plural(l.late_bars, "late bar"), tone: "misses" });
