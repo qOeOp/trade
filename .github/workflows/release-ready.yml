@@ -32,7 +32,7 @@ on:
     # Every workflow whose check can land on a version's commit while it is main's head: green() reads every check
     # there, so each one's end must decide again (the schedule below runs hours apart, #4934). docs-pages is not part
     # of a release.
-    workflows: [quality, ide-web, ide-image, runtime-image, runtime-image-sbom, release, remote-paper-auth, CodeQL]
+    workflows: [quality, ide-web, ide-image, runtime-image, runtime-image-sbom, release, remote-paper-auth, CodeQL, main-red]
     types: [in_progress, completed]
     branches: [main]
   # Third-party checks can finish after the last workflow; check_suite has recursion suppression. GitHub runs this

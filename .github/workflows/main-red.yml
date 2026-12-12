@@ -1,0 +1,80 @@
+name: main-red
+
+# Required checks are not strict and this repository cannot use a merge queue (a user-owned repository), so two pull
+# requests that pass on their own can fail together on main (#5295). When a push run on main of a workflow that reports
+# a required check ends unsuccessfully, this opens one `agent-finding` issue per failing check, or comments on the open
+# one, naming the check, the commit and the run, so main is fixed fast.
+#
+# A record, not a gate: the step may fail without failing the job. This run's check lands on main's head when it starts,
+# which can be a later commit than the failed one, and release-ready admits a commit only when every check on it
+# succeeded (or was skipped), so release-ready.yml decides again when this run ends. No concurrency group: GitHub would
+# cancel a pending run a newer one replaces, losing its report and leaving a cancelled check on main's head.
+
+on:
+  # zizmor flags every workflow_run trigger: it runs with the base repository's token on events a fork can cause.
+  # Here it reads only the triggering run's metadata, after checking that run is a push to main of this repository, and
+  # writes issues. Nothing is checked out or executed.
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: [quality, ide-web, docs-pages, runtime-image, ide-image, remote-paper-auth]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  file:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["failure", "cancelled", "timed_out", "startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read  # the failed run's jobs
+      issues: write  # opens or comments on the issue
+    steps:
+      - name: Open or update one issue per failing required check
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$RUN_ID" =~ ^[0-9]+$ && "$ATTEMPT" =~ ^[0-9]+$ ]]
+          # The required checks are the main ruleset's, read as GitHub enforces them.
+          required="$(gh api "repos/$GH_REPO/rules/branches/main" \
+            --jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]')"
+          jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '.jobs[]' | jq -s .)"
+          gates="$(jq -c --argjson required "$required" '[.[] | select(.name as $name | $required | index($name))]' <<<"$jobs")"
+          failing="$(jq -r '.[] | select(.conclusion | IN("success", "skipped") | not) | .name' <<<"$gates")"
+          # A run that ended before its gate reported (startup failure, cancelled before the gate): its workflow names it.
+          # A run whose gates all passed failed outside them (docs-pages' deploy): no required check failed.
+          if [ "$gates" = "[]" ]; then failing="$WORKFLOW"; fi
+          if [ -z "$failing" ]; then echo "every required check of this run passed"; exit 0; fi
+          others="$(jq -r '[.[] | select(.conclusion | IN("success", "skipped") | not) | "`\(.name)` (\(.conclusion // .status))"] | join(", ")' <<<"$jobs")"
+          short="${HEAD_SHA:0:9}"
+          while IFS= read -r check; do
+            title="ci: required check \`$check\` failed on main"
+            body="**Observed:** the required check \`$check\` of \`$WORKFLOW\` ended \`$CONCLUSION\` on \`main\` at $HEAD_SHA, run $RUN_URL (attempt $ATTEMPT). Jobs that did not pass: ${others:-none listed}."
+            # The list, not search: search lags, and a second failure soon after the first would open a second issue.
+            number="$(gh issue list --state open --label agent-finding --limit 500 --json number,title \
+              | jq -r --arg title "$title" 'map(select(.title == $title)) | .[0].number // empty')"
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body "Failed again at $short: $body"
+              echo "commented on #$number for $check at $short"
+            else
+              gh issue create --label agent-finding --title "$title" --body "**Object:** the required check \`$check\` on \`main\`.
+
+          $body
+
+          **Expected:** every commit on \`main\` passes its required checks. Reproduce at $short, fix on a branch from the latest \`main\`, and close this issue once \`$check\` passes on \`main\` again. Opened by \`main-red.yml\` (#5295)."
+              echo "opened an issue for $check at $short"
+            fi
+          done <<<"$failing"
