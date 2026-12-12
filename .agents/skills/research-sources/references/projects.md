@@ -6,10 +6,11 @@ documentation and the papers it cites).
 1. Read the project itself: its code, its documentation and the papers it cites (papers by the
    Search and Read steps), never a summary of it. Assume it holds several good ideas, and list every
    candidate idea, each with where it sits (file, page or section), before judging any of them.
-2. Check each idea against what was already tried: the ledger's closed lines (`line list --all`,
-   `research history`), the open `agent-finding` issue that collects research directions from outside
-   projects, and the open issue tracking inconclusive research-process experiments. For an idea one of
-   them already holds, give its earlier result and where it is, instead of proposing it again.
+2. Check each idea against what was already tried: the ledger's closed lines, read only as
+   research-start's [earlier-generations.md](../../research-start/references/earlier-generations.md)
+   bounds them (No look-ahead, No repeat), the open `agent-finding` issue that collects research
+   directions from outside projects, and the open issue tracking inconclusive research-process
+   experiments. For an idea one of them already holds, say so and where, instead of proposing it again.
 3. Put each idea in one bin, with a one-line reason:
    - **A, product or infrastructure.** Judge it by AGENTS.md "Code or Agent" (Nautilus owns orders,
      fills, risk and account state). Most do not fit and are not done; a real defect it exposes in
