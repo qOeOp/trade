@@ -408,6 +408,10 @@ class HistoryRunTests(unittest.TestCase):
         caught = refused(lines.close_line, world.profile, line, b"summary", lambda _: days)
         self.assertEqual(caught.code, "HISTORY_INCOMPLETE")
         self.assertEqual(len(caught.missing), 3, "2025 (from November), the control and the holdout")
+        exports = world.market.exports
+        self.assertEqual(refused(research_commands.line_close, world.profile, line, b"summary", world.market).code,
+                         "HISTORY_INCOMPLETE")
+        self.assertEqual(world.market.exports, exports, "no failed run can hold a segment: nothing is exported (#5297)")
         source = world.conn.one("SELECT source_sha256 FROM trial WHERE trial_id = %s", (passed["trial_id"],))
         unfalsified = report_history.require_unfalsified
 
@@ -1176,11 +1180,11 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual(len({item["source_sha256"] for item in first["held"]}), 1)
             days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
             if case:  # the hold's lifting is the same whatever words the finding has; a final one closes the line
-                self.assert_final_holds(world, line, days, close=True)
+                self.assert_final_holds(world, line, close=True)
                 continue
             self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
                              "HISTORY_INCOMPLETE", "a held pair has no run")
-            self.assert_final_holds(world, line, days, close=False)
+            self.assert_final_holds(world, line, close=False)
             world.scenario = {"returns": [0.002, -0.001]}
             with rerun_differs():
                 again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
@@ -1190,15 +1194,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
             self.assertEqual((len(last["ran"]), last["held"], last["left"]), (3, [], 0), "the passing reruns lift it")
             self.assertTrue(all(item["status"] == "passed" for item in last["ran"]))
 
-    def assert_final_holds(self, world, line, days, close):
+    def assert_final_holds(self, world, line, close):
         """#5297 (the user 2026-12-12: 「暂缓段可终结 (推荐)」): the held segments stay held at a later market day, whose
         export of a past window is the same; the line closes on them (`close`) only while both runs of the pair could
         only be skipped (the same export, image and configuration), and refuses while a rerun of either may differ."""
-        def final(conn, record, plan, left):
-            return history.final_holds(world.profile, world.market, conn, record["line_id"], MARKET_DAY, plan, left)
-
-        def closing():
-            return lines.close_line(world.profile, line, b"summary", lambda _: days, report_history.qualified, final)
+        def closing():  # as the product closes a line
+            return research_commands.line_close(world.profile, line, b"summary", world.market)
         world.market.market_days["2026-04-01"] = world.market.market_days[MARKET_DAY]
         later = history.run_history(world.profile, world.market, "2026-04-01", line, memory=self.memory(1))
         self.assertEqual((later["ran"], len(later["held"]), len(later["skipped"])), ([], 3, 6),

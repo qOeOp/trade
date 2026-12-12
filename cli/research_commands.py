@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 from pathlib import Path
 
@@ -87,15 +88,10 @@ def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dic
     """line close: end the line, then sync the profile's backup (`ledger export`). The closing
     stands whatever the sync does: a refused sync is reported as backup_failed, and `ledger review` reports the
     backup as behind until a sync succeeds."""
-    from registration import seams as registration_seams
     from replay import history
     from report import history as report_history
-
-    def final(conn, record, plan, left):  # at the line's own market day, where its closing test is planned
-        day = registration_seams.current.market(market).resolve_day(str(record["market_day"]))
-        return history.final_holds(profile, market, conn, record["line_id"], day, plan, left)
     closed = lines.close_line(profile, line, summary, lambda own: report_history.market_days(market, own),
-                              report_history.qualified, final)
+                              report_history.qualified, functools.partial(history.final_holds, profile, market))
     if profile.backup_root is None:
         return {**closed, "backup": None}
     try:

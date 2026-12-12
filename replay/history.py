@@ -428,14 +428,18 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
 
 
-def final_holds(ledger: db.LedgerProfile, market, conn: db.LedgerConnection, line_id: int, market_day: str,
-                plan: list[dict], left: list[dict]) -> list[dict]:
-    """The segments of `left` (items of `plan`, lines.history_plan at the line's market day `market_day`, without a
+def final_holds(ledger: db.LedgerProfile, market, conn: db.LedgerConnection, record: dict, plan: list[dict],
+                left: list[dict]) -> list[dict]:
+    """The segments of `left` (items of `plan`, lines.history_plan at the line `record`'s own market day, without a
     history run) held for good (#5297, the user 2026-12-12: 「暂缓段可终结 (推荐)」): `line history` holds each on its
     export at that day (_Holds), and each run of the pair holding it is the latest of its own segment and would
     only be skipped there (_unchanged: it ran to its end, judged the strategy, and its export, image and
     configuration are those its rerun would have). Nothing can then lift the hold, so `line close` accepts the
-    segment as it accepts an invalid run. Each export is made once and removed before this returns."""
+    segment as it accepts an invalid run. Only a segment some participant's latest run failed on can be held, so
+    no other is exported; each export is made once and removed before this returns."""
+    line_id = record["line_id"]
+    market_day = registration_seams.current.market(market).resolve_day(str(record["market_day"]))
+    failed = {item["label"] for item in plan if item["status"] == "invalid"}
     holds = _Holds(conn.dicts(
         "SELECT t.trial_id, t.source_sha256, t.export_sha256, r.status, r.failure_reasons FROM trial t "
         "LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
@@ -456,7 +460,7 @@ def final_holds(ledger: db.LedgerProfile, market, conn: db.LedgerConnection, lin
 
     final = []
     try:
-        for item in left:
+        for item in (item for item in left if item["label"] in failed):
             inputs = exported(item)[1]
             held = holds.held(inputs["identity"]["export_content_sha256"], item["source_sha256"], _derived(inputs))
             if held is None:
