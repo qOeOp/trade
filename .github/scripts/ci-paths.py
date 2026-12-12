@@ -3,9 +3,15 @@
 The patterns are the calling workflow's own `on.push.paths` (CI_WORKFLOW, `github.workflow_ref`), so a component
 runs on a pull request exactly when its push run on main would: release-ready.cjs reads "no push run" as "nothing to
 release". A workflow whose push is not filtered names its patterns instead (CI_PATHS).
+
+A pull request also selects the workflow when it changes a repository module that a test module imports (directly or
+through other repository modules) which quality skips because this workflow runs it (run-tests.py SKIPPED_ELSEWHERE):
+those imports are host code the test reads, not image inputs, so the push paths leave them out (#5296).
 """
 
+import ast
 import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -48,6 +54,58 @@ def workflow(reference: str) -> str:
     return path
 
 
+def skipped_elsewhere(source: str) -> dict[str, str]:
+    """run-tests.py's SKIPPED_ELSEWHERE literal, read without running the script."""
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and [getattr(target, "id", None) for target in node.targets] == ["SKIPPED_ELSEWHERE"]:
+            return ast.literal_eval(node.value)
+    raise ValueError("run-tests.py has no SKIPPED_ELSEWHERE")
+
+
+def module_file(root: Path, name: str) -> Path | None:
+    path = root.joinpath(*name.split("."))
+    return next((file for file in (path.with_suffix(".py"), path / "__init__.py") if file.is_file()), None)
+
+
+def imported_files(root: Path, module: str) -> set[str]:
+    """The repository files `module` loads: its own, its packages' __init__.py, and those of every repository module it
+    imports anywhere in its source, transitively. Names that resolve to no repository file (the standard library and
+    installed packages) are left out; a module that is not in the repository is an error."""
+    if module_file(root, module) is None:
+        raise ValueError(f"{module} is not a repository module")
+    found: dict[Path, str] = {}
+    pending = [module]
+    while pending:
+        name = pending.pop()
+        file = module_file(root, name)
+        if file is None or file in found:
+            continue
+        found[file] = name
+        parts = name.split(".")
+        pending += [".".join(parts[:end]) for end in range(1, len(parts))]
+        package = parts if file.name == "__init__.py" else parts[:-1]
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"), str(file))):
+            if isinstance(node, ast.Import):
+                pending += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    base = ".".join([*package[:len(package) - node.level + 1], *([base] if base else [])])
+                pending += [base, *(f"{base}.{alias.name}" for alias in node.names)]
+    return {file.relative_to(root).as_posix() for file in found}
+
+
+def test_imports(root: Path, workflow_path: str) -> list[str]:
+    """The files that the test modules quality leaves to `workflow_path` import, as literal pathspecs."""
+    named = Path(workflow_path).name
+    skipped = skipped_elsewhere((root / ".github/scripts/run-tests.py").read_text(encoding="utf-8"))
+    files = set()
+    for module, where in skipped.items():
+        if where.split()[0] == named:
+            files |= imported_files(root, module)
+    return sorted(files)
+
+
 def main() -> None:
     changed = True
     if os.environ["CI_EVENT_NAME"] == "pull_request":
@@ -56,12 +114,14 @@ def main() -> None:
         if named:
             paths = named.splitlines()
         else:
-            with open(workflow(os.environ["CI_WORKFLOW"]), encoding="utf-8") as source:
+            workflow_path = workflow(os.environ["CI_WORKFLOW"])
+            with open(workflow_path, encoding="utf-8") as source:
                 paths = push_paths(source.read())
         if not base or not paths or any(not path for path in paths):
             raise ValueError("A PR base and nonempty path patterns are required")
+        imports = [] if named else [f":(top,literal){file}" for file in test_imports(Path.cwd(), workflow_path)]
         result = subprocess.run(
-            ["git", "diff", "--quiet", base, "HEAD", "--", *map(pathspec, paths)], check=False
+            ["git", "diff", "--quiet", base, "HEAD", "--", *map(pathspec, paths), *imports], check=False
         )
         if result.returncode not in (0, 1):
             raise RuntimeError("Cannot determine the PR's changed paths")
