@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
-from nautilus_trader.common import CacheConfig, DataActor, LoggerConfig, LogLevel
+from nautilus_trader.common import DataActor, LoggerConfig, LogLevel
 from nautilus_trader.data import DataEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
@@ -772,8 +772,8 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     engine = BacktestEngine(BacktestEngineConfig(
         trader_id=TraderId(account["trader_id"]),
         logging=LoggerConfig(stdout_level=LogLevel.WARNING, print_config=False),
-        # The history must fit the native cache, which keeps 10,000 bars per type by default.
-        cache=CacheConfig(bar_capacity=history.bar_capacity(strategy.warmup)),
+        # Paper's and Live's cache: the declared history fits and one tick a contract is kept (#5269).
+        cache=history.cache_config(strategy.warmup),
         data_engine=DataEngineConfig(time_bars_timestamp_on_close=account["time_bars_timestamp_on_close"],
                                      time_bars_skip_first_non_full_bar=account["time_bars_skip_first_non_full_bar"],
                                      validate_data_sequence=account["validate_data_sequence"]),

@@ -58,7 +58,7 @@ class Probe(Strategy):
     def __init__(self, instrument_id, bar_type, **kw):
         super().__init__()
         self.iid, self.trade_start, self.n, self.seen = instrument_id, kw["trade_start_ns"], 0, []
-        self.close = None
+        self.close, self.marks_held = None, set()
 
     def on_start(self):
         self.minute = BarType.from_str(f"{self.iid}-1-MINUTE-LAST-EXTERNAL")
@@ -108,6 +108,7 @@ class Probe(Strategy):
         now = self.clock.timestamp_ns()
         account = self.portfolio.account(self.iid.venue)
         self.seen.append(("timer", now, sum(event.ts_event >= now - 86_400_000_000_000 for event in account.events)))
+        self.marks_held.add(len(self.cache.mark_prices(self.iid)))
         if now < self.trade_start or self.close is None:
             return
         held = self.cache.positions_open(instrument_id=self.iid, strategy_id=self.strategy_id)
@@ -665,6 +666,8 @@ class StreamTests(unittest.TestCase):
             # Account events older than a day left the cache as it streamed (engine.report.AccountReport); the timers
             # in `seen` read back the same last day as BacktestNode's, which keeps them all.
             self.assertLess(len(finished.portfolio.account(run.Venue("BINANCE")).events), len(node["account"]) - 1)
+            # Like Paper's and Live's cache, the replay's keeps a contract's newest mark only (#5269).
+            self.assertEqual({held for probe in strategy_runtime.STRATEGIES.values() for held in probe.marks_held}, {1})
             streamed = {"iterations": finished.result.iterations, "orders": normal(finished.orders()),
                         "fills": normal(finished.fills()), "positions": normal(finished.positions()),
                         "account": account_rows(finished.account(run.Venue("BINANCE")), root / "stream"),

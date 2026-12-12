@@ -273,9 +273,10 @@ class WarmupActor(DataActor):
 
 
 def cache_config(declared, **options) -> CacheConfig:
-    """Paper's and Live's native cache. It keeps one quote, trade, mark, index price and funding update a contract:
-    their streams tick every second and nothing reads past the newest (a source sees marks and funding through its
-    callbacks, engine.cadence), so the default 10,000 held about 1.9 MiB a contract that no one read (#4915)."""
+    """The native cache of a replay, Paper and Live. It keeps one quote, trade, mark, index price and funding update a
+    contract: Paper's and Live's streams tick every second and nothing reads past the newest (a source sees marks and
+    funding through its callbacks, engine.cadence), so the default 10,000 held about 1.9 MiB a contract that no one
+    read (#4915); a replay keeps the same one, so a source reads the same tick history in all three (#5269)."""
     return CacheConfig(use_instance_id=False, tick_capacity=1, bar_capacity=bar_capacity(declared), **options)
 
 
