@@ -30,11 +30,15 @@ DoltHub copy for v0.4–v0.6 and `ledger sql` for v0.7.
 | Without the rule | 4 of 9 | 9 of 12 |
 | With the rule | 3 of 9 | 6 of 12 |
 
-- The rule passed its preregistered test (fewer falsified adoptions, no more kept filters passed over).
+- The preregistered pass rule, verbatim: "Pass only if: with-rule falsified picks < without-rule
+  falsified picks (out of 9 each), and with-rule NOT on kept cases <= without-rule (out of 12
+  each)." Both conditions hold, so the rule passed. The full preregistration and the per-case 2x2
+  table are on #5328.
 - Per case, with the rule judges:
   - rejected the 10M volume floor, which was later falsified (from 3/3 adopt to 0/3);
   - adopted the post-loss cooldown, which was later kept (from 0/3 to 3/3);
-  - adopted the funding-sign gate, which was later falsified (from 1/3 to 3/3). Its blocked
+  - adopted the funding-sign gate, which was later falsified (from 1/3 to 3/3), a per-case
+    regression that the aggregate pass rule absorbs. Its blocked
     cycles net a loss on the diagnosed run, yet it lost when replayed.
 - The 2x2 helps decide, but does not settle the decision on its own.
 - The margin on falsified adoptions is a single judge decision.
