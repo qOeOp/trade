@@ -18,15 +18,12 @@ import tarfile
 import time
 
 from .live_host import LIVE, LiveBusy
-from .paper_host import PAPER
+from .paper_host import PAPER, PAPER_LISTING_SECONDS, quiet
 from .release_host import (DOCKER_API_IMAGE, DOCKER_API_REF, PAPER_ROUTER, REVISION, SERVICE_IMAGE, SERVICE_REF,
                            SERVICES, WEB, DockerHost, revision, until_ready)
 from .refusals import DockerFailure, ReleaseRefusal
 from .source import GitSource
 
-# Paper states whose run the controller is about to stop, resume or seal: a lifecycle operation is due.
-PAPER_OPERATIONS = frozenset({"stopping", "ended", "unsealed"})
-PAPER_LISTING_SECONDS = 3  # past the Paper controller's listing cache (paper/serve.py LIST_SECONDS)
 # The services whose image a version names through a variable of deploy/compose.yaml: only these are put back on the
 # image they ran before when a move fails. The others change only with the definition, which a move cannot put back.
 VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")  # the product version /api/about names
@@ -217,14 +214,11 @@ class Follow:
         self.wanted: dict[str, dict] | None = None  # the version's `definitions`, once read
 
     def paper_quiet(self, web: str) -> bool:
-        """No Paper operation is in progress, read through the routed Web: no run is starting, stopping, or ended
-        or unsealed and so about to be resumed or sealed. Open runs and their containers are allowed (the user,
-        2026-11-16, 「放宽」): runners never reach the ledger, and what the controller does with an open run across a
-        restart either fails before any effect or replays, and is retried every 15 s. False also when the listing is
-        unreadable."""
+        """No Paper operation is in progress (paper_host.quiet), read through the routed Web. False also when the
+        listing is unreadable."""
         try:
             listed = self.host.probe(web, "/api/paper/runs", routed=True)
-            return not listed["starting"] and not any(run["state"] in PAPER_OPERATIONS for run in listed["runs"])
+            return quiet(listed["starting"], (run["state"] for run in listed["runs"]))
         except (RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired):
             return False
 

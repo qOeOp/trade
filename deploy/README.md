@@ -198,8 +198,14 @@ deploy/update.sh --check   # what it would do; changes nothing
 deploy/update.sh           # staging: deploy/update.sh --channel main
 ```
 
-It refuses while Paper is not idle (a running Paper runner container, or a `paper compare` in paper), since the
-restarts below would interrupt them, except for the runs a new data generation ends (below). While the channel withholds the
+It refuses while a `paper compare` runs in paper. Open Paper runs keep running through a version of the ledger's line
+(the owner, 2026-12-12, 「同线内升级不停运行」): their runner and egress containers are not compose services and never
+reach the ledger or docker-api, so the update moves the Paper controller, Web, market import, ledger and docker-api
+around them, as the release host's service moves do. It refuses instead while new runs would start on another runtime
+image than the running Paper controller's, or while a Paper operation is in progress (a run starting, stopping, or
+about to be resumed or sealed; it first takes and releases Paper's lifecycle lock, so one admitted before has
+finished), and fails if a run container was restarted or replaced by `up -d`. A version of a later line ends the
+runs instead (a new data generation, below). While the channel withholds the
 version a service runs (a check on its commit is still running or failed), it holds and changes nothing, as the
 release host does (a pending cutover still goes on), rather than moving back to the version before (`--revision` names one). When the checkout's `deploy/*.py` are
 not those of the version it moves to, it runs that version's own, read from the channel's Git source, with the same

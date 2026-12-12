@@ -5,7 +5,8 @@ $TRADE_DATA/deploy/<revision>/compose.yaml with the images it admitted (images.e
 services were last moved to. Every later recreate uses that file with the same env file and project, so no service runs
 from a scratch or deleted definition.
 
-It refuses while a Paper run or comparison is under way (but for the runs a new data generation ends, below), reports
+It refuses while a Paper comparison is under way. Open Paper runs keep running through a version of this ledger's line
+(`kept_running`, as the release host's service moves allow), and a new data generation ends them (below). It reports
 each service's revision against the admitted one (flagging one on a build the version does not contain), names the
 images in the env file, pulls, runs `up -d` (compose recreates exactly the services whose definition or image changed,
 ledger only when its own did), checks every service now runs the definition, and then removes what nothing uses:
@@ -32,8 +33,9 @@ import urllib.request
 from . import generation
 from .images import (CHANNELS, admitted, architecture_of, channel_source, env_line, records, resolve, withheld, write_env,
                      write_file)
-from .paper_host import DATABASES, mismatch, open_runs, profiles, read_only, runner_names, schema_check
-from .release_host import Registry
+from .paper_host import (CONTROLLER_PROBE, DATABASES, PAPER_LISTING_SECONDS, barrier_run, lifecycle_barrier, mismatch,
+                         open_runs, profiles, quiet, read_only, runner_names, runtime_default, schema_check)
+from .release_host import Registry, answered
 
 
 PROJECT = "trade-ide"
@@ -199,6 +201,47 @@ def clean(docker: Docker, references: list[str], now: datetime, remove: bool = T
 def kept_references(docker: Docker, base: list[str], values: dict[str, str]) -> list[str]:
     """The images an update never removes: the definition's, the env file's and the replay image `main` names."""
     return [*values.values(), *docker(*base, "config", "--images").split(), "ghcr.io/qoeop/trade-runtime:main"]
+
+
+def run_containers(docker: Docker) -> dict[str, dict]:
+    """Each Paper run's runner and egress container (paper/runs.py labels them with its ledger) by name: what a restart
+    would change (release_host.DockerHost.protected)."""
+    names = docker("ps", "--filter", "label=trade.paper.ledger", "--format", "{{.Names}}").split()
+    return {item["Name"].lstrip("/"): {"id": item["Id"], "running": item["State"]["Running"],
+                                       "started": item["State"]["StartedAt"], "oom": item["State"]["OOMKilled"],
+                                       "restarts": item["RestartCount"]} for item in docker.inspect("container", names)}
+
+
+def kept_running(docker: Docker, how: str, runtime: str, reader: list[str] | None) -> str | None:
+    """Why Paper's open runs cannot keep running through this update, or None. The owner, 2026-12-12 (#5290), 「同线内升
+    级不停运行」: within this ledger's line (`how` "same": a cutover ends them instead), while new runs start on the
+    runtime image `runtime` the running controller starts them on, and while no Paper operation is in progress
+    (paper_host.quiet, which the release host's service moves ask too). With `reader` (`profiles`), the Paper
+    lifecycle lock is taken and released first, so an operation admitted before has finished; --check passes None."""
+    if how == "pending":
+        return "a data generation cutover is pending"
+    if how == "unpublished":
+        return "whether the version is of this ledger's line is known once the ledger has published"
+    if how != "same":
+        return "there is no ledger to compare the version's line with"
+    command = docker("inspect", "--format", "{{json .Config.Cmd}}", PAPER, check=False)
+    if not command:
+        return "there is no Paper controller to say which runtime image its runs start on"
+    running = runtime_default(json.loads(command))
+    if running != runtime:
+        return f"new runs would start on runtime image {runtime}, not {running}"
+    if reader is not None:
+        image = docker("inspect", "--format", "{{.Config.Image}}", PAPER).strip()
+        with lifecycle_barrier(["docker", *barrier_run(reader, image)]) as drained:
+            drained()
+        time.sleep(PAPER_LISTING_SECONDS)
+    listed = json.loads(docker("exec", PAPER, "python", "-c", CONTROLLER_PROBE, "/api/paper/runs", "paper:8767",
+                               check=False) or "{}")
+    if listed.get("status") != 200 or listed.get("runs") is not True:
+        return f"the Paper controller did not list its runs ({answered(listed)})"
+    if not quiet(listed["starting"], listed["states"]):
+        return "a Paper operation is in progress (a run is starting, stopping, or about to be resumed or sealed)"
+    return None
 
 
 class Cutover:
@@ -535,8 +578,13 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
         cutover = Cutover(docker, args.env, Path(data), sha, values["TRADE_SERVICE_IMAGE"])
         pending = cutover.pending()
         found, how = ({}, "pending") if pending else cutover.assess(running, args.check)
-        if busy and how != "cutover" and not args.check:
-            raise RuntimeError(f"Paper is not idle ({', '.join(busy)}); update once it is")
+        # A new data generation ends the open runs (Cutover.seal_paper); otherwise they keep running when they can.
+        kept = bool(busy) and not comparing and how != "cutover"
+        why = kept_running(docker, how, values["TRADE_RUNTIME_IMAGE"], None if args.check else profiles(
+            cutover.user, Path(data))) if kept else None
+        if why is not None and not args.check:
+            raise RuntimeError(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; update "
+                               "once they end")
         if args.check:
             if pending:
                 print(f"A data generation cutover is pending at its {pending['phase']} step; an update finishes it")
@@ -552,8 +600,13 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
             references = kept_references(docker, compose(env, definition), values)
             for line in clean(docker, references, datetime.now(UTC), remove=False):
                 print(f"would remove {line}")
-            if busy and (comparing or how != "cutover"):
+            if comparing:
                 print(f"Paper is not idle ({', '.join(busy)}): an update would refuse now")
+            elif why is not None:
+                print(f"Paper runs cannot keep running through this update ({', '.join(busy)}): {why}; an update would "
+                      "refuse now")
+            elif kept:
+                print(f"{', '.join(busy)} keep running: an update moves the other services around them")
             return 0
 
     def ancestor(before: str, _after: str) -> bool:
@@ -574,7 +627,12 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     steps = plan(hashes(docker, base), running)
     print("\n".join(report(running, sha, ancestor, steps)), flush=True)
     docker(*base, "pull", "--quiet")
+    containers = run_containers(docker) if kept else {}
     docker(*base, "up", "-d")
+    now = run_containers(docker) if kept else {}
+    changed = sorted(name for name, identity in containers.items() if now.get(name) != identity)
+    if changed:
+        raise RuntimeError(f"Paper run containers changed during the update: {', '.join(changed)}; see the Paper page")
     after, wanted = services(docker), hashes(docker, base)
     stale = [service for service, value in wanted.items() if after.get(service, {}).get("hash") != value]
     if stale:
