@@ -267,6 +267,28 @@ async function admittedBefore(github, repo, sha) {
   return `the newest commit ${STAGING} admitted before it (the revision in its release.json)`;
 }
 
+// The release soak (.github/scripts/release-soak.py): a version reaches deploy-ready only once its commit carries the
+// soak's success, posted by the owner's account from the workstation, or its release notes carry the owner's emergency
+// waiver (release.cjs). The owner, 2026-12-12: 「作为发版门槛，跑 24 小时」.
+const SOAK = 'release-gate/soak';
+const OWNER = 'qoeop';
+const WAIVED = 'Emergency release (the owner waived';
+
+async function soaked(github, repo, sha) {
+  const statuses = await github.paginate(github.rest.repos.listCommitStatusesForRef, { ...repo, ref: sha, per_page: 100 });
+  const last = statuses.find((item) => item.context === SOAK && item.creator?.login?.toLowerCase() === OWNER);
+  return last?.state === 'success';
+}
+
+async function gated(github, repo, tag) {
+  if (await soaked(github, repo, tag.sha)) return true;
+  let release = null;
+  try {
+    release = (await github.rest.repos.getReleaseByTag({ ...repo, tag: tag.name })).data;
+  } catch (error) { if (error.status !== 404) throw error; }
+  return Boolean(release?.body?.includes(WAIVED) && release.author?.login === 'github-actions[bot]');
+}
+
 // deploy-ready: only the newest version's commit, decided on its own runs and checks whichever event woke the
 // publisher. The concurrency group keeps one pending run, so a newer main build's callbacks can replace the release
 // workflow's dispatch for the tag; each of them still admits the tag (#4900).
@@ -280,6 +302,10 @@ async function production(job) {
     // No automatic rollback: going back is the host runbook (deploy/remote/README.md, Rolling back).
     if (previousRecord && !await compare(github, repo, previousRecord.revision, tag.sha)) {
       core.info(`${tag.name} (${tag.sha}) is behind ${PRODUCTION} ${previousRecord.revision}; nothing changed`);
+      return;
+    }
+    if ((!previousRecord || previousRecord.revision !== tag.sha) && !await gated(github, repo, tag)) {
+      core.warning(`${tag.name} (${tag.sha}) has no ${SOAK} success and no emergency waiver; ${PRODUCTION} unchanged`);
       return;
     }
     const record = await assess(job, tag.sha, previousRecord, true);
@@ -340,3 +366,6 @@ module.exports = async function publish({ github, context, core, readArchive = a
 };
 module.exports.assess = decide;
 module.exports.pushRuns = pushRuns;
+module.exports.soaked = soaked;
+module.exports.SOAK = SOAK;
+module.exports.WAIVED = WAIVED;

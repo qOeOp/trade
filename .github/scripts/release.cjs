@@ -18,13 +18,19 @@ async function releasedOn(github, repo, at) {
     && (item.published_at ?? item.created_at)?.slice(0, 10) === day)?.tag_name ?? null;
 }
 
-// The rules a release must pass, or what the owner's emergency waives: the notes the release carries.
-async function admissible(github, repo, actor, emergency, notes, at) {
-  if (emergency.trim() && actor.toLowerCase() !== OWNER) throw Error(`Only the owner (${OWNER}) may start an emergency release, not ${actor}`);
+// The rules a release must pass, or what the owner's emergency waives: the notes the release carries. `soaked` is whether
+// the commit carries its soak's success (release-ready.cjs soaked); the check before the bump passes true.
+async function admissible(github, repo, actor, emergency, notes, at, soaked = true) {
+  const reason = emergency.trim();
+  if (reason && actor.toLowerCase() !== OWNER) throw Error(`Only the owner (${OWNER}) may start an emergency release, not ${actor}`);
   const today = await releasedOn(github, repo, at);
-  if (!today) return notes;
-  if (!emergency.trim()) throw Error(`${today} was released on this UTC day; release again after 00:00 UTC`);
-  return `${notes.trimEnd()}\n\nEmergency release (the owner waived the one-version-a-day rule after ${today}): ${emergency.trim()}\n`;
+  const waived = [!soaked && 'the soak', today && `the one-version-a-day rule after ${today}`].filter(Boolean);
+  if (!waived.length) return notes;
+  if (!reason) {
+    if (today) throw Error(`${today} was released on this UTC day; release again after 00:00 UTC`);
+    return null;
+  }
+  return `${notes.trimEnd()}\n\n${ready.WAIVED} ${waived.join(' and ')}): ${reason}\n`;
 }
 
 const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
@@ -102,7 +108,12 @@ module.exports = async function release({ github, context, core, version, merged
     }
     await wait(`${STAGING} to admit ${sha}`);
   }
-  const body = await admissible(github, repo, context.actor, emergency, notes, now());
+  const body = await admissible(github, repo, context.actor, emergency, notes, now(), await ready.soaked(github, repo, sha));
+  if (body === null) {
+    core.notice(`v${version} on ${sha} waits for its soak (${ready.SOAK}): run \`.github/scripts/release-soak.py ${sha}\` `
+      + 'on the workstation, then start this workflow again with the same version (CHANGELOG.md, To release a version)');
+    return;
+  }
   await github.rest.repos.createRelease({ ...repo, tag_name: `v${version}`, target_commitish: sha, name: `v${version}`,
     body, make_latest: 'true' });
   await github.rest.actions.createWorkflowDispatch({ ...repo, workflow_id: 'release-ready.yml', ref: 'main' });

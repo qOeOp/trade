@@ -1,0 +1,1 @@
+- Breaking: a version is released, and admitted to `deploy-ready`, only once its bump commit carries the 24-hour Paper soak's success (`release-gate/soak`) or the owner's emergency waiver. A release run without it ends with a notice; once the soak passes, starting the workflow again with the same version releases that bump commit (#5300).

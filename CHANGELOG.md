@@ -17,7 +17,14 @@ push runs have ended and its checks and tested artifacts admit it as `main-ready
 release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. The workflow releases at most one
 version per UTC day, patches included: it refuses before the bump, and again before the release, while a version
 released that UTC day exists. Only the owner may waive that, in an emergency, by starting it with `emergency` set to
-the reason (`-f emergency=...`), which the release notes then carry. The bump pull request needs the
+the reason (`-f emergency=...`), which the release notes then carry. A version is released only on a commit that
+carries the soak's success (`release-gate/soak`, the 24-hour Paper soak the owner's account posts from the workstation,
+[`deploy/README.md`](deploy/README.md)): once `main-ready` admits the bump, a bump without it ends the workflow with a
+notice naming the command to run. Once the soak passes, start the workflow again with the same version: it releases
+that merged bump commit itself, never a later one, and the entries merged since wait for the next version. The owner's
+`emergency` waives the soak too, and the notes say what it waived; `release-ready` admits a version to `deploy-ready`
+only with the soak's success on its commit or that waiver in its notes, so a tag made by hand does not reach the host.
+The bump pull request needs the
 `RELEASE_TOKEN` secret ([`release.yml`](.github/workflows/release.yml) says why and which token).
 
 A version's line is `v0.<minor>` before 1.0 and `v<major>` from 1.0; the line is raised exactly when the previous

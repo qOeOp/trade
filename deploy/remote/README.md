@@ -25,7 +25,8 @@ documentation site is not part of a release) and third-party checks, downloads
 the native tested digest artifact for that run/attempt, and appends `{revision,image,service,runtime}`, the
 exact tested IDE, service and runtime digests, to two operational branches: `main-ready` for every `main`
 build (staging; no host reads it), and `deploy-ready`, which this host reads, only for the commit of the highest
-version tag that `main` contains. `deploy-ready` never moves back to an older version, and a newer
+version tag that `main` contains, and only once that commit carries the release soak's success or its release notes
+the owner's emergency waiver ([`CHANGELOG.md`](../../CHANGELOG.md)). `deploy-ready` never moves back to an older version, and a newer
 untagged `main` build never touches it; each admission also records a GitHub deployment to `production`, which
 says only that the version was admitted, since the host does not report back. A
 runtime carries forward only when its complete build inputs match the service source and its source

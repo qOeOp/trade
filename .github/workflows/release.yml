@@ -105,6 +105,14 @@ jobs:
           if above "$current" "$VERSION"; then
             echo "::error::pyproject.toml already carries $current, above $VERSION"; exit 1
           fi
+          # A version whose bump already merged and waits for its soak is released on that bump commit, never a
+          # later one the soak did not run (CHANGELOG.md, To release a version): its later entries wait for the next.
+          pattern="^chore\(release\): v${VERSION//./\\.}( \(#[0-9]+\))?$"
+          soaked="$(git log -1 --format=%H -E --grep="$pattern" HEAD)"
+          if [ -n "$soaked" ] && [ "$current" = "$VERSION" ]; then
+            echo "Releasing v$VERSION on its merged bump $soaked"
+            { echo "changed=false"; echo "candidate=$soaked"; } >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$current" != "$VERSION" ]; then
             sed -i -E "0,/^version = \"[^\"]*\"$/s//version = \"$VERSION\"/" pyproject.toml
             uv lock
@@ -120,8 +128,12 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           CHANGED: ${{ steps.bump.outputs.changed }}
+          CANDIDATE: ${{ steps.bump.outputs.candidate }}
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
+          if [ -n "$CANDIDATE" ]; then
+            echo "merged=$CANDIDATE" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$CHANGED" != true ]; then
             echo "merged=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0
           fi

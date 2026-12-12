@@ -25,7 +25,9 @@ function fixture() {
     artifact: { id: 7, name: 'web-image-amd64-2', expired: false, workflow_run: { head_sha: B } },
     history: { [A]: [run('quality', 11, { head_sha: A })], [C]: [run('quality', 21, { head_sha: C }), run('ide-image', 22, { head_sha: C, created_at: BUILT })] },
     historyChecks: {}, artifacts: {}, downloads: {}, runtimeHistory: [], trees: {}, blobs: {}, truncated: new Set(),
-    calls: { pushes: [], checks: [], trees: [], blobs: [], runtimePages: 0, staged: 0 }, conflict: null };
+    calls: { pushes: [], checks: [], trees: [], blobs: [], runtimePages: 0, staged: 0 }, conflict: null,
+    // Every version's commit passed its soak unless a test says otherwise (release-soak.py).
+    soak: (sha) => [{ context: 'release-gate/soak', state: 'success', creator: { login: 'qOeOp' }, sha }], releases: {} };
   const base = [
     ['engine/runtime/Dockerfile', dockerfile], ['engine/run.py', '# native engine\n'],
     ['pyproject.toml', '[project]\nname = "fixture"\n'], ['uv.lock', 'version = 1\n'],
@@ -119,6 +121,11 @@ function fixture() {
       return { data: { content: Buffer.from(JSON.stringify(record)).toString('base64') } };
     },
     listTags() {},
+    listCommitStatusesForRef() {},
+    async getReleaseByTag({ tag }) {
+      if (!f.releases[tag]) { const e = Error('missing'); e.status = 404; throw e; }
+      return { data: f.releases[tag] };
+    },
     async listCommits({ sha }) {
       assert.equal(sha, 'main-ready');
       return { data: f.staged.map((_, i) => ({ sha: `staged-${i}` })).reverse() };
@@ -131,6 +138,7 @@ function fixture() {
       f.calls.pushes.push(args.head_sha); return args.head_sha === B ? f.runs : f.history[args.head_sha];
     }
     if (method === repos.listTags) return f.tags;
+    if (method === repos.listCommitStatusesForRef) return f.soak(args.ref);
     if (method === repos.listCommits) {
       // main-ready's records since the version commit's build, newest first as the API lists them.
       assert.equal(args.sha, 'main-ready'); assert.equal(args.since, BUILT);
@@ -145,7 +153,9 @@ function fixture() {
     throw Error('unknown API');
   } };
   f.context = { repo: { owner: 'qOeOp', repo: 'trade' }, payload: { workflow_run: run('quality', 1) }, sha: C };
-  f.go = () => publish({ github: f.github, context: f.context, core: { info() {}, warning() {} }, readArchive: (bytes) => JSON.parse(bytes) });
+  f.warnings = [];
+  f.go = () => publish({ github: f.github, context: f.context, core: { info() {}, warning: (text) => f.warnings.push(text) },
+    readArchive: (bytes) => JSON.parse(bytes) });
   return f;
 }
 
@@ -508,4 +518,33 @@ test('a version on a commit that built no image fails the run and names the admi
   await assert.rejects(g.go(), /Release v0.2.0 on the newest commit main-ready admitted before it/);
   // Before the commit's push runs start, the run only waits.
   const early = docsOnly(); early.runs = []; await early.go(); assert.deepEqual(early.deployed, []);
+});
+
+test('a version reaches deploy-ready only with its soak success from the owner, or the owner\'s emergency waiver', async () => {
+  const unsoaked = [
+    () => [],
+    (sha) => [{ context: 'release-gate/soak', state: 'failure', creator: { login: 'qOeOp' }, sha },
+      { context: 'release-gate/soak', state: 'success', creator: { login: 'qOeOp' }, sha }],  // newest first: failed again
+    (sha) => [{ context: 'release-gate/soak', state: 'success', creator: { login: 'someone' }, sha }],
+    (sha) => [{ context: 'release-gate/other', state: 'success', creator: { login: 'qOeOp' }, sha }],
+  ];
+  for (const soak of unsoaked) {
+    const f = fixture(); f.tags = [tag('v0.2.0', B)]; f.soak = soak; await f.go();
+    assert.deepEqual([f.records, f.deployed, f.deployments], [[admitted], [], []]);
+    assert.match(f.warnings.join('\n'), /v0.2.0 .* has no release-gate\/soak success and no emergency waiver; deploy-ready unchanged/);
+  }
+  const waiver = 'Emergency release (the owner waived the soak): the host cannot start Paper';
+  const g = fixture(); g.tags = [tag('v0.2.0', B)]; g.soak = () => [];
+  g.releases['v0.2.0'] = { body: `- An entry.\n\n${waiver}\n`, author: { login: 'github-actions[bot]' } };
+  await g.go();
+  assert.deepEqual(g.deployed, [admitted]);
+  // The same text in a release someone else wrote waives nothing.
+  const h = fixture(); h.tags = [tag('v0.2.0', B)]; h.soak = () => [];
+  h.releases['v0.2.0'] = { body: waiver, author: { login: 'someone' } };
+  await h.go();
+  assert.deepEqual(h.deployed, []);
+  // A commit deploy-ready already admitted keeps its decision without asking again.
+  const k = fixture(); k.tags = [tag('v0.2.0', B)]; k.previous = admitted; k.production = admitted; k.soak = () => { throw Error('asked'); };
+  await k.go();
+  assert.deepEqual(k.deployed, []);
 });
