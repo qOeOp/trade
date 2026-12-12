@@ -1103,44 +1103,34 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def test_an_unreadable_research_run_lets_the_segments_before_it_seal(self):
         """#4552 doctor check: a participant's run is read when its segment starts, so one that cannot be replayed
-        refuses there and the segment started before it seals, as before."""
+        raises there and the segment started before it seals, as before. #5311: one that refuses (here its image's
+        effective configuration differs) does not stop the other participant's segments; each refusal is reported,
+        its segments stay left, `line history` exits 1 and the line still refuses to close."""
         world = self.world("history-unreadable")
+        line = world.line["line"]
         stored_runner_argv = history.reproduce.stored_runner_argv
         unreadable = world.conn.rows("SELECT MIN(trial_id) FROM trial WHERE purpose = 'research'")[0][0]  # the second by Sharpe
+        error: BaseException = RuntimeError("unreadable run")
 
         def refusing(stored, *args):
             if stored["trial"]["trial_id"] == unreadable:
-                raise RuntimeError("unreadable run")
+                raise error
             return stored_runner_argv(stored, *args)
-        with patch.object(history.reproduce, "stored_runner_argv", refusing), self.assertRaises(RuntimeError):
-            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))
+        self.enterContext(patch.object(history.reproduce, "stored_runner_argv", refusing))
+        with self.assertRaises(RuntimeError):
+            history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
         self.assertEqual(len(self.sealed(world)), 1, "the segment started before the refusing one sealed")
-
-    def test_a_refused_segment_lets_every_other_seal_and_the_line_stays_open(self):
-        """#5311: a participant whose run refuses before its seal (here its image's effective configuration differs)
-        does not stop the other participant's segments; each refusal is reported, its segments stay left, and the
-        line still refuses to close."""
-        world = self.world("history-refused")
-        line = world.line["line"]
-        stored_runner_argv = history.reproduce.stored_runner_argv
-        refusing_run = world.conn.rows("SELECT MIN(trial_id) FROM trial WHERE purpose = 'research'")[0][0]
-
-        def refusing(stored, *args):
-            if stored["trial"]["trial_id"] == refusing_run:
-                raise Refusal("REPRODUCTION_CONFIG_DIFFERS", "the image gives another effective configuration")
-            return stored_runner_argv(stored, *args)
-        with patch.object(history.reproduce, "stored_runner_argv", refusing):
-            done = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
-        self.assertEqual((len(done["ran"]), done["left"]), (3, 3), "the other participant's three segments sealed")
+        error = Refusal("REPRODUCTION_CONFIG_DIFFERS", "the image gives another effective configuration")
+        done = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        self.assertEqual((len(done["ran"]), done["left"]), (2, 3), "the other participant's segments sealed")
         self.assertEqual([(item["run"], item["code"]) for item in done["refused"]],
-                         [(refusing_run, "REPRODUCTION_CONFIG_DIFFERS")] * 3)
+                         [(unreadable, "REPRODUCTION_CONFIG_DIFFERS")] * 3)
         days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
         self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
                          "HISTORY_INCOMPLETE")
         with (patch.object(research_commands, "research_profile", lambda _: world.profile),
               patch.object(research_commands.profiles, "market", lambda _: world.market),
-              patch.object(history, "engine_memory", self.memory(1)),
-              patch.object(history.reproduce, "stored_runner_argv", refusing)):
+              patch.object(history, "engine_memory", self.memory(1))):
             again, code = research_commands.line_history(SimpleNamespace(market=None, market_day=MARKET_DAY,
                                                                          line=line, limit=None))
         self.assertEqual((code, len(again["refused"])), (1, 3), "line history exits 1 while one refuses")
