@@ -458,6 +458,24 @@ class GateTests(unittest.TestCase):
         self.assertEqual(query.call_count, 1)
         self.assertTrue(self.session.held_flat)
 
+    def test_a_held_start_flat_at_binance_asks_for_an_inherited_submitted_entry_before_it_ends(self):
+        """#5248: an entry Binance filled while no process heard it is settled before the hold ends."""
+        self.session.mode = "held"
+        entry = order(7)
+        self.session.submitted = {str(entry.client_order_id): [0.0, 0.0]}
+        cache = Cache(positions=[], orders=[entry])
+        with mock.patch.object(live_observation, "observe_account", return_value=object()), \
+                mock.patch.object(live_observation, "observed_account", return_value=self.held(positions=())), \
+                mock.patch.object(live_held.Strategy, "query_order") as query:
+            for now in (0, 1):
+                live_held.held_tick(self.session, cache, now)
+            self.assertEqual([found.args[1] for found in query.call_args_list], [entry])
+            self.assertFalse(self.session.held_flat)
+            for now in (30, 31):
+                live_held.held_tick(self.session, cache, now)
+        self.assertEqual(query.call_count, 1)
+        self.assertTrue(self.session.held_flat)
+
     def held(self, positions=(("LONG", "0.002"),), orders=(), algos=()):
         """An account read of a held run: Binance's Hedge rows for SYMBOL."""
         return dict(self.snapshot, orders=[{"symbol": SYMBOL, **row} for row in orders],
