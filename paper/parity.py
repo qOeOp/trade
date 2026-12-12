@@ -90,9 +90,9 @@ def latest(kept: Path, paper_id: int) -> dict | None:
     found = []
     for name in ("comparison.json", KEPT):
         for path in kept.glob(f"{paper_id}-*/{name}"):
-            boundary = path.parent.name.rsplit("-", 1)[1]
-            if boundary.isdigit():
-                found.append((int(boundary), path.parent))
+            named = path.parent.name.rsplit("-", 1)[1]
+            if named.isdigit():
+                found.append((int(named), path.parent))
     if not found:
         return None
     boundary, output = max(found)
