@@ -308,6 +308,12 @@ class Venue:
                 order.status, order.update_ms = "EXPIRED", now_ms()
                 self._order_update(order, "EXPIRED")
 
+    def _beyond(self, symbol: str, side: str, leg: str, quantity: Decimal) -> bool:
+        """Whether a close in hedge mode (a SELL of the LONG leg, a BUY of the SHORT one) exceeds what its leg holds:
+        Binance never takes a leg past zero, and rc7 sends no `reduceOnly` beside a `positionSide` (#5249)."""
+        held = self.positions.get((symbol, leg), Position()).amount
+        return (leg, side) in (("LONG", "SELL"), ("SHORT", "BUY")) and quantity > abs(held)
+
     def _trigger(self, algo: Algo, price: Decimal) -> None:
         position = self.positions.get((algo.symbol, algo.position_side))
         order = Order(next(self.ids), algo.client_id, algo.symbol, algo.side, algo.position_side, "MARKET",
@@ -315,7 +321,8 @@ class Venue:
         algo.status, algo.actual_order_id, algo.update_ms = "TRIGGERED", str(order.order_id), now_ms()
         self._algo_update(algo)
         self.orders[order.order_id] = order
-        if algo.reduce_only and (position is None or not position.amount):
+        if algo.reduce_only and (position is None or not position.amount) or \
+                self._beyond(algo.symbol, algo.side, algo.position_side, algo.quantity):
             order.status = "EXPIRED"
             self._order_update(order, "EXPIRED")
         else:
@@ -670,9 +677,7 @@ class Venue:
         if params.get("timeInForce") == "GTD" and (good_till is None or good_till < now_ms() + 600_000):
             return 400, {"code": -1102, "msg": "Mandatory parameter 'goodTillDate' was not sent, was empty/null, "
                                                "or malformed."}
-        side, leg = params["side"], params.get("positionSide", "BOTH")
-        held = self.positions.get((symbol, leg), Position()).amount
-        if (leg, side) in (("LONG", "SELL"), ("SHORT", "BUY")) and Decimal(params["quantity"]) > abs(held):
+        if self._beyond(symbol, params["side"], params.get("positionSide", "BOTH"), Decimal(params["quantity"])):
             return 400, {"code": -2022, "msg": "ReduceOnly Order is rejected."}  # hedge mode: a close needs its leg
         if any(found.client_id == params.get("newClientOrderId") for found in self.orders.values()):
             return 400, {"code": -4116, "msg": "ClientOrderId is duplicated."}
