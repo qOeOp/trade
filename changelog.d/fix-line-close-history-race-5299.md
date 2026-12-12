@@ -1,0 +1,1 @@
+- Ledger (fix): a run's seal (research or history) refuses `LINE_ENDED` in its own write once its line has been closed, so a `line history` rerun or a research run still in flight when `line close` lands no longer stores a run on the closed line and changes its verdict afterwards (#5299).
