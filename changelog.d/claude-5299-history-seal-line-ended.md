@@ -1,0 +1,1 @@
+- Ledger (fix): a history run is no longer stored once its line is closed. `line close` counts an invalid segment run as done, so it could land while `line history` was rerunning that segment, and the rerun then sealed onto the closed line, changing its verdict and the Live gate after the summary was written. The run's own write now refuses `LINE_ENDED` (#5299).

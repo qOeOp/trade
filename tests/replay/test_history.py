@@ -716,6 +716,38 @@ class HistoryRunTests(unittest.TestCase):
         found = status.research_status(world.profile)["excluded_trials"]["reproductions"]
         self.assertEqual(len(found), 2, "a rerun looks at what its first trial did: counted once")
 
+    def test_a_line_closed_while_its_invalid_segments_rerun_takes_none_of_their_runs(self):
+        """#5299: `line close` counts an invalid run as done, so it may land while `line history` reruns that
+        segment; the rerun's run is then refused in its own write and the closed line's evidence does not change."""
+        world = self.world
+        line = world.line["line"]
+        registration, (ref,) = registered_grid(world, ["kept"])
+        entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])  # the fake market: 2025-11 to 2026-03
+        history_runs = ("SELECT r.trial_id, r.status FROM trial t JOIN run r ON r.trial_id = t.trial_id "
+                        "WHERE t.purpose = 'history' ORDER BY r.trial_id")
+        with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
+            world.scenario = {"returns": [0.001], "audit_passed": False, "audit_exit": 1}
+            history.run_history(world.profile, world.market, MARKET_DAY, line)
+            invalid = world.conn.rows(history_runs)
+            self.assertEqual([status for _, status in invalid], ["invalid"] * 3)
+            world.scenario = {"returns": [0.001]}
+            execute, closing = entry.execute, threading.Lock()
+
+            def close_during_rerun(*args, **kwargs):
+                execute(*args, **kwargs)
+                with closing:  # the first rerun to finish its container closes the line before its seal
+                    if not world.conn.rows("SELECT 1 FROM line_close"):
+                        lines.close_line(world.profile, line, b"closed while reruns run", lambda _: days)
+
+            with rerun_differs(), patch.object(entry, "execute", close_during_rerun):
+                caught = refused(history.run_history, world.profile, world.market, MARKET_DAY, line)
+        self.assertEqual(caught.code, "LINE_ENDED")
+        self.assertEqual(world.conn.rows(history_runs), invalid, "no run sealed onto the closed line")
+        self.assertTrue(world.conn.rows("SELECT 1 FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+                                        "WHERE t.purpose = 'history' AND r.trial_id IS NULL"),
+                        "the rerun's trial opened before the close and stays without a run")
+
     def test_veto_years_not_replayed_yet_leave_the_verdict_undecided(self):
         """Gemini audit 2026-11-22: with a passed control and holdout and no veto year replayed, the holdout alone
         decided and a Live run took the candidate; with one year of three, that year alone."""
