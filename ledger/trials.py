@@ -209,10 +209,10 @@ def _run_trial(conn: db.LedgerConnection, trial_id: int, require_new: bool) -> d
                                               "working copy", expected=" | ".join(RUN_PURPOSES))
     if require_new and conn.rows("SELECT 1 FROM run WHERE trial_id = %s", (trial_id,)):
         raise refuse("RUN_ALREADY_INGESTED", f"trial {trial_id} already has a run", missing=(str(trial_id),))
-    if require_new and trial["purpose"] == "history" and conn.rows(
+    if require_new and trial["line_id"] is not None and conn.rows(
             "SELECT 1 FROM line_close WHERE line_id = %s", (trial["line_id"],)):
-        # checked in the run's own write: a line closed while its history trial ran takes no later run (#5299)
-        raise refuse("LINE_ENDED", f"the line of history trial {trial_id} is closed", missing=(str(trial_id),))
+        # checked in the run's own write: a line closed while its trial ran takes no later run (#5299)
+        raise refuse("LINE_ENDED", f"the line of trial {trial_id} is closed", missing=(str(trial_id),))
     return trial
 
 

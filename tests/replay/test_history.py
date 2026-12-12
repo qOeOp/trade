@@ -1240,6 +1240,34 @@ class ConcurrentHistoryTests(unittest.TestCase):
                                                                                         for item in first["ran"]],))
         self.assertEqual(late, [], "no history run is sealed onto the closed line")
 
+    def test_a_research_run_sealed_after_the_line_closed_is_refused(self):
+        """#5299 (change check): a research trial bound before the line's closing began, still running when
+        `line history` and `line close` land, refuses LINE_ENDED at its seal and so joins no closed line's test."""
+        world = ReplayWorld("history-close-during-research")
+        self.addCleanup(world.close)
+        self.enterContext(patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in))
+        self.enterContext(patch.object(history, "reservation", lambda *_: STAGE_MEMORY_BYTES))
+        registration, refs = registered_grid(world, ["first", "second", "third"])
+        world.scenario = {"returns": [0.002, -0.001]}
+        for ref in refs[:2]:
+            entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=registration)
+        line = world.line["line"]
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        execute = entry.execute
+
+        def closing(*args, **kwargs):
+            done = execute(*args, **kwargs)
+            with patch.object(entry, "execute", execute):
+                history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+                lines.close_line(world.profile, line, b"summary", lambda _: days)
+            return done
+        with patch.object(entry, "execute", closing):
+            caught = refused(entry.run, world.profile, world.market, MARKET_DAY, refs[2], None, RUNNER_ARGV,
+                             registration=registration)
+        self.assertEqual(caught.code, "LINE_ENDED")
+        line_id = world.conn.one("SELECT line_id FROM line_close")["line_id"]
+        self.assertEqual(len(lines.history_participants(world.conn, line_id)), 2, "the closed line's test is unchanged")
+
     def test_a_run_that_never_judged_the_strategy_reruns_and_recovers(self):
         """#4552 doctor check: a Docker client exiting 125 seals a completed outcome with no reports; the rerun on the
         same export, image and configuration still runs, and passes."""
