@@ -229,6 +229,68 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertNotIn("paths:", changes)
 
 
+@unittest.skipUnless(shutil.which("jq"), "main-red probes require jq (present on CI runners)")
+class MainRedTests(unittest.TestCase):
+    """main-red.yml files one agent-finding issue per required check that failed on main (#5295)."""
+
+    SOURCE = (ROOT / ".github/workflows/main-red.yml").read_text()
+    REQUIRED = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+        {"context": "quality"}, {"context": "pr-title"}, {"context": "runtime-image-gate"}]}}]
+
+    def file(self, jobs, issues, workflow="quality"):
+        """The gh calls the step makes after a failed run with `jobs`, given open agent-finding `issues`."""
+        script = textwrap.dedent(self.SOURCE.split("        run: |\n", 1)[1])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "rules.json").write_text(json.dumps(self.REQUIRED))
+            (root / "jobs.json").write_text(json.dumps({"jobs": jobs}))
+            (root / "issues.json").write_text(json.dumps(issues))
+            (root / "gh").write_text(textwrap.dedent(f"""\
+                #!/usr/bin/env bash
+                printf '%s\\037' "$@" >> {root}/calls; printf '\\036' >> {root}/calls
+                case "$1 $2" in
+                  "api repos/o/r/rules/branches/main") jq "${{@:4}}" {root}/rules.json ;;
+                  "api --paginate") jq "${{@:5}}" {root}/jobs.json ;;
+                  "issue list") cat {root}/issues.json ;;
+                esac
+                """))
+            (root / "gh").chmod(0o755)
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
+                **os.environ, "PATH": f"{root}:{os.environ['PATH']}", "GH_REPO": "o/r", "RUN_ID": "7", "ATTEMPT": "2",
+                "RUN_URL": "https://example.com/run/7", "WORKFLOW": workflow, "HEAD_SHA": "a" * 40,
+                "CONCLUSION": "failure"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [call.split("\037")[:-1] for call in (root / "calls").read_text().split("\036")[:-1]]
+        return [call for call in calls if call[:2] in (["issue", "create"], ["issue", "comment"])]
+
+    def test_a_failed_required_check_opens_one_issue_and_a_repeat_comments_on_it(self):
+        jobs = [{"name": "tests (1/2)", "conclusion": "failure"}, {"name": "quality", "conclusion": "failure"},
+                {"name": "lint", "conclusion": "success"}]
+        (create,) = self.file(jobs, [{"number": 3, "title": "ci: something else"}])
+        self.assertEqual(create[create.index("--title") + 1], "ci: required check `quality` failed on main")
+        self.assertEqual(create[create.index("--label") + 1], "agent-finding")
+        body = create[create.index("--body") + 1]
+        for text in ("a" * 40, "https://example.com/run/7", "`tests (1/2)` (failure)"):
+            self.assertIn(text, body)
+        self.assertNotIn("`lint`", body)
+        (comment,) = self.file(jobs, [{"number": 9, "title": "ci: required check `quality` failed on main"}])
+        self.assertEqual(comment[:3], ["issue", "comment", "9"])
+
+    def test_only_required_checks_are_filed_and_a_run_without_its_gate_is_filed_by_workflow(self):
+        jobs = [{"name": "image (arm64)", "conclusion": "failure"}, {"name": "runtime-image-gate", "conclusion": "failure"},
+                {"name": "changes", "conclusion": "success"}]
+        titles = [call[call.index("--title") + 1] for call in self.file(jobs, [], workflow="runtime-image")]
+        self.assertEqual(titles, ["ci: required check `runtime-image-gate` failed on main"])
+        titles = [call[call.index("--title") + 1] for call in self.file([], [], workflow="ide-web")]
+        self.assertEqual(titles, ["ci: required check `ide-web` failed on main"])
+
+    def test_it_watches_every_workflow_that_reports_a_required_check_on_main(self):
+        watched = re.search(r"workflows: \[(.*)\]", self.SOURCE)[1].split(", ")
+        self.assertEqual(set(watched), {*GATES, "runtime-image"})
+        for name in watched:
+            self.assertTrue((ROOT / f".github/workflows/{name}.yml").read_text().startswith(f"name: {name}\n"))
+
+
 @unittest.skipUnless(shutil.which("jq"), "CI gate probes require jq (present on CI runners)")
 class CiGateTests(unittest.TestCase):
     OUTCOMES = ("success", "failure", "cancelled", "skipped")
