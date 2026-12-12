@@ -24,7 +24,7 @@ import json
 from pathlib import Path
 from typing import TypeGuard
 
-from engine.compare import TABLES
+from engine.compare import TABLES, WORKING
 from engine.config import RUNTIME_CONTRACT
 from ledger import db, evidence, problems
 from shared.errors import Refusal
@@ -353,7 +353,7 @@ def _capture_files(workdir: Path, purpose: str, facts: Mapping,
     if purpose == "precheck" and reports.is_dir() and not reports.is_symlink():
         for path in sorted(reports.rglob("*")):
             name = path.relative_to(workdir).as_posix()
-            if name not in names and not path.is_dir():
+            if name not in names and not path.is_dir() and path.name != WORKING:  # a killed replay's working copy
                 names.append(name)
     not_started = {name for stage, files in STAGE_FILES.items() if not _ran(facts.get(stage)) for name in files}
     listed: dict[str, dict[str, str | int]] = {}

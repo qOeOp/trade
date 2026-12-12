@@ -51,6 +51,9 @@ TABLES = {
     "exposures": ("exposures.csv.gz", True),
     "fill_volumes": ("fill_volumes.csv", False),
 }
+# The account report's working file while a replay runs (engine.report.AccountReport), in the reports directory, the
+# stage's one writable directory: never a report, and left behind only by a replay that did not finish.
+WORKING = ".account-report.csv"
 # The walk that numbers random identifiers: the event history holds every order and fill event.
 NUMBERING_ORDER = ("order_events", "orders", "fills", "positions", "account", "exposures", "returns_series",
                    "fill_volumes")

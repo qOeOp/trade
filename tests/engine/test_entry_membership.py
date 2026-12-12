@@ -19,7 +19,8 @@ from engine.audit import audit, entry_findings
 from engine.config import parse_window, utc_text
 from engine.load import entry_windows
 from engine.report import write_native_reports
-from engine.run import ACCOUNT_CONTRACT, Replay, add_venue
+from engine.report import Replay
+from engine.run import ACCOUNT_CONTRACT, add_venue
 from market.instrument import ASSUMED
 from tests.engine.helpers import runner_market
 from tests.engine.test_fill_model import BAR_NS, BAR_TYPE, INSTRUMENT, INSTRUMENT_ID, START, Bar, MarkPriceUpdate, fees
