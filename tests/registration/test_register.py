@@ -845,7 +845,8 @@ class RetryTests(unittest.TestCase):
             exc = refused(self.world.register, {**self.body, "retry_of": second})
         self.assertEqual((exc.code, exc.message), (
             "RETRY_NOT_ALLOWED",
-            f"trial {unfinished} of registration {second} has neither an execution capture nor a run"))
+            f"trial {unfinished} of registration {second} has neither an execution capture nor a run, and no working "
+            "directory directly under a temporary root shows it started no container"))
         # CF-04 ("授权", 2026-11-11): a completed replay whose seal failed may be retried; its capture stays
         capture(self.world.conn, unfinished, source("root"), purpose="research", outcome="completed")
         self.assertFalse(self.world.register({**self.body, "retry_of": second})["replayed"])

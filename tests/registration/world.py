@@ -17,6 +17,7 @@ import tempfile
 from unittest.mock import patch
 
 from ledger import db, evidence, judgments, lines, strategies, trials
+from ledger.execution import PROCESS
 from shared.refusals import refuse
 from market import universe
 from registration import precheck, register, seams
@@ -243,8 +244,10 @@ class World:
 
     def start(self, data: bytes) -> dict:
         """A start context in a fresh working directory whose runner argv names it: two replays with equal
-        inputs are two trials (open_trial replays a start of equal argv and inputs)."""
+        inputs are two trials (open_trial replays a start of equal argv and inputs). Its process record says a
+        container started, as for every replay past its first stage (register.retryable, #5267)."""
         workdir = self.workdir()
+        (Path(workdir) / PROCESS).write_text("{}")
         return {**context(data, workdir), "argv": [*context(data)["argv"], "--output", f"/work/{Path(workdir).name}"]}
 
     def open_precheck(self, data: bytes, identity_overrides: dict | None = None, effective_config: dict | None = None,
