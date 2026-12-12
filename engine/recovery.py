@@ -114,20 +114,25 @@ class Recovery(Cuts):
                    if history.STATES[str(instance._runner_inputs.strategy_id)]["done"]
                    and str(instance._runner_inputs.strategy_id) not in order_rules.WARMING]
         saved = [instance.save() for _, instance in started]
-        # An instance that has not started yet and warms at this T on its own (listed then) is not one of the recovered
-        # process's: the recovered ones start together without it (engine.history.begin), and it warms afterwards.
         ids = {str(inputs.strategy_id) for inputs, _ in started}
-        apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
-                 if strategy_id not in ids and other["at"] == at and not other["begun"]}
         runner, loaded = self.fresh(), list[Any]()
         instance: Any
-        for (inputs, instance), state in zip(started, saved, strict=True):
+        # The new process builds every instance on its one module in listing order, those not started yet too; they
+        # keep their warm-up (the started ones warm again below).
+        for instance in list[Any](strategy_runtime.STRATEGIES.values()):
+            inputs, warming = instance._runner_inputs, history.STATES[str(instance._runner_inputs.strategy_id)]
             built = runner(inputs)  # registers itself, as a new process's instance does
             instance.__class__ = type(built)
             fresh = dict(vars(built))
             vars(instance).clear()
             vars(instance).update(fresh)
             strategy_runtime.STRATEGIES[inputs.instrument_id] = instance
+            history.STATES[str(inputs.strategy_id)] = warming
+        # An instance that has not started yet and warms at this T on its own (listed then) is not one of the recovered
+        # process's: the recovered ones start together without it (engine.history.begin), and it warms afterwards.
+        apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
+                 if strategy_id not in ids and other["at"] == at and not other["begun"]}
+        for (inputs, instance), state in zip(started, saved, strict=True):
             contract = InstrumentId.from_str(inputs.instrument_id)
             instance._warming_setup(StrategyId(str(inputs.strategy_id)), contract, at, vars(runner)["_runner_warmup"],
                                     self.funding, settlements=warmup.funding_history(

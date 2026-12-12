@@ -173,5 +173,14 @@ class RecoveryCheckTests(unittest.TestCase):
         self.rows[3] = {**self.rows[3], "episode": {"start_ns": (START + DAY) * NS, "events": []}}
         self.check("own")
 
+    def test_shared_state_saved_whole_passes_with_an_instance_listed_after_the_cut(self):
+        """#5331: an instance that has not started by the cut is built on the fresh module as well, as a new process
+        builds every instance, so the state the instances share is read from one class."""
+        self.rows[3] = {**self.rows[3], "episode": {"start_ns": (START + DAY + 7 * 60_000) * NS, "events": []}}
+        self.check("good")
+        with self.assertRaises(Refusal) as caught:
+            self.check("bad")
+        self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
+
 if __name__ == "__main__":
     unittest.main()
