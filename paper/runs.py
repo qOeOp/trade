@@ -390,6 +390,42 @@ def unnamed_recovery(source: bytes) -> list[str]:
     return [name for name in RECOVERY_NAMES if name not in named]
 
 
+def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, image_ref: str,
+                      symbols: list[str], leverage: str) -> None:
+    """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
+    `market_day` to its first hour, then again recovered as Paper recovers it at the day's close (`--recovery-check`), as
+    no trial (replay.entry.replay_unrecorded). PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ;
+    PAPER_RECOVERY_UNCHECKED when the replay ends without that verdict."""
+    import tempfile
+    from datetime import UTC, datetime, timedelta
+    from engine.config import utc_text
+    from replay import entry
+    from shared import clock
+    start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
+    end = start + 25 * 3600 * 10**9
+    argv = ["--symbols", *symbols, "--start", utc_text(start), "--trade-start", utc_text(start), "--end",
+            utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
+    scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
+    try:
+        found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
+                                        f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
+        if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
+            # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
+            found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
+                                            scratch / "metrics", f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    problems = found["problems"]
+    # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
+    diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
+    if diverged:
+        raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions than "
+                                                f"the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
+    if found["status"] != "passed":
+        raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
+                     + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5]))
+
+
 def _running(name: str) -> bool:
     found = _docker("inspect", "--format", "{{.State.Running}}", name)
     return found.returncode == 0 and found.stdout.strip() == b"true"
@@ -437,7 +473,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
           leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
-    contracts of its last research replay, and start its containers; returns at once."""
+    contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
+    recovers it changes its decisions, and start its containers."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
@@ -487,6 +524,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
         terms = _terms(market, market_day, chosen)
         memory = runner_memory(len(chosen))
         admit(mib(memory) + mib(EGRESS_MEMORY), present, paused)
+        recovery_diverges(market, market_day, runnable["source"], runnable["entry_class"], identity["image_ref"],
+                          chosen, leverage)
         require_held(profile)
         found = records.copy_source(profile, source, candidate)
     config = {"execution": "paper-bars", "fees": {"maker": ASSUMED["maker_fee"], "taker": ASSUMED["taker_fee"]},

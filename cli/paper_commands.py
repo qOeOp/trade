@@ -101,6 +101,9 @@ COMMANDS = [
         "UNIVERSE_EMPTY (--universe pool and no member for the current month); NO_LAST_REPLAY (neither --symbols nor "
         "--universe, and no research replay of the candidate); "
         "PAPER_RECOVERY_UNDECLARED (the source never names PAPER_RECOVERY, on_save or on_load); "
+        "PAPER_RECOVERY_DIVERGES (replayed over the market's last day, the source recovered as Paper recovers "
+        "it orders otherwise than uninterrupted, engine.recovery); PAPER_RECOVERY_UNCHECKED (that replay ended without "
+        "its verdict); "
         "UNKNOWN_CANDIDATE, BAD_REF; RUNTIME_UNAVAILABLE; LEDGER_KIND (--ledger is not a Paper database); "
         "PAPER_START_FAILED (the containers did not start; the run is declared, write_status written, and sealed with "
         "START_FAILED unless sealing failed too, which the message names: then `paper seal` it once Docker answers)"),

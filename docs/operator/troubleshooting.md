@@ -66,6 +66,8 @@ A `DOLT_BINARY` refusal on the host means the command reads a Dolt backup: run i
 |---|---|
 | `PAPER_MEMORY_FULL` | Running runs hold the 3.5 GiB memory budget. Stop one, then start again. |
 | `PAPER_RECOVERY_UNDECLARED` | The source does not declare Paper recovery, so an interruption would end its run. Ask the Agent for a new version with `PAPER_RECOVERY = 1`, `on_save` and `on_load`, and start that. |
+| `PAPER_RECOVERY_DIVERGES` | Replayed with a simulated restart, the source traded differently than without one, so a restart in Paper would change its decisions. Ask the Agent for a new version whose `on_save` and `on_load` keep all its state, and start that. |
+| `PAPER_RECOVERY_UNCHECKED` | The restart check's replay ended without a verdict; its problems say why (the source refused, the market or the runtime). Fix that, then start again. |
 | `PAPER_START_FAILED` | The containers did not start; the run is sealed with the error in its `runner.log`. If the message says it could not be sealed (Docker stopped answering), the run stays declared: once Docker answers, `paper seal` it. Fix Docker, then start a new run. |
 | `EMPTY_SYMBOLS` | An empty contract list or a repeated contract. |
 | `UNIVERSE_EMPTY` | No contracts given and the market has no members for the current month yet. |
