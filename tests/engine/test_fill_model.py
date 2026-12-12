@@ -216,6 +216,27 @@ class FillMarketTests(unittest.TestCase):
         self.assertEqual((row["price_low"], row["price_high"]), ("99.5", "100.4"))
 
 
+    def test_a_bars_fill_between_stamps_has_the_volume_of_the_bar_it_met(self):
+        """A fill between two bars' stamps (an order sent from a timer) meets the earlier bar's close, so its row holds
+        that bar's open and volume beside its prices, not those of the bar of its own minute."""
+        bar_type = BarType.from_str(f"{INSTRUMENT_ID}-1-MINUTE-LAST-EXTERNAL")
+        bars = [(START, "100.00", "5.000"), (START + BAR_NS, "200.00", "9.000")]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ParquetDataCatalog(temp).write_bars([
+                Bar(bar_type, Price.from_str(price), Price.from_str(price), Price.from_str(price), Price.from_str(price),
+                    Quantity.from_str(volume), opened + BAR_NS - 1_000_000, opened + BAR_NS - 1_000_000)
+                for opened, price, volume in bars])
+            fill = OrderFilled(ts_event=START + BAR_NS + 5_000_000_000, instrument_id=INSTRUMENT_ID, event_id="F-1")
+            order = SimpleNamespace(client_order_id="O-1", events=lambda: [fill])
+            write_fill_volumes([order], [{"instrument_id": INSTRUMENT_ID, "catalog_path": temp}],
+                               root / "fill_volumes.csv", "bars")
+            with (root / "fill_volumes.csv").open(newline="") as stream:
+                row, = csv.DictReader(stream)
+        self.assertEqual((row["bar_ts_open_ns"], row["bar_volume"], row["price_low"], row["price_high"]),
+                         (str(START), "5", "100", "100"))
+
+
 class AuditedReplayTests(unittest.TestCase):
     def test_the_packaged_runtime_replay_passes_its_audit_and_compares_with_itself(self):
         from engine.compare_reports import compare_reports  # host-side: the replay image imports this module without it

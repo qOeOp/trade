@@ -121,14 +121,14 @@ def write_order_events(orders: Iterable, path: Path) -> None:
 
 
 def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, execution: str) -> None:
-    """engine.write_fill_volumes: every native fill with the LAST volume of the one-minute execution bar of
-    its minute (its time floored to the minute; the bar is keyed by that open, stamped at its close), read
-    from the exported Catalogs; a minute without a bar has an empty volume. The ledger seals the fills'
-    share of their minute's volume from it. With it, the prices the market offered the fill (`price_low`,
-    `price_high`): in bars execution the low and high of the last execution bar stamped at or before it (a fill
-    between two bars meets the earlier one's close), in quotes execution the lowest bid and highest ask of the last
-    quote before its nanosecond and every quote at it (the export keeps several states of a trade burst in one
-    millisecond, and the engine fills on each); empty when there is none. The auditor refuses a buy below the low and a sell above the high
+    """engine.write_fill_volumes: every native fill with the LAST volume and open of the one-minute execution bar it
+    met, read from the exported Catalogs: in bars execution the last execution bar stamped at or before it (a fill
+    between two bars, from a timer or another feed, meets the earlier one's close), in quotes execution the bar of its
+    minute (its time floored to the minute); empty without one. The ledger seals the fills' share of that volume from
+    it. With it, the prices the market offered the fill (`price_low`, `price_high`): in bars execution the low and high
+    of that same bar, in quotes execution the lowest bid and highest ask of the last quote before its nanosecond and
+    every quote at it (the export keeps several states of a trade burst in one millisecond, and the engine fills on
+    each); empty when there is none. The auditor refuses a buy below the low and a sell above the high
     (engine.audit_prices.fill_price_findings)."""
     import numpy as np
     import pyarrow as pa
@@ -137,43 +137,43 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
     fills = sorted(((event.ts_event, str(order.client_order_id), index, event) for order in orders
                     for index, event in enumerate(order.events()) if type(event).__name__ == "OrderFilled"),
                    key=lambda item: item[:3])
-    wanted: dict[str, set[int]] = {}
     stamps_of: dict[str, list[int]] = {}
     for ts, _, _, event in fills:
-        wanted.setdefault(str(event.instrument_id), set()).add(ts - ts % MINUTE_NS)
         stamps_of.setdefault(str(event.instrument_id), []).append(ts)
+    bar_ns = EXECUTION_BAR_MINUTES * MINUTE_NS
+    opened_of: dict[tuple[str, int], int] = {}  # (contract, fill time) -> the open of the bar it met
     volumes: dict[tuple[str, int], str] = {}
     bounds: dict[tuple[str, int], tuple[str, str]] = {}
     for row in instruments:
         instrument = str(row["instrument_id"])
-        minutes = wanted.get(instrument)
-        if not minutes:
+        if not stamps_of.get(instrument):
             continue
-        closes = pa.array([opened - 1_000_000 + EXECUTION_BAR_MINUTES * MINUTE_NS for opened in minutes], pa.int64())
+        fill_times = np.array(sorted(set(stamps_of[instrument])), dtype=np.int64)
         data = Path(row["catalog_path"]) / "data"
         root = data / "bars" / f"{instrument}-{EXECUTION_BAR_MINUTES}-MINUTE-LAST-EXTERNAL"
-        for file in sorted(root.glob("*.parquet")):
-            table = parquet.read_table(file, columns=["ts_event", "volume"])
-            stamps = table["ts_event"].cast(pa.int64())
-            held = table.filter(compute.is_in(stamps, value_set=closes))
-            for close, volume in zip(held["ts_event"].cast(pa.int64()).to_pylist(), held["volume"].to_pylist(),
-                                     strict=True):
-                opened = close + 1_000_000 - EXECUTION_BAR_MINUTES * MINUTE_NS
-                volumes[instrument, opened] = format(volume.normalize(), "f")
+        bar_files = sorted(root.glob("*.parquet"))
         quotes = execution == "quotes"
-        files = sorted((data / "quotes" / instrument).glob("*.parquet")) if quotes else sorted(root.glob("*.parquet"))
-        low, high = ("bid_price", "ask_price") if quotes else ("low", "high")
+        files = sorted((data / "quotes" / instrument).glob("*.parquet")) if quotes else bar_files
         times = [parquet.read_table(file, columns=["ts_event"])["ts_event"].cast(pa.int64()).to_numpy() for file in files]
-        if not times:
-            continue
-        every = np.concatenate(times)
+        every = np.concatenate(times) if times else np.array([], dtype=np.int64)
         order = np.argsort(every, kind="stable") if np.any(np.diff(every) < 0) else np.arange(len(every))
         ordered = every[order]
-        fill_times = np.array(sorted(set(stamps_of[instrument])), dtype=np.int64)
         # In bars execution the last bar at or before the fill; in quotes execution every state the engine may have
         # matched it on: the last quote before its nanosecond and each quote at it (a trade burst keeps several).
         last = np.searchsorted(ordered, fill_times, side="right") - 1
         first = np.searchsorted(ordered, fill_times, side="left") - 1 if quotes else last
+        met = ({at: at - at % MINUTE_NS for at in fill_times.tolist()} if quotes else
+               {at: int(ordered[bar]) + 1_000_000 - bar_ns
+                for at, bar in zip(fill_times.tolist(), last.tolist(), strict=True) if bar >= 0})
+        opened_of.update(((instrument, at), opened) for at, opened in met.items())
+        closes = pa.array(sorted({opened - 1_000_000 + bar_ns for opened in met.values()}), pa.int64())
+        for file in bar_files:
+            table = parquet.read_table(file, columns=["ts_event", "volume"])
+            held = table.filter(compute.is_in(table["ts_event"].cast(pa.int64()), value_set=closes))
+            for close, volume in zip(held["ts_event"].cast(pa.int64()).to_pylist(), held["volume"].to_pylist(),
+                                     strict=True):
+                volumes[instrument, close + 1_000_000 - bar_ns] = format(volume.normalize(), "f")
+        low, high = ("bid_price", "ask_price") if quotes else ("low", "high")
         starts = np.cumsum([0] + [len(part) for part in times])
         chosen: dict[int, list[tuple[int, int]]] = {}  # file -> (row in it, fill time)
         for at, begin, end in zip(fill_times.tolist(), first.tolist(), last.tolist(), strict=True):
@@ -193,8 +193,10 @@ def write_fill_volumes(orders: Iterable, instruments: list[dict], path: Path, ex
         writer = csv.writer(stream)
         writer.writerow(FILL_VOLUME_COLUMNS)
         for ts, _, _, event in fills:
-            instrument, opened = str(event.instrument_id), ts - ts % MINUTE_NS
-            writer.writerow((str(event.event_id), instrument, ts, opened, volumes.get((instrument, opened), ""),
+            instrument = str(event.instrument_id)
+            opened = opened_of.get((instrument, ts))
+            writer.writerow((str(event.event_id), instrument, ts, "" if opened is None else opened,
+                             "" if opened is None else volumes.get((instrument, opened), ""),
                              *bounds.get((instrument, ts), ("", ""))))
 
 

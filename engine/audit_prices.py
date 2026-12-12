@@ -103,9 +103,9 @@ def volume_findings(orders: list[dict], fills: list[dict], run_dir: Path) -> lis
     quarter of the bar's volume, rounded to the size step, and with consumed liquidity on (ACCOUNT_CONTRACT, #5209) a
     taken level is not offered again at that stamp, so a limit-priced order's fills at one timestamp stay within four
     rounded-up quarters of its bar's fill_volumes.csv volume. Market-priced orders are not held to it: their remainder
-    fills a tick worse. One finding per order and timestamp. Only a fill at its minute's bar stamp is checked: one
-    between stamps (an order sent from a timer or another feed) met the previous bar, whose volume the file does not
-    hold, and a fill without a bar volume is not checked."""
+    fills a tick worse. One finding per order and timestamp. Only a fill at its bar's stamp, where the engine offered
+    the bar's four prices, is checked: one between stamps (an order sent from a timer or another feed) met the close
+    the bar left in the book, and a fill without a bar volume is not checked."""
     path = run_dir / FILL_VOLUMES
     if not path.is_file():
         return []
