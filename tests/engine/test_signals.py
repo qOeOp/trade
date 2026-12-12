@@ -1,5 +1,7 @@
 """A real process signal reaches the runner's stop request, and the caller's mask is restored; the runner's parent
 reads a kill at the memory limit (#5107)."""
+import contextlib
+import os
 import signal
 import subprocess
 import sys
@@ -55,6 +57,11 @@ assert signal.pthread_sigmask(signal.SIG_BLOCK, [])==original
 
 
 class SupervisedTests(unittest.TestCase):
+    @staticmethod
+    def kill(pid: int) -> None:
+        with contextlib.suppress(ProcessLookupError):  # the runner ended, as it should
+            os.kill(pid, signal.SIGKILL)
+
     def run_supervised(self, oom_kills: int, then: str) -> int:
         with tempfile.TemporaryDirectory() as tmp:
             events = Path(tmp, "memory.events")
@@ -64,7 +71,7 @@ class SupervisedTests(unittest.TestCase):
                                   stderr=subprocess.PIPE, text=True) as process:
                 if then.startswith("stopped"):
                     runner = int(process.stdout.readline())
-                    self.addCleanup(lambda: subprocess.run(["kill", "-9", str(runner)], capture_output=True))
+                    self.addCleanup(self.kill, runner)
                     process.send_signal(signal.SIGTERM)  # to the parent, as `docker stop` sends it to PID 1
                 return process.wait(timeout=20)
 
