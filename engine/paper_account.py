@@ -78,6 +78,7 @@ class PaperAccount:
             if account is None or not account.events:
                 return
             cache.purge_account_events(time.time_ns(), ACCOUNT_LOOKBACK_MINUTES * 60)
+            account = cache.account_for_venue(Venue(VENUE))  # rc7 hands out a copy: this one is the purged
             self.backend.trim(str(account.id), str(account.events[0].event_id))
         except Exception as exc:  # out of the timer callback it would stop rc7's dispatch for good
             self.failed = self.failed or f"{type(exc).__name__}: {exc}"

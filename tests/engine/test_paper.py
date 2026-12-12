@@ -1786,6 +1786,34 @@ class NativeReportTests(unittest.TestCase):
         self.assertEqual((output / "streamed.csv").read_bytes(), (output / "whole.csv").read_bytes())
         self.assertEqual((output / "streamed.csv").read_bytes().count(b"\n"), 13)  # 12 states, the restatement out
 
+    def test_a_purge_writes_first_and_trims_the_native_list_to_the_first_state_the_cache_kept(self):
+        """rc7's cache hands out a copy of the account: the trim reads the purged one, not the copy from before."""
+        from nautilus_trader.model import MarginAccount
+        hour = 60 * MINUTE_NS
+        states = [self.state(str(100000 - n), ts=DAY + n * 10 * hour) for n in range(4)]
+        held = MarginAccount(states[0], True)
+        for state in states[1:]:
+            held.apply(state)
+        native = SimpleNamespace(account=held)
+
+        def purge(ts_now, lookback_secs):  # the cache's account is then another object, as rc7's copies are
+            kept = [event for event in held.events if event.ts_event + lookback_secs * 10**9 > ts_now]
+            native.account = MarginAccount(kept[0], True)
+            for event in kept[1:]:
+                native.account.apply(event)
+
+        cache = SimpleNamespace(account_for_venue=lambda venue: native.account, purge_account_events=purge)
+        output = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (output / "events.jsonl").write_bytes(b"")
+        backend = SimpleNamespace(restored=None, trim=mock.Mock())
+        report = PaperAccount(output, backend)
+        report.purged = -10**9  # due
+        with mock.patch("time.time_ns", return_value=DAY + 40 * hour):
+            report.tick(cache)
+        self.assertIsNone(report.failed)
+        backend.trim.assert_called_once_with("BINANCE-SANDBOX-001", str(states[2].event_id))
+        self.assertEqual((output / "account.spool").read_bytes().count(b"\n"), 5)  # all four written before
+
     def test_a_state_that_restates_nothing_stays_and_a_run_never_resumed_keeps_its_first(self):
         start = self.state("100000")
         opened = self.state("100000", "333", ((333, 0),), ts=DAY + MINUTE_NS)
