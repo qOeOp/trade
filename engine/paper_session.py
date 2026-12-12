@@ -713,6 +713,7 @@ class Session:
                  }}
         if cache is not None:
             self.account.write(cache)  # the cut binds the account report up to the checkpoint's last state
+            self.account.spool.sync()
         self.journal.sync()
         return self.backend.snapshot(cache, value)
 

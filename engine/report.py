@@ -9,6 +9,7 @@ import gzip
 import io
 import json
 import math
+import os
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -498,6 +499,11 @@ class AccountSpool:
             with self.path.open("a", newline="", encoding="utf-8") as stream:
                 stream.write(text)
             self.stamp = written[-1]
+
+    def sync(self) -> None:
+        """Make the written rows durable: a Paper cut binds them (engine.paper_checkpoint), as it does the journal."""
+        with self.path.open("rb") as stream:
+            os.fsync(stream.fileno())
 
     def to_csv(self, path: Path, index: bool = True, index_label: str | None = None) -> None:
         """account.csv (engine.report.write_reports): the batches with each row's timestamp, formatted as one index."""

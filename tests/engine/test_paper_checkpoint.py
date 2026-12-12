@@ -58,15 +58,14 @@ class CheckpointTests(unittest.TestCase):
         (self.output / "events.jsonl").write_bytes(original)
         (self.output / "recovery" / f"{self.point['cache_sha256']}.rdb").write_bytes(b"changed")
         self.refuses()
-
-    def test_the_account_report_is_bound_to_its_cut_and_a_tail_after_it_is_not(self):
-        """A recovery cuts the account report back to the cut (engine.paper_redis): states after it are not in the
-        checkpoint. A shorter or changed report is refused."""
+        (self.output / "recovery" / f"{self.point['cache_sha256']}.rdb").write_bytes(self.rdb.read_bytes())
+        # The account report (#5271): a tail after the cut is not in the checkpoint (a recovery cuts it back,
+        # engine.paper_redis); a shorter or changed one is refused.
         spool = self.output / checkpoint.ACCOUNT_SPOOL
-        original = spool.read_bytes()
-        spool.write_bytes(original + b"2,y\n")
+        account = spool.read_bytes()
+        spool.write_bytes(account + b"2,y\n")
         self.assertEqual(checkpoint.read(self.output, self.identity), self.point)
-        for changed in (original[:-1], original.replace(b"x", b"z")):
+        for changed in (account[:-1], account.replace(b"x", b"z")):
             with self.subTest(changed=changed):
                 spool.write_bytes(changed)
                 self.refuses()

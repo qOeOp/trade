@@ -65,24 +65,29 @@ class PaperAccount:
 
     def tick(self, cache) -> None:
         """On the recorder's tick: write the new states, and every ACCOUNT_PURGE_MINUTES purge those older than the
-        lookback, as Live's node does, and trim the native cache's list with them. A failure stops the purge and is
-        printed; the report and the cuts then refuse with it."""
+        lookback, as Live's node does, and trim the native cache's list with them. A failed write stops the report and
+        is printed; the report and the cuts then refuse with it. A failed purge or trim is printed and left pending:
+        the native cache may stall a while (NativeCache.health), and the next purge or cut (`_freeze`) does it."""
         if self.failed:
             return
         try:
             self.write(cache)
-            if time.monotonic() - self.purged < ACCOUNT_PURGE_MINUTES * 60:
-                return
-            self.purged = time.monotonic()
+        except Exception as exc:  # out of the timer callback it would stop rc7's dispatch for good
+            self.failed = self.failed or f"{type(exc).__name__}: {exc}"
+            print(f"paper: the account report failed: {self.failed}", flush=True)
+            return
+        if time.monotonic() - self.purged < ACCOUNT_PURGE_MINUTES * 60:
+            return
+        self.purged = time.monotonic()
+        try:
             account = cache.account_for_venue(Venue(VENUE))
             if account is None or not account.events:
                 return
             cache.purge_account_events(time.time_ns(), ACCOUNT_LOOKBACK_MINUTES * 60)
             account = cache.account_for_venue(Venue(VENUE))  # rc7 hands out a copy: this one is the purged
             self.backend.trim(str(account.id), str(account.events[0].event_id))
-        except Exception as exc:  # out of the timer callback it would stop rc7's dispatch for good
-            self.failed = self.failed or f"{type(exc).__name__}: {exc}"
-            print(f"paper: the account report failed: {self.failed}", flush=True)
+        except Exception as exc:
+            print(f"paper: the account purge failed and is retried: {type(exc).__name__}: {exc}", flush=True)
 
 
 def resumed_at(output: Path) -> list[int]:
