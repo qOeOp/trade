@@ -359,7 +359,7 @@ def _run(args) -> bool:
             # The runner's own protocol verdict (paper_session.declares_recovery), which the page and paper compare
             # read; not in strategy_metadata, which also feeds the replay summary.
             paper_journal.journal("started", symbols=args.symbols, input_start_ns=start_ns, execution=EXECUTION,
-                    recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
+                                  recovery_declared=declares_recovery(loaded.strategy_class), **strategy_metadata(loaded))
             paper_journal.journal("waiting", until_ns=start_ns)
         market_terms = json.loads(args.terms.read_bytes())
         set_caps({instrument_id(symbol): terms.get(MARKET_CAP) for symbol, terms in market_terms.items()})
@@ -387,7 +387,7 @@ def _run(args) -> bool:
             if strategy_runtime.FAILURES:
                 paper_journal.disk(strategy_runtime.write_failures)
             paper_journal.disk(lambda: atomic(args.output / "summary.json",
-                                           json.dumps(result, default=str, indent=2, sort_keys=True).encode()))
+                                              json.dumps(result, default=str, indent=2, sort_keys=True).encode()))
             paper_journal.journal("summary_written", stop_reason=result["stop_reason"])
             try:
                 write_native_reports(args.output, node.cache, session.account)
