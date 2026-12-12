@@ -158,7 +158,7 @@ class DataFile:
 
 @dataclass(frozen=True)
 class Written:
-    """A file written beside its place (`write_file`), and its place's (inode, mtime) when the import read it."""
+    """A file written beside its place (`write_file`), and its place's stamp (`_stamp`) when the import read it."""
     relative: str
     temporary: str
     stamp: tuple[int, int, int] | None
