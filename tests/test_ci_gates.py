@@ -265,7 +265,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertTrue({"live/compare.py", "replay/comparison.py", "tests/live_loopback/harness.py"} <= set(files))
 
     def test_a_push_filtered_workflow_selects_with_its_own_push_paths(self):
-        # release-ready.cjs reads "no push run" as "nothing to release": a PR selects exactly what a push would run.
+        # release-ready.cjs reads "no push run" as "nothing to release": a PR selects at least what a push would run.
         for name in PUSH_FILTERED:
             changes = section((ROOT / f".github/workflows/{name}.yml").read_text(), "\n  changes:\n")
             with self.subTest(workflow=name):

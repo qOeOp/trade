@@ -1,7 +1,7 @@
 """Select CI work from the complete PR merge diff, without GitHub's path-list limit.
 
 The patterns are the calling workflow's own `on.push.paths` (CI_WORKFLOW, `github.workflow_ref`), so a component
-runs on a pull request exactly when its push run on main would: release-ready.cjs reads "no push run" as "nothing to
+runs on a pull request whenever its push run on main would: release-ready.cjs reads "no push run" as "nothing to
 release". A workflow whose push is not filtered names its patterns instead (CI_PATHS).
 
 A pull request also selects the workflow when it changes a repository module that a test module imports (directly or
