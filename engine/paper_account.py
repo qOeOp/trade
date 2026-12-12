@@ -15,7 +15,7 @@ import time
 
 from nautilus_trader.model import Venue
 
-from engine.config import ACCOUNT_LOOKBACK_MINUTES, ACCOUNT_PURGE_MINUTES, Refusal
+from engine.config import ACCOUNT_LOOKBACK_MINUTES, ACCOUNT_PURGE_MINUTES
 from engine.paper_checkpoint import ACCOUNT_SPOOL
 from engine.report import AccountSpool
 
@@ -38,7 +38,7 @@ class PaperAccount:
     def write(self, cache) -> None:
         """Write the account's states since the last one written, as an uninterrupted run has them (account_states)."""
         if self.failed:
-            raise Refusal("PAPER_ACCOUNT_REPORT_FAILED", self.failed)
+            raise RuntimeError(self.failed)
         account = cache.account_for_venue(Venue(VENUE))
         if account is None:
             return
@@ -51,7 +51,7 @@ class PaperAccount:
                           if str(events[index].event_id) == self.last), -1)
             if index < 0:
                 self.failed = "the account's last written state left the cache: the report would repeat or miss states"
-                raise Refusal("PAPER_ACCOUNT_REPORT_FAILED", self.failed)
+                raise RuntimeError(self.failed)
             if index == len(events) - 1:
                 return
         states = account_states(events[index:], self.resumed)
@@ -59,7 +59,7 @@ class PaperAccount:
             self.spool.write(states[1:] if self.last is not None else states)
         except RuntimeError as exc:
             self.failed = str(exc)
-            raise Refusal("PAPER_ACCOUNT_REPORT_FAILED", self.failed) from exc
+            raise
         if events:
             self.last = str(events[-1].event_id)
 

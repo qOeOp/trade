@@ -17,7 +17,7 @@ import uuid
 from engine.config import Refusal, atomic, sync_directory
 
 
-FORMAT = "paper-native-checkpoint-v1"
+FORMAT = "paper-native-checkpoint-v2"  # v2: the account report is bound (#5271)
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 # The run's account report as it is written (engine.paper_account): a cut binds its bytes, as it binds the journal's,
 # and a recovery cuts it back to them (account events after a cut are not in its checkpoint).
