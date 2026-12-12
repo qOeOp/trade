@@ -34,8 +34,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 import urllib.error
 import urllib.parse
@@ -69,6 +71,9 @@ ARCHIVE_SECONDS = 600  # the release host's archive renames and packs the Paper 
 API = "https://www.dolthub.com/api/v1alpha1/"
 HOST = "https://doltremoteapi.dolthub.com/"
 REPOSITORY = re.compile(re.escape(HOST) + r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\Z")
+# A release soak's own compose project and directory, whose ledger publishes to a local file:// repository in DoltHub's
+# place (the owner, 2026-12-12, 「批准」). Both deployments are project `trade-ide` (deploy/compose.yaml) and refuse one.
+SOAK = "trade-soak-"
 VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\Z")  # a product version, X.Y.Z (pyproject.toml)
 LINE = re.compile(r"v(?:0\.([0-9]+)|([1-9][0-9]*))\Z")  # a version line: v0.<minor> before 1.0, v<major> from 1.0
 TAG = "line/"  # a ledger's line tag, on its first commit
@@ -113,17 +118,24 @@ def archive_name(sha: str, now: datetime | None = None) -> str:
     return f"{(now or datetime.now(UTC)):%Y%m%dT%H%M%SZ}-{sha[:12]}"
 
 
-def version(docker, service: str, base: str) -> dict:
+def version(docker, service: str, base: str, project: str = "trade-ide") -> dict:
     """The research repository `base` (TRADE_RESEARCH_ORIGIN), the line of the ledger the version of service image
     `service` publishes and its two schema generations, from its own code (`docker(*args)` returns what the command
-    printed)."""
-    if not REPOSITORY.fullmatch(base):
+    printed). Only a release soak's compose `project` may name its own local repository (`soak`)."""
+    if not REPOSITORY.fullmatch(base) and not (project.startswith(SOAK) and soak(base)):
         raise RuntimeError("TRADE_RESEARCH_ORIGIN does not name a DoltHub repository")
     value = json.loads(docker("run", "--rm", "--network", "none", "--read-only", "--entrypoint", "python", service,
                               "-c", ORIGIN))
     if not isinstance(value.get("line"), str) or not LINE.fullmatch(value["line"]):
         raise RuntimeError("the version names no version line; this deployment does not move to it")
     return {**value, "origin": base}
+
+
+def soak(base: str) -> bool:
+    """Whether `base` is a file:// repository within a release soak's directory, /private/tmp/trade-soak-*."""
+    parts = Path(os.path.normpath(base.removeprefix("file://"))).parts
+    return base.startswith("file:///") and parts[:3] == ("/", "private", "tmp") and len(parts) > 3 \
+        and parts[3].startswith(SOAK)
 
 
 def place(where: dict, wanted: dict) -> str:
@@ -153,7 +165,10 @@ def place(where: dict, wanted: dict) -> str:
 
 
 def _query(origin: str, ref: str, sql: str, opener) -> dict:
-    """DoltHub's public SQL API's answer about branch or commit `ref` of repository `origin`."""
+    """DoltHub's public SQL API's answer about branch or commit `ref` of repository `origin`; a soak's file://
+    repository answers the same from a clone of it, so its path never reaches DoltHub."""
+    if origin.startswith("file://"):
+        return _local(origin, ref, sql)
     request = urllib.request.Request(f"{API}{origin.removeprefix(HOST)}/{ref}?q={urllib.parse.quote(sql)}",
                                      headers={"User-Agent": "trade-deploy"})
     try:
@@ -171,6 +186,36 @@ def _query(origin: str, ref: str, sql: str, opener) -> dict:
     if not isinstance(value, dict):
         raise OriginUnreadable("DoltHub's answer is not an object")
     return value
+
+
+def _local(origin: str, ref: str, sql: str, run=subprocess.run) -> dict:
+    """What DoltHub's API would answer for a soak's file:// repository `origin` (soak), read by the host's `dolt`."""
+    if not soak(origin):
+        raise OriginUnreadable(f"{origin} is not a release soak's repository")
+    if not Path(origin.removeprefix("file://")).is_dir():
+        return {"query_execution_status": "Error", "query_execution_message": "no such repository"}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:  # dolt may still flush its events there
+        env = {**os.environ, "DOLT_ROOT_PATH": scratch, "DOLT_DISABLE_EVENT_FLUSH": "1"}  # no user's Dolt config
+        try:
+            found = run(["dolt", "clone", "--branch", ref, origin, "r"], cwd=scratch, env=env, capture_output=True,
+                        text=True, timeout=600)
+            if not found.returncode:
+                found = run(["dolt", "sql", "-r", "json", "-q", sql], cwd=f"{scratch}/r", env=env,
+                            capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise OriginUnreadable(f"dolt did not read {origin} ({type(error).__name__})") from None
+    told = found.stdout + found.stderr
+    for said, message in (("contains no Dolt data", NO_BRANCH), (f"branch not found: {ref}", NO_BRANCH),
+                          ("table not found: ledger_schema", NO_TABLE)):
+        if found.returncode and said in told:
+            return {"query_execution_status": "Error", "query_execution_message": message}
+    try:
+        rows = None if found.returncode else json.loads(found.stdout).get("rows")
+    except (ValueError, AttributeError):
+        rows = None
+    if not isinstance(rows, list):
+        raise OriginUnreadable(f"dolt answered {told.strip()[-200:]}")
+    return {"query_execution_status": "Success", "rows": rows}
 
 
 def _unread(value: dict) -> OriginUnreadable:

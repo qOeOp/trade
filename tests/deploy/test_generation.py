@@ -679,6 +679,45 @@ class VersionTests(unittest.TestCase):
             with self.subTest(line=line), self.assertRaisesRegex(RuntimeError, "names no version line"):
                 generation.version(docker, SERVICE, BASE)
 
+    def test_only_a_release_soak_s_project_names_a_file_repository_in_its_own_directory(self):
+        docker = Mock(return_value=json.dumps({"line": "v0.5", "research": 2, "paper": 1}))
+        local = "file:///private/tmp/trade-soak-ab12/data/dolt-backups/origin"
+        self.assertEqual(generation.version(docker, SERVICE, local, "trade-soak-ab12")["origin"], local)
+        for base, project in ((local, "trade-ide"), (local, "trade-soakx"), (local, "soak-trade-soak-1"),
+                              ("file:///private/tmp/trade-ide/origin", "trade-soak-ab12"),
+                              ("file:///private/tmp/trade-soak-ab12/../trade-ide/o", "trade-soak-ab12"),
+                              ("file:///tmp/trade-soak-ab12/o", "trade-soak-ab12"),
+                              ("file://private/tmp/trade-soak-ab12/o", "trade-soak-ab12"),
+                              ("/private/tmp/trade-soak-ab12/o", "trade-soak-ab12"),
+                              ("https://example.com/trade-soak-ab12/o", "trade-soak-ab12")):
+            with self.subTest(base=base, project=project), self.assertRaisesRegex(RuntimeError, "DoltHub repository"):
+                generation.version(docker, SERVICE, base, project)
+        with self.assertRaisesRegex(RuntimeError, "DoltHub repository"):  # both deployments' project, trade-ide
+            generation.version(docker, SERVICE, local)
+
+    def test_a_soak_s_file_repository_is_read_by_dolt_never_through_dolthub(self):
+        local, opener = "file:///private/tmp/trade-soak-ab12/origin", Mock(side_effect=AssertionError("DoltHub"))
+        with patch.object(generation, "_local", return_value={"query_execution_status": "Success",
+                                                              "rows": [{"n": 1}]}) as read:
+            self.assertTrue(generation.contains(local, "v0.5", HEAD, opener))
+        read.assert_called_once()
+        opener.assert_not_called()
+        with self.assertRaisesRegex(OriginUnreadable, "not a release soak"):
+            generation.probe("file:///srv/origin", opener=opener)
+        with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="trade-soak-") as home:
+            origin = "file://" + home
+            for code, said, answer in ((1, "clone failed; remote at that url contains no Dolt data", generation.NO_BRANCH),
+                                       (1, "clone failed; branch not found: main", generation.NO_BRANCH),
+                                       (1, "table not found: ledger_schema", generation.NO_TABLE)):
+                run = Mock(return_value=SimpleNamespace(returncode=code, stdout="", stderr=said))
+                self.assertEqual(generation._local(origin, "main", "q", run)["query_execution_message"], answer)
+            run = Mock(return_value=SimpleNamespace(returncode=0, stdout='{"rows": [{"n": 0}]}', stderr=""))
+            self.assertEqual(generation._local(origin, "main", "q", run)["rows"], [{"n": 0}])
+            run.return_value = SimpleNamespace(returncode=1, stdout="", stderr="permission denied")
+            with self.assertRaisesRegex(OriginUnreadable, "permission denied"):
+                generation._local(origin, "main", "q", run)
+        self.assertEqual(generation._local(origin, "main", "q", run)["query_execution_message"], "no such repository")
+
     def test_where_a_ledger_stands_decides_what_the_version_does(self):
         wanted = {"origin": BASE, "line": "v0.6"}
         here = {"remote": BASE, "tracked": ["main"], "head": HEAD}
