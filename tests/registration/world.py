@@ -95,7 +95,9 @@ class FakeMarket:
         receipts = {}
         for symbol in symbols:
             (root / symbol).mkdir()
-            (root / symbol / "bars.parquet").write_bytes(f"{market_day}:{symbol}:{start_ns}:{end_ns}".encode())
+            # As the real exporter's: a window's bytes do not name the market day, so a later day exports the same
+            # inputs (export_content_sha256) for a window inside both days' data (#5297).
+            (root / symbol / "bars.parquet").write_bytes(f"{symbol}:{start_ns}:{end_ns}".encode())
             receipts[symbol] = {"symbol": symbol, "market_day": market_day, "timeframe": self.timeframe, "start_ns": start_ns,
                                 "end_ns": end_ns, "assumed": {"taker_fee": "0.0005"},
                                 "pieces": [{"episode": (episodes or {}).get(symbol)}]}

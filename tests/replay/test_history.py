@@ -1159,11 +1159,12 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual((len(first["ran"]), first["left"]), (9, 0), "three participants by three segments ran")
         self.assertNotIn("held", first)
         self.assertTrue(all(item["status"] == "invalid" for item in first["ran"]))
-        again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        # A past segment's export is the same at a later market day, so a hold on it could never lift (#5297).
+        world.market.market_days["2026-04-01"] = world.market.market_days[MARKET_DAY]
+        again = history.run_history(world.profile, world.market, "2026-04-01", line, memory=self.memory(1))
         self.assertEqual((again["ran"], [item["skipped"]["reason"] for item in again["skipped"]]),
-                         ([], ["RERUN_UNCHANGED"] * 9), "the same export repeats nothing")
-        closed = lines.close_line(world.profile, line, b"summary", lambda _: (date(2025, 11, 1), date(2026, 4, 1),
-                                                                               MARKET_DAYS[2]))
+                         ([], ["RERUN_UNCHANGED"] * 9), "a later day exports the same inputs and repeats nothing")
+        closed = research_commands.line_close(world.profile, line, b"summary", world.market)
         self.assertEqual(closed["line"], line)
 
     def test_a_rerun_that_cannot_change_is_skipped_and_reported(self):
