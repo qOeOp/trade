@@ -65,9 +65,10 @@ def source_outcome(session: Session, cache) -> None:
                       denied_or_rejected_native_orders=denied, failure_type=type(exc).__name__)
 
 
-class Closer(Strategy):
-    """An instance's identity in a start that finishes an earlier start's stop: no source, only the STOP path's closes,
-    followed as an instance's orders are (engine.live_source)."""
+class Keeper(Strategy):
+    """An instance's identity in a start without its source: one that finishes an earlier start's stop (only the STOP
+    path's closes) or holds around an open position (only the cancels of inherited entries). Its native order and
+    position events are journalled as an instance's are (engine.live_source)."""
 
     def __new__(cls, session: Session, config: StrategyConfig):
         return super().__new__(cls, config)  # type: ignore[call-arg]  # native: (cls, config)

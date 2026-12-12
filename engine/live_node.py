@@ -11,7 +11,7 @@ from nautilus_trader.trading import ExecutionAlgorithm, ExecutionAlgorithmConfig
 from engine import history, strategy as strategy_runtime, warmup_venue
 from engine.live_errors import LiveRefusal as Refusal
 from engine.live_venue import Credentials
-from engine.live_lifecycle import Closer, Observer
+from engine.live_lifecycle import Keeper, Observer
 from engine.config import ACCOUNT_LOOKBACK_MINUTES, MAX_ORDER_SUBMIT_RATE, instrument_id
 from engine.live_records import strategy_ids
 from engine.realtime import node_base
@@ -76,10 +76,13 @@ def build_node(session: Session, credentials: Credentials, cache_config, loaded=
                     strategy_runtime.require_source_config(source, strategy_ids(manifest)[symbol])
         else:
             # Register OMS before native cache load/reconciliation, including accepted entries
-            # which have no first fill or position mapping yet. No old source is imported.
+            # which have no first fill or position mapping yet. No old source is imported. A held or finishing start
+            # journals each instance's native events, as the source does (#5250): an inherited stop that fills during
+            # a hold closes the run's position in its journal too.
             for symbol, strategy in strategy_ids(manifest).items():
                 config = strategy_runtime.source_config(strategy)
-                session.keepers[symbol] = Closer(session, config) if session.mode == "finish" else Strategy(config)
+                session.keepers[symbol] = Keeper(session, config) if session.mode in ("finish", "held") \
+                    else Strategy(config)
                 node.add_strategy(session.keepers[symbol])
     except BaseException:
         node.dispose()
