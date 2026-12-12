@@ -902,8 +902,9 @@ class HistoryRunTests(unittest.TestCase):
         entry.run(world.profile, world.market, MARKET_DAY, published["candidate"], None, argv, registration=registration)
         line = world.line["line"]
         with patch.object(replay_world, "inspect_stand_in", replay_world.windowed_stand_in):
-            caught = refused(history.run_history, world.profile, world.market, dropped, line)
-            self.assertEqual((caught.code, list(caught.missing)), ("LIFECYCLE_INPUT", [f"lifecycle-{MARKET_DAY}"]))
+            caught = history.run_history(world.profile, world.market, dropped, line)
+            self.assertEqual((caught["ran"], {item["code"] for item in caught["refused"]}), ([], {"LIFECYCLE_INPUT"}))
+            self.assertTrue(all(f"lifecycle-{MARKET_DAY}" in item["message"] for item in caught["refused"]))
             try:
                 ran = history.run_history(world.profile, world.market, newest, line)
             except Refusal as exc:
@@ -1102,18 +1103,37 @@ class ConcurrentHistoryTests(unittest.TestCase):
 
     def test_an_unreadable_research_run_lets_the_segments_before_it_seal(self):
         """#4552 doctor check: a participant's run is read when its segment starts, so one that cannot be replayed
-        refuses there and the segment started before it seals, as before."""
+        raises there and the segment started before it seals, as before. #5311: one that refuses (here its image's
+        effective configuration differs) does not stop the other participant's segments; each refusal is reported,
+        its segments stay left, `line history` exits 1 and the line still refuses to close."""
         world = self.world("history-unreadable")
+        line = world.line["line"]
         stored_runner_argv = history.reproduce.stored_runner_argv
         unreadable = world.conn.rows("SELECT MIN(trial_id) FROM trial WHERE purpose = 'research'")[0][0]  # the second by Sharpe
+        error: BaseException = RuntimeError("unreadable run")
 
         def refusing(stored, *args):
             if stored["trial"]["trial_id"] == unreadable:
-                raise RuntimeError("unreadable run")
+                raise error
             return stored_runner_argv(stored, *args)
-        with patch.object(history.reproduce, "stored_runner_argv", refusing), self.assertRaises(RuntimeError):
-            history.run_history(world.profile, world.market, MARKET_DAY, world.line["line"], memory=self.memory(1))
+        self.enterContext(patch.object(history.reproduce, "stored_runner_argv", refusing))
+        with self.assertRaises(RuntimeError):
+            history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
         self.assertEqual(len(self.sealed(world)), 1, "the segment started before the refusing one sealed")
+        error = Refusal("REPRODUCTION_CONFIG_DIFFERS", "the image gives another effective configuration")
+        done = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
+        self.assertEqual((len(done["ran"]), done["left"]), (2, 3), "the other participant's segments sealed")
+        self.assertEqual([(item["run"], item["code"]) for item in done["refused"]],
+                         [(unreadable, "REPRODUCTION_CONFIG_DIFFERS")] * 3)
+        days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+        self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
+                         "HISTORY_INCOMPLETE")
+        with (patch.object(research_commands, "research_profile", lambda _: world.profile),
+              patch.object(research_commands.profiles, "market", lambda _: world.market),
+              patch.object(history, "engine_memory", self.memory(1))):
+            again, code = research_commands.line_history(SimpleNamespace(market=None, market_day=MARKET_DAY,
+                                                                         line=line, limit=None))
+        self.assertEqual((code, len(again["refused"])), (1, 3), "line history exits 1 while one refuses")
 
     def test_a_segment_every_source_fails_on_its_inputs_seals_each_run_and_the_line_closes(self):
         """#5297 (「按主方案实现」 2026-12-12, replacing the #4552 hold): when every participant's run of a segment fails

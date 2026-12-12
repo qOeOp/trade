@@ -80,7 +80,9 @@ def line_targets(args):
 
 def line_history(args):
     from replay import history
-    return history.run_history(research_profile(args), profiles.market(args.market), args.market_day, args.line, args.limit)
+    done = history.run_history(research_profile(args), profiles.market(args.market), args.market_day, args.line,
+                               args.limit)
+    return done, 1 if done["refused"] else 0
 
 
 def line_close(profile: db.LedgerProfile, line: str, summary: bytes, market: dict) -> dict:
@@ -280,11 +282,13 @@ COMMANDS = [
         "trial a rerun supersedes, else null)}], skipped [{source_sha256, segment, run, skipped: "
         "{reason, evidence}}], left (segments without a run), invalid_left (segments with an invalid run not replayed "
         "this time: --limit), participants (the candidates), without_economic_evidence [{source_sha256, candidate, "
-        "run, reasons}] (the participants left out), segments_without_trading",
+        "run, reasons}] (the participants left out), segments_without_trading, refused [{source_sha256, segment, run, "
+        "code, message}] (segments refused before their run sealed: counted in left or invalid_left; exit 1)",
         "LINE_UNKNOWN, LINE_ENDED; MARKET_DAY_UNRESOLVED; HISTORY_MARKET_DAY_EARLY (--market-day before the line's "
-        "own market day); REPRODUCTION_CONFIG_DIFFERS (the image gives a run another effective configuration); the "
-        "replay refusals of a sealed run (the first in segment order; the segments already running still seal, and no "
-        "other starts)"), LEDGER, MARKET,
+        "own market day); a segment's own refusal (REPRODUCTION_CONFIG_DIFFERS, RUNTIME_CONTRACT_MISMATCH, an export "
+        "refusal, STAGE_MEMORY_LIMIT at the whole limit, ...) is reported in refused while the other segments run; "
+        "any other failure of a segment stops the test (the segments already running still seal, and no other "
+        "starts)"), LEDGER, MARKET,
          option("--line", required=True, help="an open research line"), market_day(default="the line's own market day"),
          option("--limit", type=_count, help="run at most this many segments"),
          epilog="Every candidate, a source with a passed research run on the line whose latest such run carries "
