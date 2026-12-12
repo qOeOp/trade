@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 import os
 import shutil
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -329,9 +330,20 @@ class Refusals(Directory):
         market = self.importer()
         with files.lock(market):
             list(files.read_table(market, None, "quote"))
+            real = files.Path.stat
+
+            def renumbered(path, *args, **kwargs):  # Docker Desktop's bind mounts renumber an unchanged file (#5337)
+                found = real(path, *args, **kwargs)
+                return SimpleNamespace(st_ino=found.st_ino + 1, st_ctime_ns=found.st_ctime_ns,
+                                       st_mtime_ns=found.st_mtime_ns, st_size=found.st_size)
+            written = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN])])
+            with patch.object(files.Path, "stat", renumbered):
+                files.place(market, [written])
+            before = target.stat()
             copy = target.with_name("copy")
-            shutil.copy(target, copy)
+            shutil.copy2(target, copy)  # the same bytes, size and mtime: only the replacement's ctime tells
             os.replace(copy, target)
+            self.assertEqual((target.stat().st_mtime_ns, target.stat().st_size), (before.st_mtime_ns, before.st_size))
             written = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN + 1])])
             with self.refusal("CONCURRENT_IMPORT"):
                 files.place(market, [written])
