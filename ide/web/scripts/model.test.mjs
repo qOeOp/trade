@@ -136,6 +136,17 @@ import { loader, namespace } from "./load.mjs";
       { text: "Held on restart", tone: "misses" }]);
     assert.deepEqual(unprotected({ state: "running", readings }), [], "a listing without the fact marks nothing");
   });
+
+  test("a run Gate B diverged on, or could not compare twice in a row, is marked; one try failed is not", () => {
+    const readings = { protection_gaps: 0, missing_bars: 0, late_bars: 0, exceptions: 0 };
+    const run = (parity) => ({ state: "running", readings, parity });
+    assert.deepEqual(paperIssues(run({ state: "diverged", reason: "x" })), [{ text: "Diverges from replay", tone: "fail" }]);
+    assert.deepEqual(paperIssues(run({ state: "failed", failures: 27, reason: "SOURCE_UNREACHABLE: HTTP 403" })),
+      [{ text: "Not compared with replay", tone: "misses" }], "the 2026-12-12 workstation reading: no notice is sent there");
+    assert.deepEqual(paperIssues(run({ state: "waiting", failures: 1 })), [{ text: "Not compared with replay", tone: "misses" }]);
+    assert.deepEqual(paperIssues(run({ state: "failed", failures: 1 })), [], "a retry may still pass");
+    assert.deepEqual(paperIssues(run({ state: "agrees", failures: 0 })), []);
+  });
 }
 
 // How the About panel names what `/api/about` and the paper daemon answer (model/about.ts).

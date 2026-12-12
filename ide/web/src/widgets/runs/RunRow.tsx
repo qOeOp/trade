@@ -3,7 +3,7 @@ import type { PaperRun } from "../../lib/paperApi";
 import { duration, plural, signedPct } from "../../lib/format";
 import { ACTIVE, chainReturn, chainStart, chainTrades } from "../../model/chain";
 import { heldOnInterruption, HELD_ON_RESTART, NO_RECOVERY, unprotected, unprotectedText, UNPROTECTED } from "../../model/recovery";
-import { diverged, DIVERGED, divergedText } from "../../model/parity";
+import { diverged, DIVERGED, divergedText, uncompared, UNCOMPARED, uncomparedText } from "../../model/parity";
 import { useTimeZone } from "../../state/timeZone";
 import { dotClass, pnlClass, textClass } from "../../theme/roles";
 import { HoverPanel, HoverTrigger } from "../../ui/HoverPanel";
@@ -46,6 +46,7 @@ export function RunRow({ run, chain, on, now, note, onPick, history }: {
           {heldOnInterruption(run) && <span className="shrink-0 text-misses-fg" title={NO_RECOVERY}>· {HELD_ON_RESTART}</span>}
           {unprotected(run).length > 0 && <span className="shrink-0 text-fail-fg" title={unprotectedText(unprotected(run))}>· {UNPROTECTED}</span>}
           {diverged(run) && <span className="shrink-0 text-fail-fg" title={divergedText(run)}>· {DIVERGED}</span>}
+          {uncompared(run) && <span className="shrink-0 text-misses-fg" title={uncomparedText(run)}>· {UNCOMPARED}</span>}
           {note && <span className="min-w-0 shrink-[100] truncate text-fg-faint">· {note}</span>}
         </span>
       </span>
