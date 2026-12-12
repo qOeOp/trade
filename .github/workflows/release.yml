@@ -3,7 +3,8 @@ name: release
 # Releases one version (CHANGELOG.md, To release a version). Starting it with a version is the owner's release decision;
 # everything after is automatic: the bump pull request (pyproject.toml, uv.lock, the changelog section) merges once its
 # checks pass, and the GitHub release, which creates the version tag, goes on the commit carrying that version once
-# main-ready admits it. release-ready then admits the version to deploy-ready. For a version that changes the ledger
+# main-ready admits it and it passed the release soak (release-gate/soak; until then the run ends with a notice, and
+# starting it again with the same version releases that bump commit). release-ready then admits the version to deploy-ready. For a version that changes the ledger
 # schema generation, starting it is also the owner's authority for the new ledger every deployment then starts on its
 # own (AGENTS.md; docs/plans/data-generation-in-release-20261123.zh.md).
 #
@@ -20,7 +21,7 @@ on:
         required: true
         type: string
       emergency:
-        description: Only the owner, only in an emergency - why this version cannot wait for the next UTC day (the release notes carry it)
+        description: Only the owner, only in an emergency - why this version cannot wait for its soak or the next UTC day (the release notes carry it)
         required: false
         default: ''
         type: string
@@ -63,6 +64,7 @@ jobs:
       contents: write  # the GitHub release and its tag
       actions: write  # dispatching release-ready
       checks: read  # deciding about a commit main-ready has not admitted (release.cjs)
+      statuses: read  # the release soak's status on the commit (release-ready.cjs soaked)
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -71,7 +73,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
       - run: uv python install 3.14
-      # Before the bump merges: a second version on one UTC day is refused unless the owner states an emergency.
+      # Before the bump merges: a second version on one UTC day is refused unless the owner states an emergency (the
+      # soak is checked once the bump is admitted).
       - name: Check the release rules
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         env:

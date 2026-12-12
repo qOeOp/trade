@@ -78,6 +78,7 @@ jobs:
       contents: write
       actions: read
       checks: read
+      statuses: read  # the release soak's status on a version's commit (release-ready.cjs gated)
       deployments: write  # a production deployment record when deploy-ready admits a version
     steps:
       # The default branch owns the publisher; never execute a triggering PR's or tag's code or artifact.
