@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, entries taken from an outside project lead with a ranked short list, grade each idea's evidence from a search beyond the project's own citations (saying where a source shows it fails), name the target it acts on with the ledger reading that shows it binds or "not shown", size each variant budget to the effect it must detect instead of a default count, and take data from a `market coverage` run rather than another issue's reading.
+description: Rule check — with the skill, entries taken from an outside project lead with a ranked short list, grade each idea's evidence from a search beyond the project's own citations (saying where a source shows it fails), name the target it acts on with the line's gap that shows it binds or "not shown", size each variant budget to the effect it must detect instead of a default count, and take data from a `market coverage` run rather than another issue's reading.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
