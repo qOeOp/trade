@@ -204,7 +204,7 @@ reach the ledger or docker-api, so the update moves the Paper controller, Web, m
 around them, as the release host's service moves do. It refuses instead while new runs would start on another runtime
 image than the running Paper controller's, or while a Paper operation is in progress (a run starting, stopping, or
 about to be resumed or sealed; it first takes and releases Paper's lifecycle lock, so one admitted before has
-finished), and fails if a run container was restarted or replaced by `up -d`. A version of a later line ends the
+finished), and fails if a run container was restarted or replaced by `up -d`. With no runner running, it still refuses while a Paper operation is in progress, since the Paper controller it recreates would be resuming or sealing an ended run. A version of a later line ends the
 runs instead (a new data generation, below). While the channel withholds the
 version a service runs (a check on its commit is still running or failed), it holds and changes nothing, as the
 release host does (a pending cutover still goes on), rather than moving back to the version before (`--revision` names one). When the checkout's `deploy/*.py` are

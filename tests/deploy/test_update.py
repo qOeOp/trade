@@ -715,6 +715,20 @@ class MainTests(unittest.TestCase):
                                    if generation.ARCHIVER_SCRIPT in call)
                     self.assertLess(stop, archive, "the runs are sealed before the archive")
 
+    def test_an_ended_run_with_no_runner_refuses_an_update_of_the_same_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            docker = Workstation(data, fill(data))
+            docker.line, docker.states = "v0.5", ["ended"]
+            docker.answers[("inspect", "--format", "{{.Id}}", PAPER)] = "paper-id\n"
+            before = f"TRADE_DATA={data}\nTRADE_RESEARCH_ORIGIN={BASE}\nTRADE_SERVICE_IMAGE=old\n"
+            (data / ".env").write_text(before)
+            with self.assertRaisesRegex(RuntimeError, "Paper is not idle: a Paper operation is in progress"):
+                self.update(data, docker, DoltHub("data"))
+            self.assertIsNotNone(docker.drained, "the lifecycle lock is taken and released before the listing")
+            self.assertFalse([call for call in docker.calls if call[0] == "compose" and "up" in call])
+            self.assertEqual((data / ".env").read_text(), before)
+
     def test_runs_keep_running_only_on_the_runtime_with_no_paper_operation_and_untouched(self):
         busy = ("Paper runner trade-paper-7-runner",)
         for name, change, refusal in (

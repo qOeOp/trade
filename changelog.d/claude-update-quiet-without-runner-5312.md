@@ -1,0 +1,1 @@
+- Deploy (fix): `deploy/update.sh` now also refuses while a Paper operation is in progress (a run starting, stopping, or ended or unsealed and about to be resumed or sealed) when no Paper runner runs, instead of recreating the Paper controller in the middle of it. A new data generation still ends the runs itself (#5312).
