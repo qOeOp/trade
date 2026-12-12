@@ -80,7 +80,7 @@ def cuts(checking: bool) -> Cuts | None:
 
 
 def decisions(orders: Iterable) -> list[str]:
-    """Each order's initial event without its IDs, as JSON text, in the order they were submitted."""
+    """Each order's initial event without its IDs, as JSON text, ordered by ts_init then text."""
     found = []
     for order in orders:
         event = order.events()[0].to_dict()

@@ -473,7 +473,8 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
           leverage: str = ACCOUNT_CONTRACT["default_leverage"], pool: bool = False) -> dict:
     """paper start: copy a published candidate's source from the research ledger `research` (at `research_at`,
     default its head), declare one run of it at a Binance leverage on `symbols`, else the pool (`pool`), else the
-    contracts of its last research replay, and start its containers; returns at once."""
+    contracts of its last research replay, refuse it if a replay of the market's last two days recovered as Paper
+    recovers it changes its decisions, and start its containers."""
     from market.instrument import ASSUMED
     try:
         leverage = leverage_of(leverage)  # as the runner checks it
