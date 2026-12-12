@@ -717,6 +717,10 @@ class VersionTests(unittest.TestCase):
             with self.assertRaisesRegex(OriginUnreadable, "permission denied"):
                 generation._local(origin, "main", "q", run)
         self.assertEqual(generation._local(origin, "main", "q", run)["query_execution_message"], "no such repository")
+        with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="trade-soak-") as home:
+            os.symlink("/usr", f"{home}/o")  # a link out of the soak's directory
+            self.assertFalse(generation.soak(f"file://{home}/o"))
+            self.assertTrue(generation.soak(f"file://{home}/origin"))
 
     def test_where_a_ledger_stands_decides_what_the_version_does(self):
         wanted = {"origin": BASE, "line": "v0.6"}

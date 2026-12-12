@@ -132,10 +132,12 @@ def version(docker, service: str, base: str, project: str = "trade-ide") -> dict
 
 
 def soak(base: str) -> bool:
-    """Whether `base` is a file:// repository within a release soak's directory, /private/tmp/trade-soak-*."""
-    parts = Path(os.path.normpath(base.removeprefix("file://"))).parts
-    return base.startswith("file:///") and parts[:3] == ("/", "private", "tmp") and len(parts) > 3 \
-        and parts[3].startswith(SOAK)
+    """Whether `base` is a file:// repository within a release soak's directory, /private/tmp/trade-soak-*, as named
+    and with every link resolved."""
+    path = base.removeprefix("file://")
+    return base.startswith("file:///") and all(
+        parts[:3] == ("/", "private", "tmp") and len(parts) > 3 and parts[3].startswith(SOAK)
+        for parts in (Path(os.path.normpath(path)).parts, Path(path).resolve().parts))
 
 
 def place(where: dict, wanted: dict) -> str:
