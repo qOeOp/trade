@@ -409,9 +409,9 @@ directory. A Nautilus probe is such a host script; it needs no `PYTHONPATH` and 
 Besides the native orders, fills, positions, account and returns reports, the runner writes
 `order_events.jsonl.gz`, `exposures.csv.gz` and `fill_volumes.csv`.
 
-`fill_volumes.csv` gives every native fill (by event ID) the LAST volume of the one-minute execution bar of its
-minute: the fill time floored to the minute is the bar's open, and the bar is stamped at its close. A minute
-without a bar has an empty volume. The ledger seals the fills' share of their minute's volume from it
+`fill_volumes.csv` gives every native fill (by event ID) the open and LAST volume of the one-minute execution bar it
+met: in bars execution the last bar stamped (at its close) at or before the fill, in quotes execution the bar of the
+fill's minute. Without one both are empty. The ledger seals the fills' share of that volume from it
 (`capital.participation@1`); a run without the file is not sealed.
 
 `order_events.jsonl.gz` holds the unchanged `to_dict()` of every native event of every cached order,
