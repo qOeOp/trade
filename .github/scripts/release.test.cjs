@@ -133,7 +133,11 @@ test('no second version on one UTC day, unless the owner states an emergency, wh
   for (const h of [f, g]) assert.deepEqual([h.releases, h.dispatches], [[], []]);
   const k = fixture(); k.published = today; k.actor = 'qOeOp';
   await k.go(B, A, 'the release host cannot start Paper');
-  assert.equal(k.releases[0].body, '- An entry.\n\nEmergency release (the owner waived the one-version-a-day rule): the release host cannot start Paper\n');
+  assert.equal(k.releases[0].body, '- An entry.\n\nEmergency release (the owner waived the one-version-a-day rule after v0.4.4): the release host cannot start Paper\n');
+  // With no version released that UTC day there is nothing to waive, and the notes claim no waiver.
+  const n = fixture(); n.actor = 'qOeOp';
+  await n.go(B, A, 'the release host cannot start Paper');
+  assert.equal(n.releases[0].body, '- An entry.\n');
   // The day before, a draft or another tag shape does not count.
   const m = fixture(); m.published = [{ tag_name: 'v0.4.4', draft: false, published_at: '2026-12-11T23:59:59Z' },
     { tag_name: 'v0.5.0', draft: true, created_at: '2026-12-12T01:00:00Z' }, { tag_name: 'line/v0', published_at: '2026-12-12T01:00:00Z' }];

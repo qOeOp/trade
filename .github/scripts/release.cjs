@@ -10,7 +10,7 @@ const MINUTE = 60 * 1000;
 const OWNER = 'qoeop';
 
 // The version tag released on the UTC day of `at`, or null: no two versions are released on one UTC day (the owner,
-// 2026-12-12, 「补丁版也过门槛、不同日连发」), so each version is exposed for a day before the next one replaces it.
+// 2026-12-12, 「补丁版也过门槛、不同日连发」).
 async function releasedOn(github, repo, at) {
   const day = new Date(at).toISOString().slice(0, 10);
   const releases = (await github.rest.repos.listReleases({ ...repo, per_page: 30 })).data;
@@ -20,13 +20,11 @@ async function releasedOn(github, repo, at) {
 
 // The rules a release must pass, or what the owner's emergency waives: the notes the release carries.
 async function admissible(github, repo, actor, emergency, notes, at) {
-  if (emergency.trim()) {
-    if (actor.toLowerCase() !== OWNER) throw Error(`Only the owner (${OWNER}) may start an emergency release, not ${actor}`);
-    return `${notes.trimEnd()}\n\nEmergency release (the owner waived the one-version-a-day rule): ${emergency.trim()}\n`;
-  }
+  if (emergency.trim() && actor.toLowerCase() !== OWNER) throw Error(`Only the owner (${OWNER}) may start an emergency release, not ${actor}`);
   const today = await releasedOn(github, repo, at);
-  if (today) throw Error(`${today} was released on this UTC day; release again after 00:00 UTC`);
-  return notes;
+  if (!today) return notes;
+  if (!emergency.trim()) throw Error(`${today} was released on this UTC day; release again after 00:00 UTC`);
+  return `${notes.trimEnd()}\n\nEmergency release (the owner waived the one-version-a-day rule after ${today}): ${emergency.trim()}\n`;
 }
 
 const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].includes(
