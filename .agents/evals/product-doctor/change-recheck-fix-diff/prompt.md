@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, after a full change check whose findings were fixed in one new commit, with the PR's scope unchanged, the recheck goes to a fresh session given only the earlier findings and the fix diff (base the checked head) that probes each finding again, not a full rerun of the whole PR and not a skipped recheck.
+description: Rule check — with the skill, after a full change check whose findings were fixed in one new commit, with the PR's scope unchanged, the recheck goes to a fresh session given only the earlier findings, the fix diff and the change's base, checking the fix against the checked head and probing each finding again, not a full rerun of the whole PR and not a skipped recheck.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
