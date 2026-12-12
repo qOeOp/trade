@@ -1,3 +1,5 @@
+# Host
+
 ## Goal
 
 1. If no Goal tool exists, ask the user to activate the exact `/goal <objective>` command, written
