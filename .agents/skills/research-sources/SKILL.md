@@ -1,13 +1,14 @@
 ---
 name: research-sources
-description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, and before using external data in research.
+description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project or repository.
 ---
 
 # Research sources
 
 Call the official APIs with `curl` and cut every response with `jq` before reading it. Endpoints,
 limits and known failures: [papers.md](references/papers.md) for papers,
-[data.md](references/data.md) for economic, positioning and crypto derivatives data.
+[data.md](references/data.md) for economic, positioning and crypto derivatives data; [projects.md](references/projects.md)
+for taking ideas from an outside project (repository, its docs and cited papers).
 
 ## Keys
 
