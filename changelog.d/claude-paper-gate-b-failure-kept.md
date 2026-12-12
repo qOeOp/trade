@@ -1,0 +1,1 @@
+- Paper (fix): Gate B keeps a failed try's reason and failures in a row beside its comparison, so a Paper controller restart no longer forgets them (they read back as "none", or as an earlier boundary's "agrees" whose directory a failed try left behind); a failed try now also removes earlier boundaries' comparisons (#5294).

@@ -43,6 +43,9 @@ def need_mib(run: dict, boundary: int) -> int:
             + container.compare_child_mib((until - start) // DAY_NS))
 
 
+FAILED = "failed.json"  # a failed try's reason and failures in a row, where its comparison.json would be
+
+
 def root(key: str) -> Path:
     """Where the comparisons of the Paper database `key` (paper.runs.ledger_key) are kept: never sealed."""
     return Path(tempfile.gettempdir()) / f"trade-paper-compare-{key}" / "in-run"
@@ -66,14 +69,32 @@ def result(output: Path, boundary: int) -> dict | None:
     return verdict | {"state": "diverged" if reason else "agrees", "reason": reason}
 
 
+def failure(output: Path, boundary: int) -> dict | None:
+    """A failed try's verdict from its FAILED file (Gate.compare): its reason and the failures in a row so far."""
+    try:
+        found = json.loads((output / FAILED).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(found, dict) or type(found.get("failures")) is not int:
+        return None
+    return {"state": "failed", "boundary_ns": boundary, "failures": found["failures"],
+            "reason": found.get("reason") if isinstance(found.get("reason"), str) else None}
+
+
 def latest(kept: Path, paper_id: int) -> dict | None:
-    """The run's latest comparison kept under `kept` (root), or None."""
+    """The run's latest comparison kept under `kept` (root): its result, or its failed try's, so a restart does not
+    forget failures in a row; None without one."""
     found = []
-    for path in kept.glob(f"{paper_id}-*/comparison.json"):
-        boundary = path.parent.name.rsplit("-", 1)[1]
-        if boundary.isdigit():
-            found.append((int(boundary), path.parent))
-    return result(max(found)[1], max(found)[0]) if found else None
+    for name in ("comparison.json", FAILED):
+        for path in kept.glob(f"{paper_id}-*/{name}"):
+            boundary = path.parent.name.rsplit("-", 1)[1]
+            if boundary.isdigit():
+                found.append((int(boundary), path.parent))
+    if not found:
+        return None
+    boundary, output = max(found)
+    judged, failed = result(output, boundary), failure(output, boundary)
+    return judged | {"failures": failed["failures"]} if judged and failed else judged or failed
 
 
 def shown(found: dict | None) -> dict | None:
@@ -158,17 +179,24 @@ class Gate:
                 found |= {"reason": "the run resumed during the comparison"}
             else:
                 found = result(output, boundary) or found | {"reason": "the comparison wrote no result"}
-            for path in self.root.glob(f"{paper_id}-*"):
-                if path != output:  # only the latest boundary's is read (of)
-                    shutil.rmtree(path, ignore_errors=True)
         except Exception as exc:  # the next pass tries again
             body = getattr(exc, "body", None)  # paper.serve.Failure: a refusal's code and message
             found |= {"reason": f"{body.get('code')}: {body.get('message')}"[:300] if isinstance(body, dict)
                       else type(exc).__name__}
         with self.lock:
-            failures = (self.known.get(paper_id) or {}).get("failures", 0)
-            self.known[paper_id] = found | {"at": time.time(),
-                                            "failures": failures + 1 if found["state"] == "failed" else 0}
+            failures = ((self.known.get(paper_id) or {}).get("failures", 0) + 1) if found["state"] == "failed" else 0
+        if failures:  # kept for a restart (latest), as a result is
+            try:
+                output.mkdir(mode=0o700, parents=True, exist_ok=True)
+                (output / FAILED).write_text(json.dumps({"failures": failures, "reason": found.get("reason")}),
+                                             encoding="utf-8")
+            except OSError:
+                pass
+        for path in self.root.glob(f"{paper_id}-*"):
+            if path != output:  # only the latest boundary's is read (of)
+                shutil.rmtree(path, ignore_errors=True)
+        with self.lock:
+            self.known[paper_id] = found | {"at": time.time(), "failures": failures}
             self.busy = False
 
     def of(self, paper_id: int) -> dict:
