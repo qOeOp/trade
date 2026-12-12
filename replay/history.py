@@ -17,7 +17,10 @@ judged (interrupted, a host failure, a stage that did not start).
 A segment whose inputs two sources' runs failed on (_Holds: the same export and the same audit finding the inputs
 made, _signatures) is
 held for the other participants: not replayed, and reported with that reason (`held`) until a rerun on another
-export or one that passes lifts it; a held pair has no run, so `line close` still refuses the line.
+export or one that passes lifts it. A past window's export is hashed from its content alone, so a later market
+day exports it again unchanged; when both runs of the pair could only be skipped (their export, image and
+configuration are their reruns'), the hold is final (final_holds) and `line close` accepts the held segment as it
+accepts an invalid run (#5297, the user 2026-12-12: 「暂缓段可终结 (推荐)」); any other held segment still refuses it.
 
 Segments replay several at once, as many as Docker's memory has room for: each segment's stages are limited to its
 `reservation`, a bound derived from its participant's research run and the stage memory measured on such replays
@@ -299,8 +302,9 @@ class _Holds:
     inputs made (_signatures, a termination finding only on a contract the export derived: _derived) of the same
     contract; a participant with no failing run there is then held on it, not replayed, since
     its run would meet the inputs every participant shares. A source's later run on the export replaces what its
-    earlier one showed, so a rerun that passes there lifts the hold, and another export (another market day or
-    exporter) is never held by this one."""
+    earlier one showed, so a rerun that passes there lifts the hold, and an export of other content is never held
+    by this one. Another market day does not change a past window's export (its identity is its content), so a
+    hold lifts there only if the content does (final_holds: the hold nothing can lift)."""
 
     def __init__(self, rows: list[dict]):
         self.lock = threading.Lock()
@@ -360,12 +364,10 @@ def _unchanged(item: dict, stored: dict, replaced: dict | None, export: str, eff
     return {"reason": "RERUN_UNCHANGED", "history_trial_id": item["done"], **found}
 
 
-def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
-             exports: _Exports, holds: _Holds, stages: _Stages, memory: int) -> dict:
-    """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
-    stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it,
-    unless `holds` holds it on that export (then `held` gives why). Its lifecycle bundle is the one _lifecycle loads
-    at `market_day`; the trial's input identity and runner arguments name that bundle."""
+def _prepare(ledger: db.LedgerProfile, market_day: str, item: dict) -> dict:
+    """What replaying `item` (of lines.history_plan) at `market_day` takes: its research run (`stored`), source
+    revision, the invalid run its rerun replaces (`replaced`), runner arguments, the effective configuration, the
+    selection, lifecycle bundle (_lifecycle) and flags of its export and that export's key (_export_key)."""
     window = item["window"]
     with db.connect(ledger, "reader") as conn:
         stored = metrics.load_run(conn, item["trial_id"])
@@ -381,11 +383,28 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     # The segment changes only the window: the image must give the run's configuration otherwise unchanged.
     effective = (stored["capture"].get("input_coverage") or {}).get("effective_config")
     selection = dict(recorded["selection"])
-    key = _export_key(window, selection, bundle, flags)
+    return {"stored": stored, "revision": revision, "replaced": replaced, "runner_argv": runner_argv,
+            "effective": effective, "selection": selection, "bundle": bundle, "flags": flags,
+            "key": _export_key(window, selection, bundle, flags)}
+
+
+def _export(ledger: db.LedgerProfile, market, market_day: str, item: dict, ready: dict) -> Callable[[], dict]:
+    """The export of `item`, prepared as `ready` (_prepare), as registration.inputs.market_inputs gives it."""
+    return lambda: registration_inputs.market_inputs(market, market_day, _span(item["window"]), dict(ready["selection"]),
+                                                     ready["bundle"], True, ledger, **ready["flags"])
+
+
+def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, item: dict, planned: str | None,
+             exports: _Exports, holds: _Holds, stages: _Stages, memory: int) -> dict:
+    """Replay one segment of one candidate's run (`item` of lines.history_plan) as a sealed history trial whose
+    stages are limited to `memory` bytes, on the export of its key it shares with the segments `planned` on it,
+    unless `holds` holds it on that export (then `held` gives why). Its lifecycle bundle is the one _lifecycle loads
+    at `market_day`; the trial's input identity and runner arguments name that bundle."""
+    ready = _prepare(ledger, market_day, item)
+    stored = ready["stored"]
     exported, own = None, False
     try:
-        exported, own = exports.get(planned, key, lambda: registration_inputs.market_inputs(
-            market, market_day, _span(window), dict(selection), bundle, True, ledger, **flags))
+        exported, own = exports.get(planned, ready["key"], _export(ledger, market, market_day, item, ready))
         if stages.stopped:
             raise KeyboardInterrupt
         export = exported["identity"]["export_content_sha256"]
@@ -393,13 +412,13 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
         if held is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "held": held}
-        unchanged = _unchanged(item, stored, replaced, export, effective)
+        unchanged = _unchanged(item, stored, ready["replaced"], export, ready["effective"])
         if unchanged is not None:
             return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
                     "skipped": unchanged}
-        sealed = entry.seal(ledger, revision, stored["trial"]["image_ref"], exported, runner_argv, None,
-                            history=line_id,
-                            comparable_config=trials.comparable_config_sha256(effective), memory=memory)
+        sealed = entry.seal(ledger, ready["revision"], stored["trial"]["image_ref"], exported, ready["runner_argv"],
+                            None, history=line_id,
+                            comparable_config=trials.comparable_config_sha256(ready["effective"]), memory=memory)
     finally:
         if own:
             registration_inputs.cleanup(exported)
@@ -407,6 +426,48 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
                  _signatures(sealed["failure_reasons"]) if sealed["status"] == "invalid" else set())
     return {"source_sha256": item["source_sha256"], "segment": item["label"], "run": item["trial_id"],
             "history_trial_id": sealed["trial_id"], "status": sealed["status"], "replaces": item["done"]}
+
+
+def final_holds(ledger: db.LedgerProfile, market, conn: db.LedgerConnection, line_id: int, market_day: str,
+                plan: list[dict], left: list[dict]) -> list[dict]:
+    """The segments of `left` (items of `plan`, lines.history_plan at the line's market day `market_day`, without a
+    history run) held for good (#5297, the user 2026-12-12: 「暂缓段可终结 (推荐)」): `line history` holds each on its
+    export at that day (_Holds), and each run of the pair holding it is the latest of its own segment and would
+    only be skipped there (_unchanged: it ran to its end, judged the strategy, and its export, image and
+    configuration are those its rerun would have). Nothing can then lift the hold, so `line close` accepts the
+    segment as it accepts an invalid run. Each export is made once and removed before this returns."""
+    holds = _Holds(conn.dicts(
+        "SELECT t.trial_id, t.source_sha256, t.export_sha256, r.status, r.failure_reasons FROM trial t "
+        "LEFT JOIN run r ON r.trial_id = t.trial_id WHERE t.purpose = 'history' AND t.line_id = %s "
+        "ORDER BY t.trial_id", (line_id,)))
+    by_run = {item["done"]: item for item in plan if item["done"] is not None and item["window"] is not None}
+    made: dict[str, dict] = {}
+
+    def exported(item: dict) -> tuple[dict, dict]:
+        ready = _prepare(ledger, market_day, item)
+        if ready["key"] not in made:
+            made[ready["key"]] = _export(ledger, market, market_day, item, ready)()
+        return ready, made[ready["key"]]
+
+    def settled(item: dict) -> bool:
+        ready, inputs = exported(item)
+        return _unchanged(item, ready["stored"], ready["replaced"], inputs["identity"]["export_content_sha256"],
+                          ready["effective"]) is not None
+
+    final = []
+    try:
+        for item in left:
+            inputs = exported(item)[1]
+            held = holds.held(inputs["identity"]["export_content_sha256"], item["source_sha256"], _derived(inputs))
+            if held is None:
+                continue
+            pair = [by_run.get(trial_id) for trial_id in held["history_trial_ids"]]
+            if all(other is not None and settled(other) for other in pair):
+                final.append({"source_sha256": item["source_sha256"], "segment": item["label"], "held": held})
+    finally:
+        for inputs in made.values():
+            registration_inputs.cleanup(inputs)
+    return final
 
 
 def _progress(line: str) -> None:

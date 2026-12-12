@@ -1174,11 +1174,13 @@ class ConcurrentHistoryTests(unittest.TestCase):
                 self.assertEqual(len(reason["history_trial_ids"]), 2)
                 self.assertLessEqual(set(reason["history_trial_ids"]), failed)
             self.assertEqual(len({item["source_sha256"] for item in first["held"]}), 1)
-            if case:
-                continue  # the hold's lifting is the same whatever words the finding has
             days = (date(2025, 11, 1), date(2026, 4, 1), MARKET_DAYS[2])
+            if case:  # the hold's lifting is the same whatever words the finding has; a final one closes the line
+                self.assert_final_holds(world, line, days, close=True)
+                continue
             self.assertEqual(refused(lines.close_line, world.profile, line, b"summary", lambda _: days).code,
                              "HISTORY_INCOMPLETE", "a held pair has no run")
+            self.assert_final_holds(world, line, days, close=False)
             world.scenario = {"returns": [0.002, -0.001]}
             with rerun_differs():
                 again = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
@@ -1187,6 +1189,30 @@ class ConcurrentHistoryTests(unittest.TestCase):
             last = history.run_history(world.profile, world.market, MARKET_DAY, line, memory=self.memory(1))
             self.assertEqual((len(last["ran"]), last["held"], last["left"]), (3, [], 0), "the passing reruns lift it")
             self.assertTrue(all(item["status"] == "passed" for item in last["ran"]))
+
+    def assert_final_holds(self, world, line, days, close):
+        """#5297 (the user 2026-12-12: 「暂缓段可终结 (推荐)」): the held segments stay held at a later market day, whose
+        export of a past window is the same; the line closes on them (`close`) only while both runs of the pair could
+        only be skipped (the same export, image and configuration), and refuses while a rerun of either may differ."""
+        def final(conn, record, plan, left):
+            return history.final_holds(world.profile, world.market, conn, record["line_id"], MARKET_DAY, plan, left)
+
+        def closing():
+            return lines.close_line(world.profile, line, b"summary", lambda _: days, report_history.qualified, final)
+        world.market.market_days["2026-04-01"] = world.market.market_days[MARKET_DAY]
+        later = history.run_history(world.profile, world.market, "2026-04-01", line, memory=self.memory(1))
+        self.assertEqual((later["ran"], len(later["held"]), len(later["skipped"])), ([], 3, 6),
+                         "a later market day exports the same inputs: nothing lifts the hold")
+        pair = later["held"][0]["held"]["history_trial_ids"]
+        with rerun_differs():
+            self.assertEqual(refused(closing).code, "HISTORY_INCOMPLETE", "the pair's reruns may differ")
+        with patch.object(history, "_unchanged", lambda item, *rest: None if item["done"] == pair[0]
+                          else {"reason": "RERUN_UNCHANGED"}):
+            self.assertEqual(refused(closing).code, "HISTORY_INCOMPLETE", "one run of the pair may still differ")
+        if close:
+            closed = closing()
+            self.assertEqual((closed["line"], len(closed["held"])), (line, 3), "a final hold counts as run")
+            self.assertTrue(all(item["held"]["reason"] == "SHARED_INPUT_FAILURE" for item in closed["held"]))
 
     def test_a_rerun_that_cannot_change_is_skipped_and_reported(self):
         """#4552 (「都授权」 2026-12-05, narrowing 20261120-03): an invalid segment whose export, image and configuration

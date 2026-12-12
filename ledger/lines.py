@@ -511,14 +511,18 @@ def history_plan(conn: db.LedgerConnection, line_id: int, first_day: date, after
 
 def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
                market_days: Callable[[str], tuple[date, date, Mapping]],
-               candidates: Callable[[db.LedgerConnection, int], list[dict]] = history_participants) -> dict:
+               candidates: Callable[[db.LedgerConnection, int], list[dict]] = history_participants,
+               final: Callable[[db.LedgerConnection, Mapping, list[dict], list[dict]], list[dict]] | None = None
+               ) -> dict:
     """End the line `line` with the Agent's summary (UTF-8, at most SUMMARY_LIMIT bytes, stored without
     surrounding blank space); the same summary again is a replay, another one LINE_CLOSED (a closing is never
     replaced). HISTORY_INCOMPLETE until every segment of its closing history test (history_plan, with
     `market_days(the line's market day)`: the market's first day, the day after its latest complete day and
     registration.seams.coverage there, where `line history` runs by default, #4549) has a history run.
     `candidates` gives the participants the test replays: every one by default; the product passes those whose
-    run carries economic evidence (report.history.candidates)."""
+    run carries economic evidence (report.history.candidates). `final(conn, line, plan, left)` gives which of the
+    segments `left` without a run are held for good (replay.history.final_holds, #5297, the user 2026-12-12:
+    「暂缓段可终结 (推荐)」); they count as run, as an invalid run does, and are returned as `held`."""
     with db.connect(profile, "writer") as conn:
         record = read_line(conn, line)
         days = market_days(str(record["market_day"]))  # an unknown line and the market are refused before the summary
@@ -530,13 +534,16 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
         if not text or len(summary) > SUMMARY_LIMIT:
             raise refuse("LINE_SUMMARY_INVALID", "the summary is empty or too long",
                          expected=f"1 to {SUMMARY_LIMIT} bytes of UTF-8 text")
+        held: list[dict] = []
         if record["closed"]:
             if record["summary"] != text:
                 raise refuse("LINE_CLOSED", f"{record['name']} is already closed", missing=(record["name"],))
         else:
-            left = [item for item in history_plan(conn, record["line_id"], *days,
-                                                  candidates(conn, record["line_id"]))
-                    if item["window"] is not None and item["done"] is None]
+            plan = history_plan(conn, record["line_id"], *days, candidates(conn, record["line_id"]))
+            left = [item for item in plan if item["window"] is not None and item["done"] is None]
+            held = final(conn, record, plan, left) if left and final is not None else []
+            settled = {(item["source_sha256"], item["segment"]) for item in held}
+            left = [item for item in left if (item["source_sha256"], item["label"]) not in settled]
             if left:
                 raise refuse("HISTORY_INCOMPLETE", f"{len(left)} segments of the closing history test of "
                                                    f"{record['name']} have no history run; run `line history` first",
@@ -550,4 +557,4 @@ def close_line(profile: db.LedgerProfile, line: str, summary: bytes,
         written = db.write(conn, "close_line", {"line_id": record["line_id"], "summary": text}, "line_close", insert)
         closed = read_line(conn, record["line_id"])
     return {"line": closed["name"], "line_id": closed["line_id"], "closed_at": closed["closed_at"],
-            "ledger_commit": written["commit"], "replayed": written["replayed"]}
+            "ledger_commit": written["commit"], "replayed": written["replayed"], "held": held}
