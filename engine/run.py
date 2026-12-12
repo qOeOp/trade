@@ -173,11 +173,11 @@ class _Configured(history.Warming, OrderRules, strategy_runtime.Subscriptions):
         return super().shutdown_system(reason)
 
 
-def _runner_class(loaded: LoadedStrategy) -> type:
+def _runner_class(loaded: LoadedStrategy, fresh: bool = False) -> type:
     """The runner's class around the source's entry class, made once per process under a name holding the
-    content hash and entry class, so `engine.run:<name>` resolves inside this exact process."""
+    content hash and entry class, so `engine.run:<name>` resolves inside this exact process; `fresh` makes it again."""
     name = f"NodeExternal_{loaded.content_hash}_{loaded.entry_class}"
-    if name not in globals():
+    if fresh or name not in globals():
         globals()[name] = type(name, (_Configured, loaded.strategy_class), {
             "__module__": __name__, "_runner_warmup": loaded.warmup, "_runner_funding": loaded.funding,
             **strategy_runtime.deferred_start(strategy_runtime.guarded_callbacks(loaded.strategy_class))})
@@ -868,7 +868,7 @@ def main(argv: list[str] | None = None) -> None:
                                                   account, limitations, report.mark_timestamps(rows))
         if config.recovery_check and not findings:
             stage = "recovery_check"
-            recovery.check(config.strategy_file, rows, window, strategy, universe, account, finished, config.metrics)
+            recovery.check(config, rows, window, strategy, universe, account, finished, replay, _runner_class)
     except Exception as exc:
         strategy_runtime.execution_failure(stage, exc, None)
         raise

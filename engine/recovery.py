@@ -92,26 +92,28 @@ def decisions(orders: Iterable) -> list[str]:
     return sorted(found, key=lambda text: (json.loads(text).get("ts_init", 0), text))
 
 
-def check(source: Path, rows: list[dict], window, loaded, pool: dict, account, finished, metrics: bool) -> None:
-    """The replay `finished`, run with the cuts, against the same replay recovered at each cut (engine.run.main)."""
+def check(config, rows: list[dict], window, loaded, pool: dict, account, finished, replay: Callable,
+          runner_class: Callable) -> None:
+    """The replay `finished`, run with the cuts, against the same replay recovered at each cut (engine.run.main hands
+    over its runner configuration, its replay and its runner class)."""
     import tempfile
-    from engine import run
     from engine.load import load_strategy
+    source: Path = config.strategy_file
 
     def fresh() -> type:
         """The runner's class around the entry class of the source executed again in a fresh module, as a new
-        process builds it: class attributes and module globals as the source defines them (engine.run._runner_class
-        finds it by name from then on)."""
+        process builds it: class attributes and module globals as the source defines them (the runner finds it by
+        name from then on)."""
         sys.modules.pop(f"_strategy_{loaded.content_hash}", None)
-        vars(run).pop(f"NodeExternal_{loaded.content_hash}_{loaded.entry_class}", None)
-        return run._runner_class(load_strategy(source, loaded.entry_class, loaded.content_hash))
+        return runner_class(load_strategy(source, loaded.entry_class, loaded.content_hash), fresh=True)
 
     uninterrupted = decisions(finished.cache.orders())
     finished.engine.dispose()
     fresh()  # the recovered run's instances are built on a fresh module too
     recovery = Recovery(fresh, {str(row["instrument_id"]): str(row["catalog_path"]) for row in rows}, loaded.funding)
     with tempfile.TemporaryDirectory(prefix="recovery-check-") as scratch:
-        again, _, _ = run.replay(rows, window, loaded, pool, Path(scratch), account, metrics=metrics, cuts=recovery)
+        again, _, _ = replay(rows, window, loaded, pool, Path(scratch), account, metrics=config.metrics,
+                         cuts=recovery)
         recovered = decisions(again.cache.orders())
         again.engine.dispose()
     compare(uninterrupted, recovered, recovery.count)

@@ -5,6 +5,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -103,7 +104,8 @@ class RecoveryCheckTests(unittest.TestCase):
         out.mkdir()
         finished, _, _ = run.replay(self.rows, window, loaded, pool, out, cuts=recovery.cuts(True))
         self.assertTrue(finished.cache.orders())
-        recovery.check(path, self.rows, window, loaded, pool, ACCOUNT_CONTRACT, finished, False)
+        recovery.check(SimpleNamespace(strategy_file=path, metrics=False), self.rows, window, loaded, pool,
+                       ACCOUNT_CONTRACT, finished, run.replay, run._runner_class)
 
     def test_shared_state_left_out_of_on_save_is_refused_and_saved_whole_passes(self):
         with self.assertRaises(Refusal) as caught:
