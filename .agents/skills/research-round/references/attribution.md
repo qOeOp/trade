@@ -22,6 +22,8 @@ under which outcomes occurred. Use each measure's population, units and definiti
 assigning meaning. Changes in exposure, marked prices, compounding, costs or opportunity mix can
 change a statistic without identifying a better economic rule. Concentration and state slices
 locate questions; they do not determine a filter, parameter direction or causal explanation.
+Before proposing a filter or gate from such a slice, report how many of the diagnosed run's winning
+and losing trades its condition hits, with each group's summed PnL.
 
 Connect the observed pattern to the strategy policy that could produce it, using the duty header
 and directory to locate responsibility. State competing explanations and what a proposed change
