@@ -510,7 +510,7 @@ class StartFailureTests(unittest.TestCase):
 
 class RecoveryCheckTests(unittest.TestCase):
     def test_the_check_replays_the_days_before_the_market_day_and_refuses_what_it_does_not_pass(self):
-        """`paper start`'s recovery check (engine.recovery): two days and an hour to the market day's first hour, the
+        """`paper start`'s recovery check (engine.recovery): a day and an hour to the market day's first hour, the
         runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start."""
         from replay import entry
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
@@ -526,7 +526,7 @@ class RecoveryCheckTests(unittest.TestCase):
                 else:
                     self.assertEqual(refused(*check).code, code)
                 argv = replay.call_args.args[5]
-                self.assertEqual(argv[argv.index("--start") + 1:argv.index("--start") + 2], ["2026-12-08T00:00:00Z"])
+                self.assertEqual(argv[argv.index("--start") + 1:argv.index("--start") + 2], ["2026-12-09T00:00:00Z"])
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
         metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}

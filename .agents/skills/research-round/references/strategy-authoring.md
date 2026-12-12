@@ -74,7 +74,7 @@ header template, the entry class, the two hooks and a sizing helper.
   Paper, check in a /tmp script that a new instance, from the file executed again in a fresh module
   (shared state reset), given `on_load` of the old one's `on_save` holds the same state.
   `paper start` refuses a source that never names all three (`PAPER_RECOVERY_UNDECLARED`), and one
-  whose replay of the market's last two days, recovered as Paper recovers it after each day close,
+  whose replay of the market's last day, recovered as Paper recovers it at its close,
   orders otherwise than uninterrupted (`PAPER_RECOVERY_DIVERGES`); one that
   names them but fails the runner's check starts and is marked `Held on restart`. Without it, after an interruption a run sends no new entry: holding a position, it keeps its stops and targets working until flat, then ends; flat, it
   ends at once. With the protocol a run resumes with its positions and working orders, unless the market

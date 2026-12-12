@@ -392,8 +392,8 @@ def unnamed_recovery(source: bytes) -> list[str]:
 
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, image_ref: str,
                       symbols: list[str], leverage: str) -> None:
-    """The recovery check (engine.recovery): the source replayed on its image over `symbols` from two days before
-    `market_day` to its first hour, then again recovered as Paper recovers it at each cut (`--recovery-check`), as
+    """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
+    `market_day` to its first hour, then again recovered as Paper recovers it at the day's close (`--recovery-check`), as
     no trial (replay.entry.replay_unrecorded). PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ;
     PAPER_RECOVERY_UNCHECKED when the replay ends without that verdict."""
     import tempfile
@@ -401,8 +401,8 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     from engine.config import utc_text
     from replay import entry
     from shared import clock
-    start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=2))
-    end = start + (2 * 24 + 1) * 3600 * 10**9
+    start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
+    end = start + 25 * 3600 * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(start), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
     scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))

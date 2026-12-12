@@ -1,16 +1,14 @@
 """The recovery check (`engine.run --recovery-check`, #5268): whether a source's Paper recovery reproduces its
 decisions.
 
-The replay runs twice on the same inputs, its chunks split at the same cuts (`Cuts.mark`). In the second run, at each
+The replay runs twice on the same inputs, its chunks split at the same cut (`Cuts.mark`). In the second run, at the
 cut, every started instance is saved (on_save), its Python state is replaced by that of a new instance of the entry
 class executed again in a fresh module, as a new process builds it (class attributes and module globals reset), and it
 is warmed again at the cut (engine.history, the replay's own warm-up): its history, then on_load of what it saved; once
 every instance has loaded, their on_start in turn (Paper's order: engine.paper_source, engine.paper_session). The
-native cache, positions, orders and account stay as they were, as Paper restores them. The cuts, at each of the first
-CLOSES UTC day ends C after the first instance has started: after
-every event stamped C or earlier, and after half of the first group of events stamped later (some contracts have had
-it, others not, as each Paper source's boundary is its own). Every order the instances submit, without its IDs, must
-be the same in both runs, or the check refuses (RECOVERY_DIVERGES)."""
+native cache, positions, orders and account stay as they were, as Paper restores them. The cut is at the first UTC
+day end after the first instance has started, after every event stamped at or before it. Every order the instances
+submit, without its IDs, must be the same in both runs, or the check refuses (RECOVERY_DIVERGES)."""
 
 from __future__ import annotations
 
@@ -26,52 +24,30 @@ from nautilus_trader.model import InstrumentId, StrategyId
 from engine import history, order_rules, strategy as strategy_runtime, warmup
 from engine.config import MINUTE_NS, Refusal
 
-CLOSES = 2
 # The fields of an order's initial event that a recovery may change without changing the decision: its IDs.
 IDS = frozenset({"client_order_id", "event_id", "order_list_id", "parent_order_id", "linked_order_ids",
                  "exec_spawn_id", "trader_id"})
-SHOWN = 3  # the differing decisions a refusal names
-
-
-def closes(starts: Iterable[int], end_ns: int) -> list[int]:
-    """The first CLOSES UTC day ends after the first instance's start and before the window's end."""
-    first = min(starts) // history.DAY_NS * history.DAY_NS + history.DAY_NS
-    return [at for at in range(first, end_ns, history.DAY_NS)][:CLOSES]
 
 
 class Cuts:
-    """The cuts of a recovery check's uninterrupted run, which recover nothing (engine.run.stream calls each one)."""
+    """The cut of a recovery check's uninterrupted run, which recovers nothing (engine.run.stream calls it)."""
 
     count = 0
 
-    def mark(self, events: Iterable, settled: dict[str, list], starts: Iterable[int], end_ns: int) -> Iterator:
-        """The replay's events with this object after the last event stamped at or before each of `closes` and after
-        half of the group stamped next; `settled` are the contracts' funding settlements (engine.run.replay)."""
+    def mark(self, events: Iterable, settled: dict[str, list], starts: Iterable[int]) -> Iterator:
+        """The replay's events with this object before the first event stamped after the first UTC day end after
+        the first instance's start; `settled` are the contracts' funding settlements (engine.run.replay)."""
         self.settled = settled
-        iterator, pending, given = iter(events), closes(starts, end_ns), False
-        event = next(iterator, None)
-        while event is not None:
-            if pending and given and event.ts_init > pending[0]:
-                while pending and event.ts_init > pending[0]:
-                    pending.pop(0)
-                group = [event]
-                event = next(iterator, None)
-                while event is not None and event.ts_init == group[0].ts_init:
-                    group.append(event)
-                    event = next(iterator, None)
-                half = len(group) // 2
+        close, given, cut = min(starts) // history.DAY_NS * history.DAY_NS + history.DAY_NS, False, False
+        for event in events:
+            if given and not cut and event.ts_init > close:
                 yield self
-                yield from group[:half]
-                if half:
-                    yield self
-                yield from group[half:]
-                continue
+                cut = True
             yield event
             given = True
-            event = next(iterator, None)
 
-    def __call__(self, end: int, whole: bool) -> None:
-        """A cut after the events up to `end`, the group stamped `end` given whole or not."""
+    def __call__(self, end: int) -> None:
+        """A cut after the events up to `end`."""
 
 
 def cuts(checking: bool) -> Cuts | None:
@@ -127,9 +103,9 @@ class Recovery(Cuts):
     def __init__(self, fresh: Callable[[], type], catalogs: dict[str, str], funding: int):
         self.fresh, self.catalogs, self.funding = fresh, catalogs, funding
 
-    def __call__(self, end: int, whole: bool) -> None:
+    def __call__(self, end: int) -> None:
         """T is the last minute whose events every contract has had."""
-        at = (end + warmup.MILLISECOND_NS) // MINUTE_NS * MINUTE_NS - (0 if whole else MINUTE_NS)
+        at = (end + warmup.MILLISECOND_NS) // MINUTE_NS * MINUTE_NS
         started = [(instance._runner_inputs, instance) for instance in list[Any](strategy_runtime.STRATEGIES.values())
                    if history.STATES[str(instance._runner_inputs.strategy_id)]["done"]
                    and str(instance._runner_inputs.strategy_id) not in order_rules.WARMING]
@@ -183,11 +159,9 @@ def compare(uninterrupted: list[str], recovered: list[str], cuts: int) -> None:
     """RECOVERY_DIVERGES unless both runs made the same decisions."""
     if uninterrupted == recovered:
         return
-    first = next((index for index, (one, other) in enumerate(zip(uninterrupted, recovered)) if one != other),
-                 min(len(uninterrupted), len(recovered)))
-    shown = "; ".join(f"uninterrupted {one} / recovered {other}" for one, other in
-                      zip(uninterrupted[first:first + SHOWN] + [None] * SHOWN,
-                          recovered[first:first + SHOWN] + [None] * SHOWN) if one or other)
-    raise Refusal("RECOVERY_DIVERGES", f"after {cuts} simulated Paper recoveries the source made "
-                                       f"{len(recovered)} orders where the uninterrupted replay made "
-                                       f"{len(uninterrupted)}, differing from order {first + 1}: {shown[:2000]}")
+    first = next((index for index, (one, other) in enumerate(zip(uninterrupted, recovered, strict=False))
+                  if one != other), min(len(uninterrupted), len(recovered)))
+    raise Refusal("RECOVERY_DIVERGES", f"after {cuts} simulated Paper recovery the source made {len(recovered)} orders "
+                                       f"where the uninterrupted replay made {len(uninterrupted)}, differing from order "
+                                       f"{first + 1}: uninterrupted {uninterrupted[first:first + 1]} / recovered "
+                                       f"{recovered[first:first + 1]}"[:2500])

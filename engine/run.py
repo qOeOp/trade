@@ -568,7 +568,7 @@ def market_events(rows: list[dict], start: int, end: int, quotes: bool = False, 
 def stream(engine: BacktestEngine, events, chunk_size: int, account_report: report.AccountReport) -> int:
     """BacktestNode's streaming run: aligned chunks, each run up to its last ts_init, the last to the end; a
     shutdown a source requested during a chunk ends the feed (the engine already ended the run). A recovery check's
-    cut (engine.recovery.Cuts) ends a chunk, even within one ts_init, and runs after it."""
+    cut (engine.recovery.Cuts) ends a chunk and runs after it."""
     iterator, consumed = iter(events), 0
     following = next(iterator, None)
     if following is None:
@@ -595,7 +595,7 @@ def stream(engine: BacktestEngine, events, chunk_size: int, account_report: repo
             return consumed
         account_report.drain(end)  # the account's events after each chunk, purged but after the last
         if cut is not None and following is not None:
-            cut(chunk[-1].ts_init, whole=following.ts_init != chunk[-1].ts_init)
+            cut(chunk[-1].ts_init)
         start = end
     engine.end()
     return consumed
@@ -792,7 +792,7 @@ def replay(rows: list[dict], window: Window, strategy: LoadedStrategy, pool: dic
     periods = tuple(period for period, _ in strategy.warmup if period != "1-MINUTE")
     events = market_events(rows, window.start_ns, window.end_ns, quotes, periods)
     if cuts is not None:
-        events = cuts.mark(events, settled, trade_start_by_strategy.values(), window.end_ns)
+        events = cuts.mark(events, settled, trade_start_by_strategy.values())
     del stamps, settled  # read only to plan and construct: not held through the stream (#4792)
     stream(engine, events, account["chunk_size"], account_report)
     found = strategy_runtime.breaches()
