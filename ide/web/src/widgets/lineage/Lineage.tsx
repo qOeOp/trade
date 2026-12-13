@@ -5,6 +5,7 @@ import type { LineageWidget, ProgressWidget } from "../../model/types";
 import { useWidget } from "../../model/view";
 import { progressGutter } from "../ProgressLayout";
 import { TextButton } from "../../ui/TextButton";
+import { Tip } from "../../ui/Tip";
 import { fold, unfold } from "../useFolded";
 import { crosshair, useAxisView, useCrosshair, useExpandedBranches, useLineageMode } from "../../state/linking";
 import { openSource } from "../../state/editors";
@@ -32,7 +33,7 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
   const mode = useLineageMode();
   const expanded = useExpandedBranches();
   const selected = useSelection();
-  const { widget: shown, foldBars, hiddenCount, counts } = useMemo(
+  const { widget: shown, foldBars, hiddenCount, counts, retired } = useMemo(
     () => compactLineage(widget, mode, selected, expanded),
     [widget, mode, selected, expanded],
   );
@@ -74,7 +75,8 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
   const [box, size] = useSize();
   // The fold summary floats over the canvas's top edge on one line (its count truncates in a narrow canvas);
   // a row kept free above row 0 keeps it off that row.
-  const head = counts.all > counts.core ? ROW : 0;
+  const summary = counts.all > counts.core || retired.length > 0;
+  const head = summary ? ROW : 0;
   const { left, top, right, bottom } = bounds(shown, foldBars, inset, head);
   const extent: [[number, number], [number, number]] = [[left, top], [Math.max(right, left + size.width), Math.max(bottom, top + size.height)]];
   const at = useCrosshair();
@@ -108,10 +110,16 @@ export function Lineage({ widget }: { widget: LineageWidget }) {
             <AxisDriver widget={shown} folds={foldBars} positions={positions} inset={inset} head={head} />
             {at != null && <Crosshair x={x0 + at * UNIT} y={pointer?.y ?? null} width={size.width} height={size.height} reticle={!pointer?.onVersion} />}
           </ReactFlow>
-          {counts.all > counts.core && (
+          {summary && (
             <div className="absolute right-3 top-2 z-10 flex max-w-[calc(100%-24px)] items-center gap-1.5 whitespace-nowrap rounded-control border border-line bg-island/90 px-2 py-0.5 text-small text-fg-faint shadow-popup backdrop-blur-xs">
               <span className="min-w-0 truncate">{shown.nodes.length} of {counts.all} shown{hiddenCount > 0 ? ` (${hiddenCount} folded)` : ""}</span>
-              <span className="shrink-0">·</span>
+              {retired.length > 0 && <>
+                <span className="shrink-0">·</span>
+                <Tip content={`Versions without evidence a later revision supersedes; the version table lists them: ${retired.map((r) => r.id).join(", ")}`}>
+                  <span className="shrink-0">{retired.length} failed {retired.length === 1 ? "attempt" : "attempts"}</span>
+                </Tip>
+              </>}
+              {counts.all > counts.core && <span className="shrink-0">·</span>}
               {(mode !== "core" || expanded.size > 0) && (
                 <TextButton size="text" className="shrink-0" onClick={fold}>
                   Fold unpassed

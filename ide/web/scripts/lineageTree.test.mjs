@@ -73,3 +73,42 @@ test("a bar of versions before the first shown one sits at their own first trial
     node("b@1", 2, 239, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 })], []);
   assert.deepEqual(compactLineage(unrun, "core").foldBars.map((f) => f.x), [239.35], "never run: on the line's own span");
 });
+
+// #5405: cs-ctrend-ranker's start, three roots without evidence before the fourth ran.
+const restarts = () => lineage(
+  [
+    node("x@1", 0, 1, "masked", "masked"),
+    node("x@2", 1, 2, "masked", "masked"),
+    node("x@3", 2, 3, "precheck_failed", "precheck_failed"),
+    node("x@4", 3, 4, "superseded", "below_targets", { annual_return: -0.18, max_drawdown: 0.55 }),
+    node("y@1", 4, 5, "masked", "masked"),
+    node("z@1", 5, 6, "unrun", "unrun"),
+    node("z@2", 6, 7, "superseded", "below_targets", { annual_return: 0.1, max_drawdown: 0.2 }),
+  ],
+  [{ from: "x@4", to: "y@1" }],
+);
+
+test("failed attempts a later revision supersedes take no row in either mode; the rest fold as before", () => {
+  const raw = restarts();
+  for (const mode of ["core", "all"]) {
+    const { widget, retired } = compactLineage(raw, mode);
+    assert.deepEqual(retired, [{ id: "x@1", by: "x@4" }, { id: "x@2", by: "x@4" }, { id: "x@3", by: "x@4" }],
+      "y@1 has no later revision and z@1 may still run: neither is retired");
+    assert.ok(!widget.nodes.some((n) => n.id.startsWith("x@") && n.id !== "x@4"), mode);
+    assert.ok(!widget.rows.some((r) => ["x@1", "x@2", "x@3"].includes(r.id)), mode);
+  }
+  const all = compactLineage(raw, "all");
+  assert.deepEqual(all.widget.rows.map((r) => [r.id, r.row]), [["x@4", 0], ["y@1", 1], ["z@1", 2], ["z@2", 3]]);
+  assert.deepEqual(all.counts, { core: 2, all: 4 }, "the fold counts only versions with a row");
+  assert.deepEqual(compactLineage(raw, "core").foldBars.map((f) => f.nodes.map((n) => n.id)), [["y@1", "z@1"]]);
+});
+
+test("a failed attempt keeps its row when it is selected, has a child or is on the recommendation trail", () => {
+  const raw = restarts();
+  assert.ok(compactLineage(raw, "all", "x@2").widget.nodes.some((n) => n.id === "x@2"));
+  assert.ok(!compactLineage(raw, "all", "x@2").retired.some((r) => r.id === "x@2"));
+  const parented = { ...raw, edges: [...raw.edges, { from: "x@1", to: "x@2" }] };
+  assert.deepEqual(compactLineage(parented, "all").retired.map((r) => r.id), ["x@2", "x@3"]);
+  const trailed = { ...raw, trail: [{ candidate: "x@3", x0: 3, judgments: [3] }] };
+  assert.deepEqual(compactLineage(trailed, "all").retired.map((r) => r.id), ["x@1", "x@2"]);
+});
