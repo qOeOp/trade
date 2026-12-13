@@ -73,8 +73,8 @@ class ProbeTests(unittest.TestCase):
         # #5128: a preliminary comparison reads the source's WARMUP periods on the run's image, isolated as the probe
         source = b"class S: pass\n"
         with patch("runtime.image.subprocess.run",
-                   return_value=subprocess.CompletedProcess([], 0, '["1-MINUTE", "1-HOUR"]', "")) as calls:
-            self.assertEqual(image.declared_warmup(IDENTITY, source, "S"), ["1-MINUTE", "1-HOUR"])
+                   return_value=subprocess.CompletedProcess([], 0, '{"1-MINUTE": 0, "1-HOUR": 2}', "")) as calls:
+            self.assertEqual(image.declared_warmup(IDENTITY, source, "S"), {"1-MINUTE": 0, "1-HOUR": 2})
         command = calls.call_args.args[0]
         self.assertEqual(command[-5:], ["-c", container.DECLARED_WARMUP, "/strategy/strategy.py", "S",
                                         hashlib.sha256(source).hexdigest()])
@@ -83,7 +83,7 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--network") + 1], "none")
         [mount] = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
         self.assertTrue(mount.endswith(",target=/strategy,readonly"))
-        with patch("runtime.image.subprocess.run", return_value=subprocess.CompletedProcess([], 0, '{"1-HOUR": 0}', "")):
+        with patch("runtime.image.subprocess.run", return_value=subprocess.CompletedProcess([], 0, '["1-HOUR"]', "")):
             self.assertEqual(refused(image.declared_warmup, IDENTITY, source, "S").code, "RUNTIME_PROBE_INVALID")
 
     def test_an_image_is_checked_against_the_layout_it_declares(self):
@@ -109,7 +109,7 @@ class ProbeTests(unittest.TestCase):
         declared = subprocess.run([sys.executable, "-c", container.DECLARED_SOURCE_PATHS], capture_output=True,
                                   text=True, check=True, cwd=Path(__file__).resolve().parents[2]).stdout
         self.assertEqual(json.loads(declared), list(SOURCE_PATHS))
-        # The WARMUP periods as the loader reads them, a period declared with no history included; what the source
+        # The WARMUP as the loader reads it, a period declared with no history included; what the source
         # prints while it loads is not the answer (#5128).
         from tests.engine.test_warmup import WARMED
         with tempfile.TemporaryDirectory() as folder:
@@ -119,7 +119,7 @@ class ProbeTests(unittest.TestCase):
             found = subprocess.run([sys.executable, "-c", container.DECLARED_WARMUP, str(path), "Warmed",
                                     hashlib.sha256(path.read_bytes()).hexdigest()], capture_output=True, text=True,
                                    check=True)
-        self.assertEqual((json.loads(found.stdout), found.stderr), (["15-MINUTE", "1-HOUR"], "loaded\n"))
+        self.assertEqual((json.loads(found.stdout), found.stderr), ({"15-MINUTE": 4, "1-HOUR": 0, "FUNDING": 2}, "loaded\n"))
 
     def test_a_different_image_or_probe_is_refused(self):
         for actual in ({"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "amd64"},

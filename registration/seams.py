@@ -39,7 +39,7 @@ def _inspect_runtime(identity: dict, runner_argv: list[str], inputs: Mapping) ->
     return image.inspect_runtime({key: identity[key] for key in IDENTITY_FIELDS}, argv, mounts)
 
 
-def _declared_warmup(identity: dict, source: bytes, entry_class: str) -> list[str]:
+def _declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
     from runtime import image
     return image.declared_warmup({key: identity[key] for key in IDENTITY_FIELDS}, source, entry_class)
 
@@ -165,7 +165,7 @@ def coverage(market, market_day: str) -> dict:
 class Seams:
     resolve_runtime: Callable[[str | None], dict]
     inspect_runtime: Callable[[dict, list[str], Mapping], dict]
-    declared_warmup: Callable[[dict, bytes, str], list[str]]
+    declared_warmup: Callable[[dict, bytes, str], dict[str, int]]
     require_ci_build: Callable[[dict, dict], str]
     require_main_build: Callable[[dict, dict], str]
     checkout: Callable[[], Path]

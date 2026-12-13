@@ -18,6 +18,7 @@ from deploy import release_host
 from runtime import container
 from ledger import db, strategies
 from paper import memory, recovery, runs
+from registration import seams as registration_seams
 from tests.ledger.dolt import BINARY, IDENTITY, SKIP, Service, sha, source
 from shared import clock
 from shared.errors import Refusal
@@ -511,28 +512,42 @@ class StartFailureTests(unittest.TestCase):
 class RecoveryCheckTests(unittest.TestCase):
     def test_the_check_replays_the_days_before_the_market_day_and_refuses_what_it_does_not_pass(self):
         """`paper start`'s recovery check (engine.recovery): a day and an hour to the market day's first hour, the
-        runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start."""
+        runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start. #5358: it exports
+        the one-minute bars and funding settlements (at most 8 h apart) the WARMUP declares before its trading start."""
         from replay import entry
+        def declared(warmup=None):
+            return registration_seams.use(declared_warmup=lambda identity, source, entry_class: warmup or {"1-MINUTE": 60})
+
+        for warmup, first in (({"1-MINUTE": 1440}, "2026-12-08T00:00:00Z"), ({"1-MINUTE": 60, "FUNDING": 6},
+                              "2026-12-07T00:00:00Z"), ({"1-DAY": 30, "FUNDING": 1}, "2026-12-08T16:00:00Z")):
+            with self.subTest(warmup=warmup), declared(warmup), \
+                    mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
+                runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                argv = replay.call_args.args[5]
+                self.assertEqual(argv[argv.index("--start") + 1], first)
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
         for found, code in (({"status": "passed", "problems": []}, None),
                             ({"status": "invalid", "problems": [diverged]}, "PAPER_RECOVERY_DIVERGES"),
                             ({"status": "invalid", "problems": [unchecked]}, "PAPER_RECOVERY_UNCHECKED")):
-            with self.subTest(code=code), mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
-                check = (runs.recovery_diverges, {}, "2026-12-10", b"source", "S", "image", ["BTCUSDT"], "3")
+            with self.subTest(code=code), declared(), \
+                    mock.patch.object(entry, "replay_unrecorded", return_value=found) as replay:
+                check = (runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"],
+                         "3")
                 if code is None:
                     check[0](*check[1:])
                 else:
                     self.assertEqual(refused(*check).code, code)
                 argv = replay.call_args.args[5]
-                self.assertEqual(argv[argv.index("--start") + 1:argv.index("--start") + 2], ["2026-12-09T00:00:00Z"])
+                self.assertEqual(argv[argv.index("--start") + 1], "2026-12-08T23:00:00Z")
+                self.assertEqual(argv[argv.index("--trade-start") + 1], "2026-12-09T00:00:00Z")
                 self.assertEqual(argv[argv.index("--end") + 1], "2026-12-10T01:00:00Z")
                 self.assertIn("--recovery-check", argv)
         metrics = {"code": "RUNNER_REFUSED", "locator": "replay:METRICS_NOT_SERVED", "message": "metrics"}
-        with mock.patch.object(entry, "replay_unrecorded", side_effect=[
+        with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=[
                 {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
-            runs.recovery_diverges({}, "2026-12-10", b"source", "S", "image", ["BTCUSDT"], "3")
+            runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
         self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
 
 

@@ -209,10 +209,10 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
     return {**value, "image_config_digest": actual.get("Id"), "platform": platform}
 
 
-def declared_warmup(identity: dict, source: bytes, entry_class: str) -> list[str]:
-    """The kline periods `source`'s WARMUP declares, read by the image `identity` names with its own loader, as a replay
-    on it reads them (container.DECLARED_WARMUP): a period declared with no history included, which a run's warm-up
-    record does not hold."""
+def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:
+    """The WARMUP `source` declares ({period: bars, "FUNDING": settlements}), read by the image `identity` names with
+    its own loader, as a replay on it reads it (container.DECLARED_WARMUP): a period declared with no history included,
+    which a run's warm-up record does not hold."""
     identity = validate_identity(identity)
     name = f"runtime-warmup-{os.getpid()}-{time.time_ns()}"
     with tempfile.TemporaryDirectory(prefix="trade-warmup-") as directory:
@@ -220,8 +220,9 @@ def declared_warmup(identity: dict, source: bytes, entry_class: str) -> list[str
         value = _in_image(container.declared_warmup_command(identity, Path(directory), entry_class,
                                                             hashlib.sha256(source).hexdigest(), name=name),
                           name, identity["image_ref"])
-    if not isinstance(value, list) or not all(isinstance(period, str) for period in value):
-        raise _probe_invalid("returned no WARMUP periods")
+    if not isinstance(value, dict) or not all(isinstance(key, str) and type(count) is int and count >= 0
+                                              for key, count in value.items()):
+        raise _probe_invalid("returned no WARMUP")
     return value
 
 

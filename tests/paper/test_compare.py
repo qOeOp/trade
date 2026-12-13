@@ -335,8 +335,8 @@ class InputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name, \
                 mock.patch("replay.preliminary.overlay", overlay), \
                 registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref},
-                                       declared_warmup=lambda identity, source, entry_class: [
-                                           "1-MINUTE", "4-HOUR", "1-HOUR", "1-DAY"]), \
+                                       declared_warmup=lambda identity, source, entry_class: {
+                                           "1-MINUTE": 0, "4-HOUR": 1, "1-HOUR": 1, "1-DAY": 1}), \
                 mock.patch.object(compare.db, "connect"), \
                 mock.patch.object(compare.records, "read_paper_run", return_value=row), \
                 mock.patch.object(compare.records, "seal_of", return_value=None if until else {}), \
