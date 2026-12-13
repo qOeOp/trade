@@ -56,4 +56,4 @@
   `externalIds.ArXiv`), then every OpenAlex `locations[].pdf_url` (more than `best_oa_location`),
   then Semantic Scholar `openAccessPdf`. Many listed links do not return a PDF.
 - A bot check, challenge or login page means stop: never work around it, and never scrape SSRN or
-  publisher pages. Ask the user for the PDF of any paper that decides something.
+  publisher pages.
