@@ -126,6 +126,14 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"], "only the latest is kept")
 
+    def test_it_is_compared_on_run_days_1_2_4_8_16(self):
+        """Owner 2026-12-13 (#5367): 「按天数指数间隔比对」, not every UTC day; each comparison replays from the start."""
+        for day in range(1, 18):
+            self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        self.assertEqual([argv[argv.index("--until") + 1][:10] for argv in self.calls],
+                         ["2025-12-08", "2025-12-09", "2025-12-11", "2025-12-15", "2025-12-23"])
+        self.assertEqual(self.gate.of(3)["boundary_ns"], D + 15 * DAY, "day 17 still shows day 16's")
+
     def test_a_run_deleted_while_compared_keeps_nothing(self):
         compare = self.daemon.cli
 
@@ -200,6 +208,16 @@ class Scheduling(unittest.TestCase):
         self.assertEqual((found["state"], found["failures"]), ("waiting", 1))
         self.check(D + DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1, "compared once memory allows")
+
+    def test_a_wait_counts_at_each_day_boundary_between_comparison_days(self):
+        """#5367 change check: a run left waiting on day 4 is marked uncompared on day 5, not day 8."""
+        for day in (1, 2):
+            self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
+            for day in (4, 5, 5, 6):
+                self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found["boundary_ns"], found["failures"]), ("waiting", D + 3 * DAY, 2))
 
     def test_a_comparison_paper_cannot_hold_with_every_run_stopped_fails_at_once(self):
         """#5236: not left waiting for memory that never comes, nor started to be killed."""

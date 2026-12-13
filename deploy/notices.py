@@ -42,7 +42,7 @@ class Notices:
     answer, or whose Live control or Paper controller is not healthy behind it; a ledger or market-import
     container that is unhealthy, was killed out of memory or restarted (not while a cutover's archive steps have them
     stopped); a Paper run that stopped and could not resume, that is running without a bar for STALLED_NS, that is
-    held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a UTC day
+    held with a position no working stop protects (paper.serve unprotected), whose in-run comparison after a due UTC day
     boundary diverged from its replay, failed twice in a row or waited past a boundary (paper.parity), or that ended by itself (a refusal, a
     runner exit, a stop the user did not ask for); a research ledger whose publish has failed
     for LEDGER_LAG_SECONDS or whose origin history changed elsewhere (not while the admitted version waits for its new

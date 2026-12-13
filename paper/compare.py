@@ -9,7 +9,7 @@ reports and comparison.json stay in a new temporary directory (docs/plans/paper-
 
 A running run is compared the same way up to a moment `until` (`--preliminary --until`, docs/plans/paper-parity-gates-20261207.zh.md):
 its journal is read from its run directory with only the lines written before `until` (Cut), and its window ends
-there; paper.parity does this after each UTC day boundary (Gate B).
+there; paper.parity does this on run days 1, 2, 4, 8, … (Gate B).
 """
 
 from __future__ import annotations

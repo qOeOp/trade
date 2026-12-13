@@ -31,7 +31,7 @@ working orders (a held one withdraws its entries then). A pause that cannot publ
 entry waiting for its terms read, an order no checkpoint can restore, or a run that had not started its sources yet)
 journals why as a `refusal` (`PAPER_RECOVERY_UNAVAILABLE`), and the daemon seals it.
 
-After each UTC day boundary `paper serve` compares each running run with its replay (Gate B,
+After the UTC day boundary of each run day 1, 2, 4, 8, 16, … `paper serve` compares each running run with its replay (Gate B,
 `docs/plans/paper-parity-gates-20261207.zh.md`): `paper compare --preliminary --until D+10min` reads the run's journal
 written before that moment and replays its source from its start on the market with Binance's REST minutes. The verdict
 (`parity`: agrees, diverged, failed, waiting) is a working copy in the temporary directory that `paper list`, the IDE

@@ -1,7 +1,7 @@
-"""Gate B (docs/plans/paper-parity-gates-20261207.zh.md): a running Paper run compared with its replay after each UTC day
-boundary.
+"""Gate B (docs/plans/paper-parity-gates-20261207.zh.md): a running Paper run compared with its replay after the UTC day
+boundaries of its run days 1, 2, 4, 8, 16, … (due).
 
-`paper serve` runs `paper compare --preliminary --until D + CUT_NS` (paper.compare) for each running run's latest
+`paper serve` runs `paper compare --preliminary --until D + CUT_NS` (paper.compare) for each running run's latest due
 boundary D after its input start, once WAIT_NS has passed it: one at a time, while
 the Paper memory a new run could take is free. The result stays a working copy in the temporary directory
 (`root`, `<paper_id>-<boundary ns>`, only the latest kept), read back after a restart; the listing, the IDE and the
@@ -30,6 +30,19 @@ CUT_NS = 600 * 10**9
 WAIT_NS = 900 * 10**9
 RETRY_SECONDS = 3600
 COMPARE_SECONDS = 3600  # an uncalibrated example value: a comparison's replay is stopped after this long
+
+
+def due(start: int, now: int) -> int | None:
+    """The boundary a run from `start` is compared up to at `now`: of the UTC day boundaries after its input start
+    (run day 1 the first), the latest WAIT_NS has passed whose run day is a power of two, or None before the first.
+    Every comparison replays from the run's start, so it covers the days since the last; the owner chose this
+    cadence over every day (2026-12-13, #5367): a divergence is found up to that many days later."""
+    first = start // DAY_NS * DAY_NS + DAY_NS
+    latest = (now - WAIT_NS) // DAY_NS * DAY_NS
+    if latest < first:
+        return None
+    day = (latest - first) // DAY_NS + 1
+    return first + ((1 << (day.bit_length() - 1)) - 1) * DAY_NS
 
 
 def need_mib(run: dict, boundary: int) -> int:
@@ -126,21 +139,23 @@ class Gate:
         self.forgotten: set[int] = set()  # deleted runs: a comparison still running for one keeps nothing (forget)
 
     def check(self, run: dict, now: int | None = None) -> None:
-        """Start a running run's comparison for its latest boundary after its input start once WAIT_NS has passed
-        it, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
+        """Start a running run's comparison for its due boundary, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
         comparison starts from the same beginning: it stays diverged). It waits while the Paper memory a new run
         could take is below need_mib, and fails at once when even Paper's room with every run stopped is (a failure:
-        tried again within RETRY_SECONDS); a boundary still waiting when the next one comes counts as a failure."""
+        tried again within RETRY_SECONDS); a boundary still waiting at each later UTC day boundary counts as a failure,
+        as it did when every day was compared (a restart's read-back counts from its due boundary)."""
         now = time.time_ns() if now is None else now
         start = (run.get("readings") or {}).get("input_start_ns")
         if type(start) is not int:
             return
-        boundary = (now - WAIT_NS) // DAY_NS * DAY_NS
-        if boundary <= start:
+        boundary = due(start, now)
+        if boundary is None:
             return
         paper_id = run["paper_id"]
         known = self.of(paper_id)
-        failures = known.get("failures", 0) + (known["state"] == "waiting" and known["boundary_ns"] < boundary)
+        day = (now - WAIT_NS) // DAY_NS * DAY_NS  # a wait counts once for each UTC day boundary it passes
+        failures = known.get("failures", 0) + (known["state"] == "waiting" and
+                                               known.get("day_ns", known["boundary_ns"]) < day)
         if known["state"] == "diverged" or known.get("boundary_ns") == boundary and (
                 known["state"] in ("comparing", "agrees") or known["state"] == "failed" and
                 time.time() - known.get("at", 0) < RETRY_SECONDS):
@@ -158,7 +173,7 @@ class Gate:
                                                f"{state['room']} MiB with every run stopped"})
                 return
             if free < need:
-                self.keep(paper_id, {"state": "waiting", "boundary_ns": boundary, "at": time.time(),
+                self.keep(paper_id, {"state": "waiting", "boundary_ns": boundary, "day_ns": day, "at": time.time(),
                                      "failures": failures,
                                      "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"})
                 return
