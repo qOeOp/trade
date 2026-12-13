@@ -22,8 +22,18 @@ Sandbox 做报价撮合，成交以同一个 CustomData 包装交给源码，agg
 本文接受前四条，**对第五条（把 aggTrades 正文记进日志）提出异议**（第 4.1 节）：测量表明 WebSocket、REST 和
 Binance 日归档逐 id 完全相同，正文记进每个运行的日志是同一事实的第二份，体量是今天日志的 4～170 倍；改为对账从
 Binance 日归档取（`/tmp` 工作副本，月份结束后由市场目录导入），日志只记例外（迟到的成交）。独立审阅（第 10 节）
-另找出两处挡路的事实：rc7 的 Sandbox 没有强平和保证金模型的配置（第 3.1 节，要所有者定），市场目录只导入已结束的
+另找出两处挡路的事实：rc7 的 Sandbox 没有强平和保证金模型的配置（第 3.1 节：保证金随 rc10 解决，强平没有原生办法），市场目录只导入已结束的
 月份（第 6 节）。
+
+### 0.1 所有者对本文的决定（2026-12-13，经协调会话转达）
+
+1. 对账时机：「等日归档再对账」——维持本文：日志不记成交正文，日归档到了（约 D+9 h）再对账（第 4.1、6 节）。
+2. 字段：「这个你自己讨论并判断吧 必要的字段可以加的」——委托协调会话。协调会话判断：F1 `late_trade` 行、F2 记录器
+   状态 `trade_ids`（`[a, T]`）、F3 `config.execution` 取值 `paper-quotes` 按第 4.2 节的缩小形状**批准**；每一项都有
+   具名的消费者和第 10 节的独立审阅。已登记进 `stored-fields.zh.md`（设计已批，未实现）。
+3. 强平与保证金：所有者不在初稿的 (A) 归因、(B) 挡住之间选：「这个是另外需要设计 在这个任务前做的事嘛 正常来说这些
+   模型都该有 且回放和paper是保持一致的吧」。所以一致是目标，作为本计划里 P2 之前的前置步骤（P0b），不作归因；
+   第 3.1 节按原生探测的结果重写。
 
 ## 1. 第 0 步：测量（2026-12-13，只读）
 
@@ -163,17 +173,33 @@ Binance /market @aggTrade ──Nautilus BinanceDataClient──► TradeTick (d
 - **Live**：成交只作信号，订单在真实场所成交；推断报价只进缓存，不进任何撮合。Live 的数据节点本来就有 Nautilus
   Binance 数据客户端（`engine/live_node.py`），只多订阅成交。
 
-### 3.1 Sandbox 配不出回放的报价账户（要所有者定）
+### 3.1 强平与保证金：回放与 Paper 必须一致（前置步骤 P0b）
 
-报价撮合的 Paper 用 `bar_execution=False`、`trade_execution=False`、L1 簿、回放的成交模型与手续费，`liquidity_consumption`
-照回放关掉。强平和 `StandardMarginModel` Sandbox 没有（第 1.1 节）：回放会强平的，Paper 不会；保证金按另一套算，
-回放拒绝的订单 Paper 可能接受，反之亦然。不另建强平或保证金引擎（AGENTS.md）。可选：
+**要求**：今天 K 线撮合的回放与 Paper 都不开强平、都按杠杆算保证金，两边一致。报价撮合的回放开原生强平和
+`StandardMarginModel`（`engine/config.py` 约 184-190 行），报价撮合的 Paper 也必须一样。不自写强平或保证金引擎
+（AGENTS.md），差异不作归因。
 
-- (A) 推荐：Paper 照常跑，对账新增原因 `liquidation`（重放出现强平，之后的差异都归它）和 `margin`（只有一侧因保证金
-  被拒），这两类差异不判分歧；Live 在真实场所有真实的强平，不受影响。代价：Paper 证不了强平附近的行为。
-- (B) 当作缺陷：报价撮合的候选在 Sandbox 支持之前不能进 Paper（新的拒绝），等 Nautilus 补上（要向 Nautilus 提
-  issue，一次一个，所有者批准）。
-- 先做 P0 探测：Sandbox 的默认保证金按杠杆算，与 `StandardMarginModel` 在本仓库的杠杆和费率下差多少。
+**原生探测**（2026-12-13，只读：rc7 sdist 源码，sha256 与 `uv.lock` 一致；上游 `v2.0.0rc10` 与 `develop` 的源码）：
+
+| 问题 | rc7（现在） | rc10（#4512 要升到的版本） | develop |
+|---|---|---|---|
+| Sandbox 用什么撮合 | 每个合约直接建 `OrderMatchingEngine`（`crates/adapters/sandbox/src/execution.rs` 约 990-1020 行），**没有** `SimulatedExchange` | 同 | 同 |
+| 强平在哪 | 只在回测的 `SimulatedExchange::process_liquidations`（`crates/backtest/src/exchange.rs` 约 1774 行，受 `liquidation_enabled` 控制） | Sandbox 源码里没有任何 liquidation | 同 rc10 |
+| 保证金模型 | Sandbox 配置没有；账户默认 `LeveragedMarginModel`（`crates/model/src/accounts/margin_model.rs` 约 199-203 行）；`MarginAccount::set_margin_model` 没有 Python 绑定，`cache.account()` 返回副本（`crates/common/src/python/cache.rs` 约 2994 行），建好后改不了 | `SandboxExecutionClientConfig(margin_model=…)`，Python 可传（上游提交 `de0bc362e`，2026-10-25 “Add Python margin models to simulation configuration”；`execution.rs` 约 489 行对 Sandbox 的保证金账户 `set_margin_model`） | 同 rc10 |
+| 上游有没有相关 issue 或 PR | 搜 “sandbox liquidation”：issue 与 PR 都没有 | | |
+
+**结论与路线**：
+
+- **保证金模型**：rc7 没有原生办法；rc10 原生有。路线：随 rc10 升级（#4512）在 Sandbox 配置里传 `StandardMarginModel`，
+  不另做。升级前报价撮合的 Paper 拒绝启动（新拒绝码，例如 `PAPER_QUOTES_NEEDS_UPGRADE`；拒绝不是存储字段）。
+- **强平：rc7、rc10、develop 都没有原生办法**。Sandbox 不走 `SimulatedExchange`，强平只在回测场所里。所以这一项
+  按要求给所有者明说：在 Nautilus 补上之前，报价撮合的 Paper 做不到与回放一致的强平。可走的路：
+  1. 向 Nautilus 提 issue，请 Sandbox 支持 `liquidation_enabled`（草稿在附录 A；Nautilus 同时只许一个未关的 issue，
+     每次发帖要所有者批准；**未发**）。等上游实现并升级后再开报价撮合的 Paper。
+  2. 在那之前，报价撮合的 Paper 一律拒绝启动（与保证金同一个拒绝码），本计划的 P2 及以后都等着；P0、P1（抽出推断）
+     不受影响，可以先做。
+  3. 不选：自写强平（违反 AGENTS.md）；把强平差异归因放过（所有者已否）。若所有者想在上游之前先跑，只能另作决定。
+- 先做 P0 探测：rc10 的 Sandbox 传 `StandardMarginModel` 后，同一组订单的保证金与拒单与回放逐笔相同。
 
 ### 3.2 次序
 
@@ -260,7 +286,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 - **触发**：Gate B 今天在 `D + 15 min` 比（`paper-parity-gates-20261207.zh.md`）。报价撮合的运行改为“D 之前最后一天
   的归档已取到”之后再比（约 `D + 9 h`）；指数节奏下只是同一天晚几个小时。等待超过 24 小时记 `failed`。
 - 对账先核对：归档 id 连续（导入检查已做）；实时按 `a` 与 `T` 接受的重复与归档按 `f`、`l` 接受的一致，否则 `failed`。
-- 新原因 `late_trade`（F1）、`increment`（第 4.2 节）、`liquidation` 与 `margin`（第 3.1 节，若所有者选 (A)）进入
+- 新原因 `late_trade`（F1）、`increment`（第 4.2 节） 进入
   `replay.comparison.attribute`；判定（`replay.rerun.divergence`）不变。
 - **成本**：每次 Gate B 从运行开始重放（`paper-parity-gates` 第 88 行附近），并从月初推断报价，每个合约最高约
   740 MiB（第 1.3 节）。#5082 的 Live 每日对照已经随运行天数线性增长（209 合约 30 天 1149 MiB）；再加每天
@@ -272,7 +298,8 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 
 | 阶段 | 做什么 | 验收 |
 |---|---|---|
-| P0 原生探测（rc7，不改产品） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 演员经 `DataEngine.process` 注入的 QuoteTick 进 Sandbox 和缓存，市价单按推断的 ask 成交；③ 注入的报价与 `release_before` 的先后（第 3.2 节第 3 条）；④ Sandbox 默认保证金与 `StandardMarginModel` 的差（第 3.1 节）；⑤ `subscribe_trades` 3 个合约跑通，1 000 条/秒时演员的 CPU；⑥ Demo 上一天全量 WS vs 归档逐 id 对照，含重复 id | 每项有可重跑的探测脚本和结果，记在本文；①②③任一不成立就回到设计 |
+| P0 原生探测（rc7，不改产品） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 演员经 `DataEngine.process` 注入的 QuoteTick 进 Sandbox 和缓存，市价单按推断的 ask 成交；③ 注入的报价与 `release_before` 的先后（第 3.2 节第 3 条）；④（移到 P0b）；⑤ `subscribe_trades` 3 个合约跑通，1 000 条/秒时演员的 CPU；⑥ Demo 上一天全量 WS vs 归档逐 id 对照，含重复 id | 每项有可重跑的探测脚本和结果，记在本文；①②③任一不成立就回到设计 |
+| P0b 前置：账户一致 | 随 rc10 升级（#4512）给 Sandbox 传 `StandardMarginModel`；强平等 Nautilus 支持（附录 A 的 issue，所有者批准后发）；在此之前报价撮合的 Paper 拒绝启动 | 原生探测：同一组订单在 Sandbox 与回放的保证金、拒单相同；强平：上游实现后同一场景两边都强平。不满足就不进 P2 |
 | P1 抽出逐笔推断 | 把 `market.quotes` 的内层循环抽成实时与批处理共用的函数；统计 `increment != tick` 的天数；证明任意起点的收敛 | 行为不变：`engine/README.md` 的配对原生回放，报价撮合加成交的研究回放前后逐字节相同 |
 | P2 Paper | 执行方式跟随候选（F3）；订阅、推断、次序（第 3.2 节）；F1、F2；REST 补缺；回环场所加 `@aggTrade` 推送与 `/fapi/v1/aggTrades`（`tests/live_loopback/venue.py` 已有 `@kline_1m` 推送的同样形状） | 回环故障测试：断线、跳号补齐、补不到、重复 id、重启续接、冷启动、安静合约。**回环精确一致测试**：回环场所按实时速度推送一天的归档，确定性的单合约源码，Paper 的决策与成交必须与同一归档的回放逐字节相同——把设计缺口和网络噪声分开 |
 | P3 对账 | 归档缓存与导出读缓存；Gate B、恢复检查与 `paper compare` 走报价撮合重放；新原因 | **配对原生回放**：一个跨至少两个 UTC 日边界的 3 合约 Paper 运行（真实 Binance），用归档重放复现 Paper 的决策与成交（Gate B `agrees`，无 `unexplained` 组），差异只来自已登记的原因；测对账时长与峰值内存 |
@@ -290,7 +317,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 - 运行器：实时推断的内存可以忽略；Nautilus 每条成交过一次消息总线、Python 演员每秒处理约 440～800 条（209 合约），
   CPU 未测（P0 ⑤）。`runner_memory` 的每合约 8 MiB 不一定够，P2 测。
 - 对账成本是最大的未知数（第 6 节），可能把大池的 Gate B 推出控制器上限；那时大池先只做 K 线撮合。
-- Sandbox 没有强平与保证金模型（第 3.1 节）。
+- Sandbox 没有强平与保证金模型（第 3.1 节）：保证金随 rc10 解决；强平没有原生办法，报价撮合的 Paper 要等上游。
 - 来源一致性的样本小（第 1.4 节）；不一致时对账 `failed`，不会误判为一致。
 - 价位前视（第 4.2 节）：极少数日子推开的一侧差一个价位以内，有上限。
 - 次序（第 3.2 节）：单合约可以做到与回放相同，代价是成交信号最多晚一个等待；多合约同一毫秒的交错靠归因。
@@ -312,7 +339,7 @@ Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由
 | # | 级别 | 发现 | 处理 |
 |---|---|---|---|
 | 1 | 挡路 | 市场目录只导入已结束的月份（`market/store.py` `closed_month`），“`market follow` 导入每天的归档、D+9 h 比”做不到；Paper 启动的恢复检查也重放最后两天 | 采纳：对账自取日归档进 `/tmp` 缓存，导出读缓存（第 6 节）；不改存储规则 |
-| 2 | 挡路 | rc7 `SandboxExecutionClientConfig` 没有 `liquidation_enabled`、`margin_model`，初稿“用回放的 `execution_account`”不成立 | 采纳：第 3.1 节，三个选项，所有者定；P0 ④ |
+| 2 | 挡路 | rc7 `SandboxExecutionClientConfig` 没有 `liquidation_enabled`、`margin_model`，初稿“用回放的 `execution_account`”不成立 | 采纳：所有者定一致为目标；原生探测后第 3.1 节改写为前置步骤 P0b |
 | 3 | 重要 | 回放同一毫秒先报价后成交、K 线在这一毫秒的成交之后；实时不知道一毫秒何时结束 | 采纳：第 3.2 节第 1、2 条，带等待上限；不再承诺多合约逐字节一致 |
 | 4 | 重要 | Paper 持有回调到下一次派发（`release_before`），报价 k+1 先进 Sandbox 会让成交 k 触发的单按 k+1 成交 | 采纳：第 3.2 节第 3 条，P0 ③ |
 | 5 | 重要 | 源码在三条路径都不能订阅报价；初稿说 Live 把报价“交给订阅了报价的源码”是错的；要紧的是缓存 | 采纳：报价经 `DataEngine.process` 进缓存，Live 只进缓存（第 3 节） |
@@ -349,6 +376,22 @@ F2（checkpoint 的 `trade_ids`）是按审阅新提的形状，另一个独立�
 
 ## 11. 要所有者定的事
 
-1. 第 3.1 节：Sandbox 没有强平与保证金模型时，选 (A) 归因、(B) 当作缺陷挡住，还是别的。
-2. 第 4.2 节三个字段 F1 `late_trade` 行、F2 记录器状态 `trade_ids`、F3 `config.execution` 取值 `paper-quotes`，逐项批准。
-3. 第 4.1 节：不记成交正文、对账等日归档（约 D+9 h）；还是要备选 (a)。
+第 0.1 节的三项已定。剩下：
+
+1. 强平（第 3.1 节）：没有原生办法。是否批准发附录 A 的 Nautilus issue；在上游实现之前报价撮合的 Paper 一律拒绝。
+
+## 附录 A：Nautilus issue 草稿（未发，发帖要所有者批准）
+
+**Title:** Sandbox execution client: support native liquidation (`liquidation_enabled`) like the backtest venue
+
+**Body:**
+
+> In 2.0.0rc10 `SandboxExecutionClientConfig` gained `margin_model` (thanks, de0bc362e). Liquidation is still only
+> in the backtest `SimulatedExchange::process_liquidations` (gated by `liquidation_enabled`). The sandbox builds an
+> `OrderMatchingEngine` per instrument and never runs that path, so a paper/sandbox margin account can drop below
+> maintenance margin without being liquidated, while a backtest with the same config liquidates.
+>
+> We use the sandbox for paper trading against Binance USD-M futures and want paper and backtest to agree on the
+> same orders. Request: a `liquidation_enabled` option on `SandboxExecutionClientConfig` that runs the same
+> liquidation logic as the backtest venue on each quote/trade/bar processed by the sandbox. Is this something
+> you would accept, and would you prefer it shared with `SimulatedExchange` rather than duplicated?

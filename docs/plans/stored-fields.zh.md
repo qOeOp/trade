@@ -36,6 +36,9 @@ Paper 记录只在远端主机的私有 Paper 库，不进研究账本、DoltHub
 | 日志 `metrics_unsubscribed` 行（`wall_ns`、`instrument_id`） | 同上，按退订切分跟随区间 | 源何时不再要 metrics | 不记就把退订后的档案行全算成缺失；截在最后收到的一行会藏住真缺的尾部 | 同上 |
 | 日志 `late_aggregate` 行（`wall_ns` 收到时刻、`bar_type`、`ts_event`），只在源收到的聚合时间 K 线比它的桶末晚 60 秒以上时写；与 Live 同一函数写出（`engine.realtime.MarketRows`） | `paper compare` → `replay.comparison.attribute`：差异原因 `late_aggregate`，按合约在 (since, last] 计数；IDE 比较视图 | 主机休眠或 VM 挂起后 rc7 的聚合定时器错位，源按过时的桶做决策；这时一分钟线仍准时 | 一分钟线和档案都看不出聚合 K 线何时送到源；桶末与迟到时长由三列读时推出（`engine.history.bucket_end`），不存；不存价格 | 2026-11-21 用户「批准」，回答“批准新存 late_aggregate 这种行（三列），并给对照加 late_aggregate 原因吗？”（C-142） |
 | `paper_run.config.scope`（`symbols`、`pool`、`last`：启动是按 `--symbols` 点名、取池，还是取候选最后一次研究回放的合约） | `paper start` 的 `op_id` 重试比较：范围不同即 `OP_ID_CONFLICT`，`symbols` 还要合约相同（网页 `paper-web:` 断网重发、命令行 `--op-id`） | 用户这次启动选的合约取法 | 存下的合约、市场日、`universe_rule`、`inputs/universe.json` 与 `op_id` 都只记结果不记取法；合约同时等于池和最后回放时三种启动写出同一行；事后按两个时钟时刻重建池、读当前研究回放是猜测（市场日解析不了、新一代账本、后加的回放都会判不了或判错）；二值“是否点名”分不开池与默认。不加列，存在已有的 `config` JSON 里，`PAPER_SCHEMA_VERSION` 不变 | 2026-12-06 独立子代理审阅（结论：不可派生）；用户「授权 #4637」（#4637） |
+| 日志 `late_trade` 行（`wall_ns`、`instrument_id`、`first_id`、`last_id`），只在一批成交交给源码比它的 `T` 晚过阈值时写；Live 证据包同形（`engine.realtime.MarketRows`）。设计已批，未实现 | `paper compare`、Gate B、`live compare` → `attribute` 的原因 `late_trade` | 实时进程交给源码的时刻晚于成交时刻 | 归档只有 `T`，没有收到时刻；只记计数定位不到哪几笔 | 2026-12-13 所有者「这个你自己讨论并判断吧 必要的字段可以加的」，协调会话按[成交流设计](paper-live-trade-stream-20261213.zh.md)第 4.2、10 节批准 |
+| checkpoint 记录器状态 `trade_ids`（每合约在 cut 时最后交给推断和源码的 `[a, T]`）。设计已批，未实现 | Paper 恢复：REST `fromId` 续接、报价预热的起点 | 进程在 cut 时处理到哪一笔 | 原生缓存不存行情，内存里的是“收到”的；按 `cut_ns` 取在同一毫秒和未到的成交上重送或漏送；`T` 分开重复 id | 同上 |
+| `paper_run.config.execution` 新取值 `paper-quotes`（已有键）。设计已批，未实现 | `paper start`、恢复检查、`paper compare`、Gate B 选执行方式 | 这次 Paper 用哪种撮合 | `config` 存了候选，没存它跟随的那次回放；候选以后可以再回放 | 同上 |
 
 ## Live 证据包
 
