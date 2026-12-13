@@ -186,7 +186,7 @@ and empty ratios, the five-minute rows the stored days lack and the days it does
 
 Binance no longer publishes best bid/ask archives (bookTicker ended in 2024-04), and the native backtest's
 liquidation reads cached quotes only. `quote` therefore holds best bid/ask **inferred** from the public
-daily `aggTrades` archives under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v1`): the rule
+daily `aggTrades` archives under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v2`): the rule
 reads a trade whose buyer is the maker as a sell into the best bid and takes its price as the inferred
 bid, and a buyer-taker trade as a lift of the best ask; each side is carried forward until it trades
 again; a stale side that crosses the
@@ -210,9 +210,11 @@ uv run --frozen python -m cli.main market import-quotes --month 2025-10 [--symbo
 `market import-quotes --month` writes one ended UTC month per contract (default: the month's universe members), one
 file each, from the contract's stored `agg_trade` file of the month, which must be held (`TRADES_NOT_HELD`); a month
 already held is `MONTH_EXISTS`. A stale side that crosses is pushed one increment off the fresh side, each day's
-own: the greatest common divisor of that day's trade prices and the increment of the contract's newest stored terms
-row (`quotes.increment`), since terms are observed at import and a contract's tick changes over its history (BTCUSDT
-0.01 to 0.10). The `agg_trade_id` sequence
+own (`quotes.increment`), since terms are observed at import and a contract's tick changes over its history (BTCUSDT
+0.01 to 0.10): of the increment of the contract's newest stored terms row and its tenths, hundredths and so on, the
+coarsest that all but a tenth of the day's prices sit on, then the greatest common divisor of it and those prices. The
+tenth leaves out fills off the book's grid: orders resting from before a change and prints off any grid. The
+`agg_trade_id` sequence
 must be contiguous within the day and continue the day before
 (`SEQUENCE_GAP`; an ID Binance repeats for a distinct later trade, one whose raw trade IDs follow the
 previous trade's, is a trade of its own and feeds the inference), the eve is read for the carried state, from the month

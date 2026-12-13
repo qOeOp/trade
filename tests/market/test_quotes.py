@@ -69,6 +69,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(quotes.increment(table([(1, "100.05", 1_000, True), (2, "100.10", 1_001, False)]).to_batches(),
                                           Decimal("0.01")), Decimal("0.01"))
         self.assertEqual(quotes.increment(iter(()), Decimal("0.10")), Decimal("0.10"))
+        # Up to a tenth of fills off the grid keep it (#5357), and a finer day never gets a 2x one no book had.
+        coarse = [scaled(f"{25_173 + i // 10}.{i % 10}") for i in range(1_000)]
+        for off, tick in (([scaled("25173.88")] * 100, "0.10"), ([scaled(f"253.{i:02}") for i in range(100)] * 2, "0.01")):
+            batch = pa.RecordBatch.from_arrays([pa.array(coarse + off, pa.int64())], names=["price"])
+            self.assertEqual(quotes.increment([batch], Decimal("0.10")), Decimal(tick))
 
     def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side_and_counted(self):
         state = quotes.State()
