@@ -22,10 +22,10 @@ forum).
      the research process" decides it. Each entry gives the source and its location, the source's
      own evidence that the change helped, the result and sample of any earlier try here (step 2's
      issue, `docs/plans/`, closed issues) instead of proposing it afresh, the experiment that
-     section requires, drafted in full, and what it runs on: cases (the runs, rounds or recommendations it
-     compares) that exist now (count them), the ledger's history (run `research runs`; an empty list
-     or a schema-version refusal means not yet), or cases still to accumulate (how many exist and
-     how many it needs).
+     section requires, drafted in full, and what it runs on: cases (the runs, rounds or
+     recommendations it compares) that exist now (count them), the ledger's history (run
+     `research runs`; an empty list or a schema-version refusal means not yet), or cases still to
+     accumulate (how many exist and how many it needs).
    - **C, trading method** (a signal, feature, model, sizing or risk rule). Add it to the open
      research-direction issue, merged with what is there; never open one issue per project. Each
      entry gives the source and its location, the mechanism, the kind of line it fits, its control,
