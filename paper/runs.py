@@ -377,7 +377,6 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
-    # Its stage containers are named trade-paper-*, the names the docker-api proxy admits (deploy/docker-api).
     scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
     try:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
