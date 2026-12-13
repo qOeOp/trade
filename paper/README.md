@@ -194,7 +194,8 @@ it is never marked or taken as held. `paper start` cannot load the class (only t
 before any write it refuses a source whose text never names one of `PAPER_RECOVERY`, `on_save` and `on_load`, as an
 identifier or a string (`PAPER_RECOVERY_UNDECLARED`, user delegation 2026-11-21): the source check refuses `getattr`,
 `setattr`, `vars`, `exec` and dunders, so such a source fails the runner's check unless it builds the name from
-pieces. One that names all three starts and gets the runner's verdict, after the recovery check (`engine.recovery`,
+pieces. `candidate publish` refuses such a source with the same check (`ledger.strategies.unnamed_recovery`, #5397), so
+only a candidate published before that reaches this refusal. One that names all three starts and gets the runner's verdict, after the recovery check (`engine.recovery`,
 #5268): before any write, `paper start` replays the source on its image over the run's contracts from the day before
 the market day to its first hour, then replays it again recovered as Paper recovers it at that day's close
 (every instance saved, rebuilt from the source executed again in a fresh module, warmed, loaded, then started together), and refuses it when the orders differ (`PAPER_RECOVERY_DIVERGES`) or the replay ends without that verdict

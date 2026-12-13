@@ -48,7 +48,8 @@ OUTCOMES = {"improved": "refine further", "not_significant": "keep priority, cha
 STOP = "F3 Dynamic protective / profit boundaries: adopted | stop at 2% | implementer"
 HEADER = "".join(STOP + "\n" if duty == "F3" else duty_line(duty).decode() for duty in sorted(strategies.DUTIES))
 SOURCE = (f'"""A command line fixture strategy.\n\n{HEADER}"""\nfrom nautilus_trader.trading import Strategy\n\n\n'
-          'class Fixture(Strategy):\n    pass\n')
+          'class Fixture(Strategy):\n    PAPER_RECOVERY = 1\n\n    def on_save(self):\n        return {}\n\n'
+          '    def on_load(self, state):\n        pass\n')
 CHILD_RETURNS = [0.004, -0.001, 0.002, 0.003, -0.002, 0.001]
 
 

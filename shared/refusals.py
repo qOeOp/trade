@@ -432,9 +432,9 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "PAPER_MEMORY_FULL": ("Stop a running one with `paper stop --paper-id N`, then start again; a run larger than "
                           "the budget or the host's headroom needs fewer contracts or a larger TRADE_PAPER_MEMORY.",),
     "PAPER_NOT_IN_UNIVERSE": ("Name only current members with --symbols, or take them all with --universe pool.",),
-    "PAPER_RECOVERY_UNDECLARED": ("Publish a new candidate whose entry class declares `PAPER_RECOVERY = 1` and "
-                                  "implements `on_save` and `on_load` (research-round "
-                                  "`references/strategy-authoring.md`), then start that one.",),
+    "PAPER_RECOVERY_UNDECLARED": ("Declare `PAPER_RECOVERY = 1` and implement `on_save` and `on_load` (research-round "
+                                  "`references/strategy-authoring.md`), then publish it as a new candidate and give "
+                                  "it its own research replays before `paper start`.",),
     "PAPER_RECOVERY_DIVERGES": ("Publish a new candidate whose on_save returns every state its decisions read, "
                                 "state its instances share included, and whose on_load sets it back whole (research-round "
                                 "`references/strategy-authoring.md`), then start that one.",),

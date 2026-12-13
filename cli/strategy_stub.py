@@ -17,12 +17,21 @@ class {entry_class}(Strategy):
 
     WARMUP = {{}}  # {{period: bars}}: the history on_historical_bars receives before on_start, per kline period;
     # "FUNDING": n gives on_historical_funding_rates the last n settlements at or before the start
+    PAPER_RECOVERY = 1  # Paper resumes an interrupted run from on_save/on_load (paper/README.md)
 
     def __init__(self, instrument_id, bar_type, *, trade_start_ns, execution_bar_minutes, strategy_id,
                  universe_membership):
         super().__init__()  # the runner allocates and configures the strategy
         self.instrument_id = instrument_id
         self.trade_start_ns = trade_start_ns
+
+    def on_save(self):
+        """{{name: bytes}} of every state of this source the decisions read, set after __init__ or shared by the
+        instances (class attributes, module globals); the engine's orders, positions and account are not in it."""
+        return {{}}
+
+    def on_load(self, state):
+        """Set back whole what on_save returned, replacing shared state rather than merging into it."""
 
     def equity(self, event_ns):
         """Account equity in the instrument's quote currency, for a decision on the minute close nearest `event_ns` (a

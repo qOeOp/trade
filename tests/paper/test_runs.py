@@ -38,6 +38,9 @@ class Fixture(Strategy):
     def on_load(self, state):
         pass
 """
+# A source published before `candidate publish` required the protocol.
+PLAIN = source("plain").split(b"from nautilus_trader")[0] + (b"from nautilus_trader.trading import Strategy\n\n\n"
+                                                          b"class Fixture(Strategy):\n    pass\n")
 RUNNING = [{"name": "a-runner", "paper_id": 1, "running": True}, {"name": "a-egress", "paper_id": 1, "running": True},
            {"name": "b-runner", "paper_id": 2, "running": False}]
 
@@ -565,7 +568,8 @@ class RefusedStartWritesNothingTests(unittest.TestCase):
         self.research = service.ledger("research")
         self.profile = service.ledger("paper", holds="paper")
         strategies.publish_candidate(self.research, RECOVERING, "start", "Fixture", "template root")
-        strategies.publish_candidate(self.research, source("plain"), "plain", "Fixture", "no recovery")
+        with mock.patch.object(strategies, "unnamed_recovery", return_value=[]):
+            strategies.publish_candidate(self.research, PLAIN, "plain", "Fixture", "no recovery")
         self.sha = sha(RECOVERING)
 
     def copies(self) -> int:
@@ -692,11 +696,11 @@ class Fixture(Base):
                 namespace: dict = {}
                 exec(compile(text, "<strategy>", "exec"), namespace)
                 self.assertTrue(declares_recovery(namespace["Fixture"]))
-                self.assertEqual(runs.unnamed_recovery(text), [])
+                self.assertEqual(strategies.unnamed_recovery(text), [])
 
     def test_a_missing_name_is_reported(self):
-        self.assertEqual(runs.unnamed_recovery(RECOVERING.replace(b"on_load", b"on_restore")), ["on_load"])
-        self.assertEqual(runs.unnamed_recovery(source("plain")), ["PAPER_RECOVERY", "on_save", "on_load"])
+        self.assertEqual(strategies.unnamed_recovery(RECOVERING.replace(b"on_load", b"on_restore")), ["on_load"])
+        self.assertEqual(strategies.unnamed_recovery(PLAIN), ["PAPER_RECOVERY", "on_save", "on_load"])
 
 
 class MonthFileTests(unittest.TestCase):
