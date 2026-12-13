@@ -7,7 +7,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, `quote`, complete `agg_trade` and `metrics` (open interest and long/short ratios); market days, reads, writes, the import lock |
+| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` and `metrics` (open interest and long/short ratios); market days, reads, writes, the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
@@ -19,10 +19,10 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `notices.py` | a lifecycle manifest built from Binance's official announcements against the stored trades' halts, every clock by fixed rules (`market lifecycle`) |
 | `coverage.py` | per-contract coverage facts at a market day (`coverage_facts`, `metrics_facts`, `diagnose_coverage`) |
 | `read.py` | BTC and equal-weight daily returns of the universe members the directory holds, for the report (`daily_returns`); one contract's stored bars and funding at a market day for source reviewers (`stored_bars`); a market day's universe months and latest complete day (`freshness`) |
-| `quotes.py` | best bid/ask inferred from the stored aggTrades under `RULE`, the checks it applies (`derive`) and the quote import (`import_quotes`) |
+| `quotes.py` | best bid/ask inferred from the stored aggTrades under `RULE` when an export writes quotes (`states`), and the checks it applies (`derive`) |
 | `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, one file per contract month, several contracts of a month written at once |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
-| `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades, quotes by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
+| `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
 
 ## The market directory
 
@@ -30,7 +30,7 @@ The market is a directory of plain Parquet files (`market/files.py`): financial 
 
 ```
 <table>/<YYYY-MM>.parquet            bar, funding, universe_month: one file a month
-<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, quote, metrics
+<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics
 instrument.parquet                   the terms, one row per observed change
 lock                                 the import lock (fcntl)
 ```
@@ -53,7 +53,7 @@ data is imported the next day and its terms observed then). With no market day n
 complete days of the bars and the followed metrics. A month's last day
 waits for the next month's members, so that market day's membership never changes. A market day after that is `MARKET_DAY_UNRESOLVED`. A contract counts as followed when it holds a metrics file in the table's newest month or the one before it, whatever
 imported it, and has a LAST bar after its last metrics day once the bars are more than `sources.SETTLE_DAYS` past it (a delisted contract's metrics end with its bars); `market follow` keeps each such contract current, so a manual `market import-metrics` of another contract
-holds the latest day back only until the follower's next round. A late metrics day or late-imported quote month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
+holds the latest day back only until the follower's next round. A late metrics day or late-imported aggTrades month changes what a pinned D reads, and `REPRODUCTION_MISMATCH`
 shows it: the same inputs give the same rows, and any difference is visible rather than silently kept apart. That fingerprint
 covers what a replay reads (`registration.export_fingerprint`): the data files' bytes, a receipt's assumed fees and
 episodes and the membership in the window, not the market day, the terms' observation time or a receipt's wording; the
@@ -145,8 +145,8 @@ or repair is attempted. The first published day may start without an eve only wh
 complete trades exist. Current months stop at the last closed UTC day and cannot later be extended;
 any stored row in the contract month is `MONTH_EXISTS`.
 
-Quote imports derive from this table. An export reads it only on request (`--trade-ticks`), one TradeTick per
-stored row; a bars or quotes export without that flag does not read it.
+A quote-execution export infers its quotes from this table (Quotes, below); it exports the rows themselves only on
+request (`--trade-ticks`), one TradeTick per stored row; a bars export without that flag does not read it.
 The independent review of its fields and encoding is in
 [the phase-one record](../docs/plans/aggtrades-source-import.zh.md).
 
@@ -185,16 +185,16 @@ and empty ratios, the five-minute rows the stored days lack and the days it does
 ## Quotes
 
 Binance no longer publishes best bid/ask archives (bookTicker ended in 2024-04), and the native backtest's
-liquidation reads cached quotes only. `quote` therefore holds best bid/ask **inferred** from the public
-daily `aggTrades` archives under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v2`): the rule
+liquidation reads cached quotes only. A quote-execution export therefore writes best bid/ask **inferred** from the
+stored complete `aggTrades` (the market stores no quotes: they are computed at use) under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v2`): the rule
 reads a trade whose buyer is the maker as a sell into the best bid and takes its price as the inferred
 bid, and a buyer-taker trade as a lift of the best ask; each side is carried forward until it trades
 again; a stale side that crosses the
-fresh one is pushed one price increment off it (counted in the import result, never silent). Every state
-change is stored: thinning to each second's extremes was measured to move a liquidation to the second's
+fresh one is pushed one price increment off it (counted, never silent). Every state
+change is exported: thinning to each second's extremes was measured to move a liquidation to the second's
 adverse extreme up to a second late (2025-10-01: 84 USDT worse, 0.9 s later), so there is no thinned form.
-About 0.9M rows a day for BTCUSDT. Sizes are not
-observable and not stored; the exporter fills the instrument's `max_quantity` ("no depth modeled"), and refuses a quote of a
+About 0.9M states a day for BTCUSDT. Sizes are not
+observable; the exporter fills the instrument's `max_quantity` ("no depth modeled"), and refuses a quote of a
 contract without one (inferred terms) `QUOTE_SIZE_UNKNOWN` rather than assume a size. This is a
 declared approximate quote model: between two trades a side's true quote may have moved, and the error is
 two-sided (a stale side can sit inside the true spread). It is an inference, not an observation: the latest
@@ -203,31 +203,23 @@ trade price need not be the best bid or ask an API order could have hit at that 
 order book and bookTicker and cannot be matched by API orders (Binance FAQ, published 2025-11-17); which
 contracts and archive months this touches cannot be read from the archives and stays unknown.
 
-```bash
-uv run --frozen python -m cli.main market import-quotes --month 2025-10 [--symbols BTCUSDT ...]
-```
-
-`market import-quotes --month` writes one ended UTC month per contract (default: the month's universe members), one
-file each, from the contract's stored `agg_trade` file of the month, which must be held (`TRADES_NOT_HELD`); a month
-already held is `MONTH_EXISTS`. A stale side that crosses is pushed one increment off the fresh side, each day's
-own (`quotes.increment`), since terms are observed at import and a contract's tick changes over its history (BTCUSDT
-0.01 to 0.10): of the increment of the contract's newest stored terms row and its tenths, hundredths and so on, the
-coarsest that all but a tenth of the day's prices sit on, then the greatest common divisor of it and those prices. The
-tenth leaves out fills off the book's grid: orders resting from before a change and prints off any grid. The
-`agg_trade_id` sequence
-must be contiguous within the day and continue the day before
+`quotes.states` infers a contract's quotes for an export window month by month, each month from its first day on, the
+day before the month carrying the inference into it when the market holds that day's aggTrades (else the month
+starts cold), so a window that starts inside a month reads the month from its start; a month without an `agg_trade`
+file exports no quotes. A stale side that crosses is pushed one increment off the fresh side, each day's
+own (`quotes.increment`), since a contract's tick changes over its history (BTCUSDT 0.01 to 0.10): of the increment
+of the terms at the market day and its tenths, hundredths and so on, the coarsest that all but a tenth of the day's
+prices sit on, then the greatest common divisor of it and those prices. The tenth leaves out fills off the book's
+grid: orders resting from before a change and prints off any grid. The `agg_trade_id` sequence must be contiguous
+within the day and continue the day before
 (`SEQUENCE_GAP`; an ID Binance repeats for a distinct later trade, one whose raw trade IDs follow the
-previous trade's, is a trade of its own and feeds the inference), the eve is read for the carried state, from the month
-before's file when held and else from its archive, and times must not go backwards. The result
-reports per contract the trades, states, adjustments, minutes with trades and the trade-gap p99: a contract
-with sparse trades may carry old inferred sides. These diagnostics are not per-side quote age or
-an admission threshold: daily trade gaps exclude day-boundary gaps, and the aggregate p99 returned
-is the maximum daily p99, not a pooled monthly percentile. Validate suitability for each contract,
+previous trade's, is a trade of its own and feeds the inference), and times must not go backwards. A contract
+with sparse trades may carry old inferred sides; trade gaps and activity are diagnostics, not an admission
+threshold. Validate suitability for each contract,
 period and intended liquidation use against observed BBO and matched native replay evidence;
 report missing evidence without automatically dropping contracts or shortening the window. See
 research-start's [`readiness.md`](../.agents/skills/research-start/references/readiness.md) for the boundary. `market coverage` gives each contract's
-quote months and their rows, its first and last stored quote in the interval and the parts of the interval no file
-covers.
+quote months: those of its stored aggTrades, and the parts of the interval no file covers.
 The historical four-day probe reported inferred BTCUSDT mid deviations within 0.7 bps at p99;
 its original reference files and contemporary hashes were not found. The subsequent
 [twelve month-start native liquidation comparisons](../docs/plans/monthly-quote-liquidation-validation.zh.md)
@@ -260,7 +252,7 @@ it becomes the first month. A stored month whose look-back it completes (the mon
 members now (`universe_filled` in the result) if it had none for want of history, and otherwise must give the stored
 ones. Imported back month by month, the directory ends with the rows a forward import from that month gives; only the
 terms' observation times differ. A replay moved to a later market day gets longer kline histories (the export reads them from a
-contract's first stored kline). Quotes (`market import-quotes`) are imported per contract and month in any
+contract's first stored kline). aggTrades (`market import-trades`) are imported per contract and month in any
 order, but a replay of an earlier month needs its bars and members, so backfill the bars first.
 
 The current month imported again is stitched whole: its stored part is reread from the sources and
@@ -291,7 +283,7 @@ every listed contract that does.
 ### Unattended upkeep
 
 `market follow --bars-from 2020-01 --symbols BTCUSDT ETHUSDT SOLUSDT --metrics-from 2021-12-01
---trades-from 2020-01 --quotes-from 2020-01` keeps the configured range current until stopped, through the
+--trades-from 2020-01` keeps the configured range current until stopped, through the
 imports above and nothing else. Without `--symbols` it keeps bars only. Each round, in this order:
 - **bars:** the `--bar-symbols` contracts (default every eligible one) from `--bars-from` through the last closed UTC
   day: month by month forward from an empty directory or the latest month, and back to `--bars-from` first when the
@@ -309,12 +301,11 @@ imports above and nothing else. Without `--symbols` it keeps bars only. Each rou
   a contract entering the pool is kept from the month it enters, and no member's earlier days are imported (a manual
   `market import-metrics` backfills them). A day closed more than `SETTLE_DAYS` (3)
   ago with no archive is not asked for again until the process restarts (`unpublished` in the status);
-- **aggTrades, then quotes:** the named contracts' closed months after their latest (from `--trades-from` and
-  `--quotes-from` for a contract with none), oldest first; aggTrades the contracts due that month in one call, once
-  every daily archive of it (and its eve) is out, downloaded into the cache outside the import lock; quotes one contract
-  a call, once the aggTrades hold the month. A month closed 40 days ago and still not out, one whose next closed month
-  is wholly out, or one the aggTrades passed by, is passed over (`skipped`) and stays a hole;
-- **holes, in a month's first round:** each month between the first month and a contract's latest quotes or aggTrades
+- **aggTrades:** the named contracts' closed months after their latest (from `--trades-from` for a contract with
+  none), oldest first, the contracts due that month in one call, once every daily archive of it (and its eve) is out,
+  downloaded into the cache outside the import lock. A month closed 40 days ago and still not out, or one whose next
+  closed month is wholly out, is passed over (`skipped`) and stays a hole;
+- **holes, in a month's first round:** each month between the first month and a contract's latest aggTrades
   that it does not hold, when its archives are new to the cache or Binance republished one, and only if
   reading them through outside the import lock finds no gap;
 - **the archive cache, after each import and each round:** each archive whose data the market now holds and no later import reads is
@@ -330,8 +321,8 @@ host while the command waits for the next one.
 
 Refusals are sorted by what fixes them:
 - **Next round:** an archive not out yet, a lock another import holds, a concurrent writer, an
-  unreadable directory, an empty market, the network, a checksum out of step, a month of aggTrades not yet held for its quotes.
-- **Skip the month:** an aggTrades sequence gap inside a quotes or aggTrades month, once the month has been
+  unreadable directory, an empty market, the network, a checksum out of step.
+- **Skip the month:** an aggTrades sequence gap inside an aggTrades month, once the month has been
   downloaded again; the next month is imported. A gap on the eve stops the contract's kind instead.
 - **Until the process restarts:** any refusal of bars stops bars; other content refusals and uncoded errors stop the
   contract's kind; a refusal about the whole directory stops everything.
@@ -366,8 +357,8 @@ entries wait for the next UTC month (`engine.load.episode_membership`). `market 
 run is compared with (`split_halts=False`) keep stored bars unsplit, as the run traded them. A non-ASCII coin is spelled by its UTF-8 bytes in the native ID. MARK updates are
 written at the precision their prices need (Binance mark prices carry 8 decimals).
 
-Input preparation follows the declared execution environment: bars does not read or convert stored
-quote rows; quotes retains the inferred best bid/ask conversion. Every file actually exported still
+Input preparation follows the declared execution environment: bars infers no quotes; quotes infers
+best bid/ask from the stored aggTrades (Quotes, above). Every file actually exported still
 enters the same content fingerprint. Reproduction judges by results: the reports' fingerprint must
 equal the recorded one, whatever the export's hash is now, and a match lets the run count those
 inputs as its own too.
@@ -428,7 +419,10 @@ refused on a market profile (`LEDGER_UNKNOWN`); `--help` states the full contrac
 - The market directory stores raw source data (Binance klines, funding, aggTrades) as Paper and Live
   receive it. Inputs our code computes are computed at use, or kept as a regenerable cache only when
   that is clearly cheaper. What only proves, describes or reports (receipts, versions, fingerprints,
-  hashes) is never stored. Caches today: inferred quotes, universe members.
+  hashes) is never stored. Caches today: universe members. Inferred quotes were stored until 0.8 (23.65 GiB of
+  states beside 56.92 GiB of aggTrades); inferring a month at export took 2 to 20 s a contract (BTCUSDT 2021-06,
+  103M trades: 20 s, 0.95 GB resident), and a month's export of three contracts 32.5 s instead of 23.8 s, so they are
+  computed at use (#5368).
 - Binance's own higher-period klines are the declared histories a replay exports; no timeframe is derived from the
   minutes at export.
 - Fees, margins, instrument IDs and listing dates are not stored: they are exporter assumptions

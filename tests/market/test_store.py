@@ -18,7 +18,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, read, series, sources, store,
+from market import (coverage, export, files, follow, history, instrument, klines, lifecycle, quotes, read, series, sources, store,
                     universe)
 from shared.errors import Refusal
 from registration import inputs
@@ -162,7 +162,7 @@ class ImportTests(unittest.TestCase):
                                           "spacing": [{"spacing_ms": EIGHT_HOURS, "from_ms": settled,
                                                        "to_ms": settled + 2 * EIGHT_HOURS}],
                                           "missing_settlements": []})
-        self.assertEqual(bbb["quotes"], {"months": [], "first_ms": None, "last_ms": None,
+        self.assertEqual(bbb["quotes"], {"rule": quotes.RULE, "months": [],
                                          "uncovered_intervals_ms": [[day_ms(date(2025, 2, 9)), DELISTED + DAY]]})
         terms = {key: value for key, value in bbb["terms"].items() if key != "observed_at"}
         self.assertEqual(terms, {"terms_source": "exchange_info", "price_increment": "0.01", "size_increment": "0.001",
@@ -1003,7 +1003,7 @@ class LaterImportTests(unittest.TestCase):
 
     def follow_round(self, profile: dict, found: Exchange, day: date) -> dict:
         """A round of bars alone, at noon of `day`, once every archive it asks for is out."""
-        scope = follow.Scope([], JAN, JAN, JAN, JAN, bar_symbols=["BTCUSDT"])
+        scope = follow.Scope([], JAN, JAN, JAN, bar_symbols=["BTCUSDT"])
         with serving(found), on(day), patch.object(follow, "_bars_ready", return_value=True), \
                 patch.object(follow, "_monthly"), patch.object(follow, "_holes"), \
                 patch.object(store, "ProcessPoolExecutor", worker_pool):  # members outside the scope are read there

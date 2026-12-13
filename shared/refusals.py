@@ -367,10 +367,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                 "imports it for every bar month.",),
     "BARS_NOT_HELD": ("Import the month's bars first (`market import --month YYYY-MM`); klines are imported through the "
                       "stored minutes.",),
-    "TRADES_NOT_HELD": ("Import the month's aggTrades first (`market import-trades --month YYYY-MM`).",),
-    "SEQUENCE_GAP": ("Re-download the day with the refused command (`market import-trades` or `market import-quotes` "
-                     "--month YYYY-MM) after clearing its cached archive; a gap the exchange published stays a gap and "
-                     "the month stays unimported.",),
+    "SEQUENCE_GAP": ("Re-download the day (`market import-trades --month YYYY-MM`) after clearing its cached archive; a "
+                     "gap the exchange published stays a gap and the month stays unimported.",),
     "UNIVERSE_UNKNOWN": ("Import the month's bars first (`market import --month YYYY-MM`) or name --symbols.",),
     "TERMS_UNKNOWN": ("Import the contract's bars first; terms come from the bar import's exchangeInfo observation.",),
     "UNIVERSE_CHANGED": ("Report the month and contracts named; stored months are never rewritten.",),
@@ -397,7 +395,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "QUOTE_SIZE_UNKNOWN": ("Run with bars execution, or name --symbols without the contract named (a universe "
                            "selection cannot leave it out); a quote's size is its published LOT_SIZE maxQty, never an "
                            "assumed one.",),
-    "QUOTE_INEXACT": ("Report the contract named; the quote table and the instrument terms disagree.",),
+    "QUOTE_INEXACT": ("Report the contract named; the inferred quotes and the instrument terms disagree.",),
     "TRADE_INEXACT": ("Report the contract named; the agg_trade table and the instrument terms disagree.",),
     "QUOTES_UNSORTED": ("Report the contract named; the exporter never reorders quotes.",),
     "GRID_MISALIGNED": ("Pass bars read from the market at one market day.",),

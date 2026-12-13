@@ -22,7 +22,8 @@ archive stays: the others go once the new generation runs. The market directory 
 the same archive, but its lock, only when its members were recorded under another universe rule than the version's
 (market/universe.py RULE, raised only with a new line) or the version's line is the one whose import stores held months
 differently (market/files.py REBUILT_LINE): market import builds it anew from the deployment's range
-(`TRADE_MARKET_ARGS`). Otherwise it stays.
+(`TRADE_MARKET_ARGS`). Otherwise it stays, but for what the version no longer stores in it (market/files.py retired:
+a table of an earlier version), which goes into the archive's `market-retired/`.
 
 `Generation` is the release host's part (deploy/release.py Release.apply); deploy/update.py is the workstation's.
 """
@@ -56,6 +57,7 @@ VOLUME_TGZ = "trade-dolt-data.tgz"
 MOVED = (("dolt", "dolt"), ("dolt/paper", "dolt-paper"), ("ledgers", "ledgers"), ("dolt-backups", "dolt-backups"))
 MARKET = "market"  # $TRADE_DATA/market, the market directory (deploy/compose.yaml); its archive folder too
 MARKET_KEPT = "lock"  # the market directory's import lock stays: market import opens it
+RETIRED = "market-retired"  # the archive folder of what a kept market directory holds that the version no longer stores
 JOURNAL = "generation.json"
 # A cutover's steps: the data is being archived; it is archived and the ledger is being started; the new generation
 # runs and older archives are being removed; done (kept until a version that reads it is routed, deploy/release.py).
@@ -81,9 +83,10 @@ ORIGIN = ("import json\nfrom ledger import db, publish\nprint(json.dumps({'line'
 # Run in the version's service image with the reader's profile: where the host's ledger publishes (publish.where).
 WHERE = ("import json\nfrom ledger import db, publish\nprint(json.dumps(publish.where(db.load_profile('research'))))")
 # Run in the version's service image by archiver: the archive, told by the version's own market code whether its
-# cutover builds the market directory anew (market/files.py stale).
+# cutover builds the market directory anew (market/files.py stale) and what in it the version no longer stores (retired).
 ARCHIVER_SCRIPT = ("import sys\nfrom deploy import generation\nfrom ledger import publish\nfrom market import files, "
-                   "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE))")
+                   "universe\ngeneration.main(sys.argv[1:], lambda root: files.stale(root, universe.RULE, publish.LINE), "
+                   "files.retired)")
 MOUNTED = "/run/trade/dolt-data"  # where the archive container mounts VOLUME
 MIRROR = "research"  # the release host's mirror in VOLUME, left out of its tgz
 
@@ -264,9 +267,10 @@ def pruner(data: Path, name: str, service: str) -> list[str]:
 
 
 def archive(data: Path, name: str, volume: Path | None = None, skip: str | None = None,
-            stale: Callable[[Path], bool] | None = None) -> bool:
+            stale: Callable[[Path], bool] | None = None, retired: Callable[[Path], list[Path]] | None = None) -> bool:
     """Move what MOVED names, and the market directory's contents (but its lock) when `stale` says this version builds
-    it anew (ARCHIVER_SCRIPT), into `data/archive/name`, by rename only; first the volume's files, but its top directory
+    it anew, else what `retired` says the version no longer stores in it (ARCHIVER_SCRIPT), into `data/archive/name`,
+    by rename only; first the volume's files, but its top directory
     `skip`, as one tgz (written under a partial name, synced to disk, then renamed: the caller removes the volume after
     it). Every step can run again after an interruption; a source that is a link, on another file system or already
     archived is refused before anything moves. Whether the market directory went into the archive."""
@@ -292,6 +296,9 @@ def archive(data: Path, name: str, volume: Path | None = None, skip: str | None 
              for child in sorted((data / source).iterdir()) if not (source == "dolt" and child.name == "paper")]
     if moved.is_dir() and market.is_dir():
         moves += [(child, moved / child.name) for child in sorted(market.iterdir()) if child.name != MARKET_KEPT]
+    elif market.is_dir() and retired is not None and (old := retired(market)):
+        (target / RETIRED).mkdir(mode=0o700, exist_ok=True)
+        moves += [(child, target / RETIRED / child.name) for child in old]
     device = target.stat().st_dev
     for child, place in moves:  # all checked before the first rename, which would replace an archived file
         if child.lstat().st_dev != device:
@@ -568,14 +575,15 @@ def new_line(source, routed: str) -> bool:
     return version_line(source, source.approved()["revision"]) != version_line(source, routed)
 
 
-def main(argv: list[str], stale: Callable[[Path], bool] | None = None) -> None:
+def main(argv: list[str], stale: Callable[[Path], bool] | None = None,
+         retired: Callable[[Path], list[Path]] | None = None) -> None:
     """Inside the version's service image (archiver, pruner): `archive DATA NAME [VOLUME [SKIP]]` (the market directory
-    when `stale` says so, ARCHIVER_SCRIPT) or `prune DATA NAME`."""
+    when `stale` says so, else what `retired` names in it: ARCHIVER_SCRIPT) or `prune DATA NAME`."""
     if len(argv) >= 3 and not ARCHIVE_NAME.fullmatch(argv[2]):
         raise SystemExit(f"{argv[2]} is not an archive name")
     if len(argv) in (3, 4, 5) and argv[0] == "archive":
         if archive(Path(argv[1]), argv[2], Path(argv[3]) if len(argv) > 3 else None,
-                   argv[4] if len(argv) == 5 else None, stale):
+                   argv[4] if len(argv) == 5 else None, stale, retired):
             print(MARKET)
     elif len(argv) == 3 and argv[0] == "prune":
         print(" ".join(prune(Path(argv[1]), argv[2])))

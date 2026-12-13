@@ -1,6 +1,5 @@
-"""Best bid/ask inferred from aggTrades (market.quotes) and its import into a market directory from the stored
-complete aggTrades: the rule, the refusals, one month of a contract imported as one file, and the coverage and
-exports that read it."""
+"""Best bid/ask inferred from aggTrades (market.quotes): the rule, the refusals, and the states an export infers from
+the stored complete aggTrades at use, with the coverage that names their months."""
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -14,11 +13,10 @@ from unittest.mock import patch
 
 import numpy as np
 import pyarrow as pa
-import pyarrow.compute as pc
 
-from market import aggtrades, coverage, files, instrument, quotes, sources, store, universe
+from market import aggtrades, coverage, files, instrument, quotes, store, universe
 from shared.errors import Refusal
-from tests.market.directory import directory, forged, read, seed
+from tests.market.directory import directory, forged
 from tests.market.exchange import Exchange, day_ms, minutes, serving, two_sided_trades, MINUTE, DAY
 from tests.helpers import assert_refused, refused, tempdir
 
@@ -238,65 +236,74 @@ def exchange(gap: bool = True, tick: str = "0.01", walk: float = -0.02) -> Excha
     return found
 
 
-class ImportQuotesTests(unittest.TestCase):
+def eve_file(profile: dict, walk: float = -0.02) -> None:
+    """The stored aggTrades of December 2024 as they hold its last day, the one `exchange` serves."""
+    origin = day_ms(date(2024, 12, 31))
+    rows = two_sided_trades(origin, origin + DAY, 1, base=2000.0, step=walk)
+    forged(profile, "agg_trade", DEC, "BTCUSDT", {
+        "symbol": ["BTCUSDT"] * len(rows), "transact_time": [row[5] for row in rows],
+        "agg_trade_id": [row[0] for row in rows], "price": [scaled(row[1]) for row in rows],
+        "quantity": [scaled(row[2]) for row in rows], "first_trade_id": [row[3] for row in rows],
+        "last_trade_id": [row[4] for row in rows], "is_buyer_maker": [row[6] for row in rows]})
+
+
+def january(cleanup, cache: Path, eve: bool = True, **trades) -> dict:
+    """A market of January 2025's bars and aggTrades (and December's last day's, with `eve`), February's members
+    forged: January's last day waits for them."""
+    profile = directory(cleanup)
+    with serving(exchange(gap=False, **trades)):
+        store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda line: None)
+        if eve:
+            eve_file(profile, trades.get("walk", -0.02))
+        aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda line: None)
+    forged(profile, "universe_month", FEB, rows={"universe_rule": [universe.RULE], "month": [FEB],
+                                                 "symbol": ["BTCUSDT"]})
+    return profile
+
+
+def states(profile: dict, low: int = day_ms(JAN), stop: int = day_ms(FEB), tick: str = "0.01") -> np.ndarray:
+    """quotes.states of BTCUSDT in [low, stop) at the latest market day, as one (ts, bid, ask) array."""
+    market = files.open_market(profile, "reader")
+    found = list(quotes.states(market, files.latest_market_day(market), "BTCUSDT", Decimal(tick), low, stop))
+    return np.concatenate(found) if found else np.empty((0, 3), np.int64)
+
+
+class ExportQuotesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.market = cls.profile = directory(cls.addClassCleanup)
         cls.cache = tempdir(cls.addClassCleanup, prefix="market-cache-")
-        cls.exchange = exchange()
-        with serving(cls.exchange):
-            cls.bars = store.import_month(cls.market, JAN, cls.cache, 1, ["BTCUSDT"], log=lambda line: None)
-            cls.trades = aggtrades.import_month(cls.market, JAN, cls.cache, ["BTCUSDT"], log=lambda line: None)
-            cls.result = quotes.import_quotes(cls.market, JAN, cls.cache, ["BTCUSDT"], log=lambda line: None)
-        # February's members: January's last day waits for them.
-        forged(cls.market, "universe_month", FEB, rows={"universe_rule": [universe.RULE], "month": [FEB],
-                                                        "symbol": ["BTCUSDT"]})
+        cls.market = cls.profile = january(cls.addClassCleanup, cls.cache)
+        cls.states = states(cls.profile)
 
-    def test_one_month_of_a_contracts_quotes_is_one_file(self):
-        self.assertEqual(self.result["rows"], 31 * 1440 * 2)  # two states a minute
-        readings = self.result["per_symbol"]["BTCUSDT"]
-        self.assertEqual((readings["trades"], readings["stale_side_adjustments"], readings["eve"]), (31 * 2880, 0, True))
-        self.assertEqual(readings["minutes_with_trades"], 31 * 1440)
-        stored = read(self.market, "quote")
-        first = [tuple(row.values()) for row in stored.select(["ts", "agg_trade_id", "bid", "ask"]).slice(0, 2).to_pylist()]
-        market = files.open_market(self.market, "reader")
-        self.assertEqual([(entry.relative, entry.start_ms, entry.end_ms) for entry in files.entries(market, "quote")],
-                         [("quote/2025-01/BTCUSDT.parquet", day_ms(JAN), day_ms(FEB))])
-        self.assertEqual(stored.num_rows, self.result["rows"])
-        eve_trades = 2880
+    def test_a_months_quotes_are_inferred_at_use_carried_in_by_the_day_before(self):
+        self.assertEqual(len(self.states), 31 * 1440 * 2)  # two states a minute
         bid = round(2000.0 - 0.02 * 1440, 2)  # the walk continues from the eve: no stale side, no adjustment
-        self.assertEqual(first, [(day_ms(JAN) + 100, eve_trades + 1, round(bid * 10**8), round((bid + 0.03) * 10**8)),
-                                 (day_ms(JAN) + 200, eve_trades + 2, round(bid * 10**8), round((bid + 0.01) * 10**8))])
+        self.assertEqual(self.states[:2].tolist(),
+                         [[day_ms(JAN) + 100, round(bid * 10**8), round((bid + 0.03) * 10**8)],
+                          [day_ms(JAN) + 200, round(bid * 10**8), round((bid + 0.01) * 10**8)]])
+        self.assertFalse((Path(self.profile["root"]) / "quote").exists())  # nothing stored
 
-    def test_coverage_gives_the_contracts_quote_months_bounds_and_uncovered_parts(self):
+    def test_a_window_inside_a_month_reads_the_states_the_month_gives(self):
+        low, stop = day_ms(JAN) + 5 * DAY + 7 * MINUTE, day_ms(JAN) + 9 * DAY
+        kept = self.states[(self.states[:, 0] >= low) & (self.states[:, 0] < stop)]
+        self.assertEqual(states(self.profile, low, stop).tolist(), kept.tolist())
+        self.assertEqual(len(states(self.profile, day_ms(FEB), day_ms(MAR))), 0)  # no aggTrades of February
+
+    def test_without_the_day_before_the_month_starts_cold(self):
+        cold = states(january(self.addCleanup, self.cache, eve=False))
+        self.assertEqual(cold[0].tolist()[0], day_ms(JAN) + 200)  # the first time both sides have traded
+        self.assertEqual(cold.tolist(), self.states[len(self.states) - len(cold):].tolist())
+
+    def test_coverage_gives_the_quote_months_of_the_stored_trades(self):
         start, end = day_ms(date(2024, 12, 31)), day_ms(FEB) + DAY
         found = coverage.diagnose_coverage(self.profile, None, ["BTCUSDT"], "2024-12-31T00:00:00Z",
-                                           "2025-02-02T00:00:00Z", None)
-        latest = max(read(self.market, "quote").column("ts").to_pylist())
-        self.assertEqual(found["coverage"][0]["quotes"],
-                         {"months": [{"month": "2025-01", "rows": self.result["rows"]}],
-                          "first_ms": day_ms(JAN) + 100, "last_ms": latest,
-                          "uncovered_intervals_ms": [[start, day_ms(JAN)], [day_ms(FEB), end]]})
+                                           "2025-02-02T00:00:00Z", None)["coverage"][0]
+        self.assertEqual(found["quotes"], {"rule": quotes.RULE, "months": [{"month": "2024-12"}, {"month": "2025-01"}],
+                                           "uncovered_intervals_ms": [[day_ms(FEB), end]]})
+        self.assertEqual([item["month"] for item in found["trades"]["months"]], ["2024-12", "2025-01"])
+        self.assertEqual(found["trades"]["first_ms"], start + 100)
 
-    def test_a_month_imports_once_and_a_sequence_gap_stores_nothing(self):
-        def held():
-            return sorted(path.relative_to(self.market["root"]).as_posix()
-                          for path in Path(self.market["root"]).rglob("*.parquet"))
-        before = held()
-        with serving(self.exchange):
-            assert_refused(self, "MONTH_EXISTS", quotes.import_quotes, self.market, JAN, self.cache, ["BTCUSDT"],
-                           log=lambda _: None)
-            assert_refused(self, "UNIVERSE_UNKNOWN", quotes.import_quotes, self.market, MAR, self.cache, None,
-                           log=lambda _: None)
-            assert_refused(self, "SEQUENCE_GAP", aggtrades.import_month, self.market, FEB, self.cache, ["BTCUSDT"],
-                           log=lambda _: None)
-            refused = assert_refused(self, "TRADES_NOT_HELD", quotes.import_quotes, self.market, FEB, self.cache,
-                                     ["BTCUSDT"],
-                                     log=lambda _: None)  # no aggTrades of the month: nothing to infer from
-            self.assertIn("the market holds no 2025-02 aggTrades", refused.message)
-        self.assertEqual(held(), before)
-
-    def test_an_export_writes_the_stored_quotes_with_the_max_quantity_as_size(self):
+    def test_an_export_writes_the_inferred_quotes_with_the_max_quantity_as_size(self):
         from nautilus_trader.persistence import ParquetDataCatalog
         from market import export
         start_ns, end_ns = day_ms(JAN) * 10**6, (day_ms(JAN) + 2 * DAY) * 10**6  # the first two days
@@ -328,7 +335,7 @@ class ImportQuotesTests(unittest.TestCase):
                                                   "include_quotes": True})
             self.assertEqual(without["pieces"][0]["counts"]["quote"], 0)
             self.assertEqual(with_quotes["pieces"][0]["counts"]["quote"], 5760)
-            # #5183: inferred terms hold no max_quantity, each quote's size: the stored quotes are refused, never
+            # #5183: inferred terms hold no max_quantity, each quote's size: the inferred quotes are refused, never
             # dropped without a word (the run then read QUOTES_MISSING) or given an assumed size
             inferred = {**instrument.terms(files.open_market(self.profile, "reader"), market_day, "BTCUSDT"),
                         "terms_source": "inferred", "max_quantity": None}
@@ -357,75 +364,13 @@ class ImportQuotesTests(unittest.TestCase):
             self.assertEqual(export.export_catalogs(*args, root=Path(temp), include_quotes=False)["cached"], 1)
             self.assertEqual(export.export_catalogs(*args, root=Path(temp), include_quotes=True)["cached"], 1)
 
-
-
-class EveTests(unittest.TestCase):
-    def test_the_day_before_reads_the_same_from_the_month_befores_file_as_from_its_archive(self):
-        """February's quotes carry January's last day in: from January's stored aggTrades when the market holds
-        them, else from the archive, the same bytes either way."""
-        cache = tempdir(self.addCleanup, prefix="market-cache-")
-        made = {}
-        with serving(exchange(gap=False)):
-            for months in ((JAN, FEB), (FEB,)):
-                profile = directory(self.addCleanup)
-                store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda _: None)
-                for month in months:
-                    aggtrades.import_month(profile, month, cache, ["BTCUSDT"], log=lambda _: None)
-                with patch.object(sources, "fetch_archive", wraps=sources.fetch_archive) as fetched:
-                    found = quotes.import_quotes(profile, FEB, cache, ["BTCUSDT"], log=lambda _: None)
-                held = Path(profile["root"]) / "quote" / "2025-02" / "BTCUSDT.parquet"
-                made[months] = (held.read_bytes(), found["per_symbol"]["BTCUSDT"]["eve"], fetched.call_count)
-        self.assertEqual(made[(JAN, FEB)][1:], (True, 0))  # January's file: no archive read
-        self.assertEqual(made[(FEB,)][1:], (True, 1))  # the eve's archive
-        self.assertEqual(made[(JAN, FEB)][0], made[(FEB,)][0])
-
     def test_a_month_is_pushed_by_its_own_increment_when_the_newest_terms_are_coarser(self):
-        """Terms observed after a tick change (0.10) and trades at 0.01: each pushed stale ask sits 0.01 above the bid,
-        the eve's (read from its archive) included."""
-        cache = tempdir(self.addCleanup, prefix="market-cache-")
-        profile = directory(self.addCleanup)
-        with serving(exchange(gap=False, tick="0.10", walk=0.02)):
-            store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda _: None)
-            aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
-            found = quotes.import_quotes(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
-        stored = read(profile, "quote")
-        self.assertGreater(found["per_symbol"]["BTCUSDT"]["stale_side_adjustments"], 0)
-        self.assertEqual(max(pc.subtract(stored.column("ask"), stored.column("bid")).to_pylist()), scaled("0.01"))
-
-
-class PrecheckTests(unittest.TestCase):
-    """The month-existence precheck: half-open month bounds, and only the requested symbols refuse."""
-    BAR = ("symbol", "price_type", "ts_open", "open", "high", "low", "close", "volume")
-
-    def precheck(self, profile, symbols):
-        """The import's outcome when its precheck passes it on to reading the trades, or its refusal."""
-        with patch.object(store, "contract_files", side_effect=RuntimeError("precheck passed")), \
-                tempfile.TemporaryDirectory() as cache:
-            try:
-                quotes.import_quotes(profile, JAN, Path(cache), symbols, log=lambda _: None)
-            except Refusal as exc:
-                return exc.as_dict()
-            except RuntimeError as exc:
-                return str(exc)
-        self.fail("the import ran without its trades")
-
-    def test_half_open_bounds_and_unrequested_symbols(self):
-        profile = directory(self.addCleanup)
-        forged(profile, table="bar", month=JAN, rows=dict(zip(self.BAR, [["BTCUSDT"], ["LAST"], [day_ms(JAN)], [1], [1], [1], [1], [1]], strict=True)))
-        seed(profile, month="2025-01", through="2025-02-01", bars={}, terms=[
-            (symbol, {"price_increment": "0.01", "size_increment": "0.001"}) for symbol in ("BTCUSDT", "ETHUSDT", "SOLUSDT")])
-        for symbol, month, at, identity in (("BTCUSDT", DEC, day_ms(JAN) - 1, 1), ("BTCUSDT", FEB, day_ms(FEB), 2),
-                                            ("ETHUSDT", JAN, day_ms(JAN) + 1, 3), ("SOLUSDT", JAN, day_ms(JAN), 4)):
-            forged(profile, table="quote", month=month, symbol=symbol,
-                   rows={"symbol": [symbol], "ts": [at], "agg_trade_id": [identity], "bid": [100], "ask": [101]})
-        forged(profile, table="agg_trade", month=JAN, symbol="BTCUSDT",
-               rows={"symbol": ["BTCUSDT"], "transact_time": [day_ms(JAN)], "agg_trade_id": [1], "price": [100],
-                     "quantity": [1], "first_trade_id": [1], "last_trade_id": [1], "is_buyer_maker": [True]})
-        self.assertEqual(self.precheck(profile, ["BTCUSDT"]), "precheck passed")
-        refused = self.precheck(profile, ["SOLUSDT", "ETHUSDT", "BTCUSDT"])
-        self.assertEqual(refused["code"], "MONTH_EXISTS")
-        self.assertEqual(refused["message"], "the market already holds 2025-01 quotes of ['ETHUSDT', 'SOLUSDT']")
-        self.assertEqual(refused["missing"], ["2025-01"])
+        """Terms observed after a tick change (0.10) and trades at 0.01: each pushed stale ask sits 0.01 above the
+        bid."""
+        cache = tempdir(self.addCleanup, prefix="market-cache-")  # another exchange's archives
+        found = states(january(self.addCleanup, cache, tick="0.10", walk=0.02), tick="0.10")
+        self.assertEqual(int(np.max(found[:, 2] - found[:, 1])), scaled("0.01"))
+        self.assertTrue(np.any(found[1:, 2] - found[1:, 1] == scaled("0.01")))
 
 
 class ExportWorkersTests(unittest.TestCase):

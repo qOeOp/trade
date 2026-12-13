@@ -796,6 +796,24 @@ class ArchiveTests(unittest.TestCase):
                 self.assertEqual((data / "market/bar/2020-01.parquet").exists(), not taken)
                 self.assertEqual((data / "archive" / ("20261123T000000Z-" + B[:12]) / "market").exists(), taken)
 
+    def test_a_kept_market_archives_only_what_the_version_no_longer_stores(self):
+        # #5368: 0.8 infers quotes at use; the kept market's quote table goes into the archive, the rest stays.
+        with tempfile.TemporaryDirectory() as directory, patch.object(publish, "LINE", "v0.8"):
+            data = Path(directory)
+            fill(data)
+            for path in ("lock", "quote/2020-01/BTCUSDT.parquet", "agg_trade/2020-01/BTCUSDT.parquet",
+                         "instrument.parquet", ".instrument.parquet.tmp"):
+                (data / "market" / path).parent.mkdir(parents=True, exist_ok=True)
+                (data / "market" / path).write_text("x")
+            name = "20261123T000000Z-" + B[:12]
+            self.assertEqual(run_archive(data, name), "")  # the market is not rebuilt
+            self.assertEqual(sorted(path.name for path in (data / "market").iterdir()),
+                             [".instrument.parquet.tmp", "agg_trade", "bar", "instrument.parquet", "lock"])
+            self.assertTrue((data / "archive" / name / generation.RETIRED / "quote/2020-01/BTCUSDT.parquet").is_file())
+            self.assertFalse((data / "archive" / name / "market").exists())
+            run_archive(data, name)  # a resumed archive finds nothing more to move
+            self.assertTrue((data / "market/agg_trade").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

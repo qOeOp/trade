@@ -173,7 +173,7 @@ runs); a source never chooses it (`ENVIRONMENT_DECLARED` if it declares `QUOTE_E
 rate). `bars` (the default) is the bar environment above. `quotes` needs `--initial-margin` and
 `--maintenance-margin` (decimal strings, 0 < maintenance <= initial < 1: the Binance bracket of the
 strategy's largest position; `MARGIN_RATES_INVALID` otherwise, also when bars is given a rate): the
-export's best bid/ask quotes (`market import-quotes`, inferred from Binance aggTrades under a declared
+export's best bid/ask quotes (inferred at export from the stored Binance aggTrades under a declared
 rule, both sizes the instrument's max quantity) are streamed to the venue and drive matching on an L1
 book, bar execution is off (bars only feed signals; the source cannot subscribe to the quotes), the venue's native liquidation is on
 (`liquidation_enabled`, trigger ratio 1.0, open orders cancelled first) with the standard margin model

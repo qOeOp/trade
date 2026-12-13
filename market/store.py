@@ -335,7 +335,7 @@ def closed_month(month: date) -> tuple[int, int]:
 
 
 def import_contracts(profile: dict, month: date, symbols, bounds, run, empty: str | None = None) -> dict:
-    """The skeleton of the four imports (bars, aggTrades, quotes, metrics): the contracts named (`symbols`, None for
+    """The skeleton of the imports (bars, aggTrades, metrics, klines): the contracts named (`symbols`, None for
     the default; EMPTY_SYMBOLS), the month's [start, end) (`bounds(month)`, refusing MONTH_INVALID), the market under
     its import lock (MARKET_EMPTY with the message `empty` when it holds no bars), `run(market, scope, start, end)`
     -> {per_symbol: {symbol: {rows, ...}}, ...} and one result: {month, per_symbol, the kind's own fields, rows (all
@@ -747,7 +747,7 @@ def _fill_universe(market: files.Market, month: date, earliest: date, latest: da
     return filled
 
 
-# One file per contract and month (quotes, complete aggTrades)
+# One file per contract and month (complete aggTrades)
 
 def worker_market(job: dict) -> files.Market:
     """The market a worker process writes one contract's file into: the calling process holds the import lock."""
