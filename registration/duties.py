@@ -2,7 +2,7 @@
 
 A strategy file's header takes a stance on each of the 27 duties (`ledger.strategies.DUTIES`); a derived
 registration names the duties its one change touches (`changed_duties`) and predicts, for each, the direction of a measure
-on a fixed attribution slice. The catalogue is shared by registration checks and both reports, so
+on a fixed attribution slice, or that the change leaves the run unchanged (`UNCHANGED`). The catalogue is shared by registration checks and both reports, so
 a prediction can only name what the reports measure. The duties a change touches are the header lines it
 edits (`header_changes`). Registration checks a body's changed duties, predictions and header lines against them
 (`check_duties`, `check_prediction`, `check_slices`, `check_header`).
@@ -51,6 +51,10 @@ _SLICES = (
 # for at least one other measure of that duty.
 _COUNTS = frozenset({"cycles", "daily_turnover", "entry_orders"})
 
+# The direction of a prediction that the change preserves behavior: the candidate's position cycles equal the
+# control's (report.attribution.predictions). It names no slice or measure, and the whole prediction is then this.
+UNCHANGED = "unchanged"
+
 
 def measure_catalogue() -> dict:
     """{slices: [{id, title, duties, measures}]}: the fixed catalogue, a new copy on every call."""
@@ -93,12 +97,23 @@ def check_prediction(body: Mapping, root: bool) -> None:
     changed = set(body["changed_duties"])
     allowed = DUTIES if root else changed  # a root changes no duty, predicts any
     predicted = set()
-    for index, item in enumerate(body["prediction"]["mechanism"]):
+    mechanism = body["prediction"]["mechanism"]
+    unchanged = [item["direction"] == UNCHANGED for item in mechanism]
+    if any(unchanged) and not all(unchanged):
+        raise refuse("PREDICTION_INVALID", f"a prediction that the change leaves the run {UNCHANGED} cannot also "
+                                           "predict a direction", missing=("prediction.mechanism",),
+                     expected=f"every item {UNCHANGED}, or none")
+    for index, item in enumerate(mechanism):
         where = f"prediction.mechanism[{index}]"
         if item["duty"] not in allowed:
             raise refuse("PREDICTION_INVALID", f"{where} predicts duty {item['duty']}, which changed_duties does not "
                                                "name", missing=(where,))
-        if item["slice"] is None:
+        if item["direction"] == UNCHANGED:
+            if root or item["slice"] is not None or item["measure"] is not None or not item["reason"].strip():
+                raise refuse("PREDICTION_INVALID", f"{where} predicts {UNCHANGED}: a derived registration's item with "
+                                                   "slice and measure null and a reason", missing=(where,),
+                             expected="slice null, measure null, a reason saying why fills cannot change")
+        elif item["slice"] is None:
             if not item["reason"].strip():
                 raise refuse("PREDICTION_INVALID", f"{where} has no slice and no reason", missing=(where,))
             if item["measure"] is not None and item["measure"] not in every:
@@ -129,7 +144,7 @@ def check_slices(body: Mapping) -> None:
             measured.setdefault(duty, []).append(item["id"])
     for index, item in enumerate(body["prediction"]["mechanism"]):
         where = f"prediction.mechanism[{index}]"
-        if item["slice"] is not None:
+        if item["slice"] is not None or item["direction"] == UNCHANGED:
             continue
         if item["measure"] is not None:
             raise refuse("PREDICTION_INVALID", f"{where} names measure {item['measure']} without its slice",
@@ -145,7 +160,7 @@ def _check_counting(mechanism: list, changed: set[str], every: frozenset[str]) -
     counts = counting_measures()
     named: dict[str, set[str]] = {}
     for item in mechanism:
-        if item["duty"] in changed and item["measure"] is not None:
+        if item["duty"] in changed and item["measure"] is not None:  # an UNCHANGED item names none
             named.setdefault(item["duty"], set()).add(item["measure"])
     counting_only = sorted(duty for duty, measures in named.items() if measures <= counts)
     if counting_only:

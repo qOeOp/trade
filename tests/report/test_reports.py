@@ -386,6 +386,15 @@ class ReportTests(unittest.TestCase):
                                                 "reason": "no slice measures it"}]}}
         self.assertTrue(attribution.predictions(stored, {})[0]["reason"].startswith("NO_SLICE"),
                         "a prediction stored without a slice is reported, not checked")
+        cycle = {"trial_id": 1, "seq": 1, "instrument_id": "BTCUSDT-PERP.BINANCE", "side": "long", "ts_opened_ns": 1,
+                 "ts_closed_ns": 2, "realized_pnl": Decimal("1"), "commissions": Decimal("0.1"), "funding": Decimal(0)}
+        self.assertTrue(attribution.same_cycles([cycle], [{**cycle, "trial_id": 2}]), "only the trial differs")
+        for other in ([{**cycle, "commissions": Decimal("0.2")}], [cycle, {**cycle, "seq": 2}], []):
+            self.assertFalse(attribution.same_cycles([cycle], other))
+        kept = {"prediction": {"mechanism": [{"slice": None, "measure": None, "direction": "unchanged", "duty": "I1",
+                                              "reason": "recovery only"}]}}
+        self.assertEqual([attribution.predictions(kept, {}, same)[0]["same_sign"] for same in (True, False)],
+                         [True, False], "an unchanged prediction holds exactly when the cycles are equal (#5399)")
         again = comparison.compare(self.profile, self.child_registration, self.candidate["trial_id"])
         self.assertEqual(again["evidence"], evidence, "recomputed from stored rows and the locked seed")
 

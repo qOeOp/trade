@@ -199,6 +199,28 @@ class RegisterTests(unittest.TestCase):
         body["prediction"]["mechanism"] = [item("trade_structure", "cycles"), item("trade_structure", "expectancy")]
         self.assertFalse(self.world.register(body)["replayed"])
 
+    def test_a_change_preserving_behavior_predicts_unchanged_alone(self):
+        """A behavior-preserving change predicts its run unchanged, with no slice or measure; it cannot also
+        predict a direction, and a root has nothing to be unchanged from (#5399)."""
+        unchanged = {"slice": None, "measure": None, "direction": "unchanged", "duty": "G3", "reason": "no fill moves"}
+        refused_shapes = [
+            [unchanged, {"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "G3",
+                         "reason": "r"}],
+            [{**unchanged, "slice": "capital_scaled", "measure": "unit_return"}],
+            [{**unchanged, "reason": " "}],
+        ]
+        for mechanism in refused_shapes:
+            body = self.derived()
+            body["prediction"]["mechanism"] = mechanism
+            with self.subTest(mechanism=mechanism), self.body_first():
+                self.assertEqual(refused(self.world.register, body).code, "PREDICTION_INVALID")
+        root = self.world.body(["rsi@1"], {"rsi@1": self.root_review})
+        root["prediction"]["mechanism"] = [{**unchanged, "duty": "B1"}]
+        self.assertEqual(self.code(root), "PREDICTION_INVALID")
+        body = self.derived()
+        body["prediction"]["mechanism"] = [unchanged]
+        self.assertFalse(self.world.register(body)["replayed"], "a slice measures G3, yet unchanged names none")
+
     def test_changed_duties_are_the_duty_lines_each_grid_header_changes(self):
         def grid(label: str, *changed: tuple[str, ...]) -> tuple[list[str], dict[str, int]]:
             published = [self.world.publish(f"{label} {index}", changed=item) for index, item in enumerate(changed)]

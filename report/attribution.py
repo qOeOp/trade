@@ -315,18 +315,32 @@ def attribute(control: Mapping, candidate: Mapping, body: Mapping, market: Mappi
                               "available": bool(available),
                               "reason": None if available else next((entry["null_reason"] for entry in found.values()
                                                                      if entry["null_reason"]), None)}
-    return {"headline": headline, "slices": slices, "predictions": predictions(body, slices),
+    return {"headline": headline, "slices": slices,
+            "predictions": predictions(body, slices, same_cycles(control["cycles"], candidate["cycles"])),
             "trade_pairs": pairs}
 
 
-def predictions(body: Mapping, slices: Mapping) -> list[dict]:
+def same_cycles(control: Sequence[Mapping], candidate: Sequence[Mapping]) -> bool:
+    """Whether two runs' stored position cycles are equal, field for field apart from their trial: the fill-for-fill
+    parity an `unchanged` prediction (registration.duties.UNCHANGED) declares."""
+    def rows(cycles):
+        return [{key: value for key, value in cycle.items() if key != "trial_id"} for cycle in cycles]
+    return rows(control) == rows(candidate)
+
+
+def predictions(body: Mapping, slices: Mapping, unchanged: bool | None = None) -> list[dict]:
     """Each registered prediction beside the observed value, marked only for its sign: the comparison's
     own value where it defines one (the pairwise value, or a comparison-only measure), else the
-    difference of the two single-run values."""
+    difference of the two single-run values. An `unchanged` prediction holds exactly when the two runs'
+    cycles are equal (`unchanged`, same_cycles)."""
     found = []
     for item in (body.get("prediction") or {}).get("mechanism") or ():
         entry = {key: item.get(key) for key in ("slice", "measure", "direction", "duty")}
         entry["registered_reason"] = item.get("reason")
+        if item.get("direction") == duties.UNCHANGED:
+            found.append({**entry, "observed": unchanged, "same_sign": unchanged, "observed_as": "same_cycles",
+                          "reason": None if unchanged is not None else "UNCHECKABLE: the cycles were not compared"})
+            continue
         if item.get("slice") is None:
             found.append({**entry, "observed": None, "same_sign": None, "observed_as": None,
                           "reason": "NO_SLICE: the registration names no slice measuring this duty"})

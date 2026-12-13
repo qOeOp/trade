@@ -72,7 +72,9 @@ def plan_schema() -> dict:
                 "description": "The falsifiable prediction: mechanism lists, for each changed duty, at least one "
                                "{slice, measure, direction (up or down), duty, reason} on the measure catalogue "
                                "(slice and measure null, with a reason, only when no catalogue slice measures the "
-                               "duty); outcomes gives one next step for each of improved, not_significant, loss, "
+                               "duty); or, for a derived change meant to preserve behavior, every item direction "
+                               "unchanged with slice and measure null, held only when the candidate's position "
+                               "cycles equal the control's; outcomes gives one next step for each of improved, not_significant, loss, "
                                "zero_activity and invalid.",
                 "type": "object", "required": ["mechanism", "outcomes"], "additionalProperties": False,
                 "properties": {
@@ -80,7 +82,7 @@ def plan_schema() -> dict:
                         "type": "object", "required": ["slice", "measure", "direction", "duty", "reason"],
                         "additionalProperties": False,
                         "properties": {"slice": {"type": ["string", "null"]}, "measure": {"type": ["string", "null"]},
-                                       "direction": {"enum": ["up", "down"]}, "duty": {"type": "string"},
+                                       "direction": {"enum": ["up", "down", "unchanged"]}, "duty": {"type": "string"},
                                        "reason": _PROSE}}},
                     "outcomes": {"type": "object", "required": list(OUTCOMES), "additionalProperties": False,
                                  "properties": {name: _TEXT for name in OUTCOMES}}}},
