@@ -1,6 +1,7 @@
 """The research graph contract: load a graph and check it against schema/graph.schema.json."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def check_graph(graph: dict) -> list[str]:
     if found:
         return found
     ids = [c["id"] for c in graph["candidates"]]
-    found += [f"$.candidates: duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    found += [f"$.candidates: duplicate id {i}" for i in sorted(i for i, count in Counter(ids).items() if count > 1)]
     known = set(ids)
     found += [f"$.candidates[{n}].parent: unknown candidate {c['parent']}" for n, c in enumerate(graph["candidates"])
               if c.get("parent") and c["parent"] not in known]
