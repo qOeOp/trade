@@ -50,6 +50,11 @@ lines here. A pull request that changes behavior or an interface adds one file n
 starts with `- Breaking`, and one that changes Paper names Paper on its line: it then ships only on a new line
 (`.github/scripts/release-generation.py`).
 
+## 0.8.1 (2026-12-13)
+
+- Research (fix): `candidate publish` refuses a source that never names `PAPER_RECOVERY`, `on_save` and `on_load` (`PAPER_RECOVERY_UNDECLARED`, before any ledger write), and the scaffold `candidate new` writes declares `PAPER_RECOVERY = 1` with `on_save` and `on_load` skeletons. Before, only `paper start` checked it, so a candidate without the protocol was found at Start, and adding the protocol then made a new version without research replays. `paper start` keeps the refusal for candidates published earlier; they are unchanged (#5397).
+- Paper (fix): `paper start`'s recovery check names its stage containers `trade-paper-recovery-check-*`, which the docker-api proxy admits. Before, they were named `paper-recovery-check-*`, so on a deployment behind the proxy the proxy refused attaching to the runner. Every start of a source declaring recovery was then refused with `PAPER_RECOVERY_UNCHECKED` (native runner exit 1), and each attempt left a created container behind (#5401).
+
 ## 0.8.0 (2026-12-13)
 
 - Breaking — Paper (fix): Paper writes its account report while the run goes, to `account.spool` in the run directory. Every hour (`ACCOUNT_PURGE_MINUTES`) its cache drops account states older than a day (`ACCOUNT_LOOKBACK_MINUTES`), as Live's node and the replay do. The native Redis list is trimmed at the same point, so each checkpoint's readback still compares the whole account. Before, the node and Redis kept every state, and each carries a margin for every contract that holds one, so a long many-contract run's memory grew every day. A checkpoint now binds the account report's bytes (`paper-native-checkpoint-v2`), and a recovery cuts the report back to them. The report is byte-identical to one built from every state. A strategy now reads back the last day of account states in Paper, as in Live and the replay. The upgrade drops recovery of a run paused before it: its v1 checkpoint is refused (#5271).
