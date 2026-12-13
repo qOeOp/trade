@@ -542,10 +542,12 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             state = "masked"
         elif key in chosen:
             state = "recommended"
+        elif not ran and any(r["verdict"] == "failed" for r in reviews):  # no retry registers on a failed review
+            state = "precheck_failed"
         elif not ran and research and "ended" in research[-1]:  # its latest research replay ended without a run
             state = "interrupted"
         elif not ran:
-            state = "precheck_failed" if any(r["verdict"] == "failed" for r in reviews) else "unrun"
+            state = "unrun"
         else:
             state = "superseded"
         found_rationale = body.get("rationale")

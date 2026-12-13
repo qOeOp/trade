@@ -331,6 +331,14 @@ class ResearchGraphTests(unittest.TestCase):
         node = next(n for n in next(w for w in layout.build_view(found)["widgets"] if w["type"] == "lineage")["nodes"]
                     if n["id"] == ref)
         self.assertEqual((node["role"], node["status"]), ("interrupted", "interrupted"))
+        with db.read_as_of(world.profile) as conn:
+            (precheck_id,), = conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
+                                        (strategies.read_candidate(conn, ref)["source_sha256"],))
+        precheck.record_review(world.profile, world.review_body(
+            precheck_id, "failed", causal={"status": "failed", "note": "The input arrives after submission."}),
+            "reviewer-g")
+        self.assertEqual({c["id"]: c["status"] for c in self.graph()["candidates"]}[ref], "precheck_failed",
+                         "a failed review, on which no retry registers, wins over an ended replay")
 
     def test_3_a_new_line_on_another_window_shows_no_run_of_the_old_one(self):
         first, second = self.refs
