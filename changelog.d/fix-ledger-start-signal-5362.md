@@ -1,1 +1,0 @@
-- Ledger (fix): `ledger service run` and `ledger mirror` stop the Dolt server they launched when SIGTERM or SIGINT comes while they start (before they serve), and exit 0; before, SIGTERM in that window ended them at once and left the server running, holding its port and lock (#5362).

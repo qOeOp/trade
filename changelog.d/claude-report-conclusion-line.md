@@ -1,1 +1,0 @@
-- Skills: research-round's report template opens every run or comparison report with one line giving the gap to each target and its main reason, before the sections.

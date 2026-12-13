@@ -1,1 +1,0 @@
-- Deploy (docs): a workstation running Paper must stay awake: in sleep every running run misses those minutes and nothing backfills them (#5291).
