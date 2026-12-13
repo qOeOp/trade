@@ -3,8 +3,8 @@
 
 Paper (paper.compare) and Live (live.compare) read their run into one record (run_record): the one-minute bars its source
 received, the warm-up it received, its native order events, its funding settlements, its equity path and the
-contract terms and fee rates it traded at. Each reads the archive's minutes for the run's window (replay.rerun.archive,
-with its own refusal) and passes them with that record to replay.rerun.replay_and_compare, then writes comparison.json
+contract terms and fee rates it traded at. Each reads the archive's minutes for the run's window (crosscheck.rerun.archive,
+with its own refusal) and passes them with that record to crosscheck.rerun.replay_and_compare, then writes comparison.json
 with its own keys. The replay runs the run's source on its image over the same window, with the same instruments, leverage and starting balance and the same warm-up (the source's WARMUP, requested at the
 window's start), and the membership the run had: to the end of the window's last month, as Paper and Live read it
 month by month (engine.membership), not cut at the window's end, so a source that checks an entry's expiry against
@@ -63,8 +63,8 @@ from pathlib import Path
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_times
 from ledger import metrics
-from replay.rows import Contracts, Sent
-from replay.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
+from crosscheck.rows import Contracts, Sent
+from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
                            replay_equity)
 
 

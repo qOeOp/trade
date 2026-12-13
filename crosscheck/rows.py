@@ -1,4 +1,4 @@
-"""A run's rows as replay.comparison keeps them while it compares a contract at a time (#4783): its bars and kline
+"""A run's rows as crosscheck.comparison keeps them while it compares a contract at a time (#4783): its bars and kline
 events written out by contract as they are read (Contracts), and each contract's bar publication delays (Sent)."""
 
 from __future__ import annotations

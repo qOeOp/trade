@@ -1,5 +1,5 @@
 """Live comparison (`live compare`): a Live run's evidence pack against a replay of its source on the archive
-(replay.comparison, the tool Paper and Live share; docs/plans/live-evidence-pack-20261110.zh.md).
+(crosscheck.comparison, the tool Paper and Live share; docs/plans/live-evidence-pack-20261110.zh.md).
 
 The run is read from its private directory: the source and manifest it was prepared with (inputs/), its journal
 (out/events.jsonl: the warm-up's T, the account observation it started from, its position events and each minute's
@@ -40,7 +40,7 @@ import secrets
 from engine.config import utc_text
 from ledger import run_journal
 from live import state
-from replay import comparison as shared, rerun
+from crosscheck import comparison as shared, rerun
 from shared.refusals import refuse
 
 
@@ -75,7 +75,7 @@ def _lines(path: Path) -> list[dict]:
 
 class Market(Iterable[dict]):
     """The evidence pack's market rows that pass every test in `kept`, read again from its file on each pass over them:
-    a comparison holds one row at a time, never the pack's market (#4826; replay.comparison keeps a run's bars and kline
+    a comparison holds one row at a time, never the pack's market (#4826; crosscheck.comparison keeps a run's bars and kline
     events on disk, a contract at a time: #4783)."""
 
     def __init__(self, path: Path, kept: tuple[Callable[[Mapping], bool], ...] = ()):
@@ -263,7 +263,7 @@ GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "accou
 
 
 def gate(events: list[dict]) -> dict:
-    """The entries Live's entry gate changed (engine.live_connection), as replay.comparison attributes them: those sent
+    """The entries Live's entry gate changed (engine.live_connection), as crosscheck.comparison attributes them: those sent
     after a hold, those withdrawn when the gate closed or cancelled by their source while held (held, and neither
     sent, denied nor refused after it), those it denied natively, and the decision times of those refused after a
     hold."""
@@ -280,7 +280,7 @@ def gate(events: list[dict]) -> dict:
 
 
 def parts(pack: Mapping, balance: str, snapshot: Mapping, settled: list[dict]) -> dict:
-    """The run's own parts of the record replay.comparison.run_record reads with its evidence pack's market rows:
+    """The run's own parts of the record crosscheck.comparison.run_record reads with its evidence pack's market rows:
     its native order events, the entries its gate changed, its process's start, its equity path from `balance` with
     the funding `settled`, when it took each minute's value, its contracts' terms and the account's fee rates in
     `snapshot`."""

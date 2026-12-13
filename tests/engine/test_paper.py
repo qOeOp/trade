@@ -210,7 +210,7 @@ class HoldTests(unittest.TestCase):
 
 class MetricsJournalTests(unittest.TestCase):
     """engine.paper journals each metrics row the Feed hands a source and each unsubscribe of metrics it followed,
-    which `paper compare` checks against the archive (replay.comparison.compare_metrics)."""
+    which `paper compare` checks against the archive (crosscheck.comparison.compare_metrics)."""
 
     setUp = HoldTests.setUp
 

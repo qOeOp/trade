@@ -215,7 +215,7 @@ COMMANDS = [
                                 "UTC day boundary)"),
          epilog="The replay takes the run's source, runtime image, contracts, leverage and the interval its runner "
                 "received bars for, warmed at the same start; only the market day is chosen here. It is no trial and "
-                "adds no exposure; nothing reaches the ledger (paper.compare, replay.comparison)."),
+                "adds no exposure; nothing reaches the ledger (paper.compare, crosscheck.comparison)."),
     command(paper_serve, "paper", "serve", "serve the Paper database's runs to the trade IDE's Paper panel", (
         "the paper runs, their seals and files (reader); a candidate's last research replay in the research ledger "
         "(reader); each run's directory; this Paper database's containers on Docker",

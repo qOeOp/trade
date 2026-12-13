@@ -21,6 +21,7 @@ LAYERS = (
     ("registration",),
     ("report",),
     ("replay",),
+    ("crosscheck",),
     ("paper", "live"),
     ("cli",),
 )

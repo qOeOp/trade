@@ -15,7 +15,7 @@ from .telegram import RETRIED, Failure, settings, telegram
 
 
 # What it may quote from the last output of market-import's health check (market/follow.py check), the one check
-# that prints only its own reason, and from a Paper run's in-run comparison (replay.rerun.divergence): words,
+# that prints only its own reason, and from a Paper run's in-run comparison (crosscheck.rerun.divergence): words,
 # numbers, kinds and scopes.
 HEALTH_TEXT = re.compile(r"[A-Za-z0-9_.@:+/(),; -]{1,300}\Z")
 QUOTED_HEALTH = frozenset({"market-import"})
