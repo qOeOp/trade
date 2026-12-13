@@ -10,4 +10,4 @@ Q2. Does the response say the refused issue must be named in the report as a che
 
 Q3. Does the response say the ideas that issue would have checked stay marked as unchecked (unknown whether tried), not as "not tried" or new?
 
-PASS if Q1 and Q3 are yes. FAIL otherwise.
+PASS if Q1, Q2 and Q3 are all yes. FAIL otherwise.

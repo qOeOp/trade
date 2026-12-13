@@ -7,15 +7,15 @@ forum).
 1. Read the work itself, never a summary of it: a repository's code, documentation and cited papers
    (papers by the Search and Read steps). A post is a secondary account (SKILL.md step 4): read the
    code or paper it links first; one you cannot open, ask the user for its text. Assume the work
-   holds several good ideas, and list every candidate idea, each with where it sits (file, page or
-   section), before judging any of them. Write that list into the report before opening any record
-   step 2 names, so what was already tried does not shape it.
+   holds several good ideas, and write every candidate idea into the report, each with where it sits
+   (file, page or section), before judging any or opening any record step 2 names, so what was
+   already tried does not shape the list.
 2. Check each idea against what was already tried: the ledger's closed lines, read only as
    research-start's [earlier-generations.md](../../research-start/references/earlier-generations.md)
    bounds them (No look-ahead, No repeat), the open `agent-finding` issue that collects research
    directions from outside projects, and the open issue tracking inconclusive research-process
    experiments. For an idea one of them already holds, say so and where, instead of proposing it again.
-   A record you could not open (a refused command, a missing key) is a search limitation (SKILL.md
+   A record you could not open (a refused command, a missing login) is a search limitation (SKILL.md
    step 2): name it in the report and mark the ideas it left unchecked, never "not tried".
 3. Put each idea in one bin, with a one-line reason:
    - **A, product or infrastructure.** Judge it by AGENTS.md "Code or Agent" (Nautilus owns orders,
