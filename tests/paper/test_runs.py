@@ -178,7 +178,6 @@ class DockerArgvTests(unittest.TestCase):
 MEMBER = {"universe_rule": "fixed", "membership": {"BTCUSDT": [[0, 2 ** 63 - 1]]}}
 
 
-GIB = 1024
 # This ledger's run 1 (runner 2304, egress 64) and paused run 2 (runner 704); another ledger's Paper run and a Live run.
 LIMITS = {"a-runner": 2304, "a-egress": 64, "b-runner": 704, "other-runner": 704, "live-runner": 2048,
           "live-egress": 256}
