@@ -19,9 +19,11 @@ Sandbox 做报价撮合，成交以同一个 CustomData 包装交给源码，agg
 `kline_events`），供 Gate B、恢复和 Live 每日对照从日志重放，缺口按 aggTrade id（连续）经 REST
 `/fapi/v1/aggTrades` 补。
 
-本文接受前四条，**对第五条（把 aggTrades 正文记进日志）提出异议**（第 3 节）：测量表明 WebSocket、REST 和
-Binance 日归档逐 id 完全相同，正文记进每个运行的日志是同一事实的第二份，体量是今天日志的 4～170 倍；改为市场目录
-导入归档（今天 `market import-trades` 已经这样存），日志只记“源在何时收到了哪些 id”。
+本文接受前四条，**对第五条（把 aggTrades 正文记进日志）提出异议**（第 4.1 节）：测量表明 WebSocket、REST 和
+Binance 日归档逐 id 完全相同，正文记进每个运行的日志是同一事实的第二份，体量是今天日志的 4～170 倍；改为对账从
+Binance 日归档取（`/tmp` 工作副本，月份结束后由市场目录导入），日志只记例外（迟到的成交）。独立审阅（第 10 节）
+另找出两处挡路的事实：rc7 的 Sandbox 没有强平和保证金模型的配置（第 3.1 节，要所有者定），市场目录只导入已结束的
+月份（第 6 节）。
 
 ## 1. 第 0 步：测量（2026-12-13，只读）
 
@@ -47,6 +49,10 @@ Sandbox 是另一份 Rust 实现，上表的读码结论要在第 7 节 P0 原�
 今天 Paper 的 Sandbox（`engine/paper.py` `build_node`）用 `ACCOUNT_CONTRACT`：L1_MBP、`bar_execution=True`、
 默认成交模型、开流动性消耗；报价撮合那套（`bar_execution=False`、开强平、`StandardMarginModel`、关消耗，
 `engine/config.py` `execution_account`）只给回放用。`trade_execution` 没传，默认 True。
+rc7 的 `SandboxExecutionClientConfig`（安装包 `adapters/sandbox/__init__.pyi`）有 `trade_execution`、`bar_execution`、
+`book_type`、`fill_model`、`liquidity_consumption`，**没有** `liquidation_enabled` 和 `margin_model`：回放报价环境的
+原生强平和 `StandardMarginModel`（`engine/config.py` 约 184-190 行，`engine/run.py` 约 704-710 行）在 Sandbox 里
+配不出来（第 3.1 节）。
 
 仓库自己的实时数据：行情都来自 Nautilus 的 `BinanceDataClientFactory`（`engine/realtime.py`）；`kline_events`
 是仓库自己的 WebSocket 线程（`engine/kline_events.py`，因为 rc7 丢 `E`）；metrics 是 1 秒定时器上的 REST
@@ -104,7 +110,7 @@ USDT 永续。
 | WS `@aggTrade` 287 条 vs REST `fromId` 同 id | `p q f l T m` 0 处不同；WS 内 0 个 id 缺口 |
 | REST vs Binance 日归档（data.binance.vision，SOLUSDT 2026-12-12，247 680 行）随机 5 段共 5 000 行 | 0 处不同；归档 id 全天连续 |
 | 日归档发布时刻 | 2026-12-11 的文件 12-12 08:52 UTC，12-12 的文件 12-13 06:58 UTC：日末之后 7～9 小时 |
-| REST `fromId` 能回溯多远 | 约 1.5 天前的 id 能取；更早拒绝 `-4166 "Search window is restricted to recent 2 days only."` |
+| REST `fromId` 能回溯多远 | 约 1.5 天前的 id 能取；更早拒绝（Binance 说 2 天，下文按实测的 1.5 天算） `-4166 "Search window is restricted to recent 2 days only."` |
 | REST `aggTrades` 权重 | Binance 公布 20；`engine/rest_pace.py` 的 `WEIGHTS` 还没有它（按 1 计），实现时要加 |
 
 样本小（3 个合约 20 秒的 WS、一个合约一天的归档），第 7 节 P0 在 Demo 上做一天全量的对照。
@@ -119,12 +125,13 @@ USDT 永续。
 
 ## 2. 范围
 
-1. **执行方式跟随候选的研究回放**。候选最后一次研究回放是 `--execution quotes` 的，Paper 就用报价撮合；带
-   `--trade-ticks` 的，Paper 和 Live 就给源码送成交。`bars` 回放的候选 Paper 不变（不订 `@aggTrade`）。今天
-   `paper/runs.py` 的恢复检查写死 `--execution bars`、`config.execution` 写死 `paper-bars`，是同一缺口的一部分。
+1. **执行方式跟随候选的研究回放**。候选最后一次研究回放是 `--execution quotes` 的，Paper 就用报价撮合，并且给源码
+   送成交（回放的 `--trade-ticks` 只在报价环境里成立，`engine/run.py` 约 802 行；没订阅成交的源码收不到任何东西，
+   所以报价撮合的 Paper 一律供应成交，对账的重放一律加 `--trade-ticks`）。`bars` 回放的候选 Paper 不变（不订
+   `@aggTrade`）。今天 `paper/runs.py` 的恢复检查与 `replay/rerun.py` 写死 `--execution bars`、`config.execution`
+   写死 `paper-bars`，是同一缺口的一部分。
 2. **订阅哪些合约**：报价撮合的运行订阅**运行的全部合约**（与回放一致：回放的报价撮合要求每个合约都有 aggTrades，
-   `TRADES_MISSING`），不是只订源码订阅了成交的那几个。源码订阅了成交的合约才把成交交给源码（`SERVED["TradeTick"]`，
-   与回放相同）。不订运行之外的合约。
+   `TRADES_MISSING`），不是只订源码订阅了成交的那几个。不订运行之外的合约。
 3. **不用 `bookTicker`**：它让 Paper 的报价与 Gate B 重放里推断的报价不同，任何对账都会把差异记成成交差异。
    Live 的成交本来就来自真实场所，也不需要它。
 
@@ -137,120 +144,211 @@ Binance /market @aggTrade ──Nautilus BinanceDataClient──► TradeTick (d
                                         Recorder（已有的 Paper/Live 行情演员）
                           ├─ 按 a 检查连续：跳号 → 暂存该合约，REST fromId 补齐（第 5 节）
                           ├─ 逐笔推断（与 market.quotes 同一个函数）→ 报价变了：原生 QuoteTick，
-                          │     ts_event = ts_init = T，两侧数量 max_quantity → data.quotes.BINANCE.<sym>
-                          │     → Paper：Sandbox 报价撮合；Live：只给订阅了报价的源码
-                          ├─ 源码订阅了成交：CustomData(trade_data_type(iid), tick) → 源码
-                          └─ 每分钟一行 trade_ids（第 4 节）
+                          │     ts_event = ts_init = T，两侧数量 max_quantity，经 DataEngine.process 进缓存与
+                          │     data.quotes.BINANCE.<sym> → Paper：Sandbox 报价撮合；Live：只进缓存
+                          ├─ CustomData(trade_data_type(iid), tick) → 订阅了成交的源码
+                          └─ 迟到的成交：late_trade 行（第 4 节）
 ```
 
-- **用 Nautilus 的数据客户端，不自写 WebSocket**：Nautilus 已经订阅 `@aggTrade`、重连、重订；它丢的 `f`、`l`、`E`
-  实时用不到——推断只用 `m` 和价格，连续性只看 `a`；`f`、`l` 的检查在导入归档时做（`market import-trades`）。
-  `kline_events` 自写 socket 是因为它要的 `E` 被丢了，这里没有这种需要。
-- **次序**：同一毫秒内回放先送报价还是先送成交、跨合约怎样排，Paper 必须照回放的合并次序（`engine/run.py`
-  约 554 行和导出）来；P1 把它写成实时与回放共用的一处。
-- **包装**：复用 `engine/run.py` 的 `trade_data_type(iid)` 和按合约缓存的 DataType；`ts_init` 用收到时刻（这是
-  Nautilus 给的；源码按 `ts_event` 读）。
-- **Paper 的 Sandbox**：报价撮合的运行用回放的 `execution_account` 那套参数，再加 `trade_execution=False`；
-  K 线照旧送给源码，`bar_execution=False` 后不再撮合。
-- **Live**：成交只作信号，订单在真实场所成交；推断报价只交给订阅了报价的源码（回放给源码的也是推断报价），
-  不进任何撮合。Live 的数据节点本来就有 Nautilus Binance 数据客户端（`engine/live_node.py`），只多订阅成交。
+- **用 Nautilus 的数据客户端，不自写 WebSocket**：Nautilus 已经订阅 `@aggTrade`、重连、重订。它丢的 `E` 不需要
+  （迟到按收到时刻减 `T` 算）。它丢的 `f`、`l` 有一处要用：`aggtrades.follows` 只在 id 重复且 `T` 更晚、`f` 大于上一笔
+  的 `l` 时接受重复 id（`market/aggtrades.py` 约 72-80 行；归档里真有这种重复，SOLUSDT 2025-07-16）。实时只能看 `a`
+  和 `T`：同 id、`T` 更晚的当作新成交送入推断（与归档的合法重复一致），同 id 同 `T` 的当作 WS 重发丢掉；`f`、`l` 的
+  检查留给对账时导入归档。两者分歧时对账记 `failed`。推断只用 `m` 和价格，其余都不用。
+- **报价走 `DataEngine.process`**，不直接发消息总线：回放里源码能读 `cache.quote_tick`，实时也要让缓存里有同样的报价。
+  源码不能订阅报价（`subscribe_quote_ticks` 在三条路径都拒绝，`engine/strategy.py` 约 57-63 行），所以 Live 不向源码
+  “送”报价，只让缓存一致。演员这样注入的报价 Sandbox 收不收得到，P0 探测。
+- **包装**：复用 `engine/run.py` 的 `trade_data_type(iid)` 和按合约缓存的 DataType；`ts_init` 是收到时刻（Nautilus
+  给的；源码按 `ts_event` 读）。
+- **Live**：成交只作信号，订单在真实场所成交；推断报价只进缓存，不进任何撮合。Live 的数据节点本来就有 Nautilus
+  Binance 数据客户端（`engine/live_node.py`），只多订阅成交。
+
+### 3.1 Sandbox 配不出回放的报价账户（要所有者定）
+
+报价撮合的 Paper 用 `bar_execution=False`、`trade_execution=False`、L1 簿、回放的成交模型与手续费，`liquidity_consumption`
+照回放关掉。强平和 `StandardMarginModel` Sandbox 没有（第 1.1 节）：回放会强平的，Paper 不会；保证金按另一套算，
+回放拒绝的订单 Paper 可能接受，反之亦然。不另建强平或保证金引擎（AGENTS.md）。可选：
+
+- (A) 推荐：Paper 照常跑，对账新增原因 `liquidation`（重放出现强平，之后的差异都归它）和 `margin`（只有一侧因保证金
+  被拒），这两类差异不判分歧；Live 在真实场所有真实的强平，不受影响。代价：Paper 证不了强平附近的行为。
+- (B) 当作缺陷：报价撮合的候选在 Sandbox 支持之前不能进 Paper（新的拒绝），等 Nautilus 补上（要向 Nautilus 提
+  issue，一次一个，所有者批准）。
+- 先做 P0 探测：Sandbox 的默认保证金按杠杆算，与 `StandardMarginModel` 在本仓库的杠杆和费率下差多少。
+
+### 3.2 次序
+
+回放在同一 `ts_init` 上逐合约排：MARK、该合约这一毫秒的全部报价、全部成交，再到下一个合约；“成交触发的市价单按这一
+毫秒最后的报价成交”（`engine/run.py` 约 376-381、494-566 行）。分钟 K 线（`ts_init` = 分钟末）排在这一毫秒的成交
+之后。实时要做到同样的次序：
+
+1. **同一毫秒**：演员收到某合约 `T` 的成交时，先推断并注入报价，成交暂存；等该合约来了 `T' > T` 的成交，或墙钟过了
+   `T` 之后的一个小等待（暂定 50 ms，Demo 上按到达间隔定），才把 `T` 的成交按 id 依次交给源码。这样源码看到成交时，
+   簿上已是这一毫秒最后的报价。代价是成交信号晚最多一个等待。
+2. **分钟边界**：沿用已定的规则（`venue-klines-20261208.zh.md` 第 0 节：「桶边界上的次序以回放为准：Paper 和 Live
+   扣下其他事件，等 bar 到了再放」）：`T` 落在新分钟的成交与报价扣到上一分钟的 K 线交给源码之后再放。报价被扣，
+   Sandbox 撮合也跟着晚，次序与回放相同。
+3. **持有回调**：Paper 今天把源码的数据回调扣到下一次数据派发（`engine/paper.py` 约 27-34 行，`release_before`），
+   使 Sandbox 在 K 线上的成交先进缓存。报价撮合下，成交 k 的回调要在报价 k+1 进 Sandbox **之前**放出，否则回调里
+   下的单按报价 k+1 成交，回放按报价 k。P0 探测 `DataEngine.process` 注入的报价与 `release_before` 的先后；不成立
+   就由演员在注入下一笔报价前先放出持有的回调。
+4. **跨合约**：同一毫秒两个合约的到达次序不一定是回放的合约次序。不做排序缓冲，差异归 `late_trade` 或现有的
+   `consequence`。
+
+所以“完全一致”只对单个合约、按上面三条做到；对多合约在同一毫秒互相触发的源码，对账靠归因，不承诺逐字节一致。
 
 ## 4. 日志格式与需要所有者批准的字段
 
 ### 4.1 为什么不记成交正文
 
-- 同一事实只存一次：第 1.4 节表明 WS、REST、日归档逐 id 相同，市场目录已有 `agg_trade` 表（8 列源事实，
-  `docs/plans/aggtrades-source-import.zh.md`），与“存外部来源给出的原始数据，形态与 Paper、Live 收到的一致”
+- 同一事实只存一次：第 1.4 节表明 WS、REST、日归档逐 id 相同；市场目录已有 `agg_trade` 表（8 列源事实，
+  `aggtrades-source-import.zh.md`），与“存外部来源给出的原始数据，形态与 Paper、Live 收到的一致”
   （`venue-klines-20261208.zh.md` 第 0 节第 2 条）相合。
-- 体量：209 合约列式 0.3～0.6 GB/天/运行，三个并发运行三份；市场目录是一份，Paper 与 Live 共用。
-- 代价：Gate B 和 Live 每日对照要等日归档（日末后 7～9 小时，第 6 节）。归档迟迟不到、或与日志记的 id 对不上时，
-  对账记 `failed` 并写明原因，不判分歧。
+- 体量：209 合约列式 0.3～0.6 GB/天/运行，三个并发运行三份；归档只取一份，Paper 与 Live 共用。
+- 代价：Gate B 和 Live 每日对照要等日归档（日末后 7～9 小时，第 6 节）。归档迟迟不到、或与日志对不上时，对账记
+  `failed` 并写明原因，不判分歧。
 
-被否的备选：(a) 正文以列式按 UTC 日写进运行目录，对账从日志读——不等归档，但每运行多一份 0.3～0.6 GB/天，且仍需要
-下面的 id 行来说明“何时收到”；(b) JSONL 正文——7.8～14 GB/天，否。若所有者更看重不等归档，(a) 是退路，字段另审。
+被否的备选：(a) 正文以列式按 UTC 日写进运行目录，对账从日志读——不等归档，但每运行多一份 0.3～0.6 GB/天；
+(b) JSONL 正文——7.8～14 GB/天，否。若所有者更看重不等归档，(a) 是退路，字段另审。
 
 ### 4.2 新字段
 
-每一项都是 Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 里的行（同一函数写出，
-`engine.realtime.MarketRows`），不进研究账本、DoltHub 或 Git。每一项都要所有者单独批准（AGENTS.md）。
+Paper 日志 `events.jsonl` 与 Live 证据包 `evidence/market.jsonl` 的行由同一函数写出（`engine.realtime.MarketRows`），
+不进研究账本、DoltHub 或 Git。每一项都要所有者单独批准（AGENTS.md）。下表是按独立审阅（第 10 节）改过的版本。
 
 | # | 字段 | 消费者 | 独立事实 | 为何不能从已存数据推出 |
 |---|---|---|---|---|
-| F1 | `trade_ids` 行，每个 UTC 分钟末一行：`{wall_ns, last_ids: [[symbol, a], …]}`，只列这一分钟收到过成交的合约，`a` 是这一分钟交给推断的最后一个聚合 id | 对账：哪些成交在哪一分钟到了源（迟到的成交 → 原因 `late_trade`）；恢复：从每个合约最后一个 id 续接（第 5 节）；对账检查日志 id 与归档是否衔接 | 实时进程何时收到了哪些成交 | 归档只有成交时刻 `T`，没有收到时刻；只记摘要或计数定位不到 id。体量：209 个合约每分钟约 4 KB，约 6 MB/天，与 #5332 后的 `kline_events` 同量级 |
-| F2 | `trade_gap` 行：`{wall_ns, instrument_id, from_id, to_id, filled_ns}`，WS 跳号时写；`filled_ns` 为 REST 补齐时刻，补不到（超过 2 天）为 null | 对账：缺口窗口内的差异归为 `trade_gap`；补不到的缺口让当天对账记 `failed` | 实时流在哪一段漏了、何时补上 | F1 只能看出跳号，看不出补齐发生在何时、是否补到；Nautilus `socket` 行只记连接起落，不记 id |
-| F3 | `paper_run.config.execution` 新增取值 `paper-quotes`（已有键，今天只有 `paper-bars`） | `paper start`、恢复检查（今天写死 `--execution bars`）、`paper compare` 选执行方式、IDE | 这次 Paper 用哪种撮合 | 能从候选的研究回放推出启动时的选择，但恢复和对账必须用启动时的那个，候选以后再回放会变；与 `trial.purpose` 加取值同类：不加列，给已有键加一个值 |
-| F4 | `paper_run.config.trade_ticks`（布尔）与 Live 清单 `config.trade_ticks` | 运行器决定 `SERVED["TradeTick"]`；对账的重放是否加 `--trade-ticks` | 这次运行是否给源码送成交 | 同 F3：启动时的选择；回放回执 `counts.trade` 说的是候选那次回放，不是这次运行。可能可以并进 F3 的取值（`paper-quotes-trades`），请审阅者判断 |
+| F1 | `late_trade` 行：`{wall_ns, instrument_id, first_id, last_id}`，只在一批成交交给源码时比它的 `T` 晚过阈值才写（照 `late_aggregate` 的先例；阈值暂定 1 s，Demo 上按到达延迟的分布定）；REST 补齐的成交必然迟到，也由这一行记下 | `paper compare`、Gate B、`live compare` → `replay.comparison.attribute` 的新原因 `late_trade`：这些成交之后该合约的差异归它 | 实时进程交给源码的时刻晚于成交时刻 | 归档只有 `T`，没有收到时刻；Nautilus `socket` 行只记连接起落，不记 id；只记计数定位不到哪几笔 |
+| F2 | checkpoint 的记录器状态（`engine/paper_session.py` 约 700-707 行 `value["recorder"]`，与 `marks` 并列）加 `trade_ids`：每个合约在 cut 时最后**交给推断和源码**（不是最后收到）的一笔 `[a, T]`；还没成交过的合约没有条目，走冷启动 | Paper 恢复：从这里 REST 续接，不重送、不漏送；报价预热从这个 id 往前读 | 进程在 cut 时处理到哪一笔（取决于到达与处理，补缺时较新的成交被暂存） | 原生缓存不存行情（`save_market_data=False`），内存里的最后一笔是“收到”的不是“交出”的；记录器状态只有 `cut_ns`、`minute`、`marks`、`funding`、`protection`；`current.json` 只有哈希；日志没有逐笔行；按 `cut_ns` 从 REST 按时间取，同一毫秒多笔、未到的成交都会造成重送或漏送。存 `T` 是为重复 id（同 id 更晚的 `T`）分得清哪一次已交出 |
+| F3 | `paper_run.config.execution` 新增取值 `paper-quotes`（已有键，今天只有 `paper-bars`） | `paper start`、恢复检查、`paper compare`、Gate B 选执行方式；IDE | 这次 Paper 用哪种撮合 | 启动时的选择：`config` 存了 `candidate`，没存它跟随的那次回放（`paper/runs.py` 约 484、528 行），候选以后再回放会变；与 `trial.purpose` 加取值同类：不加列，给已有键加一个值 |
 
-第 1.2 节的价位前视不加字段：实时用运行条款的 `tick`（运行条款快照已存）；对账重放按归档算当天的 `increment`。两者
-只在当天超过 10% 成交不在 `tick` 网格上时不同，而且只影响被推开的那一侧。P1 统计已存 BTC/ETH/SOL 有多少天如此；
-若不是零，该天的差异由对账按 `increment != tick` 读时归为 `increment`，不存。
+初稿的 `trade_ids` 每分钟行（每分钟所有合约的最后 id）与 `trade_gap` 行，以及单独的 `trade_ticks` 布尔，按审阅
+去掉，理由见第 10 节第 F1、F2、F4 条。Live 清单不加字段：Live 的执行在真实场所，送不送成交跟随候选的执行方式，
+清单已存候选。
+
+第 1.2 节的价位前视不加字段：实时用运行条款的 `tick`（运行条款快照已存），对账重放按归档算当天的 `increment`。
+两者只在当天超过 10% 成交不在 `tick` 网格上时不同，而且只影响被推开的一侧。P1 统计已存 BTC/ETH/SOL 有多少天
+如此；该天的差异对账读时按 `increment != tick` 归为 `increment`，不存。上限：一个运行里这样的天多于运行天数的 1%，
+或者某一天被推开的报价超过 100 笔，就回到设计（考虑 bbo-v3 以条款 `tick` 为准，那是研究规则的改动，要单独评审）。
 
 ## 5. 恢复与补缺
 
+- **冷启动**：运行开始时每个合约还没有报价。回放从月初或前一天推起，开始时已经是热的。所以 Paper 启动也要预热：
+  从当前往前读 REST，直到两侧各有一笔成交，从那里推出状态。独立审阅核实了收敛：每侧各成交一次之后，`derive` 的
+  状态与起点无关（`market/quotes.py` 约 130-152 行）。P1 在已存的 BTC/ETH/SOL 上逐日证明（任取起点重推，与批处理
+  的状态逐笔相同）。
 - **跳号**：`a` 大于上一个 id 加一。该合约后续成交暂存，后台按 `fromId = 上一个 id + 1`、`limit=1000` 循环读 REST
-  直到接上，按 id 依次送入推断、再送给源码（源码晚收到，但收到的序列与回放相同），写 F2。REST 权重 20，经
-  `engine/rest_pace.py` 与 K 线、资金费、账户读共享每分钟 2 400 的预算。估计：209 个合约断线 10 秒约 8 000 条、每个
-  合约至少一次请求，约 4 200 权重，约两分钟补完；期间其他合约照常。
-- **超过 2 天**（REST `-4166`）：补不到，写 `filled_ns = null`；推断状态从下一条成交重新开始（与回放跨缺口一样是
-  拒绝点，Paper 不停），当天对账记 `failed`。
-- **重启恢复**：Paper 恢复把日志截回 checkpoint（`engine/paper_checkpoint.py`），从最后一行 F1 取每个合约的 id，
-  REST 续接；推断状态（bid、ask）不在 checkpoint 里，从最后一个 id 往前再读一段，直到两侧各有一笔成交，从那里
-  重推。读码判断：bbo-v2 的状态只由每侧最近一笔成交及其后的推开决定，往前读到两侧都成交过之后的状态与从月初推起的
-  相同；P1 在已存的 BTC/ETH/SOL 上逐日证明（任取起点重推，与批处理的状态逐笔相同）。证明不成立，就要把状态写进
-  checkpoint，那是一个新字段，另审。
+  直到接上，按 id 依次送入推断、再交给源码（源码收到的序列与回放相同，只是晚），写 F1。REST 权重 20，经
+  `engine/rest_pace.py` 与 K 线、资金费、账户读共享每分钟 2 400 的预算（要把 `/fapi/v1/aggTrades` 加进 `WEIGHTS`）。
+  估计：209 个合约断线 10 秒约 8 000 条、每个合约至少一次请求，约 4 200 权重，约两分钟补完；期间其他合约照常。
+- **补不到**（超过约 1.5 天，REST `-4166`）：重放跨不过这样的缺口，Paper 停止并拒绝 `TRADES_UNRECOVERABLE`（新拒绝码，
+  不是存储字段）。运行中的进程只会在连续断线 1.5 天以上时遇到。
+- **重启恢复**：Paper 恢复把日志截回 checkpoint（`engine/paper_checkpoint.py`），从 F2 的 `[a, T]` 用 REST 续接，推断状态
+  按冷启动的办法重建，但从 F2 的 id 往前读（不是从当前往前），这样续接点的报价与回放相同。停机期间的成交怎样进 Sandbox（里面有恢复出来的挂单），照今天恢复对补回 K 线的处理（
+  `engine/paper_session.py` 约 391-430 行）做，对账按已有的 `segment` 切分；P2 写清并用回环测试锁住。
 - **安静的合约**：长时间没成交不是缺口；跳号只在下一笔到达时发现，那时先补齐再处理这一笔。
 
 ## 6. Gate B、`paper compare` 与 Live 每日对照
 
-- 重放侧照研究回放：`--execution quotes`（F4 为真再加 `--trade-ticks`），数据来自市场目录。Paper 的合约要先导入
-  aggTrades：`market follow` 跟随正在运行的报价撮合 Paper 和 Live 的合约，导入每天的归档（今天市场目录只有
-  BTC/ETH/SOL）。
-- 触发：Gate B 今天在 `D + 15 min` 比（`paper-parity-gates-20261207.zh.md`）。报价撮合的运行改为“D 之前最后一天的
-  归档已导入”之后再比（约 `D + 9 h`）；指数节奏（第 1、2、4、8……日）下只是同一天晚几个小时。等待超过 24 小时记
-  `failed`。
-- 对账先核对：归档在 `[运行开始, until)` 的 id 与日志 F1 的范围衔接，F2 的缺口都在里面；对不上记 `failed`
-  （不是分歧：说明来源不一致，不能判断）。
-- 新的差异原因 `late_trade`（F1：成交到达分钟晚于 `T` 所在分钟一分钟以上）、`trade_gap`（F2）、`increment`
-  （第 4.2 节）进入 `replay.comparison.attribute`，其余判定（`replay.rerun.divergence`）不变。
-- 成本：重放要逐笔回放。#5082 的 Live 每日对照已经随运行天数线性增长（209 合约 30 天 1149 MiB）；加上每天
-  38～70M 条成交，时长和内存都会大幅增加，未测。所以分阶段（第 7 节）先只开 BTC/ETH/SOL，P3 测 3 合约一天、30 天
-  的对账时长与峰值，再决定能开多大的池。
+- **数据从哪来**：市场目录只导入已结束的月份（`market/store.py` `closed_month`，开放月份拒绝 `MONTH_INVALID`；
+  `market/aggtrades.py` 每个合约月一个文件，写后不改；`market follow` 也按整月）。所以月内的对账不能读市场目录。
+  办法：对账自己下载 Binance 日归档（data.binance.vision 的 `aggTrades` 日 zip 及其 `.CHECKSUM`），经同一套解码与
+  检查（`market/aggtrades.py`）放进控制器的临时目录，作为工作副本给导出读；各运行共用，月份结束、市场目录导入了
+  那个月之后删掉。不改市场目录的存储规则（那是另一份评审）。Paper 启动时的恢复检查（`paper/runs.py` 约 400-405 行，
+  重放市场的最后两天）同样读这个缓存。
+- **导出**：今天 `market.export` 只读市场目录的文件；P3 让它也能读这个缓存里的日文件（同一列、同一编码）。
+- 重放侧照研究回放：`--execution quotes --trade-ticks`。
+- **触发**：Gate B 今天在 `D + 15 min` 比（`paper-parity-gates-20261207.zh.md`）。报价撮合的运行改为“D 之前最后一天
+  的归档已取到”之后再比（约 `D + 9 h`）；指数节奏下只是同一天晚几个小时。等待超过 24 小时记 `failed`。
+- 对账先核对：归档 id 连续（导入检查已做）；实时按 `a` 与 `T` 接受的重复与归档按 `f`、`l` 接受的一致，否则 `failed`。
+- 新原因 `late_trade`（F1）、`increment`（第 4.2 节）、`liquidation` 与 `margin`（第 3.1 节，若所有者选 (A)）进入
+  `replay.comparison.attribute`；判定（`replay.rerun.divergence`）不变。
+- **成本**：每次 Gate B 从运行开始重放（`paper-parity-gates` 第 88 行附近），并从月初推断报价，每个合约最高约
+  740 MiB（第 1.3 节）。#5082 的 Live 每日对照已经随运行天数线性增长（209 合约 30 天 1149 MiB）；再加每天
+  38～70M 条成交，时长和内存都会大幅增加，未测。所以分阶段（第 7 节）先只开 BTC/ETH/SOL，P3 测 3 合约一天、
+  30 天的对账时长与峰值，再决定能开多大的池。
 - Live 每日对照（`live/daily.py`，#5082）走同一个比较；Live 的成交是真实场所的，成交差异照旧由已有原因解释。
 
 ## 7. 分阶段与验收
 
 | 阶段 | 做什么 | 验收 |
 |---|---|---|
-| P0 原生探测（rc7，不改产品） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 演员发布的原生 QuoteTick 进 Sandbox，市价单按推断的 ask 成交；③ `subscribe_trades` 3 个合约跑通；④ 1 000 条/秒时演员的 CPU；⑤ Demo 上一天全量 WS vs 归档逐 id 对照 | 每项有可重跑的探测脚本和结果，记在本文；①②任一不成立就回到设计 |
-| P1 抽出逐笔推断 | 把 `market.quotes` 的内层循环抽成实时与批处理共用的函数；把报价与成交的合并次序写成一处；统计 `increment != tick` 的天数 | 行为不变：`engine/README.md` 的配对原生回放，报价撮合加成交的研究回放前后逐字节相同 |
-| P2 Paper | 执行方式跟随候选（F3、F4）；订阅与推断；F1、F2；REST 补缺；回环场所加 `@aggTrade` 推送与 `/fapi/v1/aggTrades`（`tests/live_loopback/venue.py` 已有 `@kline_1m` 推送的同样形状） | 回环故障测试：断线、跳号补齐、超过 2 天补不到、重复 id、重启续接、慢合约；全量测试通过 |
-| P3 对账 | `market follow` 跟随 Paper 合约；Gate B 与 `paper compare` 走报价撮合重放；三个新原因 | **配对原生回放**：一个跨至少两个 UTC 日边界的 3 合约 Paper 运行，用归档重放必须复现 Paper 的决策与成交（Gate B `agrees`，无 `unexplained` 组），差异只来自已登记的原因；测对账时长与峰值内存 |
+| P0 原生探测（rc7，不改产品） | ① Sandbox `trade_execution=False` 时 TradeTick 不动簿；② 演员经 `DataEngine.process` 注入的 QuoteTick 进 Sandbox 和缓存，市价单按推断的 ask 成交；③ 注入的报价与 `release_before` 的先后（第 3.2 节第 3 条）；④ Sandbox 默认保证金与 `StandardMarginModel` 的差（第 3.1 节）；⑤ `subscribe_trades` 3 个合约跑通，1 000 条/秒时演员的 CPU；⑥ Demo 上一天全量 WS vs 归档逐 id 对照，含重复 id | 每项有可重跑的探测脚本和结果，记在本文；①②③任一不成立就回到设计 |
+| P1 抽出逐笔推断 | 把 `market.quotes` 的内层循环抽成实时与批处理共用的函数；统计 `increment != tick` 的天数；证明任意起点的收敛 | 行为不变：`engine/README.md` 的配对原生回放，报价撮合加成交的研究回放前后逐字节相同 |
+| P2 Paper | 执行方式跟随候选（F3）；订阅、推断、次序（第 3.2 节）；F1、F2；REST 补缺；回环场所加 `@aggTrade` 推送与 `/fapi/v1/aggTrades`（`tests/live_loopback/venue.py` 已有 `@kline_1m` 推送的同样形状） | 回环故障测试：断线、跳号补齐、补不到、重复 id、重启续接、冷启动、安静合约。**回环精确一致测试**：回环场所按实时速度推送一天的归档，确定性的单合约源码，Paper 的决策与成交必须与同一归档的回放逐字节相同——把设计缺口和网络噪声分开 |
+| P3 对账 | 归档缓存与导出读缓存；Gate B、恢复检查与 `paper compare` 走报价撮合重放；新原因 | **配对原生回放**：一个跨至少两个 UTC 日边界的 3 合约 Paper 运行（真实 Binance），用归档重放复现 Paper 的决策与成交（Gate B `agrees`，无 `unexplained` 组），差异只来自已登记的原因；测对账时长与峰值内存 |
 | P4 Live 与 Demo | Live 订阅与送成交；Live 每日对照 | Demo 试跑至少两个日边界（Demo 不是 Live 与回放一致的证据，AGENTS.md）；回环场所跑 Live 的断线与补缺；真实账户运行由所有者本人启动 |
 | P5 放大 | 按 P3 测得的对账成本定池的上限，再开大池 | 一次 209 合约（或测得的上限）Paper 运行的对账在控制器内存内完成 |
 
-每个阶段一个 PR，基于 `main`。日志多了新行是破坏性的 Paper 日志变更，按 #5334 不进同一版本线的小版本。
+每个阶段一个 PR，基于 `main`。日志多了新行、checkpoint 多了键是破坏性的 Paper 变更，按 #5334 不进同一版本线的小版本。
 
 ## 8. 规模与风险
 
-- 带宽：3 合约约 +0.75 GB/天，209 合约约 +7.8 GB/天，接近今天每运行的总量翻倍；VPS 流量配额要算进去。
-- 运行器内存：实时推断可以忽略，但 Nautilus 把每条成交过一次消息总线、Python 演员每秒处理约 440～800 条（209
-  合约），CPU 未测（P0 ④）。`runner_memory` 的每合约 8 MiB 不一定够，P2 测。
-- 对账成本是最大的未知数（第 6 节），可能把大池的 Gate B 推出控制器上限；那时大池先只做 K 线撮合，不是本设计能
-  解决的。
+- 带宽：3 合约约 +0.75 GB/天，209 合约约 +7.8 GB/天，接近今天每运行的总量翻倍；VPS 流量配额要算进去。对账下载
+  归档：209 合约约 0.3～0.6 GB/天（zip 更大，按 SOL 一天 3.4 MB 的 zip 对 2.4 MB 的 Parquet 估约 1.4 倍）。
+- 磁盘：归档缓存一个月 209 合约约 9～18 GB，月末导入市场目录后，市场目录同样每月多 9～18 GB（一年约 110～220 GB）。
+  这与被否的备选 (a) 一个运行的量相同，只是只付一次。
+- 运行器：实时推断的内存可以忽略；Nautilus 每条成交过一次消息总线、Python 演员每秒处理约 440～800 条（209 合约），
+  CPU 未测（P0 ⑤）。`runner_memory` 的每合约 8 MiB 不一定够，P2 测。
+- 对账成本是最大的未知数（第 6 节），可能把大池的 Gate B 推出控制器上限；那时大池先只做 K 线撮合。
+- Sandbox 没有强平与保证金模型（第 3.1 节）。
 - 来源一致性的样本小（第 1.4 节）；不一致时对账 `failed`，不会误判为一致。
-- 价位前视（第 4.2 节）：极少数日子推开的一侧差一个价位以内。
-- 次序：Paper 按到达处理，回放按 `T`；跨合约到达次序与 `T` 次序不同时，源码看到的交错不同。与今天 K 线迟到的处理
-  一样靠归因（`late_trade`），不做回放里的延迟模拟。
+- 价位前视（第 4.2 节）：极少数日子推开的一侧差一个价位以内，有上限。
+- 次序（第 3.2 节）：单合约可以做到与回放相同，代价是成交信号最多晚一个等待；多合约同一毫秒的交错靠归因。
 
 ## 9. 不做什么
 
 - 不用 `bookTicker`、不用 Binance 深度做撮合（L1 推断与回放一致是本设计的目的）。
-- 不自写成交 WebSocket，不另建撮合、账本或数据引擎；不用 Nautilus `StreamingConfig`（rc7 的自定义类型无法写入，
-  `paper-trading-design.zh.md` 第 6.3 节）。
+- 不自写成交 WebSocket，不另建撮合、强平、保证金、账本或数据引擎；不用 Nautilus `StreamingConfig`（rc7 的自定义
+  类型无法写入，`paper-trading-design.zh.md` 第 6.3 节）。
 - 不把成交正文记进日志（第 4.1 节；备选 (a) 留给所有者）。
-- 不改研究侧的回放、规则 bbo-v2 或任何门槛；不改 `kline_events`。
-- 不让 K 线撮合的 Paper 订阅成交。
+- 不改市场目录“只导入已结束月份”的规则，不改研究侧的回放、规则 bbo-v2 或任何门槛；不改 `kline_events`。
+- 不让 K 线撮合的 Paper 订阅成交；不向源码开放报价订阅。
 
 ## 10. 独立审阅
 
-（待填：审阅者只拿到本文和仓库。）
+2026-12-13，一个独立子代理只拿到本文初稿和仓库，只读核对。它没有 rc7 的 Rust 源码，只核对了安装包的 `.pyi` 和
+仓库代码。下面是它的发现和本文的处理；两条挡路的事实由本会话再读代码确认过。
+
+| # | 级别 | 发现 | 处理 |
+|---|---|---|---|
+| 1 | 挡路 | 市场目录只导入已结束的月份（`market/store.py` `closed_month`），“`market follow` 导入每天的归档、D+9 h 比”做不到；Paper 启动的恢复检查也重放最后两天 | 采纳：对账自取日归档进 `/tmp` 缓存，导出读缓存（第 6 节）；不改存储规则 |
+| 2 | 挡路 | rc7 `SandboxExecutionClientConfig` 没有 `liquidation_enabled`、`margin_model`，初稿“用回放的 `execution_account`”不成立 | 采纳：第 3.1 节，三个选项，所有者定；P0 ④ |
+| 3 | 重要 | 回放同一毫秒先报价后成交、K 线在这一毫秒的成交之后；实时不知道一毫秒何时结束 | 采纳：第 3.2 节第 1、2 条，带等待上限；不再承诺多合约逐字节一致 |
+| 4 | 重要 | Paper 持有回调到下一次派发（`release_before`），报价 k+1 先进 Sandbox 会让成交 k 触发的单按 k+1 成交 | 采纳：第 3.2 节第 3 条，P0 ③ |
+| 5 | 重要 | 源码在三条路径都不能订阅报价；初稿说 Live 把报价“交给订阅了报价的源码”是错的；要紧的是缓存 | 采纳：报价经 `DataEngine.process` 进缓存，Live 只进缓存（第 3 节） |
+| 6 | 重要 | 重复 id 的规则要 `f`、`l`，Nautilus 丢了 | 采纳：实时按 `a` 与 `T`，对账核对与归档一致（第 3 节） |
+| 7 | 重要 | 冷启动没有预热；回放开始时是热的 | 采纳：启动也往前读 REST 预热（第 5 节）。审阅者核实了收敛的说法 |
+| 8 | 重要 | 重启续接的语义没写；按每分钟最后 id 续接会重送 cut 到分钟末之间的成交；REST 回溯初稿写 2 天、实测 1.5 天 | 采纳：id 进 checkpoint（F2），停机期间的成交照补回 K 线的处理（第 5 节）；统一按 1.5 天 |
+| 9 | 次要 | 没算市场目录的体量；每次 Gate B 从月初推断报价 | 采纳：第 6、8 节 |
+| 10 | 次要 | Demo 之前缺一个回环精确一致测试，好把设计缺口和网络噪声分开 | 采纳：P2 验收 |
+| 11 | 次要 | 价位前视的统计要有上限 | 采纳：第 4.2 节 |
+
+审阅者对“不记成交正文”的结论：成立，WS、REST 与归档是同一事实，按 AGENTS.md 只存一次；前提是第 1 条解决、第 9 条
+的体量写明。备选 (a) 只作退路。
+
+逐字段（AGENTS.md：消费者、独立事实、为何已有数据表达不了）：
+
+- **F1（初稿的每分钟 `trade_ids` 行）**：加，但缩小。到达时刻是归档没有的独立事实，消费者是迟到归因；照
+  `late_aggregate` 的先例只在迟到过阈值时写；恢复用的 id 应该在 checkpoint 的 cut 里，分钟末的行是错的来源。→ 本文
+  改为 `late_trade` 行（F1）加 checkpoint 键（F2）。
+- **F2（初稿的 `trade_gap` 行）**：并入 F1。补齐的缺口让成交迟到，缩小后的 F1 已经记下；补不到的缺口只在停机超过
+  约 1.5 天时出现，重放跨不过去，应当是恢复时的拒绝（停止，不加字段）。→ 去掉，改为 `TRADES_UNRECOVERABLE`。
+- **F3（`config.execution` 取值 `paper-quotes`）**：加。启动时的选择推不出来，`config` 存了 `candidate`，没存跟随的
+  那次回放，候选以后可以再回放；同时去掉写死的 `--execution bars`（`paper/runs.py` 约 405、528 行，`replay/rerun.py`
+  约 232 行）。
+- **F4（`trade_ticks` 布尔）**：不加。`--trade-ticks` 要求报价环境（`engine/run.py` 约 802 行），报价撮合的运行反正订阅
+  全部合约的 aggTrades；报价撮合时一律供应成交，没订阅的源码看不到任何东西。单独的布尔还允许“K 线撮合加成交”这种
+  无效组合。→ 去掉。
+
+F2（checkpoint 的 `trade_ids`）是按审阅新提的形状，另一个独立子代理单独审过（2026-12-13，只读）：**加**。
+消费者真实（恢复续接，P2 回环“重启续接”测试锁住）；记的是进程交出到哪一笔，归档和 REST 事后给不回；已有数据表达
+不了（理由见第 4.2 节 F2 行，审阅者探测 rc7 默认 `save_market_data=False`）。它改了三处，都已采纳：放在记录器状态
+`value["recorder"]`，不放 `current.json`（那里只放哈希）；记“交出”的不是“收到”的；存 `[a, T]` 而不只 `a`，因为
+重复 id 时只有 id 分不清哪一次已交出；报价预热从这个 id 往前读。批准后在 `stored-fields.zh.md`“Paper 库与 Paper
+日志”加一行。
+
+## 11. 要所有者定的事
+
+1. 第 3.1 节：Sandbox 没有强平与保证金模型时，选 (A) 归因、(B) 当作缺陷挡住，还是别的。
+2. 第 4.2 节三个字段 F1 `late_trade` 行、F2 记录器状态 `trade_ids`、F3 `config.execution` 取值 `paper-quotes`，逐项批准。
+3. 第 4.1 节：不记成交正文、对账等日归档（约 D+9 h）；还是要备选 (a)。
