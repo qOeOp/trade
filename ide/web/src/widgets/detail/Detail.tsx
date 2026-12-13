@@ -76,12 +76,14 @@ function VersionDetail({ c, targets, versions = [], loading = false }: { c: Cand
                 <tr key={i} className="border-b border-line align-top last:border-0">
                   <td className="py-1 pr-2">{named
                     ? <Tip content={<span className="font-mono">{p.measure}</span>}><span>{named.measure}{named.slice && <span className="text-fg-faint"> · {named.slice}</span>}</span></Tip>
+                    : p.direction === "unchanged" ? <Tip content="Held only when the version's position cycles equal the control's"><span>Same cycles as the control</span></Tip>
                     : <Missing />}
                     {!loading && p.reason && <span title={p.reason} className="line-clamp-2 text-small text-fg-faint">{p.reason}</span>}</td>
                   <td className="py-1 pr-2 text-fg-muted">
                     {loading ? <Skeleton className="w-8" />
                       : p.direction === "up" ? <span className="inline-flex items-center gap-1"><Icon name="arrow-up" size={12} />Up</span>
                       : p.direction === "down" ? <span className="inline-flex items-center gap-1"><Icon name="arrow-down" size={12} />Down</span>
+                      : p.direction === "unchanged" ? "Unchanged"
                       : p.direction ?? <Missing />}
                   </td>
                   <td className={`whitespace-nowrap py-1 text-right ${cls}`}>{loading ? <Skeleton className="w-10" /> : label}</td>
