@@ -1,6 +1,6 @@
 ---
 name: research-sources
-description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project or repository.
+description: Searches and reads sources outside this repository - scholarly and working papers (OpenAlex, Crossref, Semantic Scholar), economic series (FRED/ALFRED), positioning in regulated crypto futures (CFTC Commitments of Traders) and third-party crypto derivatives data (Coinalyze, CryptoHFTData). Use before stating what prior work found or that none exists, when taking a hypothesis, method or parameter from the literature, before using external data in research, and when asked what to take from an outside project, repository or post.
 ---
 
 # Research sources
@@ -8,7 +8,7 @@ description: Searches and reads sources outside this repository - scholarly and 
 Call the official APIs with `curl` and cut every response with `jq` before reading it. Endpoints,
 limits and known failures: [papers.md](references/papers.md) for papers,
 [data.md](references/data.md) for economic, positioning and crypto derivatives data; [projects.md](references/projects.md)
-for taking ideas from an outside project (repository, its docs and cited papers).
+for taking ideas from outside work (a repository, a post or a video).
 
 ## Keys
 
@@ -42,7 +42,8 @@ Without a key, call each source keyless where it allows that (the references say
 | Secondary accounts of a method | Web search, only after the indexes; step 4 |
 | Economic, rate and liquidity series | FRED, with the vintage known at the date being studied |
 | Positioning in regulated crypto futures | CFTC Commitments of Traders |
-| Liquidations, open interest or funding of crypto venues the market lacks | Coinalyze (aggregates), CryptoHFTData (events): analysis in `/tmp` only, never a replay input; data.md says what may be kept |
+| Liquidations, open interest or funding of crypto venues the market lacks | Coinalyze (aggregates), CryptoHFTData (events); data.md says how they may be used |
+| What a video says or shows | `video-evidence` |
 
 ## Search
 
@@ -57,7 +58,8 @@ Without a key, call each source keyless where it allows that (the references say
 3. Merge results into works, keeping every source and ID a record came from. One work can carry
    several DOIs (preprint, working-paper series, journal) and slightly different titles: group by
    first author, title and abstract, and by linked IDs ([papers.md](references/papers.md)); an
-   `10.48550/arxiv.` DOI is an arXiv ID. Cite the published version and list the others.
+   `10.48550/arxiv.` DOI is an arXiv ID. Cite the published version by DOI or arXiv ID and list the
+   others.
 
 ## Read
 
@@ -85,4 +87,3 @@ Without a key, call each source keyless where it allows that (the references say
    source. Record each source's version or retrieval date; only a version visible before the
    registration is prior support. Material found after the replay goes into a new dated evidence
    bundle; the original registration and its classification stay unchanged.
-8. Cite papers by DOI or arXiv ID.
