@@ -8,9 +8,9 @@ running, cut short and at a limit.
 ## Correctness
 
 - **results** [market]: a read-only invariant scan over every contract of the active market.
-- **flow** [single pool quotes metrics trades]: research end to end on a temporary ledger and market,
+- **flow** [single pool quotes metrics trades recovery daily]: research end to end on a temporary ledger and market,
   `line select` to `line close` (also on quote execution and a strategy reading metrics), then Paper and `paper compare` (a pool candidate also started on its last replay's contracts and on
-  `--universe pool`), then Live's research-side refusals, short windows, no credential and no run.
+  `--universe pool`; a start whose simulated recovery runs; a running run past a UTC day boundary), then Live's research-side refusals, short windows, no credential and no run.
 - **parity** [any]: one market history through replay, Paper and Live's adapter fakes.
 - **research** [any]: noise, a true edge and a leaking strategy through the tests and verdicts; each line's history
   read through the product's read commands, never ad hoc SQL. Then what research produced, from scratch clones of the
@@ -63,8 +63,8 @@ running, cut short and at a limit.
 
 ## Use
 
-- **pages** [empty records offline reload]: each IDE page in a real browser on its own
-  `ide/ide.py serve`, never the user's; the artifact is the drawn text. A wrong address can silently
+- **pages** [empty records offline reload setup host]: each IDE page in a real browser on its own
+  `ide/ide.py serve` (also on a first start, `--setup`, and as the release host serves it, `--execution-plane`), never the user's; the artifact is the drawn text. A wrong address can silently
   draw the first page with status 200, so check which page was drawn; judge at realistic density.
 - **usability** [any]: keyboard, contrast, narrow screens, and a reader without context deciding
   from what is shown.
