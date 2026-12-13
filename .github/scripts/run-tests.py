@@ -16,7 +16,7 @@ import sys
 import time
 
 # Modules that each take most of the step on their own start first, slowest first (as measured on main's quality run),
-# so none of them begins late and finishes last, and dealing them in turn alternates them between the parts; a Live
+# so none of them begins late and finishes last, and dealing them back and forth spreads them across the parts; a Live
 # loopback module not named here still starts before every other module. The "Slowest modules" table at the end of a
 # run shows when this list needs changing.
 FIRST = (
@@ -99,13 +99,19 @@ def order(name: str) -> tuple[int, int]:
     return (1 if name.startswith("tests.live_loopback.") else 2), 0
 
 
+def part(names: list[str], k: int, n: int) -> list[str]:
+    """The K-th of N parts, dealt back and forth (1..N, N..1, ...) from the slowest-first order: dealing in turn
+    would give part 1 the slower module of every round."""
+    return [name for index, name in enumerate(names)
+            if (index % n if index // n % 2 == 0 else n - 1 - index % n) == k - 1]
+
+
 def main() -> None:
     k, n, strict = arguments(sys.argv[1:])
     names = sorted(modules(Path("tests")), key=order)
     if not names:
         raise SystemExit("no test modules found under tests/")
-    # Dealt in turn from the slowest-first order, so FIRST's long modules alternate between the parts.
-    names = names[k - 1::n]
+    names = part(names, k, n)
     if not names:
         raise SystemExit(f"part {k} of {n} holds no test module")
     workers = os.process_cpu_count() or 1

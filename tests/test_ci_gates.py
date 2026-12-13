@@ -252,6 +252,16 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn("      - uses: ./.github/actions/gate\n        with:\n          needs: ${{ toJSON(needs) }}\n"
                               + (f"          always: {always}\n" if always else ""), gate)
 
+    def test_the_parts_hold_every_module_once_and_spread_the_slowest(self):
+        spec = importlib.util.spec_from_file_location("run_tests", ROOT / ".github/scripts/run-tests.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        names = [f"m{index}" for index in range(7)]
+        for n in (1, 2, 3):
+            parts = [module.part(names, k, n) for k in range(1, n + 1)]
+            self.assertEqual(sorted(itertools.chain(*parts)), names, n)
+        self.assertEqual(module.part(names, 1, 2), ["m0", "m3", "m4"], "the slowest pair's slower module goes to part 1 only once")
+
     def test_each_test_quality_leaves_to_a_workflow_runs_there_when_its_imports_change(self):
         spec = importlib.util.spec_from_file_location("ci_paths", SELECTOR)
         module = importlib.util.module_from_spec(spec)
