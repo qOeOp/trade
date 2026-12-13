@@ -32,7 +32,7 @@ def egress_argv(manifest: dict) -> list[str]:
 def docker(*argv: str, timeout: float = 60) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["docker", *argv], capture_output=True, text=True, check=False, timeout=timeout,
-                              env={key: os.environ[key] for key in container.DOCKER_ENV if key in os.environ})
+                              env=container.docker_env())
     except subprocess.TimeoutExpired as exc:
         raise state.fail("LIVE_DOCKER_UNAVAILABLE", "Docker did not answer; account custody remains unresolved") from exc
     except OSError as exc:
