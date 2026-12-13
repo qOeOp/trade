@@ -209,6 +209,16 @@ class Scheduling(unittest.TestCase):
         self.check(D + DAY + parity.WAIT_NS)
         self.assertEqual(len(self.calls), 1, "compared once memory allows")
 
+    def test_a_wait_counts_at_each_day_boundary_between_comparison_days(self):
+        """#5367 change check: a run left waiting on day 4 is marked uncompared on day 5, not day 8."""
+        for day in (1, 2):
+            self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED - 1, "room": NEED}):
+            for day in (4, 5, 5, 6):
+                self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        found = self.gate.of(3)
+        self.assertEqual((found["state"], found["boundary_ns"], found["failures"]), ("waiting", D + 3 * DAY, 2))
+
     def test_a_comparison_paper_cannot_hold_with_every_run_stopped_fails_at_once(self):
         """#5236: not left waiting for memory that never comes, nor started to be killed."""
         with mock.patch.object(parity.runs, "memory_state", return_value={"free": NEED, "room": NEED - 1}):

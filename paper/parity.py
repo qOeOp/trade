@@ -142,7 +142,8 @@ class Gate:
         """Start a running run's comparison for its due boundary, unless one ran for it (a failure: within RETRY_SECONDS), another runs or the run already diverged (a later
         comparison starts from the same beginning: it stays diverged). It waits while the Paper memory a new run
         could take is below need_mib, and fails at once when even Paper's room with every run stopped is (a failure:
-        tried again within RETRY_SECONDS); a boundary still waiting when the next due one comes counts as a failure."""
+        tried again within RETRY_SECONDS); a boundary still waiting at each later UTC day boundary counts as a failure,
+        as it did when every day was compared (a restart's read-back counts from its due boundary)."""
         now = time.time_ns() if now is None else now
         start = (run.get("readings") or {}).get("input_start_ns")
         if type(start) is not int:
@@ -152,7 +153,9 @@ class Gate:
             return
         paper_id = run["paper_id"]
         known = self.of(paper_id)
-        failures = known.get("failures", 0) + (known["state"] == "waiting" and known["boundary_ns"] < boundary)
+        day = (now - WAIT_NS) // DAY_NS * DAY_NS  # a wait counts once for each UTC day boundary it passes
+        failures = known.get("failures", 0) + (known["state"] == "waiting" and
+                                               known.get("day_ns", known["boundary_ns"]) < day)
         if known["state"] == "diverged" or known.get("boundary_ns") == boundary and (
                 known["state"] in ("comparing", "agrees") or known["state"] == "failed" and
                 time.time() - known.get("at", 0) < RETRY_SECONDS):
@@ -170,7 +173,7 @@ class Gate:
                                                f"{state['room']} MiB with every run stopped"})
                 return
             if free < need:
-                self.keep(paper_id, {"state": "waiting", "boundary_ns": boundary, "at": time.time(),
+                self.keep(paper_id, {"state": "waiting", "boundary_ns": boundary, "day_ns": day, "at": time.time(),
                                      "failures": failures,
                                      "reason": f"{free} MiB of Paper memory is free; the comparison waits for {need} MiB"})
                 return

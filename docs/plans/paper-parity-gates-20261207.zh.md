@@ -36,7 +36,7 @@
 还有三条规则：
 
 - 一旦 `diverged`，这个运行不再对账。每次对账都从运行开始比起，结果只会一直是分歧；不再对账也省下成本。
-- 下一个比对边界到来时上一个还在 `waiting`，记一次失败。
+- 一个边界还在 `waiting` 时，每过一个 UTC 日边界记一次失败（与逐日对账时一样，不等到下一个比对日）。
 - 对账期间运行恢复过（`launches.jsonl` 多了一行），这次结果作废、记为失败，因为恢复会把日志截回 checkpoint（`engine/paper_checkpoint.py`）。
 
 **命令**：`paper compare --paper-id N --preliminary --until T`，对未封存的运行生效。
