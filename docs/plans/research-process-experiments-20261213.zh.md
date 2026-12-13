@@ -1,4 +1,4 @@
-# 5 条研究流程预注册实验记录（#5352，2026-12-13）
+# 8 条研究流程预注册实验记录（#5352，2026-12-13）
 
 关联议题：[#5352](https://github.com/qOeOp/trade/issues/5352)（`0.8.0` 研究流程候选条目逐条检验）。
 状态：**仅记录实验与结论，暂不修改技能或产品代码**。
@@ -11,12 +11,13 @@
 - 2026-12-13：「继续第四条」（第 4 条 ML4T $\tau_{\text{int}} / N_{\text{eff}}$）
 - 2026-12-13：「B」（第 5 条 Skill `"Not for ..."` 负触发词）
 - 2026-12-13：「技能不用改 主要就是记录我们的实验 结论之类的在pr或者其他位置并提交 之后可以继续剩余的条目」
+- 2026-12-13：「先跑1」（第 6 条相关性感知有效试验数 / RAS）→「可以的」（第 7 条交易顺序置换 MDD p 值、第 8 条粗到细 Euler 网格细化）
 
 ---
 
 ## 总览
 
-5 条均按 `AGENTS.md` 事先固定目标、细胞、样本量与通过门槛（数据底座为本地只读市场日 `2026-12-11` Binance USDT-M 永续真实 K 线与资金费率，单边 5 bp 费率；路由实验为 3 盲评 `flash_lite` 独立 sub-agent）。全部 5 条均给出明确结论（0 条 `inconclusive`）：
+8 条均按 `AGENTS.md` 事先固定目标、细胞、样本量与通过门槛（数据底座为本地只读市场日 `2026-12-11` Binance USDT-M 永续真实 K 线与资金费率，单边 5 bp 费率；路由实验为 3 盲评 `flash_lite` 独立 sub-agent）。全部 8 条均给出明确结论（0 条 `inconclusive`：**5 PASS、3 FAIL**）：
 
 | # | `#5352` 条目（来源） | 样本量 | 结论 | 处置 |
 |---|---|---:|---|---|
@@ -25,6 +26,9 @@
 | 3 | 波动率缩放常数 `c` 仅用 dev 估计（#5161 Cederburg / Liu-Tang-Zhou） | 456 × 3 档上限 | **PASS** | 待后续择机合入 `research-round` / `strategy-authoring`（冻结 `dev_c` + 1.5x 上限） |
 | 4 | 有效独立观测数 $\tau_{\text{int}} / N_{\text{eff}}$（ML4T） | 114 合约 + 200 模拟 | **PASS** | 待后续择机合入 `research-round` / `nautilus-report-analysis`（必须用 Geyer IPS） |
 | 5 | Skill 文本 `"Not for ..."` 负触发词（#5144 / #5163） | 24 题 × 6 盲评 | **FAIL** | 不改流程（现行正向描述在 `flash_lite` 上已达 100%） |
+| 6 | 相关性感知有效试验数与 RAS（ai-trading-strategy-agents / ML4T） | 300 线（9,000 变体） | **`cluster_0.7` / `eff_rank` PASS；`mp_rank` / `RAS` FAIL** | 现行 `mean_rho` 在聚类线上把真策略通过率压至 1%；`cluster_0.7`（+42 pp）与无超参 `eff_rank`（+34 pp）显著胜出 |
+| 7 | 交易顺序置换 MDD p 值（Vibe-Trading `monte_carlo_test`） | 207 真实 + 200 模拟 | **FAIL** | 不改流程（`p_lucky` 灵敏度仅 22%，且置换打散连亏聚类导致 48%–86% 低估） |
+| 8 | 粗到细（Euler）网格细化 vs 固定粗网格（Lean） | 114 真实 + 200 模拟 | **PASS** | 同预算 $K=25$ 下真高原 OOS 胜率 69.6%（+0.137 Sharpe），纯噪声无退化 |
 
 ---
 
@@ -101,3 +105,38 @@
   - 实验组（追加 `"Not for ..."` 负触发边界）：24/24、24/24、24/24 → 多数决 **100.0%**（72/72）。
   - 配对增益：**+0.0 pp**（`b = 0, c = 0, p = 1.0`）。
 - **处置**：不改技能文本。现行正向描述即使在最轻量模型上也无路由歧义，追加负触发词只增加常驻上下文 token 而无实测收益。
+
+---
+
+## 6. 相关性感知有效试验数与 RAS 对比仓库现行 DSR（ai-trading-strategy-agents / ML4T，`#5352`）— **`cluster_0.7` / `eff_rank` PASS；`mp_rank` / `RAS` FAIL**
+
+- **底座**：本地 40 合约真实日收益厚尾池，`T = 1,000` 天，每条研究线 `K = 30` 个变体，3 细胞各 `N = 100` 条线（总计 300 条线 / 9,000 个变体，种子 `20261217`）。对照组直接调用仓库现行 `report.correlation.effective_trials` + `report.measures.deflated_sharpe`（`DSR >= 0.95`）。
+- **细胞**：Cell A（全独立零 edge 30 变体）、Cell B（5 个独立方向 × 每方向 6 个相关微调参数，簇内 $\rho \approx 0.85$，零 edge）、Cell C（同 B 的 5 簇结构，其中 1 簇 6 变体含真实 edge，年化 `SR ~ 1.3–1.7`）。
+- **结果**：
+  - `control_repo`（现行 `mean_rho`）：Cell A FPR `0.0%`，Cell B FPR `0.0%`，Cell C 真策略检出率仅 **`1.0%`**（混合聚类下 `mean_rho` 被跨簇稀释至 ~0.14，算得 `N_eff = 25.9`，严重过度惩罚）。
+  - **`cluster_0.7`**（$\rho \ge 0.7$ 连通分量聚类）：Cell A FPR `0.0%`，Cell B FPR `2.0%`，Cell C 真策略检出率 **`43.0%`**（**+42.0 pp**，McNemar 单侧 $p = 2.3 \times 10^{-13}$；平均 `N_eff` A/B 为 `30.0 / 5.9`）— **PASS**。
+  - **`eff_rank`**（特征值参与率 $(\sum \lambda_i)^2 / \sum \lambda_i^2$，无超参）：Cell A FPR `0.0%`，Cell B FPR `2.0%`，Cell C 真策略检出率 **`35.0%`**（**+34.0 pp**，$p = 5.8 \times 10^{-11}$；平均 `N_eff` A/B 为 `28.5 / 6.6`）— **PASS**。
+  - `mp_rank`（超 MP 界特征值计数）：在 Cell A 独立噪声下塌缩为 `N_eff = 1.0`，FPR 爆炸至 **`80.0%`** — **FAIL**。
+  - `ras_rademacher`（Paleologo 2024，$\delta = 0.05$）：在 `T = 1,000` 天上过于保守，Cell C 真策略检出率 **`0.0%`** — **FAIL**。
+
+---
+
+## 7. 交易顺序置换 MDD p 值（Vibe-Trading `monte_carlo_test`，`#5352` New）— **FAIL**
+
+- **底座**：本地 114 个完整永续合约 `2021-10`–`2026-11`（Dev→OOS），2 个因果策略（20d 通道突破、10d/40d 均线交叉）共 `207` 个有效案例，每案 `B = 200` 次交易顺序随机置换（种子 `20261218`）。
+- **结果**：
+  - 真实永续 Dev→OOS（`n = 207`）：`MDD_perm95` 将“dev 低估 OOS MDD”比例从 `34.3%` 降至 `19.8%`（**−14.49 pp**，$p = 7.7 \times 10^{-9}$，未达事前 $\ge 15\text{ pp}$ 门槛；且对 OOS MDD 的 MAE 从 `25.6%` 恶化至 `28.9%`）— **FAIL**。
+  - Cell A（`n = 100`，IID 幸运低回撤 `MDD_obs <= 15%`）：`MDD_perm50 > 15%` 检出率 **`82.0%`**（PASS），但 `p_lucky < 0.05` 单独检出率仅 **`22.0%`**。
+  - Cell B（`n = 100`，Markov 连亏聚类体制）：随机重排破坏真实的连亏聚类，导致 `MDD_perm50` 在 **`86.0%`** 案例中低估实测 MDD，连 `MDD_perm95` 也在 **`48.0%`** 案例中低估实测 MDD。
+- **处置**：不采用为门控或 MDD 替代指标。
+
+---
+
+## 8. 粗到细（Euler）网格细化 vs 一次性固定粗网格（Lean，`#5352` New）— **PASS**
+
+- **底座**：相同总试次预算 `K = 25`（全部计入 `K`）。对照组为 2D 一次性固定 `5x5` 粗网格；实验组为两阶段 Euler 细化（`3x3` 粗网格锁定最优区 + 局部 `4x4` 细网格，共 25 点；种子 `20261219`）。
+- **结果**：
+  - Cell A（`n = 114` 真实 Binance 永续双均线 Dev→OOS）：Euler OOS Sharpe 胜率 **`51.4%`**（55 胜 52 负 7 平，$p = 0.42$；均值 `0.198` vs `0.196`）— 无退化。
+  - Cell B（`n = 100` 植入真实平滑高原 2D 参数面，叠加 3 年 Sharpe 估计噪声）：Euler OOS Sharpe 胜率 **`69.6%`**（64 胜 28 负 8 平，单侧 $p = 1.1 \times 10^{-4}$；OOS 均值 **`0.989` vs `0.852`**，**+0.137**）— **Strict Gain PASS**。
+  - Cell C（`n = 100` 纯零 edge 噪声 2D 参数面）：dev 虚高增幅仅 `+0.056`（门槛 $\le 0.15$），OOS 均值差 `-0.0016` — **No Degradation PASS**。
+- **结论**：同预算 `K` 下严格提升真实高原的 OOS 表现且不加重纯噪声过拟合，并与第 6 条的相关性感知 `N_eff`（`cluster_0.7` / `eff_rank`）天然互补。
