@@ -1305,7 +1305,11 @@ class SetupForwardTests(unittest.TestCase):
             gone = self.call("GET", serve.SETUP)
             self.assertEqual((gone.status, json.loads(gone.read())["code"]), (502, "SETUP_UNAVAILABLE"))
             self.assertEqual(self.call("GET", serve.SETUP, server=self.without).status, 404)
-        self.assertEqual([line.split('"')[1] for line in log.getvalue().splitlines()], [f"GET {serve.SETUP} HTTP/1.1"])
+            token = re.search(r'name="trade-paper-token" content="([^"]+)"', self.call("GET", "/").read().decode())[1]
+            sent = self.call("POST", serve.SETUP, b"{}", **{"Sec-Fetch-Site": "same-origin", serve.PAPER_TOKEN: token})
+            self.assertEqual(sent.status, 502)  # the operator's start, unanswered: logged
+        self.assertEqual([line.split('"')[1] for line in log.getvalue().splitlines()],
+                         [f"GET {serve.SETUP} HTTP/1.1", f"POST {serve.SETUP} HTTP/1.1"])
         self.assertEqual(self.call("POST", serve.SETUP, b"{}", server=self.without, **{"Sec-Fetch-Site": "same-origin"}).status, 404)
 
 
