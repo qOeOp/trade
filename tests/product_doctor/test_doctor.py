@@ -403,7 +403,7 @@ class DoctorTests(unittest.TestCase):
         stopped = subprocess.Popen([sys.executable, SPEC.origin, "run", str(self.evidence), "gates", "shop:partial", "--",
                                     "sh", "-c", f"sleep 60 & echo $! > {pid}; wait"], start_new_session=True)
         for _ in range(300):
-            if pid.exists() and pid.read_text().strip():
+            if pid.exists() and pid.read_text().endswith("\n") and pid.read_text().strip():
                 break
             time.sleep(0.1)
         os.killpg(stopped.pid, signal.SIGTERM)  # as a terminal or a harness stops a job
@@ -412,6 +412,27 @@ class DoctorTests(unittest.TestCase):
             for _ in range(50):
                 os.kill(int(pid.read_text()), 0)
                 time.sleep(0.1)
+        # SIGTERM or SIGINT arriving during Popen() still kills the child session rather than orphaning it
+        real_popen = subprocess.Popen
+        for sig, exc_type in ((signal.SIGTERM, SystemExit), (signal.SIGINT, KeyboardInterrupt)):
+            spawned: list[int] = []
+            previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+            def popen_with_signal(*args, _sig=sig, _spawned=spawned, **kwargs):
+                proc = real_popen(*args, **kwargs)
+                _spawned.append(proc.pid)
+                os.kill(os.getpid(), _sig)
+                return proc
+            try:
+                with mock.patch.object(doctor.subprocess, "Popen", side_effect=popen_with_signal):
+                    with self.assertRaises(exc_type):
+                        doctor.child(self.home, "import time; time.sleep(60)", (), timeout=30)
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+            self.assertEqual(len(spawned), 1)
+            with self.assertRaises(ProcessLookupError):
+                for _ in range(50):
+                    os.kill(spawned[0], 0)
+                    time.sleep(0.1)
 
     def test_everything_recorded_is_a_full_audit(self):
         for item, subjects in doctor.items().items():

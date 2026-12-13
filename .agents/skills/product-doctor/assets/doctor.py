@@ -335,6 +335,47 @@ def tree(rev: str, reverted: Sequence[str] = ()) -> Iterator[Path]:
                 git("worktree", "remove", "--force", str(root))
 
 
+@contextmanager
+def _group_process(argv: Sequence[str], **kwargs: Any) -> Iterator[tuple[subprocess.Popen[Any], list[bool]]]:
+    """Start `argv` in its own session and SIGKILL its group on exit; defer SIGTERM/SIGINT across Popen()."""
+    caught: list[int] = []
+    saved = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGINT)}
+    def restore() -> None:
+        signal.pthread_sigmask(signal.SIG_BLOCK, saved)
+        try:
+            for sig, prev in saved.items():
+                signal.signal(sig, prev)
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, saved)
+        if caught:
+            hit = signal.Signals(caught[0])
+            handler = saved[hit]
+            if callable(handler):
+                handler(hit, None)
+            else:
+                sys.exit(128 + hit)
+    try:
+        for sig, prev in saved.items():
+            if prev is not signal.SIG_IGN:
+                signal.signal(sig, lambda signum, *_: caught.append(signum))
+        started = subprocess.Popen(argv, start_new_session=True, **kwargs)
+    except BaseException:
+        restore()
+        raise
+    killed = [False]
+    with started:
+        try:
+            restore()
+            yield started, killed
+        finally:
+            try:
+                os.killpg(started.pid, signal.SIGKILL)
+                killed[0] = True
+            except ProcessLookupError:
+                pass
+            started.wait()
+
+
 def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool = False,
           extra: dict[str, str] | None = None) -> tuple[Any, str]:
     """(the child's result or None, the end of its output); only `root` is importable as product code. `node` runs
@@ -346,19 +387,16 @@ def child(root: Path, code: str, args: Sequence[str], timeout: float, node: bool
         argv = [*(["node", str(script)] if node else [sys.executable, "-c", code]),
                 *(str(out) if arg == "OUT" else arg for arg in args)]
         try:
-            started = subprocess.Popen(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                       errors="replace", env={**environment, "PYTHONPATH": str(root), **(extra or {})},
-                                       start_new_session=True)
+            with _group_process(
+                argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors="replace", env={**environment, "PYTHONPATH": str(root), **(extra or {})},
+            ) as (started, _):
+                try:
+                    output = started.communicate(timeout=timeout)[0]
+                except subprocess.TimeoutExpired:
+                    return None, f"timed out after {timeout:g} s"
         except FileNotFoundError:
             return None, "node is not installed"
-        with started:  # closes its pipe and waits for it
-            try:
-                output = started.communicate(timeout=timeout)[0]
-            except subprocess.TimeoutExpired:
-                return None, f"timed out after {timeout:g} s"
-            finally:  # what it started (node:test runs a process per file) goes with it, also on a stop
-                with suppress(ProcessLookupError):
-                    os.killpg(started.pid, signal.SIGKILL)
         result = json.loads(out.read_text()) if out.exists() else None
         return result, output[-SHOWN:].strip()
 
@@ -870,23 +908,15 @@ def run(args: argparse.Namespace) -> None:
             # A group of its own, so that what the command leaves in it is told from every other process; output to a
             # file, which no process it leaves holds open for the run to wait on.
             hidden = os.pathsep.join(str(home) for home in checkouts() if home.resolve() != root)
-            started = subprocess.Popen(piped(args.command), cwd=root, stdout=kept, stderr=subprocess.STDOUT,
-                                       env={**os.environ, **environment, "DOCTOR_HIDDEN": hidden},
-                                       start_new_session=True)
-        except OSError as error:
-            kept.write(str(error).encode())
-        else:
-            # Outside the caller's group, the command no longer dies with it: a stopped run stops its group first.
-            try:
+            with _group_process(
+                piped(args.command), cwd=root, stdout=kept, stderr=subprocess.STDOUT,
+                env={**os.environ, **environment, "DOCTOR_HIDDEN": hidden},
+            ) as (started, killed):
                 with suppress(subprocess.TimeoutExpired):
                     status = started.wait(timeout=args.timeout)
-            finally:
-                try:
-                    os.killpg(started.pid, signal.SIGKILL)
-                    left = status is not None
-                except ProcessLookupError:
-                    pass
-                started.wait()  # reaped also when a stopped run exits here
+            left = status is not None and killed[0]
+        except OSError as error:
+            kept.write(str(error).encode())
         kept.seek(0)
         output = kept.read()
         seconds = round(time.monotonic() - began, 2)
