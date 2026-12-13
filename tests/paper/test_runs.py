@@ -512,10 +512,19 @@ class StartFailureTests(unittest.TestCase):
 class RecoveryCheckTests(unittest.TestCase):
     def test_the_check_replays_the_days_before_the_market_day_and_refuses_what_it_does_not_pass(self):
         """`paper start`'s recovery check (engine.recovery): a day and an hour to the market day's first hour, the
-        runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start."""
-        def declared():
-            return registration_seams.use(declared_warmup=lambda identity, source, entry_class: {"1-MINUTE": 60})
+        runner's --recovery-check; a recovered replay that differs, or no verdict, refuses the start. #5358: it exports
+        the one-minute bars and funding settlements (at most 8 h apart) the WARMUP declares before its trading start."""
         from replay import entry
+        def declared(warmup=None):
+            return registration_seams.use(declared_warmup=lambda identity, source, entry_class: warmup or {"1-MINUTE": 60})
+
+        for warmup, first in (({"1-MINUTE": 1440}, "2026-12-08T00:00:00Z"), ({"1-MINUTE": 60, "FUNDING": 6},
+                              "2026-12-07T00:00:00Z"), ({"1-DAY": 30, "FUNDING": 1}, "2026-12-08T16:00:00Z")):
+            with self.subTest(warmup=warmup), declared(warmup), \
+                    mock.patch.object(entry, "replay_unrecorded", return_value={"status": "passed", "problems": []}) as replay:
+                runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
+                argv = replay.call_args.args[5]
+                self.assertEqual(argv[argv.index("--start") + 1], first)
         diverged = {"code": "RUNTIME_FAILURE_RECORDED", "locator": "recovery_check:unconstructed",
                     "message": "Refusal RECOVERY_DIVERGES in recovery_check: RECOVERY_DIVERGES: orders differ"}
         unchecked = {"code": "RUNNER_REFUSED", "locator": "replay:WARMUP_INSUFFICIENT", "message": "no warm-up"}
@@ -540,17 +549,6 @@ class RecoveryCheckTests(unittest.TestCase):
                 {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
             runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
         self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
-
-    def test_the_replay_exports_the_history_the_source_declares_before_its_trading_start(self):
-        """#5358: the instances warm at the trading start on the window's one-minute bars and funding settlements
-        (Binance settles at least every 8 hours), so a day's or longer warm-up still starts before the day's close;
-        a longer period's klines the export holds from the contract's start."""
-        start = clock.moment_ns(datetime(2026, 12, 9, tzinfo=UTC))
-        day = 86_400 * 10**9
-        for declared, lead in (({"1-MINUTE": 1440}, day), ({"1-MINUTE": 2880, "FUNDING": 3}, 2 * day),
-                               ({"1-MINUTE": 60, "FUNDING": 6}, 2 * day), ({"1-DAY": 30, "4-HOUR": 6}, 0), ({}, 0)):
-            with self.subTest(declared=declared):
-                self.assertEqual(runs.input_start(start, declared), start - lead)
 
 
 @unittest.skipUnless(BINARY, SKIP)

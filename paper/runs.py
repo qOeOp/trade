@@ -387,11 +387,11 @@ def unnamed_recovery(source: bytes) -> list[str]:
 
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
                       symbols: list[str], leverage: str) -> None:
-    """The recovery check (engine.recovery): the source replayed on its image (`identity`) over `symbols` trading from
-    the day before `market_day` to its first hour, warmed there on the history its WARMUP declares (`input_start`), then
-    again recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial
-    (replay.entry.replay_unrecorded). PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ;
-    PAPER_RECOVERY_UNCHECKED when the replay ends without that verdict."""
+    """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
+    `market_day` to its first hour, warmed there on the one-minute bars and funding settlements (at most 8 h apart) its
+    WARMUP declares, which a replay reads from its window, then recovered as Paper recovers it at the day's close
+    (`--recovery-check`), as no trial (replay.entry.replay_unrecorded). PAPER_RECOVERY_DIVERGES when the recovered
+    replay's orders differ; PAPER_RECOVERY_UNCHECKED when the replay ends without that verdict."""
     import tempfile
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
@@ -399,9 +399,9 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     from replay import entry
     from shared import clock
     start = clock.moment_ns(datetime.fromisoformat(market_day).replace(tzinfo=UTC) - timedelta(days=1))
-    end = start + 25 * 3600 * 10**9
-    first = input_start(start, seams.current.declared_warmup(identity, source, entry_class))
-    image_ref = identity["image_ref"]
+    end, declared, image_ref = start + 25 * 3600 * 10**9, seams.current.declared_warmup(identity, source, entry_class), \
+        identity["image_ref"]
+    first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
     scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
@@ -423,16 +423,6 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     if found["status"] != "passed":
         raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
                      + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5]))
-
-
-def input_start(trade_start: int, declared: dict[str, int]) -> int:
-    """The first minute the recovery check's replay exports so that its instances warm at `trade_start` on the history
-    the WARMUP `declared` (runtime.image.declared_warmup): a one-minute history and the funding settlements come from
-    the window (engine.run.history_stamps, engine.run.funding_settlements), a longer period's from Binance's klines the
-    export holds from the contract's start; Binance settles a contract's funding at least every 8 hours."""
-    from engine.warmup import FUNDING
-    minute, hour = 60 * 10**9, 3600 * 10**9
-    return trade_start - max(declared.get("1-MINUTE", 0) * minute, declared.get(FUNDING, 0) * 8 * hour)
 
 
 def _running(name: str) -> bool:
