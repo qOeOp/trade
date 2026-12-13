@@ -18,9 +18,9 @@ export type Reply = { read_at: string; stale: boolean; status: Status };
 type Tone = "fail" | "misses" | null;
 export type Row = { kind: string; contract: string; entry: Entry };
 
-const KINDS = ["bars", "metrics", "quotes", "trades"];
+const KINDS = ["bars", "klines", "metrics", "quotes", "trades"];
 // The order a waiting or lagging entry is named in: a month of quotes or trades before a day.
-const NAMED = ["quotes", "trades", "metrics", "bars"];
+const NAMED = ["quotes", "trades", "metrics", "klines", "bars"];
 
 export function rows(status?: Status | null): Row[] {
   const kinds = status?.kinds ?? {};
@@ -31,7 +31,7 @@ export function rows(status?: Status | null): Row[] {
 /** The day before an ISO date: the last day an exclusive end holds. */
 const dayBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
-/** Where an entry is: the next month of quotes or trades, the first missing day of metrics, the last day of
+/** Where an entry is: the next month of quotes or trades, the first missing day of metrics or klines, the last day of
  *  bars held (the status's `through` is the exclusive end, as every import's is). */
 export function position(entry: Entry): string {
   if (entry.next_month) return entry.next_month;

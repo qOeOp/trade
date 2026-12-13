@@ -13,6 +13,7 @@ const status = (kinds = {}, extra = {}) => ({
   at: AT, next_round: "2026-11-03T00:30:00+00:00", round_refusal: null,
   kinds: {
     bars: { scope: { ...caught, through: "2026-11-01" } },
+    klines: { "15m": { ...caught, missing_from: null }, ...kinds.klines },
     metrics: { BTCUSDT: { ...caught, missing_from: null, missing_days: 0 }, ...kinds.metrics },
     quotes: { BTCUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ETHUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ...kinds.quotes },
     trades: { BTCUSDT: { ...caught, next_month: "2026-11", skipped: [] }, ...kinds.trades },
@@ -34,6 +35,8 @@ test("the worst condition is named first", () => {
   assert.deepEqual(line(status(waiting)), { text: "Market: waiting quotes 2026-10 (archive not out)", tone: null, running: false });
   const lagging = { ...waiting, trades: { ETHUSDT: { state: "lagging", next_month: "2026-09" } } };
   assert.deepEqual(line(status(lagging)), { text: "Market: lagging trades 2026-09", tone: "misses", running: false });
+  const klines = { ...lagging, klines: { "15m": { state: "lagging", missing_from: "2026-08-05", left: 2 } } };
+  assert.equal(line(status(klines)).text, "Market: lagging trades 2026-09", "a month of trades is named before a day of klines");
   const unknown = Object.fromEntries(Object.entries(status().kinds).map(([k, e]) => [k, Object.fromEntries(Object.keys(e).map((c) => [c, { state: "unknown" }]))]));
   assert.deepEqual(line({ ...status(), kinds: unknown, round_refusal: { code: "MARKET_UNREACHABLE" } }).text, "Market: unknown — MARKET_UNREACHABLE");
   const stopped = { ...lagging, metrics: { SOLUSDT: { state: "stopped", refusal: { code: "NO_HISTORY" } } },
@@ -42,9 +45,9 @@ test("the worst condition is named first", () => {
   assert.deepEqual(line(status(stopped), { stale: true, read: "2026-11-03T07:45:00+00:00" }).text, "Market: no round for 31 h");
 });
 
-test("the table lists bars, metrics, quotes and trades, each contract in order", () => {
+test("the table lists bars, klines, metrics, quotes and trades, each contract in order", () => {
   assert.deepEqual(rows(status()).map((r) => `${r.kind}/${r.contract}`),
-    ["bars/scope", "metrics/BTCUSDT", "quotes/BTCUSDT", "quotes/ETHUSDT", "trades/BTCUSDT"]);
+    ["bars/scope", "klines/15m", "metrics/BTCUSDT", "quotes/BTCUSDT", "quotes/ETHUSDT", "trades/BTCUSDT"]);
 });
 
 test("bars name the last day they hold: the status's through is an exclusive end", () => {
