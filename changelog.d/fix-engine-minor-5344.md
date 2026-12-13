@@ -1,1 +1,0 @@
-- Breaking: `python -m engine.compare_reports` drops `--receipt`, which nothing passed; it prints its result, which a caller redirects (#5344).

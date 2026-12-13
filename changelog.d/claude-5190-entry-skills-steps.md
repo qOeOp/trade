@@ -1,1 +1,0 @@
-- Skills: research-round and research-start are restructured into steps, with no paragraph over 12 lines and no rule changed. research-start's host-tool mechanics (no Goal tool, waiting on outages, lagging imports and background work, pausing) move to its new `references/host.md` (#5190).

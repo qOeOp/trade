@@ -1,1 +1,0 @@
-- IDE: the status bar names a lagging month of quotes or trades before a lagging day of klines, and the market import table lists klines (#5363).
