@@ -1301,9 +1301,11 @@ class SetupForwardTests(unittest.TestCase):
     def test_a_port_that_closed_is_told_apart_from_no_port_at_all(self):
         self.setup.shutdown()
         self.setup.server_close()
-        gone = self.call("GET", serve.SETUP)
-        self.assertEqual((gone.status, json.loads(gone.read())["code"]), (502, "SETUP_UNAVAILABLE"))
-        self.assertEqual(self.call("GET", serve.SETUP, server=self.without).status, 404)
+        with mock.patch.object(sys, "stderr", io.StringIO()) as log:
+            gone = self.call("GET", serve.SETUP)
+            self.assertEqual((gone.status, json.loads(gone.read())["code"]), (502, "SETUP_UNAVAILABLE"))
+            self.assertEqual(self.call("GET", serve.SETUP, server=self.without).status, 404)
+        self.assertEqual([line.split('"')[1] for line in log.getvalue().splitlines()], [f"GET {serve.SETUP} HTTP/1.1"])
         self.assertEqual(self.call("POST", serve.SETUP, b"{}", server=self.without, **{"Sec-Fetch-Site": "same-origin"}).status, 404)
 
 

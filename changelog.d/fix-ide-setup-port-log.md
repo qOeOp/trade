@@ -1,0 +1,1 @@
+- IDE: its log no longer records the page's read of the first-start port after that port closed for good; other failed requests are still logged (#5370).

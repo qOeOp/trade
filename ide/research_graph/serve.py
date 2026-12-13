@@ -1104,9 +1104,9 @@ def handler(hub: Hub, hosts: frozenset[str], agent: str | None = None, paper: st
                 self.close_connection = True
 
         def log_request(self, code="-", size="-") -> None:
-            if live_proxy.matches(self.path):
-                return  # Live paths may contain malformed input; never put them in access logs.
-            if int(code) >= 400:  # the page polls; only a failed request is news
+            # The page polls: only a failure is news, not the setup port closed after the first start. Live paths may
+            # contain malformed input; never put them in access logs.
+            if int(code) >= 400 and not live_proxy.matches(self.path) and (code, self.path) != (502, SETUP):
                 super().log_request(code, size)
 
         def log_message(self, format: str, *args) -> None:

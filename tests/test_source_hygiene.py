@@ -43,8 +43,7 @@ def parsed(path: str) -> ast.Module:
 def unused_definitions() -> list[str]:
     """Top-level functions and classes of product modules that no consumer outside tests/ names. A module uses a
     name it reads itself or imports by name; another module uses `.name` when it imports the defining module; a
-    Python string uses the name it is (getattr) or any word of an import it holds (-c snippets); so does any word
-    of a deployment, workflow, image or skill file (healthchecks, skill commands)."""
+    Python string uses the name it is (getattr) or any word of an import it holds (-c snippets)."""
     modules = {module_name(path): str(path.relative_to(ROOT)) for _, path in product_files()}
     used: dict[str, set[str]] = defaultdict(set)
     words: set[str] = set()
@@ -75,12 +74,6 @@ def unused_definitions() -> list[str]:
                         used[source].add(alias.name)
         for target in imported:
             used[target] |= attributes
-    for path in tracked(".agents/skills", "deploy", ".github", "engine", "*Dockerfile*", "*.yaml", "*.yml"):
-        if not path.endswith((".py", ".lock")) and not path.startswith(("docs/", "docs-site/", "tests/")):
-            try:
-                words.update(WORD.findall((ROOT / path).read_text(encoding="utf-8")))
-            except UnicodeDecodeError:
-                continue
     found = []
     for module, path in sorted(modules.items()):
         found.extend(f"{path}:{node.lineno} {node.name}" for node in parsed(path).body
