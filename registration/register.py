@@ -445,6 +445,10 @@ def _check_plan(conn: db.LedgerConnection, plan: Mapping) -> tuple[list[dict], d
     points, parent, sources = _check_grid(conn, plan["grid"])
     duties.check_duties(body, parent is None)
     duties.check_prediction(body, parent is None)
+    if plan["control_trial_id"] is None and any(item["direction"] == duties.UNCHANGED
+                                                for item in body["prediction"]["mechanism"]):
+        raise refuse("PREDICTION_INVALID", f"an {duties.UNCHANGED} prediction is judged against the control, and "
+                                           "this registration names none", missing=("control_trial_id",))
     duties.check_header(body, parent, sources)
     _check_retry_of(conn, plan.get("retry_of"), points, parent)
     return points, parent, sources

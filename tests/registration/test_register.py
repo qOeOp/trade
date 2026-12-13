@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
-from registration import precheck, register
+from registration import duties, precheck, register
 from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
 from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
@@ -201,8 +201,12 @@ class RegisterTests(unittest.TestCase):
 
     def test_a_change_preserving_behavior_predicts_unchanged_alone(self):
         """A behavior-preserving change predicts its run unchanged, with no slice or measure; it cannot also
-        predict a direction, and a root has nothing to be unchanged from (#5399)."""
+        predict a direction, and needs a control to be judged against (#5399)."""
         unchanged = {"slice": None, "measure": None, "direction": "unchanged", "duty": "G3", "reason": "no fill moves"}
+        body = self.derived()
+        body["prediction"]["mechanism"] = [unchanged]
+        duties.check_prediction(body, False)
+        duties.check_slices(body)  # a slice measures G3, yet unchanged names none
         refused_shapes = [
             [unchanged, {"slice": "capital_scaled", "measure": "unit_return", "direction": "up", "duty": "G3",
                          "reason": "r"}],
@@ -210,16 +214,16 @@ class RegisterTests(unittest.TestCase):
             [{**unchanged, "reason": " "}],
         ]
         for mechanism in refused_shapes:
-            body = self.derived()
             body["prediction"]["mechanism"] = mechanism
-            with self.subTest(mechanism=mechanism), self.body_first():
-                self.assertEqual(refused(self.world.register, body).code, "PREDICTION_INVALID")
-        root = self.world.body(["rsi@1"], {"rsi@1": self.root_review})
-        root["prediction"]["mechanism"] = [{**unchanged, "duty": "B1"}]
-        self.assertEqual(self.code(root), "PREDICTION_INVALID")
-        body = self.derived()
+            with self.subTest(mechanism=mechanism):
+                self.assertEqual(refused(duties.check_prediction, body, False).code, "PREDICTION_INVALID")
         body["prediction"]["mechanism"] = [unchanged]
-        self.assertFalse(self.world.register(body)["replayed"], "a slice measures G3, yet unchanged names none")
+        self.assertEqual(refused(duties.check_prediction, {**body, "changed_duties": []}, True).code,
+                         "PREDICTION_INVALID", "a root has nothing to be unchanged from")
+        with self.body_first():
+            exc = refused(self.world.register, body)
+        self.assertEqual((exc.code, exc.missing), ("PREDICTION_INVALID", ("control_trial_id",)),
+                         "without a control nothing judges it")
 
     def test_changed_duties_are_the_duty_lines_each_grid_header_changes(self):
         def grid(label: str, *changed: tuple[str, ...]) -> tuple[list[str], dict[str, int]]:
