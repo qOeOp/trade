@@ -123,7 +123,7 @@ class Overlay(unittest.TestCase):
         asked_image = []
         with registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref},
                                     declared_warmup=lambda identity, source, entry_class: asked_image.append(
-                                        (identity["image_ref"], source, entry_class)) or ["1-MINUTE", "3-MINUTE", "1-HOUR"]):
+                                        (identity["image_ref"], source, entry_class)) or {"1-MINUTE": 0, "3-MINUTE": 2, "1-HOUR": 0, "FUNDING": 3}):
             self.assertEqual(rerun.kline_intervals(b"source", "S", "image"), ("1h", "3m"))
         self.assertEqual(asked_image, [("image", b"source", "S")])
 

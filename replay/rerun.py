@@ -188,7 +188,7 @@ def kline_intervals(source: bytes, entry_class: str, image_ref: str) -> tuple[st
     from engine.warmup import INTERVALS
     from registration import seams as s
     return tuple(sorted(INTERVALS[period] for period in s.current.declared_warmup(
-        s.current.resolve_runtime(image_ref), source, entry_class) if period != "1-MINUTE"))
+        s.current.resolve_runtime(image_ref), source, entry_class) if period in INTERVALS and period != "1-MINUTE"))
 
 
 def stage_memory(contracts: int, first_ns: int, end_ns: int, fills: int) -> int:
