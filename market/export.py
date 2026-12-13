@@ -5,9 +5,9 @@ Per contract, `<root>/<SYMBOL>/` holds its receipt `export.json` and one Catalog
 contract when no lifecycle is given (the Catalog sits in the contract directory), one
 `episode-<n>/` per lifecycle episode otherwise (a reused ticker becomes independent native
 contracts). A Catalog holds the instrument, the stored one-minute LAST bars and one MARK price update
-per one-minute MARK bar of the window, one QuoteTick per stored best bid/ask state (both sizes the
-instrument's max quantity: no depth is modeled; none when the terms have no max quantity or no quotes are
-stored), funding updates at their settlement times, Binance's own LAST klines of every interval held, closed by
+per one-minute MARK bar of the window, one QuoteTick per best bid/ask state inferred from the stored aggTrades
+(market.quotes; both sizes the instrument's max quantity: no depth is modeled; none when the terms have no max
+quantity or no aggTrades are stored), funding updates at their settlement times, Binance's own LAST klines of every interval held, closed by
 the window's end, from the piece's start (the declared histories; market.klines) and the episode's window events. `export.json`, written last, marks a complete export; a cache entry is
 keyed by market day, window, lifecycle evidence and the path, size and modification time of the market files read (a
 month filled in later changes what a market day holds), and a missing or partial one is exported again. The
@@ -36,7 +36,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from engine.config import EXECUTION_BAR_MINUTES, SYMBOL
-from market import coverage, files, history, instrument, klines, lifecycle, series, universe
+from market import coverage, files, history, instrument, klines, lifecycle, quotes, series, universe
 from market.sources import DAY, MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -321,7 +321,7 @@ def write_funding(root: Path, instrument_id: str, rows: list[tuple[int, Decimal]
 
 
 def write_quotes(catalog, instrument_id, rows, price_precision: int, size: str | None, size_precision: int) -> int:
-    """market.write_quotes: one QuoteTick per stored best bid/ask state (`rows` yields (ts_ms, bid, ask) integer
+    """market.write_quotes: one QuoteTick per inferred best bid/ask state (`rows` yields (ts_ms, bid, ask) integer
     batches in time order, prices at the trade scale they were inferred from); both sizes are `size` at the
     instrument's size precision (its max quantity: no depth is modeled)."""
     from nautilus_trader.model import Price, Quantity, QuoteTick
@@ -377,12 +377,11 @@ def _rows(market: files.Market, market_day: str, table: str, symbol: str, low_ms
             yield np.column_stack([batch.column(name).to_numpy(zero_copy_only=False) for name in columns]).astype(np.int64)
 
 
-def quote_rows(market: files.Market, market_day: str, symbol: str, low_ms: int, high_ms: int | None, end_ms: int):
-    """The stored quote states of [low_ms, min(high_ms, end_ms)) at `market_day`, streamed as (ts, bid, ask) batches
-    in (time, aggregate trade ID) order. A month without a quote file exports no quote states; the quotes execution
-    environment independently refuses a Catalog without quotes."""
-    stop = end_ms if high_ms is None else min(end_ms, high_ms)
-    yield from _rows(market, market_day, "quote", symbol, low_ms, stop, ("ts", "bid", "ask"))
+def quote_rows(market: files.Market, market_day: str, symbol: str, tick: str, low_ms: int, high_ms: int | None,
+               end_ms: int):
+    """The quote states of [low_ms, min(high_ms, end_ms)) at `market_day` the stored aggTrades give under the terms'
+    increment `tick` (market.quotes.states), as (ts, bid, ask) batches; a month without aggTrades exports none."""
+    yield from quotes.states(market, market_day, symbol, Decimal(tick), low_ms, end_ms if high_ms is None else min(end_ms, high_ms))
 
 
 def write_trades(catalog, instrument_id, rows, price_precision: int, size_precision: int) -> int:
@@ -591,8 +590,8 @@ def _export_episode(job: dict, path: Path) -> dict:
         mark_precision = max(precision, needed_decimals(mark["close"], series.PRICE_SCALE))
         first_ms = max(start, -(-piece["low_ns"] // 1_000_000))
         piece_end = piece["high_ns"] // 1_000_000 if piece["high_ns"] is not None else None
-        quotes = write_quotes(catalog, iid, quote_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
-                              terms["max_quantity"], size_increment) if job["include_quotes"] else 0
+        quoted = write_quotes(catalog, iid, quote_rows(market, market_day, symbol, terms["price_increment"], first_ms, piece_end,
+                                                       end), precision, terms["max_quantity"], size_increment) if job["include_quotes"] else 0
         trades = write_trades(catalog, iid, trade_rows(market, market_day, symbol, first_ms, piece_end, end), precision,
                               size_increment) if job.get("include_trades") else None
         metrics = write_metrics(root, str(iid), metrics_rows(market, market_day, symbol, first_ms, piece_end, end)) \
@@ -600,7 +599,7 @@ def _export_episode(job: dict, path: Path) -> dict:
         counts = {"last": write_bars(catalog, f"{iid}-1-MINUTE-LAST-EXTERNAL", last, MINUTE, precision,
                                      max(size_increment, needed_decimals(last["volume"], series.VOLUME_SCALE))),
                   "mark": write_marks(catalog, iid, mark, MINUTE, mark_precision),
-                  "quote": quotes,
+                  "quote": quoted,
                   "funding": write_funding(root, str(iid), piece["funding"]),
                   "instrument_close": 0, "instrument_status": 0}
         for interval, own in klines.inside(venue, cut_low, cut_high).items():  # not counted; a replay streams the declared periods'
@@ -623,7 +622,7 @@ def _export_episode(job: dict, path: Path) -> dict:
                        "missing_minutes": held["missing_count"],
                        "last_mark_unmatched": int(len(np.setxor1d(opens, mark["ts_open"]))),
                        "price_precision": precision, "price_precision_widened": record["price_precision_widened"],
-                       "mark_precision": mark_precision, "quote_size": terms["max_quantity"] if quotes else None,
+                       "mark_precision": mark_precision, "quote_size": terms["max_quantity"] if quoted else None,
                        "episode": piece["episode"]})
     assert record is not None  # split_episodes returns at least one piece
     receipt = {"format": FORMAT, "symbol": symbol, "market_day": market_day, "timeframe": TIMEFRAME, "start_ns": start_ns,
@@ -651,8 +650,8 @@ def default_cache() -> Path:
 
 ROOT = Path(__file__).resolve().parents[1]
 # The exporter's implementation: the market modules an export runs and the dependency lock.
-EXPORTER_FILES = ("market/coverage.py", "market/export.py", "market/history.py", "market/instrument.py",
-                  "market/klines.py", "market/lifecycle.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
+EXPORTER_FILES = ("market/aggtrades.py", "market/coverage.py", "market/export.py", "market/history.py", "market/instrument.py",
+                  "market/klines.py", "market/lifecycle.py", "market/quotes.py", "market/series.py", "market/sources.py", "market/store.py", "market/universe.py",
                   "market/files.py", "uv.lock")
 
 
@@ -729,7 +728,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
         key = (f"{start_ns}-{end_ns}-q{int(include_quotes)}{'-t1' if include_trades else ''}"
                f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}-x{exporter_sha256()[:16]}-f")
         key += files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
-            table for table, wanted in (("quote", include_quotes), ("agg_trade", include_trades),
+            table for table, wanted in (("agg_trade", include_quotes or include_trades),
                                         ("metrics", include_metrics)) if wanted))[:16]
         if lifecycle_files:
             key += "-l" + hashlib.sha256(json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in

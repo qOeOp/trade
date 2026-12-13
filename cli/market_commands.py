@@ -1,4 +1,4 @@
-"""market: the market directory's imports and reads (init, import, import-quotes, import-trades,
+"""market: the market directory's imports and reads (init, import, import-trades,
 import-metrics, import-klines, follow, lifecycle, coverage, bars, state)."""
 
 from __future__ import annotations
@@ -73,12 +73,12 @@ def market_import(args):
                               args.symbols, log=_market_log)
 
 
-def _month_import(module: str, function: str = "import_month"):
-    """The handler of `market <verb> --month M`: market.<module>.<function> of the month's named (or member)
+def _month_import(module: str):
+    """The handler of `market <verb> --month M`: market.<module>.import_month of the month's named (or member)
     contracts."""
     def run(args):
         first = _month_start(args.month)
-        imports = getattr(importlib.import_module(f"market.{module}"), function)
+        imports = importlib.import_module(f"market.{module}").import_month
         return imports(profiles.market(args.market), first, _market_cache(args.cache_root), args.symbols,
                        log=_market_log)
     return run
@@ -91,18 +91,17 @@ def market_import_klines(args):
 
 
 def market_follow(args):
-    """Keep the configured range of the market's bars and the named contracts' metrics, complete aggTrades and quotes
+    """Keep the configured range of the market's bars and the named contracts' metrics and complete aggTrades
     imported, unattended; runs until stopped."""
     from market import follow
-    firsts = (args.metrics_from, args.trades_from, args.quotes_from)
+    firsts = (args.metrics_from, args.trades_from)
     if args.symbols and None in firsts:
-        raise refuse("USAGE_ERROR", "--symbols needs --metrics-from, --trades-from and --quotes-from",
-                     missing=("--metrics-from", "--trades-from", "--quotes-from"))
-    # With no --symbols nothing reads the three first dates.
-    metrics_from, trades_from, quotes_from = firsts if args.symbols else (args.bars_from,) * 3
+        raise refuse("USAGE_ERROR", "--symbols needs --metrics-from and --trades-from",
+                     missing=("--metrics-from", "--trades-from"))
+    # With no --symbols nothing reads the two first dates.
+    metrics_from, trades_from = firsts if args.symbols else (args.bars_from,) * 2
     scope = follow.Scope(symbols=args.symbols, bars_from=args.bars_from, metrics_from=metrics_from,
-                         trades_from=trades_from, quotes_from=quotes_from, bar_symbols=args.bar_symbols,
-                         metrics_pool=args.metrics_pool)
+                         trades_from=trades_from, bar_symbols=args.bar_symbols, metrics_pool=args.metrics_pool)
     return follow.follow(profiles.market(args.market), scope, _market_cache(args.cache_root),
                          Path(args.status) if args.status else follow.default_status(), log=_market_log,
                          report=lambda line: print(line, flush=True))
@@ -197,31 +196,13 @@ COMMANDS = [
          CACHE,
          option("--workers", type=_count, default=4, help="parallel import processes (default: 4)"),
          option("--symbols", nargs="+", help="only these contracts (default: every eligible contract)")),
-    command(_month_import("quotes", "import_quotes"), "market", "import-quotes", "import one ended month of best bid/ask inferred from the stored aggTrades",
-         (
-        "the month's universe members, each contract's newest stored terms, stored quotes and the stored aggTrades of "
-        "the month and the day before it (import role, holding the import lock): every month, an earlier one included, "
-        "is inferred with the price increment observed last, not the one in force that month; when the day before is "
-        "not stored, its Binance daily aggTrades archive (checksum-verified, cached under --cache-root)",
-        "best bid/ask quote rows inferred from the trades, one file per contract and month, placed in symbol order; a "
-        "refused contract leaves the others' files",
-        "month, through, quote_rule, per_symbol (each contract in symbol order: rows (quote states), eve (the day "
-        "before was read), days and the inference readings), rows (all contracts), market_day, seconds; progress lines "
-        "on stderr",
-        "MONTH_INVALID (not YYYY-MM, or the month has not ended; any earlier month is accepted, in any order); "
-        "MONTH_EXISTS (a named contract already has the month's quotes); MARKET_EMPTY (no bars yet); UNIVERSE_UNKNOWN "
-        "(the month has no members; import its bars or name --symbols); TERMS_UNKNOWN; TRADES_NOT_HELD (no aggTrades "
-        "file of the month: market import-trades first); the first refused contract's refusal, naming the contracts "
-        "written; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
-         CACHE,
-         UNIVERSE_SYMBOLS),
     command(_month_import("aggtrades"), "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
          (
         "one explicit ended month of one or more named contracts (import role, one worker process per contract written "
         "at once while this one holds the import lock); official daily aggTrades ZIPs and the eve, checksum-verified "
         "under --cache-root, downloaded and parsed in bounded chunks",
         "all eight source fields in agg_trade, one file per contract and month, placed in symbol order; a refused "
-        "contract leaves the others' files in place; no change to bars, quotes or replay exports",
+        "contract leaves the others' files in place; no change to bars or replay exports",
         "month, codec (binance-aggtrades-int64-scale8-v1: price and quantity exactly x1e8), per_symbol (each contract "
         "in symbol order: rows, seconds), rows (all contracts), market_day, seconds; a line per placed contract on "
         "stderr",
@@ -270,7 +251,7 @@ COMMANDS = [
         "create_time; identical repeats are merged and counted); SCALE_LOSS (a value needs more than 16 decimals or 22 "
         "integer digits: no rounding); the first refused contract's refusal, naming the contracts written; "
         "MARKET_EMPTY; CHECKSUM_MISMATCH; CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH, UNIVERSE_SYMBOLS, CACHE),
-    command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics, quotes and "
+    command(market_follow, "market", "follow", "keep the configured range of the bars, and the named contracts' metrics and "
          "complete aggTrades, imported, until stopped", (
         "each round: what the market directory holds, from its paths and footers (reader), the daily archives each "
         "import reads downloaded into --cache-root (bars: the last closed day's klines of every contract; metrics; "
@@ -281,42 +262,41 @@ COMMANDS = [
         "each month from --metrics-from with days missing; market import-klines of every bar month whose "
         "contracts lack a closed kline of the prepared intervals (15m to 1d) or of any interval held anywhere; "
         "market import-trades (the contracts due that month in one "
-        "call) and then market import-quotes (one contract a call, once the aggTrades hold the month) of every closed "
-        "month after the contract's latest, from --trades-from and --quotes-from when it holds none; a month 40 days "
+        "call) of every closed "
+        "month after the contract's latest, from --trades-from when it holds none; a month 40 days "
         "closed and not out, or whose next closed month is wholly out, is passed over; once a month, each month from the "
-        "configured one to a contract's latest quotes or aggTrades that is not held, when its archives are new to the "
+        "configured one to a contract's latest aggTrades that is not held, when its archives are new to the "
         "cache or were republished; after each import and each round, every archive under --cache-root whose data the "
         "market holds and no later import reads deleted with its .CHECKSUM (a hole's archives and its eve stay); "
         "--status marked running at the start and rewritten after every "
         "round",
         "nothing until stopped; one JSON line per round on stdout, as written to --status: at, last_closed_day, "
-        "kinds {bars {scope}, metrics, quotes, trades {contract}, klines {interval, * for the whole kind}: state "
+        "kinds {bars {scope}, metrics, trades {contract}, klines {interval, * for the whole kind}: state "
         "(caught_up, waiting, lagging: still missing 3 days after it closed, stopped, unknown), refusal, retry, rows; "
         "bars through; klines left (imports to retry), missing_from (the earliest close left to import); metrics "
         "missing_from, missing_days, unpublished (days long closed with no archive, not asked for again until the "
-        "process restarts); quotes and trades next_month, skipped, filled}, round_refusal, "
+        "process restarts); trades next_month, skipped, filled}, round_refusal, "
         "next_round (an hour later while anything waits or the market is unreadable, else 00:30 UTC of the next "
         "day); import progress on stderr",
         "EMPTY_SYMBOLS at start. Rounds never exit: ARCHIVE_NOT_PUBLISHED, CONCURRENT_IMPORT, "
-        "MARKET_UNREACHABLE, MARKET_EMPTY, SOURCE_UNREACHABLE, CHECKSUM_MISMATCH, "
-        "TRADES_NOT_HELD and (but for bars) MONTH_EXISTS retry next round; a quotes or aggTrades SEQUENCE_GAP downloads "
+        "MARKET_UNREACHABLE, MARKET_EMPTY, SOURCE_UNREACHABLE, CHECKSUM_MISMATCH "
+        "and (but for bars) MONTH_EXISTS retry next round; an aggTrades SEQUENCE_GAP downloads "
         "the month again once, then skips the month (a gap on the eve stops the contract's kind instead); "
         "DATA_TESTS_FAILED stops "
         "everything; any other refusal or error stops its contract's kind (for bars, the bars: a month missing between "
         "the stored ones is MONTH_INVALID); stops last until the process restarts"), MARKET,
          option("--bar-symbols", nargs="+", help="contracts of the bars (default: every eligible contract)"),
          option("--bars-from", required=True, type=_month_arg, help="first month of the bars, YYYY-MM"),
-         option("--symbols", nargs="+", default=[], help="contracts whose metrics, quotes and aggTrades to keep "
-                "(default: none, bars only); it needs the three options below"),
+         option("--symbols", nargs="+", default=[], help="contracts whose metrics and aggTrades to keep "
+                "(default: none, bars only); it needs the two options below"),
          option("--metrics-from", type=_day_arg, help="first day of the metrics, YYYY-MM-DD"),
          option("--metrics-pool", action="store_true",
                 help="also keep the metrics of the newest month's universe members, each from the first day "
                      "of the month it is found in (no earlier days)"),
-         option("--quotes-from", type=_month_arg, help="first month of the quotes, YYYY-MM"),
          option("--trades-from", type=_month_arg, help="first month of the aggTrades, YYYY-MM"), CACHE,
          option("--status", help="status file rewritten every round (default: market-import/status.json "
                                  "in the temporary directory)"),
-         epilog="Imports through market import, import-metrics, import-klines, import-quotes and import-trades; adds no import rule. "
+         epilog="Imports through market import, import-metrics, import-klines and import-trades; adds no import rule. "
                 "What is due is what the configured range lacks on disk, so an empty directory fills from the "
                 "configured starts. The first round starts 5 minutes after start. The healthcheck is "
                 "market.follow.check(): unhealthy while anything is stopped, lagging or unknown, or the status is "
@@ -365,10 +345,11 @@ spacing between consecutive settlements, each time taken at its nearest whole UT
 spacing change); missing_settlements [{after_ms, before_ms, missing}], where a single interval is a
 whole multiple k >= 2 of the spacing beside it (the same on both sides): k - 1 settlements missing.
 Settlement times themselves: market bars.
-coverage[].quotes: months [{month, rows}], the contract's quote files meeting the interval, rows at the market day;
-first_ms and last_ms, the first and last stored quote in the interval; uncovered_intervals_ms, the [from, to)
-parts of the interval no file holds.
-coverage[].trades: the same for the complete aggregate trades a replay exports with --trade-ticks.
+coverage[].trades: months [{month, rows}], the contract's complete aggregate trade files meeting the interval (a
+replay exports them with --trade-ticks), rows at the market day; first_ms and last_ms, the first and last stored trade
+in the interval; uncovered_intervals_ms, the [from, to) parts of the interval no file holds.
+coverage[].quotes: rule, and the months [{month}] and uncovered_intervals_ms of those trades, which a quote-execution
+export infers its best bid/ask from at use (the market stores no quotes).
 coverage[].metrics: open interest and long/short ratios (market import-metrics): months [{month, rows, empty (rows
 per ratio left empty), missing_rows (five-minute rows the held days lack), missing_days (days up to the market day it
 does not hold)}], first_ms, last_ms (create_time), uncovered_intervals_ms (missing days included).

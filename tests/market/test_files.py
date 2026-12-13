@@ -23,9 +23,11 @@ FEB = JAN + 31 * DAY
 JAN_1, FEB_1 = date(2025, 1, 1), date(2025, 2, 1)
 
 
-def quotes(symbol: str, times: list[int], bid: int = 100, ask: int = 101) -> pa.RecordBatch:
-    return pa.record_batch({"symbol": [symbol] * len(times), "ts": times, "agg_trade_id": list(range(len(times))),
-                            "bid": [bid] * len(times), "ask": [ask] * len(times)})
+def trades(symbol: str, times: list[int]) -> pa.RecordBatch:
+    ids = list(range(len(times)))
+    return pa.record_batch({"symbol": [symbol] * len(times), "transact_time": times, "agg_trade_id": ids,
+                            "price": [100] * len(times), "quantity": [1] * len(times), "first_trade_id": ids,
+                            "last_trade_id": ids, "is_buyer_maker": [True] * len(times)})
 
 
 def bars(rows: list[tuple[str, str, int, int]]) -> pa.RecordBatch:
@@ -95,17 +97,17 @@ class Directory(unittest.TestCase):
 
 class WriteAndRead(Directory):
     def test_paths_say_what_the_files_hold_and_read_back_in_key_order(self):
-        self.write([("quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN, JAN + 5])]),
-                    ("quote", JAN_1, "ETHUSDT", [quotes("ETHUSDT", [JAN + 1])]),
-                    ("quote", FEB_1, "BTCUSDT", [quotes("BTCUSDT", [FEB + 2])])])
-        self.assertTrue((self.root / "quote" / "2025-01" / "BTCUSDT.parquet").is_file())
-        self.assertTrue((self.root / "quote" / "2025-02" / "BTCUSDT.parquet").is_file())
-        table = self.rows(None, "quote")
-        self.assertEqual(list(zip(table["symbol"].to_pylist(), table["ts"].to_pylist(), strict=False)),
+        self.write([("agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN, JAN + 5])]),
+                    ("agg_trade", JAN_1, "ETHUSDT", [trades("ETHUSDT", [JAN + 1])]),
+                    ("agg_trade", FEB_1, "BTCUSDT", [trades("BTCUSDT", [FEB + 2])])])
+        self.assertTrue((self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet").is_file())
+        self.assertTrue((self.root / "agg_trade" / "2025-02" / "BTCUSDT.parquet").is_file())
+        table = self.rows(None, "agg_trade")
+        self.assertEqual(list(zip(table["symbol"].to_pylist(), table["transact_time"].to_pylist(), strict=False)),
                          [("BTCUSDT", JAN), ("BTCUSDT", JAN + 5), ("BTCUSDT", FEB + 2), ("ETHUSDT", JAN + 1)])
-        self.assertEqual(self.rows(None, "quote", symbols=["BTCUSDT"], start_ms=JAN + 1, end_ms=FEB + DAY)
-                         ["ts"].to_pylist(), [JAN + 5, FEB + 2])
-        self.assertEqual(self.rows(None, "agg_trade").num_rows, 0)
+        self.assertEqual(self.rows(None, "agg_trade", symbols=["BTCUSDT"], start_ms=JAN + 1, end_ms=FEB + DAY)
+                         ["transact_time"].to_pylist(), [JAN + 5, FEB + 2])
+        self.assertEqual(self.rows(None, "metrics").num_rows, 0)
 
     def test_files_of_several_contracts_are_gathered_in_key_order(self):
         self.write([("bar", date(2024, 12, 1), None, [bars([("BTCUSDT", "LAST", JAN - DAY, 1)])]),
@@ -118,11 +120,11 @@ class WriteAndRead(Directory):
     def test_row_groups_are_skipped_only_outside_the_request(self):
         times = [JAN + i for i in range(5)]
         with patch.object(files, "ROW_GROUP", 2):
-            self.write([("quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", times)])])
-        self.assertEqual(pq.ParquetFile(self.root / "quote" / "2025-01" / "BTCUSDT.parquet").num_row_groups, 3)
+            self.write([("agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", times)])])
+        self.assertEqual(pq.ParquetFile(self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet").num_row_groups, 3)
         for start, end in ((JAN + 1, JAN + 2), (JAN + 2, JAN + 4), (JAN + 1, JAN + 3), (JAN + 4, FEB), (JAN, JAN + 1),
                            (JAN + 5, FEB)):
-            self.assertEqual(self.rows(None, "quote", start_ms=start, end_ms=end)["ts"].to_pylist(),
+            self.assertEqual(self.rows(None, "agg_trade", start_ms=start, end_ms=end)["transact_time"].to_pylist(),
                              [time for time in times if start <= time < end], (start, end))
 
     def test_an_import_reads_what_it_has_written_and_nobody_else_does(self):
@@ -180,7 +182,7 @@ class Commits(Directory):
         self.assertEqual(files.track_months(market, date(2025, 1, 31).isoformat(), "metrics"), [("2025-01", "BTCUSDT")])
         self.assertEqual(sorted(files.track_months(market, date(2025, 2, 1).isoformat(), "metrics")),
                          [("2025-01", "BTCUSDT"), ("2025-02", "BTCUSDT"), ("2025-02", "ETHUSDT")])
-        self.assertEqual(files.track_months(market, date(2025, 2, 1).isoformat(), "quote"), [])
+        self.assertEqual(files.track_months(market, date(2025, 2, 1).isoformat(), "agg_trade"), [])
 
     def test_a_contract_whose_metrics_stopped_long_ago_holds_nothing_back(self):
         self.write([("bar", FEB_1, None, [bars([("BTCUSDT", "LAST", FEB + 9 * DAY, 1)])]),
@@ -237,17 +239,16 @@ class Refusals(Directory):
     def test_row_rules_key_order_interval_and_contract(self):
         market = self.importer()
         with files.lock(market):
-            for batch, symbol in ((quotes("BTCUSDT", [JAN], bid=5, ask=5), "BTCUSDT"),
-                                  (quotes("BTCUSDT", [JAN + 2, JAN + 1]), "BTCUSDT"),
-                                  (quotes("BTCUSDT", [FEB]), "BTCUSDT"),
-                                  (quotes("ETHUSDT", [JAN]), "BTCUSDT"),
-                                  (quotes("BTCUSDT", [JAN]).drop_columns(["ask"]), "BTCUSDT")):
+            for batch, symbol in ((trades("BTCUSDT", [JAN + 2, JAN + 1]), "BTCUSDT"),
+                                  (trades("BTCUSDT", [FEB]), "BTCUSDT"),
+                                  (trades("ETHUSDT", [JAN]), "BTCUSDT"),
+                                  (trades("BTCUSDT", [JAN]).drop_columns(["price"]), "BTCUSDT")):
                 with self.refusal("CHECK_FAILED"):
-                    files.write_file(market, "quote", JAN_1, symbol, [batch])
+                    files.write_file(market, "agg_trade", JAN_1, symbol, [batch])
             with self.refusal("CHECK_FAILED"):  # keys must rise across batches too
-                files.write_file(market, "quote", JAN_1, "BTCUSDT",
-                                 [quotes("BTCUSDT", [JAN + 1]), quotes("BTCUSDT", [JAN + 1])])
-        self.assertEqual(list((self.root / "quote" / "2025-01").iterdir()), [])  # no temporary left
+                files.write_file(market, "agg_trade", JAN_1, "BTCUSDT",
+                                 [trades("BTCUSDT", [JAN + 1]), trades("BTCUSDT", [JAN + 1])])
+        self.assertEqual(list((self.root / "agg_trade" / "2025-01").iterdir()), [])  # no temporary left
 
     def test_row_rules_of_other_tables(self):
         market = self.importer()
@@ -276,7 +277,7 @@ class Refusals(Directory):
     def test_lock_is_exclusive_and_required(self):
         market, other = self.importer(), self.importer()
         with self.assertRaises(RuntimeError):
-            files.write_file(market, "quote", JAN_1, "BTCUSDT", [])
+            files.write_file(market, "agg_trade", JAN_1, "BTCUSDT", [])
         with files.lock(market):
             with self.refusal("CONCURRENT_IMPORT"), files.lock(other):
                 pass
@@ -295,27 +296,27 @@ class Refusals(Directory):
 
     def test_a_file_changed_under_the_import_places_nothing(self):
         # A writer the lock does not reach: a process on the host beside the container's.
-        self.write([("quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN])]),
-                    ("quote", JAN_1, "ETHUSDT", [quotes("ETHUSDT", [JAN])])])
-        target = self.root / "quote" / "2025-01" / "ETHUSDT.parquet"
-        before = (self.root / "quote" / "2025-01" / "BTCUSDT.parquet").read_bytes()
+        self.write([("agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN])]),
+                    ("agg_trade", JAN_1, "ETHUSDT", [trades("ETHUSDT", [JAN])])])
+        target = self.root / "agg_trade" / "2025-01" / "ETHUSDT.parquet"
+        before = (self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet").read_bytes()
         market = self.importer()
         with files.lock(market):
-            first = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN + 1])])
-            second = files.write_file(market, "quote", JAN_1, "ETHUSDT", [quotes("ETHUSDT", [JAN + 1])])
+            first = files.write_file(market, "agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN + 1])])
+            second = files.write_file(market, "agg_trade", JAN_1, "ETHUSDT", [trades("ETHUSDT", [JAN + 1])])
             copy = target.with_name("copy")
             shutil.copy(target, copy)
             os.replace(copy, target)
             with self.refusal("CONCURRENT_IMPORT"):
                 files.place(market, [first, second])
-        self.assertEqual((self.root / "quote" / "2025-01" / "BTCUSDT.parquet").read_bytes(), before)
+        self.assertEqual((self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet").read_bytes(), before)
 
     def test_a_contract_file_a_worker_wrote_and_the_import_could_not_place_is_removed(self):
-        target = self.root / "quote" / "2025-01" / "BTCUSDT.parquet"
+        target = self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet"
 
         def write(job):  # a worker's market, as store.contract_files' pool runs it
-            written = files.write_file(store.worker_market(job), "quote", JAN_1, job["symbol"],
-                                       [quotes(job["symbol"], [JAN])])
+            written = files.write_file(store.worker_market(job), "agg_trade", JAN_1, job["symbol"],
+                                       [trades(job["symbol"], [JAN])])
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"another writer")
             return {"written": written, "result": {}}
@@ -325,18 +326,18 @@ class Refusals(Directory):
         self.assertEqual(list(self.root.rglob(".*.tmp")), [])
 
     def test_a_file_read_before_it_changed_is_checked_from_the_read(self):
-        self.write([("quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN])])])
-        target = self.root / "quote" / "2025-01" / "BTCUSDT.parquet"
+        self.write([("agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN])])])
+        target = self.root / "agg_trade" / "2025-01" / "BTCUSDT.parquet"
         market = self.importer()
         with files.lock(market):
-            list(files.read_table(market, None, "quote"))
+            list(files.read_table(market, None, "agg_trade"))
             real = files.Path.stat
 
             def renumbered(path, *args, **kwargs):  # Docker Desktop's bind mounts renumber an unchanged file (#5337)
                 found = real(path, *args, **kwargs)
                 return SimpleNamespace(st_ino=found.st_ino + 1, st_ctime_ns=found.st_ctime_ns,
                                        st_mtime_ns=found.st_mtime_ns, st_size=found.st_size)
-            written = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN])])
+            written = files.write_file(market, "agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN])])
             with patch.object(files.Path, "stat", renumbered):
                 files.place(market, [written])
             before = target.stat()
@@ -344,7 +345,7 @@ class Refusals(Directory):
             shutil.copy2(target, copy)  # the same bytes, size and mtime: only the replacement's ctime tells
             os.replace(copy, target)
             self.assertEqual((target.stat().st_mtime_ns, target.stat().st_size), (before.st_mtime_ns, before.st_size))
-            written = files.write_file(market, "quote", JAN_1, "BTCUSDT", [quotes("BTCUSDT", [JAN + 1])])
+            written = files.write_file(market, "agg_trade", JAN_1, "BTCUSDT", [trades("BTCUSDT", [JAN + 1])])
             with self.refusal("CONCURRENT_IMPORT"):
                 files.place(market, [written])
 

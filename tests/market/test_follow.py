@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import aggtrades, files, follow, klines, metrics, quotes, sources, store
+from market import aggtrades, files, follow, klines, metrics, sources, store
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -29,7 +29,7 @@ def days_of(first: date, through: date) -> set[date]:
 
 
 def scope(symbols=("BTCUSDT",), **kw) -> follow.Scope:
-    return follow.Scope(list(symbols), JAN, JAN, JAN, JAN, **kw)
+    return follow.Scope(list(symbols), JAN, JAN, JAN, **kw)
 
 
 def at(day: date, hour=0, minute=40) -> datetime:
@@ -50,11 +50,11 @@ def entries(*symbols: str) -> dict:
 class SortTests(unittest.TestCase):
     def test_each_refusal_retries_or_stops_its_contract_its_kind_or_everything(self):
         for kind, code, expected in (
-                ("quotes", "ARCHIVE_NOT_PUBLISHED", "retry"), ("trades", "CONCURRENT_IMPORT", "retry"),
+                ("trades", "ARCHIVE_NOT_PUBLISHED", "retry"), ("trades", "CONCURRENT_IMPORT", "retry"),
                 ("trades", "CHECKSUM_MISMATCH", "retry"), ("metrics", "MONTH_EXISTS", "retry"),
-                ("quotes", "TRADES_NOT_HELD", "retry"), ("bars", "MONTH_EXISTS", "kind"),
+                ("bars", "MONTH_EXISTS", "kind"),
                 ("bars", "UNIVERSE_CHANGED", "kind"), ("bars", "DATA_TESTS_FAILED", "all"),
-                ("quotes", "TERMS_UNKNOWN", "contract"),
+                ("trades", "TERMS_UNKNOWN", "contract"),
                 ("trades", "SEQUENCE_GAP", "contract")):
             with self.subTest(kind=kind, code=code):
                 self.assertEqual(follow.sort(kind, refusal(code)), expected)
@@ -120,7 +120,7 @@ class KlineDueTests(unittest.TestCase):
 
 
 class MonthlyTests(unittest.TestCase):
-    """Quotes and aggTrades by closed month, with the archive downloads and the importers stood in for."""
+    """aggTrades by closed month, with the archive downloads and the importer stood in for."""
 
     def setUp(self):
         self.calls: list[tuple] = []
@@ -163,12 +163,7 @@ class MonthlyTests(unittest.TestCase):
         follow._monthly(kind, {}, JAN, list(symbols), Path("."), memory, today, lambda _: None, found)
         return found, memory
 
-    def test_only_closed_months_quotes_one_contract_a_call_and_trades_one_call_per_month(self):
-        self.holding("quotes", JAN)
-        self.holding("trades", JAN, FEB)
-        self.run_kind("quotes", date(2025, 3, 10))
-        self.assertEqual(self.calls, [("quotes", FEB, ("BTCUSDT",)), ("quotes", FEB, ("ETHUSDT",))])
-        self.calls.clear()
+    def test_only_closed_months_are_imported_one_call_per_month(self):
         self.holding("trades", JAN)
         found, _ = self.run_kind("trades", date(2025, 4, 2))
         self.assertEqual(self.calls, [("trades", FEB, ("BTCUSDT", "ETHUSDT")), ("trades", MAR, ("BTCUSDT", "ETHUSDT"))])
@@ -213,14 +208,6 @@ class MonthlyTests(unittest.TestCase):
         self.assertEqual(memory.skipped, {("trades", "ETHUSDT"): [FEB]})
         self.assertEqual(self.calls[:2], [("trades", FEB, ("BTCUSDT",)), ("trades", MAR, ("BTCUSDT", "ETHUSDT"))])
 
-    def test_quotes_wait_for_the_months_aggtrades_and_pass_a_month_they_passed_by(self):
-        self.holding("quotes", JAN)
-        self.holding("trades", JAN)
-        self.months[("trades", "ETHUSDT")] = {JAN, MAR}  # February passed by, March held
-        _, memory = self.run_kind("quotes", date(2025, 4, 2))
-        self.assertEqual(self.calls, [("quotes", MAR, ("ETHUSDT",))])
-        self.assertEqual(memory.skipped, {("quotes", "ETHUSDT"): [FEB]})
-
     def test_a_refused_group_reads_which_contracts_were_written_and_retries_the_rest_one_by_one(self):
         self.holding("trades", JAN)
         self.refusals[("ETHUSDT", FEB)] = [refusal("SOURCE_UNREACHABLE")]
@@ -250,17 +237,17 @@ class MonthlyTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_retries_stops_of_a_contract_and_stops_of_everything(self):
-        self.holding("quotes", JAN)
-        self.holding("trades", JAN, FEB)
-        self.refusals[("BTCUSDT", FEB)] = [refusal("CONCURRENT_IMPORT")]
+        self.holding("trades", JAN)
+        self.refusals[("BTCUSDT", FEB)] = [refusal("CONCURRENT_IMPORT")] * 2  # the group's call, then its own
         self.refusals[("ETHUSDT", FEB)] = [refusal("TERMS_UNKNOWN")]
-        found, memory = self.run_kind("quotes", date(2025, 3, 2))
+        found, memory = self.run_kind("trades", date(2025, 3, 2))
         self.assertEqual((found["BTCUSDT"]["retry"]["code"], list(memory.stopped)), ("CONCURRENT_IMPORT",
-                                                                                     [("quotes", "ETHUSDT")]))
-        self.refusals[("BTCUSDT", FEB)] = [refusal("DATA_TESTS_FAILED")]
-        _, memory = self.run_kind("quotes", date(2025, 3, 2))
+                                                                                     [("trades", "ETHUSDT")]))
+        self.holding("trades", JAN)
+        self.refusals[("BTCUSDT", FEB)] = [refusal("DATA_TESTS_FAILED")] * 2
+        _, memory = self.run_kind("trades", date(2025, 3, 2))
         self.assertEqual(list(memory.stopped), ["*"])
-        self.assertEqual(self.calls[-1], ("quotes", FEB, ("BTCUSDT",)))  # nothing after a refusal of the whole market
+        self.assertEqual(self.calls[-1], ("trades", FEB, ("BTCUSDT",)))  # nothing after a refusal of the whole market
 
     def test_holes_are_tried_once_when_their_archives_are_new_or_republished(self):
         self.holding("trades", JAN, APR, symbols=("BTCUSDT",))
@@ -280,12 +267,6 @@ class MonthlyTests(unittest.TestCase):
         follow._holes("trades", {}, JAN, ["BTCUSDT"], Path("."), memory, lambda _: None, entries("BTCUSDT"))
         self.assertEqual(self.calls, [("trades", FEB, ("BTCUSDT",))])
 
-    def test_a_quotes_hole_is_filled_once_the_aggtrades_hold_the_month(self):
-        self.holding("quotes", MAR, symbols=("BTCUSDT",))
-        self.holding("trades", FEB, MAR, symbols=("BTCUSDT",))
-        found = entries("BTCUSDT")
-        follow._holes("quotes", {}, JAN, ["BTCUSDT"], Path("."), follow.Memory(), lambda _: None, found)
-        self.assertEqual((self.calls, found["BTCUSDT"]["filled"]), ([("quotes", FEB, ("BTCUSDT",))], ["2025-02"]))
 
 
 class RepublishedTests(unittest.TestCase):
@@ -458,7 +439,7 @@ class RoundOrderTests(unittest.TestCase):
 
     def listing(self, profile, scope) -> dict:
         return {"bars": {JAN: FEB, FEB: MAR, MAR: date(2025, 3, 2)}, "members": {}, "metrics": {"BTCUSDT": days_of(JAN, date(2025, 3, 2))},
-                "quotes": {"BTCUSDT": {JAN, MAR}}, "trades": {"BTCUSDT": {JAN, MAR}}}
+                "trades": {"BTCUSDT": {JAN, MAR}}}
 
     def run_round(self, memory, bars=None, monthly_=None, now=None, klines_=None):
         with patch.object(follow, "_listings", side_effect=self.listing), \
@@ -476,11 +457,9 @@ class RoundOrderTests(unittest.TestCase):
         status, _ = self.run_round(memory, bars=bars)
         kinds = status["kinds"]
         self.assertEqual((kinds["bars"]["scope"]["state"], kinds["bars"]["scope"]["refusal"]["code"],
-                          kinds["quotes"]["BTCUSDT"]["state"]), ("stopped", "MONTH_EXISTS", "caught_up"))
+                          kinds["trades"]["BTCUSDT"]["state"]), ("stopped", "MONTH_EXISTS", "caught_up"))
 
         def monthly_(kind, *args):
-            if kind == "quotes":
-                raise AssertionError("not reached")
             memory.stopped["*"] = {"code": "DATA_TESTS_FAILED", "message": "a member did not trade on its eve"}
         status, _ = self.run_round(memory, monthly_=monthly_)
         self.assertEqual({entry["state"] for entries_ in status["kinds"].values() for entry in entries_.values()},
@@ -523,11 +502,11 @@ class RoundOrderTests(unittest.TestCase):
     def test_holes_are_tried_in_the_first_round_of_each_month(self):
         memory = follow.Memory()
         _, holes = self.run_round(memory)
-        self.assertEqual(holes.call_count, 2)  # quotes and trades
+        self.assertEqual(holes.call_count, 1)
         _, holes = self.run_round(memory, now=at(date(2025, 3, 20)))
         holes.assert_not_called()
         _, holes = self.run_round(memory, now=at(date(2025, 4, 1)))
-        self.assertEqual(holes.call_count, 2)
+        self.assertEqual(holes.call_count, 1)
 
 
 class CheckTests(unittest.TestCase):
@@ -701,7 +680,7 @@ class RoundTests(unittest.TestCase):
         return exchange
 
     def round(self, profile, memory, now, symbols=("BTCUSDT", "ETHUSDT")):
-        """A round of metrics only: bars, quotes and aggTrades have their own tests with the importers stood in for."""
+        """A round of metrics only: bars and aggTrades have their own tests with the importers stood in for."""
         with patch.object(follow, "_bars"), patch.object(follow, "_monthly"), patch.object(follow, "_holes"):
             status = follow.run_round(profile, scope(symbols), self.cache, memory, now,
                                       lambda _: None)
@@ -711,7 +690,7 @@ class RoundTests(unittest.TestCase):
         with serving(Exchange(START)), patch.object(follow, "_bars") as bars:
             status = follow.run_round(self.market(), scope(()), self.cache, follow.Memory(), at(FEB), lambda _: None)
         bars.assert_called_once()
-        self.assertEqual({kind: status["kinds"][kind] for kind in ("trades", "quotes")}, {"trades": {}, "quotes": {}})
+        self.assertEqual(status["kinds"]["trades"], {})
         self.assertEqual({symbol: entry["missing_from"] for symbol, entry in status["kinds"]["metrics"].items()},
                          {"BTCUSDT": "2025-01-31", "ETHUSDT": "2025-01-31"})
 
@@ -834,7 +813,7 @@ class MonthlyImportTests(unittest.TestCase):
         self.addCleanup(offline.stop)
 
     def market(self, gap_on: date | None = None):
-        """A market holding January's bars, quotes and aggTrades of BTCUSDT, and a cache holding every daily
+        """A market holding January's bars and aggTrades of BTCUSDT, and a cache holding every daily
         aggTrades archive from 2024-12-31 through March (a gap on `gap_on`)."""
         import numpy as np
         name = self._testMethodName.removeprefix("test_")[:40]
@@ -856,7 +835,6 @@ class MonthlyImportTests(unittest.TestCase):
                 rows = rows[:3] + rows[4:]
             archive(cache, day.isoformat(), rows)
         aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
-        quotes.import_quotes(profile, JAN, cache, symbols=["BTCUSDT"], log=lambda _: None)
         return profile, cache
 
     def test_each_closed_month_after_the_latest_is_imported_once_by_the_real_importers(self):

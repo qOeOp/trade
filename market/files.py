@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, quote, metrics, kline
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics, kline
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock
 
@@ -82,9 +82,6 @@ FUNDING = Table(_schema(
 UNIVERSE_MONTH = Table(_schema(
     ("universe_rule", STRING, False), ("month", pa.date32(), False), ("symbol", STRING, False)),
     ("universe_rule", "month", "symbol"), "month")
-QUOTE = Table(_schema(
-    ("symbol", STRING, False), ("ts", INT, False), ("agg_trade_id", INT, False), ("bid", INT, False),
-    ("ask", INT, False)), ("symbol", "ts", "agg_trade_id"), "ts", "contract")
 AGG_TRADE = Table(_schema(
     ("symbol", STRING, False), ("transact_time", INT, False), ("agg_trade_id", INT, False), ("price", INT, False),
     ("quantity", INT, False), ("first_trade_id", INT, False), ("last_trade_id", INT, False),
@@ -95,10 +92,10 @@ METRICS = Table(_schema(
     ("sum_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
     ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "contract")
 METRICS_VALUES = tuple(METRICS.schema.names[2:])  # sum_open_interest, then the three long/short ratios
-TRADE_SCALE = 8  # agg_trade price and quantity, and the quotes inferred from them: integers x 10^8
+TRADE_SCALE = 8  # agg_trade price and quantity, and the quotes inferred from them at use: integers x 10^8
 
 # The tables this code reads and writes; a table with no file reads as empty.
-TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH, "quote": QUOTE,
+TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH,
           "agg_trade": AGG_TRADE, "metrics": METRICS, "kline": KLINE}
 
 
@@ -136,8 +133,6 @@ def row_rules(table: str, batch: pa.RecordBatch) -> list[tuple[str, pa.Array]]:
                                           pc.less(rate, pa.scalar(Decimal(1), rate.type))))]
     if table == "universe_month":
         return [("month is a month start", pc.equal(pc.day(c("month")), 1))]
-    if table == "quote":
-        return [("bid > 0 and ask > bid", pc.and_(pc.greater(c("bid"), 0), pc.greater(c("ask"), c("bid"))))]
     if table == "metrics":
         times = c("create_time").to_numpy(zero_copy_only=False)
         return [("create_time on a 5-minute grid", pa.array(times % 300_000 == 0)),
@@ -323,7 +318,7 @@ def last_time(market: Market, entry: DataFile) -> int | None:
 
 
 def track_months(market: Market, market_day: str, table: str) -> list[tuple[str, str]]:
-    """(YYYY-MM, symbol) of the months a contract table (quote, agg_trade, metrics) holds a file of the contract for,
+    """(YYYY-MM, symbol) of the months a contract table (agg_trade, metrics) holds a file of the contract for,
     among the files a read at `market_day` can see: the months an export finds that contract's rows in."""
     if TABLES[table].layout != "contract":
         raise ValueError(f"{table} is not a contract table")
@@ -741,6 +736,13 @@ def stale(root: Path, rule: str, line: str) -> bool:
     market of one bar month records no members yet, #5125)."""
     recorded = recorded_rules(root)
     return bool(recorded - {rule}) or (line == REBUILT_LINE and (bool(recorded) or any((root / "bar").glob("*.parquet"))))
+
+
+def retired(root: Path) -> list[Path]:
+    """What the market directory `root` holds that this version neither reads nor writes (a table an earlier version
+    stored), which a cutover that keeps the directory archives (deploy/generation.py)."""
+    kept = {*TABLES, "instrument.parquet", "lock"}
+    return [child for child in sorted(root.iterdir()) if child.name not in kept and not child.name.startswith(".")]
 
 
 # A new market

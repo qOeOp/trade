@@ -1,6 +1,6 @@
 # Readiness
 
-Read coverage facts, imported quotes included, with `market coverage` over the window at the line's pinned market day
+Read coverage facts, inferred quotes included, with `market coverage` over the window at the line's pinned market day
 (`--help` for its output).
 
 Before gathering evidence or asking the user about a coverage anomaly or inferred quotes, write
@@ -76,15 +76,14 @@ not a substitute for the disposition.
   ratio is mostly empty are a gap on an input value the strategy reads (part 4 above).
 - `deploy/compose.yaml`'s `market-import` service imports without asking; the user
   authorized it. It keeps bars through the last closed day, and for its contracts the metrics daily
-  and the aggTrades and quotes of each closed month; its status file's `kinds` names them (`bars`'s
+  and the aggTrades of each closed month; its status file's `kinds` names them (`bars`'s
   `scope`, each other kind by contract). For what it keeps, never offer a manual import: read its
   container's health (`docker ps --filter label=com.docker.compose.service=market-import`, which
   names it) and status file (`docker exec NAME cat /tmp/market-import/status.json`), and report a
   gap with the state there (`waiting`, `lagging`, or `stopped` with its refusal; months it
   `skipped` are archive gaps no import fills). Other contracts and kinds, and months before its
-  range, you import yourself through `market import`, `market import-trades` then `market import-quotes`
-  (quotes, inferred from the month's stored aggTrades, for a month whose bars the market holds) or
-  `market import-metrics`: at once for what the line already uses, a new
+  range, you import yourself through `market import`, `market import-trades` (quotes are inferred from
+  them at export) or `market import-metrics`: at once for what the line already uses, a new
   contract or kind only with a chosen line's start. Check free memory and disk first, and run them in
   that container (`docker exec NAME python -m cli.main
   market ... --market /run/trade/market-import.json`: the import lock holds only there), except

@@ -1,6 +1,6 @@
 """Complete source aggTrades: bounded ZIP/CSV ingestion, exact codec at the trade scale (files.TRADE_SCALE).
 
-Quote imports infer best bid/ask from the stored rows (market.quotes.import_quotes); bar reads do not read them,
+A quote-execution export infers best bid/ask from the stored rows (market.quotes.states); bar reads do not read them,
 and a replay exports them as trade ticks only on request (market.export.write_trades). Each ended contract month is
 one data file, written under the import lock and never again; the contracts of one call are written at once, each
 in its own process, and their files placed one after another.

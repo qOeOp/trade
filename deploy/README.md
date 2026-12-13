@@ -23,7 +23,7 @@ Five services on one Docker engine:
   `TRADE_LEDGER_MEMORY` (default `40g`).
 - **market-import**: the unattended import of Binance data (`market follow`; `market/README.md`,
   "Unattended upkeep"): the bars of every eligible contract (or only those `--bar-symbols` names) daily, open interest and long/short ratios daily
-  and quotes and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
+  and aggTrades monthly for the contracts its `--symbols` name, each from its own first month or day, and
   the open interest and ratios of any other contract a manual import added, from its last day (with
   `--metrics-pool`, also of each newest month's universe members, from that month). The
   range is `TRADE_MARKET_ARGS` in `.env` (below) and the directory does not record it; unset, the service refuses and
@@ -105,8 +105,8 @@ describes, delisted ones included. Its first import takes 10 to 15 hours. `--bar
 list for a quick start, and narrows the universe and the basket with it: a list chosen today is the survivors, so
 multi-year pool results and the basket then overstate.
 
-Add `--symbols BTCUSDT --metrics-from YYYY-MM-DD --trades-from YYYY-MM --quotes-from YYYY-MM` only when a strategy needs
-aggTrades, quotes or open interest. Add `--metrics-pool` for the open interest and long/short ratios of the monthly
+Add `--symbols BTCUSDT --metrics-from YYYY-MM-DD --trades-from YYYY-MM` only when a strategy needs
+aggTrades, quotes (a quote-execution export infers them from the aggTrades) or open interest. Add `--metrics-pool` for the open interest and long/short ratios of the monthly
 pool: each member of the newest month is kept from that month's first day, and a contract entering the pool later
 from the month it enters; no earlier day is imported (`market import-metrics` backfills by hand). Metrics are small:
 the 9 contracts held on 2026-11-18 took 54 MB. Measured on one deployment of 30 bar contracts and 3 `--symbols`
@@ -117,7 +117,7 @@ contracts, 2026-11-07:
 | bars and funding | 2.1 GB, up to 30 contracts since 2020-01 | the deployment's `--bar-symbols` list then |
 | bars and funding, every eligible contract | about 26 GB, 680 contracts since 2020-01 (about 250 universe members a month) | estimated from the archive listing on 2026-11-21, not yet imported whole; 10 to 15 hours from empty |
 | aggTrades | 56 GB, 3 contracts since 2020-01 | 16 to 25 minutes to import a month; about 3 GB of archive downloads a month, dropped once imported |
-| quotes | 23 GB, the same 3 contracts | |
+| quotes | none: inferred from the aggTrades at export | stored until 0.8 (23 GB for the same 3 contracts) |
 | ledger volume | 2.09 GB after 2,358 trials | about 0.9 MB a trial |
 
 In memory the services used: ledger 1.4 to 1.8 GiB, ide 0.85 GiB, market-import 0.45 GiB. Paper runs share a 3.5 GiB
@@ -148,7 +148,7 @@ On a new machine the ledger starts first: its bootstrap refuses a profile direct
 profile, so write `market.json` by hand after ledger is healthy.
 
 The market directory is plain files with no copy. If it is lost, start market-import: it recomputes bars, funding,
-members, metrics, aggTrades and quotes from the Binance archives over its configured range (costs below; never run
+members, metrics and aggTrades from the Binance archives over its configured range (costs below; never run
 whole), and observes terms anew. Sealed runs stay readable,
 reproducible and comparable: the observation time is not part of the input identity, and a contract with bars at an
 older market day trades there on its earliest stored terms.

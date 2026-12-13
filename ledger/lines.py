@@ -169,9 +169,9 @@ def covered_from(selection: list[str] | None, members: list[tuple[str, str]],
     return date.fromisoformat(max(found) + "-01") if found else None
 
 
-# The contract table each market input of a replay reads, which its runner then requires in every UTC month it
-# trades (engine QUOTES_MISSING, TRADES_MISSING, METRICS_MISSING).
-TRACKS = {"include_quotes": "quote", "include_trades": "agg_trade", "include_metrics": "metrics"}
+# The contract table each market input of a replay reads (quotes are inferred from agg_trade at use), which its runner
+# then requires in every UTC month it trades (engine QUOTES_MISSING, TRADES_MISSING, METRICS_MISSING).
+TRACKS = {"include_quotes": "agg_trade", "include_trades": "agg_trade", "include_metrics": "metrics"}
 
 
 def run_covered(conn: db.LedgerConnection, trial_id: int, market: Mapping, *, listed: bool = False,

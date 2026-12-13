@@ -2,8 +2,8 @@
 through the last closed UTC day, Binance's own klines of every prepared interval and of every other interval the market
 holds over those bars (market.klines), each named contract's open interest and long/short ratios through the same day (and
 those of any contract the market's newest day waits for, from the day after its last, and with the metrics pool those
-of the newest month's universe members, from that month's first day), its complete aggTrades and the quotes inferred
-from them by closed month, each imported by its existing importer once Binance publishes the archives. What is due is
+of the newest month's universe members, from that month's first day) and its complete aggTrades by closed month, each
+imported by its existing importer once Binance publishes the archives. What is due is
 what the configured range lacks on disk. It adds no import rule; each refusal of an import is sorted into retrying next
 round, stopping one kind of data (or one contract's), skipping a month whose archive breaks the aggTrade sequence, or
 stopping everything."""
@@ -19,22 +19,22 @@ from pathlib import Path
 import tempfile
 import time
 
-from market import aggtrades, files, klines, metrics, quotes, sources, store, universe
+from market import aggtrades, files, klines, metrics, sources, store, universe
 from shared import clock
 from shared.files import atomic_write
 from shared.errors import Refusal
 
 
-KINDS = ("bars", "klines", "metrics", "trades", "quotes")
-MONTHLY = ("trades", "quotes")  # imported once per closed month, quotes from the trades: a held month is MONTH_EXISTS
-TABLES = {"trades": "agg_trade", "quotes": "quote"}
+KINDS = ("bars", "klines", "metrics", "trades")
+MONTHLY = ("trades",)  # imported once per closed month: a held month is MONTH_EXISTS
+TABLES = {"trades": "agg_trade"}
 BARS = "scope"  # the one entry of bars: the whole bar list is imported by one call
 
 # Refusals that a later round can outlive: an archive not out yet, a lock another import holds, the market
-# directory unreadable for now, the network, a checksum file out of step with its archive (a mismatching download never reaches the cache), and quotes
-# whose month of aggTrades another import has not finished.
+# directory unreadable for now, the network, and a checksum file out of step with its archive (a mismatching download
+# never reaches the cache).
 RETRY = frozenset({"ARCHIVE_NOT_PUBLISHED", "CONCURRENT_IMPORT", "MARKET_UNREACHABLE", "MARKET_EMPTY",
-                   "SOURCE_UNREACHABLE", "CHECKSUM_MISMATCH", "TRADES_NOT_HELD"})
+                   "SOURCE_UNREACHABLE", "CHECKSUM_MISMATCH"})
 # Refusals about the whole market: everything stops until the service restarts.
 WHOLE_MARKET = frozenset({"DATA_TESTS_FAILED"})
 # Any other refusal, coded or not (SOURCE_SHAPE, SCALE_LOSS, TERMS_UNKNOWN, a full disk, ...), stops its contract's
@@ -53,11 +53,10 @@ STALE = timedelta(hours=26)  # a status older than this is a stuck command
 @dataclass(frozen=True)
 class Scope:
     """The deployment's range. `bar_symbols` None is every eligible contract."""
-    symbols: list[str]  # the contracts of metrics from metrics_from, aggTrades and quotes
+    symbols: list[str]  # the contracts of metrics from metrics_from and aggTrades
     bars_from: date
     metrics_from: date
     trades_from: date
-    quotes_from: date
     bar_symbols: list[str] | None = None
     metrics_pool: bool = False  # also the metrics of the newest month's universe members, from that month on
 
@@ -348,7 +347,7 @@ def _sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
 
 def _import(kind: str, profile: dict, month: date, cache: Path, symbols: list[str], log) -> list[dict]:
     """One month of `symbols` by the kind's importer: [{symbol, rows}]."""
-    found = (quotes.import_quotes if kind == "quotes" else aggtrades.import_month)(profile, month, cache, symbols, log)
+    found = aggtrades.import_month(profile, month, cache, symbols, log)
     return [{"symbol": symbol, "rows": item["rows"]} for symbol, item in found["per_symbol"].items()]
 
 
@@ -366,10 +365,8 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
     """Import every closed month after each contract's latest (from `first` when it holds none), oldest first.
     aggTrades go one call per month for the contracts due then (each contract its own file, written at once), one
     contract a call after a refused group, once the month's archives are out; a month long closed and not out, or one
-    whose next month is wholly out, is passed over. Quotes go one contract a call, once the aggTrades hold the month they read; a month the aggTrades
-    passed by (a later month held, this one not) is passed over."""
+    whose next month is wholly out, is passed over."""
     held = _held(profile, kind, symbols)
-    trades = _held(profile, "trades", symbols) if kind == "quotes" else None
     pending: dict[str, date] = {symbol: following(held[symbol], first, memory.skipped.get((kind, symbol), ()))
                                 for symbol in symbols if not memory.stop(kind, symbol)}
 
@@ -384,12 +381,9 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
         ready = []
         for symbol in [symbol for symbol, value in pending.items() if value == month]:
             try:
-                if trades is not None:  # quotes read the month's aggTrades: out once held, passed by once a later is
-                    out, passed = month in trades[symbol], any(later > month for later in trades[symbol])
-                else:
-                    earlier = any(held_month < month for held_month in held[symbol])
-                    out = _published(cache, symbol, month, earlier)
-                    passed = not out and _overtaken(cache, symbol, month, today, earlier)
+                earlier = any(held_month < month for held_month in held[symbol])
+                out = _published(cache, symbol, month, earlier)
+                passed = not out and _overtaken(cache, symbol, month, today, earlier)
             except Exception as exc:  # every failure of a round is reported, never raised
                 if not _stop(kind, symbol, exc, memory):
                     entries[symbol]["retry"] = _refusal(exc)
@@ -401,7 +395,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
                 past(symbol, month)
             else:
                 del pending[symbol]  # waits for the archives or the month's aggTrades, or retries next round
-        groups = [ready] if kind == "trades" and ready else [[symbol] for symbol in ready]
+        groups = [ready] if ready else []
         while groups:
             group = groups.pop(0)
             try:
@@ -458,24 +452,18 @@ def _gap(kind: str, symbol: str, month: date, exc: BaseException, cache: Path, m
 
 def _holes(kind: str, profile: dict, first: date, symbols: list[str], cache: Path, memory: Memory,
            log, entries: dict) -> None:
-    """Once a month: each hole month whose archives are new here or were republished, imported once; a quotes hole
-    once the aggTrades hold the month, which it reads. A refusal leaves the hole as it is until next month's try; one
+    """Once a month: each hole month whose archives are new here or were republished, imported once. A refusal leaves the hole as it is until next month's try; one
     about the whole market stops everything."""
     held = _held(profile, kind, symbols)
-    trades = _held(profile, "trades", symbols) if kind == "quotes" else None
     for symbol in symbols:
         if memory.stop(kind, symbol):
             continue
         for month in holes(held[symbol], first):
             try:
-                if trades is not None:
-                    if month not in trades[symbol]:
-                        continue
-                else:
-                    earlier = any(held_month < month for held_month in held[symbol])
-                    if not (_republished(cache, symbol, month, earlier) and _published(cache, symbol, month, earlier)
-                            and _sound(cache, symbol, month, earlier)):
-                        continue
+                earlier = any(held_month < month for held_month in held[symbol])
+                if not (_republished(cache, symbol, month, earlier) and _published(cache, symbol, month, earlier)
+                        and _sound(cache, symbol, month, earlier)):
+                    continue
                 for item in _import(kind, profile, month, cache, [symbol], log):
                     entries[symbol]["rows"] += item["rows"]
                     entries[symbol].setdefault("filled", []).append(f"{month:%Y-%m}")
@@ -550,7 +538,7 @@ def _listings(profile: dict, scope: Scope) -> dict:
     days} of the scope's contracts and of the others a round keeps (metrics_from {symbol: first day due}): each
     contract whose metrics the newest day waits for (files.followed_metrics) from the day after its last and, with the
     metrics pool, each other member of the newest month from that month's first day (a member is kept from the month
-    it is found in, never backfilled); trades and quotes {symbol: months}; klines (klines.held_months)."""
+    it is found in, never backfilled); trades {symbol: months}; klines (klines.held_months)."""
     symbols = scope.symbols
     market = files.open_market(profile, "reader")
     members: dict[date, list[str]] = {}
@@ -597,22 +585,21 @@ def _states(listing: dict | None, scope: Scope, memory: Memory, now: datetime, k
                 entry["unpublished"] = sorted(day.isoformat() for day in _passed(memory, symbol))
                 entry["state"] = ("caught_up" if not flat else "lagging" if flat[0] < lag else "waiting")
             else:
-                first = scope.trades_from if kind == "trades" else scope.quotes_from
-                due = following(listing[kind][symbol], first, memory.skipped.get((kind, symbol), ()))
+                due = following(listing[kind][symbol], scope.trades_from, memory.skipped.get((kind, symbol), ()))
                 entry["next_month"] = f"{due:%Y-%m}"
                 closed = clock.next_month(due)
                 entry["state"] = ("caught_up" if closed > today else "lagging" if closed < lag else "waiting")
 
 
 def run_round(profile: dict, scope: Scope, cache: Path, memory: Memory, now: datetime, log) -> dict:
-    """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades and quotes (a refusal of one never
+    """One round: bars, then Binance's own klines over them, then each contract's metrics, then each contract's aggTrades (a refusal of one never
     keeps another from importing), the holes once a month, and the status."""
     today = now.astimezone(UTC).date()
     symbols = scope.symbols
     kinds: dict[str, dict] = {kind: {key: {"rows": 0} for key in ([BARS] if kind == "bars" else
                                                                   ["*"] if kind == "klines" else symbols)}
                               for kind in KINDS}
-    firsts = {"trades": scope.trades_from, "quotes": scope.quotes_from}
+    firsts = {"trades": scope.trades_from}
     status: dict = {"at": now.isoformat(), "last_closed_day": (today - timedelta(days=1)).isoformat(),
                     "kinds": kinds, "round_refusal": None}
     listing: dict | None = None

@@ -4,7 +4,8 @@ they and the exporter share.
 Facts only, at one pinned market day: per contract its member months, the gaps and zero-volume
 minutes of its one-minute LAST and MARK bars in the input interval, how the two align, and its
 funding settlement count and bounds; `market coverage` adds the settlement spacing and the settlements
-missing inside it (`funding_spacing`), its quote, complete trade and metrics months and stored bounds
+missing inside it (`funding_spacing`), its complete trade and metrics months and stored bounds, the quote months those
+trades give
 (`metrics_facts`) and the terms row an export of the market day trades on (`market.terms`); none is part of an export receipt. First
 and last data are proxies of listing and delisting, no exchange fact. Nothing here drops a contract,
 shortens a window, fills data or judges an economic failure.
@@ -22,7 +23,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from market import files, instrument, lifecycle, metrics, series, store, universe
+from market import files, instrument, lifecycle, metrics, quotes, series, store, universe
 from market.sources import MINUTE
 from shared import clock
 from shared.refusals import refuse
@@ -299,8 +300,8 @@ def funding_spacing(times: list[int]) -> dict:
 
 def _held(market: files.Market, market_day: str, table: str, symbol: str, start_ms: int, end_ms: int,
           nulls: tuple[str, ...] = ()) -> dict:
-    """`symbol`'s files of `table` (its inferred best bid/ask, its complete aggregate trades, which a replay exports as
-    trade ticks on request, or its metrics) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
+    """`symbol`'s files of `table` (its complete aggregate trades, which a replay exports as trade ticks on request and
+    infers quotes from, or its metrics) meeting [start_ms, end_ms) at the market day: `months`, each with its rows at the market day
     (and the nulls of the `nulls` columns), the first and last stored time in the interval and the parts with no
     file. A file ending by the market day counts from its footer; one it cuts through is read."""
     visible = files.day_end(table, market_day)
@@ -331,6 +332,14 @@ def _held(market: files.Market, market_day: str, table: str, symbol: str, start_
         uncovered.append([at, end_ms])
     first, last = _edges(market, market_day, table, symbol, start_ms, end_ms) if found else (None, None)
     return {"months": months, "first_ms": first, "last_ms": last, "uncovered_intervals_ms": uncovered}
+
+
+def _trades(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int) -> dict:
+    """`trades`, the contract's complete aggregate trades (`_held`), and `quotes`, the best bid/ask an export infers
+    from them (market.quotes): the rule and the months and uncovered parts of those trades."""
+    trades = _held(market, market_day, "agg_trade", symbol, start_ms, end_ms)
+    return {"quotes": {"rule": quotes.RULE, "months": [{"month": item["month"]} for item in trades["months"]],
+                       "uncovered_intervals_ms": trades["uncovered_intervals_ms"]}, "trades": trades}
 
 
 def metrics_facts(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int) -> dict:
@@ -411,8 +420,7 @@ def diagnose_coverage(profile: dict, at: str | None, symbols: list[str], start: 
         bars, edges = stored[symbol]
         facts = _contract_facts(market_day, symbol, start_ms, end_ms, bars, months[symbol], funding[symbol], edges)
         found.append({**facts, "funding": {**facts["funding"], **funding_spacing(funding[symbol])},
-                      "quotes": _held(market, market_day, "quote", symbol, start_ms, end_ms),
-                      "trades": _held(market, market_day, "agg_trade", symbol, start_ms, end_ms),
+                      **_trades(market, market_day, symbol, start_ms, end_ms),
                       "metrics": metrics_facts(market, market_day, symbol, start_ms, end_ms),
                       "terms": {key: value for key, value in terms[symbol].items() if key != "symbol"}})
     return {"market_day": market_day, "scope": "explicit_symbols", "input_interval_ms": [start_ms, end_ms], "coverage": found,
