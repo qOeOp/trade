@@ -219,6 +219,7 @@ def handler(sync: Sync, hosts: frozenset[str]):
 def run(root: Path, data: Path, backups: Path, origin: str, port: int, readers: Path, controllers: Path,
         http_host: str, http_port: int, hosts: list[str]) -> tuple[dict, int]:
     """ledger mirror: serve the mirror and its sync page until the server exits (service.serve)."""
+    service.leave_on_signal()
     process, profile = start(root, data, backups, origin, port, readers, controllers)
     http = None
     try:

@@ -452,13 +452,25 @@ def run(service_root: Path, data_dir: Path, backup_root: Path, credentials: Path
         port: int = PORT, readers: Path | None = None, setup: str | None = None,
         controllers: Path | None = None) -> tuple[dict, int]:
     """ledger service run: serve until the server exits; SIGTERM and SIGINT are passed to it."""
+    leave_on_signal()
     if setup is not None and server.service_config(Path(service_root).absolute()) is None:
         process = _first_start(service_root, data_dir, backup_root, credentials, origin, port, readers, setup,
                               controllers)
     else:
         process, _ = start(service_root, data_dir, backup_root, credentials, origin, port, readers=readers,
                           controllers=controllers)
-    return serve("run", process)
+    try:
+        return serve("run", process)
+    except BaseException:
+        server.stop(process)
+        raise
+
+
+def leave_on_signal() -> None:
+    """Until `serve` passes them to the server, SIGTERM and SIGINT leave through the start's cleanup, which stops a
+    server it launched (`first_run.leave`): by default SIGTERM ends Python with no cleanup, leaving the server."""
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, first_run.leave)
 
 
 def serve(action: str, process: subprocess.Popen, publishing: bool = True,

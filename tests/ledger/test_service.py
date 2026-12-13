@@ -6,8 +6,8 @@ reachable from beyond localhost, the accounts `ledger init` makes, a socketless 
 market; a bootstrap that fails or is
 refused leaves nothing it made; every later start checks the service before serving and first removes
 what an interrupted Dolt transfer left; the service collects unreachable chunks by itself; the host
-reaches such a service over TCP and never stops it; while it runs it publishes what origin lacks. Throwaway
-services only, never the active ledger."""
+reaches such a service over TCP and never stops it; while it runs it publishes what origin lacks; a signal while
+it starts stops the server it launched. Throwaway services only, never the active ledger."""
 
 from __future__ import annotations
 
@@ -697,3 +697,61 @@ class PortTests(unittest.TestCase):
         first = service_port()
         with patch("random.choice", side_effect=[first, *random.sample(SERVICE_PORTS, 50)]):
             self.assertNotEqual(service_port(), first)
+
+
+# `ledger service run` or `ledger mirror` (argv[1]) of a later start, its server a stand-in whose process ID goes to
+# argv[3], waiting at its readiness check (argv[2] written) as a signal comes.
+STARTING = """
+from pathlib import Path
+import subprocess, sys, time
+from ledger import replica, server, service
+
+which, marker, pid = sys.argv[1:]
+root = Path(marker).parent
+config = {"port": 13999, "databases": {"research": {"reader": {}}}}
+server.service_config = lambda _root: config
+server.binary = lambda _binary=None: "dolt"
+server.write_config = lambda *_arguments, **_named: None
+service._clear = lambda _path: None
+
+
+def launch(*_arguments):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    Path(pid).write_text(str(child.pid))
+    return child
+
+
+def waiting(*_arguments, **_named):
+    Path(marker).write_text("starting")
+    time.sleep(60)
+
+
+service._launch, server.wait_ready = launch, waiting
+if which == "run":
+    service.run(root, root, root, None, None, port=13999)
+else:
+    replica.run(root, root, root, "file:///nowhere", 13999, root, root, "127.0.0.1", 0, [])
+"""
+
+
+class SignalTests(unittest.TestCase):
+    def test_a_signal_while_starting_stops_the_server_it_launched(self):
+        """SIGTERM before `serve` passes signals to the server leaves through the start's cleanup (#5362)."""
+        for which in ("run", "mirror"):
+            with self.subTest(which), tempfile.TemporaryDirectory() as root:
+                marker, pid, log = Path(root) / "starting", Path(root) / "server.pid", Path(root) / "stderr"
+                with log.open("w") as err:  # not a pipe: a server left running would hold it open
+                    child = subprocess.Popen([sys.executable, "-c", STARTING, which, str(marker), str(pid)],
+                                             stdout=subprocess.DEVNULL, stderr=err)
+                deadline = time.monotonic() + 30
+                while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                stand_in = int(pid.read_text())
+                try:
+                    child.send_signal(signal.SIGTERM)
+                    self.assertEqual(child.wait(timeout=30), 0, log.read_text())
+                    with self.assertRaises(ProcessLookupError, msg="the server it launched is stopped"):
+                        os.kill(stand_in, 0)
+                finally:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(stand_in, signal.SIGKILL)  # the stand-in this test started, by its process ID
