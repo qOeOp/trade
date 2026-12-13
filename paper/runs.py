@@ -388,10 +388,9 @@ def unnamed_recovery(source: bytes) -> list[str]:
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
                       symbols: list[str], leverage: str) -> None:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
-    `market_day` to its first hour, warmed there on the one-minute bars and funding settlements (at most 8 h apart) its
-    WARMUP declares, which a replay reads from its window, then recovered as Paper recovers it at the day's close
-    (`--recovery-check`), as no trial (replay.entry.replay_unrecorded). PAPER_RECOVERY_DIVERGES when the recovered
-    replay's orders differ; PAPER_RECOVERY_UNCHECKED when the replay ends without that verdict."""
+    `market_day` to its first hour, after the 1-minute bars and funding (at most 8 h apart) its WARMUP declares, then
+    recovered as Paper recovers it at the day's close (`--recovery-check`), as no trial (replay.entry.replay_unrecorded).
+    PAPER_RECOVERY_DIVERGES when the recovered replay's orders differ; PAPER_RECOVERY_UNCHECKED without that verdict."""
     import tempfile
     from datetime import UTC, datetime, timedelta
     from engine.config import utc_text
