@@ -32,7 +32,7 @@ Then wait for the market: the status bar says **Market: caught up** when the imp
 
 ## Start research
 
-Open your Agent (Claude Code or Codex) at the repository root and say "start research". It checks the checkout and
+Open your Agent (Claude Code, Codex or Antigravity) at the repository root and say "start research". It checks the checkout and
 the ledger, offers the research lines that can start now and waits for your choice. Give it your two targets with the
 line: maximum drawdown (a fraction, `0.2` is 20%) and minimum annual return (`0.15` is 15%). It stops and asks before
 anything [`AGENTS.md`](../../AGENTS.md) reserves for you; everything else it decides.

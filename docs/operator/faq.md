@@ -14,7 +14,7 @@ GitHub team ([`deploy/remote/README.md`](../../deploy/remote/README.md)), and th
 Not for research or Paper: both use Binance's public data. Only Live uses an account, and only you connect it.
 
 **Which Agent can I use?**
-Claude Code or Codex, opened at the repository root. The rules it follows are in [`AGENTS.md`](../../AGENTS.md) and
+Claude Code, Codex or Antigravity, opened at the repository root. The rules it follows are in [`AGENTS.md`](../../AGENTS.md) and
 `.agents/skills/`; it asks before anything that file reserves for you.
 
 **What do I decide, and what does the Agent decide?**
