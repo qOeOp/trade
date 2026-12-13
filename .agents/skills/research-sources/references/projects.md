@@ -5,12 +5,10 @@ with its documentation and the papers it cites, or a post, thread or video about
 forum).
 
 1. Read the work itself, never a summary of it: a repository's code, documentation and cited papers
-   (papers by the Search and Read steps). A post is a secondary account (SKILL.md step 4): read it,
-   then the code, paper or data it points to; an idea it backs with nothing more is the post's
-   claim, recorded with its URL, author and date, its evidence idea only; for a post you cannot open
-   (a login wall, SKILL.md step 2), ask the user for its text. Assume the work holds several good
-   ideas, and list every candidate idea, each with where it sits (file, page or section), before
-   judging any of them.
+   (papers by the Search and Read steps). A post is a secondary account (SKILL.md step 4): read the
+   code or paper it links first; one you cannot open, ask the user for its text. Assume the work
+   holds several good ideas, and list every candidate idea, each with where it sits (file, page or
+   section), before judging any of them.
 2. Check each idea against what was already tried: the ledger's closed lines, read only as
    research-start's [earlier-generations.md](../../research-start/references/earlier-generations.md)
    bounds them (No look-ahead, No repeat), the open `agent-finding` issue that collects research
