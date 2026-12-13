@@ -308,6 +308,27 @@
                     "string",
                     "null"
                   ]
+                },
+                "ended": {
+                  "description": "A trial without a run whose capture was sealed interrupted or as a host failure: retryable, without evidence.",
+                  "type": "object",
+                  "required": [
+                    "kind"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "interrupted",
+                        "host_failure"
+                      ]
+                    },
+                    "detail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
                 }
               }
             }
@@ -465,6 +486,7 @@
               "superseded",
               "abandoned",
               "masked",
+              "interrupted",
               "precheck_failed",
               "unrun",
               null

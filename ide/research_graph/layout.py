@@ -61,7 +61,7 @@ def last_run(candidate: dict) -> dict:
 
 
 def status(candidate: dict, targets: dict) -> str:
-    """masked | recommended | precheck_failed | unrun | meets_targets | below_targets. Eligibility first: a version
+    """masked | recommended | interrupted | precheck_failed | unrun | meets_targets | below_targets. Eligibility first: a version
     the recommendation still names whose latest research run lost its economic evidence is masked now, and the
     summary keeps the recommendation apart from it (CF-08)."""
     last = last_run(candidate)
@@ -69,8 +69,8 @@ def status(candidate: dict, targets: dict) -> str:
         return "masked"
     if candidate.get("status") == "recommended":
         return "recommended"
-    if candidate.get("status") == "precheck_failed":
-        return "precheck_failed"
+    if candidate.get("status") in ("interrupted", "precheck_failed"):
+        return candidate["status"]
     if last.get("annual_return") is None:
         return "unrun"
     meets = ((targets.get("annual_return") is None or last["annual_return"] >= targets["annual_return"])

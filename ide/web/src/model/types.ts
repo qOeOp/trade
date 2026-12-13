@@ -1,8 +1,8 @@
 // The view model (research-graph-view) as research_graph/layout.py writes it.
 
-type Status = "recommended" | "meets_targets" | "below_targets" | "masked" | "precheck_failed" | "unrun";
+type Status = "recommended" | "meets_targets" | "below_targets" | "masked" | "interrupted" | "precheck_failed" | "unrun";
 export type Prediction = "held" | "failed" | "mixed" | "none";
-export type Role = "recommended" | "superseded" | "masked" | "precheck_failed" | "unrun";
+export type Role = "recommended" | "superseded" | "masked" | "interrupted" | "precheck_failed" | "unrun";
 export type Targets = { max_drawdown?: number | null; annual_return?: number | null };
 
 export type Trial = {
@@ -16,6 +16,8 @@ export type Trial = {
   eligible?: boolean | null;
   ineligible_reason?: string | null;
   at?: string | null;
+  /** A trial without a run whose capture was sealed interrupted or as a host failure. */
+  ended?: { kind: "interrupted" | "host_failure"; detail?: string | null } | null;
 };
 
 export type Candidate = {

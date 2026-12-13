@@ -16,6 +16,7 @@ import { Tip } from "../../ui/Tip";
 const col = columns<Trial>();
 const value = (x: number | null | undefined, text: string, ok: boolean | null = null, loading = false) =>
   loading ? <Skeleton className="w-10" /> : x == null ? <Missing /> : <span className={textClass(tone(ok))}>{text}</span>;
+const ENDED = { interrupted: "Interrupted", host_failure: "Host failure" } as const;
 const PLACEHOLDERS: Trial[] = [{ trial_id: 1, purpose: "research" }, { trial_id: 2, purpose: "research" }];
 
 /** Trial and Elig are as wide as their headers, so Trial starts under the section title and Elig sits a column
@@ -61,18 +62,20 @@ export function ReplayTable({ trials, targets, loading = false }: { trials: Tria
     selected: runsPage && stage === "backtest" && trial ? String(trial.trial_id) : null,
     wrapRow: (t: Trial, tr: ReactElement) => (RUN_PURPOSES.has(t.purpose) ? tr : <Tip content="Seals no run: nothing to draw">{tr}</Tip>) } : {};
   const rows = loading && !trials.length ? PLACEHOLDERS : trials;
-  const lost = loading ? [] : trials.filter((t) => t.eligible === false);
+  const lost = loading ? [] : trials.filter((t) => t.eligible === false || t.ended);
   return (
     <>
       <div className="@container -mx-2"><div className={STACK}><DataTable data={rows} columns={cols} rowId={(t) => String(t.trial_id)} fixed sticky={false} {...picks} /></div></div>
-      {/* Why each run lost its evidence, in words, the record's detail after it. */}
+      {/* Why each run lost its evidence, or a replay ended without one, in words, the record's detail after it. */}
       {lost.length > 0 && (
         <ul className="mt-1.5 space-y-0.5">
           {lost.map((t) => (
             <li key={t.trial_id} className="flex min-w-0 gap-2">
               <span className="shrink-0 tabular-nums text-fg-faint">Trial {t.trial_id}</span>
-              <span className="min-w-0 truncate" title={t.ineligible_reason ?? undefined}>
-                {t.ineligible_reason ? reasonLabels(t.ineligible_reason).map((r, i) => (
+              <span className="min-w-0 truncate" title={(t.ended ? t.ended.detail : t.ineligible_reason) ?? undefined}>
+                {t.ended ? (
+                  <span><span className="text-fail-fg">{ENDED[t.ended.kind]}</span>{t.ended.detail && <span className="text-fg-faint"> {t.ended.detail}</span>}</span>
+                ) : t.ineligible_reason ? reasonLabels(t.ineligible_reason).map((r, i) => (
                   <span key={i}>{i > 0 && "; "}<span className="text-fail-fg">{r.label}</span>{r.detail && <span className="text-fg-faint"> {r.detail}</span>}</span>
                 )) : <span className="text-fail-fg">Ineligible</span>}
               </span>

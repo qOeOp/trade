@@ -23,6 +23,8 @@ from report import candidates as report_candidates
 from report import comparison, measures, seams, status
 
 FORMAT = "research-graph@4"
+# How a capture ends without a run: the trial stays retryable and carries no evidence (ledger.execution).
+ENDED_WITHOUT_RUN = ("interrupted", "host_failure")
 MEASURE_KEYS = {"annual_return": "annual_return", "mark_max_drawdown": "max_drawdown", "sharpe_365": "sharpe",
                 "plan_win_rate": "plan_win_rate"}
 EVENT_KINDS = {"recommendation": "recommendation", "priority": "priority", "interpretation": "interpretation",
@@ -455,8 +457,9 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         source_checks: dict[int, dict] = {}  # a research run's availability source_check, by trial
         owner = {sha: key for key, sha in source_of.items()}
         drawn = []
-        for row in conn.dicts("SELECT t.trial_id, t.purpose, t.source_sha256, t.created_at, r.status FROM trial t "
-                              "LEFT JOIN run r ON r.trial_id = t.trial_id ORDER BY t.trial_id"):
+        for row in conn.dicts("SELECT t.trial_id, t.purpose, t.source_sha256, t.created_at, r.status, c.outcome_kind, "
+                              "c.outcome_detail FROM trial t LEFT JOIN run r ON r.trial_id = t.trial_id "
+                              "LEFT JOIN trial_capture c ON c.trial_id = t.trial_id ORDER BY t.trial_id"):
             key = owner.get(row["source_sha256"])
             if key is None or (row["purpose"] == "research" and row["trial_id"] not in on_line):
                 continue  # a research run on another window or market day belongs to another line
@@ -470,6 +473,8 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             trial = {"trial_id": row["trial_id"], "purpose": row["purpose"], "status": row["status"],
                      "annual_return": None, "max_drawdown": None, "sharpe": None, "plan_win_rate": None,
                      "eligible": None, "ineligible_reason": None, "at": _iso(row["created_at"])}
+            if row["status"] is None and row["outcome_kind"] in ENDED_WITHOUT_RUN:  # sealed, retryable, no evidence
+                trial["ended"] = {"kind": row["outcome_kind"], "detail": row["outcome_detail"]}
             if row["trial_id"] in readings:
                 reading, check = readings[row["trial_id"]]
                 trial.update(reading)
@@ -537,6 +542,8 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             state = "masked"
         elif key in chosen:
             state = "recommended"
+        elif not ran and research and "ended" in research[-1]:  # its latest research replay ended without a run
+            state = "interrupted"
         elif not ran:
             state = "precheck_failed" if any(r["verdict"] == "failed" for r in reviews) else "unrun"
         else:
@@ -586,8 +593,9 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
             "Runs without economic evidence carry no measures (the product masks them); their reasons are kept.",
             "Status: masked is a version whose latest research run has no economic evidence, even when the latest "
             "recommendation names it (the recommendation stays an event); recommended is that recommendation's "
-            "recommended subject otherwise; superseded is any other version with economic evidence; precheck_failed "
-            "and unrun come from reviews.",
+            "recommended subject otherwise; superseded is any other version with economic evidence; interrupted is a "
+            "version without a run whose latest research replay was sealed interrupted or as a host failure (its "
+            "trial's `ended`); precheck_failed and unrun come from reviews.",
             "Research runs are the line's own (its window and market day); other trials of a version are kept "
             "by source. A version whose research runs are all another line's is left out, with what only it links.",
             "Research and history runs carry their eligibility and measures; other trials carry neither.",
