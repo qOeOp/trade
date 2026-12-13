@@ -1056,8 +1056,8 @@ class ConcurrentHistoryTests(unittest.TestCase):
         self.assertEqual(len(whole["rows"]), 2)
         for row in whole["rows"]:
             loaded = []
-            with patch.object(report_history.metrics, "load_runs",
-                              side_effect=lambda conn, ids, *args, inner=report_history.metrics.load_runs, **kwargs:
+            with patch.object(report_history.sealed_runs, "load_runs",
+                              side_effect=lambda conn, ids, *args, inner=report_history.sealed_runs.load_runs, **kwargs:
                               loaded.extend(ids) or inner(conn, ids, *args, **kwargs)):
                 (scoped,) = report_history.tested_lines(world.conn, row["source_sha256"], world.market)
             (own,) = scoped["rows"]

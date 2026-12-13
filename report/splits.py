@@ -12,7 +12,7 @@ from decimal import Decimal
 import itertools
 import math
 
-from ledger import metrics
+from ledger import metrics, native_reports
 from report.measures import annual_return, closed_cycles
 
 
@@ -27,8 +27,8 @@ def closed_by_year(cycles: list[dict]) -> dict:
         item["price"] += Decimal(cycle["price_pnl"])
         item["commissions"] += Decimal(cycle["commissions"])
         item["funding"] += Decimal(cycle["funding"])
-    return {year: {"closed_trades": item["closed_trades"], "price_pnl_usdt": metrics.money(item["price"]),
-                   "fill_commissions_usdt": metrics.money(item["commissions"]), "reported_funding_usdt": metrics.money(item["funding"])}
+    return {year: {"closed_trades": item["closed_trades"], "price_pnl_usdt": native_reports.money(item["price"]),
+                   "fill_commissions_usdt": native_reports.money(item["commissions"]), "reported_funding_usdt": native_reports.money(item["funding"])}
             for year, item in sorted(years.items())}
 
 
@@ -48,8 +48,8 @@ def closed_by_instrument(cycles: list[dict]) -> dict:
         item["funding"] += Decimal(cycle["funding"])
         item["net"] += net
     return {name: {"closed_trades": item["closed_trades"], "win_rate": item["won"] / item["closed_trades"],
-                   "price_pnl_usdt": metrics.money(item["price"]), "fill_commissions_usdt": metrics.money(item["commissions"]),
-                   "reported_funding_usdt": metrics.money(item["funding"]), "net_pnl_usdt": metrics.money(item["net"])}
+                   "price_pnl_usdt": native_reports.money(item["price"]), "fill_commissions_usdt": native_reports.money(item["commissions"]),
+                   "reported_funding_usdt": native_reports.money(item["funding"]), "net_pnl_usdt": native_reports.money(item["net"])}
             for name, item in sorted(found.items())}
 
 

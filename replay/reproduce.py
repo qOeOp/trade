@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
-from ledger import db, execution, metrics, problems, strategies, trials
+from ledger import db, execution, metrics, problems, sealed_runs, strategies, trials
 from shared import clock, paths
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, reproduction, seams as registration_seams
@@ -65,7 +65,7 @@ def reproduce(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, 
             expected, _ = problems.capture_fingerprint(captured)
             stored = {"trial": original, "capture": captured}
         else:
-            stored = metrics.load_run(conn, trial_id)
+            stored = sealed_runs.load_run(conn, trial_id)
             expected = stored["run"]["fingerprints"]
         trial = stored["trial"]
         revision = strategies.candidate_by_sha(conn, trial["source_sha256"])
@@ -130,7 +130,7 @@ def reseal(trial_id: int, output: Path, *, ledger: db.LedgerProfile, market, ima
     checkout = registration_seams.current.checkout()
     metrics.product_commit(checkout)  # outside a checkout this raises before the reproduction's trial
     with db.connect(ledger, "writer") as conn:
-        stored = metrics.load_run(conn, trial_id)
+        stored = sealed_runs.load_run(conn, trial_id)
     if stored["run"]["status"] != "passed" or stored["sealed"] is None:
         raise refuse("RUN_NOT_PASSED", f"trial {trial_id} has no passed run with a reading to reseal",
                      missing=(str(trial_id),))

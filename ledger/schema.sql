@@ -360,7 +360,7 @@ CREATE TABLE run_cycle (
   realized_pnl DECIMAL(24,8) NOT NULL,
   commissions DECIMAL(24,8) NOT NULL,
   funding DECIMAL(24,8) NOT NULL,
-  -- The price PnL is read as realized_pnl + commissions - funding (ledger.metrics.PRICE_PNL), not stored.
+  -- The price PnL is read as realized_pnl + commissions - funding (ledger.sealed_runs.PRICE_PNL), not stored.
   open_unrealized DECIMAL(24,8) NULL,
   plan_tag VARCHAR(160) NULL,
   -- The last closing order, the one whose fill closed the position; a split exit's earlier orders are read

@@ -1,4 +1,4 @@
-"""Native run metrics (`ledger.metrics` and its parts, `ledger.load_run`, `ledger.product_commit`).
+"""Native run metrics (`ledger.metrics` and its parts, `ledger.product_commit`).
 
 A sealed run keeps in the ledger only what its native reports cannot give back once they are
 gone: the sealed single-run report (`metrics`), the daily series and one row per position cycle.
@@ -10,305 +10,36 @@ is listed among the metric limitations, never a verdict on the run.
 
 from __future__ import annotations
 
-import ast
 import bisect
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 import csv
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
-import gzip
-import hashlib
-import io
-import json
 import math
 from pathlib import Path
 import subprocess
 from typing import Any
 
-from engine.compare import TABLES
-from engine.native_csv import dict_reader
-from ledger import db, execution, problems
+from ledger.native_reports import (MONEY, ExposureRows, ExposureTable, Reports, Unreconciled, _list, _usdt, iso_minute,
+                                   money, unreconciled)
 from shared import clock, paths
-from shared.errors import Refusal
 from shared.refusals import refuse
 
 
 TOLERANCE = Decimal("0.000001")
 EQUITY_TOLERANCE = Decimal("0.01")  # compounding to final equity; an uncalibrated example value
-MONEY = Decimal("0.00000001")  # DECIMAL(24,8), the ledger's money scale; USDT's precision, to which Nautilus rounds
 PLAN_TAG = "plan:"
-# A trial row with its image digest (load_runs).
-TRIAL_COLUMNS = f"*, {db.IMAGE_DIGEST}"
 PLAN_TAG_LIMIT = 160  # run_cycle.plan_tag VARCHAR(160)
-# A closed cycle's price PnL (fill cash flow) as Nautilus' realized PnL + commissions - funding; read,
-# not stored.
-PRICE_PNL = "realized_pnl + commissions - funding AS price_pnl"
-CYCLE_COLUMNS = ("trial_id, seq, instrument_id, side, ts_opened_ns, ts_closed_ns, realized_pnl, commissions, funding, "
-                 f"{PRICE_PNL}, open_unrealized, plan_tag, closing_order_type, closing_order_tag")
 DAY_NS = 86_400 * 10**9
-REPORT_FILES = {name: file for name, (file, _) in TABLES.items()}  # the sealed native reports
 ENGINE_ORDERS = ("EXPIRATION-", "LIQUIDATION-")  # the engine's own settlement and liquidation orders
-SUMMARY = "summary.json"
 SUMMARY_KEYS = ("starting_balance_usdt", "final_equity_usdt", "closed_trades", "data_interval_minutes",
                 "period_start_utc", "period_end_utc")
-
-
-class Unreconciled(Exception):
-    """A named reason (code and detail) why one metric cannot be given; `str()` is "CODE: detail"."""
-
-    def __init__(self, code: str, detail: str):
-        super().__init__(f"{code}: {detail}")
-        self.code = code
-
-
-def unreconciled(code: str, detail: str) -> Unreconciled:
-    return Unreconciled(code, detail)
 
 
 def _sample(items: Iterable) -> str:
     items = sorted(str(item) for item in items)
     return ", ".join(items[:5]) + (f" and {len(items) - 5} more" if len(items) > 5 else "")
-
-
-# Native values
-
-
-def utc_day(ns: int) -> str:
-    """The UTC day (YYYY-MM-DD) of a time in nanoseconds."""
-    return datetime.fromtimestamp(ns // 10**9, UTC).date().isoformat()
-
-
-def iso_minute(ns: int | None) -> str | None:
-    return None if ns is None else (clock.EPOCH + timedelta(microseconds=ns // 1000)).isoformat()[:16]
-
-
-def _list(value: str) -> list:
-    # Native reports write Python reprs (single quotes, None), not JSON.
-    return ast.literal_eval(value) if value else []
-
-
-def _usdt(value: str) -> Decimal:
-    amount, _, currency = str(value).partition(" ")
-    if currency != "USDT":
-        raise unreconciled("NON_USDT_MONEY", f"money {value!r} is not USDT")
-    return Decimal(amount)
-
-
-def money(value: Decimal | None) -> str | None:
-    return None if value is None else format(value.quantize(MONEY), "f")
-
-
-# Reports
-
-@dataclass
-class Reports:
-    """One run's native reports as the runner wrote them; rows keep their native string values."""
-
-    summary: dict | None
-    audit: dict | None
-    orders: list[dict]
-    fills: list[dict]
-    positions: list[dict]
-    account: list[dict]
-    returns: list[tuple[int, float]]
-    exposures: Iterable[dict] | None  # ExposureRows from a file, or rows
-    order_events: list[dict] | None
-    lifecycle_events: tuple[dict, ...] = ()
-    present: frozenset = frozenset()
-    fill_volumes: list[dict] = field(default_factory=list)
-
-
-def _csv(data: bytes) -> list[dict]:
-    return list(dict_reader(io.StringIO(data.decode("utf-8"), newline="")))
-
-
-class ExposureRows:
-    """The exposure report's rows, streamed from its gzip bytes each time they are iterated: a long
-    multi-contract one-minute table is never held as rows."""
-
-    def __init__(self, data: bytes):
-        self.data = data
-        try:  # read and typed once at load, for every reader of one run
-            self.table: ExposureTable | None = ExposureTable(self)
-        except Exception:  # a row that does not type, which _typed_exposures names; read whole again, a file that
-            self.table = None  # does not parse is unreadable, not a missing metric
-            deque(self, maxlen=0)
-
-    def __iter__(self):
-        with gzip.GzipFile(fileobj=io.BytesIO(self.data)) as packed:
-            yield from dict_reader(io.TextIOWrapper(packed, encoding="utf-8", newline=""))
-
-
-def _unreadable(name: str, exc: Exception):
-    return refuse("REPORT_UNREADABLE", f"{name} is not a readable native report ({type(exc).__name__})",
-                  missing=(name,))
-
-
-def report_root(directory: Path) -> tuple[Path, Path]:
-    """(replay working directory, report directory) of a working directory or a report directory."""
-    directory = Path(directory)
-    if (directory / "reports").is_dir():
-        return directory, directory / "reports"
-    return directory.parent, directory
-
-
-REPORTS_DIR = "reports"
-WORKDIR_FILES = (f"{REPORTS_DIR}/{SUMMARY}", *(f"{REPORTS_DIR}/{name}" for name in REPORT_FILES.values()),
-                 problems.AUDIT_RESULT)
-
-
-def load_directory(directory: Path) -> Reports:
-    """The native reports of a replay working directory (or its reports/), parsed but not converted.
-
-    Only regular files count (a link is missing); the audit result is audit/audit.json beside
-    reports/ and nothing else.
-    """
-    root, base = report_root(directory)
-    files = {}
-    for name in WORKDIR_FILES:
-        path = base / name.removeprefix(f"{REPORTS_DIR}/") if name.startswith(f"{REPORTS_DIR}/") else root / name
-        data = paths.read_regular(path)
-        if data is not None:
-            files[name] = data
-    return load_files(files)
-
-
-def load_files(files) -> Reports:
-    """The native reports from their bytes by working-directory path (reports/<name>, audit/audit.json).
-
-    A missing file is empty (None for the summary, audit, exposures and order events); `present`
-    names the report files that exist. A file that exists but does not parse is REPORT_UNREADABLE.
-    """
-    present = set()
-
-    def read(name: str) -> bytes | None:
-        data = files.get(f"{REPORTS_DIR}/{name}")
-        if data is not None:
-            present.add(name)
-        return data
-
-    def parsed(name: str, parse):
-        data = read(name)
-        if data is None:
-            return None
-        try:
-            return parse(data)
-        except (UnicodeDecodeError, ValueError, KeyError, csv.Error, OSError, EOFError) as exc:
-            raise _unreadable(name, exc) from exc
-
-    def json_file(data: bytes | None, name: str):
-        if data is None:
-            return None
-        try:
-            value = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
-            raise _unreadable(name, exc) from exc
-        return value if isinstance(value, dict) else None
-
-    summary = json_file(read(SUMMARY), SUMMARY)
-    audit = json_file(files.get(problems.AUDIT_RESULT), problems.AUDIT_RESULT)
-    rows = {name: parsed(REPORT_FILES[name], _csv) or [] for name in ("orders", "fills", "positions")}
-    account_rows = parsed(REPORT_FILES["account"], _csv)
-    returns = parsed(REPORT_FILES["returns_series"], lambda data: [(int(row["ts_event_ns"]), float(row["native_return"]))
-                                                            for row in _csv(data)])
-    exposure_rows = parsed(REPORT_FILES["exposures"], ExposureRows)
-    events = parsed(REPORT_FILES["order_events"], lambda data: [json.loads(line) for line in
-                                                                 gzip.decompress(data).splitlines() if line.strip()])
-    volumes = parsed(REPORT_FILES["fill_volumes"], _csv) or []
-    return Reports(summary=summary, audit=audit, orders=rows["orders"], fills=rows["fills"],
-                   positions=rows["positions"], account=account_rows or [], returns=returns or [],
-                   exposures=exposure_rows, order_events=events, present=frozenset(present), fill_volumes=volumes)
-
-
-@db.pinned_read
-def load_run(conn: db.LedgerConnection, trial_id: int):
-    """One sealed run by `trial_id` on `conn`.
-
-    It gives {run, trial, sealed (the current reading with its product_commit, None for an invalid run),
-    returns, cycles, capture, evidence};
-    its native reports are not in the ledger (replay.reproduce gives them back). A passed run whose
-    original capture is missing is named in `evidence.unavailable` (the qualification view marks it
-    unusable); a coverage receipt naming other inputs than the stored
-    input identity refuses.
-    """
-    found = load_runs(conn, (trial_id,))[trial_id]
-    if isinstance(found, Refusal):
-        raise found
-    return found
-
-
-def load_runs(conn: db.LedgerConnection, trial_ids: Iterable[int], *, series: bool = True,
-              listing: bool = False) -> dict[int, dict | Refusal]:
-    """load_run of each trial, by trial ID, in one read of each table per db.IN_BATCH trials; a run load_run
-    refuses maps to its refusal. Without `series` the results leave out `returns` and `cycles`, the two reads that
-    grow with a run's days and positions, for a caller that reads neither. A `listing` read reads the captures as a
-    listing (execution.read_captures): enough for availability and the derived measures, not for a run's report."""
-    ids = sorted(set(trial_ids))
-    runs: dict[int, dict] = {}
-    trials: dict[int, dict] = {}
-    readings: dict[int, dict] = {}
-    returns: dict[int, list] = {trial_id: [] for trial_id in ids}
-    cycles: dict[int, list] = {trial_id: [] for trial_id in ids}
-    for row in conn.rows_in("SELECT trial_id, status, failure_reasons, fingerprints, sealed_seq, created_at FROM run "
-                            "WHERE trial_id IN ()", ids, dicts=True):
-        runs[row["trial_id"]] = row
-    for row in conn.rows_in(f"SELECT {TRIAL_COLUMNS} FROM trial WHERE trial_id IN ()", ids, dicts=True):
-        trials[row["trial_id"]] = row
-    for trial_id, symbol in conn.rows_in("SELECT trial_id, symbol FROM trial_instrument WHERE trial_id IN () "
-                                         "ORDER BY trial_id, symbol", ids):
-        trials[trial_id].setdefault("instruments", []).append(symbol)
-    for row in conn.rows_in("SELECT trial_id, report, product_commit FROM run_reading WHERE trial_id IN ()", ids,
-                            dicts=True):
-        readings[row["trial_id"]] = {**db.json_column(row["report"]), "product_commit": row["product_commit"]}
-    if series:
-        for trial_id, ts, value, mean in conn.rows_in(
-                "SELECT trial_id, ts_event_ns, native_return, mean_gross_notional FROM run_return WHERE trial_id IN () "
-                "ORDER BY trial_id, ts_event_ns", ids):
-            returns[trial_id].append((ts, value, mean))
-        for row in conn.rows_in(f"SELECT {CYCLE_COLUMNS} FROM run_cycle WHERE trial_id IN () ORDER BY trial_id, seq",
-                                ids, dicts=True):
-            cycles[row["trial_id"]].append(row)
-    captures = execution.read_captures(conn, [trial_id for trial_id in ids if trial_id in runs], listing=listing)
-    found: dict[int, dict | Refusal] = {}
-    for trial_id in ids:
-        try:
-            found[trial_id] = _loaded(trial_id, runs.get(trial_id), trials.get(trial_id), captures.get(trial_id),
-                                      readings.get(trial_id), returns[trial_id] if series else None,
-                                      cycles[trial_id] if series else None)
-        except Refusal as exc:
-            found[trial_id] = exc
-    return found
-
-
-def _loaded(trial_id: int, run: dict | None, trial: dict | None, capture, sealed: dict | None, returns: list | None,
-            cycles: list | None) -> dict:
-    if run is None:
-        raise refuse("UNKNOWN_RUN", f"no run {trial_id!r} on this ledger version", missing=(str(trial_id),))
-    if trial is not None:
-        trial.setdefault("instruments", [])
-    for key in ("failure_reasons", "fingerprints"):
-        run[key] = db.json_column(run[key])
-    if isinstance(capture, Refusal):
-        raise capture
-    stored_identity = capture["start"].get("input_identity")
-    receipts = [capture.get("input_coverage")]
-    started = capture.get("input_coverage_bytes")
-    if capture["status"] == "captured" and (started is None or execution.listed_sha256(capture, problems.COVERAGE)
-                                            != hashlib.sha256(started).hexdigest()):
-        receipts.append(None)  # the receipt the container read is not the start receipt's
-    if any(not isinstance(item, dict) or item.get("input_identity") != stored_identity for item in receipts):
-        raise refuse("EXECUTION_IDENTITY", f"the coverage receipts of run {trial_id} name other inputs than its stored "
-                                           "input identity", missing=(problems.COVERAGE,))
-    unavailable = []
-    if run["status"] == "passed" and capture["status"] != "captured":
-        unavailable.append(f"CAPTURE_MISSING: {capture.get('reason')}")
-    drawn = {} if returns is None else {"returns": returns, "cycles": cycles}
-    return {"run": run, "trial": trial, "sealed": sealed, **drawn, "capture": capture,
-            "evidence": {"capture": capture["status"],
-                         "fingerprints": "missing" if run["fingerprints"] is None else "recorded",
-                         "unavailable": unavailable}}
 
 
 # Position cycles and economics
@@ -537,46 +268,6 @@ def daily_returns(returns: list[tuple[int, float]], summary: dict, limitations: 
         limitations.append("RETURN_COMPOUNDING_MISMATCH: the daily returns do not compound to final equity")
         return None
     return window
-
-
-def _optional_realized(value) -> Decimal | None:
-    try:
-        found = value if isinstance(value, Decimal) else _usdt(value)
-        return found if found.is_finite() else None
-    except (ValueError, TypeError, ArithmeticError, AttributeError, Unreconciled):
-        return None
-
-
-class ExposureTable:
-    """The typed exposure rows aggregated per bar label in one pass (open rows, unrealized PnL, gross
-    notional); asked labels' rows and the latest label's are read again in one pass and kept, as is the equity
-    path last built from the table (equity_path)."""
-
-    def __init__(self, source: Iterable[dict]):
-        self._source, self.path, self.kept = source, None, dict[int | None, list[dict]]()  # path: (inputs, path)
-        self.by_label: dict[int, list] = {}
-        for row in map(self._typed, source):
-            found = self.by_label.setdefault(row["ts_event_ns"], [0, Decimal(0), Decimal(0)])
-            found[0] += 1
-            found[1] += row["unrealized_pnl"]
-            found[2] += abs(row["notional_value"])
-
-    @staticmethod
-    def _typed(row: dict) -> dict:
-        value = (lambda item: item if isinstance(item, Decimal) else _usdt(item))
-        return {"ts_event_ns": int(row["ts_event_ns"]), "position_id": row["position_id"],
-                "notional_value": value(row["notional_value"]), "unrealized_pnl": value(row["unrealized_pnl"]),
-                "realized_pnl": _optional_realized(row.get("realized_pnl"))}
-
-    def rows_at(self, *labels: int | None) -> dict[int | None, list[dict]]:
-        if not set(labels) <= self.kept.keys():  # every row was typed once building the table: only these are again
-            self.kept = {label: [] for label in {*labels, max(self.by_label, default=0)}}
-            for row in (row for row in self._source if int(row["ts_event_ns"]) in self.kept):
-                self.kept[int(row["ts_event_ns"])].append(self._typed(row))
-        return {label: self.kept[label] for label in labels}
-
-    def __bool__(self) -> bool:
-        return bool(self.by_label)
 
 
 def _typed_exposures(rows) -> ExposureTable | None:

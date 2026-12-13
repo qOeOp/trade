@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import json
 
-from ledger import admin, db, execution, metrics, trials
+from ledger import admin, db, execution, metrics, sealed_runs, trials
 from report import measures, profit
 from shared import clock
 from shared.errors import Refusal
@@ -99,7 +99,7 @@ def _sealed_rows_findings(conn: db.LedgerConnection, trial_id: int, commit: str,
     def mismatch(table: str, detail: str) -> None:
         found.append(_finding("READING_MISMATCH", table, trial_id, commit, detail))
 
-    cycles = conn.dicts(f"SELECT ts_closed_ns, realized_pnl, commissions, funding, {metrics.PRICE_PNL}, "
+    cycles = conn.dicts(f"SELECT ts_closed_ns, realized_pnl, commissions, funding, {sealed_runs.PRICE_PNL}, "
                         "open_unrealized, plan_tag FROM run_cycle WHERE trial_id = %s ORDER BY seq", (trial_id,))
     returns = [(int(ts), float(value)) for ts, value in conn.rows(
         "SELECT ts_event_ns, native_return FROM run_return WHERE trial_id = %s ORDER BY ts_event_ns", (trial_id,))]

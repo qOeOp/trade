@@ -460,7 +460,7 @@ class ReadingTests(unittest.TestCase):
         self.assertLess(peak, len(data) // 2, "a seal never holds the journal it reads")
         days: dict[str, list[bytes]] = {}
         for item in lines:
-            days.setdefault(run_journal.metrics.utc_day(item["wall_ns"]), []).append(json.dumps(item, sort_keys=True).encode())
+            days.setdefault(run_journal.native_reports.utc_day(item["wall_ns"]), []).append(json.dumps(item, sort_keys=True).encode())
         self.assertEqual({name: value for name, value in files.items() if name.startswith("events/")},
                          {f"events/{day}.jsonl.gz": gzip.compress(b"\n".join(found) + b"\n", mtime=0)
                           for day, found in days.items()}, "the journal by UTC day, the bytes gzip gives it whole")

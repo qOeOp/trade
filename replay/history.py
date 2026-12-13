@@ -42,7 +42,7 @@ import subprocess
 import sys
 import threading
 
-from ledger import db, evidence, execution, lines, metrics, strategies, trials
+from ledger import db, evidence, execution, lines, sealed_runs, strategies, trials
 from market import notices
 from registration import inputs as registration_inputs, seams as registration_seams
 from replay import entry, reproduce, seams
@@ -105,7 +105,7 @@ def _needs(conn: db.LedgerConnection, items: list[dict], members: list[tuple[str
     covers, a run whose fills or inputs are unreadable, and a segment replayed again after an invalid run (which may
     have been killed at its limit) get the whole stage memory limit. `coverages` are the runs' receipts
     (_coverages)."""
-    runs = metrics.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
+    runs = sealed_runs.load_runs(conn, {item["trial_id"] for item in items}, series=False, listing=True)
     needs = []
     for item in items:
         stored, window, given = runs.get(item["trial_id"]), item["window"], None
@@ -278,7 +278,7 @@ def _segment(ledger: db.LedgerProfile, market, market_day: str, line_id: int, it
     at `market_day`; the trial's input identity and runner arguments name that bundle."""
     window = item["window"]
     with db.connect(ledger, "reader") as conn:
-        stored = metrics.load_run(conn, item["trial_id"])
+        stored = sealed_runs.load_run(conn, item["trial_id"])
         revision = strategies.candidate_by_sha(conn, item["source_sha256"])
         replaced = None if item["done"] is None else conn.one(
             f"SELECT t.export_sha256, {db.TRIAL_IMAGE_DIGEST}, t.comparable_config_sha256, r.failure_reasons "

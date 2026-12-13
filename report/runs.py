@@ -23,7 +23,7 @@ import json
 import os
 from pathlib import Path
 
-from ledger import db, execution, metrics, problems, strategies
+from ledger import db, execution, metrics, native_reports, problems, strategies
 from ledger import targets as line_targets
 from shared import clock, paths
 from shared.errors import Refusal
@@ -41,7 +41,7 @@ COLUMNS = {"orders": ("client_order_id", "instrument_id", "type", "status", "fil
                          "realized_pnl", "commissions", "ts_opened", "ts_last", "ts_closed", "opening_order_id",
                          "closing_order_id"),
            "account": ("ts_event", "total", "locked")}
-REQUIRED_REPORTS = tuple(name for name in execution.NATIVE_REPORTS if name != metrics.SUMMARY)
+REQUIRED_REPORTS = tuple(name for name in execution.NATIVE_REPORTS if name != native_reports.SUMMARY)
 
 
 def dedupe(*groups) -> list[str]:
@@ -68,7 +68,7 @@ def slippage_stress(facts: Mapping, notional: Decimal) -> list[dict]:
     found = []
     for bps in SLIPPAGE_BPS:
         cost = notional * bps / 10_000
-        item: dict[str, object] = {"bps_per_side": bps, "extra_cost_usdt": metrics.money(cost), "annual_return": None,
+        item: dict[str, object] = {"bps_per_side": bps, "extra_cost_usdt": native_reports.money(cost), "annual_return": None,
                                    "null_reason": None}
         if not starting or final is None:
             item["null_reason"] = "ACCOUNT_UNKNOWN: no starting balance or final equity"
@@ -260,7 +260,7 @@ def review_directory(ledger, trial_id: int, directory: Path, output: Path, at: s
 
 
 def _typed_cycles(cycles: list[dict]) -> list[dict]:
-    return [{key: (metrics.money(item) if isinstance(item, Decimal) else item) for key, item in cycle.items()
+    return [{key: (native_reports.money(item) if isinstance(item, Decimal) else item) for key, item in cycle.items()
              if key != "trial_id"} for cycle in cycles]
 
 
@@ -306,13 +306,13 @@ def tables_of(profile: db.LedgerProfile, trial_id: int, read: tuple[dict, dict, 
     else:
         limitations.append("RETURN_SERIES_INVALID: the run stores no daily return")
     closed = [cycle for cycle in facts["cycles"] if cycle["ts_closed_ns"] is not None]
-    reconciled = {name: metrics.money(sum((Decimal(cycle[column]) for cycle in closed), Decimal(0)))
+    reconciled = {name: native_reports.money(sum((Decimal(cycle[column]) for cycle in closed), Decimal(0)))
                   for name, column in (("realized_pnl_usdt", "realized_pnl"), ("commissions_usdt", "commissions"),
                                        ("funding_usdt", "funding"), ("price_pnl_usdt", "price_pnl"))}
     found = {"trial_id": trial_id, "positions": _typed_cycles(facts["cycles"]),
              "daily_returns": None if series is None else [
                  {"ts_event_ns": ts, "native_return": value,
-                  "mean_gross_notional": metrics.money(mean) if isinstance(mean, Decimal) else mean}
+                  "mean_gross_notional": native_reports.money(mean) if isinstance(mean, Decimal) else mean}
                  for ts, value, mean in facts["returns"]],
              "reconciled": {**reconciled, "closed_cycles": len(closed)}, "availability": value,
              "product_commit": (facts["sealed"] or {}).get("product_commit"), "ledger_commit": commit,
@@ -364,7 +364,7 @@ def _mismatch(directory: Path, trial_id: int, why: str, *missing: str) -> Refusa
 def _differing_files(directory: Path, listed: Mapping) -> list[str]:
     """The report, audit and fingerprint files of `directory` that differ from the capture's manifest
     entries (by SHA-256), are missing although captured or hashed, or exist although not listed."""
-    root, base = metrics.report_root(directory)
+    root, base = native_reports.report_root(directory)
     wanted = {path: entry for path, entry in listed.items()
               if path.startswith("reports/") or path in (problems.AUDIT_RESULT, problems.FINGERPRINT_RESULT)}
     differs = []
@@ -443,7 +443,7 @@ def verify_reproduction(conn: db.LedgerConnection, directory: Path, facts: Mappi
 
 
 def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: bool = False,
-                reports: metrics.Reports | None = None, cycles: list | None = None) -> dict:
+                reports: native_reports.Reports | None = None, cycles: list | None = None) -> dict:
     """The native tables of a verified directory; `reports` and `cycles` are its load_directory and metrics.cycles
     when the caller has read them already."""
     reports = load_directory(directory) if reports is None else reports
@@ -459,36 +459,36 @@ def _reproduced(directory: Path, account: bool, exposures: bool, *, positions: b
     return detail
 
 
-def load_directory(directory: Path) -> metrics.Reports:
+def load_directory(directory: Path) -> native_reports.Reports:
     """The native reports a runner wrote into an exploration or precheck directory, parsed as the
     sealed format; nothing is hashed or checked for provenance and the ledger is not read."""
     directory = Path(directory)
     if not directory.is_dir():
         raise refuse("DIRECTORY_NOT_FOUND", f"{directory} is not a readable directory", missing=(str(directory),))
     base = directory / "reports" if (directory / "reports").is_dir() else directory
-    if not (base / metrics.SUMMARY).is_file() or (base / metrics.SUMMARY).is_symlink():
-        raise refuse("NATIVE_SUMMARY_MISSING", f"{base} holds no {metrics.SUMMARY}", missing=(metrics.SUMMARY,))
+    if not (base / native_reports.SUMMARY).is_file() or (base / native_reports.SUMMARY).is_symlink():
+        raise refuse("NATIVE_SUMMARY_MISSING", f"{base} holds no {native_reports.SUMMARY}", missing=(native_reports.SUMMARY,))
     absent = [name for name in REQUIRED_REPORTS if not (base / name).is_file() or (base / name).is_symlink()]
     if absent:
         raise refuse("REPORT_PARSE_FAILED", f"{base} lacks " + ", ".join(absent), missing=tuple(absent))
-    reports = metrics.load_directory(directory)
+    reports = native_reports.load_directory(directory)
     if reports.summary is None:
-        raise refuse("REPORT_PARSE_FAILED", f"{base / metrics.SUMMARY} is not a JSON object", missing=(metrics.SUMMARY,))
+        raise refuse("REPORT_PARSE_FAILED", f"{base / native_reports.SUMMARY} is not a JSON object", missing=(native_reports.SUMMARY,))
     for name, columns in COLUMNS.items():
         rows = getattr(reports, name)
         lacking = [column for column in columns if rows and column not in rows[0]]
         if lacking:
-            raise refuse("REPORT_PARSE_FAILED", f"{metrics.REPORT_FILES[name]} lacks " + ", ".join(lacking),
-                         missing=tuple(f"{metrics.REPORT_FILES[name]}:{column}" for column in lacking))
+            raise refuse("REPORT_PARSE_FAILED", f"{native_reports.REPORT_FILES[name]} lacks " + ", ".join(lacking),
+                         missing=tuple(f"{native_reports.REPORT_FILES[name]}:{column}" for column in lacking))
     return reports
 
 
-def directory_facts(reports: metrics.Reports, sealed: Mapping) -> dict:
+def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
     """The facts derive_measures reads, built from a directory's native reports (no ledger)."""
     summary = reports.summary
     assert summary is not None  # load_directory refuses a directory without a summary
     rows = []
-    with contextlib.suppress(metrics.Unreconciled):
+    with contextlib.suppress(native_reports.Unreconciled):
         rows = metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills))
     return {"sealed": sealed, "returns": metrics.daily_rows(reports), "cycles": rows, "effective_config": {},
             "native_economics": (reports.audit or {}).get("native_economics"),
@@ -498,7 +498,7 @@ def directory_facts(reports: metrics.Reports, sealed: Mapping) -> dict:
             "trade_end_ns": clock.utc_ns(summary["period_end_utc"]), "input_identity": {}}
 
 
-def _directory_sealed(directory: Path) -> tuple[metrics.Reports, dict]:
+def _directory_sealed(directory: Path) -> tuple[native_reports.Reports, dict]:
     reports = load_directory(directory)
     try:
         return reports, metrics.metrics(reports)

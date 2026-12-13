@@ -88,7 +88,7 @@ class WalletReplayTests(unittest.TestCase):
 
     def replay_one(self, root, events):
         from contextlib import nullcontext
-        from ledger import db, metrics, strategies
+        from ledger import db, sealed_runs, strategies
         from live import daily, state
         from replay import entry, seams
         profile = object()
@@ -103,7 +103,7 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(state, "lock", lambda path: (events.append(("lock", path.name)), nullcontext())[1]), \
                 patch.object(daily, "working", lambda *_: nullcontext(root)), \
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
-                patch.object(metrics, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \
+                patch.object(sealed_runs, "load_run", lambda *_: {"trial": {"source_sha256": "a"}}), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
                 patch.object(wallet_replay, "runner_argv",
                              lambda *_: ({"market_day": "2026-01-01"}, ["--lifecycle-bundle", "lifecycle-2026-01-01"])), \
@@ -127,7 +127,7 @@ class WalletReplayTests(unittest.TestCase):
         from datetime import UTC, datetime
         from pathlib import Path
         import tempfile
-        from ledger import db, metrics, strategies
+        from ledger import db, sealed_runs, strategies
         from live import daily, state
         from dataclasses import replace
         from replay import entry, rerun, seams as replay_seams
@@ -139,7 +139,7 @@ class WalletReplayTests(unittest.TestCase):
                 patch.object(state, "existing", nullcontext), patch.object(state, "lock", lambda path: nullcontext()), \
                 patch.object(daily, "working", lambda *_: nullcontext(root)), \
                 patch.object(db, "read_as_of", lambda *_: nullcontext(None)), \
-                patch.object(metrics, "load_run", lambda *_: stored), \
+                patch.object(sealed_runs, "load_run", lambda *_: stored), \
                 patch.object(strategies, "candidate_by_sha", lambda *_: {"source": b"x", "entry_class": "S"}), \
                 patch.object(wallet_replay, "runner_argv", lambda *_: ({"market_day": "2026-03-01",
                                                                       "symbols": ["AUSDT", "BUSDT"]},  # a pool's, too

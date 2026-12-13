@@ -25,7 +25,7 @@ import time
 
 from engine.config import utc_text
 from engine.live_errors import LiveRefusal
-from ledger import metrics
+from ledger import native_reports
 from live import admission, runs, state
 from shared import clock
 from shared.errors import Refusal
@@ -149,7 +149,7 @@ def _pending(directory: Path, pack: Mapping, status: dict, today: int) -> tuple[
     target = _target(pack, status, today)
     if target is None:
         return None
-    day = metrics.utc_day(target)
+    day = native_reports.utc_day(target)
     previous = read_record(directory) or {}
     if previous.get("day", "") > day or (previous.get("day") == day and previous.get("state") in FINAL):
         return None
@@ -175,7 +175,7 @@ def compare_run(root: Path, market: dict, run_id: str, today: int, output: Path,
     if found is None:
         return None
     target, previous = found
-    day = metrics.utc_day(target)
+    day = native_reports.utc_day(target)
     streak = previous.get("failures", 0) if previous.get("state") in ("failed", "running", "waiting") else 0
     if previous.get("state") == "running":  # the last attempt died: its container was stopped or out of memory
         streak += 1
@@ -396,7 +396,7 @@ def launch(root: Path, market_root: Path, now: int, replays: dict[str, int | Non
     """One comparison container (child), waited for, its memory limit sized by what it replays (child_mib).
     When the host cannot give it that much, no container starts: each run's day fails LIVE_COMPARE_MEMORY instead of
     the container being killed at a limit the host never had."""
-    need, today = child_mib(replays, now), metrics.utc_day(now)
+    need, today = child_mib(replays, now), native_reports.utc_day(now)
     room = room_mib()
     if room is not None and need > room:
         run(root, market_root, today, blocked="LIVE_COMPARE_MEMORY")

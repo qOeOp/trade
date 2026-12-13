@@ -71,7 +71,7 @@ def base(reader: db.ReadConnection, source_sha256: str, symbols: list[str], leve
 
 
 def runner_argv(stored: dict, starting_balance: str) -> tuple[dict, list[str]]:
-    """(its recorded input identity, the runner argv) of a sealed run (`stored`: metrics.load_run) replayed by its
+    """(its recorded input identity, the runner argv) of a sealed run (`stored`: sealed_runs.load_run) replayed by its
     identity over its own window, from `starting_balance` instead of its own."""
     from replay import reproduce
     trial = stored["trial"]
@@ -86,7 +86,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     """live wallet-replay: {trial_id, starting_balance_usdt, status (passed | invalid), problems, market_day,
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
     `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
-    from ledger import metrics, strategies
+    from ledger import sealed_runs, strategies
     from replay import entry, rerun, seams
     from report import runs as report_runs
     starting_balance = balance(starting_balance)
@@ -98,7 +98,7 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
         for stage in ("native", "audit"):  # under the lock only a killed attempt of this root left them (#4998)
             seams.current.stop(f"{name}-{stage}")
         with db.read_as_of(profile, research_at) as reader:
-            stored = metrics.load_run(reader, trial_id)
+            stored = sealed_runs.load_run(reader, trial_id)
             revision = strategies.candidate_by_sha(reader, stored["trial"]["source_sha256"])
         recorded, argv = runner_argv(stored, starting_balance)
         # Its stages limited as a replay of the contracts its inputs held (a pool's members, too) over its window with

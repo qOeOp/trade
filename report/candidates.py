@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-from ledger import db, metrics
+from ledger import db, sealed_runs
 from shared.errors import Refusal
 from registration import availability, precheck
 
@@ -23,7 +23,7 @@ UNVERIFIED_RECORDS = ("LEDGER_CORRUPT", "EXECUTION_IDENTITY")  # a run's own rec
 def assess_listed(conn: db.LedgerConnection, trial_id: int, checker: Mapping, records: list,
                   loaded: Mapping | Refusal | None = None) -> dict:
     """availability.assess of one listed run with the call's checker, review records and, when given, its
-    metrics.load_runs entry; a run whose stored records do not verify is unavailable (diagnostic only) with the
+    sealed_runs.load_runs entry; a run whose stored records do not verify is unavailable (diagnostic only) with the
     refusal as its reason."""
     try:
         if isinstance(loaded, Refusal):
@@ -41,11 +41,11 @@ CAPTURES_CHUNK = 20  # runs whose captured bytes a read holds at once (#4821)
 
 def assess_runs(conn: db.LedgerConnection, trial_ids: list[int], checker: Mapping, records: list) -> dict[int, dict]:
     """assess_listed of each run, by trial ID, loaded CAPTURES_CHUNK runs at a time in a listing read without series
-    (metrics.load_runs)."""
+    (sealed_runs.load_runs)."""
     assessed = {}
     for at in range(0, len(trial_ids), CAPTURES_CHUNK):
         chunk = trial_ids[at:at + CAPTURES_CHUNK]
-        loaded = metrics.load_runs(conn, chunk, series=False, listing=True)
+        loaded = sealed_runs.load_runs(conn, chunk, series=False, listing=True)
         assessed.update({trial_id: assess_listed(conn, trial_id, checker, records, loaded[trial_id])
                          for trial_id in chunk})
     return assessed

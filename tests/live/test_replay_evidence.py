@@ -232,11 +232,11 @@ class WalletReplayEvidenceTests(unittest.TestCase):
         self.assertEqual(self.evidence(self.sealed + 1000), [], "a trial that is no passed sealed run of the source")
 
     def test_the_replay_at_the_wallet_changes_only_the_sealed_runs_starting_balance(self):
-        from ledger import metrics
+        from ledger import sealed_runs
         from live import wallet_replay
         from replay import reproduce
         with db.read_as_of(self.world.profile, db.head_commit(self.world.conn)) as reader:
-            stored = metrics.load_run(reader, self.sealed)
+            stored = sealed_runs.load_run(reader, self.sealed)
         trial = stored["trial"]
         _, own, _ = reproduce.stored_runner_argv(stored, trial["input_start"], trial["trade_start"], trial["trade_end"])
         _, argv = wallet_replay.runner_argv(stored, "250")

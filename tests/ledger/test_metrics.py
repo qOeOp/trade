@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ledger import metrics
+from ledger import metrics, native_reports
 from shared import clock
 from tests.helpers import refused
 from tests.ledger.dolt import DAY, JAN
@@ -53,7 +53,7 @@ def position(pid: str, fills: list[dict], closed: bool, realized: str, opening: 
             "is_snapshot": "True" if closed else "False"}
 
 
-def native() -> metrics.Reports:
+def native() -> native_reports.Reports:
     """Four daily bars from 2026-01-01: a long closed on day 1 (+9.8), then a long opened on day 2 and
     still open at the end, marked +100, -400 and -200 at the day-2, day-3 and day-4 bar closes."""
     hour = 3_600 * 10**9
@@ -84,12 +84,12 @@ def native() -> metrics.Reports:
         "reported_funding_usdt": "0", "final_balance_usdt": "100009.70000000"}}
     volumes = [{"event_id": event, "instrument_id": IID, "bar_ts_open_ns": minute, "bar_volume": volume}
                for event, minute, volume in (("E-1", "1", "4"), ("E-2", "2", "10"), ("E-3", "3", "2"))]
-    return metrics.Reports(summary=summary, audit=audit, orders=orders, fills=fills, positions=positions,
+    return native_reports.Reports(summary=summary, audit=audit, orders=orders, fills=fills, positions=positions,
                            account=account, returns=returns, exposures=exposures, order_events=[],
                            fill_volumes=volumes)
 
 
-def report(reports: metrics.Reports) -> dict:
+def report(reports: native_reports.Reports) -> dict:
     return metrics.metrics(reports)
 
 
@@ -157,7 +157,7 @@ class SealedReportTests(unittest.TestCase):
                                  "minute_max": 0.4, "no_bar": 0, "zero_volume": 1, "above_volume": 0,
                                  "engine_fills": 2})
         caught = refused(metrics.participation, fills, volumes[:1], {event: Decimal(1) for event in "ABC"}, "bars",
-                         error=metrics.Unreconciled)
+                         error=native_reports.Unreconciled)
         self.assertEqual(caught.code, "FILL_VOLUME_MISSING")
 
     def test_the_sealed_report_keeps_the_runners_limitations(self):
@@ -185,18 +185,18 @@ class SealedReportTests(unittest.TestCase):
             writer.writeheader()
             writer.writerows(rows)
             return gzip.compress(text.getvalue().encode())
-        reads, real = [], metrics.ExposureRows.__iter__
+        reads, real = [], native_reports.ExposureRows.__iter__
         streamed = native()
-        with mock.patch.object(metrics.ExposureRows, "__iter__", lambda rows: reads.append(1) or real(rows)), \
+        with mock.patch.object(native_reports.ExposureRows, "__iter__", lambda rows: reads.append(1) or real(rows)), \
                 mock.patch.object(metrics, "_labels", wraps=metrics._labels) as path:
-            streamed.exposures = metrics.ExposureRows(packed(streamed.exposures))
+            streamed.exposures = native_reports.ExposureRows(packed(streamed.exposures))
             found = sealed(streamed)
         self.assertEqual((len(reads), path.call_count), (2, 1))
         self.assertEqual(found, sealed(native()))
         listed = native()
         listed.exposures[1]["unrealized_pnl"] = "-400 BTC"
         streamed = native()
-        streamed.exposures = metrics.ExposureRows(packed(listed.exposures))
+        streamed.exposures = native_reports.ExposureRows(packed(listed.exposures))
         self.assertIsNone(streamed.exposures.table)
         self.assertEqual(report(streamed)["limitations"], report(listed)["limitations"])
         self.assertTrue(any(item.startswith("NON_USDT_MONEY") for item in report(listed)["limitations"]))
@@ -263,7 +263,7 @@ class SealedReportTests(unittest.TestCase):
             reports = native()
             reports.positions[0][change[0]] = change[1]
             with self.subTest(code=code):
-                caught = refused(metrics.cycles, reports.positions, reports.fills, error=metrics.Unreconciled)
+                caught = refused(metrics.cycles, reports.positions, reports.fills, error=native_reports.Unreconciled)
             self.assertEqual(caught.code, code)
 
     def test_daily_returns_must_cover_each_day_and_compound_to_final_equity(self):
@@ -294,7 +294,7 @@ class SealedReportTests(unittest.TestCase):
             reports = Path(directory) / "reports"
             reports.mkdir()
             (reports / "exposures.csv.gz").write_bytes(b"not gzip")
-            self.assertEqual(refused(metrics.load_directory, Path(directory)).code, "REPORT_UNREADABLE")
+            self.assertEqual(refused(native_reports.load_directory, Path(directory)).code, "REPORT_UNREADABLE")
 
     def test_only_regular_files_and_the_audit_directory_count(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -305,10 +305,10 @@ class SealedReportTests(unittest.TestCase):
             outside.write_text("client_order_id\nO-1\n")
             (root / "reports" / "orders.csv").symlink_to(outside)
             (root / "reports" / "audit.json").write_text('{"passed": true}')
-            loaded = metrics.load_directory(root)
+            loaded = native_reports.load_directory(root)
             self.assertEqual((loaded.orders, loaded.audit, "orders.csv" in loaded.present), ([], None, False))
             (root / "audit" / "audit.json").write_text('{"passed": false}')
-            self.assertEqual(metrics.load_directory(root).audit, {"passed": False})
+            self.assertEqual(native_reports.load_directory(root).audit, {"passed": False})
 
     def test_the_product_commit_is_the_checkout_head_whatever_the_work_tree_holds(self):
         with tempfile.TemporaryDirectory() as directory:
