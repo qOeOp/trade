@@ -1,4 +1,4 @@
--- Research ledger schema, generation 3 (ledger.db.SCHEMA_VERSION). Applied once by `ledger.init` on the
+-- Research ledger schema, its generation ledger.db.SCHEMA_VERSION. Applied once by `ledger.init` on the
 -- research branch. Until 1.0 a later schema starts a new ledger and migrates no data (AGENTS.md); within a
 -- generation a changed reading is recomputed by reseal.
 --
