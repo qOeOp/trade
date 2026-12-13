@@ -1,0 +1,1 @@
+- Ledger (fix): `ledger sql` refuses a statement that a read word leads but that writes or locks, such as `WITH x AS (SELECT 1) DELETE FROM candidate`, `EXPLAIN ANALYZE UPDATE ...` and `SELECT ... FOR UPDATE` (`WRITE_VIA_SQL`), as its check says; before, only the first word was checked and the reader account alone stopped the write (#5370).

@@ -17,6 +17,14 @@ class CheckTests(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertEqual(refused(sql.check, query).code, "WRITE_VIA_SQL")
 
+    def test_a_write_led_by_a_read_word_is_refused(self):
+        for query in ("WITH x AS (SELECT 1) DELETE FROM candidate", "WITH x AS (SELECT 1) UPDATE candidate SET a = 1",
+                      "EXPLAIN ANALYZE DELETE FROM candidate", "DESCRIBE INSERT INTO candidate VALUES (1)",
+                      "SELECT * FROM candidate FOR UPDATE"):
+            with self.subTest(query=query):
+                self.assertEqual(refused(sql.check, query).code, "WRITE_VIA_SQL")
+        self.assertEqual(sql.check("SELECT `update`, 'DELETE' FROM candidate")[0], "SELECT")
+
     def test_a_quoted_name_that_is_not_called_and_text_in_strings_and_comments_hide_nothing(self):
         for query in ("SELECT 1 AS `get_lock`", "SELECT 'GET_LOCK(1)' AS a", "SELECT 1 -- GET_LOCK('x', 0)",
                       "SELECT 2 --1; DELETE FROM candidate"):  # Dolt takes `--1` as a comment too (measured)
