@@ -552,6 +552,8 @@ class RecoveryCheckTests(unittest.TestCase):
                 {"status": "invalid", "problems": [metrics]}, {"status": "passed", "problems": []}]) as replay:
             runs.recovery_diverges({}, "2026-12-10", b"source", "S", {"image_ref": "image"}, ["BTCUSDT"], "3")
         self.assertIn("--metrics", replay.call_args.args[5])  # a source reading metrics is replayed with them
+        for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
+            self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
 
 
 @unittest.skipUnless(BINARY, SKIP)

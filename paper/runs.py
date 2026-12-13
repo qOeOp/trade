@@ -377,14 +377,15 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
     first = start - max(declared.get("1-MINUTE", 0) * 60, declared.get("FUNDING", 0) * 8 * 3600) * 10**9
     argv = ["--symbols", *symbols, "--start", utc_text(first), "--trade-start", utc_text(start), "--end",
             utc_text(end), "--execution", "bars", "--leverage", leverage, "--recovery-check"]
+    # Its stage containers are named trade-paper-*, the names the docker-api proxy admits (deploy/docker-api).
     scratch = Path(tempfile.mkdtemp(prefix="paper-recovery-check-"))
     try:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
-                                        f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
+                                        f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
             # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
             found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
-                                            scratch / "metrics", f"paper-recovery-check-{uuid.uuid4().hex[:8]}")
+                                            scratch / "metrics", f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     problems = found["problems"]
