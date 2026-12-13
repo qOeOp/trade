@@ -9,7 +9,7 @@ export function PaperRefusal() {
   const refused = useAtom(refusal);
   return refused && (
     <Notice tone="fail" title={refused.title} onClose={() => refusal.set(null)}>
-      <p className="text-fg-muted">{refused.message}</p>
+      <p className="max-h-56 overflow-y-auto whitespace-pre-wrap text-fg-muted">{refused.message}</p>
       <NextSteps steps={refused.next} className="mt-2" />
       <p className="font-mono text-small text-fg-faint">{refused.code}</p>
     </Notice>

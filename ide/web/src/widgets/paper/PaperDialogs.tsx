@@ -76,7 +76,7 @@ function StartDialog({ candidate }: { candidate: string }) {
       {(refused || blocked) && <div role="alert" className="space-y-1 border-l-2 border-fail pl-2 wrap-anywhere">
         {refused ? <>
           <p className="font-medium text-fg">{refused.title}</p>
-          <p className="text-fg-muted">{refused.message}</p>
+          <p className="max-h-56 overflow-y-auto whitespace-pre-wrap text-fg-muted">{refused.message}</p>
           <NextSteps steps={refused.next} />
           <p className="font-mono text-small text-fg-faint">{refused.code}</p>
         </> : <p className="text-fg-muted">{blocked}.</p>}

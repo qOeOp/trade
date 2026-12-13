@@ -286,6 +286,18 @@ def _stage(command: list[str], container: str, workdir: Path, name: str, left: f
         err.close()
 
 
+def stage_stderr_tail(workdir: Path | str, stage: str, size: int = 1500) -> str:
+    """The last lines of a stage's stderr in a replay's working directory that fit in `size` characters (a longer last
+    line cut to its end), empty when it wrote none: what a caller that deletes the directory says first
+    (paper.runs.recovery_diverges)."""
+    found = paths.read_regular(Path(workdir) / f"{stage}.stderr.txt")
+    text = (found or b"").decode(errors="replace").rstrip()
+    if len(text) <= size:
+        return text
+    cut = text[-size:]
+    return cut[cut.find("\n") + 1:] if "\n" in cut else cut
+
+
 def _audit_stage(workdir: Path) -> tuple[list[tuple[Path, str, bool]], list[str]]:
     """The auditor's mounts and arguments: the native reports and the coverage receipt in, audit/ out."""
     return ([(workdir / REPORTS, NATIVE_MOUNT, True), (workdir / COVERAGE, AUDIT_COVERAGE_MOUNT, True),

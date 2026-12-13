@@ -555,6 +555,21 @@ class RecoveryCheckTests(unittest.TestCase):
         for call in replay.call_args_list:  # the docker-api proxy refuses any container paper does not name trade-paper-*
             self.assertRegex(call.args[7], r"^trade-paper-[a-zA-Z0-9_.-]+$")
 
+        def exits(market, at, source, entry_class, runtime, argv, output, name):  # #5400: its stderr goes with it
+            output.mkdir(parents=True)
+            (output / "native.stderr.txt").write_text("".join(f"early {index}\n" for index in range(400))
+                                                      + "unable to upgrade to tcp, received 403\n")
+            return {"status": "invalid", "path": str(output), "problems": [
+                {"code": "NATIVE_EXIT_NONZERO", "message": "the native runner exited 1"}]}
+        with declared(), mock.patch.object(entry, "replay_unrecorded", side_effect=exits) as replay:
+            caught = refused(runs.recovery_diverges, {}, "2026-12-10", b"source", "S", {"image_ref": "image"},
+                             ["BTCUSDT"], "3")
+        self.assertEqual(caught.code, "PAPER_RECOVERY_UNCHECKED")
+        tail = caught.message.split("\n\nThe native stage's stderr ended:\n")[1]
+        self.assertTrue(tail.endswith("early 399\nunable to upgrade to tcp, received 403"))
+        self.assertTrue(tail.startswith("early ") and len(tail) <= 1500 and "early 0\n" not in tail)
+        self.assertFalse(replay.call_args.args[6].parent.exists())  # the audit wrote nothing; the scratch is gone
+
 
 @unittest.skipUnless(BINARY, SKIP)
 class RefusedStartWritesNothingTests(unittest.TestCase):
