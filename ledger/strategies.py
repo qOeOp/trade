@@ -94,7 +94,6 @@ def unnamed_recovery(source: bytes) -> list[str]:
     return [name for name in RECOVERY_NAMES if name not in named]
 
 
-
 def check_header(source: bytes) -> None:
     """The file header holds a line for each of the 27 duties, `ID title: stance | reason | source label` (the
     template `candidate new` writes), its stance one of STANCES and a hard contract's never `not applicable`."""
