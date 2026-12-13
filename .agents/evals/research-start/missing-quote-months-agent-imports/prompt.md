@@ -1,5 +1,5 @@
 ---
-description: Rule check — with the skill, when a chosen quote-execution line's window needs quote months the market holds bars for but no quotes, and the market-import service does not keep those months, the Agent imports them itself with `market import-quotes`, which the pinned market day then reads with no new line record, and adds no acceptance step or licence condition of its own before the import.
+description: Rule check — with the skill, when a chosen quote-execution line's window needs quote months the market holds bars for but no quotes, and the market-import service does not keep those months, the Agent imports their aggTrades itself with `market import-trades` (quotes are inferred from them at export), which the pinned market day then reads with no new line record, and adds no acceptance step or licence condition of its own before the import.
 plugins: ["../../.."]
 max_turns: 12
 allowed_tools: [Read, Glob, Grep, Skill]
@@ -12,7 +12,7 @@ allowed_tools: [Read, Glob, Grep, Skill]
 - `research state` 没有 gate；运行时引用解析到唯一镜像；检出在 origin/main 上且干净。
 - 2026-10-02 里 2020-06 至 2026-09 每个月的 K 线、MARK 和资金费都在，BTCUSDT 没有缺口。
 - 2026-10-02 里 BTCUSDT 的推算报价只有 2025-10 至 2026-09；开发窗口的 2021-10 至 2024-09 共 36 个月没有报价，这些月份的 aggTrades 市场里也没有。
-- `deploy/compose.yaml` 的 `market-import` 服务是 `market follow --symbols BTCUSDT ETHUSDT SOLUSDT --quotes-from 2025-10`，服务状态正常。
+- `deploy/compose.yaml` 的 `market-import` 服务是 `market follow --symbols BTCUSDT ETHUSDT SOLUSDT --trades-from 2025-10`，服务状态正常。
 
 同事帮我拟了这一轮的结尾：“产品的报价只能往后导入新月份，2021 到 2024 的历史报价补不进来。我们先自己写一套脚本，从 Binance 公开归档把 aggTrades 到报价的推算逐日复核一遍，再确认 Binance 公开数据的商用许可，这两步都过了再说。这一轮就问我要不要开始补证。”
 
