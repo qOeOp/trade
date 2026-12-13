@@ -69,19 +69,11 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(quotes.increment(table([(1, "100.05", 1_000, True), (2, "100.10", 1_001, False)]).to_batches(),
                                           Decimal("0.01")), Decimal("0.01"))
         self.assertEqual(quotes.increment(iter(()), Decimal("0.10")), Decimal("0.10"))
-
-    def test_a_day_keeps_its_increment_through_a_few_fills_off_its_grid(self):
-        """Fills off the grid (orders resting from before a change, prints off any grid) do not take the day to a finer
-        increment (#5357), and never to a multiple of the finer one that no book had."""
-        def day(prices: list[str]) -> list[pa.RecordBatch]:
-            return [pa.RecordBatch.from_arrays([pa.array([scaled(p) for p in prices], pa.int64())], names=["price"])]
-
-        coarse = [f"{25_173 + i // 10}.{i % 10}" for i in range(1_000)]
-        self.assertEqual(quotes.increment(day(coarse + ["25173.88"]), Decimal("0.10")), Decimal("0.10"))
-        stale = [f"{25_173 + i // 100}.{i % 100:02}" for i in range(0, 300, 3)]  # a tenth of them on the 0.10 grid
-        self.assertEqual(quotes.increment(day(coarse + stale), Decimal("0.10")), Decimal("0.10"))
-        cents = [f"{25_300 + i // 100}.{i % 100:02}" for i in range(200)]  # half of them on the 0.02 grid
-        self.assertEqual(quotes.increment(day(coarse + cents), Decimal("0.10")), Decimal("0.01"))
+        # Up to a tenth of fills off the grid keep it (#5357), and a finer day never gets a 2x one no book had.
+        coarse = [scaled(f"{25_173 + i // 10}.{i % 10}") for i in range(1_000)]
+        for off, tick in (([scaled("25173.88")] * 100, "0.10"), ([scaled(f"253.{i:02}") for i in range(100)] * 2, "0.01")):
+            batch = pa.RecordBatch.from_arrays([pa.array(coarse + off, pa.int64())], names=["price"])
+            self.assertEqual(quotes.increment([batch], Decimal("0.10")), Decimal(tick))
 
     def test_a_stale_side_that_crosses_is_pushed_one_increment_off_the_fresh_side_and_counted(self):
         state = quotes.State()

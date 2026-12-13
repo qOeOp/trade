@@ -42,17 +42,10 @@ STRAY = 0.1  # the share of a day's trades `increment` lets lie off the day's in
 
 def increment(day: Iterable[pa.RecordBatch], newest: Decimal) -> Decimal:
     """The price increment one day of trades (agg_trade rows with a price column) was traded at: of `newest`, the
-    increment of the newest stored terms, and of its tenths, hundredths and so on, the coarsest that all but at most
-    `STRAY` of the day's prices sit on, then the greatest common divisor of `newest` and the prices on it. The terms
-    are observed at import and an increment changes over a contract's history (BTCUSDT 0.01 to 0.10 on 2022-02-15,
-    SOLUSDT 0.001 to 0.01 on 2024-10-14), so the newest alone is too coarse for earlier days; the prices alone could be
-    too coarse on a thin day. The stray share is for fills off the day's grid: orders resting from before a change
-    (SOLUSDT: 47% of the change day's trades, 9.5% the day after, 0.2% three months on) and prints off any grid
-    (BTCUSDT 2023-06: up to 90 a day of about a million). An exact divisor of every price took each such day to the
-    finer increment, so a stale side was pushed a tenth of the book's increment; a day traded at the finer increment
-    leaves most of its prices off a coarser one (83% off 0.10 on BTCUSDT's 0.01 days), and a change day keeps the
-    finer one unless it was in effect for little of the day. `newest` itself without trades, or when it is finer than
-    the stored scale (derive refuses that where it pushes)."""
+    increment of the newest stored terms (an increment changes over a contract's history: BTCUSDT 0.01 to 0.10), and
+    its tenths, the coarsest all but `STRAY` of the day's prices sit on, then the greatest common divisor of the prices
+    on it; a few fills off the book's grid (orders resting from before a change) do not make the day finer. `newest`
+    itself without trades, or when it is finer than the stored scale (derive refuses that where it pushes)."""
     units = newest.scaleb(files.TRADE_SCALE)
     if units != units.to_integral_value() or units <= 0:
         return newest
