@@ -1,6 +1,7 @@
 // The versions the lineage's fold hides now (model/lineageTree.ts compactLineage, as the canvas and the version tree
 // draw it), so the charts under it can follow the fold. Charts leave these versions' runs out of what they draw but
-// count them and keep them in what they compute, so the fold never hides how many runs the line has tried.
+// count them and keep them in what they compute, so the fold never hides how many runs the line has tried. A failed
+// attempt a later revision retires takes no lineage row but is not folded: the version table keeps it.
 import { useMemo } from "react";
 import { compactLineage } from "../model/lineageTree";
 import type { LineageWidget } from "../model/types";
@@ -14,9 +15,9 @@ export function useFolded(): ReadonlySet<string> {
   const lineage = useWidget<LineageWidget>("lineage"), mode = useLineageMode(), expanded = useExpandedBranches(), selected = useSelection();
   return useMemo(() => {
     if (!lineage) return NONE;
-    const { widget, hiddenCount } = compactLineage(lineage, mode, selected, expanded);
+    const { widget, hiddenCount, retired } = compactLineage(lineage, mode, selected, expanded);
     if (!hiddenCount) return NONE;
-    const kept = new Set(widget.nodes.map((n) => n.id));
+    const kept = new Set([...widget.nodes.map((n) => n.id), ...retired.map((r) => r.id)]);
     return new Set(lineage.nodes.flatMap((n) => (kept.has(n.id) ? [] : [n.id])));
   }, [lineage, mode, selected, expanded]);
 }
