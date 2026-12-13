@@ -141,9 +141,9 @@ class RegisterTests(unittest.TestCase):
         with self.body_first():
             self.assertEqual(self.code(self.derived(), runner_argv=runner_argv(trade_start="2026-01-02")),
                              "WINDOW_MISMATCH", "the window is the line's development window")
-        for duties in (["Z9"], []):
-            with self.subTest(duties=duties):
-                self.assertEqual(self.code(self.derived(changed_duties=duties)), "DUTY_UNKNOWN")
+        for changed in (["Z9"], []):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.code(self.derived(changed_duties=changed)), "DUTY_UNKNOWN")
         root = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, changed_duties=["A1"])
         self.assertEqual(self.code(root), "DUTY_UNKNOWN")
         predictions = [
