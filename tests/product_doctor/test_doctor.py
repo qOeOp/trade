@@ -187,6 +187,8 @@ class DoctorTests(unittest.TestCase):
         skipped = {"t": "skip"}
         self.assertEqual(doctor.judge(skipped, {"t": "fail"}, skipped), ("undecided", []))
         self.assertEqual(doctor.judge({"t": "ok"}, {"t": "fail"}, {}), ("undecided", ["t"]))
+        self.assertEqual(doctor.judge({"t": "ok"}, {"t": "fail"}, {"t": "error"}), ("regressed", ["t"]),
+                         "a telling test that errors on the tree's own code has regressed")
 
     def test_coverage_counts_only_commands_that_ran_and_showed_something_of_their_own(self):
         page = self.home / "page.txt"

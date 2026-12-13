@@ -991,11 +991,11 @@ def cost(args: argparse.Namespace) -> None:
 
 def judge(fixed: dict[str, str], reverted: dict[str, str], now: dict[str, str]) -> tuple[str, list[str]]:
     """(verdict, the tests that decide it). Only a test that passes with the repair and fails its assertion without it
-    speaks: an import error, another error or a skip says nothing."""
+    speaks: an import error, another error or a skip says nothing there; on now, the tree's own code, an error fails."""
     telling = sorted(name for name, state in fixed.items() if state == "ok" and reverted.get(name) == "fail")
     if not telling:
         return "undecided", []
-    broken = [name for name in telling if now.get(name) == "fail"]
+    broken = [name for name in telling if now.get(name) in ("fail", "error")]
     if broken:
         return "regressed", broken
     held = [name for name in telling if now.get(name) == "ok"]
