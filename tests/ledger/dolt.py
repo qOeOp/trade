@@ -70,7 +70,8 @@ def service_port() -> int:
         return port
 
 
-SOURCE = b"from nautilus_trader.trading import Strategy\n\n\nclass Fixture(Strategy):\n    pass\n"
+SOURCE = (b"from nautilus_trader.trading import Strategy\n\n\nclass Fixture(Strategy):\n    PAPER_RECOVERY = 1\n\n"
+          b"    def on_save(self):\n        return {}\n\n    def on_load(self, state):\n        pass\n")
 IMAGE_DIGEST = "sha256:" + "b" * 64
 IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@" + IMAGE_DIGEST, "image_digest": IMAGE_DIGEST,
             "platform": "linux/arm64", "runtime_contract": RUNTIME_CONTRACT}

@@ -24,7 +24,6 @@ this ledger's reservations.
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Collection
 import hashlib
 import json
@@ -65,8 +64,6 @@ EGRESS_START_SECONDS = 3
 LOG_TAIL_LINES = "20000"
 LABEL = "trade.paper"
 CRASH_RESTARTS, CRASH_WINDOW = 3, 3600  # resume: recovery attempts of one source per window (seconds)
-# What a source must name to declare Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
-RECOVERY_NAMES = ("PAPER_RECOVERY", "on_save", "on_load")
 
 
 def _docker(*argv: str, timeout: float = DOCKER_SECONDS) -> subprocess.CompletedProcess:
@@ -362,29 +359,6 @@ def _run_containers(identity: dict, profile: db.LedgerProfile, row: dict, entry_
     return named
 
 
-def unnamed_recovery(source: bytes) -> list[str]:
-    """The names of RECOVERY_NAMES the source never writes, as an identifier or a string. The runner's verdict
-    (engine.paper_session.declares_recovery) needs the class loaded, which only the runtime image may do. A source
-    missing any of these names fails it short of building the name from pieces: the source check refuses getattr,
-    setattr, vars, exec and dunders (engine.load.source_findings). A source naming all three may still fail it, which
-    its run's `started` line says (`recovery_declared`)."""
-    named: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Name):
-            named.add(node.id)
-        elif isinstance(node, ast.Attribute):
-            named.add(node.attr)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            named.add(node.name)
-        elif isinstance(node, ast.alias):
-            named.add(node.asname or node.name)
-        elif isinstance(node, ast.keyword) and node.arg:
-            named.add(node.arg)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            named.add(node.value)
-    return [name for name in RECOVERY_NAMES if name not in named]
-
-
 def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class: str, identity: dict,
                       symbols: list[str], leverage: str) -> None:
     """The recovery check (engine.recovery): the source replayed on its image over `symbols` from the day before
@@ -499,7 +473,7 @@ def start(profile: db.LedgerProfile, market: dict, at: str | None, candidate: st
             if (last := records.last_research_symbols(source, runnable["source_sha256"])) is None:
                 raise refuse("NO_LAST_REPLAY", f"{candidate} has no research replay to take contracts from")
             symbols = last["symbols"]
-        unnamed = unnamed_recovery(runnable["source"])
+        unnamed = strategies.unnamed_recovery(runnable["source"])
         if unnamed:
             raise refuse("PAPER_RECOVERY_UNDECLARED",
                          f"{candidate} does not declare Paper recovery (its source never names "

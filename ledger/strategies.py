@@ -3,7 +3,7 @@
 A candidate is the exact bytes of one single-file strategy; its identity is the ledger-derived
 content hash, `strategy_id@revision` is only its reference name, and a parent with a difference
 is its lineage edge. Publishing parses the source without executing it, checks its file header's 27 duty lines
-(`check_header`) and never reads any run's results: a losing or insignificant candidate may be a parent like any
+(`check_header`) and that it names the Paper recovery protocol (`unnamed_recovery`), and never reads any run's results: a losing or insignificant candidate may be a parent like any
 other.
 """
 
@@ -29,6 +29,8 @@ DUTIES = frozenset(("A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "D1", "D2", 
 HARD_CONTRACTS = frozenset(("E1", "E4", "F5", "H2"))  # never `not applicable`
 STANCES = ("adopted", "default", "not applicable")
 _HEADER_LINE = re.compile(r"\s*([A-I][1-5])\s")
+# What a source must name to declare Paper recovery as the runner checks it (engine.paper_session.declares_recovery).
+RECOVERY_NAMES = ("PAPER_RECOVERY", "on_save", "on_load")
 
 
 def check_source(source: bytes, entry_class: str) -> None:
@@ -67,6 +69,30 @@ def _stance(line: str) -> str:
 def stances_of(source: bytes) -> dict[str, str]:
     """The stance each duty line of a strategy file's header states (header_lines), by duty ID, as written."""
     return {duty: _stance(line) for duty, line in header_lines(source).items()}
+
+
+def unnamed_recovery(source: bytes) -> list[str]:
+    """The names of RECOVERY_NAMES the source never writes, as an identifier or a string. The runner's verdict
+    (engine.paper_session.declares_recovery) needs the class loaded, which only the runtime image may do. A source
+    missing any of these names fails it short of building the name from pieces: the source check refuses getattr,
+    setattr, vars, exec and dunders (engine.load.source_findings). A source naming all three may still fail it, which
+    its run's `started` line says (`recovery_declared`)."""
+    named: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name):
+            named.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            named.add(node.attr)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            named.add(node.name)
+        elif isinstance(node, ast.alias):
+            named.add(node.asname or node.name)
+        elif isinstance(node, ast.keyword) and node.arg:
+            named.add(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            named.add(node.value)
+    return [name for name in RECOVERY_NAMES if name not in named]
+
 
 
 def check_header(source: bytes) -> None:
@@ -161,6 +187,10 @@ def publish_candidate(profile: db.LedgerProfile, source: bytes, strategy_id: str
         raise refuse("INVALID_ID", f"invalid strategy ID {strategy_id!r}", expected="[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
     check_source(source, entry_class)
     check_header(source)
+    if unnamed := unnamed_recovery(source):
+        raise refuse("PAPER_RECOVERY_UNDECLARED", f"the source does not declare Paper recovery (it never names "
+                     f"{', '.join(unnamed)}): every candidate carries it from its first version",
+                     missing=tuple(unnamed))
     _note(description, "description")
     if difference is not None:
         _note(difference, "difference")

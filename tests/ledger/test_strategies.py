@@ -117,6 +117,9 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.code(source("x"), parent="taken@9", difference="why"), "UNKNOWN_CANDIDATE")
         self.assertEqual(self.code(b"", "x"), "SOURCE_SIZE")
         self.assertEqual(self.code(SOURCE, "x"), "DUTY_HEADER_INVALID")
+        caught = refused(self.publish, source("x").replace(b"on_load", b"on_restore"), "x")
+        self.assertEqual((caught.code, caught.write_status, caught.missing),
+                         ("PAPER_RECOVERY_UNDECLARED", "not_written", ("on_load",)))
         self.assertEqual(self.service.sql(self.profile, "SELECT COUNT(*) FROM candidate WHERE strategy_id = 'x'"),
                          [(0,)])
 
