@@ -2,14 +2,16 @@
 orders as the uninterrupted one only if on_save carries the state the source's instances share."""
 
 import hashlib
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
-from engine import recovery, run, strategy as strategy_runtime
+from engine import history, recovery, run, strategy as strategy_runtime
 from engine.config import ACCOUNT_CONTRACT, Refusal, parse_window, utc_text
 from engine.load import load_strategy, read_market
 from tests.engine.test_stream import DAY, DAYS, END, START, contract
@@ -124,6 +126,44 @@ class Own(Strategy):
 '''
 
 
+# Records each warm-up step after the cut: what Paper's recovery does in turn for every instance (engine.history.begin).
+ORDER = '''
+from nautilus_trader.model import BarType
+from nautilus_trader.trading import Strategy
+
+class Order(Strategy):
+    WARMUP = {"1-MINUTE": 0, "15-MINUTE": 2}
+    PAPER_RECOVERY = 1
+    EVENTS = []
+
+    def __init__(self, instrument_id, bar_type, **kw):
+        super().__init__()
+        self.iid = str(instrument_id)[:3]
+
+    def on_historical_bars(self, bars):
+        Order.EVENTS.append(("hist", self.iid, len(bars)))
+
+    def on_start(self):
+        Order.EVENTS.append(("start", self.iid))
+        self.subscribe_bars(BarType.from_str(f"{self.iid}USDT.BINANCE-15-MINUTE-LAST-EXTERNAL"))
+
+    def on_bar(self, bar):
+        pass
+
+    def on_save(self):
+        return {}
+
+    def on_load(self, saved):
+        Order.EVENTS.append(("load", self.iid))
+
+    def replay_diagnostics(self):
+        return {}
+
+    def replay_integrity_findings(self, orders_denied_or_rejected):
+        return []
+'''
+
+
 class RecoveryCheckTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -181,6 +221,42 @@ class RecoveryCheckTests(unittest.TestCase):
         with self.assertRaises(Refusal) as caught:
             self.check("bad")
         self.assertEqual(caught.exception.code, "RECOVERY_DIVERGES")
+
+    def test_every_recovered_instance_gets_its_history_before_any_loads_and_all_load_before_any_starts(self):
+        """#5359, #5361: as Paper recovers a pool (engine.history.begin), each instance's declared history arrives,
+        then every on_load, then every on_start."""
+        path = self.root / "order.py"
+        path.write_text(ORDER)
+        loaded = load_strategy(path, "Order", hashlib.sha256(path.read_bytes()).hexdigest())
+        symbols = self.symbols[:3]
+        rows = self.rows[:3]
+
+        def fresh() -> type:
+            sys.modules.pop(f"_strategy_{loaded.content_hash}", None)
+            return run._runner_class(load_strategy(path, "Order", loaded.content_hash), fresh=True)
+
+        fresh()
+        cuts = recovery.Recovery(fresh, {str(row["instrument_id"]): str(row["catalog_path"]) for row in rows}, 0)
+        window = parse_window(utc_text(START * NS), utc_text((START + 3 * 3_600_000) * NS), utc_text(END * NS))
+        out = self.root / "out-order"
+        out.mkdir()
+        again, _, _ = run.replay(rows, window, loaded, {symbol: ((0, 10**20),) for symbol in symbols}, out,
+                                 ACCOUNT_CONTRACT, cuts=cuts)
+        again.engine.dispose()
+        self.assertEqual(cuts.count, 1)
+        self.assertEqual(sys.modules[f"_strategy_{loaded.content_hash}"].Order.EVENTS,
+                         [*(("hist", name, 2) for name in ("AAA", "BBB", "CCC")),
+                          *(("load", name) for name in ("AAA", "BBB", "CCC")),
+                          *(("start", name) for name in ("AAA", "BBB", "CCC"))])
+
+    def test_a_cut_with_no_started_instance_recovers_nothing(self):
+        """#5360: a cut before which no instance has started (a gap in the market) counts no recovery, so the check
+        refuses RECOVERY_UNCHECKED rather than passing."""
+        cuts = recovery.Recovery(lambda: lambda inputs: None, {}, 0)
+        with mock.patch.dict(strategy_runtime.STRATEGIES, clear=True), mock.patch.dict(history.STATES, clear=True):
+            cuts(END * NS)
+        self.assertEqual(cuts.count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

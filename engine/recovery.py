@@ -113,6 +113,8 @@ class Recovery(Cuts):
         started = [(instance._runner_inputs, instance) for instance in list[Any](strategy_runtime.STRATEGIES.values())
                    if history.STATES[str(instance._runner_inputs.strategy_id)]["done"]
                    and str(instance._runner_inputs.strategy_id) not in order_rules.WARMING]
+        if not started:  # nothing to recover: the check counts no recovery (RECOVERY_UNCHECKED)
+            return
         saved = [instance.save() for _, instance in started]
         ids = {str(inputs.strategy_id) for inputs, _ in started}
         runner, loaded = self.fresh(), list[Any]()
@@ -133,13 +135,13 @@ class Recovery(Cuts):
         apart = {strategy_id: history.STATES.pop(strategy_id) for strategy_id, other in list(history.STATES.items())
                  if strategy_id not in ids and other["at"] == at and not other["begun"]}
         for (inputs, instance), state in zip(started, saved, strict=True):
-            contract = InstrumentId.from_str(inputs.instrument_id)
-            instance._warming_setup(StrategyId(str(inputs.strategy_id)), contract, at, vars(runner)["_runner_warmup"],
-                                    self.funding, settlements=warmup.funding_history(
+            instance._warming_setup(StrategyId(str(inputs.strategy_id)), InstrumentId.from_str(inputs.instrument_id), at,
+                                    vars(runner)["_runner_warmup"], self.funding, settlements=warmup.funding_history(
                                         self.settled.get(inputs.instrument_id, []), at, self.funding))
             # Once every recovered instance has warmed, each one's on_load (engine.paper_source.PaperSource._warming_begin).
             instance.__dict__["_warming_begin"] = functools.partial(self._load, instance, state, loaded)
-            self._history(instance, contract, at, vars(runner)["_runner_warmup"])
+        for inputs, instance in started:  # every one set up first, so none loads before all have their history
+            self._history(instance, InstrumentId.from_str(inputs.instrument_id), at, vars(runner)["_runner_warmup"])
         history.STATES.update(apart)
         if len(loaded) != len(started):
             raise Refusal("RECOVERY_DIVERGES", f"{len(started) - len(loaded)} of {len(started)} instances did not warm "
