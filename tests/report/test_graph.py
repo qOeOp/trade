@@ -297,7 +297,8 @@ class ResearchGraphTests(unittest.TestCase):
                          "the recommendation stays named, ineligible now and without measures")
 
     def test_2d_a_trial_without_a_run_changes_no_status(self):
-        """#3549: a replay that still runs, or was killed, has no evidence and takes none away."""
+        """#3549: a replay that still runs has no evidence and takes none away; #5405: once its capture is sealed
+        interrupted or as a host failure, the version without a run says so instead of looking never run."""
         world, drawn = self.world, []
 
         def killed(*_):
@@ -311,14 +312,33 @@ class ResearchGraphTests(unittest.TestCase):
             return [statuses[ref] for statuses in drawn[-2:]]  # while it ran, and afterwards
 
         registration, (ref, broken) = registered_grid(world, ["never-finished", "broken"])
-        self.assertEqual(interrupted(ref, registration), ["unrun", "unrun"])
+        self.assertEqual(interrupted(ref, registration), ["unrun", "interrupted"])
         world.scenario = {"skip_reports": True, "native_exit": 3}
         entry.run(world.profile, world.market, MARKET_DAY, broken, None, RUNNER_ARGV, registration=registration)
         world.scenario = {}
         self.assertEqual({c["id"]: c["status"] for c in self.graph()["candidates"]}[broken], "masked")
         cited = {point["candidate"]: point["source_review_id"] for point in world.plan(registration)["grid"]}
         retry = world.register(world.body([ref, broken], cited, retry_of=registration))["registration_id"]
-        self.assertEqual(interrupted(broken, retry), ["masked", "masked"], "an open retry does not lift it")
+        self.assertEqual(interrupted(broken, retry), ["masked", "masked"], "an open or ended retry does not lift it")
+        with seams.use(run=lambda *_: (_ for _ in ()).throw(seams.MemoryLimit(137))), self.assertRaises(Refusal):
+            entry.run(world.profile, world.market, MARKET_DAY, ref, None, RUNNER_ARGV, registration=retry)
+        found = self.graph()
+        self.assertEqual(contract.check_graph(found), [])
+        version = next(c for c in found["candidates"] if c["id"] == ref)
+        ended = [t["ended"]["kind"] for t in version["trials"] if t["purpose"] == "research"]
+        self.assertEqual((version["status"], ended), ("interrupted", ["interrupted", "host_failure"]))
+        self.assertTrue(version["trials"][-1]["ended"]["detail"].startswith("STAGE_MEMORY_LIMIT"))
+        node = next(n for n in next(w for w in layout.build_view(found)["widgets"] if w["type"] == "lineage")["nodes"]
+                    if n["id"] == ref)
+        self.assertEqual((node["role"], node["status"]), ("interrupted", "interrupted"))
+        with db.read_as_of(world.profile) as conn:
+            (precheck_id,), = conn.rows("SELECT trial_id FROM trial WHERE purpose = 'precheck' AND source_sha256 = %s",
+                                        (strategies.read_candidate(conn, ref)["source_sha256"],))
+        precheck.record_review(world.profile, world.review_body(
+            precheck_id, "failed", causal={"status": "failed", "note": "The input arrives after submission."}),
+            "reviewer-g")
+        self.assertEqual({c["id"]: c["status"] for c in self.graph()["candidates"]}[ref], "precheck_failed",
+                         "a failed review, on which no retry registers, wins over an ended replay")
 
     def test_3_a_new_line_on_another_window_shows_no_run_of_the_old_one(self):
         first, second = self.refs

@@ -4,7 +4,7 @@ import { ROLE } from "../model/semantics";
 import { v } from "../theme/roles";
 
 /** A version's role by shape first, colour second: filled ring = recommended, small dot = superseded,
- *  struck ring = masked, dashed ring = unrun, cross = failed review. */
+ *  struck ring = masked, dashed ring = unrun, broken ring = interrupted, cross = failed review. */
 export function RoleMark({ role, size = 14 }: { role: Role | null | undefined; size?: number }) {
   const c = size / 2;
   const shape = (() => {
@@ -19,6 +19,8 @@ export function RoleMark({ role, size = 14 }: { role: Role | null | undefined; s
       </>;
       case "precheck_failed":
         return <path d={`M4 4 L${size - 4} ${size - 4} M${size - 4} 4 L4 ${size - 4}`} stroke={v("fail")} strokeWidth={1.75} strokeLinecap="square" />;
+      case "interrupted":
+        return <path d={`M${c} 3 A${c - 3} ${c - 3} 0 1 1 3 ${c}`} fill="none" stroke={v("fail")} strokeWidth={1.25} />;
       case "unrun": return <circle cx={c} cy={c} r={c - 3} fill="none" stroke={v("fg-faint")} strokeWidth={1.25} strokeDasharray="2 2" />;
       default: return <circle cx={c} cy={c} r={c - 4.5} fill={v("fg-faint")} />;
     }

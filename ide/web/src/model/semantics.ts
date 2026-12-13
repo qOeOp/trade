@@ -7,6 +7,7 @@ export const ROLE: Record<Role, { label: string; short: string; hint: string }> 
   recommended: { label: "Recommended", short: "Recommended", hint: "The version the latest recommendation judgment recommends" },
   superseded: { label: "Superseded", short: "Superseded", hint: "Has economic evidence, but the latest recommendation judgment does not recommend it" },
   masked: { label: "Ineligible", short: "Ineligible", hint: "Its runs no longer carry economic evidence (a failed source review or the like)" },
+  interrupted: { label: "Replay ended without a run", short: "Interrupted", hint: "Its latest research replay was interrupted or failed on the host; no evidence, retryable" },
   precheck_failed: { label: "Precheck or review failed", short: "Failed", hint: "No research run; its review failed" },
   unrun: { label: "Not replayed", short: "Not run", hint: "No research run" },
 };

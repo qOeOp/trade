@@ -27,7 +27,7 @@ export function descendants(tree: LineageTree, id: string): number {
   return (tree.children.get(id) ?? []).reduce((n, c) => n + 1 + descendants(tree, c), 0);
 }
 
-const isInvalid = (n: LineageNode) => n.role === "precheck_failed" || n.role === "unrun" || n.role === "masked";
+const isInvalid = (n: LineageNode) => n.role === "precheck_failed" || n.role === "unrun" || n.role === "masked" || n.role === "interrupted";
 
 export type FoldBar = {
   id: string; parentId: string | null; row: number; x: number;
@@ -84,15 +84,16 @@ function summarizeFold(nodes: readonly LineageNode[], attempts: number): { range
   const first = nodes[0]!, last = nodes[nodes.length - 1]!;
   const lastRev = last.id.includes("@") ? `@${last.id.split("@")[1]}` : last.id;
   const rangeLabel = nodes.length === 1 ? first.id : `${first.id} … ${lastRev}`;
-  let failed = 0, unrun = 0, masked = 0, below = 0;
+  let failed = 0, unrun = 0, masked = 0, interrupted = 0, below = 0;
   for (const n of nodes) {
     if (n.role === "precheck_failed") failed++;
+    else if (n.role === "interrupted") interrupted++;
     else if (n.role === "unrun") unrun++;
     else if (n.role === "masked") masked++;
     else below++;
   }
-  const parts = [below && `${below} below target`, failed && `${failed} failed`, masked && `${masked} ineligible`, unrun && `${unrun} not run`,
-    attempts && `+${attempts} failed`].filter(Boolean);
+  const parts = [below && `${below} below target`, failed && `${failed} failed`, masked && `${masked} ineligible`,
+    interrupted && `${interrupted} interrupted`, unrun && `${unrun} not run`, attempts && `+${attempts} failed`].filter(Boolean);
   return { rangeLabel, summary: parts.join(" · "), attempts };
 }
 
