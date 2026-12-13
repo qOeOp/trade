@@ -385,17 +385,19 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
             # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
             found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
                                             scratch / "metrics", f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
+        problems = found["problems"]
+        # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
+        diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
+        if diverged:
+            raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions "
+                                                    f"than the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
+        if found["status"] != "passed":  # the stages' stderr goes with the scratch directory: its tail is said (#5400)
+            raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
+                         + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5])
+                         + "".join(f"\n\nThe {stage} stage's stderr ended:\n{text}" for stage in ("native", "audit")
+                                   if found.get("path") and (text := entry.stage_stderr_tail(found["path"], stage))))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    problems = found["problems"]
-    # The runner records the refusal as a runtime failure of its recovery_check stage (engine.run.main).
-    diverged = [item for item in problems if "RECOVERY_DIVERGES" in str(item.get("message", ""))]
-    if diverged:
-        raise refuse("PAPER_RECOVERY_DIVERGES", f"a replay recovered as Paper recovers it made other decisions than "
-                                                f"the uninterrupted one: {str(diverged[0].get('message', ''))[:2000]}")
-    if found["status"] != "passed":
-        raise refuse("PAPER_RECOVERY_UNCHECKED", "the recovery check's replay did not reach its verdict: "
-                     + "; ".join(f"{item.get('code')}: {str(item.get('message', ''))[:300]}" for item in problems[:5]))
 
 
 def _running(name: str) -> bool:
