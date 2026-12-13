@@ -1,4 +1,4 @@
-// Gate B: a running paper run compared with its replay after each UTC day boundary (paper/serve.py check_parity,
+// Gate B: a running paper run compared with its replay after the UTC day boundary of run days 1, 2, 4, 8, … (paper/parity.py due,
 // docs/plans/paper-parity-gates-20261207.zh.md). A divergence is a decision the replay makes otherwise for no known
 // cause: the run no longer shows how the candidate trades. The release sends it as a Telegram notice too.
 import type { PaperRun } from "../lib/paperApi";

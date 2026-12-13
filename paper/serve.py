@@ -191,7 +191,7 @@ class Daemon:
         self.listed: tuple[float, dict] | None = None
         self.comparing: dict[int, dict] = {}
         self.sealed_readings: dict[tuple[int, object], dict] = {}
-        self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay after each UTC day boundary
+        self.parity = parity.Gate(self)  # Gate B: each running run compared with its replay on run days 1, 2, 4, 8, … (paper.parity.due)
         self.recovery_failures: dict[int, dict] = {}
         self.month_failures: dict[int, str] = {}
         self.month_tries: dict[int, tuple[list[str], float]] = {}  # a run's months due at its last `paper months`, and when

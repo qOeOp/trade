@@ -126,6 +126,14 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual([path.name for path in self.root.iterdir()], [f"3-{D + DAY}"], "only the latest is kept")
 
+    def test_it_is_compared_on_run_days_1_2_4_8_16(self):
+        """Owner 2026-12-13 (#5367): 「按天数指数间隔比对」, not every UTC day; each comparison replays from the start."""
+        for day in range(1, 18):
+            self.check(D + (day - 1) * DAY + parity.WAIT_NS)
+        self.assertEqual([argv[argv.index("--until") + 1][:10] for argv in self.calls],
+                         ["2025-12-08", "2025-12-09", "2025-12-11", "2025-12-15", "2025-12-23"])
+        self.assertEqual(self.gate.of(3)["boundary_ns"], D + 15 * DAY, "day 17 still shows day 16's")
+
     def test_a_run_deleted_while_compared_keeps_nothing(self):
         compare = self.daemon.cli
 
