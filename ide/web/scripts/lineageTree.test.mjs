@@ -112,3 +112,21 @@ test("a failed attempt keeps its row when it is selected, has a child or is on t
   const trailed = { ...raw, trail: [{ candidate: "x@3", x0: 3, judgments: [3] }] };
   assert.deepEqual(compactLineage(trailed, "all").retired.map((r) => r.id), ["x@1", "x@2"]);
 });
+
+test("a fold holding the version that retires failed attempts counts them, so the folded tree still shows them", () => {
+  const raw = lineage(
+    [
+      node("a@1", 0, 1, "superseded", "meets_targets", { annual_return: 0.3, max_drawdown: 0.1 }),
+      node("w@1", 1, 2, "masked", "masked"),
+      node("w@2", 2, 3, "superseded", "below_targets", { annual_return: 0.05, max_drawdown: 0.2 }),
+      node("v@1", 3, 4, "superseded", "below_targets", { annual_return: 0.04, max_drawdown: 0.2 }),
+      node("a@2", 4, 5, "recommended", "recommended", { annual_return: 0.25, max_drawdown: 0.08 }),
+    ],
+    [{ from: "a@1", to: "a@2" }],
+    [{ candidate: "a@2", x0: 5, judgments: [5] }],
+  );
+  const { retired, foldBars } = compactLineage(raw, "core");
+  assert.deepEqual(retired, [{ id: "w@1", by: "w@2" }]);
+  assert.deepEqual(foldBars.map((f) => [f.nodes.map((n) => n.id), f.attempts, f.summary]),
+    [[["w@2", "v@1"], 1, "2 below target · +1 failed"]]);
+});

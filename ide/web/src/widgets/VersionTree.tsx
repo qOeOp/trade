@@ -69,6 +69,7 @@ export function VersionTree({ widget: rawWidget }: { widget: LineageWidget }) {
                 <span className="text-fg">{f.expanded ? "▾" : "▸"}</span>
                 <span className="font-medium text-fg">{f.expanded ? `Fold ${f.nodes.length} unpassed` : `${f.nodes.length} unpassed folded`}</span>
                 <span className="font-mono text-fg-faint">· {f.rangeLabel}</span>
+                {f.attempts > 0 && !f.expanded && <span className="text-fg-faint">· +{f.attempts} failed</span>}
               </span>
             </TreeRow>
           );

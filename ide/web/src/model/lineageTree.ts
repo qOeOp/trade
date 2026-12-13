@@ -32,6 +32,8 @@ const isInvalid = (n: LineageNode) => n.role === "precheck_failed" || n.role ===
 export type FoldBar = {
   id: string; parentId: string | null; row: number; x: number;
   expanded: boolean; nodes: readonly LineageNode[]; rangeLabel: string; summary: string;
+  /** The failed attempts its versions retire (retiredVersions), so a fold never hides that they were tried. */
+  attempts: number;
 };
 
 /** A failed attempt: a version without evidence that a later revision of its strategy supersedes. */
@@ -78,7 +80,7 @@ function without(lineage: LineageWidget, gone: ReadonlySet<string>): LineageWidg
   };
 }
 
-function summarizeFold(nodes: readonly LineageNode[]): { rangeLabel: string; summary: string } {
+function summarizeFold(nodes: readonly LineageNode[], attempts: number): { rangeLabel: string; summary: string; attempts: number } {
   const first = nodes[0]!, last = nodes[nodes.length - 1]!;
   const lastRev = last.id.includes("@") ? `@${last.id.split("@")[1]}` : last.id;
   const rangeLabel = nodes.length === 1 ? first.id : `${first.id} … ${lastRev}`;
@@ -89,8 +91,9 @@ function summarizeFold(nodes: readonly LineageNode[]): { rangeLabel: string; sum
     else if (n.role === "masked") masked++;
     else below++;
   }
-  const parts = [below && `${below} below target`, failed && `${failed} failed`, masked && `${masked} ineligible`, unrun && `${unrun} not run`].filter(Boolean);
-  return { rangeLabel, summary: parts.join(" · ") };
+  const parts = [below && `${below} below target`, failed && `${failed} failed`, masked && `${masked} ineligible`, unrun && `${unrun} not run`,
+    attempts && `+${attempts} failed`].filter(Boolean);
+  return { rangeLabel, summary: parts.join(" · "), attempts };
 }
 
 /** The lineage without its failed attempts (retiredVersions), with contiguous unpassed versions folded into bars
@@ -165,7 +168,8 @@ export function compactLineage(
     const parentId = nearestKept(seg.nodes[0]!.id) ?? null;
     // A bar with no shown parent sits at its own versions' first trial, where they were tried.
     const parentX = (parentId ? xById.get(parentId) : earliest(seg.nodes)) ?? lastX;
-    foldBars.push({ id: seg.id, parentId, row, x: parentX + 0.35, expanded: seg.isOpen, nodes: seg.nodes, ...summarizeFold(seg.nodes) });
+    foldBars.push({ id: seg.id, parentId, row, x: parentX + 0.35, expanded: seg.isOpen, nodes: seg.nodes,
+      ...summarizeFold(seg.nodes, retired.filter((r) => seg.nodes.some((n) => n.id === r.by)).length) });
     rows.push({ id: seg.id, row: row++ });
     if (seg.isOpen) for (const n of seg.nodes) place(n);
   }
