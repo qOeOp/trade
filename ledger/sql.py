@@ -20,6 +20,9 @@ from shared.refusals import refuse
 
 # Statement kinds: reads only, by the first word.
 READ_FIRST = ("SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH", "TABLE", "VALUES")
+# Reserved words that make a statement led by one of those a write: `WITH ... DELETE`, `EXPLAIN ANALYZE UPDATE` (which
+# runs it). Reserved, so never an unquoted name; `SELECT ... FOR UPDATE` is refused with them.
+WRITES = {"DELETE", "INSERT", "UPDATE"}
 
 
 # Strings, quoted names and comments in one left-to-right pass, as the server lexes them: whichever starts first owns
@@ -70,7 +73,7 @@ def check(query: str) -> list[str]:
     """The statement's words, or WRITE_VIA_SQL unless it is exactly one read that reaches no server file or lock."""
     stripped, words, executable = statement_words(query or "")
     body = stripped.strip().rstrip(";").strip()
-    if not words or words[0] not in READ_FIRST or ";" in body or executable:
+    if not words or words[0] not in READ_FIRST or ";" in body or executable or WRITES.intersection(words):
         raise refuse("WRITE_VIA_SQL", "only one " + ", ".join(READ_FIRST) + " statement is accepted",
                      expected="a single read statement")
     if SERVER_FILES.intersection(words):
