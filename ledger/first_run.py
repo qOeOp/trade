@@ -218,7 +218,7 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def _leave(received, frame) -> None:
+def leave(received, frame) -> None:
     """Out through the bootstrap's cleanup; a second signal must not interrupt that cleanup."""
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, signal.SIG_IGN)
@@ -233,7 +233,7 @@ def serve(address: str, origin: str | None, credentials: Path, binary: str, list
     if not ADDRESS.fullmatch(address):
         raise refuse("USAGE_ERROR", f"--setup names {address!r}, not host:port", expected="ledger:8770")
     for signum in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(signum, _leave)
+        signal.signal(signum, leave)
     page = _Page(origin)
     try:
         check()
