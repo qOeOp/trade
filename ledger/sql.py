@@ -21,7 +21,7 @@ from shared.refusals import refuse
 # Statement kinds: reads only, by the first word.
 READ_FIRST = ("SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH", "TABLE", "VALUES")
 # Reserved words that make a statement led by one of those a write: `WITH ... DELETE`, `EXPLAIN ANALYZE UPDATE` (which
-# runs it), and `SELECT ... FOR UPDATE`, a locking read. Reserved, so never an unquoted name.
+# runs it). Reserved, so never an unquoted name; `SELECT ... FOR UPDATE` is refused with them.
 WRITES = {"DELETE", "INSERT", "UPDATE"}
 
 
