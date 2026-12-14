@@ -48,7 +48,7 @@ pass rule and smallest detectable improvement fixed before the run; any simulati
 the ledger's history and containing the effect sought; no criterion lost, at least one strictly
 gained. An underpowered result is inconclusive: no change, issue stays open. A failed change is
 not made; record it on its issue and under `docs/plans/`. Trading methods inside a strategy are
-research content, not covered here. Method: `docs/plans/research-acceptance-without-user-targets-20261212.zh.md` (§9A).
+research content, not covered here. Method: `docs/plans/research-process-change-method-20261214.zh.md`.
 
 ## Where things go
 
@@ -81,7 +81,8 @@ research content, not covered here. Method: `docs/plans/research-acceptance-with
   report only checks actually run.
 - Before a product-code PR, a fresh sub-agent given only base, branch and description runs
   product-doctor's change check; the body states the net growth it reports.
-- Every PR is based on `main`, never stacked. A merge is not a release (`deploy/remote/README.md`).
+- Every PR is based on `main`, never stacked. A merge is not a release (`deploy/remote/README.md`, "How a version
+  reaches the host").
 - Until 1.0 no compatibility with earlier versions; a breaking change's `changelog.d/` entry says
   what the upgrade drops; no code reads or migrates an earlier format.
 - A doctor-finding fix follows product-doctor's `references/record.md` and changes only its own eval case;

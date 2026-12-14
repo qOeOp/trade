@@ -6,8 +6,8 @@ Binance must answer from your host. Also: [FAQ](faq.md) and [Troubleshooting](tr
 
 ## Install
 
-You need a `git clone` of this repository, Docker with a linux/arm64 or linux/amd64 engine, Python 3.14,
-[uv](https://docs.astral.sh/uv/), a DoltHub account and an empty public DoltHub repository.
+You need what [Start here](../../README.md#start-here) lists for the deployment, a DoltHub account and a public
+repository included.
 
 1. Check that Binance answers from your host:
    `curl -sS -o /dev/null -w '%{http_code}\n' https://fapi.binance.com/fapi/v1/time` must print `200`.
@@ -81,7 +81,7 @@ Back up the Live root after each run ([Backing up the Live root](../../deploy/re
 
 | What | Where it lives | Copy |
 |---|---|---|
-| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, within 5 minutes of a change (the ledger service's publish round; `ledger publish` at once); a local backup when you run `ledger export` |
+| Ledger | the `trade-ide_trade-dolt-data` volume | DoltHub, on the ledger service's publish round ([how soon](../../README.md#the-ledger-and-the-market)); a local backup when you run `ledger export` |
 | Market directory | `$TRADE_DATA/market` | none: market-import recomputes it from Binance's archives |
 | Agent settings and API keys, chat threads | the `trade-ide_trade-ide-agent` volume | none |
 | Paper runs | the `paper` database in the same volume; run directories in `$TRADE_DATA/dolt/paper` | a local backup of the database in `$TRADE_DATA/dolt-backups/paper`, synced every 5 minutes while the service runs; never published |
@@ -104,5 +104,5 @@ directories) and the DoltHub key directory `$TRADE_DATA/dolthub`.
 [Updating](../../deploy/README.md#updating) moves the images to the last admitted version and restarts only the
 services it changes. During 0.x a deployment never goes back to an earlier version's images
 ([Image versions](../../deploy/README.md#image-versions)). The author's server follows version tags by itself, and a
-merge to `main` is not a release ([`CHANGELOG.md`](../../CHANGELOG.md)):
+merge to `main` is not a release ([How a version reaches the host](../../deploy/remote/README.md#how-a-version-reaches-the-host)):
 [Rolling back](../../deploy/remote/README.md#rolling-back).
