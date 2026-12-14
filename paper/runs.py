@@ -382,7 +382,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
                                         f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
-            # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
+            # The source reads metrics, which Paper serves and a replay streams only with --metrics (crosscheck.rerun).
             found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
                                             scratch / "metrics", f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         problems = found["problems"]

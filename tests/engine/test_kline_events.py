@@ -35,7 +35,7 @@ class Lines(unittest.TestCase):
         late bars they count are received()'s of the same times."""
         from ledger import run_journal
         from paper import journal
-        from replay import comparison
+        from crosscheck import comparison
         close, minute = CLOSE_MS * 10**6, 60 * 10**9
         found = [(f"C{c}USDT-PERP.BINANCE", close + m * minute, close + m * minute + 10**6 + (c * 1500 + m) * 10**6)
                  for m in range(3) for c in range(4)]

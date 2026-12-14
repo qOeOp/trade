@@ -197,7 +197,7 @@ COMMANDS = [
          option("--to", dest="until", type=compare_instant, help="replay and sum the measures before this time (UTC)"),
          epilog="The replay takes the run's source, runtime image, contract, leverage, starting wallet and the "
                 "minutes its source received, warmed at the same start; only the market day is chosen here. "
-                "Nothing reaches a ledger (live.compare, replay.comparison)."),
+                "Nothing reaches a ledger (live.compare, crosscheck.comparison)."),
     command(live_compare_daily, "live", "compare-daily", "compare each Live run's latest day with its replay (the control's daily "
          "comparison container; live.daily)", (
         "each launched run's private inputs, journal, evidence pack and compare.json; the market directory "

@@ -411,7 +411,7 @@ def replay_unrecorded(market, at: str | None, source: bytes, entry_class: str, r
                       research: db.LedgerProfile | None = None, memory: int | None = None) -> dict:
     """Replay a source into `output` (a new temporary directory) as every replay does (pinned image, exported
     inputs, probed configuration, coverage receipt, runner and auditor), but as no trial: nothing reaches a
-    ledger. replay.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
+    ledger. crosscheck.comparison calls it (`paper compare`, `live compare` and Live's daily comparison), whose
     source, image, contracts and window come from a Paper or Live run's declaration (user decision 2026-10-26), and
     live.wallet_replay, with a sealed run's own arguments at another balance. `name` prefixes the stage containers;
     `membership_end` is where the strategy's membership ends and `research` the research ledger a lifecycle bundle

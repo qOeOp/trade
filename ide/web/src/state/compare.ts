@@ -8,7 +8,7 @@ import { atom, useAtom } from "./atom";
 
 const POLL_MS = 3000;
 
-/** An order pair's first difference: its stage and class (replay/comparison.py _row). */
+/** An order pair's first difference: its stage and class (crosscheck/comparison.py _row). */
 export type Stage = "decision" | "fill" | "fee" | "funding";
 export type RowClass = "same" | "time" | "type" | "quantity" | "price" | "amount" | "run_only" | "replay_only";
 export type Cause = "missing_bar" | "late_bar" | "late_aggregate" | "bar_mismatch" | "metrics" | "warmup" | "contract_terms" | "window_end" | "entry_gate" | "held" | "unbooked_funding" | "unexplained" | "consequence";
@@ -18,7 +18,7 @@ export type OrderRow = {
   role: string; side: "BUY" | "SELL"; stage: Stage | null; class: RowClass; run: OrderSide | null; replay: OrderSide | null;
   decision_delay_ms?: number; delay_ms?: number; price_bps?: number;
 };
-/** An entry order with its position's exits on either side (replay/comparison.py compare_group); `first` is the
+/** An entry order with its position's exits on either side (crosscheck/comparison.py compare_group); `first` is the
  *  order row of its first difference (null for funding). */
 export type Group = {
   instrument: string; side: "BUY" | "SELL"; at: string; at_ns: number; orders: OrderRow[];

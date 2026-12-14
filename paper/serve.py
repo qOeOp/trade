@@ -48,7 +48,7 @@ from shared.refusals import refuse
 from paper import compare, memory, parity, runs
 from paper.journal import (Journal, NotThePage, Resume, bars_from, batch, readings, resume_point, resumed, sent_chunks,
                            sealed_lines)
-from replay import comparison
+from crosscheck import comparison
 from runtime import container
 
 

@@ -28,6 +28,6 @@ requires = ["uv_build>=0.12.1,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-module-name = ["cli", "deploy", "engine", "ledger", "live", "market", "paper", "registration", "replay", "report",
-               "runtime", "shared"]
+module-name = ["cli", "crosscheck", "deploy", "engine", "ledger", "live", "market", "paper", "registration", "replay",
+               "report", "runtime", "shared"]
 module-root = ""
