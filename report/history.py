@@ -52,7 +52,7 @@ import statistics
 
 from collections.abc import Callable, Iterable, Mapping
 
-from ledger import db, execution, lines, metrics
+from ledger import db, execution, lines, sealed_runs
 from ledger import targets as line_targets
 from registration import availability, precheck, reproduction, seams as registration_seams
 from report import candidates as report_candidates, measures, status
@@ -119,7 +119,7 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
     ids = sorted(set(trial_ids))
     read, returns, prints = {}, {}, {}
     for at in range(0, len(ids), report_candidates.CAPTURES_CHUNK):
-        for trial_id, loaded in metrics.load_runs(conn, ids[at:at + report_candidates.CAPTURES_CHUNK]).items():
+        for trial_id, loaded in sealed_runs.load_runs(conn, ids[at:at + report_candidates.CAPTURES_CHUNK]).items():
             if isinstance(loaded, Refusal):
                 raise loaded
             facts = measures.facts_of(loaded)

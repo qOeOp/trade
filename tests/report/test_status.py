@@ -17,7 +17,7 @@ from unittest import mock
 
 from shared import clock, refusals
 from shared.errors import Refusal
-from ledger import db, evidence, judgments, lines, metrics, problems, strategies
+from ledger import db, evidence, judgments, lines, metrics, problems, sealed_runs, strategies
 from registration import reproduction
 from registration import availability, precheck, seams as registration_seams
 from replay import entry, reproduce
@@ -503,7 +503,7 @@ class ComparisonTableTests(unittest.TestCase):
                 derived = measures.derive_measures(measures.run_facts(conn, trial_id), wanted=measures.HEADLINE)
                 alone[trial_id] = (value, {name: derived[name] for name in measures.HEADLINE}
                                    if value["economic_evidence_available"] else None)
-        with mock.patch.object(metrics, "load_run", side_effect=AssertionError("one run at a time")):
+        with mock.patch.object(sealed_runs, "load_run", side_effect=AssertionError("one run at a time")):
             full = status.research_state(self.world.profile, full=True)
         facts = [fact for item in full["interpretations"] for fact in item["facts"]]
         self.assertGreaterEqual(len(facts), 3 * len(ids))
@@ -701,7 +701,7 @@ class ExecutionIdentityTests(unittest.TestCase):
         self.assertEqual((listed["runs_listed"], [item["trial_id"] for item in listed["runs"]]),
                          (3, sorted(rows)), "every run, by trial ID without --by")
         with mock.patch.object(measures, "SERIES_ROWS", 1), \
-                mock.patch.object(metrics, "load_runs", wraps=metrics.load_runs) as read:
+                mock.patch.object(sealed_runs, "load_runs", wraps=sealed_runs.load_runs) as read:
             chunked = status.research_runs(self.world.profile)
         self.assertEqual(chunked, listed, "reading one run's series at a time lists the same runs")
         self.assertEqual(sorted(len(call.args[1]) for call in read.call_args_list if call.kwargs.get("series", True)),

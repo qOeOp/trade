@@ -13,7 +13,7 @@ import gzip
 from pathlib import Path
 
 from engine.config import ACCOUNT_CONTRACT, MINUTE_NS, symbol_of, utc_text
-from ledger import metrics
+from ledger import native_reports
 
 
 MILLISECOND_NS = 10**6
@@ -134,13 +134,13 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
                        compared: list[dict] | None, taken: Mapping[int, int],
                        paused: Iterable[tuple[int, int]] = (), marks: Mapping[str, Mapping[int, Decimal]] | None = None,
                        places: Mapping[str, int] | None = None) -> list[dict]:
-    """Each minute whose equities differ by more than metrics.MONEY, with what the comparison knows of it (`cause`):
+    """Each minute whose equities differ by more than native_reports.MONEY, with what the comparison knows of it (`cause`):
     `orders_differ` when a group that differs has a fill on either side by then (the equity follows the order
     differences already attributed), else `fill_timing` when an order filled on both sides is counted in the minute on
     one side only, else `held` when a held Paper run was down in the minute (`paused`: the [pause, resume] of each held
     interruption, paper.compare), else `mark_rounding` when the run says when it took the minute's value (`taken`) and
     the difference is exactly the one its price-precision marks make on the open positions (mark_rounding, to
-    metrics.MONEY; user 2026-11-24, 「授权全部按建议修」), else `unexplained`; `orders` names the run's orders of that cause. A
+    native_reports.MONEY; user 2026-11-24, 「授权全部按建议修」), else `unexplained`; `orders` names the run's orders of that cause. A
     run values a minute at the last mark it received in it, and from its pause until its held recovery went live after
     the resume it received none, so it values the minute it paused in at a mark from before then, not at the minute's
     last mark (Paper runs 3 and 4, 2026-11-18).
@@ -169,7 +169,7 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
     reach = max((abs(a - b) for a, b, _ in same), default=0)  # an agreeing row's fills lie this close at most
     found = []
     for minute, value in run_equity:
-        if minute not in replayed or abs(value - replayed[minute]) <= metrics.MONEY:
+        if minute not in replayed or abs(value - replayed[minute]) <= native_reports.MONEY:
             continue
         run_cut, replay_cut = taken.get(minute, minute + MINUTE_NS), minute + MINUTE_NS - MILLISECOND_NS
         differ = [names[i] for i in sorted({*run_firsts[bisect_right(run_fills, run_cut)],
@@ -183,7 +183,7 @@ def equity_differences(run_equity: list[tuple[int, Decimal]], replayed: Mapping[
                          else ("held", []) if down else ("unexplained", []))
         if cause == "unexplained" and compared is not None and minute in taken:
             rounding = mark_rounding(compared, minute, run_cut, marks or {}, places or {})
-            if rounding is not None and abs(value - replayed[minute] - rounding) <= metrics.MONEY:
+            if rounding is not None and abs(value - replayed[minute] - rounding) <= native_reports.MONEY:
                 cause = "mark_rounding"
         found.append({"minute": utc_text(minute), "minute_ns": minute, "run": str(value),
                       "replay": str(replayed[minute]), "difference": str(value - replayed[minute]), "cause": cause,

@@ -22,7 +22,7 @@ import statistics
 
 import numpy as np
 
-from ledger import metrics
+from ledger import native_reports
 from registration import duties
 from report import measures, profit
 
@@ -47,15 +47,15 @@ def _rank(values: list[float], share: float):
 
 def _sums(cycles: Sequence[Mapping]) -> dict:
     return {"count": len(cycles),
-            "price": metrics.money(profit.total(c.get("price_pnl") for c in cycles)),
-            "fee": metrics.money(-sum((Decimal(c["commissions"]) for c in cycles), Decimal(0))),
-            "funding": metrics.money(sum((Decimal(c["funding"]) for c in cycles), Decimal(0))),
-            "net": metrics.money(profit.total(profit.cycle_value(c) for c in cycles))}
+            "price": native_reports.money(profit.total(c.get("price_pnl") for c in cycles)),
+            "fee": native_reports.money(-sum((Decimal(c["commissions"]) for c in cycles), Decimal(0))),
+            "funding": native_reports.money(sum((Decimal(c["funding"]) for c in cycles), Decimal(0))),
+            "net": native_reports.money(profit.total(profit.cycle_value(c) for c in cycles))}
 
 
 def _minus(left: dict, right: dict) -> dict:
     return {key: (left[key] - right[key] if key == "count" else
-                  metrics.money(_delta(profit.amount(left[key]), profit.amount(right[key])))) for key in left}
+                  native_reports.money(_delta(profit.amount(left[key]), profit.amount(right[key])))) for key in left}
 
 
 class _Starts:
@@ -146,7 +146,7 @@ def pair_trades(control: list[dict], candidate: list[dict], window_end: int) -> 
         detail.append({"control": a["seq"], "candidate": b["seq"], "instrument_id": a["instrument_id"],
                        "side": a["side"], "overlap": overlap,
                        "entry_shift_minutes": (b["ts_opened_ns"] - a["ts_opened_ns"]) / measures.MINUTE_NS,
-                       "exit_shift_minutes": exit_shift, "net_difference": metrics.money(difference),
+                       "exit_shift_minutes": exit_shift, "net_difference": native_reports.money(difference),
                        "flip": _flip(profit.cycle_value(a), profit.cycle_value(b)),
                        "null_reason": "CYCLE_PNL_MISSING" if difference is None else None,
                        "control_exit": a.get("closing_order_type"), "candidate_exit": b.get("closing_order_type")})
@@ -162,7 +162,7 @@ def pair_trades(control: list[dict], candidate: list[dict], window_end: int) -> 
                                     "count": len(split_a) + len(split_b)},
                     "only_control": only_control, "only_candidate": only_candidate},
         "scalars": {**shares, "removed_net": only_control["net"], "added_net": only_candidate["net"],
-                    "matched_delta_net": metrics.money(profit.total(_delta(profit.cycle_value(candidate[j]), profit.cycle_value(control[i]))
+                    "matched_delta_net": native_reports.money(profit.total(_delta(profit.cycle_value(candidate[j]), profit.cycle_value(control[i]))
                                                                      for i, j, _ in pairs)),
                     "win_to_loss": flips.get("win_to_loss", 0) if sum(flips.values()) == len(pairs) else None,
                     "loss_to_win": flips.get("loss_to_win", 0) if sum(flips.values()) == len(pairs) else None,
@@ -196,7 +196,7 @@ def _difference(candidate, control):
     if candidate is None or control is None:
         return None
     if isinstance(candidate, str) or isinstance(control, str):
-        return metrics.money(Decimal(str(candidate)) - Decimal(str(control)))
+        return native_reports.money(Decimal(str(candidate)) - Decimal(str(control)))
     return candidate - control
 
 
@@ -228,7 +228,7 @@ def _pairwise(control: Mapping, candidate: Mapping, control_measures: Mapping, c
                                               for name in names]), "NO_DIFFERENCE: no instrument differs")
     differences = {name: nets_c.get(name, Decimal(0)) - nets_o.get(name, Decimal(0)) for name in names}
     top_name, rest = measures.without_top(differences)
-    put("net_without_top_instrument", metrics.money(rest), "NO_CLOSED_CYCLE: neither run closed a cycle",
+    put("net_without_top_instrument", native_reports.money(rest), "NO_CLOSED_CYCLE: neither run closed a cycle",
         instrument=top_name)
     traded_c = {cycle["instrument_id"] for cycle in candidate["cycles"]}
     traded_o = {cycle["instrument_id"] for cycle in control["cycles"]}

@@ -20,7 +20,7 @@ import zlib
 
 from engine.config import ACCOUNT_CONTRACT, instrument_id, symbol_of
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, MILLISECOND_NS, sent_times
-from ledger import metrics
+from ledger import native_reports
 from shared import clock
 
 
@@ -149,7 +149,7 @@ SIDES = {"LONG": 1, "SHORT": -1, "FLAT": 0}  # a position side's sign
 
 
 def _money(value: Decimal) -> Decimal:
-    return value.quantize(metrics.MONEY, ROUND_HALF_EVEN)
+    return value.quantize(native_reports.MONEY, ROUND_HALF_EVEN)
 
 
 def signed_quantity(event: dict) -> Decimal:
@@ -683,9 +683,9 @@ def readings(row: dict, lines: Lines, unreadable: int, summary: dict | None, exi
         drawdown = max(drawdown, (peak - equity) / peak)
     daily: dict[str, Decimal] = {}
     for minute, equity in path:
-        daily[metrics.utc_day(minute)] = equity
+        daily[native_reports.utc_day(minute)] = equity
     if final is not None and summary is not None and summary.get("stopped_ns"):
-        daily[metrics.utc_day(summary["stopped_ns"])] = final
+        daily[native_reports.utc_day(summary["stopped_ns"])] = final
     returns, previous = [], starting
     for day, equity in sorted(daily.items()):
         # An account at or below zero has no capital to return on: its later days return 0 (#4983).
@@ -759,7 +759,7 @@ def capture(row: dict, output: Path, egress_log: Path, runner_log: bytes | None,
         for line in found:
             read.see(line)
             if whole is None:
-                day = metrics.utc_day(line["wall_ns"])
+                day = native_reports.utc_day(line["wall_ns"])
                 (days.get(day) or days.setdefault(day, _Gzip())).add(json.dumps(line, sort_keys=True).encode() + b"\n")
     egress = _read(egress_log)
     files: dict[str, bytes] = {}

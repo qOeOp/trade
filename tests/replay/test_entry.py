@@ -18,7 +18,7 @@ import unittest
 import unittest.mock
 from unittest.mock import patch
 
-from ledger import db, evidence, execution, metrics, problems, server, trials
+from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
@@ -574,10 +574,10 @@ class SealedReplayTests(unittest.TestCase):
                                         (stored["trial_id"],))
         self.assertEqual(("product_commit" in json.loads(report), json.loads(report)["activity"]["real_fills"]["count"]),
                          (False, 2))
-        self.assertEqual(metrics.load_run(self.world.conn, stored["trial_id"])["sealed"]["product_commit"], revision)
+        self.assertEqual(sealed_runs.load_run(self.world.conn, stored["trial_id"])["sealed"]["product_commit"], revision)
         self.assertEqual(self.rows("SELECT COUNT(*) FROM run_return WHERE trial_id = %s", (stored["trial_id"],)),
                          [(31,)])
-        self.assertEqual(self.rows(f"SELECT instrument_id, realized_pnl, {metrics.PRICE_PNL} FROM run_cycle "
+        self.assertEqual(self.rows(f"SELECT instrument_id, realized_pnl, {sealed_runs.PRICE_PNL} FROM run_cycle "
                                    "WHERE trial_id = %s", (stored["trial_id"],)),
                          [("AAAUSDT-PERP.BINANCE", metrics.Decimal("9.8"), metrics.Decimal("10"))])
         self.assertEqual(self.rows("SELECT line_id, research_registration_id FROM trial WHERE trial_id = %s",

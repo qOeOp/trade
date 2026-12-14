@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 
 from engine.config import RUNTIME_CONTRACT, config_sha256
-from ledger import coverage, db, execution, metrics, problems, evidence
+from ledger import coverage, db, execution, metrics, native_reports, problems, evidence
 from runtime.identity import IDENTITY_FIELDS, pinned_identity
 from shared import paths
 from shared.errors import Refusal
@@ -193,7 +193,7 @@ def open_trial(conn: db.LedgerConnection, purpose: str, source_sha256: str, runt
 
 
 RUN_PURPOSES = ("research", "history")
-SEALED_REPORTS = (metrics.SUMMARY, *metrics.REPORT_FILES.values())
+SEALED_REPORTS = (native_reports.SUMMARY, *native_reports.REPORT_FILES.values())
 # Refusals of the coverage check that come from what the runner wrote: they make the run invalid.
 CONTENT_REFUSALS = frozenset({"COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", *coverage.LIFECYCLE_REFUSALS})
 METRIC_ERRORS = (ValueError, ArithmeticError, KeyError, TypeError, IndexError)  # Decimal and native value errors
@@ -254,7 +254,7 @@ def _sealed_report(capture: Mapping, trial_id: int, files: Mapping[str, bytes],
     whatever the runner wrote that the report cannot read is a reason, never a refusal."""
     reason = problems.reason
     try:
-        reports = metrics.load_files(files)
+        reports = native_reports.load_files(files)
     except Refusal as exc:
         return [reason("NATIVE_REPORT_UNREADABLE", exc.message, ",".join(exc.missing) or None)], ()
     absent = [name for name in SEALED_REPORTS if name not in reports.present]
@@ -273,7 +273,7 @@ def _sealed_report(capture: Mapping, trial_id: int, files: Mapping[str, bytes],
         daily = metrics.daily_rows(reports)
         try:
             cycle_rows = metrics.cycle_rows(reports, metrics.cycles(reports.positions, reports.fills))
-        except metrics.Unreconciled:
+        except native_reports.Unreconciled:
             cycle_rows = []  # the sealed report names why (cycles_cover_fills)
     except Refusal as exc:
         if exc.code != "REPORT_UNREADABLE":

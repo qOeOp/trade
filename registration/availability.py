@@ -21,7 +21,7 @@ import functools
 import hashlib
 from pathlib import Path
 
-from ledger import db, execution, metrics, problems, review_activity, trials
+from ledger import db, execution, metrics, problems, review_activity, sealed_runs, trials
 from shared.refusals import refuse
 from registration import precheck, seams
 from registration.comparability import COMPARABLE_PURPOSES
@@ -114,10 +114,10 @@ def assess(conn: db.LedgerConnection, run: Mapping, *, checker: Mapping | None =
            review_scope: Mapping | None = None, loaded: Mapping | None = None) -> dict:
     """The economic evidence availability of one run under the current criterion; writes nothing.
 
-    `checker` (check_identity), `records` (precheck.review_records) and `loaded` (the run's metrics.load_runs entry, a
+    `checker` (check_identity), `records` (precheck.review_records) and `loaded` (the run's sealed_runs.load_runs entry, a
     listing read will do) are what a caller assessing many runs reads once; `review_scope` restricts the source reviews
     counted (source_reviews). A passed run's audit ran: its fingerprints are stored only then."""
-    loaded = metrics.load_run(conn, run["trial_id"]) if loaded is None else loaded
+    loaded = sealed_runs.load_run(conn, run["trial_id"]) if loaded is None else loaded
     row, trial, capture = loaded["run"], loaded["trial"], loaded["capture"]
     reasons, limitations = [], [LIMITATION]
     if row["status"] != "passed":

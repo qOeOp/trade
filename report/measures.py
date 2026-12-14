@@ -21,7 +21,7 @@ import statistics
 import numpy as np
 import numpy.typing as npt
 
-from ledger import db, metrics
+from ledger import db, metrics, native_reports, sealed_runs
 from registration import duties
 from report import profit
 from shared import clock
@@ -84,7 +84,7 @@ def final_equity(starting, returns: Sequence[tuple]) -> Decimal | None:
     if starting is None or not returns:
         return None
     growth = Decimal(repr(math.prod(1 + float(item[1]) for item in returns)))
-    return (Decimal(str(starting)) * growth).quantize(metrics.MONEY)
+    return (Decimal(str(starting)) * growth).quantize(native_reports.MONEY)
 
 
 def plans_hold(reading: Mapping | None) -> str | None:
@@ -104,7 +104,7 @@ def run_facts(conn: db.LedgerConnection, trial_id: int) -> dict:
     """What derive_measures reads for one run: the run and trial rows, the current reading, the daily
     series and position cycles as stored, the starting balance of the account terms, the final equity
     the daily series compound to, the trading window and the input identity."""
-    return facts_of(metrics.load_run(conn, trial_id))
+    return facts_of(sealed_runs.load_run(conn, trial_id))
 
 
 # The series rows (daily returns and position cycles, about 1.7 kB each as read) one batch of series_batches holds: a
@@ -114,7 +114,7 @@ SERIES_ROWS = 100_000
 
 def series_batches(conn: db.LedgerConnection, trial_ids: Iterable[int]) -> Iterator[list[int]]:
     """The trials in ID order, in batches whose stored series together hold at most SERIES_ROWS rows (one run at
-    least): a caller that reads each batch with metrics.load_runs and keeps only what it derives holds one batch's
+    least): a caller that reads each batch with sealed_runs.load_runs and keeps only what it derives holds one batch's
     series."""
     ids = sorted(set(trial_ids))
     sizes: Counter[int] = Counter()
@@ -136,18 +136,18 @@ def series_batches(conn: db.LedgerConnection, trial_ids: Iterable[int]) -> Itera
 
 def runs_facts(conn: db.LedgerConnection, trial_ids) -> Iterator[tuple[int, dict]]:
     """(trial ID, run_facts) of each trial, in trial ID order, from listing reads of one series_batches batch
-    at a time (metrics.load_runs), so a caller that keeps what it derives holds one batch's series at a time; a run
+    at a time (sealed_runs.load_runs), so a caller that keeps what it derives holds one batch's series at a time; a run
     load_run refuses raises its refusal, as run_facts does."""
     from shared.errors import Refusal
     for batch in series_batches(conn, trial_ids):
-        for trial_id, loaded in metrics.load_runs(conn, batch, listing=True).items():
+        for trial_id, loaded in sealed_runs.load_runs(conn, batch, listing=True).items():
             if isinstance(loaded, Refusal):
                 raise loaded
             yield trial_id, facts_of(loaded)
 
 
 def facts_of(loaded: Mapping) -> dict:
-    """run_facts of a metrics.load_runs entry read with its series (a listing read will do)."""
+    """run_facts of a sealed_runs.load_runs entry read with its series (a listing read will do)."""
     capture = loaded["capture"]
     coverage = _mapping(capture.get("input_coverage"))
     config = _mapping(coverage.get("effective_config"))
@@ -475,7 +475,7 @@ def aligned_market(returns: list[tuple], market: Mapping | None, series: str) ->
         return None, market["error"]
     # A shorter series leaves its last days missing: MARKET_RETURNS_INCOMPLETE below.
     by_day = dict(zip(market.get("days") or [], market.get(series) or [], strict=False))
-    days = [metrics.utc_day(ts) for ts, _, _ in returns]
+    days = [native_reports.utc_day(ts) for ts, _, _ in returns]
     missing = [day for day in days if by_day.get(day) is None]
     if missing:
         return None, f"MARKET_RETURNS_INCOMPLETE: no {series} return on {', '.join(missing[:3])}"
@@ -488,7 +488,7 @@ def basket_months(returns: list[tuple], market: Mapping | None) -> tuple[dict[st
         return None, reason
     found: defaultdict[str, float] = defaultdict(float)
     for (ts, _, _), value in zip(returns, values, strict=True):
-        found[metrics.utc_day(ts)[:7]] += math.log1p(value)
+        found[native_reports.utc_day(ts)[:7]] += math.log1p(value)
     return dict(found), None
 
 
@@ -496,7 +496,7 @@ def basket_path(returns: list[tuple], market: Mapping | None) -> dict:
     """The equal-weight basket's daily returns on the run's days (`aligned_market`), for a chart beside the
     run's own: read from the market now, never stored; returns None with the reason when a day lacks it."""
     values, reason = aligned_market(returns, market, "basket")
-    return {"days": [metrics.utc_day(ts) for ts, _, _ in returns], "returns": values, "null_reason": reason,
+    return {"days": [native_reports.utc_day(ts) for ts, _, _ in returns], "returns": values, "null_reason": reason,
             "definition_note": BASKET_NOTE}
 
 
@@ -594,7 +594,7 @@ def derive_measures(run: Mapping, catalogue: dict | None = None, market: Mapping
     if needs(*slices["profit_bridge"], "breakeven_fee_multiple"):
         bridge = profit.account_bridge(cycles, starting, final, run.get("native_economics"))
         for name, value in bridge["values"].items():
-            put(name, metrics.money(value), "account", len(cycles), bridge["reason"])
+            put(name, native_reports.money(value), "account", len(cycles), bridge["reason"])
 
     # capital_scaled
     if needs(*slices["capital_scaled"]):
@@ -618,9 +618,9 @@ def derive_measures(run: Mapping, catalogue: dict | None = None, market: Mapping
                 found[name].update(flat_days=split["flat_days"], flat_pnl=split["flat_pnl"])
             months, reason = basket_months(returns, market)
             up = [value for (ts, _, _), value in zip(returns, n, strict=True)
-                  if months and months.get(metrics.utc_day(ts)[:7], 0) > 0]
+                  if months and months.get(native_reports.utc_day(ts)[:7], 0) > 0]
             down = [value for (ts, _, _), value in zip(returns, n, strict=True)
-                    if months and months.get(metrics.utc_day(ts)[:7], 0) <= 0]
+                    if months and months.get(native_reports.utc_day(ts)[:7], 0) <= 0]
             put("up_month_notional", sum(up) / len(up) if up else None, "basket_up_days", len(up),
                 reason or "NO_UP_MONTH: the basket rose in no month")
             put("down_month_notional", sum(down) / len(down) if down else None, "basket_down_days", len(down),
@@ -652,10 +652,10 @@ def derive_measures(run: Mapping, catalogue: dict | None = None, market: Mapping
                                                                                         "cycle")
         put("one_side_instruments", None, "instruments", len(nets), "COMPARISON_ONLY: counted across two runs")
         top_name, rest = without_top(nets)
-        put("net_without_top_instrument", metrics.money(rest), "instruments", len(nets), "NO_CLOSED_CYCLE: no closed cycle")
+        put("net_without_top_instrument", native_reports.money(rest), "instruments", len(nets), "NO_CLOSED_CYCLE: no closed cycle")
         found["net_without_top_instrument"]["instrument"] = top_name
         for name, side in (("long_net", "long"), ("short_net", "short")):
-            put(name, metrics.money(sum((Decimal(cycle["realized_pnl"]) for cycle in closed if cycle["side"] == side),
+            put(name, native_reports.money(sum((Decimal(cycle["realized_pnl"]) for cycle in closed if cycle["side"] == side),
                                 Decimal(0))), "closed_cycles", sum(1 for cycle in closed if cycle["side"] == side))
 
     # market_exposure
@@ -692,11 +692,11 @@ def derive_measures(run: Mapping, catalogue: dict | None = None, market: Mapping
 
     # by_regime
     if needs(*slices["by_regime"]):
-        labels, reason = regime_labels(market, [metrics.utc_day(ts) for ts, _, _ in returns])
+        labels, reason = regime_labels(market, [native_reports.utc_day(ts) for ts, _, _ in returns])
         reason = series_reason or reason
         unlabelled = None if labels is None else sum(1 for value in labels.values() if value is None)
         for regime in ("high", "low"):
-            logs_in = [math.log1p(value) for ts, value, _ in returns if labels and labels.get(metrics.utc_day(ts)) == regime]
+            logs_in = [math.log1p(value) for ts, value, _ in returns if labels and labels.get(native_reports.utc_day(ts)) == regime]
             empty = reason or (f"NO_{regime.upper()}_VOL_DAY: no labelled day of the window is in this regime "
                                f"({unlabelled} days unlabelled)")
             put(f"{regime}_vol_days", len(logs_in) if reason is None else None, "account_days", days, reason)
@@ -714,16 +714,16 @@ def derive_measures(run: Mapping, catalogue: dict | None = None, market: Mapping
         put("cycles", count, "closed_cycles", count)
         put("win_rate", len(wins) / count if count else None, "closed_cycles", count, empty)
         win_total, loss_total = sum(wins, Decimal(0)), sum(losses, Decimal(0))
-        put("avg_win", metrics.money(win_total / len(wins)) if wins else None, "closed_cycles", len(wins), "NO_WIN: no winning cycle")
-        put("avg_loss", metrics.money(loss_total / len(losses)) if losses else None, "closed_cycles", len(losses),
+        put("avg_win", native_reports.money(win_total / len(wins)) if wins else None, "closed_cycles", len(wins), "NO_WIN: no winning cycle")
+        put("avg_loss", native_reports.money(loss_total / len(losses)) if losses else None, "closed_cycles", len(losses),
             "NO_LOSS: no losing cycle")
-        put("expectancy", metrics.money((win_total + loss_total) / count) if count else None, "closed_cycles", count, empty)
+        put("expectancy", native_reports.money((win_total + loss_total) / count) if count else None, "closed_cycles", count, empty)
         hours = [(cycle["ts_closed_ns"] - cycle["ts_opened_ns"]) / HOUR_NS for cycle in closed]
         put("median_holding_hours", statistics.median(hours) if hours else None, "closed_cycles", count, empty)
         exits = exit_net(cycles)
         put("top_exit_share", top_share(list(exits.values()), 1), "exit_classes", len(exits), empty)
         # each exit class's closed-cycle net, the split top_exit_share concentrates (derived on read, never stored)
-        found["top_exit_share"]["exit_net"] = {name: metrics.money(net) for name, net in sorted(exits.items())}
+        found["top_exit_share"]["exit_net"] = {name: native_reports.money(net) for name, net in sorted(exits.items())}
 
     # entry_orders: the reading's order funnel (entry orders by final status)
     if needs(*slices["entry_orders"]):

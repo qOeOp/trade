@@ -24,7 +24,7 @@ import urllib.parse
 
 from engine.warmup_log import utc
 from deploy.telegram import RETRIED, TOKEN, Failure, settings as saved_settings, telegram
-from ledger import metrics
+from ledger import native_reports
 from live import configuration, daily, runs, state, views
 
 
@@ -527,13 +527,13 @@ def _active(run: dict, day: str) -> bool:
     times = [_ns(minute) for minute, _ in minutes or []]
     times += [_ns(row.get("observed_ns")) for row in run.get("restarts") or []]
     times.append(_ns((run.get("terminal") or {}).get("observed_ns")))
-    return day in (run.get("daily_fills") or {}) or any(type(ns) is int and metrics.utc_day(ns) == day for ns in times)
+    return day in (run.get("daily_fills") or {}) or any(type(ns) is int and native_reports.utc_day(ns) == day for ns in times)
 
 
 def _last_day(run: dict) -> str | None:
     """The run's latest day with a fill or its terminal event; it is read until the summary after that day."""
     terminal = _ns((run.get("terminal") or {}).get("observed_ns"))
-    days = [*(run.get("daily_fills") or {}), *([metrics.utc_day(terminal)] if terminal is not None else [])]
+    days = [*(run.get("daily_fills") or {}), *([native_reports.utc_day(terminal)] if terminal is not None else [])]
     return max(days) if days else None
 
 
@@ -559,7 +559,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
     before = copy.deepcopy(record)
     moment = utc(now)
     done = set(record["done"])
-    today = DAILY + metrics.utc_day(now)
+    today = DAILY + native_reports.utc_day(now)
     candidates = [pair for run in facts for pair in messages(run)]
     if not any(key.startswith(DAILY) for key in done):
         done.update(key for key, _ in candidates)
@@ -573,7 +573,7 @@ def step(record: dict, facts: list[dict], now: int, send: Callable[[str], object
             if (attempt and attempt["next_ns"] > now) or stop() or sent >= MAX_PER_TICK:
                 break  # strict order: nothing overtakes a message still waiting
             if text is None:  # every earlier message is sent, so the previous day's fills are all counted
-                day = metrics.utc_day(now - daily.DAY_NS)
+                day = native_reports.utc_day(now - daily.DAY_NS)
                 if not any(_active(run, day) for run in facts):
                     done.add(key)  # no Live run ran, filled or ended that day: nothing to summarise
                     record["done"] = sorted(done)

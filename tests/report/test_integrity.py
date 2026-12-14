@@ -9,7 +9,7 @@ import contextlib
 import unittest
 from unittest.mock import patch
 
-from ledger import db, metrics, problems, strategies
+from ledger import db, problems, sealed_runs, strategies
 from registration import availability, precheck, register, seams as registration_seams
 from replay import entry
 from report import candidates, comparison, seams, single, status
@@ -113,16 +113,16 @@ class IntegrityTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def reads(self):
-        """The trial IDs of the runs read from the ledger inside the block (metrics.load_runs, which load_run reads
+        """The trial IDs of the runs read from the ledger inside the block (sealed_runs.load_runs, which load_run reads
         through)."""
         loads: list[int] = []
-        real = metrics.load_runs
+        real = sealed_runs.load_runs
 
         def counted(conn, trial_ids, *args, **kwargs):
             trial_ids = list(trial_ids)
             loads.extend(trial_ids)
             return real(conn, trial_ids, *args, **kwargs)
-        with patch.object(metrics, "load_runs", counted):
+        with patch.object(sealed_runs, "load_runs", counted):
             yield loads
 
     def test_1b_a_report_a_comparison_and_their_tables_read_each_run_once(self):

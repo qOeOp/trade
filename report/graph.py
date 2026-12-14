@@ -12,7 +12,7 @@ from concurrent.futures import ProcessPoolExecutor
 import dataclasses
 import multiprocessing
 
-from ledger import db, lines, metrics
+from ledger import db, lines, sealed_runs
 from ledger.judgments import DECISION_OPENINGS
 from ledger.trials import RUN_PURPOSES
 from ledger import targets as line_targets
@@ -104,7 +104,7 @@ def _candidate_rows(conn: db.LedgerConnection) -> list[dict]:
 def _run_reading(conn: db.LedgerConnection, trial_id: int, checker: Mapping, records: list,
                  run: Mapping | Refusal) -> tuple[dict, dict | None]:
     """A sealed run (research or history) as the graph draws it: whether it is eligible (availability), its
-    four measures when it is (else why not) and the source check availability read, from its metrics.load_runs entry
+    four measures when it is (else why not) and the source check availability read, from its sealed_runs.load_runs entry
     `run`."""
     reading: dict = {"eligible": None, "ineligible_reason": None}
     value = report_candidates.assess_listed(conn, trial_id, checker, records, run)
@@ -152,7 +152,7 @@ def _recommendation(conn: db.LedgerConnection, line_id: int, members: list[dict]
              "runs_since": sum(1 for row in mine if row["created_at"] > since["created_at"]),
              "trial_id": None, "eligible": None, "annual_return": None, "max_drawdown": None}
     if last is not None:
-        run = metrics.load_runs(conn, [last["trial_id"]], listing=True)[last["trial_id"]]
+        run = sealed_runs.load_runs(conn, [last["trial_id"]], listing=True)[last["trial_id"]]
         reading, _ = _run_reading(conn, last["trial_id"], checker, records, run)
         found.update(trial_id=last["trial_id"], eligible=reading["eligible"],
                      annual_return=reading.get("annual_return"), max_drawdown=reading.get("max_drawdown"))
@@ -467,7 +467,7 @@ def _document(profile, line_name: str | None, at: str | None, since: str | None,
         read = [row["trial_id"] for _, row in drawn if row["purpose"] in RUN_PURPOSES and row["status"] is not None]
         readings = {}  # availability and the measures, one batch's series held at a time
         for batch in measures.series_batches(conn, read):
-            for trial_id, run in metrics.load_runs(conn, batch, listing=True).items():
+            for trial_id, run in sealed_runs.load_runs(conn, batch, listing=True).items():
                 readings[trial_id] = _run_reading(conn, trial_id, checker, records, run)
         for key, row in drawn:
             trial = {"trial_id": row["trial_id"], "purpose": row["purpose"], "status": row["status"],

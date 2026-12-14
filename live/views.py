@@ -20,7 +20,7 @@ import time
 
 from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
-from ledger import metrics
+from ledger import native_reports
 from live import daily, runs, state
 from live.compare import WITHDRAWING_REASONS
 from engine.config import SYMBOL
@@ -217,7 +217,7 @@ def _entity(read: _Read, row: dict) -> None:
     if not isinstance(native, dict):
         return
     if row["event"] == "order" and native.get("type") == "OrderFilled" and type(native.get("ts_event")) is int:
-        day = metrics.utc_day(native["ts_event"])
+        day = native_reports.utc_day(native["ts_event"])
         read.fills[day] = read.fills.get(day, 0) + 1
     owner = native.get(OWNERS[row["event"]])
     if not isinstance(owner, str):

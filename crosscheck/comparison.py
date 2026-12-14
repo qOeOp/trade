@@ -62,7 +62,7 @@ from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
 from engine.kline_events import KIND as KLINE_EVENTS, LATE_NS, received, sent_times
-from ledger import metrics
+from ledger import native_reports
 from crosscheck.rows import Contracts, Sent
 from crosscheck.equity import (LISTED, MILLISECOND_NS, MINUTE_NS, Places, amount, equity_differences,
                            replay_equity)
@@ -337,7 +337,7 @@ def compare_group(run: dict | None, replay: dict | None, run_funding: Mapping[st
         found = next((i for i, item in enumerate(rows) if item["stage"] == stage), None)
         if found is not None:
             return result | {"class": "differs", "stage": stage, "first": found}
-    if abs(Decimal(funding["run"] or 0) - Decimal(funding["replay"] or 0)) > metrics.MONEY:
+    if abs(Decimal(funding["run"] or 0) - Decimal(funding["replay"] or 0)) > native_reports.MONEY:
         return result | {"class": "differs", "stage": "funding", "first": None}
     return result | {"class": "same", "stage": None, "first": None}
 

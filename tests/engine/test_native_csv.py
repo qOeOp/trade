@@ -75,7 +75,7 @@ elif mode == "parity":
                 writer.writerow(["O-1", "O-2", "2026-01-01", repr([{"note": payload}])])
         assert compare_reports(left, right)["passed"]
 elif mode == "ledger":
-    from ledger.metrics import _csv, ExposureRows
+    from ledger.native_reports import _csv, ExposureRows
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
     writer.writerow(["payload"])

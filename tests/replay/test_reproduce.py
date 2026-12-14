@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from engine import config as engine_config
-from ledger import db, execution, metrics, strategies, trials
+from ledger import db, execution, metrics, sealed_runs, strategies, trials
 from registration import reproduction
 from shared.refusals import refuse
 from shared.errors import Refusal
@@ -58,12 +58,12 @@ class ReproduceTests(unittest.TestCase):
         return reproduce.reproduce(trial_id, self.world.output(name), ledger=self.world.profile, market=self.world.market)
 
     def test_the_recorded_fingerprint_is_the_sealed_fingerprint_stage(self):
-        stored = metrics.load_run(self.world.conn, self.fingerprinted)
+        stored = sealed_runs.load_run(self.world.conn, self.fingerprinted)
         self.assertEqual((stored["run"]["fingerprints"], stored["capture"]["stages"]["fingerprint"]["exit_code"],
                           stored["evidence"]["unavailable"]), (FINGERPRINT, 0, []))
         self.assertEqual(stored["capture"]["statuses"]["fingerprint/fingerprint.json"], "hashed",
                          "the run row keeps the fingerprint; the capture its hash")
-        unprinted = metrics.load_run(self.world.conn, self.unprinted)
+        unprinted = sealed_runs.load_run(self.world.conn, self.unprinted)
         self.assertEqual((unprinted["capture"]["stages"]["fingerprint"]["exit_code"],
                           unprinted["evidence"]["fingerprints"]),
                          (3, "missing"))
@@ -87,10 +87,10 @@ class ReproduceTests(unittest.TestCase):
         return self.world.seal_run(trial_id)
 
     def test_reading_a_run_names_a_missing_capture_and_checks_the_coverage_identity(self):
-        stored = metrics.load_run(self.world.conn, self.forged(self.forged_refs[0]))
+        stored = sealed_runs.load_run(self.world.conn, self.forged(self.forged_refs[0]))
         self.assertEqual(stored["evidence"]["capture"], "missing")
         self.assertEqual([item.split(":")[0] for item in stored["evidence"]["unavailable"]], ["CAPTURE_MISSING"])
-        self.assertEqual(refused(metrics.load_run, self.world.conn,
+        self.assertEqual(refused(sealed_runs.load_run, self.world.conn,
                                  self.forged(self.forged_refs[1], "0" * 64)).code, "EXECUTION_IDENTITY")
 
     def test_a_matching_fingerprint_hands_over_the_reproduced_reports(self):
@@ -255,7 +255,7 @@ class AnotherImageTests(unittest.TestCase):
         comparability.check_comparable(record, plan)
         self.assertEqual(refused(comparability.check_comparable, {**record, "reproductions": []},
                                  plan).code, "COMPARABILITY_MISMATCH")
-        runs.verify_reproduction(self.world.conn, Path(done["directory"]), metrics.load_run(self.world.conn, self.moved),
+        runs.verify_reproduction(self.world.conn, Path(done["directory"]), sealed_runs.load_run(self.world.conn, self.moved),
                                  done["reproduction_trial_id"])
         self.assertIn(done["reproduction_trial_id"],
                       status.research_status(self.world.profile)["excluded_trials"]["reproductions"],

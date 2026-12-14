@@ -3,12 +3,12 @@
 from decimal import Decimal
 import unittest
 
-from ledger import metrics
+from ledger import metrics, native_reports
 
 
 class DrawdownContributionTests(unittest.TestCase):
     def section(self, snapshots, peak=100):
-        exposures = metrics.ExposureTable([
+        exposures = native_reports.ExposureTable([
             {"ts_event_ns": t, "position_id": name, "notional_value": Decimal(1),
              "realized_pnl": realized, "unrealized_pnl": Decimal(mark)} for t, name, realized, mark in snapshots])
         positions = [{"position_id": "A", "instrument_id": "A"}, {"position_id": "B", "instrument_id": "B"}]
@@ -25,7 +25,7 @@ class DrawdownContributionTests(unittest.TestCase):
         # Use separated minute labels, not integer timestamps inside one observer interval.
         snapshots = [(100, "A", Decimal(-2), 12), (100, "B", Decimal(0), 0),
                      (200, "A", Decimal(-1), -4), (200, "B", Decimal(0), -20)]
-        exposures = metrics.ExposureTable([{ "ts_event_ns": t * unit, "position_id": name,
+        exposures = native_reports.ExposureTable([{ "ts_event_ns": t * unit, "position_id": name,
                      "notional_value": Decimal(1), "realized_pnl": r, "unrealized_pnl": Decimal(u)}
                      for t, name, r, u in snapshots])
         positions = [{"position_id": name, "instrument_id": name} for name in ("A", "B", "old", "closed")]

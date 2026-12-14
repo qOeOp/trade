@@ -10,7 +10,7 @@ import unittest
 
 import numpy as np
 
-from ledger import metrics
+from ledger import native_reports
 from report import attribution, comparison, measures, splits
 from tests.helpers import refused
 from tests.ledger.dolt import DAY, JAN
@@ -187,7 +187,7 @@ class RegressionTests(unittest.TestCase):
         found = measures.derive_measures({"returns": returns, "cycles": [], "trade_start_ns": JAN,
                                           "trade_end_ns": JAN + 10 * DAY, "starting_balance": Decimal(1000),
                                           "sealed": {"activity": {"returns_compound_to_equity": {"passed": True}}}},
-                                         market={"days": [metrics.utc_day(ts) for ts, _, _ in returns], "basket": market},
+                                         market={"days": [native_reports.utc_day(ts) for ts, _, _ in returns], "basket": market},
                                          wanted=("alpha_basket", "beta_basket"))
         equity = [1000 * math.prod(1 + value for value in y[:day]) for day in range(10)]
         beta = sum(equity[t] * (0.5 * market[t] + 0.2 * market[t - 1]) for t in range(1, 10))
@@ -630,7 +630,7 @@ class PairwiseTests(unittest.TestCase):
     def test_a_short_window_leaves_the_pairwise_regression_empty_with_its_reason(self):
         four = [(JAN + k * DAY, 0.001 * k, None) for k in range(4)]
         facts = {"cycles": [], "returns": four}
-        market = {"days": [metrics.utc_day(ts) for ts, _, _ in four], "basket": [0.01, 0.02, -0.01, 0.0],
+        market = {"days": [native_reports.utc_day(ts) for ts, _, _ in four], "basket": [0.01, 0.02, -0.01, 0.0],
                   "btc": [0.0, 0.01, 0.0, 0.02]}
         found = attribution._pairwise(facts, facts, {}, {}, market, {"scalars": {}})
         for name in ("beta_basket", "alpha_basket", "beta_btc", "alpha_btc"):
@@ -653,7 +653,7 @@ class PairwiseTests(unittest.TestCase):
 
     def test_a_singular_market_series_leaves_the_regression_empty(self):
         days = [(JAN + k * DAY, 0.001 * (k % 3), None) for k in range(10)]
-        market = {"days": [metrics.utc_day(ts) for ts, _, _ in days], "basket": [0.0] * 10, "btc": [0.0] * 10}
+        market = {"days": [native_reports.utc_day(ts) for ts, _, _ in days], "basket": [0.0] * 10, "btc": [0.0] * 10}
         found = attribution._pairwise({"cycles": [], "returns": days}, {"cycles": [], "returns": days}, {}, {}, market,
                                       {"scalars": {}})
         self.assertTrue(found["beta_basket"]["null_reason"].startswith("REGRESSION_UNAVAILABLE"))

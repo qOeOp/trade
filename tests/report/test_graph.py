@@ -14,7 +14,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from ledger import db, execution, judgments, lines, metrics, problems, strategies
+from ledger import db, execution, judgments, lines, problems, sealed_runs, strategies
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import precheck, register, seams as registration_seams
@@ -118,7 +118,7 @@ class ResearchGraphTests(unittest.TestCase):
     def series(self) -> dict[int, int]:
         """Each run's series rows (daily returns and position cycles), by trial ID."""
         with db.read_as_of(self.world.profile) as conn:
-            loaded = metrics.load_runs(conn, [r["trial_id"] for r in self.runs.values()])
+            loaded = sealed_runs.load_runs(conn, [r["trial_id"] for r in self.runs.values()])
         return {trial_id: len(run["returns"]) + len(run["cycles"]) for trial_id, run in loaded.items()}
 
     def readings(self) -> dict:
@@ -167,7 +167,7 @@ class ResearchGraphTests(unittest.TestCase):
         reads; #4560: never more series rows in one read than SERIES_ROWS (a pool line's runs read together were
         OOM-killed in the Web), and the document is the one a single read of every run draws."""
         held: list[int] = []
-        load = metrics.load_runs
+        load = sealed_runs.load_runs
 
         def counted(conn, trial_ids, **options):
             found = load(conn, trial_ids, **options)
@@ -175,7 +175,7 @@ class ResearchGraphTests(unittest.TestCase):
             return found
         whole = self.graph()
         with patch.object(measures, "SERIES_ROWS", max(self.series().values())), \
-                patch.object(metrics, "load_runs", side_effect=counted) as read, \
+                patch.object(sealed_runs, "load_runs", side_effect=counted) as read, \
                 patch.object(execution, "_bundles", wraps=execution._bundles) as bundles:
             found = self.graph()
             bound = measures.SERIES_ROWS

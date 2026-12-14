@@ -8,7 +8,7 @@ import json
 import shutil
 import unittest
 
-from ledger import execution, metrics, problems
+from ledger import execution, native_reports, problems, sealed_runs
 from shared.errors import Refusal
 from registration import precheck
 from replay import entry, reproduce
@@ -51,7 +51,7 @@ class PrecheckCacheTests(unittest.TestCase):
         original = self.checked()
         trial_id = original["trial_id"]
         capture = execution.read_capture(self.world.conn, trial_id)
-        for name in metrics.REPORT_FILES.values():
+        for name in native_reports.REPORT_FILES.values():
             path = "reports/" + name
             self.assertEqual(capture["statuses"][path], "hashed")
             self.assertNotIn(path, capture["files"])
@@ -64,7 +64,7 @@ class PrecheckCacheTests(unittest.TestCase):
         self.assertEqual((detail["reports_verified"], len(detail["reports"]["orders"])), (True, 2))
         self.assertIn("positions", detail["reports"])
         self.assertEqual(self.world.seq(), before, "verified cache reads write nothing")
-        self.assertEqual(refused(metrics.load_run, self.world.conn,
+        self.assertEqual(refused(sealed_runs.load_run, self.world.conn,
                                  trial_id).code, "UNKNOWN_RUN", "a precheck has no economic result")
 
     def test_the_reviewer_directory_holds_the_technical_cache_and_no_economics(self):
