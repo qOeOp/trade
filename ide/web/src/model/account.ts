@@ -59,9 +59,9 @@ export const ANNUAL_DAYS = 30;
 /** A return over `days`, annualized once the run has run ANNUAL_DAYS days. */
 export const annualized = (ret: number | null | undefined, days: number) => (ret != null && days >= ANNUAL_DAYS ? (1 + ret) ** (365 / days) - 1 : null);
 
-const median = (xs: number[]) => {
+const median = (xs: number[]): number | null => {
   const s = [...xs].sort((x, y) => x - y), m = s.length >> 1;
-  return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null;
+  return s.length ? (s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2) : null;
 };
 
 type Side = { n: number; won: number; pnl: number };
