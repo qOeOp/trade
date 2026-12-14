@@ -22,10 +22,10 @@ set the two targets, maximum drawdown and minimum annual return.
 Know these before you start:
 
 - **Your research can be public and permanent.** A deployment's ledger, and any ledger you give a DoltHub repository,
-  publishes complete strategy source, results and judgments: a deployment within 5 minutes of every change. DoltHub history cannot
-  be taken back, and there is no private mode. Market data comes from Binance's public archives under non-commercial
-  terms, and a public ledger carries readings derived from it: [Licence and data
-  attribution](#licence-and-data-attribution).
+  publishes complete strategy source, results and judgments: a deployment soon after every change
+  ([how soon](#the-ledger-and-the-market)). DoltHub history cannot be taken back, and there is no private mode.
+  Market data comes from Binance's public archives under non-commercial terms, and a public ledger carries readings
+  derived from it: [Licence and data attribution](#licence-and-data-attribution).
 - **Binance must answer from your host.** It refuses some regions and hosting providers: see
   [What the market range costs](deploy/README.md#what-the-market-range-costs), which also gives the disk and memory measured.
 - **Paper trading needs no credential**: Binance public data and simulated fills. **Live trading (`live/`) is an
@@ -66,7 +66,7 @@ Running it from day to day (Paper, Live, backups, updates): the [operator manual
 
 ## Run a research line
 
-Install Python 3.14 and [uv](https://docs.astral.sh/uv/). Agents use one entry, the command line
+With what [Start here](#start-here) lists installed, Agents use one entry, the command line
 [`cli/`](cli/): `<noun> <verb>` commands that each
 print one JSON result, or a coded refusal with its repair commands on standard error and exit 1.
 Every replay runs in the CI-built replay image; the
@@ -215,7 +215,7 @@ project is not affiliated with, sponsored or endorsed by Binance.
 - [`paper/`](paper/): the paper-run controller and the daemon behind the IDE's Paper panel.
 - [`live/`](live/): the Live control behind the IDE's Live page, and `live status|logs|stop`.
 - [`market/`](market/): the Binance market directory (plain Parquet files), its monthly universe, lifecycle manifests, coverage facts and the per-day Catalog export.
-- [`deploy/`](deploy/): the base deployment, one compose project (ledger, market-import, paper, docker-api and the IDE) and the Dockerfile of its three images; [`deploy/remote/`](deploy/remote/README.md) adds what a server needs, automatic release of version tags included ([`CHANGELOG.md`](CHANGELOG.md)).
+- [`deploy/`](deploy/): the base deployment, one compose project (ledger, market-import, paper, docker-api and the IDE) and the Dockerfile of its three images; [`deploy/remote/`](deploy/remote/README.md) adds what a server needs, automatic release of version tags included ([How a version reaches the host](deploy/remote/README.md#how-a-version-reaches-the-host)).
 - [`ide/`](ide/): the trade IDE, a page onto the research; its first view is the research graph, with its stdlib tool: the research graph format, the view-model layout, the web renderer and the ledger-versus-session comparison.
 - [`docs/rd/`](docs/rd/) (published at https://qoeop.github.io/trade/): the research-chain site: rules, architecture and decisions. Functions and skills are read from the code and `.agents/skills/`. A chapter's English page with no `.mdx` file of its own is built from its `.zh.mdx`.
 - [`docs/operator/`](docs/operator/README.md): the operator manual, FAQ and troubleshooting, for the person who runs the product.

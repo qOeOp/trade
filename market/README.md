@@ -7,7 +7,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` and `metrics` (open interest and long/short ratios); market days, reads, writes, the import lock |
+| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade`, `metrics` (open interest and long/short ratios) and Binance's own `kline`; market days, reads, writes, the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
@@ -26,14 +26,8 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 ## The market directory
 
-The market is a directory of plain Parquet files (`market/files.py`): financial data only.
-
-```
-<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one file a month
-<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics, kline
-instrument.parquet                   the terms, one row per observed change
-lock                                 the import lock (fcntl)
-```
+The market is a directory of plain Parquet files (`market/files.py`): financial data only. Its layout is on the
+site's database page ([`docs/rd/design-ledger.zh.mdx`](../docs/rd/design-ledger.zh.mdx), 市场目录).
 
 `market init --name <name> --kind active|isolated|temporary --root <directory>` makes an empty one and its profile
 (`holds: market`, `kind: <kind>`, `root`) in the profile directory; an active market lies outside the checkout and

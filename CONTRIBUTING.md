@@ -22,11 +22,12 @@ and indexed: leave out credentials, tokens and Live or Paper execution records.
 - A change of behavior or interface adds one file under `changelog.d/`, named after the branch;
   never edit `CHANGELOG.md` ([how](CHANGELOG.md#unreleased)).
 - Skill text under `.agents/skills/` is product code: follow [`.agents/README.md`](.agents/README.md).
-- Merging is not releasing. Version tags (`vX.Y.Z`) are the owner's call, every time.
+- Merging is not releasing; a version tag (`vX.Y.Z`) is the owner's call, every time ([how a version is
+  released](deploy/remote/README.md#how-a-version-reaches-the-host)).
 
 ## Checks
 
-Python 3.14 and [uv](https://docs.astral.sh/uv/):
+With the Python and uv that [Start here](README.md#start-here) lists:
 
 ```bash
 uv sync --frozen

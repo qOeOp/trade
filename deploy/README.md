@@ -176,7 +176,7 @@ A deployment runs images by digest, so a pull cannot change what it runs. A tag 
   for paper's new runs: the execution image (`trade-runtime:exec-sha-COMMIT`, engine/README.md, Runtime image).
   Compose refuses to run without them. `deploy/images.py` writes them from a channel branch
   where CI records a commit once every check of it has passed: by default `deploy-ready`, which holds only versions
-  ([`CHANGELOG.md`](../CHANGELOG.md)) and is what the author's host releases; with `--channel main`, `main-ready`,
+  and is what the author's host releases ([How a version reaches the host](remote/README.md#how-a-version-reaches-the-host)); with `--channel main`, `main-ready`,
   which holds every checked `main` build (staging). A workstation follows versions with `deploy/update.sh` (Updating). It needs
   Python 3.12 or newer (`python3 -m deploy.images` on a server, always the default channel). It reads public data
   with no credential and pulls nothing.
