@@ -126,6 +126,21 @@ class VerdictTests(unittest.TestCase):
     def verdict(found):
         return found["meets_targets"], found["judged_on"], found["missing"]
 
+    def test_the_star_marks_only_the_segments_a_verdict_reads(self):
+        """The History page's star (a cell's meets_targets) is the verdict's own per-segment judgment: a whole veto year
+        of its full length and the countable holdout; a part year, a short year and a cut holdout read in no verdict, so
+        they take none, and a line without targets judges no segment."""
+        whole, over = self.cell("veto", 0.5, 0.1, label="2019"), self.cell("veto", 0.5, 0.25, label="2020")
+        part = self.cell("veto", 0.5, 0.1, whole=False, label="2021-01")
+        short = self.cell("veto", 0.5, 0.1, short=True, label="2022")
+        cut = {**self.cell("holdout", 0.35, 0.12, label="holdout"), "cut": True}
+        holdout = self.cell("holdout", 0.35, 0.12, label="holdout")
+        cells = [whole, over, part, short, cut, holdout]
+        self.summary(*cells)
+        self.assertEqual([cell.get("meets_targets") for cell in cells], [True, False, None, None, None, True])
+        self.summary(*cells, targets=None)
+        self.assertEqual([cell.get("meets_targets") for cell in cells], [None] * 6)
+
     def test_both_must_pass(self):
         years = [self.cell("veto", 0.1, 0.15, label="2019"), self.cell("veto", 0.5, 0.1),
                  self.cell("veto", 0.4, 0.18, label="2021")]

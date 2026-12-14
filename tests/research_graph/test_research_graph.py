@@ -99,7 +99,15 @@ class LayoutTests(unittest.TestCase):
         targets = GRAPH["line"]["targets"]
         marks = {drawdown: layout.status({"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": drawdown}]},
                                          targets) for drawdown in (0.1, 0.15, 0.25, None)}
-        self.assertEqual(marks, {0.1: "meets_targets", 0.15: "meets_targets", 0.25: "below_targets", None: "below_targets"})
+        self.assertEqual(marks, {0.1: "meets_targets", 0.15: "meets_targets", 0.25: "below_targets", None: "undecided"},
+                         "a run without its drawdown is not judged, as the closing history test judges none")
+
+    def test_a_line_without_both_targets_judges_no_version(self):
+        run = {"trials": [{"purpose": "research", "annual_return": 0.25, "max_drawdown": 0.1}]}
+        self.assertEqual([layout.status(run, targets) for targets in
+                          ({}, {"annual_return": 0.2}, {"max_drawdown": 0.15}, {"annual_return": 0.2, "max_drawdown": 0.15})],
+                         ["undecided", "undecided", "undecided", "meets_targets"],
+                         "the closing history test judges a segment on both targets or not at all")
 
     def test_a_recommendation_that_lost_its_evidence_is_shown_apart_from_its_eligibility(self):
         graph = copy.deepcopy(GRAPH)
