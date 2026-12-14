@@ -1,5 +1,7 @@
 # IDE 改读 compose 里的 ledger 服务、去掉自己的副本：方案（2026-10-30）
 
+状态：已实施（`deploy/compose.yaml` 里 IDE 只挂 `trade-ledger-readers` 读 compose 的 ledger，IDE 不再有 `DOLT_PULL` 副本，2026-12-14 核对）。
+
 本文只讲方案，不含代码。它接的是 `ledger-compose-service.zh.md` §7 留下的那一项：「IDE 改读 compose 里的账本（去掉它自己的
 副本和 `DOLT_PULL`）：值得做，但改的是 IDE 的数据来源，另行设计。」§6 的授权点经用户确认后，按 §7 分 PR 实现。
 

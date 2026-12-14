@@ -1,5 +1,7 @@
 # 存储字段登记表
 
+状态：现行规范（AGENTS.md 要求新增存储字段先审阅并在 `docs/plans/` 记下决定，本表是登记处，最近一次增补在 #5391，2026-12-14 核对）。
+
 AGENTS.md 要求新增存储字段（账本或记录的列、表或存储值）前先由独立子代理审阅，并在本目录记下决定。本表把 2026-10-18..11-21 的 10 份审阅合成一份：每个经过审阅的字段一行，写它的消费者、它记的独立事实、为什么不能从已存数据推出，以及用户的授权原话。审阅的完整推理、备选做法与实测在各自 PR 和 [合并前的原文](https://github.com/qOeOp/trade/tree/fb37817f4c3d6a26ca472ccae298db239ccfcd81/docs/plans)（`*-field-review*`、`report-storage-fields`、`store-once-review`、`paper-run-storage-decision`、`live-paper-reconciliation-gate-review-20261121`）。
 
 2026-11-21 合并，依据 [0.5.0 计划](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/breaking-release-0.5-20261121.zh.md) X3（Claude 决定，用户委托：「需要我定的部份最后也是一样由你决定按推荐做」）。0.5.0 从新一代账本开始，表名按 schema 第 2 代写。

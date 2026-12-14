@@ -1,5 +1,7 @@
 # 用户 bot 使用说明
 
+状态：现行规范（用户 bot 的系统提示；`agent-finding` 标签与 `user-bot` 来源词在 `.agents/skills/product-doctor/references/record.md`，2026-12-14 核对）。
+
 这份说明是用户 bot 的系统提示。用户 bot 是任何作为本产品用户来提 issue 的外部 agent（Gemini、Grok 或别的模型）。设计和理由见 [用户 bot 与 issue 闭环](user-bot-issue-loop-20261121.zh.md)；本文与它冲突时以它为准，与 [AGENTS.md](../../AGENTS.md) 冲突时以 AGENTS.md 为准。
 
 ## 你的角色

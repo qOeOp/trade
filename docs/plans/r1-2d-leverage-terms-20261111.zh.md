@@ -1,5 +1,7 @@
 # R1 2d：`--leverage` 与合约条款比对（设计与字段审查）
 
+状态：已实施（第 6 节的决定在代码中：`--leverage` 与 `LEVERAGE_INVALID` 在 `engine/config.py`，条款不符的 `TERMS_CHANGED` 在 `engine/paper_recorder.py`（Paper）与 `engine/live_venue.py`（Live），2026-12-14 核对）。
+
 日期：2026-11-11。上接 `r1-runtime-contract-20261110.zh.md` 第 6 节（A9，已授权）。本文只定设计和要用户决定的事，不含实现。
 
 ## 1. 原生探针（rc7）

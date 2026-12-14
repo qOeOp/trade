@@ -1,5 +1,7 @@
 # 研究图谱页设计规格（2026-10-24 用户已确认）
 
+状态：现行规范（`ide/README.md`、`ide/web/src/theme/tokens.css` 与 `ide/web/src/widgets/charts/chartTheme.ts` 以本文为设计规则，2026-12-14 核对）。
+
 第 7 节的六项决定用户 2026-10-24 全部同意，规格已实施。其中第 4 项全历史概览条做过以后去掉了（4.2）；研究进展图和谱系画布共用的平移与缩放现在是 `ide/web/src/state/linking.ts` 的 `useAxisView`。下文保留确认时的原文，以代码为准。
 
 对象：`ide/web`（当时在 `services/ide/web`）渲染的研究图谱页（IntelliJ Islands 风格工作台），以及页内三张图：研究进展柱状图、年化与回撤散点、谱系画布。

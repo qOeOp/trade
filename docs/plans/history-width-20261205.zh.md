@@ -1,5 +1,7 @@
 # 关线历史试验的并行宽度按实测内存定（2026-12-05，#4551）
 
+状态：已实施（PR #4600，`replay/history.py` `reservation` 与 `runtime/container.py` 的系数；#4551 已关闭，2026-12-14 核对）。
+
 ## 问题
 
 `line history` 一次跑几段，原来的算法是：Docker 内存减去容器已占用，再减 1 GiB，除以每阶段的上限 16 GiB。

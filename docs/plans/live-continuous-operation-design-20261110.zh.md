@@ -1,5 +1,7 @@
 # Live 连续运行设计（2026-11-10，用户逐条决定后改写为单个运行）
 
+状态：部分实施（第 1–5、7 步已在代码：`live/notify.py`、`engine/live_connection.py`、`engine/live_held.py`、`engine/live_brake.py`、`live/compare.py`、`live/daily.py`；第 6 步接管与 §3.8 换镜像 2026-11-14 被用户“版本之间不保留兼容”的决定取代；真实账户上的验证见 [0.5.0 真实账户受控试运行清单](live-real-account-trial-0.5.zh.md)，2026-12-14 核对）。
+
 ## 1. 问题
 
 用户要让一个策略在真实账户上连续跑几个月、几年，像回测那样。现在的 Live（`engine.live`）按小额工程试验设计，

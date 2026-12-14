@@ -1,5 +1,7 @@
 # 工作站上的 Demo 专用 Live 控制（2026-11-29）
 
+状态：已实施（`deploy/live_demo.py`、`deploy/live_configuration.py` 的 `live-demo-v1` 快照与 `LIVE_DEMO_ONLY` 拒绝码，之后 #3922、#5045 续改，2026-12-14 核对）。
+
 ## 需求
 
 用户 2026-11-29 指出"只有用户在 Live 页面保存 Demo key"这条规则是自己给自己带脚铐，选了方案 2（「我选2」）：

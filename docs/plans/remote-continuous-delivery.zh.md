@@ -1,5 +1,7 @@
 # main 自动发布与 Paper 执行隔离
 
+状态：现行规范（版本通道 `deploy-ready` 由 `.github/workflows/release-ready.yml` 写、`deploy/` 读，`deploy/remote/README.md` 以本文为发布平面设计；图中远程的 Agent 已按 [remote-execution-plane-only-20261207.zh.md](remote-execution-plane-only-20261207.zh.md) S3 去掉，2026-12-14 核对）。
+
 2026-11-06，用户明确要求：main 检查和构建通过后自动上线，预热、健康检查、切流、失败回滚，
 更新不打断运行中的 Paper。主机控制面的安装、内部路由调整和受管网页容器的生命周期属于此授权。
 不接触交易凭据、活动账本记录、市场目录身份或策略运行器。

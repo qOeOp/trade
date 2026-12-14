@@ -1,5 +1,7 @@
 # 一个研究仓库，每个版本线一个分支（2026-11-23）
 
+状态：被取代（分支安排由 [main-is-the-ledger-in-use-20261123.zh.md](main-is-the-ledger-in-use-20261123.zh.md) 取代；一线一账本与不用 API token 的规则照旧，`.github/scripts/release-generation.py` 仍引本文，2026-12-14 核对）。
+
 > 同日修订：分支安排由 [`main-is-the-ledger-in-use-20261123.zh.md`](main-is-the-ledger-in-use-20261123.zh.md)
 > 取代：仓库的 `main` 始终是在用的账本，升线时先把 `main` 推成以旧线命名的归档分支并核对，再强推新线账本到
 > `main`；线由根提交上的标签 `line/<线>` 表示。下文的单分支取数、无 token 与建库规则照旧。

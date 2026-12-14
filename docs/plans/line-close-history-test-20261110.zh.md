@@ -1,5 +1,7 @@
 # 固定开发期与关线历史回测（2026-11-10）
 
+状态：已实施（#2599 的 `line history`/`line close`/`research history`，第 8 节留下的热力图与折扣指标后来见 `HistoryPage.tsx` 和 `report/history.py`；“暂缓”已由 [关线重新规划](line-close-replan-20261212.zh.md) 删除，2026-12-14 核对）。
+
 本文只是计划，不授权任何改动。第 6 节列出要用户决定或授权的事。它是[新账本重构计划](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/new-ledger-redesign-20261110.zh.md)的一部分，要在新账本开张前定下来。
 
 ## 1. 问题

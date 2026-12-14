@@ -1,5 +1,7 @@
 # 版本发布带上 ledger 镜像与 market-import（2026-11-16）
 
+状态：已实施（`ledger` 与 `market-import` 随版本换镜像在 `deploy/release_host.py` 的 `FOLLOWERS`，2026-11-22 补充的按定义跟随在 `deploy/services.py`，见 `deploy/remote/README.md` 的 Compose services，2026-12-14 核对）。
+
 依据：doctor 发现 20261115-06（`docs/plans/doctor/2026-11-15-stale-ledger-after-restart.zh.md`）。服务器的版本发布
 只换 Web、Agent、Live 控制与 Paper 控制器；compose 服务 `ledger`（跑 `ledger mirror`）与 `market-import` 用
 `/etc/trade/remote.env` 的 `TRADE_SERVICE_IMAGE`，停在装机时（2026-11-11，`7738d62ad`）的服务镜像，所以镜像每分钟

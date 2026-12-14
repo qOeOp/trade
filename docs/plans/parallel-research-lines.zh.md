@@ -1,5 +1,7 @@
 # 一个账本上同时开多条研究路线
 
+状态：已实施（多条开着的路线：`ledger/lines.py`、`report/status.py` 的 `open_lines`，写入命令要求 `--line`，2026-12-14 核对）。
+
 2026-10-29，用户批准本计划，选用方案 (a)（原话：「Approved: use option (a) and open the docs PR on main.」）。实现各 PR 按文末拆分进行。
 
 2026-10-29，两个 Codex 研究会话同时使用同一研究账本：

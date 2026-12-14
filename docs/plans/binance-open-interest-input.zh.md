@@ -1,5 +1,7 @@
 # Binance 持仓量与多空比：市场库导入与回放输入
 
+状态：已实施（`market/metrics.py` 导入、回放送 `Metrics`；回放规则 v1 已由 [REST 一致的 v2](binance-metrics-rest-parity.zh.md) 取代，Dolt 表已改为市场目录文件，2026-12-14 核对）。
+
 2026-10-31。用户问：要不要把 Binance 公开的持仓量（OI）和多空比加进产品？这个想法来自 nofx 的
 `kernel/engine.go`，它把实时 REST 快照喂给模型。
 

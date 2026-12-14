@@ -1,5 +1,7 @@
 # Forward citations and the filter 2x2: two preregistered experiments (2026-12-12)
 
+状态：历史记录（#5328 的两项预注册实验；A 未通过不加，B 的规则已写进 research-round `attribution.md`，2026-12-14 核对）。
+
 Issue #5328. Both experiments followed AGENTS.md "Changing the research process": a preregistration
 fixed before the run, paired arms, and fresh blinded judges. Inputs were read-only: the public
 DoltHub copy for v0.4–v0.6 and `ledger sql` for v0.7.

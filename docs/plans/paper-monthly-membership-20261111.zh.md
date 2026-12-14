@@ -1,5 +1,7 @@
 # Paper 运行中逐月读成员资格（覆盖核对 U9，2026-11-11）
 
+状态：已实施（`paper/runs.py` 的 `write_months`、`engine/paper_source.py` 的 `Membership` 与 `PAPER_MEMBERSHIP_STALE`，2026-12-14 核对）。
+
 用户 2026-11-11「全按建议」授权 U9：运行中的 Paper 每月初重读成员资格，离开成员的合约只平不开。
 
 ## 做法

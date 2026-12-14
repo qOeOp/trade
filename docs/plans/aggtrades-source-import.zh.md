@@ -1,5 +1,7 @@
 # 完整 aggTrades 第一阶段：追加源表与导入
 
+状态：已实施（`market/aggtrades.py` 按 `binance-aggtrades-int64-scale8-v1` 编码导入、溢出拒 `SCALE_LOSS`，存于市场目录 Parquet，2026-12-14 核对）。
+
 2026-10-29。用户授权仅建表、导入入口、隔离测试和合并后的 BTCUSDT 2025-10 单月试导。
 不实施按需报价重构或 TradeTick 执行，不改旧 bar/quote、旧提交、旧导出或拒绝条件。
 

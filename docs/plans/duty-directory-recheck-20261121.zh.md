@@ -1,5 +1,7 @@
 # 27 项职责目录的使用复核与 Gemini 其他目录提议（2026-11-21）
 
+状态：已实施（PR #3291 `registration/duties.py` 每项职责挂切面并新增 `entry_orders`；E3 边界与换思路盘点已进 research-round 技能，2026-12-14 核对）。
+
 上接 [0.5.0 计划](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/breaking-release-0.5-20261121.zh.md)。[第三轮瘦身计划](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/slimming-round-3-20261121.zh.md) G-13 在“改后旧数据照常可用”的前提下判了“不做”；本版是破坏性大版本，按新前提重判 Gemini 会话 3faf0faf（2026-11-20）对职责目录的四条批评，以及它在同一会话里提的另外五个固定目录。
 
 ## 依据

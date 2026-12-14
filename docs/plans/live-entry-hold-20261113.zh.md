@@ -1,5 +1,7 @@
 # Live 入场关闭期间的入场单：有界暂存（2026-11-13）
 
+状态：已实施（`engine/live_connection.py` 的 `entry_held`、`entry_hold_expired`、`entry_hold_bar`，`live/compare.py` 读 `entry_released`，2026-12-14 核对）。
+
 依据：R5 第 3 步（`live-continuous-step3-disconnect-20261113.zh.md`）实现的是 B：入场关闭期间源码提交的入场单以 `LIVE_CONNECTION_UNVERIFIED` 拒绝，运行结束。B 与 D（入场单排队等闸门重开）的取舍，用户 2026-11-12 交给多 agent 圆桌决定（"你自己参考开源和论文还有项目情况和新旧历史聊天记录账本记录开多agent圆桌会议来决定最终方案"）。圆桌结论：有界的 D，B 仍覆盖 D 管不到的情况。实现在 `engine/live_connection.py`、`engine/live_commands.py`、`engine/live_source.py`、`live/compare.py`、`replay/reconcile.py`。
 
 ## 为什么不是 B

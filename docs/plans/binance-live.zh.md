@@ -1,5 +1,7 @@
 # Binance USD-M Live 接入
 
+状态：已实施（`engine/live*.py` 与 `live/` 包；预检已改为对冲设计后的 `LIVE_ACCOUNT_MODE`/`LIVE_MARGIN_MODE`，2026-12-14 核对）。
+
 2026-11-06。用户要求实现、部署并用约 100 USDT 实测 Live，随后指定使用已有 15m
 高收益策略。该金额是测试资金声明，不是可损失全部余额的预算。凭据取用仅限用户指定的
 Binance key/secret；真实账户配置写入和具体小额测试范围单独确认，不划转资金。
