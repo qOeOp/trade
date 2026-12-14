@@ -2,10 +2,10 @@
 
 The repairs are the commands that supply what is missing; none is a way around a check; the raise site's
 message says what was refused. Every code a product package raises is listed here; a test walks the literal
-codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes `paper serve` makes
-itself (PAPER_FAILED, a command that failed without a refusal; PAPER_UNAVAILABLE, a run's container logs;
-PAPER_UPGRADING, a read-only release candidate, which deploy/paper_host.py also sends), and the states the IDE makes
-for itself (LIVE_UNAVAILABLE, LIVE_READING, LIVE_WRITE_DISABLED).
+codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
+itself, such as `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
+FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
+such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE.
 """
 
 from __future__ import annotations
