@@ -1,4 +1,4 @@
-"""A run's equity path against its replay's (replay.comparison): the replay's value at each minute, and the cause of
+"""A run's equity path against its replay's (crosscheck.comparison): the replay's value at each minute, and the cause of
 each minute that differs."""
 
 from __future__ import annotations

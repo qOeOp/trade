@@ -87,7 +87,8 @@ def replay_one(root: Path, research_ledger: Path, market_root: Path, research_at
     headline} of sealed run `trial_id` at `research_at` replayed by its identity on `runtime` from
     `starting_balance`, in a new working directory under wallet-replay-tmp/, removed after."""
     from ledger import sealed_runs, strategies
-    from replay import entry, rerun, seams
+    from crosscheck import rerun
+    from replay import entry, seams
     from report import runs as report_runs
     starting_balance = balance(starting_balance)
     profile = db.LedgerProfile.from_json(state.read(research_ledger))

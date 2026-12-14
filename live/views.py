@@ -22,6 +22,7 @@ from engine.live_errors import REFUSALS, LiveRefusal
 from engine.live_stop import ENDED_EVENTS, MODES, begun_stop
 from ledger import native_reports
 from live import daily, runs, state
+from live.compare import WITHDRAWING_REASONS
 from engine.config import SYMBOL
 from shared.failures import FAILURES, failure_records
 
@@ -413,8 +414,9 @@ GATE_EVENTS = frozenset({"entries_closed", "entries_checking", "entries_opened",
 # A process ending or starting again (the IDE's liveTradingMap PROCESS_ENDS): the gate starts anew after it.
 PROCESS_STARTS = frozenset({"interrupted", "rewarming", "resuming"})
 CLOSINGS = frozenset({"entries_closed", "connection_lost", "entries_held"})
-GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "bars_missing", "account_mode", "foreign",
-                          "contract_status", "open"})
+# Every reason a gate event names: the withdrawing ones, and a contract not TRADING (its staged entries are denied,
+# none withdrawn).
+GATE_REASONS = WITHDRAWING_REASONS | {"contract_status"}
 
 
 def _gate(rows):

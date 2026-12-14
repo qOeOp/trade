@@ -130,7 +130,8 @@ class WalletReplayTests(unittest.TestCase):
         from ledger import db, sealed_runs, strategies
         from live import daily, state
         from dataclasses import replace
-        from replay import entry, rerun, seams as replay_seams
+        from crosscheck import rerun
+        from replay import entry, seams as replay_seams
         from shared import clock
         root = Path(tempfile.mkdtemp())
         window = {"input_start": datetime(2026, 1, 1, tzinfo=UTC), "trade_end": datetime(2026, 3, 1, tzinfo=UTC)}
