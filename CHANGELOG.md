@@ -6,41 +6,7 @@ the commit of the highest version tag on `main` to the `deploy-ready` channel th
 A merge only reaches `main-ready`, the staging channel every checked `main` build goes to. Shipping a version is the
 user's call each time.
 
-To release a version, start the `release` workflow with it (Actions, release, Run workflow, or
-`gh workflow run release.yml -f version=X.Y.Z`); starting it is the owner's release decision, and everything after is
-automatic. The version must be above the newest released one. The workflow opens the bump pull request, which raises
-the version in `pyproject.toml`, follows it in `uv.lock` and runs `python .github/scripts/changelog-release.py X.Y.Z`
-(every `changelog.d/` entry moves under the version with today's date, breaking entries first, and the files are
-deleted; when `pyproject.toml` already carries the version, the entries join its section), and sets it to merge once
-its checks pass. It then waits until `main-ready` admits the commit carrying that version, or until that commit's
-push runs have ended and its checks and tested artifacts admit it as `main-ready` would, and creates the GitHub
-release `vX.Y.Z` on it, with the version's section as notes, which creates the tag. The workflow releases at most one
-version per UTC day, patches included: it refuses before the bump, and again before the release, while a version
-released that UTC day exists. Only the owner may waive that, in an emergency, by starting it with `emergency` set to
-the reason (`-f emergency=...`), which the release notes then carry. The bump pull request needs the
-`RELEASE_TOKEN` secret ([`release.yml`](.github/workflows/release.yml) says why and which token).
-
-A version's line is `v0.<minor>` before 1.0 and `v<major>` from 1.0; the line is raised exactly when the previous
-version's ledger can no longer be used, and patch versions share their line. A version of a new line starts a new
-data generation, even when its schema did not change: each deployment archives its ledger and starts the line's new
-ledger, published as `main` of the one research repository after the old line's ledger is kept there as the branch
-of its line's name, when it reaches that version
-([`deploy/README.md`](deploy/README.md#updating), [`deploy/remote/README.md`](deploy/remote/README.md#a-version-that-starts-a-new-data-generation)).
-So a version whose ledger schema generation (`SCHEMA_VERSION` or `PAPER_SCHEMA_VERSION` in `ledger/db.py`) or market
-universe rule (`RULE` in `market/universe.py`, which the market directory records) differs from the newest release's
-must raise the line: the workflow refuses a patch version that changes either
-(`.github/scripts/release-generation.py`). It refuses one, too, whose entries hold a breaking Paper change (a `- Breaking` entry that names Paper): a version of the same line keeps open Paper runs going on their old runtime beside the new controller. Starting the workflow for a new line is also the owner's authority for its
-new ledger.
-
-A commit that changes only documentation builds no image and is never admitted, so its tag never reaches the host:
-when the version was raised earlier and the bump changes only this file, the workflow releases the newest commit at
-or before it that built the product images, which carries the same product.
-
-The workflow then wakes `release-ready`, which admits the version once every check of its commit has passed and records
-a GitHub deployment to `production`; the host switches on its next release tick. A version on a commit behind the
-one the host runs is ignored. Its images are the digests `deploy-ready` records for it: the IDE, the service and the
-execution runtime `trade-runtime:exec-sha-<commit>` ([Image versions](deploy/README.md#image-versions)); going back to
-one is [Rolling back](deploy/remote/README.md#rolling-back).
+How a version is released, and what it starts, is in [`deploy/remote/README.md`](deploy/remote/README.md#releasing-a-version).
 
 ## Unreleased
 
