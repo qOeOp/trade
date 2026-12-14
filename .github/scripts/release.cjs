@@ -31,7 +31,8 @@ const atOrAfter = async (github, repo, before, after) => ['identical', 'ahead'].
   (await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${before}...${after}` })).data.status);
 
 // The newest main commit at or before `merged` that built the product images. A commit that changes only documentation
-// builds none (CHANGELOG.md), so a version raised earlier is released on the newest commit that did.
+// builds none (deploy/remote/README.md, Releasing a version), so a version raised earlier is released on the newest
+// commit that did.
 async function product(github, repo, merged) {
   for (let page = 1; page <= 5; page++) {
     const runs = (await github.rest.actions.listWorkflowRuns({ ...repo, workflow_id: 'ide-image.yml', branch: 'main',
