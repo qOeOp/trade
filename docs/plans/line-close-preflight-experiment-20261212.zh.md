@@ -1,5 +1,7 @@
 # 关线前技术预跑：预注册的配对实验设计（2026-12-12，只是设计）
 
+状态：历史记录（第 9 节结果：没有单元格通过，现行流程不变，PR #5306，2026-12-14 核对）。
+
 本文只设计实验，不改代码、技能或账本，也不运行实验。实验要等所有者确认本文的目标、单元格和通过规则之后才跑。按 AGENTS.md「Changing the research process」，下面的目标、单元格与通过规则在运行前固定，运行中不改；方法沿用 [research-acceptance-without-user-targets-20261212](research-acceptance-without-user-targets-20261212.zh.md) §9A。
 
 ## 0. 提议

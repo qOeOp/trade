@@ -1,5 +1,7 @@
 # Live 证据包（重排计划第 1 步，R3.1）
 
+状态：已实施（`engine/live_evidence.py` 把证据包写进运行私有目录的 `evidence/`，`live/README.md` “Evidence pack”一节，2026-12-14 核对）。
+
 2026-11-10，用户批准"Approve, start step 1"。依据：`execution-paths-replan-20261110.zh.md` 的 R3.1 和第 5 节第 1 步。
 这一步只记录，不改任何检查、拒绝或下单路径，所以不需要授权。
 

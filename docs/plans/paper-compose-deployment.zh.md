@@ -1,5 +1,7 @@
 # 模拟盘守护进程进 compose：决定记录（2026-10-29）
 
+状态：已实施（`deploy/compose.yaml` 有 `paper` 与 `docker-api` 服务并引用本文 §4.3；第二阶段并进了 `ledger-compose-service.zh.md`，2026-12-14 核对）。
+
 对应 `paper-trading-design.zh.md` §3 的部署方式。本文只有方案，没有代码；§5 列的授权点经用户确认后，按 §6 分 PR
 实现。初稿经一个独立子代理对照代码审过一遍，它找到的遗漏都已改进正文（市场库连接、子进程环境、root 的用途、
 代理要放行的接口等）。

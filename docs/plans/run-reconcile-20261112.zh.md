@@ -1,5 +1,7 @@
 # Paper 与 Live 共用的对照工具（R3.2）
 
+状态：已实施（两项检查改动在 `replay/comparison.py`：归因顺序与按入场单分组配对；文中的 `replay/reconcile.py`、`paper reconcile` 与格式 `run-reconcile@2026-11-12` 后来改为 `paper compare`、`live compare` 与 `run-comparison@2026-11-29.1`，2026-12-14 核对）。
+
 `execution-paths-replan-20261110.zh.md` 第 5 节第 4 步。2026-11-12 用户授权（"授权，开会话"）两项检查改动，其余拒绝和审计检查不变：
 
 1. 归因顺序：每个差异先归到产品已知的原因（缺根、晚到、预热衔接、合约条款），排除以后才说无法解释；无法解释且排除偷看未来以后，才标疑似偷看未来。

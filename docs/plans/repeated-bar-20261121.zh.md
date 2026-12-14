@@ -1,5 +1,7 @@
 # 重复或修订的收盘 K 线不再交给源码（2026-11-21）
 
+状态：已实施（0.5.0：`engine/paper_source.py` 的 `_repeated` 与 `engine/live_connection.py` 丢掉重复 K 线并记 `bar_repeated`，见 CHANGELOG 0.5.0，2026-12-14 核对）。
+
 来源：[0.5.0 重判](rejudge-0.5-20261121.zh.md) C-067；审计 [T-15](doctor/2026-11-14-pre-production-audit.zh.md)（回环 `s10_dup_live`）；doctor 20261121-40。
 
 ## 问题

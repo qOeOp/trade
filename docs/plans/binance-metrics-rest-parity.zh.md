@@ -1,5 +1,7 @@
 # 持仓量与多空比：回放规则 v2 与 Paper/Live 的 REST 读取
 
+状态：已实施（PR #3017：`market/export.py` 的 `binance-metrics-visible-v2` 与 `shown_ratio`、`engine/metrics.py` 的 `Feed`，2026-12-14 核对）。
+
 2026-11-15。接 [`binance-open-interest-input.zh.md`](binance-open-interest-input.zh.md)。那份记录把币安
 `metrics` 日归档导入市场目录，回放按规则 `binance-metrics-visible-v1` 送给策略；Paper 和 Live 不送，订阅即
 `METRICS_NOT_SERVED`。按用户规则，回放有而 Paper/Live 没有的能力算缺陷，所以要找 Paper/Live 能用的公开来源，

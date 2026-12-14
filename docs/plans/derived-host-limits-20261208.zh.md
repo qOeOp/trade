@@ -1,5 +1,7 @@
 # Paper 准入与发布余量按主机推导
 
+状态：已实施（PR #5023 `paper/runs.py` `memory_state`、第 6 节 PR #5086 `runtime.container.compare_child_mib` 与 `LIVE_COMPARE_MEMORY`，2026-12-14 核对）。
+
 2026-12-08。用户 2026-12-07：「我意思是产品能自己获取主机这些数据算这些常量嘛 而不是这些配置都写死」→「授权」，
 包括推导出的发布余量可以低于 2048 MiB。换到 6 核 16 GB 的主机时，不改代码，也不改配置。
 

@@ -1,5 +1,7 @@
 # Live 连续运行第 4 步：中断后同一个运行接着跑（2026-11-13）
 
+状态：已实施（control 自动重启见 `live/runs.py` `restarts_due` 与 `live/control.py` `restart_interrupted_locked`，带持仓的保持见 `engine/live_held.py`；文中“没有验证”的真实 Docker 重启项留给真实账户试运行，2026-12-14 核对）。
+
 依据：`live-continuous-operation-design-20261110.zh.md` §3.4（用户 2026-11-10 授权：去掉 86400 秒时长上限、允许不设时长；SIGTERM 不再平仓；同一个运行中断后可以再启动并继续交易；`LIVE_COLD_RESTART` 和"冷重启只能对账"相应改变；源码还不能在持仓上重建状态之前，带持仓的重启等用户）。
 
 ## 做了什么

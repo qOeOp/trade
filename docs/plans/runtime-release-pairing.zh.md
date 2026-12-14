@@ -1,5 +1,7 @@
 # 发布服务与原生运行时配对
 
+状态：现行规范（`deploy/remote/README.md` 以本文为 runtime 配对契约；输入投影在 `deploy/runtime_inputs.py`，部署端核对在 `deploy/source.py`，无合格镜像的 withheld 记录在 `.github/scripts/release-ready.cjs`，2026-12-14 核对）。
+
 ## 问题与授权
 
 `53f7dfd26b15` 的发布记录曾将包含新 Live 检查的服务与来自 `c0359` 的旧运行时配对。

@@ -1,5 +1,7 @@
 # Paper 与重放一致性的两道闸（2026-12-07）
 
+状态：已实施（闸 B 在 `paper/parity.py`，闸 A 的 `LIVE_PAPER_UNRECONCILED` 在 `live/reconcile.py`；文末前向表现闸按所有者要求只出设计，未实现，2026-12-14 核对）。
+
 所有者 2026-12-07 批准两项（「两项都做」）：A 在 Paper/Live 之前用实时路径预演候选；B 在 Paper 运行中按决策边界自动对账。
 看了下文"事实约束"后，所有者为闸 A 选定方案 (1)（协调会话转达原话：「选 (1) Live 前把关」）：Paper 运行本身就是预演，
 闸 B 在每个决策边界后对账；Live 已有的 `LIVE_PAPER_UNRECONCILED` 收紧为对上账的 Paper 运行必须跨过至少两个决策边界、

@@ -1,5 +1,7 @@
 # 订单规则 5：只放行 Live 发得出的订单（2026-11-21）
 
+状态：已实施（`engine/order_rules.py` 的 `GTD_LEAD_NS`、`SEND_MARGIN_NS` 与只收 `DEFAULT`/`NO_TRIGGER` 的 `TRIGGERS`，2026-12-14 核对）。
+
 来源：[0.5.0 全量重判](rejudge-0.5-20261121.zh.md) 的 C-160、C-143、C-058；doctor 行 20261114-36 与 20261121-31。
 
 ## 决定

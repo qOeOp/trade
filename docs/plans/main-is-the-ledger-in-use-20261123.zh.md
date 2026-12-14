@@ -1,5 +1,7 @@
 # DoltHub 的 `main` 始终是在用的账本（2026-11-23）
 
+状态：已实施（0.5.4：升线时归档分支核对后改写 `main`，见 CHANGELOG 0.5.4、`ledger/publish.py` 的归档分支检查与 `deploy/generation.py` 的 `line/` 标签，2026-12-14 核对）。
+
 依据：所有者 2026-11-23 的书面决定（下列逐条记录，是本设计与其中远端改写的授权）。它取代
 [`version-line-branches-20261123.zh.md`](version-line-branches-20261123.zh.md) 里“每个版本线发布为同名分支、只取该分支”
 的安排；[`data-generation-in-release-20261123.zh.md`](data-generation-in-release-20261123.zh.md) 里的切换步骤（归档、

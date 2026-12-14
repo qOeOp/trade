@@ -1,5 +1,7 @@
 # Skill 持续审计：名字检查与使用热力图
 
+状态：部分实施（名字检查在 `.github/scripts/skill-names.py`，由 `quality.yml` 的 `skill-names` 任务运行；使用热力图做过后于 2026-11-22 删除，见本文该节与 [product-doctor-redesign-20261122.zh.md](product-doctor-redesign-20261122.zh.md)，2026-12-14 核对）。
+
 2026-11-09。目标：项目变复杂时，skill 不因代码改名、删除和段落堆积而腐烂。最初写 product-doctor 也是为了这个。本文把已有的 doctor、评测和两个新工具按触发时机分层，每层只回答一个问题。设计经过独立子代理评审，评审意见和处理见文末。
 
 ## 现状证据

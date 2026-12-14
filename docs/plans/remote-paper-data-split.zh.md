@@ -1,5 +1,7 @@
 # 研究展示与远程Paper的数据路径分离
 
+状态：部分实施（研究镜像与独立 Paper 库在 `ledger/replica.py`（`ledger mirror`、`ledger sync`），`--research-ledger` 在 `cli/paper_commands.py`；云端只读研究展示与同步按钮由 [remote-execution-plane-only-20261207.zh.md](remote-execution-plane-only-20261207.zh.md) 取代，远程这些接口回 `RESEARCH_ON_WORKSTATION`，2026-12-14 核对）。
+
 2026-11-06。用户明确授权实施本地研究、DoltHub发布、云端只读展示与独立Paper执行，并要求IDE有同步按钮；亚洲4核8GB只评估不购买，Live后接。不迁移活动账本/市场目录、已有Paper运行或DNS。
 
 ## 实现边界

@@ -1,5 +1,7 @@
 # Web IDE Live 控制入口
 
+状态：部分实施（Live 页经私有 socket 与 `ide-router` 到 Live 控制的入口在用，见 `live/serve.py`、`deploy/release_host.py`；安装声明与源码审阅两部分 2026-11-14 起被取代，见下方引注，2026-12-14 核对）。
+
 > 2026-11-14 起被取代（doctor 20261114-20，用户批准）：每次发布都在每台主机配对 Live 控制，托管根固定为 `/var/lib/trade-release/live-root`，由产品首次配对时连同 `account.lock` 一起创建；操作员声明 `live/configuration.json` 与只由主机操作员声明可交易候选的边界都已删除，候选、合约与杠杆在 Live 页按次选择。下文“成对发布与独立存储决定”中关于安装声明的部分只作历史记录。另：下文三处提到的 `single_order_source_reviewed` 与原生 `LIVE_SOURCE_REVIEW` 拒绝也已不存在（代码里没有这两个名字；`LIVE_SOURCE_REVIEW` 随 `docs/plans/execution-paths-replan-20261110.zh.md` 第 5 点“分配和身份”删去），只作历史记录。
 
 页面是 operator 的操作入口：配置凭据、准备并审阅固定源码、检查账户、明确启动、请求停止、查看原生结果与必要对账。SSH 不属于日常操作流程。

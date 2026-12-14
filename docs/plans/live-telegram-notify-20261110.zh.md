@@ -1,5 +1,7 @@
 # Live Telegram 通知：两个新的私有文件（2026-11-10）
 
+状态：已实施（#2539 于 2026-11-09 合并，代码在 `live/notify.py`，含 `LIVE_NOTIFY_BUSY`，2026-12-14 核对）。
+
 连续运行设计（`live-continuous-operation-design-20261110.zh.md`）§3.7 和 §4 第 1 步。用户 2026-11-10 决定：通知发到
 Telegram；授权把机器人令牌作为 Live 私有凭证保存，并授权控制程序向 Telegram 发出站连接。令牌由用户在 Live 页面
 输入，Agent 不经手。

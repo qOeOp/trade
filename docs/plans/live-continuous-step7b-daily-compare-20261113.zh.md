@@ -1,5 +1,7 @@
 # 连续运行第 7b 步：控制每天自动对照（2026-11-13）
 
+状态：已实施（`live/serve.py` 的 `comparer` 线程与 `live/daily.py` 的 `live compare-daily` 对照容器，2026-12-14 核对）。
+
 依据：`live-continuous-operation-design-20261110.zh.md` §3.6（每天归档出来后重跑回测，先比 K 线再比决策；
 每周对比报告；明显超出回测假设时通知，不自动停）和 §4 第 7 步（无需授权）。7a（#2855）已经给出按交易启动分段的
 `live compare` 和 `measures`。本步只做三件事：让控制按时去跑，留下结果，发通知。不改归因、拒绝或运行行为。
