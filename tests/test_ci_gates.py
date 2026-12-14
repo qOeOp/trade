@@ -272,7 +272,7 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn(Path(where.split()[0]).stem, PUSH_FILTERED)
                 self.assertTrue((ROOT / ".github/workflows" / where.split()[0]).is_file())
         files = module.test_imports(ROOT, ".github/workflows/runtime-image.yml")
-        self.assertTrue({"live/compare.py", "replay/comparison.py", "tests/live_loopback/harness.py"} <= set(files))
+        self.assertTrue({"live/compare.py", "crosscheck/comparison.py", "tests/live_loopback/harness.py"} <= set(files))
 
     def test_a_push_filtered_workflow_selects_with_its_own_push_paths(self):
         # release-ready.cjs reads "no push run" as "nothing to release": a PR selects at least what a push would run.

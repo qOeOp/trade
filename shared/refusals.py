@@ -370,7 +370,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SEQUENCE_GAP": ("Re-download the day (`market import-trades --month YYYY-MM`) after clearing its cached archive; a "
                      "gap the exchange published stays a gap and the month stays unimported.",),
     "UNIVERSE_UNKNOWN": ("Import the month's bars first (`market import --month YYYY-MM`) or name --symbols.",),
-    "TERMS_UNKNOWN": ("Import the contract's bars first; terms come from the bar import's exchangeInfo observation.",),
     "UNIVERSE_CHANGED": ("Report the month and contracts named; stored months are never rewritten.",),
     "DATA_TESTS_FAILED": ("Report the failed test named; the import stops rather than write inconsistent data.",),
     "CONCURRENT_IMPORT": ("Wait for the running import to finish, then rerun the same command.",),

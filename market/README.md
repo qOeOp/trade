@@ -30,7 +30,7 @@ The market is a directory of plain Parquet files (`market/files.py`): financial 
 
 ```
 <table>/<YYYY-MM>.parquet            bar, funding, universe_month: one file a month
-<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics
+<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics, kline
 instrument.parquet                   the terms, one row per observed change
 lock                                 the import lock (fcntl)
 ```

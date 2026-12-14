@@ -22,7 +22,8 @@ from unittest import mock
 from engine.live_errors import LiveRefusal
 from shared.errors import Refusal
 from live import compare
-from replay import comparison as shared, equity, history, rerun
+from crosscheck import comparison as shared, equity, rerun
+from replay import history
 from tests.helpers import refused
 
 

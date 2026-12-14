@@ -1,5 +1,5 @@
 """Paper comparison (`paper compare`): a sealed paper run against a replay of its source on the archive
-(replay.comparison, the tool Paper and Live share).
+(crosscheck.comparison, the tool Paper and Live share).
 
 The replay takes everything from the run's declaration and capture (its source, image, contracts, leverage, the
 contract's starting balance and the interval its runner received bars for, warmed at its start as the run was) and
@@ -24,7 +24,7 @@ import time
 
 from engine.config import ACCOUNT_CONTRACT, symbol_of, utc_text
 from ledger import db, paper as records, run_journal
-from replay import comparison as shared, rerun
+from crosscheck import comparison as shared, rerun
 from shared import paths
 from shared.refusals import refuse
 
@@ -40,7 +40,7 @@ IN_RUN_WORKERS = 1
 
 def in_run_stage_mib(contracts: int, input_start_ns: int, until: int, fills: int) -> int:
     """The memory limit in MiB of the replay stages of an in-run comparison up to `until` of a run of `contracts`
-    contracts from `input_start_ns` with `fills` fills: a replay's of that size (replay.rerun.stage_memory). paper.parity
+    contracts from `input_start_ns` with `fills` fills: a replay's of that size (crosscheck.rerun.stage_memory). paper.parity
     waits for it with the fills the run has so far, never fewer than the comparison counts before its cut."""
     return -(-rerun.stage_memory(contracts, input_start_ns, until, fills) // 2**20)
 
@@ -142,7 +142,7 @@ def _held_resumes(lines: Iterable[dict], held: int) -> tuple[list[tuple[int, int
 
 def parts(lines: Iterable[dict], settled: list[dict], terms: Mapping | None = None, fees: Mapping | None = None,
           held: int | None = None) -> dict:
-    """The run's own parts of the record replay.comparison.run_record reads with its journal's market rows: its
+    """The run's own parts of the record crosscheck.comparison.run_record reads with its journal's market rows: its
     processes' starts, order events and equity path with the funding `settled` (which its account did not book), when
     each minute's snapshot was taken, when it was `held`, the interruptions it was held over and when it was paused.
     `lines` is read a few times over, never held (#4783)."""
@@ -188,7 +188,7 @@ def _journal(conn: db.LedgerConnection, paper_id: int) -> run_journal.JournalFil
 def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: int, output: Path,
             timeout: float | None = None, preliminary: bool = False, until: int | None = None) -> dict:
     """paper compare: replay a sealed paper run's interval on the archive and write comparison.json. `preliminary`:
-    on the market with the minutes it does not hold yet read from Binance's public REST (replay.preliminary), in
+    on the market with the minutes it does not hold yet read from Binance's public REST (crosscheck.preliminary), in
     `output`/market; the result says so (`data_source` rest, `preliminary`). `until`: an unsealed run, compared while
     it runs on its journal written before `until` (Cut), preliminary only."""
     from market import files, instrument
@@ -246,7 +246,7 @@ def compare(profile: db.LedgerProfile, market: dict, at: str | None, paper_id: i
             container.STAGE_CPUS = IN_RUN_CPUS
         fetched = None
         if preliminary:
-            from replay import preliminary as rest
+            from crosscheck import preliminary as rest
             output = paths.temporary_path(output)
             output.mkdir(mode=0o700, parents=True)
             intervals = rerun.kline_intervals(candidate["source"], candidate["entry_class"], row["image_ref"])

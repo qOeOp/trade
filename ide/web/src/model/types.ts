@@ -1,6 +1,6 @@
 // The view model (research-graph-view) as research_graph/layout.py writes it.
 
-type Status = "recommended" | "meets_targets" | "below_targets" | "masked" | "interrupted" | "precheck_failed" | "unrun";
+type Status = "recommended" | "meets_targets" | "below_targets" | "undecided" | "masked" | "interrupted" | "precheck_failed" | "unrun";
 export type Prediction = "held" | "failed" | "mixed" | "none";
 export type Role = "recommended" | "superseded" | "masked" | "interrupted" | "precheck_failed" | "unrun";
 export type Targets = { max_drawdown?: number | null; annual_return?: number | null };

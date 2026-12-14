@@ -155,6 +155,15 @@ jobs:
           git fetch -q origin main
           # The merged commit may carry later main commits: the version must still fit its data generation.
           python3 .github/scripts/release-generation.py "$VERSION" "$MERGED"
+          # A pull request that merged after the bump branched ships in this version, but its changelog.d entry is
+          # still pending and the notes would leave it out (#5403 in 0.8.1). Starting the workflow again with the
+          # same version joins the entry to its section before the release.
+          tree="$(git ls-tree --name-only "$MERGED" changelog.d/)"
+          pending="$(printf '%s\n' "$tree" | grep '\.md$' | tr '\n' ' ' || true)"
+          if [ -n "$pending" ]; then
+            echo "::error::$MERGED still holds changelog.d entries merged after the bump: ${pending}start the workflow again with $VERSION, and they join its section"
+            exit 1
+          fi
           git show "$MERGED:CHANGELOG.md" > CHANGELOG.md
           python3 .github/scripts/changelog-release.py --notes "$VERSION" > "$RUNNER_TEMP/notes.md"
       - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8

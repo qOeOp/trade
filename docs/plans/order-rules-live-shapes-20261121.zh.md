@@ -2,7 +2,7 @@
 
 状态：已实施（`engine/order_rules.py` 的 `GTD_LEAD_NS`、`SEND_MARGIN_NS` 与只收 `DEFAULT`/`NO_TRIGGER` 的 `TRIGGERS`，2026-12-14 核对）。
 
-来源：[0.5.0 全量重判](rejudge-0.5-20261121.zh.md) 的 C-160、C-143、C-058；doctor 行 20261114-36 与 20261121-31。
+来源：[0.5.0 全量重判](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md) 的 C-160、C-143、C-058；doctor 行 20261114-36 与 20261121-31。
 
 ## 决定
 

@@ -52,7 +52,6 @@ FILE = re.compile(r"binance-([0-9a-f]{32})\.json")
 PACE_S = 3  # between two requests to the CMS API
 LEAD_MS = 10 * 60_000  # a stated clock lies at most this long before the data stop or the first trade
 LATE_MS = 24 * 60 * 60_000  # a settlement after the stored data end lies at most this long after it
-MINUTE_MS = 60_000
 DELISTING = re.compile(r"delist|settle|terminat|remov|swap|migrat|merg|rebrand|redenominat|suspend", re.I)
 LAUNCH = re.compile(r"launch", re.I)
 _DATE_TIME = re.compile(r"(\d{4})-(\d{2})-(\d{2})\s*(?:at\s*)?\(?\s*(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM)\b)?", re.I)
