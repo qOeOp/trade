@@ -34,12 +34,8 @@ export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
  *  run is under way or was interrupted: the ledger cannot tell them apart, so neither is called running). */
 export const unreadLabel = (cell: HistoryCell): string => (cell.status === "invalid" ? "Invalid" : "No run");
 
-/** Whether a counted cell reaches both of its line's targets: drawdown at most the limit and annual return at least the minimum. */
-export function meetsBoth(cell: HistoryCell | null, targets: HistoryLine["targets"]): boolean {
-  const m = cell?.measures;
-  if (!m || !counted(cell!) || !targets || targets.annual_return == null || targets.max_drawdown == null) return false;
-  return m.annual_return != null && m.mark_max_drawdown != null && m.annual_return >= targets.annual_return && m.mark_max_drawdown <= targets.max_drawdown;
-}
+/** Whether a cell takes the star: report/history.py judged it, as a segment a verdict reads, meeting both targets. */
+export const meetsBoth = (cell: HistoryCell | null): boolean => cell?.meets_targets === true;
 
 /** `holdout_prior_trials` as the API gives it: the count of counted trials in this ledger that already searched the line's
  *  holdout (its own history trials left out), or null when the API gave none (before the line's first research trial,

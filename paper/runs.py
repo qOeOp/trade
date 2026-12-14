@@ -67,9 +67,9 @@ CRASH_RESTARTS, CRASH_WINDOW = 3, 3600  # resume: recovery attempts of one sourc
 
 
 def _docker(*argv: str, timeout: float = DOCKER_SECONDS) -> subprocess.CompletedProcess:
-    env = {name: os.environ[name] for name in container.DOCKER_ENV if name in os.environ}
     try:
-        return subprocess.run(["docker", *argv], capture_output=True, check=False, timeout=timeout, env=env)
+        return subprocess.run(["docker", *argv], capture_output=True, check=False, timeout=timeout,
+                              env=container.docker_env())
     except subprocess.TimeoutExpired as exc:
         raise refuse("RUNTIME_UNAVAILABLE", f"docker {argv[0]} did not finish within {timeout:g} s",
                      missing=("docker",)) from exc
@@ -382,7 +382,7 @@ def recovery_diverges(market: dict, market_day: str, source: bytes, entry_class:
         found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, argv, scratch / "replay",
                                         f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         if any("METRICS_NOT_SERVED" in str(item) for item in found["problems"]):
-            # The source reads metrics, which Paper serves and a replay streams only with --metrics (replay.rerun).
+            # The source reads metrics, which Paper serves and a replay streams only with --metrics (crosscheck.rerun).
             found = entry.replay_unrecorded(market, market_day, source, entry_class, image_ref, [*argv, "--metrics"],
                                             scratch / "metrics", f"trade-paper-recovery-check-{uuid.uuid4().hex[:8]}")
         problems = found["problems"]

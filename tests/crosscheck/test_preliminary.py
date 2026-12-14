@@ -1,5 +1,5 @@
 """If this fails, a preliminary comparison writes into the market directory, fetches minutes the market already
-holds, misses those it lacks, or waits out Binance's rate limits instead of stopping (replay.preliminary,
+holds, misses those it lacks, or waits out Binance's rate limits instead of stopping (crosscheck.preliminary,
 market.sources)."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import numpy as np
 
 from market import files, klines, read, sources
 from registration import seams as registration_seams
-from replay import preliminary, rerun
+from crosscheck import preliminary, rerun
 from shared.errors import Refusal
 from tests.helpers import refused
 from tests.market import directory

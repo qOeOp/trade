@@ -61,9 +61,11 @@ def last_run(candidate: dict) -> dict:
 
 
 def status(candidate: dict, targets: dict) -> str:
-    """masked | recommended | interrupted | precheck_failed | unrun | meets_targets | below_targets. Eligibility first: a version
-    the recommendation still names whose latest research run lost its economic evidence is masked now, and the
-    summary keeps the recommendation apart from it (CF-08)."""
+    """masked | recommended | interrupted | precheck_failed | unrun | undecided | meets_targets | below_targets.
+    Eligibility first: a version the recommendation still names whose latest research run lost its economic evidence
+    is masked now, and the summary keeps the recommendation apart from it (CF-08). The verdict is the closing history
+    test's on a segment (report/history.py _passes): both readings against both targets, so a line without both
+    targets, or a run without a drawdown, is undecided rather than judged on what it has."""
     last = last_run(candidate)
     if candidate.get("status") == "masked" or last.get("eligible") is False:
         return "masked"
@@ -73,9 +75,9 @@ def status(candidate: dict, targets: dict) -> str:
         return candidate["status"]
     if last.get("annual_return") is None:
         return "unrun"
-    meets = ((targets.get("annual_return") is None or last["annual_return"] >= targets["annual_return"])
-             and (targets.get("max_drawdown") is None or (last.get("max_drawdown") is not None
-                                                          and last["max_drawdown"] <= targets["max_drawdown"])))
+    if None in (targets.get("annual_return"), targets.get("max_drawdown"), last.get("max_drawdown")):
+        return "undecided"
+    meets = last["annual_return"] >= targets["annual_return"] and last["max_drawdown"] <= targets["max_drawdown"]
     return "meets_targets" if meets else "below_targets"
 
 

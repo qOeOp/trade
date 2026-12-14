@@ -30,7 +30,8 @@ function equityOf(run: LiveRunDto): LiveRun["equity"] {
   return { budget, minutes: run.minute_results.map(([ns, result]) => [Math.floor(Number(ns) / 1e9), result === null ? null : budget + Number(result)] as const) };
 }
 
-// Why the entry gate is closed (engine/live_connection.py; live/views.py GATE_REASONS), as Telegram words them.
+// Why the entry gate is closed (engine/live_connection.py; live/views.py GATE_REASONS), as Telegram words them
+// (tests/live/test_gate_reasons.py).
 const GATE_TEXT: Record<string, string> = {
   disconnected: "connection lost", unverified: "checking the account with Binance", unknown_orders: "unknown orders at Binance",
   bars_missing: "a bar is missing", account_mode: "account modes changed", foreign: "another symbol at Binance",

@@ -25,6 +25,7 @@ on:
       - deploy/remote/trade-release.timer
       - deploy/docker-api/**
       - cli/**
+      - crosscheck/**
       - engine/**
       - ledger/**
       - live/**

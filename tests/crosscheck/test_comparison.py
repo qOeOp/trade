@@ -17,7 +17,7 @@ from unittest import mock
 
 from engine import kline_events
 from engine.config import utc_text
-from replay import comparison, equity, rerun
+from crosscheck import comparison, equity, rerun
 
 
 MINUTE = comparison.MINUTE_NS

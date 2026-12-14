@@ -30,7 +30,7 @@ from unittest import mock
 from ledger import db, paper as records, run_journal, strategies
 from shared.errors import Refusal
 from paper import compare, journal as paper_journal, runs, serve
-from replay import comparison
+from crosscheck import comparison
 from tests.ledger.dolt import BINARY, SKIP, Service, sha, source
 from tests.ledger.test_paper import ROW, journal, kline, line, snapshot, START, MINUTE
 from tests.helpers import refused

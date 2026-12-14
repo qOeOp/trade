@@ -16,7 +16,7 @@ from unittest import mock
 
 from deploy import notices as notices_module
 from paper import compare, parity, serve
-from replay import comparison, rerun
+from crosscheck import comparison, rerun
 from tests.paper.test_serve import new_daemon
 
 DAY = parity.DAY_NS

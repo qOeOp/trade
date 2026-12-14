@@ -211,6 +211,7 @@ project is not affiliated with, sponsored or endorsed by Binance.
 - [`ledger/`](ledger/), [`registration/`](registration/), [`replay/`](replay/), [`report/`](report/): the research ledger and Paper's database (`schema.sql`, `paper.sql`) with the Dolt service compose runs, its first-run page and the read-only mirror (`ledger/service.py`, `first_run.py`, `replica.py`), the `ledger sql` read guard (`ledger/sql.py`: one statement whose first word is a read keyword, else `WRITE_VIA_SQL`), registration and admission, the one replay entry, economic-evidence qualification and the report readers.
 - [`shared/`](shared/): the profile directory (`profiles.py`), the coded refusals (`refusals.py`) and the temporary and checkout paths (`paths.py`) the packages share.
 - [`runtime/`](runtime/): runtime image identity (digest pinning, the in-image probe, main builds) and the isolated container command.
+- [`crosscheck/`](crosscheck/): the comparison Paper and Live share (`paper compare`, `live compare`): a run's declaration replayed on the archive as no trial and compared with what ran.
 - [`paper/`](paper/): the paper-run controller and the daemon behind the IDE's Paper panel.
 - [`live/`](live/): the Live control behind the IDE's Live page, and `live status|logs|stop`.
 - [`market/`](market/): the Binance market directory (plain Parquet files), its monthly universe, lifecycle manifests, coverage facts and the per-day Catalog export.

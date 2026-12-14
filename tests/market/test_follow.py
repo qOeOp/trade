@@ -54,7 +54,7 @@ class SortTests(unittest.TestCase):
                 ("trades", "CHECKSUM_MISMATCH", "retry"), ("metrics", "MONTH_EXISTS", "retry"),
                 ("bars", "MONTH_EXISTS", "kind"),
                 ("bars", "UNIVERSE_CHANGED", "kind"), ("bars", "DATA_TESTS_FAILED", "all"),
-                ("trades", "TERMS_UNKNOWN", "contract"),
+                ("trades", "SCALE_LOSS", "contract"),
                 ("trades", "SEQUENCE_GAP", "contract")):
             with self.subTest(kind=kind, code=code):
                 self.assertEqual(follow.sort(kind, refusal(code)), expected)
@@ -239,7 +239,7 @@ class MonthlyTests(unittest.TestCase):
     def test_retries_stops_of_a_contract_and_stops_of_everything(self):
         self.holding("trades", JAN)
         self.refusals[("BTCUSDT", FEB)] = [refusal("CONCURRENT_IMPORT")] * 2  # the group's call, then its own
-        self.refusals[("ETHUSDT", FEB)] = [refusal("TERMS_UNKNOWN")]
+        self.refusals[("ETHUSDT", FEB)] = [refusal("SCALE_LOSS")]
         found, memory = self.run_kind("trades", date(2025, 3, 2))
         self.assertEqual((found["BTCUSDT"]["retry"]["code"], list(memory.stopped)), ("CONCURRENT_IMPORT",
                                                                                      [("trades", "ETHUSDT")]))

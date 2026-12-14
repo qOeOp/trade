@@ -19,7 +19,7 @@ import time
 
 from engine.config import utc_text
 from paper import compare, runs
-from replay import comparison, rerun
+from crosscheck import comparison, rerun
 from runtime import container
 
 DAY_NS = 86_400 * 10**9
@@ -73,7 +73,7 @@ def root(key: str) -> Path:
 
 
 def result(output: Path, boundary: int) -> dict | None:
-    """A comparison's verdict from its comparison.json: agrees, diverged (replay.rerun.divergence) or failed (its
+    """A comparison's verdict from its comparison.json: agrees, diverged (crosscheck.rerun.divergence) or failed (its
     replay did not pass: nothing could be judged); None without one of this format."""
     try:
         found = json.loads((output / "comparison.json").read_text(encoding="utf-8"))
