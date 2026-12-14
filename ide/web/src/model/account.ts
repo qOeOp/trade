@@ -59,6 +59,11 @@ export const ANNUAL_DAYS = 30;
 /** A return over `days`, annualized once the run has run ANNUAL_DAYS days. */
 export const annualized = (ret: number | null | undefined, days: number) => (ret != null && days >= ANNUAL_DAYS ? (1 + ret) ** (365 / days) - 1 : null);
 
+const median = (xs: number[]) => {
+  const s = [...xs].sort((x, y) => x - y), m = s.length >> 1;
+  return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null;
+};
+
 type Side = { n: number; won: number; pnl: number };
 
 export type TradeStats = {
@@ -73,13 +78,14 @@ export type TradeStats = {
 };
 
 /** What the closed trades say (win rate is a report dimension, never a target), and the share of the
- *  run's time it held any position. */
+ *  run's time it held any position. As the report's trade_structure (report/measures.py): a trade that breaks
+ *  even counts as a loss, and the hold is the closed trades' median. */
 export function tradeStats(a: Account, lines: readonly JournalLine[]): TradeStats {
   const closed = a.trades.filter((t) => t.pnl !== null), pnl = closed.map((t) => t.pnl!);
   const won = pnl.filter((p) => p > 0).reduce((s, p) => s + p, 0), lost = -pnl.filter((p) => p < 0).reduce((s, p) => s + p, 0);
-  const wins = pnl.filter((p) => p > 0), losses = pnl.filter((p) => p < 0), count = (how: Closed["how"]) => closed.filter((t) => t.how === how).length;
+  const wins = pnl.filter((p) => p > 0), losses = pnl.filter((p) => p <= 0), count = (how: Closed["how"]) => closed.filter((t) => t.how === how).length;
   let streak = 0, run = 0;
-  for (const p of pnl) { run = p < 0 ? run + 1 : 0; streak = Math.max(streak, run); }
+  for (const p of pnl) { run = p <= 0 ? run + 1 : 0; streak = Math.max(streak, run); }
   const side = (long: boolean): Side => {
     const mine = closed.filter((t) => t.long === long);
     return { n: mine.length, won: mine.filter((t) => t.pnl! > 0).length, pnl: mine.reduce((s, t) => s + t.pnl!, 0) };
@@ -92,7 +98,7 @@ export function tradeStats(a: Account, lines: readonly JournalLine[]): TradeStat
   return {
     winRate: closed.length ? pnl.filter((p) => p > 0).length / closed.length : null,
     profitFactor: lost > 0 ? won / lost : won > 0 ? Infinity : null, perTrade: closed.length ? pnl.reduce((s, p) => s + p, 0) / closed.length : null,
-    hold: a.trades.length ? a.trades.reduce((s, t) => s + (t.closed - t.opened), 0) / a.trades.length : null,
+    hold: median(closed.map((t) => t.closed - t.opened)),
     inMarket, sides: { long: side(true), short: side(false) },
     avgWin: wins.length ? won / wins.length : null, avgLoss: losses.length ? -lost / losses.length : null, streak,
     exits: { target: count("target"), stop: count("stop"), other: count("other") },
