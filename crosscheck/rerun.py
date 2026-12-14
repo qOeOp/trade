@@ -1,4 +1,4 @@
-"""The archive side of a run's comparison (replay.comparison): the archive's minutes, warm-up, funding and metrics
+"""The archive side of a run's comparison (crosscheck.comparison): the archive's minutes, warm-up, funding and metrics
 for the run's window, and the replay of the run's source on its image, compared with the run."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from engine.config import instrument_id, symbol_of, utc_text
-from replay.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
+from crosscheck.comparison import FUNDING_INTERVAL_NS, METRICS_VALUES, MILLISECOND_NS, MINUTE_NS, SPAN, compare, text
 from shared import clock, paths
 from shared.refusals import refuse
 
@@ -270,7 +270,7 @@ def replay_and_compare(run: Mapping, market: dict, market_day: str, archived: Ma
                         for symbol, first in firsts.items()}
     # A run that says when it took each minute's value (Paper, Live) has its equity checked against archived marks.
     archived_marks = Marks(market, market_day, symbols, start, end) if run.get("taken") else None
-    if not existing:  # a preliminary comparison made its directory for its market (replay.preliminary)
+    if not existing:  # a preliminary comparison made its directory for its market (crosscheck.preliminary)
         output = paths.temporary_path(output)
         output.mkdir(mode=0o700, parents=True)
     memory = stage_memory(len(symbols), history_start(start, received), end,

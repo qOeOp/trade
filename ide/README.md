@@ -180,7 +180,8 @@ Positions are in research units, never pixels.
 | `candidate-detail` | `default` (the recommended version; without one, the version of the latest research run, else the first) and `items`: the graph's candidate records (without their source) with `prediction_class` |
 | `sources` | `items`: each version's `id`, `parent` (null when it is not in the graph) and `source` (null when the graph holds none), by id |
 
-`status` is one of `recommended`, `meets_targets`, `below_targets`, `masked`, `interrupted` (no run, and its
+`status` is one of `recommended`, `meets_targets`, `below_targets`, `undecided` (the line lacks one of its two
+targets, or the run its drawdown, so it is not judged), `masked`, `interrupted` (no run, and its
 latest research replay was sealed interrupted or as a host failure), `precheck_failed`, `unrun`; `prediction` one of `held`, `failed`, `mixed`, `none`. A new kind of chart is a new widget
 type, which the page draws by its own renderer.
 

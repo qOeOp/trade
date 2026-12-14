@@ -6,7 +6,7 @@ import time
 import unittest
 
 from live import compare
-from replay import comparison
+from crosscheck import comparison
 from tests.live_loopback.harness import SYMBOL, TERMS, Loopback, needs_redis
 
 

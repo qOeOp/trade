@@ -32,18 +32,17 @@ test("a cell without measures reads Invalid or No run, never Running: an interru
   assert.equal(h.unreadLabel(cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })), "No run");
 });
 
-test("a thick border needs both targets on a segment of three months or more", () => {
-  const targets = line([]).targets;
-  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15), targets), true);
-  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.25), targets), false);
-  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { short: true }), targets), false, "a short segment counts in nothing");
-  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { measures: undefined }), targets), false, "an invalid run has no measures");
+test("the star is report/history.py's own judgment of a segment a verdict reads, never one the page makes", () => {
+  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.15, { meets_targets: true })), true);
+  assert.equal(h.meetsBoth(cell("veto", "2020", 0.35, 0.25, { meets_targets: false })), false);
+  assert.equal(h.meetsBoth(cell("development", "development", 0.35, 0.15)), false, "no verdict reads the development run, whatever it reads");
+  assert.equal(h.meetsBoth(cell("veto", "2021-01", 0.35, 0.15, { whole_year: false, meets_targets: null })), false, "a part year is read in no verdict");
+  assert.equal(h.meetsBoth(null), false);
 });
 
 test("a cut holdout counts in no verdict: no star, and the holdout Sharpe order passes over it (#4171)", () => {
-  const targets = line([]).targets, cut = cell("holdout", "holdout", 0.35, 0.15, { cut: true });
-  assert.equal(h.meetsBoth(cut, targets), false, "the market ended before the planned holdout: read in no verdict");
-  assert.equal(h.meetsBoth({ ...cut, cut: false }, targets), true);
+  const cut = cell("holdout", "holdout", 0.35, 0.15, { cut: true });
+  assert.equal(h.meetsBoth(cut), false, "the market ended before the planned holdout: read in no verdict");
   assert.deepEqual([cut, { ...cut, short: true }, { ...cut, cut: false }, cell("veto", "2020")].map(h.counted), [false, false, true, true]);
   const held = (run, sharpe, extra) => row(run, [cell("holdout", "holdout", 0.1, 0.1, { ...extra, measures: { annual_return: 0.1, mark_max_drawdown: 0.1,
     sharpe_365: sharpe, cycles: 3, plan_win_rate: 0.5 } })]);

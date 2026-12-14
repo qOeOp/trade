@@ -1,8 +1,8 @@
 """If this fails, a paper comparison misreports a run: a trade the replay also made shows as a difference, a
 live gap or a live bar that differs from the archive is not named as the cause, the journal's warm-up is not the
 run's, the replay is not the run's own (interval, warm-up start, leverage, starting balance), or the replay's equity
-is read at another moment than the paper snapshot it is set against. The comparison itself is replay.comparison's
-(tests/replay)."""
+is read at another moment than the paper snapshot it is set against. The comparison itself is crosscheck.comparison's
+(tests/crosscheck)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import unittest
 
 from paper import compare
 from registration import seams as registration_seams
-from replay import comparison as shared, equity, rerun
+from crosscheck import comparison as shared, equity, rerun
 from tests.helpers import refused
 
 
@@ -58,7 +58,7 @@ def journal(events: list[dict], minutes: int, skip: tuple[int, ...] = (), closes
 
 
 def record(lines: list[dict], settled: list[dict], **parts) -> dict:
-    """The run record `paper compare` builds from a journal (replay.comparison.run_record, paper.compare.parts)."""
+    """The run record `paper compare` builds from a journal (crosscheck.comparison.run_record, paper.compare.parts)."""
     return shared.run_record(lines, **compare.parts(lines, settled, **parts))
 
 
@@ -333,7 +333,7 @@ class InputTests(unittest.TestCase):
 
         overlay = mock.Mock(return_value=({}, {"data_source": "rest"}))
         with tempfile.TemporaryDirectory() as name, \
-                mock.patch("replay.preliminary.overlay", overlay), \
+                mock.patch("crosscheck.preliminary.overlay", overlay), \
                 registration_seams.use(resolve_runtime=lambda ref: {"image_ref": ref},
                                        declared_warmup=lambda identity, source, entry_class: {
                                            "1-MINUTE": 0, "4-HOUR": 1, "1-HOUR": 1, "1-DAY": 1}), \

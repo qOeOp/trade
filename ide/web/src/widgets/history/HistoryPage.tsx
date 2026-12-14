@@ -59,8 +59,8 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
   );
 }
 
-/** One heatmap cell: the chosen metric in its own colour, a star when the segment meets both of
- *  the line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
+/** One heatmap cell: the chosen metric in its own colour, a star when a segment the verdict reads meets
+ *  both of the line's targets, grey when it is too short to count, muted when no verdict reads it (a cut holdout), and words
  *  when there is nothing to read. */
 function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: HistoryCell | null; row: HistoryRow; column: Column; line: HistoryLine; metric: Metric; shortDays: number; picked: Picked }) {
   const base = "h-7 min-w-[4.75rem] px-1.5 text-center tabular-nums";
@@ -73,7 +73,7 @@ function Cell({ cell, row, column, line, metric, shortDays, picked }: { cell: Hi
     <td className="p-0.5">
       <Tip content={tip(cell, row, column, shortDays)}>
         <HistoryTile step={quiet ? null : metricStep(metric, m!)} quiet={quiet} short={cell.short}
-                     meets={meetsBoth(cell, line.targets)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
+                     meets={meetsBoth(cell)} partial={cell.kind === "veto" && !cell.whole_year && !cell.short}
                      picked={version !== null && picked.version === version && picked.trial === cell.trial_id} label={`Show trial ${cell.trial_id} in Details`}
                      onPick={version === null ? undefined : () => { openTrial(line.line, version, cell.trial_id); showToolWindow("inspector", "right"); }}>{text}</HistoryTile>
       </Tip>
@@ -188,7 +188,7 @@ export function HistoryPage() {
               <input type="checkbox" checked={all} disabled={only !== "all"} onChange={(e) => setAll(e.target.checked)} />Rows with no edge</label></Tip>
           <DropdownChoice<Metric> name="Show" label="Show" options={METRICS} value={metric} onChange={setMetric} />
           <DropdownChoice<Order> name="Order" label="Order" options={ORDERS} value={order} onChange={setOrder} />
-          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: the segment meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
+          <InfoTip label="How to read it" text={`Colour: ${colourWords(metric)} · star: a segment a verdict reads (a whole veto year, the holdout) that meets both targets${history ? ` · grey: under ${history.short_days} days, not counted (a whole veto year: drawdown alone)` : ""} · muted: a holdout cut short by the market, not counted · hatched: part of a year. `
             + "The verdict reads the veto years and the holdout apart; it tests, it does not validate, and picking by it is a choice among the participants."} />
         </span>
       </div>

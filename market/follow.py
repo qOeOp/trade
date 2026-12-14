@@ -37,7 +37,7 @@ RETRY = frozenset({"ARCHIVE_NOT_PUBLISHED", "CONCURRENT_IMPORT", "MARKET_UNREACH
                    "SOURCE_UNREACHABLE", "CHECKSUM_MISMATCH"})
 # Refusals about the whole market: everything stops until the service restarts.
 WHOLE_MARKET = frozenset({"DATA_TESTS_FAILED"})
-# Any other refusal, coded or not (SOURCE_SHAPE, SCALE_LOSS, TERMS_UNKNOWN, a full disk, ...), stops its contract's
+# Any other refusal, coded or not (SOURCE_SHAPE, SCALE_LOSS, a full disk, ...), stops its contract's
 # kind; for bars that is the kind. MONTH_EXISTS is a concurrent manual import that took the month, except for bars,
 # where it is a stored month the sources now contradict.
 

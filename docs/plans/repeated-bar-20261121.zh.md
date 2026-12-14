@@ -1,6 +1,6 @@
 # 重复或修订的收盘 K 线不再交给源码（2026-11-21）
 
-来源：[0.5.0 重判](rejudge-0.5-20261121.zh.md) C-067；审计 [T-15](doctor/2026-11-14-pre-production-audit.zh.md)（回环 `s10_dup_live`）；doctor 20261121-40。
+来源：[0.5.0 重判](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/rejudge-0.5-20261121.zh.md) C-067；审计 [T-15](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/doctor/2026-11-14-pre-production-audit.zh.md)（回环 `s10_dup_live`）；doctor 20261121-40。
 
 ## 问题
 

@@ -65,7 +65,7 @@ def warmup_digest(history_rows: list) -> dict:
 
 
 class MarketRows:
-    """The market rows a run records for replay.comparison, one format for Paper's journal and Live's evidence pack.
+    """The market rows a run records for crosscheck.comparison, one format for Paper's journal and Live's evidence pack.
     `write(kind, **fields)` appends one row; the writer stamps its `wall_ns`.
 
     - ``bar``: a one-minute bar (MINUTE_BAR) as it arrived; a longer period's kline is not recorded.
