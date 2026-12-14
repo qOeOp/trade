@@ -26,7 +26,7 @@
 | 同一合约上多笔持仓、多空同时持有、多空同时挂单 | 不支持。四处限制，用户 2026-11-11 授权取消，见第 4 节：<br>1. 共用订单规则：策略在该合约上有持仓或未结订单就不能入场。<br>2. Live 每次入场要求整个账户无持仓无挂单。<br>3. Live 一次只允许一笔待处理的入场，第二笔会让运行停止。<br>4. skill 要求一个合约同时最多一个计划、一个持仓。 | 1. `engine/order_rules.py:87`<br>2. `engine/live_commands.py:123-126`<br>3. `engine/live_source.py:86-87`<br>4. `strategy-authoring.md:150-152` |
 | 跨合约多腿（例如 BTC 多、ETH 空） | 没有协调手段。每个实例的策略 ID 按合约分开，构造参数只给自己的合约。研究 skill 把配对列为"研究方向而不是已收录模板"，并说明"每个合约一个实例不等于两腿协调" | `.agents/skills/research-round/references/template.md:23-35` |
 | 实例给别的合约下单 | 订单规则和审计都放行，Live 拒绝（2026-11-13 实测，见 5.1） | `engine/order_rules.py:56-96`，`engine/audit.py` 的 `ENTRY_SCOPE_INVALID` |
-| 以别的线的候选为父 | 支持。新 schema 里候选不属于任何线，父可以是任何已发布候选 | [新 schema 3.4](new-ledger-schema-20261110.zh.md)，`hypothesis.md:30` |
+| 以别的线的候选为父 | 支持。新 schema 里候选不属于任何线，父可以是任何已发布候选 | [新 schema 3.4](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/new-ledger-schema-20261110.zh.md)，`hypothesis.md:30` |
 | 和本线对照比较 | 两边的镜像、配置（含窗口、标的、账户）和输入内容都要相同，否则 `COMPARABILITY_MISMATCH`。对照必须是已通过的研究或验证运行 | `registration/comparability.py:68-77` |
 | 借用其他线的想法 | skill 允许：换方法时可以借用其他线测过的假设，把不同机制的部件重新组合；从别的版本合并的规则作为一次改动登记 | `feedback.md:45-46`，`strategy-authoring.md:155-157` |
 | 职责目录里的多腿 | 有：D1 单腿／多腿、D2 对冲、B3 信号组合、E2 组合暴露 | `.agents/skills/research-round/references/duty-directory.md` |

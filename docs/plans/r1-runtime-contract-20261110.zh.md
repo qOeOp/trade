@@ -174,7 +174,7 @@ Live 开始时要求账户为空、只跑一个策略，所以两种口径在 Li
 | 研究审计（`engine/audit.py:296-356`） | 已接受、未结束、有未成交量的止损都算，已触发的也算（`OrderTriggered` 是被动事件，`:41`） | 从事件重建订单状态后调用同一判定：已触发的止损不再算覆盖。这是收紧，见 A5 |
 
 允许时长：回放审计和 Paper 都是 60 秒。Live 是 60 秒加 30 秒检测延迟（具名常量）。 〔现状：已做，`ALLOWANCE_NS`（60 秒）与 `LIVE_DETECTION_NS`（30 秒）两个具名常量（`engine/protection.py:20-21`）〕
-Live 多出的 30 秒有真实执行上的原因：经 REST 接受的止损没有 WebSocket 事件，原生要靠 10 秒一次的未结订单检查才看到。 〔现状：理由一句已被证否：经 REST 接受的止损没有 WebSocket 事件的说法与锁定的 rc7 币安适配器不一致，适配器对 `ALGO_UPDATE` 状态 New 发 `OrderAccepted`（`crates/adapters/binance/src/futures/websocket/streams/dispatch.rs`）；审计的回环探针里两种情形都在 30 秒容忍内确认，保护判断不受影响，见 `docs/plans/doctor/2026-11-14-pre-production-audit.zh.md` 核实卡 O-09。真实 Binance 推不推 NEW 没有读数。30 秒这个常量保留〕
+Live 多出的 30 秒有真实执行上的原因：经 REST 接受的止损没有 WebSocket 事件，原生要靠 10 秒一次的未结订单检查才看到。 〔现状：理由一句已被证否：经 REST 接受的止损没有 WebSocket 事件的说法与锁定的 rc7 币安适配器不一致，适配器对 `ALGO_UPDATE` 状态 New 发 `OrderAccepted`（`crates/adapters/binance/src/futures/websocket/streams/dispatch.rs`）；审计的回环探针里两种情形都在 30 秒容忍内确认，保护判断不受影响，见 [`docs/plans/doctor/2026-11-14-pre-production-audit.zh.md`](https://github.com/qOeOp/trade/blob/74073c2c176f541117345b86e1c69727d074479c/docs/plans/doctor/2026-11-14-pre-production-audit.zh.md) 核实卡 O-09。真实 Binance 推不推 NEW 没有读数。30 秒这个常量保留〕
 
 ## 8. 分配、频率和停止
 
