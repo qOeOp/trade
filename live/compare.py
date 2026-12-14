@@ -259,7 +259,10 @@ def journal(pack: Mapping, start: int) -> list[dict]:
     return lines
 
 
-GATE_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "account_mode", "foreign", "bars_missing"})
+# The reasons engine.live_connection closes the entry gate for, withdrawing working entries (close_entries;
+# live.views.GATE_REASONS adds those a gate event can name besides).
+WITHDRAWING_REASONS = frozenset({"disconnected", "unverified", "unknown_orders", "account_mode", "foreign",
+                                 "bars_missing"})
 
 
 def gate(events: list[dict]) -> dict:
@@ -272,7 +275,7 @@ def gate(events: list[dict]) -> dict:
     return {"released": [row["client_order_id"] for row in events if row.get("event") == "entry_released"],
             "denied": [row["client_order_id"] for row in events if row.get("event") == "entry_denied"],
             "withdrawn": [row["client_order_id"] for row in events if row.get("event") == "entry_cancel_requested"
-                          and row.get("reason") in GATE_REASONS]
+                          and row.get("reason") in WITHDRAWING_REASONS]
             + [row["client_order_id"] for row in events if row.get("event") == "entry_held"
                and row["client_order_id"] not in ended],
             "refused": [row["ts_init"] for row in events if row.get("event") == "entry_refused"

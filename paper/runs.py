@@ -67,9 +67,9 @@ CRASH_RESTARTS, CRASH_WINDOW = 3, 3600  # resume: recovery attempts of one sourc
 
 
 def _docker(*argv: str, timeout: float = DOCKER_SECONDS) -> subprocess.CompletedProcess:
-    env = {name: os.environ[name] for name in container.DOCKER_ENV if name in os.environ}
     try:
-        return subprocess.run(["docker", *argv], capture_output=True, check=False, timeout=timeout, env=env)
+        return subprocess.run(["docker", *argv], capture_output=True, check=False, timeout=timeout,
+                              env=container.docker_env())
     except subprocess.TimeoutExpired as exc:
         raise refuse("RUNTIME_UNAVAILABLE", f"docker {argv[0]} did not finish within {timeout:g} s",
                      missing=("docker",)) from exc
