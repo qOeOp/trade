@@ -7,7 +7,7 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 
 | Module | Holds |
 |---|---|
-| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade`, `metrics` (open interest and long/short ratios) and Binance's own `kline`; market days, reads, writes, the import lock |
+| `files.py` | the market directory and its tables: `instrument` terms (with their classification), 1-minute LAST and MARK `bar`, `funding`, `universe_month`, complete `agg_trade` (and the raw trades `agg_trade_fill` that fill its exchange-level breaks), `metrics` (open interest and long/short ratios) and Binance's own `kline`; market days, reads, writes, the import lock |
 | `sources.py` | data.binance.vision archives (each checked against its `.CHECKSUM`) and listings, public REST klines, funding and exchangeInfo, in the standard library alone (Paper and Live read funding and marks through it) |
 | `series.py` | klines as Arrow tables, stitching one series of any interval (monthly, daily, REST), missing intervals, bars derived from minutes |
 | `instrument.py` | the terms snapshot of a market day and the engine instrument built from it |
@@ -20,7 +20,9 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `coverage.py` | per-contract coverage facts at a market day (`coverage_facts`, `metrics_facts`, `diagnose_coverage`) |
 | `read.py` | BTC and equal-weight daily returns of the universe members the directory holds, for the report (`daily_returns`); one contract's stored bars and funding at a market day for source reviewers (`stored_bars`); a market day's universe months and latest complete day (`freshness`) |
 | `quotes.py` | best bid/ask inferred from the stored aggTrades under `RULE` when an export writes quotes (`states`), and the checks it applies (`derive`) |
-| `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, one file per contract month, several contracts of a month written at once |
+| `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, the days of a contract month and the breaks they accept |
+| `tradeimport.py` | `import_month` of complete aggTrades: one file per contract month, several contracts of a month written at once, a day's break filled (`gapfill.py`) before its month is written |
+| `gapfill.py` | a day's exchange-level aggTrades break filled from its raw trades archive (`day_fill`): the break's range, the fill rows, the coverage and quote identity checks |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
 | `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
 
@@ -134,13 +136,34 @@ The eve is validated for source continuity and the same complete-field/codec che
 Missing, duplicate or non-contiguous
 agg IDs, within a batch or across batches/days/eve, remain `SEQUENCE_GAP`, except that an ID Binance repeats
 for a distinct later trade (a later time and raw trade IDs after the previous row's) is imported as both
-rows, which the primary key already tells apart; no alternate archive source
-or repair is attempted. The first published day may start without an eve only when no earlier stored
+rows, which the primary key already tells apart, and except a break Binance's raw trades archive of that day fills
+(`market/gapfill.py`, `market/tradeimport.py`, below). The first published day may start without an eve only when no earlier stored
 complete trades exist. Current months stop at the last closed UTC day and cannot later be extended;
 any stored row in the contract month is `MONTH_EXISTS`.
 
+Binance's aggTrades archives break their id sequence on a few days, and no new download mends them (BTCUSDT and
+ETHUSDT 2020-04, 2021-02, 2021-05, 2022-09; SOLUSDT the last three). At such a day the import fetches the day's raw
+`trades` archive (checksum-verified) and fills the break from it. The break's range is set by the data: from the
+break, the neighbouring aggregates whose trade-ID chain is broken (`first_trade_id` not the previous `last_trade_id`
+plus one), between the last trade ID of the intact aggregate before them and the first of the intact one after. The
+fill rows are the raw trades in that range no aggregate covers; no aggregate is made up (Binance aggregates by taker
+order, which the raw trades do not carry). They are stored in `agg_trade_fill` (symbol, transact_time, trade_id,
+price, quantity, is_buyer_maker; one file per contract and month, placed before the month's `agg_trade` file), and
+`agg_trade` keeps the archive as it is. The fill is accepted only when both checks pass, else the month stays
+`SEQUENCE_GAP` as before, the message naming the check: the longest run of consecutive trade IDs the raw archive
+lacks inside the fill is no longer than the longest it lacks elsewhere that day (none elsewhere admits none inside),
+and the quotes inferred from the aggregates with the fill rows in their trade-ID place, less the single-trade
+aggregates whose trade the raw archive lacks, equal those inferred from the raw trades alone over the whole day,
+bid and ask change by change (the import result counts the timestamps that differ). A break against the day before,
+or a run of chain-broken aggregates reaching the day's first or last aggregate, is not filled. Every accepted break
+has fill rows between its two aggregates, and every fill row lies inside a break and inside no aggregate; a read
+refuses a day that breaks either. A filled month appears at every later market day, those of sealed runs included
+(a market day filters rows by time, not by when they were imported), and warms the next month's quote inference
+through its last day: a run whose window touches the filled month or the month after it may not reproduce.
+
 A quote-execution export infers its quotes from this table (Quotes, below); it exports the rows themselves only on
-request (`--trade-ticks`), one TradeTick per stored row; a bars export without that flag does not read it.
+request (`--trade-ticks`), one TradeTick per stored row and per fill row (its trade ID `t` and the raw trade ID, in
+its trade-ID place); a bars export without that flag does not read it.
 The independent review of its fields and encoding is in
 [the phase-one record](../docs/plans/aggtrades-source-import.zh.md).
 
@@ -180,7 +203,8 @@ and empty ratios, the five-minute rows the stored days lack and the days it does
 
 Binance no longer publishes best bid/ask archives (bookTicker ended in 2024-04), and the native backtest's
 liquidation reads cached quotes only. A quote-execution export therefore writes best bid/ask **inferred** from the
-stored complete `aggTrades` (the market stores no quotes: they are computed at use) under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v2`): the rule
+stored complete `aggTrades` (the market stores no quotes: they are computed at use) under one declared rule, `quotes.RULE` (`binance-aggtrades-bbo-v3`, which reads a day's fill rows in their
+trade-ID place among its aggregates): the rule
 reads a trade whose buyer is the maker as a sell into the best bid and takes its price as the inferred
 bid, and a buyer-taker trade as a lift of the best ask; each side is carried forward until it trades
 again; a stale side that crosses the
@@ -207,7 +231,8 @@ prices sit on, then the greatest common divisor of it and those prices. The tent
 grid: orders resting from before a change and prints off any grid. The `agg_trade_id` sequence must be contiguous
 within the day and continue the day before
 (`SEQUENCE_GAP`; an ID Binance repeats for a distinct later trade, one whose raw trade IDs follow the
-previous trade's, is a trade of its own and feeds the inference), and times must not go backwards. A contract
+previous trade's, is a trade of its own and feeds the inference; a break is accepted only where the day's fill rows
+lie between its two aggregates, and they feed the inference in their trade-ID place), and times must not go backwards. A contract
 with sparse trades may carry old inferred sides; trade gaps and activity are diagnostics, not an admission
 threshold. Validate suitability for each contract,
 period and intended liquidation use against observed BBO and matched native replay evidence;
@@ -316,8 +341,8 @@ host while the command waits for the next one.
 Refusals are sorted by what fixes them:
 - **Next round:** an archive not out yet, a lock another import holds, a concurrent writer, an
   unreadable directory, an empty market, the network, a checksum out of step.
-- **Skip the month:** an aggTrades sequence gap inside an aggTrades month, once the month has been
-  downloaded again; the next month is imported. A gap on the eve stops the contract's kind instead.
+- **Skip the month:** an aggTrades sequence gap inside an aggTrades month that the raw trades archive does not
+  fill, once the month has been downloaded again; the next month is imported. A gap on the eve stops the contract's kind instead.
 - **Until the process restarts:** any refusal of bars stops bars; other content refusals and uncoded errors stop the
   contract's kind; a refusal about the whole directory stops everything.
 

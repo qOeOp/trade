@@ -2,7 +2,7 @@
 financial data in plain Parquet files whose paths say what they hold.
 
     <root>/<table>/<YYYY-MM>.parquet            bar, funding, universe_month: one month of every contract
-    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, metrics, kline
+    <root>/<table>/<YYYY-MM>/<symbol>.parquet   agg_trade, agg_trade_fill, metrics, kline
     <root>/instrument.parquet                   contract terms, appended to
     <root>/lock                                 the import lock
 
@@ -86,17 +86,23 @@ AGG_TRADE = Table(_schema(
     ("symbol", STRING, False), ("transact_time", INT, False), ("agg_trade_id", INT, False), ("price", INT, False),
     ("quantity", INT, False), ("first_trade_id", INT, False), ("last_trade_id", INT, False),
     ("is_buyer_maker", pa.bool_(), False)), ("symbol", "transact_time", "agg_trade_id"), "transact_time", "contract")
+# The raw trades of Binance's trades archive that fill an exchange-level break in a day's aggTrades (market.gapfill):
+# kept only where the day's agg_trade rows break, placed before that month's agg_trade file.
+AGG_TRADE_FILL = Table(_schema(
+    ("symbol", STRING, False), ("transact_time", INT, False), ("trade_id", INT, False), ("price", INT, False),
+    ("quantity", INT, False), ("is_buyer_maker", pa.bool_(), False)), ("symbol", "transact_time", "trade_id"),
+    "transact_time", "contract")
 METRICS = Table(_schema(
     ("symbol", STRING, False), ("create_time", INT, False), ("sum_open_interest", pa.decimal128(38, 16), False),
     ("count_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
     ("sum_toptrader_long_short_ratio", pa.decimal128(38, 16), True),
     ("count_long_short_ratio", pa.decimal128(38, 16), True)), ("symbol", "create_time"), "create_time", "contract")
 METRICS_VALUES = tuple(METRICS.schema.names[2:])  # sum_open_interest, then the three long/short ratios
-TRADE_SCALE = 8  # agg_trade price and quantity, and the quotes inferred from them at use: integers x 10^8
+TRADE_SCALE = 8  # agg_trade and agg_trade_fill price and quantity, and the quotes inferred from them at use: integers x 10^8
 
 # The tables this code reads and writes; a table with no file reads as empty.
 TABLES = {"instrument": INSTRUMENT, "bar": BAR, "funding": FUNDING, "universe_month": UNIVERSE_MONTH,
-          "agg_trade": AGG_TRADE, "metrics": METRICS, "kline": KLINE}
+          "agg_trade": AGG_TRADE, "agg_trade_fill": AGG_TRADE_FILL, "metrics": METRICS, "kline": KLINE}
 
 
 def _zero(kind):

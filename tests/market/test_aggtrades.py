@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from cli import main
-from market import aggtrades as trades, export, files, sources, store
+from market import aggtrades as trades, export, files, sources, store, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import aggtrades_csv, day_ms, zipped
@@ -260,7 +260,7 @@ class CompleteImportTests(unittest.TestCase):
         self.assertEqual(stored(profile), self.expected)
         self.assertEqual(stored(profile, JAN.isoformat()), [row for row in self.expected if row[1] < START + store.DAY])
         self.assertEqual(trade_files(profile), ['2025-01/BTCUSDT.parquet'])
-        self.assertEqual(refused(trades.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None,
+        self.assertEqual(refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None,
                                  error=Refusal).code, 'MONTH_EXISTS')
 
     def test_late_gap_or_precision_failure_writes_nothing_and_the_import_lock_is_shared(self):
@@ -276,11 +276,11 @@ class CompleteImportTests(unittest.TestCase):
                     rows[1] = (rows[1][0], rows[1][1], '0.000000001', *rows[1][3:])
                 archive(temp, '2025-01-31', rows)
                 with self.subTest(bad=bad):
-                    caught = refused(trades.import_month, profile, JAN, Path(temp), ['BTCUSDT'], log=lambda _: None)
+                    caught = refused(tradeimport.import_month, profile, JAN, Path(temp), ['BTCUSDT'], log=lambda _: None)
                 self.assertEqual(caught.code, code)
             self.assertEqual(trade_files(profile), [])
         with files.lock(files.open_market(profile, 'import')):
-            self.assertEqual(refused(trades.import_month, profile, JAN, self.cache, ['BTCUSDT'],
+            self.assertEqual(refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'],
                                      error=Refusal).code, 'CONCURRENT_IMPORT')
 
     def test_contracts_of_one_month_are_written_at_once_one_file_each_and_a_refusal_keeps_the_others(self):
@@ -295,10 +295,10 @@ class CompleteImportTests(unittest.TestCase):
                         rows[1] = (99, *rows[1][1:])
                     archive(temp, datetime.fromtimestamp(at / 1000, UTC).date().isoformat(), rows, symbol='ETHUSDT')
                 if bad:
-                    caught = refused(trades.import_month, profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'],
+                    caught = refused(tradeimport.import_month, profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'],
                                      log=lambda _: None)
                 else:
-                    imported = trades.import_month(profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
+                    imported = tradeimport.import_month(profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
             held = Counter(row[0] for row in stored(profile))
             if bad:
                 self.assertEqual(caught.code, 'SEQUENCE_GAP')
@@ -312,13 +312,13 @@ class CompleteImportTests(unittest.TestCase):
 
     def test_a_contract_already_holding_the_month_refuses_alone(self):
         profile = self.market()
-        trades.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)
+        tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)
         with tempfile.TemporaryDirectory() as temp:
             shutil.copytree(self.cache, temp, dirs_exist_ok=True)
             for index, at in enumerate(range(START - store.DAY, day_ms(date(2025, 2, 1)), store.DAY)):
                 archive(temp, datetime.fromtimestamp(at / 1000, UTC).date().isoformat(), source_rows(at, 1 + index * 2),
                         symbol='ETHUSDT')
-            caught = refused(trades.import_month, profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
+            caught = refused(tradeimport.import_month, profile, JAN, Path(temp), ['ETHUSDT', 'BTCUSDT'], log=lambda _: None)
         self.assertEqual(caught.code, 'MONTH_EXISTS')
         self.assertIn('written meanwhile: ETHUSDT', caught.message)
         self.assertEqual(Counter(row[0] for row in stored(profile)), {'BTCUSDT': 62, 'ETHUSDT': 62})
@@ -337,7 +337,7 @@ class StoredTradeExportTests(unittest.TestCase):
     def imported(self, size: str) -> dict:
         """A market with January's trades."""
         profile = bars_market(self.addCleanup, size)
-        trades.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)
+        tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=lambda _: None)
         return profile
 
     def test_export_gives_each_stored_trade_as_an_exact_trade_tick_only_on_request(self):

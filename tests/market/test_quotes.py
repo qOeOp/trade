@@ -14,7 +14,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, coverage, files, instrument, quotes, store, universe
+from market import coverage, files, instrument, quotes, store, tradeimport, universe
 from shared.errors import Refusal
 from tests.market.directory import directory, forged
 from tests.market.exchange import Exchange, day_ms, minutes, serving, two_sided_trades, MINUTE, DAY
@@ -255,7 +255,7 @@ def january(cleanup, cache: Path, eve: bool = True, **trades) -> dict:
         store.import_month(profile, JAN, cache, 1, ["BTCUSDT"], log=lambda line: None)
         if eve:
             eve_file(profile, trades.get("walk", -0.02))
-        aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda line: None)
+        tradeimport.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda line: None)
     forged(profile, "universe_month", FEB, rows={"universe_rule": [universe.RULE], "month": [FEB],
                                                  "symbol": ["BTCUSDT"]})
     return profile

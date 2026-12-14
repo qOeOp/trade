@@ -1,9 +1,9 @@
 """Complete source aggTrades: bounded ZIP/CSV ingestion, exact codec at the trade scale (files.TRADE_SCALE).
 
 A quote-execution export infers best bid/ask from the stored rows (market.quotes.states); bar reads do not read them,
-and a replay exports them as trade ticks only on request (market.export.write_trades). Each ended contract month is
-one data file, written under the import lock and never again; the contracts of one call are written at once, each
-in its own process, and their files placed one after another.
+and a replay exports them as trade ticks only on request (market.export.write_trades). market.tradeimport writes each
+ended contract month as one data file from the days `month_rows` reads, accepting only the breaks a fill from the raw
+trades archive mends (market.gapfill).
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 import io
 from pathlib import Path
-import time
 import zipfile
 import zlib
 
@@ -84,22 +83,31 @@ class _Irregular(Exception):
     """A day `_vectorized` does not take as it is; `batches` reads it again row by row."""
 
 
-def batches(path: Path, symbol: str, day: str, state: State, block: int = BLOCK_BYTES):
+class Every:
+    """The breaks a read accepts when it only looks for them (market.gapfill): all."""
+
+    def __contains__(self, _) -> bool:
+        return True
+
+
+def batches(path: Path, symbol: str, day: str, state: State, block: int = BLOCK_BYTES, accepted=frozenset()):
     """A day's rows as agg_trade record batches, continuing `state` (updated once the whole day is read). Rows
     spelled as the archives spell them are checked and scaled a CSV block at a time (`_vectorized`); at a day it does
     not take as it is, the day is read again row by row (`_exact`), which takes every spelling `scaled` takes and
-    raises the same refusal at the same row. Retains a block, or a batch of rows, and the previous event."""
+    raises the same refusal at the same row. A break of the id sequence is SEQUENCE_GAP unless its (agg_trade_id
+    before, agg_trade_id after) is `accepted` (a filled break, market.gapfill). Retains a block, or a batch of rows,
+    and the previous event."""
     done = 0
     try:
-        for batch in _vectorized(path, symbol, day, state, block):
+        for batch in _vectorized(path, symbol, day, state, block, accepted):
             done += batch.num_rows
             yield batch
     except _Irregular:
-        for rows in _exact(path, symbol, day, state, done):
+        for rows in _exact(path, symbol, day, state, done, accepted=accepted):
             yield record_batch(rows)
 
 
-def _vectorized(path: Path, symbol: str, day: str, state: State, block: int):
+def _vectorized(path: Path, symbol: str, day: str, state: State, block: int, accepted=frozenset()):
     """`_exact`'s checks and scaling column by column, for archives in plain spelling (`INTEGER`, `DECIMAL`, a
     lower- or title-case maker flag); _Irregular at anything else, including a row any check refuses."""
     low = clock.day_ms(date.fromisoformat(day))
@@ -133,11 +141,12 @@ def _vectorized(path: Path, symbol: str, day: str, state: State, block: int):
                     if not pc.all(pc.is_in(makers, value_set=MAKERS)).as_py():
                         raise _Irregular
                     steps, later = np.diff(identity), np.diff(moment)
+                    breaks = np.flatnonzero((steps != 1) & ~((steps == 0) & (later > 0) & (first[1:] > last[:-1])))
                     if (np.any(first > last) or np.any(later < 0) or moment[0] < low or moment[-1] >= low + store.DAY
                             or (last_time is not None and moment[0] < last_time)
-                            or not follows(last_id, last_time, last_trade, int(identity[0]), int(moment[0]),
-                                           int(first[0]))
-                            or np.any((steps != 1) & ~((steps == 0) & (later > 0) & (first[1:] > last[:-1])))):
+                            or (not follows(last_id, last_time, last_trade, int(identity[0]), int(moment[0]),
+                                            int(first[0])) and (last_id, int(identity[0])) not in accepted)
+                            or any((int(identity[at]), int(identity[at + 1])) not in accepted for at in breaks)):
                         raise _Irregular
                     count += batch.num_rows
                     last_id, last_time, last_trade = int(identity[-1]), int(moment[-1]), int(last[-1])
@@ -178,7 +187,7 @@ def _decimals(column: pa.Array) -> pa.Array:
     return found
 
 
-def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int = BATCH_ROWS):
+def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int = BATCH_ROWS, accepted=frozenset()):
     """One CSV row at a time, the rows after the first `skip` in batches of `size`."""
     label = f"{symbol} {day}"
     low = clock.day_ms(date.fromisoformat(day))
@@ -202,7 +211,8 @@ def _exact(path: Path, symbol: str, day: str, state: State, skip: int, size: int
                         raise ValueError("source ID or time is outside signed int64")
                     if first > last or maker not in ("true", "false", "True", "False"):
                         raise ValueError("invalid first/last trade ID or maker flag")
-                    if not follows(previous_id, previous_time, previous_trade, identity, moment, first):
+                    if (not follows(previous_id, previous_time, previous_trade, identity, moment, first)
+                            and (previous_id, identity) not in accepted):
                         raise refuse("SEQUENCE_GAP", f"{label}: aggTrade ids are not contiguous (after agg_trade_id "
                                      f"{previous_id} comes {identity})", missing=(label,))
                     if previous_time is not None and moment < previous_time:
@@ -233,21 +243,6 @@ def record_batch(rows: list[tuple]) -> pa.RecordBatch:
         zip(*rows, strict=True), files.AGG_TRADE.schema, strict=True)], schema=files.AGG_TRADE.schema)
 
 
-def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:
-    """One ended month of each contract in `symbols`, each its own file (store.import_contracts). The contracts are
-    written at once, each in its own worker process (parsing a day's CSV is the work), while this process holds the
-    import lock and places their files in contract order. A contract's refusal leaves the other contracts' files in
-    place; the refusal raised is that of the first refused contract, and its message names the others written."""
-    def run(market: files.Market, scope: list[str], start: int, end: int) -> dict:
-        jobs = [{"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start, "end": end,
-                 "held": bool(files.entries(market, "agg_trade", [symbol], start, end)),
-                 "earlier": store.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
-        return {"codec": CODEC, "per_symbol": store.contract_files(market, jobs, trade_month, len(jobs), log)}
-    # an empty, repeated or malformed list is EMPTY_SYMBOLS
-    return store.import_contracts(profile, month, symbols or [], store.closed_month, run,
-                                  "the market holds no bars yet")
-
-
 def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | None:
     """The archive of the day before the month, which carries the trade sequence into the month; None when it is not
     published, which it may be only when the market holds no earlier file of the contract (not `earlier`)."""
@@ -255,37 +250,27 @@ def eve_archive(cache: Path, symbol: str, start: int, earlier: bool) -> Path | N
     return (sources.fetch_archive if earlier else sources.published)(cache, sources.aggtrades_key(symbol, day))
 
 
-def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State):
+def eve(cache: Path, symbol: str, start: int, earlier: bool, state: State, accepted=frozenset()):
     """`batches` of the day before the month from its archive (`eve_archive`); None when it is not published."""
     path = eve_archive(cache, symbol, start, earlier)
-    return None if path is None else batches(path, symbol, clock.ms_day(start - store.DAY).isoformat(), state)
+    return None if path is None else batches(path, symbol, clock.ms_day(start - store.DAY).isoformat(), state,
+                                             accepted=accepted)
 
 
-def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool):
+def month_rows(cache: Path, symbol: str, start: int, end: int, earlier: bool, fills: dict | None = None):
     """A contract month's daily archives as `batches` rows, each fetched into `cache` or read from it, after the eve
-    (`eve`); without it the sequence starts on the first day."""
+    (`eve`); without it the sequence starts on the first day. `fills` ({day: gapfill.Fill}) names the breaks each day
+    accepts."""
+    fills = fills or {}
+
+    def accepted(moment: int) -> frozenset:
+        found = fills.get(clock.ms_day(moment).isoformat())
+        return found.breaks if found is not None else frozenset()
+
     state = State()
-    for _ in eve(cache, symbol, start, earlier, state) or ():
+    for _ in eve(cache, symbol, start, earlier, state, accepted(start - store.DAY)) or ():
         pass
     for moment in range(start, end, store.DAY):
         day = clock.ms_day(moment).isoformat()
-        yield from batches(sources.fetch_archive(cache, sources.aggtrades_key(symbol, day)), symbol, day, state)
-
-
-def trade_month(job: dict) -> dict:
-    """One contract month as one file (in a worker process): {written, result}."""
-    started = time.monotonic()
-    symbol, cache, start, end = job["symbol"], Path(job["cache"]), job["start"], job["end"]
-    if job["held"]:  # this contract only: the others of the call go on
-        raise refuse("MONTH_EXISTS", f"the market already holds {clock.ms_day(start):%Y-%m} aggTrades of {symbol}",
-                     missing=(f"{clock.ms_day(start):%Y-%m}",))
-    total = 0
-
-    def rows():
-        nonlocal total
-        for found in month_rows(cache, symbol, start, end, job["earlier"]):
-            total += found.num_rows
-            yield found
-
-    written = files.write_file(store.worker_market(job), "agg_trade", clock.ms_day(start), symbol, rows())
-    return {"written": written, "result": {"rows": total, "seconds": round(time.monotonic() - started, 1)}}
+        yield from batches(sources.fetch_archive(cache, sources.aggtrades_key(symbol, day)), symbol, day, state,
+                           accepted=accepted(moment))
