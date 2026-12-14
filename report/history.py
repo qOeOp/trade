@@ -183,12 +183,9 @@ def _passes(measures: dict, targets: dict) -> bool:
     return measures["annual_return"] >= targets["annual_return"] and measures["mark_max_drawdown"] <= targets["max_drawdown"]
 
 
-def _judge(cell: dict, targets: dict | None, judged: bool) -> None:
-    """Mark the cell a verdict reads (a whole veto year that is not `short`, the countable holdout) with whether it
-    meets both targets on its own (`meets_targets`, the History page's star): None without targets or a reading, and
-    on any other cell, since no verdict reads it as a segment of its own."""
-    cell["meets_targets"] = (_passes(cell["measures"], targets)
-                             if judged and targets is not None and _read(cell["measures"]) else None)
+def _meets(measures: dict | None, targets: dict | None) -> bool | None:
+    """A segment's own verdict on both targets (a cell's `meets_targets`, the History page's star); None without either."""
+    return _passes(measures, targets) if measures is not None and targets is not None and _read(measures) else None
 
 
 def _read(measures: dict | None, short: bool = False) -> bool:
@@ -214,7 +211,7 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
             part[cell["label"]] = part.get(cell["label"], False) or cell["status"] == "passed"
     read = [cell for cell in years.values() if cell.get("measures") is not None]
     for cell in read:
-        _judge(cell, targets, not cell["short"])
+        cell["meets_targets"] = None if cell["short"] else _meets(cell["measures"], targets)
     annual = [cell["measures"]["annual_return"] for cell in read
               if not cell["short"] and cell["measures"]["annual_return"] is not None]
     drawdown = [cell["measures"]["mark_max_drawdown"] for cell in read if cell["measures"]["mark_max_drawdown"] is not None]
@@ -245,14 +242,12 @@ def _countable(cell: dict) -> bool:
 def _holdout(cells: list[dict], targets: dict | None) -> tuple[dict, list[str]]:
     """The holdout's readings and verdict, and `holdout` when the verdict lacks them: no passed holdout run of
     SHORT_DAYS or more that is not cut (_countable), or one without one of the two readings."""
-    judged = next((cell for cell in cells if _countable(cell) and "measures" in cell), None)
-    measures = judged["measures"] if judged else None
-    if judged:
-        _judge(judged, targets, True)
+    judged = next((cell for cell in cells if _countable(cell) and "measures" in cell), {})
+    measures = judged.get("measures")
     found = {"annual_return": measures["annual_return"] if measures else None,
-             "mark_max_drawdown": measures["mark_max_drawdown"] if measures else None}
-    found["meets_targets"] = (_passes(measures, targets)
-                              if measures is not None and _read(measures) and targets is not None else None)
+             "mark_max_drawdown": measures["mark_max_drawdown"] if measures else None,
+             "meets_targets": _meets(measures, targets)}
+    judged["meets_targets"] = found["meets_targets"]
     return found, [] if _read(measures) else ["holdout"]
 
 
