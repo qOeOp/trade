@@ -755,8 +755,8 @@ def worker_market(job: dict) -> files.Market:
 
 
 def contract_files(market: files.Market, jobs: list[dict], write, workers: int, log) -> dict[str, dict]:
-    """{symbol: result} of each job's file written by `write(job)` -> {written, result}, in a process pool when there
-    are several, and placed in job order. A refused contract leaves the other contracts' files; the refusal raised is
+    """{symbol: result} of each job's file written by `write(job)` -> {written, result} (and `first`, files placed
+    before it), in a process pool when there are several, and placed in job order. A refused contract leaves the other contracts' files; the refusal raised is
     the first contract's, naming the contracts placed."""
     done: dict[str, dict] = {}
     failed: tuple[str, BaseException] | None = None
@@ -766,7 +766,7 @@ def contract_files(market: files.Market, jobs: list[dict], write, workers: int, 
         for index, job in enumerate(jobs):
             try:
                 found = futures[index].result() if futures is not None else write(job)
-                files.place(market, [found["written"]])
+                files.place(market, [*found.get("first", ()), found["written"]])
             except Exception as exc:  # the other contracts go on; raised below
                 failed = failed or (job["symbol"], exc)
                 continue

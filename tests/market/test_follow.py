@@ -16,6 +16,7 @@ from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
 from tests.market.exchange import Exchange, day_ms, serving, two_sided_trades
 from tests.market.test_aggtrades import archive
+from tests.market.test_gapfill import raw_archive
 from tests.market.test_metrics import JAN, START, day_text, line, put
 from tests.helpers import refused
 
@@ -321,13 +322,13 @@ class EvictTests(unittest.TestCase):
         spent = self.cached(
             trades("BTCUSDT", "2025-01-01"), trades("BTCUSDT", "2025-01-30"),
             trades("BTCUSDT", "2025-01-31"),  # January's last day: February, its next import, is held
-            trades("BTCUSDT", "2025-02-10"),
+            trades("BTCUSDT", "2025-02-10"), sources.trades_key("BTCUSDT", "2025-02-10"),  # and its raw trades
             sources.metrics_key("BTCUSDT", "2025-01-05"),
             bars("klines", "2025-01"), bars("markPriceKlines", "2025-01"), bars("fundingRate", "2025-01"),
             bars("klines", "2025-01-31"), f"{sources.UM}/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip")
         kept = self.cached(
             trades("BTCUSDT", "2025-02-28"),  # the eve of March, not yet imported
-            trades("BTCUSDT", "2025-03-01"),  # an open or hole month
+            trades("BTCUSDT", "2025-03-01"), sources.trades_key("BTCUSDT", "2025-03-01"),  # an open or hole month
             trades("ETHUSDT", "2025-01-01"),  # a contract holding nothing
             sources.metrics_key("BTCUSDT", "2025-01-06"),  # a day not held
             bars("klines", "2025-02"), bars("klines", "2025-02-27"),  # the bars' latest month: read again
@@ -812,9 +813,10 @@ class MonthlyImportTests(unittest.TestCase):
         offline.start()
         self.addCleanup(offline.stop)
 
-    def market(self, gap_on: date | None = None):
+    def market(self, gap_on: date | None = None, filled: bool = False):
         """A market holding January's bars and aggTrades of BTCUSDT, and a cache holding every daily
-        aggTrades archive from 2024-12-31 through March (a gap on `gap_on`)."""
+        aggTrades archive from 2024-12-31 through March (a gap on `gap_on`, with that day's raw trades archive, which
+        holds the trade the gap lacks when `filled`)."""
         import numpy as np
         name = self._testMethodName.removeprefix("test_")[:40]
         profile = directory(self.addCleanup)
@@ -832,6 +834,8 @@ class MonthlyImportTests(unittest.TestCase):
             rows = two_sided_trades(moment, moment + 3 * 60_000, identity)  # six trades a day, ids contiguous
             identity += len(rows)
             if day == gap_on:
+                raw_archive(cache, day.isoformat(), [(row[0], row[1], row[2], row[5], row[6]) for row in rows
+                                                     if filled or row is not rows[3]])
                 rows = rows[:3] + rows[4:]
             archive(cache, day.isoformat(), rows)
         aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
@@ -865,3 +869,12 @@ class MonthlyImportTests(unittest.TestCase):
         # Read through outside the lock, the gap month is unsound and the month after it sound.
         self.assertEqual((follow._sound(cache, "BTCUSDT", FEB, True), follow._sound(cache, "BTCUSDT", MAR, True)),
                          (False, True))
+
+    def test_a_month_whose_gap_the_raw_trades_fill_is_imported_with_its_fill(self):
+        profile, cache = self.market(gap_on=date(2025, 2, 10), filled=True)
+        memory = follow.Memory()
+        self.assertTrue(follow._sound(cache, "BTCUSDT", FEB, True))
+        follow._monthly("trades", profile, JAN, ["BTCUSDT"], cache, memory, APR, lambda _: None, entries("BTCUSDT"))
+        self.assertEqual((memory.skipped, memory.stopped), ({}, {}))
+        self.assertEqual(follow._held(profile, "trades", ["BTCUSDT"])["BTCUSDT"], {JAN, FEB, MAR})
+        self.assertEqual(len(read(profile, "agg_trade_fill")), 1)

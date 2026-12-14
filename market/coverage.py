@@ -336,7 +336,8 @@ def _held(market: files.Market, market_day: str, table: str, symbol: str, start_
 
 def _trades(market: files.Market, market_day: str, symbol: str, start_ms: int, end_ms: int) -> dict:
     """`trades`, the contract's complete aggregate trades (`_held`), and `quotes`, the best bid/ask an export infers
-    from them (market.quotes): the rule and the months and uncovered parts of those trades."""
+    from them (market.quotes): the rule and the months and uncovered parts of those trades. A month whose breaks the
+    raw trades filled (agg_trade_fill) holds its agg_trade file, so it counts as held."""
     trades = _held(market, market_day, "agg_trade", symbol, start_ms, end_ms)
     return {"quotes": {"rule": quotes.RULE, "months": [{"month": item["month"]} for item in trades["months"]],
                        "uncovered_intervals_ms": trades["uncovered_intervals_ms"]}, "trades": trades}

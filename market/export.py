@@ -386,9 +386,10 @@ def quote_rows(market: files.Market, market_day: str, symbol: str, tick: str, lo
 
 def write_trades(catalog, instrument_id, rows, price_precision: int, size_precision: int) -> int:
     """market.write_trades: one TradeTick per stored aggregate trade (`rows` yields (ts_ms, agg_trade_id, price,
-    quantity, is_buyer_maker) integer batches in (time, ID) order): the price and quantity exact at the
-    instrument's precisions, the aggressor SELL when the buyer made the market (else BUY), the aggregate trade ID
-    as the trade ID. A file never straddles a millisecond or a UTC month."""
+    quantity, is_buyer_maker) integer batches in time order): the price and quantity exact at the instrument's
+    precisions, the aggressor SELL when the buyer made the market (else BUY), the aggregate trade ID as the trade ID;
+    a fill row (agg_trade_fill: a raw trade, its ID given negated) has `t` and its raw trade ID, which no aggregate
+    trade ID can be. A file never straddles a millisecond or a UTC month."""
     from nautilus_trader.model import AggressorSide, Price, Quantity, TradeId, TradeTick
     factor = 10 ** (NAUTILUS_SCALE - files.TRADE_SCALE)
     written, last, previous = 0, None, None
@@ -398,7 +399,8 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
         nonlocal written
         ticks = [TradeTick(instrument_id, Price.from_raw(int(price) * factor, price_precision),
                            Quantity.from_raw(int(quantity) * factor, size_precision),
-                           AggressorSide.SELL if maker else AggressorSide.BUY, TradeId(str(int(trade_id))),
+                           AggressorSide.SELL if maker else AggressorSide.BUY,
+                           TradeId(str(trade_id) if trade_id >= 0 else f"t{-trade_id}"),
                            int(ts) * 1_000_000, int(ts) * 1_000_000)
                  for ts, trade_id, price, quantity, maker in part.tolist()]
         catalog.write_trade_ticks(ticks)
@@ -438,13 +440,38 @@ def write_trades(catalog, instrument_id, rows, price_precision: int, size_precis
     return written
 
 
+TRADE_ROW = ("transact_time", "agg_trade_id", "price", "quantity", "is_buyer_maker")
+
+
 def trade_rows(market: files.Market, market_day: str, symbol: str, low_ms: int, high_ms: int | None, end_ms: int):
     """The stored aggregate trades of [low_ms, min(high_ms, end_ms)) at `market_day`, streamed as (ts, agg_trade_id,
-    price, quantity, is_buyer_maker) batches in (time, ID) order. A month without an agg_trade file exports no
-    trade; the runner refuses the months (TRADES_MISSING)."""
+    price, quantity, is_buyer_maker) batches in (time, ID) order; a day holding fill rows (agg_trade_fill) is read
+    whole with them in their trade-id place (quotes.merged: a fill row's ID negated, its time never before the
+    aggregate's before it). A month without an agg_trade file exports no trade; the runner refuses the months
+    (TRADES_MISSING)."""
     stop = end_ms if high_ms is None else min(end_ms, high_ms)
-    yield from _rows(market, market_day, "agg_trade", symbol, low_ms, stop,
-                     ("transact_time", "agg_trade_id", "price", "quantity", "is_buyer_maker"))
+    held = {entry.start_ms for entry in files.entries(market, "agg_trade", [symbol], low_ms, stop)}
+    days = sorted({int(at) // DAY * DAY for batch in files.read_table(market, market_day, "agg_trade_fill", [symbol],
+                                                                      low_ms, stop)
+                   for at in np.unique(batch.column("transact_time").to_numpy())
+                   if clock.day_ms(clock.ms_day(int(at)).replace(day=1)) in held})
+    at = low_ms
+    for day in days:
+        if at < day:
+            yield from _rows(market, market_day, "agg_trade", symbol, at, day, TRADE_ROW)
+        fill = quotes.day_fill(market, market_day, symbol, day)
+        assert fill is not None
+        whole = (batch.select([*TRADE_ROW, "first_trade_id", "last_trade_id"]) for batch in
+                 files.read_table(market, market_day, "agg_trade", [symbol], day, day + DAY))
+        for batch in quotes.merged(whole, fill, f"{symbol} {clock.ms_day(day).isoformat()}"):
+            times = batch.column("transact_time").to_numpy()
+            kept = (times >= max(at, low_ms)) & (times < stop)
+            if np.any(kept):
+                yield np.column_stack([batch.column(name).to_numpy(zero_copy_only=False)[kept]
+                                       for name in TRADE_ROW]).astype(np.int64)
+        at = day + DAY
+    if at < stop:
+        yield from _rows(market, market_day, "agg_trade", symbol, at, stop, TRADE_ROW)
 
 
 # Open interest and long/short ratios (market/metrics.py): a row stamped create_time describes create_time + 5 min
@@ -729,6 +756,7 @@ def export_catalogs(profile: dict, at: str | None, symbols: list[str], start_ns:
                f"{'-m1' if include_metrics else ''}{'' if split_halts else '-h0'}-x{exporter_sha256()[:16]}-f")
         key += files_read(market, market_day, symbols, end_ns // 1_000_000, tuple(
             table for table, wanted in (("agg_trade", include_quotes or include_trades),
+                                        ("agg_trade_fill", include_quotes or include_trades),
                                         ("metrics", include_metrics)) if wanted))[:16]
         if lifecycle_files:
             key += "-l" + hashlib.sha256(json.dumps({name: hashlib.sha256(data).hexdigest() for name, data in

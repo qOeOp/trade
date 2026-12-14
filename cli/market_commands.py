@@ -204,12 +204,15 @@ COMMANDS = [
         "all eight source fields in agg_trade, one file per contract and month, placed in symbol order; a refused "
         "contract leaves the others' files in place; no change to bars or replay exports",
         "month, codec (binance-aggtrades-int64-scale8-v1: price and quantity exactly x1e8), per_symbol (each contract "
-        "in symbol order: rows, seconds), rows (all contracts), market_day, seconds; a line per placed contract on "
+        "in symbol order: rows, seconds, and filled {day: breaks, fill_rows, absent_run_inside, absent_run_elsewhere, "
+        "quote_changes, timestamp_differences, excluded_single_aggregates} for a day whose break the raw trades "
+        "archive filled into agg_trade_fill), rows (all contracts), market_day, seconds; a line per placed contract on "
         "stderr",
         "MONTH_INVALID (the month has not ended; any earlier month in any order); EMPTY_SYMBOLS (a repeated or malformed "
         "symbol); the first refused contract's refusal, naming the contracts written; MARKET_EMPTY; MONTH_EXISTS; "
         "SCALE_LOSS (any value is inexact or outside signed int64: refuse the whole month, no rounding or fallback); "
-        "SEQUENCE_GAP (within/between batches, days or eve); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
+        "SEQUENCE_GAP (within/between batches, days or eve, unless the day's raw trades archive fills it: the message "
+        "names the check that failed); SOURCE_SHAPE; CHECKSUM_MISMATCH; ARCHIVE_NOT_PUBLISHED; "
         "CONCURRENT_IMPORT; CHECK_FAILED"), MARKET, MONTH,
          option("--symbols", required=True, nargs="+", help="USD-M perpetual contracts, written at once"), CACHE),
     command(market_import_klines, "market", "import-klines", "import one month of Binance's own klines of longer "

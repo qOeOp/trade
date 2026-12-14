@@ -333,13 +333,16 @@ def _republished(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
 
 
 def _sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
-    """A cached month read through outside the import lock as the import reads it (aggtrades.month_rows): False at a
-    broken aggTrade sequence or any other refusal of an archive's content, so a hole whose gap is still there
-    never takes the lock to write the days before the gap and roll them back."""
-    try:
-        for _ in aggtrades.month_rows(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)),
-                                      earlier):
+    """A cached month read through outside the import lock as the import reads it (aggtrades.filled_month, a break
+    filled from the raw trades archive when it can be): False at a broken aggTrade sequence no fill mends or any
+    other refusal of an archive's content, so a hole whose gap is still there never takes the lock to write the days
+    before the gap and roll them back."""
+    def drain(rows) -> None:
+        for _ in rows:
             pass
+    try:
+        aggtrades.filled_month(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)), earlier,
+                               drain)
     except Refusal:
         return False
     return True
@@ -431,7 +434,8 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
 
 
 def _gap(kind: str, symbol: str, month: date, exc: BaseException, cache: Path, memory: Memory) -> str | None:
-    """A broken aggTrade sequence in `month`: download the month again once ("again"), then skip it ("skip").
+    """A broken aggTrade sequence in `month` the raw trades archive does not fill (aggtrades.filled_month): download
+    the month again once ("again"), then skip it ("skip").
     A gap on the eve (the month before's last day) is not this month's and is left to a person (None)."""
     if getattr(exc, "code", None) != "SEQUENCE_GAP":
         return None
@@ -492,14 +496,15 @@ def _bars_done(through: dict[date, date], month: date) -> bool:
 
 def _spent(kind: str, symbol: str, day: str, listing: dict, interval: str = "1m") -> bool:
     """Whether the stored market already holds what an archive of `kind` for `day` (YYYY-MM or YYYY-MM-DD) gives, so
-    that no later import reads it: a metrics day held; an aggTrades day of a held month, the last one only once the
-    month after is held too (its import reads it as the eve), so a hole's archives and its eve stay for its retry; a
+    that no later import reads it: a metrics day held; an aggTrades day (or a raw trades day, which fills one) of a
+    held month, the last one only once the month after is held too (its import reads it as the eve), so a hole's
+    archives and its eve stay for its retry; a
     bars archive of a month the bars hold through its end once the month after has begun, of a longer kline interval
     only once the contract's file holds its klines (#5126)."""
     month = date.fromisoformat(day[:7] + "-01")
     if kind == "metrics":
         return len(day) == 10 and date.fromisoformat(day) in listing["metrics"].get(symbol, set())
-    if kind == "aggTrades":
+    if kind in ("aggTrades", "trades"):
         held = listing["trades"].get(symbol, set())
         last = len(day) == 10 and date.fromisoformat(day) == clock.next_month(month) - timedelta(days=1)
         return month in held and (not last or clock.next_month(month) in held)
@@ -511,7 +516,7 @@ def evict(cache: Path, listing: dict) -> int:
     (`_spent`); the bytes freed. A month imported again (a re-download, a hole filled) downloads them again."""
     freed = 0
     root = Path(cache) / sources.UM
-    for kind, frequency in (("aggTrades", "daily"), ("metrics", "daily"),
+    for kind, frequency in (("aggTrades", "daily"), ("trades", "daily"), ("metrics", "daily"),
                             *((kind, frequency) for kind in sources.KINDS for frequency in ("monthly", "daily"))):
         folder = root / frequency / kind
         if not folder.is_dir():

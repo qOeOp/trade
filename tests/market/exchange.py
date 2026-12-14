@@ -57,6 +57,12 @@ def aggtrades_csv(rows: list[tuple]) -> str:
     return head + "".join(f"{r[0]},{r[1]},{r[2]},{r[3]},{r[4]},{r[5]},{'true' if r[6] else 'false'}\n" for r in rows)
 
 
+def trades_csv(rows: list[tuple]) -> str:
+    """Raw trades rows (id, price, qty, time, is_buyer_maker), as Binance's daily trades archive spells them."""
+    head = "id,price,qty,quote_qty,time,is_buyer_maker\n"
+    return head + "".join(f"{r[0]},{r[1]},{r[2]},1,{r[3]},{'true' if r[4] else 'false'}\n" for r in rows)
+
+
 def two_sided_trades(start_ms: int, end_ms: int, first_id: int, base: float = 2000.0, step: float = -0.02) -> list[tuple]:
     """Two trades a minute: a sell hitting the bid at a price walking `step` a minute, then a buy lifting the
     ask one cent above it; aggTrade ids contiguous from `first_id`."""

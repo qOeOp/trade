@@ -544,6 +544,11 @@ def aggtrades_key(symbol: str, day: str) -> str:
     return f"{UM}/daily/aggTrades/{check_symbol(symbol)}/{symbol}-aggTrades-{day}.zip"
 
 
+def trades_key(symbol: str, day: str) -> str:
+    """The archive key of one UTC day's raw trades of `symbol`, which fill a break in its aggTrades (market.gapfill)."""
+    return f"{UM}/daily/trades/{check_symbol(symbol)}/{symbol}-trades-{day}.zip"
+
+
 def metrics_key(symbol: str, day: str) -> str:
     """The archive key of one UTC day's metrics (open interest and long/short ratios) of `symbol`."""
     return f"{UM}/daily/metrics/{check_symbol(symbol)}/{symbol}-metrics-{day}.zip"
