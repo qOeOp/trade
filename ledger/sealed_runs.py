@@ -50,7 +50,7 @@ def load_runs(conn: db.LedgerConnection, trial_ids: Iterable[int], *, series: bo
     readings: dict[int, dict] = {}
     returns: dict[int, list] = {trial_id: [] for trial_id in ids}
     cycles: dict[int, list] = {trial_id: [] for trial_id in ids}
-    for row in conn.rows_in("SELECT trial_id, status, failure_reasons, fingerprints, sealed_seq, created_at FROM run "
+    for row in conn.rows_in("SELECT trial_id, status, failure_reasons, fingerprints, created_at FROM run "
                             "WHERE trial_id IN ()", ids, dicts=True):
         runs[row["trial_id"]] = row
     for row in conn.rows_in(f"SELECT {TRIAL_COLUMNS} FROM trial WHERE trial_id IN ()", ids, dicts=True):

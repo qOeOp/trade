@@ -1,0 +1,1 @@
+- Breaking (ledger): the research ledger's schema generation is 5. `run` no longer stores `sealed_seq`, the `ledger_head.seq` its trigger copied at the seal, which no code read; its index goes with it. A new schema generation needs a new line, so this ships in the next line's first version, which starts a new research ledger on every deployment.

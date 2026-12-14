@@ -318,11 +318,8 @@ CREATE TABLE run (
   failure_reasons JSON NULL,
   status ENUM('passed', 'invalid') AS (IF(failure_reasons IS NULL, 'passed', 'invalid')) STORED NOT NULL,
   fingerprints JSON NULL,
-  -- ledger_head.seq when the run was sealed (trigger); orders runs without reading history.
-  sealed_seq BIGINT NOT NULL,
   op_id VARCHAR(160) NOT NULL UNIQUE,
   created_at DATETIME(6) NOT NULL,
-  INDEX run_sealed_seq (sealed_seq),
   -- a trial: a capture refused for size has no trial_capture, and its invalid run spends the trial
   FOREIGN KEY (trial_id) REFERENCES trial (trial_id),
   CHECK (failure_reasons IS NULL OR JSON_TYPE(failure_reasons) = 'ARRAY'),
@@ -416,9 +413,8 @@ CREATE TRIGGER research_registration_created BEFORE INSERT ON research_registrat
 CREATE TRIGGER trial_created BEFORE INSERT ON trial FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER source_review_created BEFORE INSERT ON source_review FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 CREATE TRIGGER judgment_created BEFORE INSERT ON judgment FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
--- A run's seal order and time come from the server.
-CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET
-  NEW.created_at = UTC_TIMESTAMP(6), NEW.sealed_seq = (SELECT seq FROM ledger_head WHERE singleton = 1);
+-- A run's seal time comes from the server.
+CREATE TRIGGER run_sealed BEFORE INSERT ON run FOR EACH ROW SET NEW.created_at = UTC_TIMESTAMP(6);
 -- A reseal never moves a reading to another run.
 CREATE TRIGGER run_reading_recomputed BEFORE UPDATE ON run_reading FOR EACH ROW BEGIN
   IF NEW.trial_id <> OLD.trial_id THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'a reading stays with its run'; END IF; END;
