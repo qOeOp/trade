@@ -196,7 +196,7 @@ COMMANDS = [
          CACHE,
          option("--workers", type=_count, default=4, help="parallel import processes (default: 4)"),
          option("--symbols", nargs="+", help="only these contracts (default: every eligible contract)")),
-    command(_month_import("aggtrades"), "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
+    command(_month_import("tradeimport"), "market", "import-trades", "import one ended month of complete source aggTrades, one file per contract",
          (
         "one explicit ended month of one or more named contracts (import role, one worker process per contract written "
         "at once while this one holds the import lock); official daily aggTrades ZIPs and the eve, checksum-verified "

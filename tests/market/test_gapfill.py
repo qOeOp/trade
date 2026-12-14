@@ -13,7 +13,7 @@ from unittest.mock import patch
 import numpy as np
 import pyarrow as pa
 
-from market import aggtrades, export, files, gapfill, quotes, sources, store
+from market import aggtrades, export, files, gapfill, quotes, sources, store, tradeimport
 from shared.errors import Refusal
 from tests.market.directory import forged, read
 from tests.market.exchange import day_ms, trades_csv, zipped
@@ -108,7 +108,7 @@ class GapFillImportTests(unittest.TestCase):
             real(market, items)
 
         with patch.object(files, 'place', place):
-            found = aggtrades.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
+            found = tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
         self.assertEqual(placed, [['agg_trade_fill/2025-01/BTCUSDT.parquet', 'agg_trade/2025-01/BTCUSDT.parquet']])
         filled = found['per_symbol']['BTCUSDT']['filled']
         self.assertEqual(filled, {GAP.isoformat(): {
@@ -128,7 +128,7 @@ class GapFillImportTests(unittest.TestCase):
         orphan = forged(profile, 'agg_trade_fill', JAN, 'BTCUSDT', {
             'symbol': ['BTCUSDT'], 'transact_time': [START], 'trade_id': [5], 'price': [1], 'quantity': [1],
             'is_buyer_maker': [True]})
-        found = aggtrades.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
+        found = tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
         self.assertNotIn('filled', found['per_symbol']['BTCUSDT'])
         self.assertTrue(orphan.is_file())
         self.assertEqual(len(read(profile, 'agg_trade_fill')), 0)
@@ -136,7 +136,7 @@ class GapFillImportTests(unittest.TestCase):
     def refusal(self, raw_change) -> Refusal:
         month_cache(self.cache, raw_change)
         profile = bars_market(self.addCleanup)
-        caught = refused(aggtrades.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
+        caught = refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
         self.assertEqual(list(Path(profile['root']).glob('agg_trade*/*/*')), [])
         return caught
 
@@ -164,7 +164,7 @@ class GapFillImportTests(unittest.TestCase):
         path.unlink()
         profile = bars_market(self.addCleanup)
         with patch.object(sources, '_get', side_effect=sources._NotPublished(key)):
-            caught = refused(aggtrades.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
+            caught = refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
         self.assertEqual(caught.code, 'SEQUENCE_GAP')
         self.assertIn('its raw trades archive is not published', caught.message)
 
@@ -175,7 +175,7 @@ class GapFillImportTests(unittest.TestCase):
             return b''
 
         with patch.object(sources, '_get', side_effect=answer):
-            caught = refused(aggtrades.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
+            caught = refused(tradeimport.import_month, profile, JAN, self.cache, ['BTCUSDT'], log=quiet, error=Refusal)
         self.assertEqual(caught.code, 'CHECKSUM_MISMATCH')
         self.assertEqual(list(Path(profile['root']).glob('agg_trade*/*/*')), [])
 
@@ -276,7 +276,7 @@ class GapFillUseTests(unittest.TestCase):
 
     def imported(self) -> dict:
         profile = bars_market(self.addCleanup, '0.001')
-        aggtrades.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
+        tradeimport.import_month(profile, JAN, self.cache, ['BTCUSDT'], log=quiet)
         return profile
 
     def merged_rows(self) -> list[tuple]:

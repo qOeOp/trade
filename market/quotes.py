@@ -353,3 +353,40 @@ def states(market: files.Market, market_day: str, symbol: str, tick: Decimal, lo
                 kept = (ts >= low_ms) & (ts < stop_ms)
                 if np.any(kept):
                     yield np.column_stack((ts[kept], found["bid"].to_numpy()[kept], found["ask"].to_numpy()[kept]))
+
+
+TRADE_ROW = ("transact_time", "agg_trade_id", "price", "quantity", "is_buyer_maker")
+
+
+def trade_rows(market: files.Market, market_day: str, symbol: str, low_ms: int, stop_ms: int) -> Iterator[np.ndarray]:
+    """The stored aggregate trades of [low_ms, stop_ms) at `market_day`, streamed as (ts, agg_trade_id, price,
+    quantity, is_buyer_maker) integer arrays in (time, ID) order; a day holding fill rows (agg_trade_fill) is read
+    whole with them in their trade-id place (`merged`: a fill row's ID negated), times never going back."""
+    def rows(low: int, high: int) -> Iterator[np.ndarray]:
+        for batch in files.read_table(market, market_day, "agg_trade", [symbol], low, high):
+            if batch.num_rows:
+                yield np.column_stack([batch.column(name).to_numpy(zero_copy_only=False)
+                                       for name in TRADE_ROW]).astype(np.int64)
+
+    held = {entry.start_ms for entry in files.entries(market, "agg_trade", [symbol], low_ms, stop_ms)}
+    days = sorted({int(at) // DAY * DAY for batch in files.read_table(market, market_day, "agg_trade_fill", [symbol],
+                                                                      low_ms, stop_ms)
+                   for at in np.unique(batch.column("transact_time").to_numpy())
+                   if clock.day_ms(clock.ms_day(int(at)).replace(day=1)) in held})
+    at = low_ms
+    for day in days:
+        if at < day:
+            yield from rows(at, day)
+        fill = day_fill(market, market_day, symbol, day)
+        assert fill is not None
+        whole = (batch.select([*TRADE_ROW, "first_trade_id", "last_trade_id"]) for batch in
+                 files.read_table(market, market_day, "agg_trade", [symbol], day, day + DAY))
+        for batch in merged(whole, fill, f"{symbol} {clock.ms_day(day).isoformat()}"):
+            times = batch.column("transact_time").to_numpy()
+            kept = (times >= max(at, low_ms)) & (times < stop_ms)
+            if np.any(kept):
+                yield np.column_stack([batch.column(name).to_numpy(zero_copy_only=False)[kept]
+                                       for name in TRADE_ROW]).astype(np.int64)
+        at = day + DAY
+    if at < stop_ms:
+        yield from rows(at, stop_ms)

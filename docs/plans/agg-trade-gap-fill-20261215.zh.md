@@ -1,6 +1,6 @@
 # 用 Binance 原始成交归档补 aggTrades 序列缺口（2026-12-15，#5423）
 
-状态：已实施（`market/gapfill.py` 计算并检查补全，`market/aggtrades.py` 导入，`market/quotes.py` 与 `market/export.py` 读取；所有者 2026-12-15「批准实施」，#5423；独立子代理审查见 PR #5424 正文）。以下为批准时的设计原文。
+状态：已实施（`market/gapfill.py` 计算并检查补全，`market/tradeimport.py` 导入，`market/quotes.py` 读取；所有者 2026-12-15「批准实施」，#5423；独立子代理审查见 PR #5424 正文）。以下为批准时的设计原文。
 
 ## 1. 问题
 

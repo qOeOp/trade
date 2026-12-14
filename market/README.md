@@ -20,7 +20,8 @@ Nautilus Catalogs the runner reads. The tables are on the site's database page
 | `coverage.py` | per-contract coverage facts at a market day (`coverage_facts`, `metrics_facts`, `diagnose_coverage`) |
 | `read.py` | BTC and equal-weight daily returns of the universe members the directory holds, for the report (`daily_returns`); one contract's stored bars and funding at a market day for source reviewers (`stored_bars`); a market day's universe months and latest complete day (`freshness`) |
 | `quotes.py` | best bid/ask inferred from the stored aggTrades under `RULE` when an export writes quotes (`states`), and the checks it applies (`derive`) |
-| `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, one file per contract month, several contracts of a month written at once |
+| `aggtrades.py` | complete source aggTrades: bounded ZIP/CSV ingestion, exact integers at the trade scale, the days of a contract month and the breaks they accept |
+| `tradeimport.py` | `import_month` of complete aggTrades: one file per contract month, several contracts of a month written at once, a day's break filled (`gapfill.py`) before its month is written |
 | `gapfill.py` | a day's exchange-level aggTrades break filled from its raw trades archive (`day_fill`): the break's range, the fill rows, the coverage and quote identity checks |
 | `metrics.py` | open interest and three long/short ratios from the daily `metrics` archives, exact decimals, the days of a month not yet held appended per contract; the same rows from public REST for the last 30 days (`rest_metrics`) |
 | `follow.py` | unattended upkeep (`market follow`): what the configured range lacks on disk (bars, metrics, complete aggTrades by closed month), each imported by its existing importer once Binance publishes it, and each refusal sorted into retry, stop one kind or contract, skip a broken month, or stop |
@@ -136,7 +137,7 @@ Missing, duplicate or non-contiguous
 agg IDs, within a batch or across batches/days/eve, remain `SEQUENCE_GAP`, except that an ID Binance repeats
 for a distinct later trade (a later time and raw trade IDs after the previous row's) is imported as both
 rows, which the primary key already tells apart, and except a break Binance's raw trades archive of that day fills
-(`market/gapfill.py`, below). The first published day may start without an eve only when no earlier stored
+(`market/gapfill.py`, `market/tradeimport.py`, below). The first published day may start without an eve only when no earlier stored
 complete trades exist. Current months stop at the last closed UTC day and cannot later be extended;
 any stored row in the contract month is `MONTH_EXISTS`.
 

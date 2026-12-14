@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from market import aggtrades, files, follow, klines, metrics, sources, store
+from market import files, follow, klines, metrics, sources, store, tradeimport
 from shared import clock
 from shared.errors import Refusal
 from tests.market.directory import directory, read, seed
@@ -838,7 +838,7 @@ class MonthlyImportTests(unittest.TestCase):
                                                      if filled or row is not rows[3]])
                 rows = rows[:3] + rows[4:]
             archive(cache, day.isoformat(), rows)
-        aggtrades.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
+        tradeimport.import_month(profile, JAN, cache, ["BTCUSDT"], log=lambda _: None)
         return profile, cache
 
     def test_each_closed_month_after_the_latest_is_imported_once_by_the_real_importers(self):

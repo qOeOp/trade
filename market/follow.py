@@ -19,7 +19,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from market import aggtrades, files, klines, metrics, sources, store, universe
+from market import files, klines, metrics, sources, store, tradeimport, universe
 from shared import clock
 from shared.files import atomic_write
 from shared.errors import Refusal
@@ -333,7 +333,7 @@ def _republished(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
 
 
 def _sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
-    """A cached month read through outside the import lock as the import reads it (aggtrades.filled_month, a break
+    """A cached month read through outside the import lock as the import reads it (tradeimport.filled_month, a break
     filled from the raw trades archive when it can be): False at a broken aggTrade sequence no fill mends or any
     other refusal of an archive's content, so a hole whose gap is still there never takes the lock to write the days
     before the gap and roll them back."""
@@ -341,7 +341,7 @@ def _sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
         for _ in rows:
             pass
     try:
-        aggtrades.filled_month(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)), earlier,
+        tradeimport.filled_month(cache, symbol, clock.day_ms(month), clock.day_ms(clock.next_month(month)), earlier,
                                drain)
     except Refusal:
         return False
@@ -350,7 +350,7 @@ def _sound(cache: Path, symbol: str, month: date, earlier: bool) -> bool:
 
 def _import(kind: str, profile: dict, month: date, cache: Path, symbols: list[str], log) -> list[dict]:
     """One month of `symbols` by the kind's importer: [{symbol, rows}]."""
-    found = aggtrades.import_month(profile, month, cache, symbols, log)
+    found = tradeimport.import_month(profile, month, cache, symbols, log)
     return [{"symbol": symbol, "rows": item["rows"]} for symbol, item in found["per_symbol"].items()]
 
 
@@ -434,7 +434,7 @@ def _monthly(kind: str, profile: dict, first: date, symbols: list[str], cache: P
 
 
 def _gap(kind: str, symbol: str, month: date, exc: BaseException, cache: Path, memory: Memory) -> str | None:
-    """A broken aggTrade sequence in `month` the raw trades archive does not fill (aggtrades.filled_month): download
+    """A broken aggTrade sequence in `month` the raw trades archive does not fill (tradeimport.filled_month): download
     the month again once ("again"), then skip it ("skip").
     A gap on the eve (the month before's last day) is not this month's and is left to a person (None)."""
     if getattr(exc, "code", None) != "SEQUENCE_GAP":

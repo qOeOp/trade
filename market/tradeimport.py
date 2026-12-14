@@ -1,0 +1,90 @@
+"""The month import of complete aggTrades (`import_month`, market import-trades): each ended contract month one
+agg_trade file (market.aggtrades reads the archives), written in a worker process each while the import lock is held,
+and a day whose ids break filled from its raw trades archive when market.gapfill accepts the fill (`filled_month`):
+the month is then written accepting exactly those breaks, and the fill rows go to agg_trade_fill, placed before the
+month's agg_trade file.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+import time
+
+from market import aggtrades, files, gapfill, store
+from shared import clock
+from shared.errors import Refusal
+from shared.refusals import refuse
+
+
+def import_month(profile: dict, month: date, cache: Path, symbols: list[str], log=print) -> dict:
+    """One ended month of each contract in `symbols`, each its own file (store.import_contracts). The contracts are
+    written at once, each in its own worker process (parsing a day's CSV is the work), while this process holds the
+    import lock and places their files in contract order. A contract's refusal leaves the other contracts' files in
+    place; the refusal raised is that of the first refused contract, and its message names the others written."""
+    def run(market: files.Market, scope: list[str], start: int, end: int) -> dict:
+        jobs = [{"root": str(market.root), "symbol": symbol, "cache": str(cache), "start": start, "end": end,
+                 "held": bool(files.entries(market, "agg_trade", [symbol], start, end)),
+                 "earlier": store.earlier_file(market, "agg_trade", symbol, start)} for symbol in scope]
+        return {"codec": aggtrades.CODEC, "per_symbol": store.contract_files(market, jobs, trade_month, len(jobs), log)}
+    # an empty, repeated or malformed list is EMPTY_SYMBOLS
+    return store.import_contracts(profile, month, symbols or [], store.closed_month, run,
+                                  "the market holds no bars yet")
+
+
+def filled_month(cache: Path, symbol: str, start: int, end: int, earlier: bool, consume):
+    """`consume(month_rows(...))` and the fills it took, {day: gapfill.Fill}: at a day whose ids break
+    (SEQUENCE_GAP), that day's fill (market.gapfill.day_fill, which refuses SEQUENCE_GAP naming the check that failed)
+    and the month read again accepting exactly its breaks, once per such day."""
+    fills: dict = {}
+    while True:
+        try:
+            return consume(aggtrades.month_rows(cache, symbol, start, end, earlier, fills)), fills
+        except Refusal as exc:
+            day = refused_day(exc)
+            if exc.code != "SEQUENCE_GAP" or day is None or day in fills:
+                raise
+            fills[day] = gapfill.day_fill(cache, symbol, day)
+
+
+def refused_day(exc: Refusal) -> str | None:
+    """The day (YYYY-MM-DD) a refusal of one archive day names ("SYMBOL YYYY-MM-DD"), None for any other."""
+    try:
+        return date.fromisoformat((exc.missing or ("",))[0].split()[-1]).isoformat()
+    except (ValueError, IndexError):
+        return None
+
+
+def trade_month(job: dict) -> dict:
+    """One contract month as one file (in a worker process): {written, first, result}, `first` the month's fill file
+    (written when a day was filled, or to empty one an earlier crash left without its agg_trade file), placed
+    before it."""
+    started = time.monotonic()
+    symbol, cache, start, end = job["symbol"], Path(job["cache"]), job["start"], job["end"]
+    if job["held"]:  # this contract only: the others of the call go on
+        raise refuse("MONTH_EXISTS", f"the market already holds {clock.ms_day(start):%Y-%m} aggTrades of {symbol}",
+                     missing=(f"{clock.ms_day(start):%Y-%m}",))
+    market, month = store.worker_market(job), clock.ms_day(start)
+    total = 0
+
+    def write(found):
+        nonlocal total
+        total = 0
+
+        def rows():
+            nonlocal total
+            for batch in found:
+                total += batch.num_rows
+                yield batch
+        return files.write_file(market, "agg_trade", month, symbol, rows())
+
+    written, fills = filled_month(cache, symbol, start, end, job["earlier"], write)
+    kept = {day: fill for day, fill in fills.items() if start <= clock.day_ms(date.fromisoformat(day)) < end}
+    first = []
+    if kept or (market.root / files.relative_path("agg_trade_fill", month, symbol)).exists():
+        first.append(files.write_file(market, "agg_trade_fill", month, symbol,
+                                      [gapfill.fill_batch(symbol, kept[day]) for day in sorted(kept)]))
+    result: dict = {"rows": total, "seconds": round(time.monotonic() - started, 1)}
+    if kept:
+        result["filled"] = {day: fill.readings for day, fill in sorted(kept.items())}
+    return {"written": written, "first": first, "result": result}
