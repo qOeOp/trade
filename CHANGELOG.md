@@ -54,6 +54,7 @@ starts with `- Breaking`, and one that changes Paper names Paper on its line: it
 
 - Research (fix): `candidate publish` refuses a source that never names `PAPER_RECOVERY`, `on_save` and `on_load` (`PAPER_RECOVERY_UNDECLARED`, before any ledger write), and the scaffold `candidate new` writes declares `PAPER_RECOVERY = 1` with `on_save` and `on_load` skeletons. Before, only `paper start` checked it, so a candidate without the protocol was found at Start, and adding the protocol then made a new version without research replays. `paper start` keeps the refusal for candidates published earlier; they are unchanged (#5397).
 - Paper (fix): `paper start`'s recovery check names its stage containers `trade-paper-recovery-check-*`, which the docker-api proxy admits. Before, they were named `paper-recovery-check-*`, so on a deployment behind the proxy the proxy refused attaching to the runner. Every start of a source declaring recovery was then refused with `PAPER_RECOVERY_UNCHECKED` (native runner exit 1), and each attempt left a created container behind (#5401).
+- Paper (fix): when `paper start`'s recovery check ends without a verdict, `PAPER_RECOVERY_UNCHECKED` now carries the last 1500 characters (whole lines) of the native stage's stderr, and the audit stage's when it wrote any. The IDE's start dialog and refusal notice keep the line breaks and scroll past a fixed height. Before, the refusal named only problem codes and the scratch directory holding the stderr was deleted, so the cause was lost (#5400).
 
 ## 0.8.0 (2026-12-13)
 

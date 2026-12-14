@@ -254,7 +254,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 ```
 <市场目录>/
   <表>/<YYYY-MM>.parquet            bar、funding、universe_month：一个月，全部合约
-  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、metrics：一个月，一个合约
+  <表>/<YYYY-MM>/<合约>.parquet     agg_trade、metrics、kline：一个月，一个合约
   instrument.parquet               合约条款，追加
   lock                             导入锁文件
 ```
@@ -271,6 +271,7 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 | 表 | 读到的行 |
 |---|---|
 | bar、funding、agg_trade、metrics | 时间列在 D 当天及以前 |
+| kline | 所含的分钟在 D 当天及以前：一根 K 线的市场日跟着它的分钟 |
 | universe_month | 月份不晚于 D 次日所在的月：一个月的名单只取决于它之前的日子，所以月末这一天读得到下个月的名单 |
 | instrument | observed_at 在 D 次日结束之前：一天的数据次日导入，条款同时观测 |
 
@@ -289,6 +290,13 @@ Paper 运行声明：容器启动前写下源码、运行环境、合约、市�
 
 - 价格为正、高低包住开收；只有 LAST 带量。
 - 同一分钟两来源不等即整次导入拒绝，不以一方覆盖另一方。
+
+### `kline` [#def-table-kline]
+
+币安自己的成交价 K 线，3 分钟到 1 天，照币安给的形态存，也就是 Paper、Live 收到的那一份；一个合约一个月一个文件，装着为它导入过的所有周期，比例与 `bar` 相同。导出把存着的每个周期写成 EXTERNAL bar，回放只读策略声明的周期；声明的周期没有合约存着，回放拒绝 KLINE_INTERVAL_NOT_HELD（见 <Ref id="W.1.2.2" />）。
+
+- 只在已存的 1 分钟 LAST 覆盖到它收盘时导入；区间里分钟齐全的 K 线，开高低收须与这些分钟一致，不一致取公开 REST 的，REST 也没有即 SOURCE_CONFLICT；成交量不比。
+- 同月已存的 K 线须与来源重读相同，否则 MONTH_EXISTS；新的只追加在后面。
 
 ### `agg_trade` [#def-table-agg_trade]
 
