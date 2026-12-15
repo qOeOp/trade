@@ -24,9 +24,11 @@ class SubjectRoleTests(unittest.TestCase):
                 ("recommendation", [{"role": "parent", "candidate": "a@1"}], ["parent"])):
             with self.subTest(kind=kind, subjects=subjects):
                 self.assertEqual([item["role"] for item in judgments._subjects(subjects, kind)], roles)
-        caught = refused(judgments._subjects, [{"candidate": "a@1"}, {"candidate": "b@1"}, {"trial_id": 1}],
-                         "recommendation")
-        self.assertEqual(caught.code, "SUBJECT_ROLE_MISMATCH", "two role-less candidates leave the recommended one open")
+        for subjects in ([{"candidate": "a@1"}, {"candidate": "b@1"}],
+                         [{"candidate": "a@1"}, {"candidate": "b@1"}, {"trial_id": 1}]):
+            with self.subTest(refused=subjects):
+                self.assertEqual(refused(judgments._subjects, subjects, "recommendation").code, "SUBJECT_ROLE_MISMATCH",
+                                 "two role-less candidates leave the recommended one open")
 
 
 @unittest.skipUnless(BINARY, SKIP)
