@@ -282,6 +282,14 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.root = self.web.state / "live-root"
         self.live.prepare(None, PAIR)
 
+    def test_a_runtime_built_off_main_writes_no_new_control(self):
+        self.source.ancestor.return_value = False
+        with patch.object(self.live, "checked"), self.assertRaisesRegex(RuntimeError, "not built from main"):
+            self.live.prepare(B, {**PAIR, "revision": C})
+        self.source.ensure.assert_called_once()  # only by setUp's prepare
+        self.assertFalse(os.path.lexists(self.live.configuration(WEB + C)))
+        self.assertFalse(os.path.lexists(self.live.socket(WEB + C)))
+
     def write_snapshot(self, name, **changes):
         path = self.live.configuration(name)
         path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
