@@ -116,11 +116,12 @@ def _git(root: Path, *argv: str) -> subprocess.CompletedProcess:
 
 def require_current(root: Path) -> None:
     """Research registration and replay: refuse unless the product checkout's HEAD is the locally fetched
-    `origin/main` and its work tree has no uncommitted or untracked file, so a run records the commit it ran
-    from. No network: the checkout fetches first."""
+    `origin/main` and no tracked file has an uncommitted change, so a run records the commit it ran from.
+    Untracked files (build output, local tool files) do not count: the scoring code is tracked, so changing
+    it changes a tracked file. No network: the checkout fetches first."""
 
     def stale(why: str):
-        return refuse("STALE_CHECKOUT", why, missing=(str(root),), expected="HEAD = origin/main, clean work tree")
+        return refuse("STALE_CHECKOUT", why, missing=(str(root),), expected="HEAD = origin/main, no uncommitted change to a tracked file")
     head = _git(root, "rev-parse", "HEAD")
     main = _git(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main")
     if head.returncode:
@@ -129,6 +130,6 @@ def require_current(root: Path) -> None:
         raise stale(f"{root} has no fetched origin/main")
     if head.stdout.strip() != main.stdout.strip():
         raise stale(f"HEAD {head.stdout.strip()[:9]} is not origin/main {main.stdout.strip()[:9]}")
-    changed = _git(root, "status", "--porcelain")
+    changed = _git(root, "status", "--porcelain", "--untracked-files=no")
     if changed.returncode or changed.stdout.strip():
-        raise stale(f"the work tree has uncommitted or untracked files: {' '.join(changed.stdout.split()[:6])}")
+        raise stale(f"tracked files have uncommitted changes: {' '.join(changed.stdout.split()[:6])}")

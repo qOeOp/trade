@@ -20,7 +20,8 @@ select`); its development period follows from the date and the start's contracts
   2. Read skill files from this worktree, not through the Skill tool, which loads the main checkout's.
   3. Run `git fetch origin main` in it at every start, return from an interruption, `registration
      add` and research `replay run`. Both refuse (`STALE_CHECKOUT`) unless `HEAD` is the
-     fetched `origin/main` and the tree is clean: fixes reach a session only through its checkout,
+     fetched `origin/main` and no tracked file has an uncommitted change (untracked files do not
+     count): fixes reach a session only through its checkout,
      and sealing records its commit as the revision of its readings.
   4. At a start or return, if `HEAD` is an older commit on `origin/main` and the tree is clean, move
      it there (`git checkout --detach origin/main`) and say so in one line. Then read again each

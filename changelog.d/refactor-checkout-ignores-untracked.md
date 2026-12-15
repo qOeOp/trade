@@ -1,0 +1,1 @@
+- Research: `registration add` and research `replay run` no longer count untracked files as a dirty checkout. `STALE_CHECKOUT` now refuses only when `HEAD` is not the fetched `origin/main` or a tracked file has an uncommitted change, so build output such as an untracked `bun.lock` no longer stops a replay (#PR).
