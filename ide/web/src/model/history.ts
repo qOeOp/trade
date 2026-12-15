@@ -32,7 +32,7 @@ export const counted = (cell: HistoryCell): boolean => !cell.short && !cell.cut;
 
 /** A cell's words without measures: no contract held the declared warm-up in its window, its run is invalid, or there is none yet (a trial `line history` registered whose
  *  run is under way or was interrupted: the ledger cannot tell them apart, so neither is called running). */
-export const unreadLabel = (cell: HistoryCell): string => (cell.untradable ? "Too early" : cell.status === "invalid" ? "Invalid" : "No run");
+export const unreadLabel = (cell: HistoryCell): string => (cell.untradable ? "No warm-up" : cell.status === "invalid" ? "Invalid" : "No run");
 
 /** Whether a cell takes the star: report/history.py judged it, as a segment a verdict reads, meeting both targets. */
 export const meetsBoth = (cell: HistoryCell | null): boolean => cell?.meets_targets === true;

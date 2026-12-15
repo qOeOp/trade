@@ -23,7 +23,8 @@ plans (ledger.lines.history_plan on the market's days, market_days: a segment wi
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading,
 nor is a veto year whose run the engine refused because no contract held the declared WARMUP in it (`untradable`,
-#5437). A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
+#5437): a history too short or with a hole in the market's klines, as a hole in another required table (#3759), and
+`line history` replays it once they are imported. A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
 either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
 control that does not reproduce the research run voids the row: it has no summary. Live takes
 only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21).
@@ -149,13 +150,11 @@ def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, 
 
 
 def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: datetime | None = None,
-          starts: Mapping[int, datetime] | None = None) -> dict:
+          starts: Mapping[int, datetime] = {}) -> dict:
     """One history run's cell with its `readings` (_readings) when it passed. A holdout is `cut` when it ends before
     `holdout_until` (the planned holdout's end, or the market's end when sooner). A veto year counts its days from its
     run's first instance (`starts`, _readings), and is `untradable` when the engine refused it for want of warm-up."""
-    start = row["trade_start"]
-    if kind == "veto" and starts is not None:
-        start = max(start, starts.get(row["trial_id"], start))
+    start = starts.get(row["trial_id"], row["trade_start"]) if kind == "veto" else row["trade_start"]
     cell = {"trial_id": row["trial_id"], "kind": kind, "label": _veto_year(row) if kind == "veto" else kind, "trade_start": row["trade_start"].isoformat(), "trade_end": row["trade_end"].isoformat(),
             "status": row["status"], "whole_year": kind == "veto" and _whole_year(row),
             "short": (row["trade_end"] - start).days < SHORT_DAYS,

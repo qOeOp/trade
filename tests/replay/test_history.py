@@ -822,10 +822,10 @@ class HistoryRunTests(unittest.TestCase):
             self.assertEqual(replay(), ("development", "passed"))
             self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("holdout", "invalid"))
             found = row()
+            self.assertEqual(found["summary"]["missing"], ["veto 2023-01", "holdout"])
             self.assertEqual({cell["label"]: (cell["short"], cell["untradable"]) for cell in found["cells"]},
                              {"2023-01": (True, False), "2024-01": (False, True), "2025-01": (True, False),
                               "control": (True, False), "holdout": (False, False)})
-            self.assertEqual(found["summary"]["missing"], ["veto 2023-01", "holdout"])
             self.assertEqual(replay(**refusal("WARMUP_INSUFFICIENT")), ("2023-01", "invalid"), "a part year")
             with patch.object(lines, "history_segments", lambda *args, segments=lines.history_segments: [
                     item for item in segments(*args) if item["kind"] == "holdout"]):

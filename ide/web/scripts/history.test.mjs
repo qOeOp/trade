@@ -29,7 +29,7 @@ test("every line shares the calendar-year columns, then development, holdout and
 
 test("a cell without measures reads Invalid or No run, never Running: an interrupted run's status stays null (#4179)", () => {
   assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", measures: undefined })), "Invalid");
-  assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", untradable: true, measures: undefined })), "Too early", "no contract held the declared warm-up (#5437)");
+  assert.equal(h.unreadLabel(cell("veto", "2020", 0, 0, { status: "invalid", untradable: true, measures: undefined })), "No warm-up", "no contract held the declared warm-up (#5437)");
   assert.equal(h.unreadLabel(cell("holdout", "holdout", 0, 0, { status: null, measures: undefined })), "No run");
 });
 
