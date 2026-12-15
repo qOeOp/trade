@@ -234,19 +234,24 @@ class JointReleaseTests(unittest.TestCase):
         Release(self.host, self.github, live=self.release.live, paper=self.paper).apply({**TARGET, "revision": C})
         self.settled(C)
 
+    def test_a_stale_web_is_stopped_before_the_release_waits_for_its_memory(self):
+        stale = WEB + "d" * 40  # a Web whose stop after an earlier commit failed (Release.apply's retire_webs)
+        self.host.containers[stale] = True
+        self.controller.memory_available = lambda: not self.host.containers[stale]
+        self.release.apply(TARGET)
+        self.assertFalse(self.host.containers[stale])
+        self.settled(B)
+        self.assertEqual(self.release.waits, {})
+
     def test_a_paper_refusal_before_the_journal_changes_nothing_and_marks_nothing_failed(self):
         def low_memory():
             self.controller.memory_available = lambda: False
 
-        def mismatched_runtime():
-            self.paper.source.require_runtime.side_effect = RuntimeError("runtime build inputs differ")
+        def runtime_built_off_main():
+            self.paper.source.ancestor.return_value = False
 
-        def low_web_memory():
-            self.host.memory_available = lambda: False
-
-        summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits",
-                     low_web_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
-        for refuse in (low_memory, mismatched_runtime, low_web_memory):
+        summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
+        for refuse in (low_memory, runtime_built_off_main):
             with self.subTest(refusal=refuse.__name__):
                 self.setUp()
                 refuse()
@@ -518,7 +523,6 @@ class InstallTests(unittest.TestCase):
                                  ("start", WEB + B)],
                          "the controller reads its own route to know it is active; the Web reaches a ready control")
         self.paper.create_controller.assert_called_once_with(PAPER + B, TARGET["service"], TARGET["runtime"])
-        self.github.require_runtime.assert_called_once_with(B, B)
         self.assertEqual(self.host.containers, {WEB + B: True}, "no Agent on the release host")
         self.assertEqual(self.host.disk, WEB + B)
 
@@ -537,6 +541,13 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not admitted"):
             self.release.install()
         self.assertEqual(self.host.calls, [])
+        self.paper.create_controller.assert_not_called()
+        self.live.prepare.assert_not_called()
+        self.github.approved.return_value = TARGET
+        self.github.ancestor.return_value = False  # the runtime was built from a commit that is not on main
+        with self.assertRaisesRegex(RuntimeError, "not built from main"):
+            self.release.install()
+        self.github.ancestor.assert_called_once_with(B, B)
         self.paper.create_controller.assert_not_called()
         self.live.prepare.assert_not_called()
 

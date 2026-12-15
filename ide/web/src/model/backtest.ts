@@ -90,6 +90,7 @@ const value = (m: { value: number | string | null } | null | undefined) => amoun
 /** The report's measure `name` of its slice `id`. */
 const measure = (r: TrialReport, id: string, name: string) => r.slices?.find((s) => s.id === id)?.measures[name];
 const sliced = (r: TrialReport, id: string, name: string) => value(measure(r, id, name));
+const hours = (h: number | null) => (h === null ? null : h * 3_600_000);
 
 export function backtest(r: TrialReport): Backtest {
   const window: [number, number] = [ms(r.trade_window.trade_start), ms(r.trade_window.trade_end)];
@@ -124,7 +125,8 @@ export function backtest(r: TrialReport): Backtest {
     trial: r.trial_id, starting: days.length ? starting : null, days, cycles, drawdown, window, market: r.market_day ?? null,
     image: r.runtime?.image_digest ?? null, execution: r.cost_basis?.account?.execution ?? null,
     account, stats: account && { ...tradeStats(account, []), inMarket, winRate: trade("win_rate"), avgWin: trade("avg_win"),
-                                 avgLoss: trade("avg_loss"), perTrade: trade("expectancy") },
+                                 avgLoss: trade("avg_loss"), perTrade: trade("expectancy"),
+                                 hold: hours(trade("median_holding_hours")) },
     exposures: marketExposures(r),
     periods: periodsOf(r),
     costs: costsOf(r), annualInterval: annualInterval(r), sharpeLo: sharpeLo(r), concentration: concentrationOf(r),

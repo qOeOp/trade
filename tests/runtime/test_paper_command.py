@@ -8,7 +8,6 @@ import unittest
 
 from engine.config import RUNTIME_CONTRACT
 from runtime import container
-from tests.helpers import refused
 
 
 IDENTITY = {"image_ref": "ghcr.io/qoeop/trade-runtime@sha256:" + "a" * 64, "image_digest": "sha256:" + "a" * 64,
@@ -45,22 +44,21 @@ class PaperCommandTests(unittest.TestCase):
         for cpus in ("0.5", "0.05", "0.10", "2"):
             self.assertEqual(self.option(self.command(cpus=cpus), "--cpus"), [cpus])
 
-    def test_each_refusal(self):
-        cases = [({"network": "host"}, "ARGV_INVALID"), ({"network": "bridge"}, "ARGV_INVALID"),
-                 ({"network": "none"}, "ARGV_INVALID"), ({"network": "a b"}, "ARGV_INVALID"),
-                 ({"memory": "unlimited"}, "ARGV_INVALID"), ({"memory": "0g"}, "ARGV_INVALID"),
-                 ({"cpus": "0"}, "ARGV_INVALID"), ({"cpus": "0.0"}, "ARGV_INVALID"),
-                 ({"cpus": "0.00"}, "ARGV_INVALID"), ({"cpus": "half"}, "ARGV_INVALID"),
-                 ({"name": "a b"}, "ARGV_INVALID"), ({"labels": {1: "1"}}, "ARGV_INVALID"),
-                 ({"labels": {"k": 1}}, "ARGV_INVALID"), ({"labels": {"a=b": "1"}}, "ARGV_INVALID"),
-                 ({"labels": {"k": "a\nb"}}, "ARGV_INVALID"),
-                 ({"module": "engine.run"}, "MODULE_NOT_IN_LAYOUT"),
-                 ({"mounts": [(Path(self.reports[0]), "/inputs", True)]}, "REPORTS_MOUNT_MISSING")]
-        for options, code in cases:
-            with self.subTest(options=options):
-                caught = refused(lambda: self.command(**options))
-            self.assertEqual(caught.code, code)
+    def test_each_wrong_argument_is_a_program_error(self):
+        cases = [({"network": "host"}, "network"), ({"network": "bridge"}, "network"),
+                 ({"network": "none"}, "network"), ({"network": "a b"}, "network"),
+                 ({"memory": "unlimited"}, "memory limit"), ({"memory": "0g"}, "memory limit"),
+                 ({"cpus": "0"}, "cpu limit"), ({"cpus": "0.0"}, "cpu limit"),
+                 ({"cpus": "0.00"}, "cpu limit"), ({"cpus": "half"}, "cpu limit"),
+                 ({"name": "a b"}, "name or labels"), ({"labels": {1: "1"}}, "name or labels"),
+                 ({"labels": {"k": 1}}, "name or labels"), ({"labels": {"a=b": "1"}}, "name or labels"),
+                 ({"labels": {"k": "a\nb"}}, "name or labels"),
+                 ({"module": "engine.run"}, "layout declares"),
+                 ({"mounts": [(Path(self.reports[0]), "/inputs", True)]}, "no writable /reports")]
+        for options, why in cases:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, why):
+                self.command(**options)
 
     def test_a_replay_stage_cannot_run_a_paper_module(self):
-        self.assertEqual(refused(container.container_command, IDENTITY, [self.reports], "engine.paper", [],
-                                 "replay-x").code, "MODULE_NOT_IN_LAYOUT")
+        with self.assertRaisesRegex(ValueError, "layout declares"):
+            container.container_command(IDENTITY, [self.reports], "engine.paper", [], "replay-x")

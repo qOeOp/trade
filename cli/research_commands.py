@@ -6,7 +6,7 @@ import contextlib
 import os
 from pathlib import Path
 
-from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_DEFAULT_HELP, RUNTIME_HELP, _count,
+from cli.common import (AT, CANDIDATE, LEDGER, MARKET, MARKET_DAY, RUNTIME_HELP, _count,
                         _json_file, _regular_file, command, market_day, one_of, option, refusal_json,
                         research_profile)
 from ledger import admin, db, lines
@@ -239,7 +239,7 @@ COMMANDS = [
         "holdout, the 8 quarters ending at Q, the last quarter end before today that the market covers; C - 12 of them "
         "but at least 4 and at most 12, C the complete quarters the start's precheck instruments are covered before Q), market_day, "
         "universe_rule, created, targets, veto_years [{year, start, end, whole}] (the closing test's veto years, cut "
-        "where the start's precheck data begins; a part year without a passed run blocks a passing verdict)",
+        "where the start's precheck data begins, after the last month that data misses; a part year without a passed run blocks a passing verdict)",
         "START_REVIEW_REQUIRED (the start has no passed source review, or a failed one); START_NOT_FOUND; "
         "LINE_HISTORY_SHORT (those instruments have fewer than 12 complete quarters of coverage before Q); "
         "MARKET_DAY_UNRESOLVED (no market day, universe rule or complete day); LINE_CONFLICT (the name holds another choice); LINE_ENDED (the same choice as a closed line); LINE_SLUG_INVALID; "
@@ -327,7 +327,7 @@ COMMANDS = [
         "bundle per --source, in one commit; the same line, body and execution again is a replay",
         "registration_id, line, grid_points, execution {image_ref, market_day, universe_rule, lifecycle_bundle, "
         "export_sha256, comparable_config_sha256, image_digest}, ledger_commit, replayed",
-        "STALE_CHECKOUT (HEAD is not the fetched origin/main, or the work tree has uncommitted or untracked files; "
+        "STALE_CHECKOUT (HEAD is not the fetched origin/main, or a tracked file has an uncommitted change; "
         "checked before anything else); "
         "REGISTRATION_INVALID (body, design, lineage or an unpublished grid candidate); REGISTRATION_UNKNOWN (retry_of); LINEAGE_MISMATCH (the grid "
         "candidates do not share one parent, or their difference is not the first grid candidate's); "
@@ -339,7 +339,8 @@ COMMANDS = [
         "COMPARABILITY_MISMATCH, ECONOMIC_EVIDENCE_UNAVAILABLE (the control run)"), LEDGER, MARKET,
          option("--body", required=True, help="JSON body file; templates in "
                                                ".agents/skills/research-round/templates/registration-*.json"),
-         option("--runtime", help=RUNTIME_DEFAULT_HELP),
+         option("--runtime", help=RUNTIME_HELP + " (default: the image the cited prechecks ran on, when they share "
+                                                 "one; else the main tag)"),
          option("--line", help="the open research line to register on (default: the only open line)"),
          option("--source", action="append", default=[], help="a source original file (repeatable)"),
          lambda parser: parser.set_defaults(body_fields=_registration_fields),

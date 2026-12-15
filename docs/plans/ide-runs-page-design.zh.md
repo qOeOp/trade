@@ -269,7 +269,7 @@ Performance、Calendar、Profit and loss、Evidence）：
 3. **Performance**（原 Performance 卡去掉 Targets 后的部分，名字照旧，只看选中的阶段，单列）：逐笔盈亏条
    （回测用周期 `realized_pnl`，模拟盘用已平仓交易）；Exits（回测由 `closing_order_type` 分 target / stop /
    other）；By contract（多于一个合约时）；Trade stats 九格（胜率、盈亏比、每笔、平均盈利、平均亏损、最长连亏、
-   平均持仓、在场时间、多空笔数；回测的在场时间取封存报告的 `capital.time_in_market@1`）。
+   持仓中位数、在场时间、多空笔数；回测的在场时间取封存报告的 `capital.time_in_market@1`）。
 4. **Calendar**：今天的月历放进一张卡，只看**选中的阶段**（回测按 `daily_returns` 着色，模拟盘按选中运行的
    权益路径），月份在该阶段的范围内翻页，默认停在最后一个月，标题写 `October 2026 · paper`；选中的阶段不足
    7 天时这张卡**折叠**（10-25 定的是「不满一周不在边栏显示」，本稿改为折叠，第 8 节列出）。

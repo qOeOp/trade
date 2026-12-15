@@ -10,8 +10,9 @@ on:
       - .github/scripts/release-ready.test.cjs
       - deploy/runtime_inputs.py
       - engine/runtime/Dockerfile
-  # A version tag wakes the publisher for deploy-ready. GitHub does not evaluate path filters for tag pushes, so
-  # `paths` below limits only main pushes.
+  # A version tag pushed by hand wakes the publisher for deploy-ready. The release workflow's own tag never does (a tag
+  # made with GITHUB_TOKEN starts no workflow), so release.cjs dispatches this workflow instead. GitHub does not
+  # evaluate path filters for tag pushes, so `paths` below limits only main pushes.
   push:
     branches: [main]
     tags: ['v*']

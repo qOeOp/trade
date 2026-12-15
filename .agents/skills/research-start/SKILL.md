@@ -20,11 +20,13 @@ select`); its development period follows from the date and the start's contracts
   2. Read skill files from this worktree, not through the Skill tool, which loads the main checkout's.
   3. Run `git fetch origin main` in it at every start, return from an interruption, `registration
      add` and research `replay run`. Both refuse (`STALE_CHECKOUT`) unless `HEAD` is the
-     fetched `origin/main` and the tree is clean: fixes reach a session only through its checkout,
-     and sealing records its commit as the revision of its readings.
-  4. At a start or return, if `HEAD` is an older commit on `origin/main` and the tree is clean, move
-     it there (`git checkout --detach origin/main`) and say so in one line. Then read again each
-     skill file the move changed before using it (the session holds the old text).
+     fetched `origin/main` and no tracked file has an uncommitted change (untracked files do not
+     count): fixes reach a session only through its checkout, and sealing records its commit as
+     the revision of its readings.
+  4. At a start or return, if `HEAD` is an older commit on `origin/main` and no tracked file has an
+     uncommitted change, move it there (`git checkout --detach origin/main`) and say so in one
+     line. Then read again each skill file the move changed before using it (the session holds
+     the old text).
   5. Otherwise never stash, commit or delete in it: create a fresh worktree the same way, continue
      there, and name the old path and its uncommitted paths once.
 - Then read the ledger before anything else:
@@ -85,8 +87,9 @@ look-ahead to what it saw.
 
   State the development period each option gets (by the rule in `line select --help`, counted
   from the latest contract's first month of `member_months` in `market coverage`, for the pool the
-  earliest one's; `line select` writes the line) and, when it is shorter than three years,
-  the contract whose late coverage shortens it. Say in one line what an option that fails lacks;
+  earliest one's, or after the last month a table the option needs is missing there; `line select`
+  writes the line) and, when it is shorter than three years, the contract whose late coverage or
+  missing month shortens it. Say in one line what an option that fails lacks;
   months the archive holds you import once its line is chosen (readiness.md), never an option to
   wait on. A frozen rule is never tested again on months already past, the holdout included.
 - When no existing candidate can start a line, read this ledger's closed lines by the no-look-ahead

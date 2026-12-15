@@ -267,12 +267,11 @@ def _history(scratch: Path) -> tuple[Path, str]:
     return clone, "main"
 
 
-def _holds(where: Path, fetch: str, *check: str) -> bool:
-    """Whether git `check` passes in this history, after fetching `fetch` from origin when it does not yet (GitHub
-    serves a commit by its hash when any branch or pull request ref reaches it)."""
+def _holds(where: Path, *check: str) -> bool:
+    """Whether git `check` passes in this history, after fetching main from origin when it does not yet."""
     if _git(*check, cwd=where).returncode == 0:
         return True
-    _git("fetch", "--quiet", "origin", fetch, cwd=where)
+    _git("fetch", "--quiet", "origin", "main", cwd=where)
     return _git(*check, cwd=where).returncode == 0
 
 
@@ -305,16 +304,17 @@ def _declared_source_paths(source: bytes, code: str = "RUNTIME_NOT_MAIN") -> tup
 
 
 def require_ci_build(identity: dict, inspection: dict) -> str:
-    """Research (explore, precheck): a CI image of this repository from any branch, that is an image of the
-    product registry whose runner, auditor, fingerprint and lock bytes are those of its build revision in
-    origin's history; returns the build revision."""
+    """Research (explore, precheck): a CI image of this repository from any branch, that is a digest-pinned image of
+    the product registry, which only this repository's CI pushes to, with a build revision label; returns the build
+    revision. Neither the revision's history nor the image's code against that revision's files is checked, so
+    `inspection` is not read: the registry is the trust (ceremony audit A1)."""
     return _require_build(identity, inspection, "RUNTIME_NOT_CI_BUILT", on_main=False)
 
 
 def require_main_build(identity: dict, inspection: dict, *, execution: bool = False) -> str:
-    """Reproduction and Live: require_ci_build's check, of a commit on main; returns the
-    build revision. With `execution` (Live) every engine/*.py file of the image is also that revision's, the same
-    files: the execution code the probe's replay closure leaves out."""
+    """Reproduction and Live: require_ci_build's check, of a commit on origin's main; returns the build revision.
+    With `execution` (Live) the image's runner, auditor, fingerprint, lock and every engine/*.py file are also those
+    of its revision, the same bytes."""
     return _require_build(identity, inspection, "RUNTIME_NOT_MAIN", on_main=True, execution=execution)
 
 
@@ -354,27 +354,27 @@ def _require_build(identity: dict, inspection: dict, code: str, on_main: bool, e
     if not isinstance(revision, str) or not REVISION.fullmatch(revision):
         raise refuse(code, f"runtime image {identity['image_ref']} has no build source revision label",
                      missing=(REVISION_LABEL,))
+    if not on_main:
+        return revision
     with tempfile.TemporaryDirectory(prefix="main-history-") as scratch:
         where, main = _history(Path(scratch))
-        if on_main and not _holds(where, "main", "merge-base", "--is-ancestor", revision, main):
+        if not _holds(where, "merge-base", "--is-ancestor", revision, main):
             raise refuse(code, f"runtime image revision {revision} is not on origin/main; merge first, then replay "
                                "with the main image")
-        if not on_main and not _holds(where, revision, "cat-file", "-e", f"{revision}^{{commit}}"):
-            raise refuse(code, f"runtime image revision {revision} is in no history of origin")
+        if not execution:
+            return revision
         config = _git("show", f"{revision}:{CONFIG_PATH}", cwd=where)
         if config.returncode:
             raise refuse(code, f"runtime revision {revision} has no {CONFIG_PATH}")
         expected = _expected(inspection, _declared_source_paths(config.stdout, code), code)
-        found: dict = {}
-        if execution:
-            listed = _git("ls-tree", "--name-only", f"{revision}:engine", cwd=where)
-            files = {f"engine/{entry}" for entry in listed.stdout.decode().split("\n") if entry.endswith(".py")}
-            found = _execution_sources(identity)
-            if listed.returncode or set(found) != files:
-                raise refuse(code, f"runtime image {identity['image_ref']} does not hold its revision {revision}'s "
-                                   "engine/*.py files (a replay image holds the replay closure alone)",
-                             missing=tuple(sorted(files - set(found))))
-        checks = [*expected.items(), *(found.items() if execution else ())]
+        listed = _git("ls-tree", "--name-only", f"{revision}:engine", cwd=where)
+        files = {f"engine/{entry}" for entry in listed.stdout.decode().split("\n") if entry.endswith(".py")}
+        found = _execution_sources(identity)
+        if listed.returncode or set(found) != files:
+            raise refuse(code, f"runtime image {identity['image_ref']} does not hold its revision {revision}'s "
+                               "engine/*.py files (a replay image holds the replay closure alone)",
+                         missing=tuple(sorted(files - set(found))))
+        checks = [*expected.items(), *found.items()]
         for path, digest in checks:
             blob = _git("show", f"{revision}:{path}", cwd=where)
             try:

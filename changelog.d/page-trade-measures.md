@@ -1,0 +1,1 @@
+- IDE (fix): the run page's Trade stats follow the report's `trade_structure`: a trade that breaks even counts as a loss in the average loss and the losing streak, and the hold is the closed trades' median ("Median hold"), a backtest's taken from the report's `median_holding_hours`. Before, a break-even trade was left out and the hold was the mean over every trade (#5420).

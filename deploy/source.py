@@ -8,7 +8,6 @@ import subprocess
 
 from .release_host import IMAGE_REF, REVISION, RUNTIME_REF, SERVICE_REF, SOURCE
 from .refusals import ReleaseRefusal
-from .runtime_inputs import DOCKERFILE, project
 
 
 # What a version's deploy/compose.yaml pins docker-api to, with or without TRADE_DOCKER_API_IMAGE around it.
@@ -96,24 +95,6 @@ class GitSource:
         if len(pins) != 1:
             raise RuntimeError("the version pins no single docker-api digest")
         return pins.pop()
-
-    def runtime_inputs(self, sha: str) -> tuple:
-        if not REVISION.fullmatch(sha):
-            raise RuntimeError("invalid runtime input revision")
-        entries = []
-        for row in self.git("ls-tree", "-r", "-z", sha, raw=True).split("\0"):
-            if row:
-                facts, path = row.split("\t", 1)
-                mode, kind, identity = facts.split(" ")
-                entries.append({"path": path, "mode": mode, "type": kind, "sha": identity})
-        return project(entries, self.git("show", f"{sha}:{DOCKERFILE}", raw=True))
-
-    def require_runtime(self, runtime_source: str, target: str) -> None:
-        """The OCI label was checked by the consumer; now bind its inputs to the target."""
-        if not self.ancestor(runtime_source, target):
-            raise RuntimeError("admitted runtime is not an ancestor of its service source")
-        if self.runtime_inputs(runtime_source) != self.runtime_inputs(target):
-            raise RuntimeError("admitted runtime build inputs do not match its service source")
 
     def approved(self) -> dict:
         """The admitted record, fetched on the first call only: every reader of a tick (handoff, choose, the

@@ -18,6 +18,8 @@ from shared.refusals import refuse
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
+# A working copy is mounted into a container by its path, and Docker's --mount reads these as separators.
+MOUNT_SEPARATORS = (",", '"', "\n", "\r")
 
 
 def _roots() -> tuple[Path, ...]:
@@ -30,13 +32,17 @@ def _roots() -> tuple[Path, ...]:
 
 
 def temporary_path(path: str | Path, require_new: bool = True) -> Path:
-    """The resolved absolute path when it lies strictly under a temporary root (and is new)."""
+    """The resolved absolute path when it lies strictly under a temporary root (and is new, with no character a
+    container mount cannot carry)."""
     expanded = Path(os.path.abspath(Path(path).expanduser()))
     resolved = expanded.resolve()
     roots = _roots()
     if not any(resolved != root and resolved.is_relative_to(root) for root in roots):
         raise refuse("NOT_TEMPORARY_PATH", f"{resolved} is not strictly under a temporary root",
                      expected="a path under one of: " + ", ".join(str(root) for root in roots))
+    if require_new and any(mark in str(resolved) for mark in MOUNT_SEPARATORS):
+        raise refuse("NOT_TEMPORARY_PATH", f"{str(resolved)!r} holds a comma, double quote or line break, which a "
+                     "container mount cannot carry", expected="a path without , \" or a line break")
     if require_new and (os.path.lexists(expanded) or os.path.lexists(resolved)):
         raise refuse("PATH_EXISTS", f"{resolved} already exists; working copies are always new",
                      expected="a path that does not exist yet")

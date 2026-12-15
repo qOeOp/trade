@@ -256,7 +256,7 @@ def _sealed_report(capture: Mapping, trial_id: int, files: Mapping[str, bytes],
     try:
         reports = native_reports.load_files(files)
     except Refusal as exc:
-        return [reason("NATIVE_REPORT_UNREADABLE", exc.message, ",".join(exc.missing) or None)], ()
+        return [reason("REPORT_UNREADABLE", exc.message, ",".join(exc.missing) or None)], ()
     absent = [name for name in SEALED_REPORTS if name not in reports.present]
     if absent:
         return [reason("NATIVE_REPORT_MISSING", f"a passed run needs reports/{name}", f"reports/{name}")

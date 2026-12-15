@@ -84,7 +84,8 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_low_memory_refuses_before_the_journal_and_marks_nothing_failed(self):
-        self.host.memory_available = lambda: False
+        paper = self.release.paper().host  # the release's one memory wait is Paper's, on the same host
+        paper.memory_available = lambda: False
         before = dict(self.host.containers)
         self.release.apply(PAIR)  # a host condition: the version waits (doctor 20261122-31)
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:host memory below the {RELEASE_MEMORY_MIB} MiB a "
@@ -93,7 +94,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertFalse(self.release.transaction.exists())
         self.release.recover()
         self.assertFalse(self.release.failed.exists())
-        del self.host.memory_available
+        del paper.memory_available
         self.release.apply(PAIR)  # the next tick, once there is headroom
         self.assertEqual(self.host.disk, WEB + B)
 
@@ -139,13 +140,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.release.recover()
         self.assertEqual(self.host.disk, WEB + B)
 
-    def test_withdrawal_and_runtime_mismatch_prevent_any_switch(self):
-        self.source.require_runtime.side_effect = RuntimeError("runtime inputs differ")
-        with self.assertRaises(RuntimeError):
-            self.release.apply(PAIR)
-        self.assertFalse(self.release.transaction.exists())
-        self.assertEqual(self.host.disk, WEB + A)
-        self.source.require_runtime.side_effect = None
+    def test_withdrawal_prevents_any_switch(self):
         self.host.on_warm = lambda _: setattr(self.source.ensure, "side_effect", RuntimeError("main changed"))
         with self.assertRaises(RuntimeError):
             self.release.apply(PAIR)
@@ -288,6 +283,14 @@ class LiveHostBoundaryTests(unittest.TestCase):
         self.root = self.web.state / "live-root"
         self.live.prepare(None, PAIR)
 
+    def test_a_runtime_built_off_main_writes_no_new_control(self):
+        self.source.ancestor.return_value = False
+        with patch.object(self.live, "checked"), self.assertRaisesRegex(RuntimeError, "not built from main"):
+            self.live.prepare(B, {**PAIR, "revision": C})
+        self.source.ensure.assert_called_once()  # only by setUp's prepare
+        self.assertFalse(os.path.lexists(self.live.configuration(WEB + C)))
+        self.assertFalse(os.path.lexists(self.live.socket(WEB + C)))
+
     def write_snapshot(self, name, **changes):
         path = self.live.configuration(name)
         path.write_text(json.dumps({**json.loads(path.read_text()), **changes}))
@@ -405,7 +408,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
     def test_control_and_inspector_mount_scopes_and_immutable_image_pair(self):
         self.web.pull.assert_any_call(SERVICE, SERVICE_REF, B)
         self.web.pull.assert_any_call(RUNTIME, RUNTIME_REF)
-        self.source.require_runtime.assert_called_once_with(A, B)
+        self.source.ancestor.assert_any_call(A, B)  # the runtime's build commit is held to main
         with patch("deploy.live_host.DOCKER_SOCKET", self.root / "account.lock"), patch.object(self.live, "checked"):
             self.live.create(WEB + B, SERVICE)
             control = self.web.docker.call_args.args

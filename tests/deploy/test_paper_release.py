@@ -8,8 +8,8 @@ from unittest.mock import Mock
 
 from deploy.paper_host import PAPER, PaperHost, route_config
 from deploy.paper_release import PaperRelease
-from deploy.release_host import LEDGER, WEB, Config
-from deploy.refusals import DockerFailure, ReaderFailure
+from deploy.release_host import LEDGER, RELEASE_MEMORY_MIB, WEB, Config
+from deploy.refusals import DockerFailure, HostCondition, ReaderFailure
 from tests.deploy._fakes import Crash, PaperStandIn
 
 A, B, C = (letter * 40 for letter in "abc")
@@ -28,6 +28,17 @@ class PaperReleaseTests(unittest.TestCase):
         self.source = Mock()
         self.source.ancestor.return_value = True
         self.release = PaperRelease(self.host, self.source)
+
+    def test_the_release_waits_for_memory_also_when_paper_already_serves_its_revision(self):
+        """The release's one memory wait: the Web and Live control candidates start even when Paper does not change."""
+        self.host.disk = self.host.live = route_config(PAPER + B)
+        self.host.memory_available = lambda: False
+        with self.assertRaises(HostCondition) as raised:
+            self.release.prepare(TARGET)
+        self.assertEqual(raised.exception.summary,
+                         f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits")
+        del self.host.memory_available
+        self.assertIsNone(self.release.prepare(TARGET))
 
     def apply(self):
         """The Paper side as Release.apply drives it; the Web side is reduced to its observation and route."""
@@ -54,14 +65,12 @@ class PaperReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.protected(), before)
         self.assertIn(("switch", PAPER + A, "all"), self.host.calls)
         self.assertGreater(sum(c[0] == "held" for c in self.host.calls), 1)
-        self.source.require_runtime.assert_called_once_with(A, B)
 
-    def test_mismatched_retained_pair_is_refused_before_handoff_or_candidate_creation(self):
+    def test_a_runtime_built_off_main_stops_before_handoff_or_candidate_creation(self):
         before = self.host.protected()
-        self.source.require_runtime.side_effect = RuntimeError("runtime build inputs differ")
-        with self.assertRaisesRegex(RuntimeError, "build inputs"):
+        self.source.ancestor.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "not built from main"):
             self.apply()
-        self.source.require_runtime.assert_called_once_with(A, B)
         self.assertEqual(self.host.running, {PAPER + A: True})
         self.assertEqual(self.host.live, route_config(PAPER + A))
         self.assertEqual(self.host.calls, [])

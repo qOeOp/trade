@@ -470,15 +470,15 @@ def load_directory(directory: Path) -> native_reports.Reports:
         raise refuse("NATIVE_SUMMARY_MISSING", f"{base} holds no {native_reports.SUMMARY}", missing=(native_reports.SUMMARY,))
     absent = [name for name in REQUIRED_REPORTS if not (base / name).is_file() or (base / name).is_symlink()]
     if absent:
-        raise refuse("REPORT_PARSE_FAILED", f"{base} lacks " + ", ".join(absent), missing=tuple(absent))
+        raise refuse("REPORT_UNREADABLE", f"{base} lacks " + ", ".join(absent), missing=tuple(absent))
     reports = native_reports.load_directory(directory)
     if reports.summary is None:
-        raise refuse("REPORT_PARSE_FAILED", f"{base / native_reports.SUMMARY} is not a JSON object", missing=(native_reports.SUMMARY,))
+        raise refuse("REPORT_UNREADABLE", f"{base / native_reports.SUMMARY} is not a JSON object", missing=(native_reports.SUMMARY,))
     for name, columns in COLUMNS.items():
         rows = getattr(reports, name)
         lacking = [column for column in columns if rows and column not in rows[0]]
         if lacking:
-            raise refuse("REPORT_PARSE_FAILED", f"{native_reports.REPORT_FILES[name]} lacks " + ", ".join(lacking),
+            raise refuse("REPORT_UNREADABLE", f"{native_reports.REPORT_FILES[name]} lacks " + ", ".join(lacking),
                          missing=tuple(f"{native_reports.REPORT_FILES[name]}:{column}" for column in lacking))
     return reports
 
@@ -500,12 +500,7 @@ def directory_facts(reports: native_reports.Reports, sealed: Mapping) -> dict:
 
 def _directory_sealed(directory: Path) -> tuple[native_reports.Reports, dict]:
     reports = load_directory(directory)
-    try:
-        return reports, metrics.metrics(reports)
-    except Refusal as exc:
-        if exc.code != "REPORT_UNREADABLE":
-            raise
-        raise refuse("REPORT_PARSE_FAILED", exc.message, missing=exc.missing) from exc
+    return reports, metrics.metrics(reports)
 
 
 def technical_directory_report(directory: Path) -> dict:

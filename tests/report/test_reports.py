@@ -120,6 +120,9 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(any(reason.startswith("SOURCE_REVIEW_FAILED") for reason in bare["reasons"]))
         bad = self.assess(self.bad["trial_id"])
         self.assertTrue(bad["reasons"][0].startswith("RUN_INVALID: ") and "AUDIT" in bad["reasons"][0])
+        # the failed audit stage made the run invalid when it was sealed; availability names it once, not again
+        self.assertEqual(bad["execution_capture"]["failed_stages"], ["audit"])
+        self.assertFalse([reason for reason in bad["reasons"] if "stage audit" in reason])
         with db.read_as_of(self.profile) as conn:
             exc = refused(availability.require, conn, {"trial_id": self.bare["trial_id"]})
         self.assertEqual((exc.code, exc.missing[0]), ("ECONOMIC_EVIDENCE_UNAVAILABLE", str(self.bare["trial_id"])))
@@ -574,12 +577,12 @@ class DirectoryTests(unittest.TestCase):
         (self.root / "reports").mkdir()
         self.assertEqual(refused(runs.load_directory, self.root).code, "NATIVE_SUMMARY_MISSING")
         (self.root / "reports" / "summary.json").write_text("{}")
-        self.assertEqual(refused(runs.load_directory, self.root).code, "REPORT_PARSE_FAILED")
+        self.assertEqual(refused(runs.load_directory, self.root).code, "REPORT_UNREADABLE")
         for name in ("orders.csv", "fills.csv", "positions.csv", "account.csv", "returns_series.csv"):
             (self.root / "reports" / name).write_text("ts_event_ns,native_return\n" if name.startswith("returns") else
                                                       "x\n1\n")
         import gzip
         (self.root / "reports" / "order_events.jsonl.gz").write_bytes(gzip.compress(b""))
         exc = refused(runs.load_directory, self.root)
-        self.assertEqual(exc.code, "REPORT_PARSE_FAILED")
+        self.assertEqual(exc.code, "REPORT_UNREADABLE")
         self.assertIn("orders.csv:client_order_id", exc.missing)

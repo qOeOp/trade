@@ -124,7 +124,7 @@ COMMANDS = [
         "EXECUTION_MISMATCH (window, instruments, image, config or inputs differ from the registration); "
         "SOURCE_MISMATCH (the candidate is not in the grid); SOURCE_PRECHECK_REQUIRED, SOURCE_PRECHECK_FAILED; "
         "GRID_ALREADY_ATTEMPTED; STALE_CHECKOUT (HEAD is not the fetched "
-        "origin/main or the work tree is not clean); LINE_ENDED (the registration's line is closed, or its "
+        "origin/main or a tracked file has an uncommitted change); LINE_ENDED (the registration's line is closed, or its "
         "closing has begun: it has a history trial); "
         "NOT_TEMPORARY_PATH, PATH_EXISTS (--output)"),
          LEDGER, MARKET, market_day(default="the research registration's market day, else head"),
@@ -167,7 +167,7 @@ COMMANDS = [
         "runtime_failures, audit, reports, reports_verified; directory is marked unverified; review gives "
         "trial_id, candidate, review_directory, files, ledger_commit",
         "UNKNOWN_RUN (an explore trial or no run); RUN_NOT_PASSED, ECONOMIC_EVIDENCE_UNAVAILABLE (tables); "
-        "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_PARSE_FAILED; INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
+        "REPRODUCTION_MISMATCH; DIRECTORY_NOT_FOUND; NATIVE_SUMMARY_MISSING, REPORT_UNREADABLE; INVALID_REF, UNKNOWN_REF (--at)"), LEDGER,
          option("--trial-id", type=int, help="trial holding a sealed result or original precheck"),
          option("--directory", help="original cache with --trial-id (a precheck's, or the one replay run --output "
                                     "kept); otherwise an unverified directory"),

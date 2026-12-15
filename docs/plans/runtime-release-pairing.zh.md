@@ -1,6 +1,6 @@
 # 发布服务与原生运行时配对
 
-状态：现行规范（`deploy/remote/README.md` 以本文为 runtime 配对契约；输入投影在 `deploy/runtime_inputs.py`，部署端核对在 `deploy/source.py`，无合格镜像的 withheld 记录在 `.github/scripts/release-ready.cjs`，2026-12-14 核对）。
+状态：现行规范（`deploy/remote/README.md` 以本文为 runtime 配对契约；输入投影在 `deploy/runtime_inputs.py`，无合格镜像的 withheld 记录在 `.github/scripts/release-ready.cjs`；部署端不再复核配对，见下文“发布与使用”末段，2026-12-15 核对）。
 
 ## 问题与授权
 
@@ -10,17 +10,17 @@
 
 用户于 2026-11-07 明确授权收紧发布和部署配对检查：完整构建输入相同，保留原有全部 CI
 资格条件，没有合格镜像时不发布，部署端拒绝保留的错误组合。历史记录不改写。
+2026-12-15 起部署端那一份复核按所有者批准的检查审查 A3 去掉，配对只在 CI 发布器核对一次。
 
 ## 独立事实与唯一比较实现
 
 不新增存储字段。目标 source revision、已测试 artifact 中的不可变镜像 digest、实际 OCI
 revision 标签、Git tree 的 path/mode/blob 已经提供事实。输入投影只在一次资格评估中按
-不可变提交缓存。发布器与安装在主机上的控制程序共用 `deploy/runtime_inputs.py`。
+不可变提交缓存。输入投影只由发布器使用（`deploy/runtime_inputs.py`）。
 这修复发布信任边界，不接管 Nautilus 的订单、账户或执行状态。
 
 投影读取完整 Git tree，不使用可能截断的提交差异。CI 拒绝 truncated tree，并将读取的
-Dockerfile 原始内容重新计算 Git blob identity；主机通过 `git ls-tree -r -z` 和原始
-`git show` 读取相同事实。投影包括：
+Dockerfile 原始内容重新计算 Git blob identity。投影包括：
 
 - 固定路径 `engine/runtime/Dockerfile`；其中基础镜像必须引用 digest。
 - 每个本地 `COPY` 的全部 tracked 文件、文件模式和 blob identity，包括新增、删除、通配符
@@ -56,14 +56,14 @@ source 保存 tree 与延迟计算的投影，不缓存相对某个目标的“�
 在检查仍全绿时沿用记录里的摘要，不再读已过期的 artifact。版本提交在 `main-ready` 上的最后一次
 决定是准入时，`deploy-ready` 同样沿用那条记录的摘要，不论构建距打标签多久。
 
-`deploy.images` 从实际镜像配置验证 revision、来源、平台和 manifest 后，再验证 runtime
-相对目标服务的输入。Paper 控制器也在实际 pull 和 OCI 标签验证后、创建候选和写切换事务前
-检查相同条件；错误组合不会触及当前控制器、路由或策略。Web-only 切换不拉取 runtime，
-没有额外的主机配对检查；它消费 CI 的共同发布记录。已经运行的策略仍使用原固定镜像。
+`deploy.images`、Paper 控制器和 Live 控制对 runtime 和对 IDE、服务镜像一样：按发布记录的 digest
+拉取，核对来源、平台和 revision 标签，构建提交须在 `main` 上，不再重新比较 runtime 相对目标服务的
+输入（检查审查 A3，2026-12-15）。配对由 CI 发布器核对：没有完整输入相同的 runtime 就不准入。
+已经运行的策略仍使用原固定镜像。
 
 ## 安装与验证
 
-共享 helper 随控制代码到达主机。原文要求已有主机“在下一 tick 前完成文件替换”，但 tag 推送后
+控制代码随服务镜像到达主机（2026-12-15 前其中包括主机端配对用的共享 helper）。原文要求已有主机“在下一 tick 前完成文件替换”，但 tag 推送后
 CI 移动 `deploy-ready`，下一 tick（≤2 分钟）就由旧控制代码开始发布，这个时机不存在（doctor
 20261114-16）。现在每个准入版本由自己服务镜像里的控制代码发布：结算后的 tick 先把该镜像的
 `deploy/*.py` 换成 `/var/lib/trade-release/control/current`，再由它发布
@@ -71,5 +71,6 @@ CI 移动 `deploy-ready`，下一 tick（≤2 分钟）就由旧控制代码开�
 
 独立审查发现并修复了两个输入遗漏：通配符命中目录、Docker parser directive 的合法空格和
 escape 变体。回归包括过时非空 runtime、增加/删除/模式变化、服务专属变更复用、取消/失败
-资格、分页、晚到 callback、CAS 重试，以及真实 Git 历史和部署前拒绝错误组合。
+资格、分页、晚到 callback、CAS 重试；原有的真实 Git 历史和部署前拒绝错误组合两项随 A3 于 2026-12-15 删去，
+部署前改为拒绝构建提交不在 `main` 上的 runtime。
 测试结果由对应 PR 记录；这份设计不把模拟或代码检查当成真实 Live 成交验收。

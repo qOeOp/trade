@@ -1,5 +1,5 @@
 # Python and local tooling
-.venv*/
+.venv*
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -17,8 +17,10 @@ __pycache__/
 *.key_secret
 .mcp.local.json
 
-# Per-checkout files of local agent and review tools. Untracked, they make a checkout dirty and the
-# clean-checkout check before a replay stops it.
+# Per-checkout files of local agent and review tools, and lockfiles of package managers the
+# packages do not use (each ide package keeps its package-lock.json).
+/ide/*/bun.lock
+/ide/*/bun.lockb
 /.claude/launch.json
 /.codex/
 /.review-shots/
