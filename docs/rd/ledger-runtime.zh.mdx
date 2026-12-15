@@ -516,7 +516,7 @@ Agent 只追加证据包和判断；结构化事实由代码写，资格和计�
 
 #### 整体复核用读账号钉住一个版本，核对全部规则，只报发现 [#J-3-5-2]
 
-整体复核（`ledger review`）只用读账号，钉在一个精确版本上跑，读账号带写权限就拒绝。它核对承诺类表的行没被改删（`ROW_CHANGED`）、历史没被改写（`HISTORY_REWRITTEN`，比对备份的头）、备份没落后、外键都对得上（`CONSTRAINT_VIOLATED`，写账号能在会话里关掉外键检查）、读数只经重封替换（`READING_REPLACED_OUTSIDE_RESEAL`）、读数和存下的持仓周期与逐日序列一致（`READING_MISMATCH`）、每个运行有原始封存且能核验、研究登记早于试验。`--since` 只看某次提交之后的新提交。
+整体复核（`ledger review`）只用读账号（建库时只授予它 SELECT），钉在一个精确版本上跑，换成写账号就拒绝。它核对承诺类表的行没被改删（`ROW_CHANGED`）、历史没被改写（`HISTORY_REWRITTEN`，比对备份的头）、备份没落后、外键都对得上（`CONSTRAINT_VIOLATED`，写账号能在会话里关掉外键检查）、读数只经重封替换（`READING_REPLACED_OUTSIDE_RESEAL`）、读数和存下的持仓周期与逐日序列一致（`READING_MISMATCH`）、每个运行有原始封存且能核验、研究登记早于试验。`--since` 只看某次提交之后的新提交。
 
 写入时的检查可能被绕过，需要一道事后的总检查。差异只报为发现，复核本身不改任何记录（写账号实测能 `DOLT_COMMIT --amend` 和 `--date`，`amend` 会让刚提交的哈希从历史消失；它还能在会话里临时关外键检查；整体复核核对备份头提交仍是当前头的祖先 `HISTORY_REWRITTEN`，并重查外键 `CONSTRAINT_VIOLATED`；已由用户定，2026-10-19）。
 

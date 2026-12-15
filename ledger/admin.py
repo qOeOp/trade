@@ -29,7 +29,6 @@ from shared.refusals import refuse
 
 
 BACKUP = "backup"
-WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE")
 # Dolt's chunk-store file names: table files and archives are named by their content; the journal
 # has one fixed name and is appended to.
 TABLE_FILE = re.compile(r"[0-9a-v]{32}(\.darc)?")
@@ -37,16 +36,9 @@ JOURNAL_FILE = "v" * 32
 
 
 def require_reader(conn: db.LedgerConnection) -> None:
-    """LEDGER_PERMISSION unless the connection's account holds no write privilege on its database."""
+    """LEDGER_PERMISSION unless the connection is the reader account, which db.ledger_accounts grants SELECT only."""
     if conn.role != "reader":
         raise refuse("LEDGER_PERMISSION", "this reader needs the reader account, not the writer")
-    database = conn.profile.database
-    held = [kind for (kind,) in conn.rows(
-        "SELECT privilege_type FROM information_schema.schema_privileges WHERE table_schema = %s UNION ALL "
-        "SELECT privilege_type FROM information_schema.table_privileges WHERE table_schema = %s UNION ALL "
-        "SELECT privilege_type FROM information_schema.user_privileges", (database, database))]
-    if any(kind.upper() in WRITE_PRIVILEGES for kind in held):
-        raise refuse("LEDGER_PERMISSION", "the connection's account holds a write privilege; use the reader account")
 
 
 @overload

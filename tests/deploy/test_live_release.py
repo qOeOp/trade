@@ -84,7 +84,8 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertEqual(self.host.disk, WEB + B)
 
     def test_low_memory_refuses_before_the_journal_and_marks_nothing_failed(self):
-        self.host.memory_available = lambda: False
+        paper = self.release.paper().host  # the release's one memory wait is Paper's, on the same host
+        paper.memory_available = lambda: False
         before = dict(self.host.containers)
         self.release.apply(PAIR)  # a host condition: the version waits (doctor 20261122-31)
         self.assertEqual(list(self.release.waits), [f"wait:host:{B}:host memory below the {RELEASE_MEMORY_MIB} MiB a "
@@ -93,7 +94,7 @@ class PairedReleaseTests(unittest.TestCase):
         self.assertFalse(self.release.transaction.exists())
         self.release.recover()
         self.assertFalse(self.release.failed.exists())
-        del self.host.memory_available
+        del paper.memory_available
         self.release.apply(PAIR)  # the next tick, once there is headroom
         self.assertEqual(self.host.disk, WEB + B)
 
