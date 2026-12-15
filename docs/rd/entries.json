@@ -98,31 +98,24 @@
   "iterate"
  ],
  [
-  "validation",
-  "rd/validation",
-  "12 Out of Sample: Validation Registration Removed",
-  "12 样本外：一次性验证登记已移除",
-  "close"
- ],
- [
   "ledger-runtime",
   "rd/ledger-runtime",
-  "13 Ledger",
-  "13 账本",
+  "12 Ledger",
+  "12 账本",
   "close"
  ],
  [
   "runtime",
   "rd/runtime",
-  "13 (cont.) Runtime and Reproduction",
-  "13（续）运行时与复现",
+  "12 (cont.) Runtime and Reproduction",
+  "12（续）运行时与复现",
   "close"
  ],
  [
   "principles",
   "rd/principles",
-  "14 Principles",
-  "14 总则",
+  "13 Principles",
+  "13 总则",
   "close"
  ],
  [

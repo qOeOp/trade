@@ -366,7 +366,6 @@ class PairLive(LiveHost):
 
     def prepare(self, owner, target):
         self.ensure_root()
-        self.source.require_runtime(A, target["revision"])
         self.configs[WEB + target["revision"]] = self.facts()
 
     def snapshot(self, name):

@@ -34,31 +34,30 @@ class StageCommandTests(unittest.TestCase):
         return seams.current.container_command(IDENTITY, mounts, module or self.layout["audit_module"], list(argv),
                                                "replay-x-trial-1-audit")
 
-    def test_each_stage_refusal(self):
+    def test_each_wrong_stage_argument_is_a_program_error(self):
         reports = (self.root / "audit", "/reports", False)
-        cases = [({"module": "engine.other"}, [reports], "MODULE_NOT_IN_LAYOUT"),
-                 ({}, [(Path("relative"), "/inputs/x", True), reports], "MOUNT_HOST_PATH_INVALID"),
-                 ({}, [(self.root / "missing", "/inputs/x", True), reports], "MOUNT_HOST_PATH_INVALID"),
-                 ({}, [(self.root / "reports", "/tmp/x", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "//tmp", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/opt/trade/engine", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/opt", True), reports], "MOUNT_TARGET_INVALID"),
+        cases = [({"module": "engine.other"}, [reports], "layout declares"),
+                 ({}, [(Path("relative"), "/inputs/x", True), reports], "mount source"),
+                 ({}, [(self.root / "missing", "/inputs/x", True), reports], "mount source"),
+                 ({}, [(self.root / "reports", "/tmp/x", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "//tmp", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/opt/trade/engine", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/opt", True), reports], "mount target"),
                  ({}, [(self.root / "reports", "/native/", True), (self.root / "reports", "/native", True), reports],
-                  "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/reports/.", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/reports", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "inputs", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "linked", "/inputs", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/inputs\n", True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", '/in"puts', True), reports], "MOUNT_TARGET_INVALID"),
-                 ({}, [(self.root / "reports", "/native/reports", False), reports], "MOUNT_WRITABLE_NOT_REPORTS"),
-                 ({}, [(self.root / "reports", "/native/reports", True)], "REPORTS_MOUNT_MISSING"),
-                 ({"argv": ["--run", 1]}, [reports], "ARGV_INVALID")]
-        for options, mounts, code in cases:
-            with self.subTest(code=code, mounts=mounts):
-                caught = refused(lambda: self.command(mounts, **options))
-            self.assertEqual(caught.code, code)
+                  "mount target"),
+                 ({}, [(self.root / "reports", "/reports/.", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/reports", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "inputs", True), reports], "mount target"),
+                 ({}, [(self.root / "linked", "/inputs", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/inputs\n", True), reports], "mount target"),
+                 ({}, [(self.root / "reports", '/in"puts', True), reports], "mount target"),
+                 ({}, [(self.root / "reports", "/native/reports", False), reports], "writable mounts"),
+                 ({}, [(self.root / "reports", "/native/reports", True)], "no writable /reports"),
+                 ({"argv": ["--run", 1]}, [reports], "must be a string")]
+        for options, mounts, why in cases:
+            with self.subTest(why=why, mounts=mounts), self.assertRaisesRegex(ValueError, why):
+                self.command(mounts, **options)
 
 
     def test_a_stage_is_offline_with_its_memory_limit_without_swap_and_is_kept_for_its_exit_state(self):

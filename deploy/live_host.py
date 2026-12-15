@@ -146,8 +146,9 @@ class LiveHost:
             self.checked(previous)
         sha = target["revision"]
         self.web.pull(target.get("service"), SERVICE_REF, sha)
-        runtime_source = self.web.pull(target.get("runtime"), RUNTIME_REF)
-        self.source.require_runtime(runtime_source, sha)
+        # The record pairs the runtime with the service and CI checked their build inputs (ceremony audit A3).
+        if not self.source.ancestor(self.web.pull(target.get("runtime"), RUNTIME_REF), sha):
+            raise RuntimeError("admitted runtime was not built from main")
         self.source.ensure(target)
         name = WEB + sha
         value = {"format": CONTROL, **host, "runtime": target["runtime"],

@@ -26,6 +26,8 @@ class TemporaryPathTests(unittest.TestCase):
     def test_paths_outside_or_at_a_temporary_root_are_refused(self):
         self.assertEqual(self.code(Path.home() / "work"), "NOT_TEMPORARY_PATH")
         self.assertEqual(self.code("/tmp"), "NOT_TEMPORARY_PATH")
+        for mark in (",", '"', "\n"):  # a container mount could not carry it
+            self.assertEqual(self.code(self.root / f"agent{mark}out"), "NOT_TEMPORARY_PATH")
         self.assertEqual(self.code(tempfile.gettempdir(), require_new=False), "NOT_TEMPORARY_PATH")
         escape = self.root / "escape"
         os.symlink(Path.home(), escape)

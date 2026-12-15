@@ -141,6 +141,7 @@ export type LiveTradingActions = {
   inspect?: (runId: string) => void | Promise<void>;
 };
 
+// Made in the browser, not sent by Live (also LIVE_READING, LIVE_WRITE_DISABLED); shared/refusals.py lists none of them.
 export const LIVE_UNAVAILABLE: LiveTradingView = {
   availability: "unavailable", reason: "LIVE_UNAVAILABLE",
   notice: "The Live service is not connected to this IDE. No request will be sent.",

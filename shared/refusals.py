@@ -2,7 +2,10 @@
 
 The repairs are the commands that supply what is missing; none is a way around a check; the raise site's
 message says what was refused. Every code a product package raises is listed here; a test walks the literal
-codes of the product packages' raise sites.
+codes of the product packages' raise sites. Not refusals, so not listed: the HTTP error codes a service makes
+itself, such as `paper serve`'s PAPER_FAILED, PAPER_UNAVAILABLE, PAPER_UPGRADING (deploy/paper_host.py sends it too),
+FORBIDDEN and NOT_FOUND, and the codes the IDE's gateway (ide/research_graph) and page (ide/web) make for themselves,
+such as AUTH_REQUIRED, AGENT_UNAVAILABLE, LIVE_RESPONSE_UNKNOWN and LIVE_UNAVAILABLE.
 """
 
 from __future__ import annotations
@@ -61,7 +64,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SQL_STATEMENT_FAILED": ("Fix the statement and rerun; list tables with `ledger sql \"SHOW TABLES\"` and columns "
                              "with `ledger sql \"DESCRIBE <table>\"`.",),
     # Paths
-    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory).",),
+    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory), with no comma, "
+                           "double quote or line break in its path.",),
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
@@ -264,7 +268,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "
                           "control first. A poor result is no reason to retry.",),
     "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
-    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
+    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),
@@ -308,13 +312,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "are never repaired.",),
     "CLOCK_MISMATCH": ("Compare runs of the same trading window; days are never filled or resampled.",),
     # Replay stage containers (replay/seams.py, runtime.container_command)
-    "MODULE_NOT_IN_LAYOUT": ("Run only the modules runtime.layout declares for the image's contract.",),
-    "MOUNT_HOST_PATH_INVALID": ("Mount only the replay's own working directory and exported inputs.",),
-    "MOUNT_TARGET_INVALID": ("Give each input its own absolute container path clear of /tmp and /opt/trade.",),
-    "MOUNT_WRITABLE_NOT_REPORTS": ("Mount every input read-only; only the stage's output directory is /reports.",),
-    "REPORTS_MOUNT_MISSING": ("Mount the stage's output directory writable at /reports.",),
-    "ARGV_INVALID": ("Pass the runner's arguments as strings and the container settings in the form the message "
-                     "names.",),
     "STAGE_MEMORY_LIMIT": ("Reduce what the run holds in memory (a shorter window, fewer contracts or orders), or "
                            "report the stage and its measured peak so the limit can be retuned.",),
     "REPLAY_TIMEOUT": ("Rerun with a longer --timeout-seconds or a shorter interval.",),

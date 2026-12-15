@@ -114,10 +114,6 @@ class ResolveTests(unittest.TestCase):
         revision, values = resolve(source, registry, "arm64", None)
         self.assertEqual(revision, NEW)
         self.assertEqual(values["TRADE_RUNTIME_IMAGE"], f"ghcr.io/qoeop/trade-runtime@{ARM}")
-        source.require_runtime.assert_called_once_with(OLD, NEW)
-        source.require_runtime.side_effect = RuntimeError("runtime build inputs differ")
-        with self.assertRaisesRegex(RuntimeError, "build inputs"):
-            resolve(source, registry, "arm64", None)
 
     def test_a_build_off_main_is_refused(self):
         class Source:

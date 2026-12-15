@@ -89,7 +89,7 @@ function Ledger({ f }: { f: Facts }) {
     ...t ? [
       { title: "Trades", aside: "USDT", rows: [{ name: "Average win", n: amount(t.avgWin, t.stale) }, { name: "Average loss", n: amount(t.avgLoss, t.stale) }, { name: "Per trade", n: amount(t.perTrade, t.stale) }] },
       // the hold's last unit stands in the unit column ("1h 5" "m"), so its number ends on the same edge
-      { title: "Time", rows: [{ name: "Average hold", ...hold === null ? { n: t.stale ? <Skeleton /> : <Missing /> } : { n: hold.slice(0, -1), u: hold.slice(-1) } },
+      { title: "Time", rows: [{ name: "Median hold", ...hold === null ? { n: t.stale ? <Skeleton /> : <Missing /> } : { n: hold.slice(0, -1), u: hold.slice(-1) } },
         { name: "In market", ...num(t.inMarket, digits, "%", t.stale) }, { name: "Losing streak", ...num(t.streak, (n) => `${n}`, undefined, t.stale) }] },
     ] : [],
   ];
@@ -141,7 +141,7 @@ function Strip({ f }: { f: Facts }) {
     ...t ? [
       { title: "Trades", aside: "USDT", cells: [{ name: "Average win", value: amount(t.avgWin, t.stale) }, { name: "Average loss", value: amount(t.avgLoss, t.stale) },
         { name: "Per trade", value: amount(t.perTrade, t.stale) }, { name: "Losing streak", value: shown(t.streak, (n) => `${n}`, t.stale) }] },
-      { title: "Time", cells: [{ name: "Average hold", value: shown(t.hold, duration, t.stale) }, { name: "In market", value: shown(t.inMarket, pct, t.stale) }] },
+      { title: "Time", cells: [{ name: "Median hold", value: shown(t.hold, duration, t.stale) }, { name: "In market", value: shown(t.inMarket, pct, t.stale) }] },
     ] : [],
   ];
   return (
