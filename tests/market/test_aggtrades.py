@@ -163,12 +163,34 @@ class CodecTests(unittest.TestCase):
             found = sum(pulled(path, state), [])
             self.assertEqual([row[1:3] for row in found], [(START + 10, 1), (START + 11, 1), (START + 12, 2)])
             self.assertEqual((state.last_id, state.last_trade), (2, 4))
-            for second in [(1, '100', '0.1', 1, 1, START + 10, True), (1, '101', '0.2', 3, 3, START + 10, False),
+            for second in [(1, '100', '0.2', 1, 1, START + 10, True), (1, '101', '0.2', 3, 3, START + 10, False),
                            (1, '101', '0.2', 1, 1, START + 11, False)]:
                 path = archive(temp, '2025-01-01', [rows[0], second])
                 with self.subTest(second=second):
                     caught = refused(pulled, path, trades.State())
                 self.assertEqual(caught.code, 'SEQUENCE_GAP')
+
+    def test_a_row_spelled_as_the_row_before_it_is_dropped_and_the_day_reads_as_without_it(self):
+        # ETHUSDT and SOLUSDT 2022-09-11 are published with every row twice (#5434)
+        rows = [(i, f'{100 + i % 3}', '0.1', i, i, START + 10 * i, i % 2 == 0) for i in range(1, 200)]
+        twice = [row for row in rows for _ in range(2)]
+        exponent = [(*row[:2], '1E+7', *row[3:]) if row[0] == 150 else row for row in rows]
+        with tempfile.TemporaryDirectory() as temp:
+            for name, plain, repeated in [('twice', rows, twice), ('thrice', rows, [*twice[:2], twice[0], *twice[2:]]),
+                                          ('exponent', exponent, [row for row in exponent for _ in range(2)])]:
+                expected = sum(pulled(archive(temp, '2025-01-01', plain), trades.State()), [])
+                path = archive(temp, '2025-01-01', repeated)
+                for block in (256, trades.BLOCK_BYTES):  # a repeat within a block and across two
+                    with self.subTest(name=name, block=block):
+                        state = trades.State()
+                        found = [row for item in trades.batches(path, 'BTCUSDT', '2025-01-01', state, block)
+                                 for row in zip(*(column.to_pylist() for column in item.columns), strict=True)]
+                        self.assertEqual(found, [tuple(row) for row in expected])
+                        self.assertEqual((state.last_id, state.last_trade), (199, 199))
+                with self.subTest(name=name, read='row by row'):
+                    found = [row for part in trades._exact(path, 'BTCUSDT', '2025-01-01', trades.State(), 0)
+                             for row in part]
+                    self.assertEqual(found, [tuple(row) for row in expected])
 
     def test_bounded_download_verifies_checksum_before_promoting_cache(self):
         body = b'x' * (sources.DOWNLOAD_BYTES * 2 + 7)

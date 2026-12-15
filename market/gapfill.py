@@ -4,10 +4,12 @@ Binance's aggTrades archives break their aggregate id sequence on a few days (SE
 them; its daily trades archive holds the trades inside. A break's range is set by the data: from the break, the
 neighbouring aggregates whose trade-id chain is broken (first_trade_id not the previous last_trade_id plus one) on
 either side, between the last trade id of the intact aggregate before that run and the first of the intact one after
-it. The fill rows are the raw trades in that range no aggregate covers; no aggregate is ever made up (Binance
+it. The fill rows are the raw trades in that range no aggregate covers and, on such a day, those between any other two
+neighbouring aggregates whose trade ids leave room no earlier aggregate covers: Binance also omits trades without
+breaking the aggregate ids (BTCUSDT 2021-02-24; user, 2026-12-15, #5434). No aggregate is ever made up (Binance
 aggregates by taker order, which the raw trades do not carry). A fill is accepted only when both checks pass:
 
-- coverage: the longest run of consecutive trade ids the raw archive lacks inside the fill ranges is no longer than
+- coverage: the longest run of consecutive trade ids the raw archive lacks inside the breaks' ranges is no longer than
   the longest run it lacks elsewhere that day (a day lacking none elsewhere accepts none inside);
 - quote identity: quotes derived (market.quotes.derive, one increment for both) from the aggregates with the fill rows
   in their trade-id place, less the single-trade aggregates whose trade the raw archive lacks, equal, bid and ask
@@ -56,12 +58,13 @@ class Fill:
 @dataclass
 class _Run:
     """Consecutive chain-broken edges between aggregates: the aggregates (id, first, last trade id) from the one before
-    the first edge to the one after the last, and the breaks among them (before, after, last trade id before, first
-    after)."""
+    the first edge to the one after the last, the breaks among them (before, after, last trade id before, first
+    after), and the trade ids no aggregate so far covers before an edge's next one (last covered, first after)."""
     start: int
     last: int
     rows: list = field(default_factory=list)
     breaks: list = field(default_factory=list)
+    room: list = field(default_factory=list)
 
 
 def refused(label: str, why: str) -> Refusal:
@@ -96,7 +99,7 @@ def day_fill(cache: Path, symbol: str, day: str) -> Fill:
         if exc.code != "ARCHIVE_NOT_PUBLISHED":
             raise
         raise refused(label, "its raw trades archive is not published") from exc
-    rows, inside, elsewhere = _collect(raw, runs, clock.day_ms(date.fromisoformat(day)), label)
+    rows, inside, elsewhere, omitted = _collect(raw, runs, scan.omitted, clock.day_ms(date.fromisoformat(day)), label)
     for before, after, last, first in breaks:
         at = int(np.searchsorted(rows["trade_id"], last, "right"))
         if at == len(rows["trade_id"]) or rows["trade_id"][at] >= first:
@@ -106,6 +109,7 @@ def day_fill(cache: Path, symbol: str, day: str) -> Fill:
                       f"at most {elsewhere} elsewhere that day")
     accepted = frozenset((before, after) for before, after, _, _ in breaks)
     readings = {"breaks": [[before, after] for before, after, _, _ in breaks], "fill_rows": len(rows["trade_id"]),
+                "omitted_rows": omitted,
                 "absent_run_inside": inside, "absent_run_elsewhere": elsewhere,
                 **_identity(path, raw, symbol, day, accepted, rows, tick, label)}
     return Fill(accepted, rows, readings)
@@ -121,14 +125,17 @@ def fill_batch(symbol: str, fill: Fill) -> pa.RecordBatch:
 
 
 class _Scan:
-    """The runs of chain-broken edges holding a break of one day's aggregates, read batch by batch."""
+    """One day's aggregates read batch by batch: the runs of chain-broken edges holding a break (`found`) and, at the
+    other chain-broken edges, the trade ids (last covered, first after) that leave room between (`omitted`)."""
 
     def __init__(self, label: str) -> None:
         self.label = label
         self.before: tuple[int, int, int, int] | None = None  # the previous aggregate: id, time, first, last
+        self.reach = -1  # the highest trade id an aggregate so far covers
         self.edge = 0  # the global index of the next edge (edge e leads into aggregate e + 1)
         self.run: _Run | None = None
         self.found: list[_Run] = []
+        self.omitted: list[tuple[int, int]] = []
 
     def add(self, batch: pa.RecordBatch) -> None:
         if not batch.num_rows:
@@ -138,6 +145,7 @@ class _Scan:
         if self.before is not None:
             columns = [np.concatenate(([value], column)) for value, column in zip(self.before, columns, strict=True)]
         ids, times, firsts, lasts = columns
+        reach = np.maximum(np.maximum.accumulate(lasts), self.reach)
         steps, moves = np.diff(ids), np.diff(times)
         broken = (steps != 1) & ~((steps == 0) & (moves > 0) & (firsts[1:] > lasts[:-1]))
         chained = firsts[1:] != lasts[:-1] + 1
@@ -148,15 +156,21 @@ class _Scan:
                 self.run = _Run(edge, edge, [(int(ids[index]), int(firsts[index]), int(lasts[index]))])
             self.run.last = edge
             self.run.rows.append((int(ids[index + 1]), int(firsts[index + 1]), int(lasts[index + 1])))
+            if firsts[index + 1] > reach[index] + 1:
+                self.run.room.append((int(reach[index]), int(firsts[index + 1])))
             if broken[index]:
                 self.run.breaks.append((int(ids[index]), int(ids[index + 1]), int(lasts[index]),
                                         int(firsts[index + 1])))
         self.edge += len(ids) - 1
+        self.reach = int(reach[-1])
         self.before = (int(ids[-1]), int(times[-1]), int(firsts[-1]), int(lasts[-1]))
 
     def _close(self) -> None:
         run, self.run = self.run, None
-        if run is None or not run.breaks:
+        if run is None:
+            return
+        if not run.breaks:
+            self.omitted += run.room
             return
         if run.start == 0:
             raise refused(self.label, "its chain-broken aggregates reach the day's first aggregate")
@@ -218,10 +232,13 @@ def _raw(path: Path, label: str, full: bool = True):
         raise refused(label, f"its raw trades archive does not parse ({exc or type(exc).__name__})") from exc
 
 
-def _collect(path: Path, runs: list[_Run], low: int, label: str) -> tuple[dict, int, int]:
-    """The fill rows (quotes.FILL_COLUMNS arrays in trade-id order) and the longest runs of trade ids the raw archive
-    lacks inside the fill ranges and elsewhere in the day."""
+def _collect(path: Path, runs: list[_Run], omitted: list[tuple[int, int]], low: int,
+             label: str) -> tuple[dict, int, int, int]:
+    """The fill rows (quotes.FILL_COLUMNS arrays in trade-id order), the longest runs of trade ids the raw archive
+    lacks inside the breaks' ranges and elsewhere in the day, and how many fill rows lie at the `omitted` edges."""
     ranges = _ranges(runs)
+    lowers, uppers = np.array([(-1, 0), *omitted], np.int64).T  # (-1, 0) holds no trade id
+    extra = 0
     parts: dict[str, list[np.ndarray]] = {name: [] for name in quotes.FILL_COLUMNS}
     inside = elsewhere = 0
     previous: int | None = None
@@ -233,6 +250,9 @@ def _collect(path: Path, runs: list[_Run], low: int, label: str) -> tuple[dict, 
             for first, last in covered:
                 mask &= ~((ids >= first) & (ids <= last))
             wanted |= mask
+        between = ids < uppers[np.searchsorted(lowers, ids, "left") - 1]
+        extra += int(np.count_nonzero(between))
+        wanted |= between
         for name in quotes.FILL_COLUMNS:
             parts[name].append(block[name][wanted])
         joined = ids if previous is None else np.concatenate(([previous], ids))
@@ -255,7 +275,7 @@ def _collect(path: Path, runs: list[_Run], low: int, label: str) -> tuple[dict, 
         raise refused(label, "the fill rows' times go backwards in trade-id order")
     if len(times) and (times[0] < low or times[-1] >= low + sources.DAY):
         raise refused(label, "a fill row's time lies outside the day")
-    return rows, inside, elsewhere
+    return rows, inside, elsewhere, extra
 
 
 def _split(start: int, end: int, ranges) -> tuple[int, int]:
