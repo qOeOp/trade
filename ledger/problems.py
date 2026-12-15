@@ -37,7 +37,7 @@ REASONS = frozenset({
     "RUNTIME_FAILURE_UNREADABLE", "RUNTIME_FAILURE_MALFORMED", "RUNTIME_FAILURE_RECORDED", "RUNNER_REFUSED",
     "RUNTIME_FAILURES_NOT_ITEMISED", "SUMMARY_MISSING", "SUMMARY_INCOMPLETE", "SOURCE_MISMATCH", "RUNTIME_MISMATCH",
     "CONFIG_MISMATCH", "RUNNER_INTEGRITY_FAILED", "FINGERPRINT_FAILED", "FINGERPRINT_MISSING",
-    "NATIVE_REPORT_MISSING", "NATIVE_REPORT_UNREADABLE", "METRICS_UNREADABLE", "INPUTS_CHANGED",
+    "NATIVE_REPORT_MISSING", "REPORT_UNREADABLE", "METRICS_UNREADABLE", "INPUTS_CHANGED",
     "COVERAGE_RECEIPT_INVALID", "COVERAGE_MISMATCH", "LIFECYCLE_NATIVE_COUNT_INVALID", "LIFECYCLE_BUNDLE_MISSING",
     "LIFECYCLE_COVERAGE_MISMATCH", "LIFECYCLE_COUNT_MISMATCH", "LIFECYCLE_EVENT_INVALID", "LIFECYCLE_DUPLICATE_EVENT",
 })
@@ -223,7 +223,7 @@ def capture_problems(capture: Mapping, source_sha256: str, identity: Mapping, co
     summary = sealed(capture, SUMMARY)
     parsed = json_object(summary)
     if summary is not None and parsed is None:
-        reasons.append(reason("NATIVE_REPORT_UNREADABLE", "the native summary is not a JSON object", SUMMARY))
+        reasons.append(reason("REPORT_UNREADABLE", "the native summary is not a JSON object", SUMMARY))
     else:
         reasons += summary_problems(parsed, source_sha256, identity, config_sha256)
     reasons += capture_fingerprint(capture, verified)[1]

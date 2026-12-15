@@ -164,7 +164,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "TRIAL_PURPOSE_INVALID": ("Read the exploration or precheck from its directory; register to store a run.",),
     "RUN_ALREADY_INGESTED": ("Read it with `replay report --trial-id N`; a trial is stored once.",),
     "UNKNOWN_RUN": ("List runs with `research runs`, or with `ledger sql` on the `run` table.",),
-    "REPORT_UNREADABLE": ("Replay again into a new directory; report the runner if it persists.",),
+    "REPORT_UNREADABLE": ("Replay again into a new directory with the runner of the runtime contract; reports are never "
+                          "repaired.",),
     # Replays (replay/)
     "TRADE_TICKS_NEED_QUOTES": ("Add --execution quotes with its margin rates, or drop --trade-ticks.",),
     "RUNNER_OPTION_RESERVED": ("Pass only the window and the instrument scope; the entry adds the rest.",),
@@ -302,7 +303,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "DIRECTORY_NOT_FOUND": ("Pass the output directory of an exploration or precheck.",),
     "NATIVE_SUMMARY_MISSING": ("Pass a directory the runner finished writing; a failed runner leaves its reason in "
                                "the capture.",),
-    "REPORT_PARSE_FAILED": ("Replay again with the runner of the runtime contract; reports are never repaired.",),
     "NO_CONTROL": ("Register a derived hypothesis with a comparable control run to compare it.",),
     "RUN_NOT_IN_GRID": ("Compare the run under the registration whose grid point produced it.",),
     "COMPARISON_UNAVAILABLE": ("Use runs whose daily series reconcile and a window of at least two blocks; the series "
