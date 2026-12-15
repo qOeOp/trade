@@ -295,3 +295,12 @@ def record_review(ledger: db.LedgerProfile, body: Mapping, reviewer: str, *, can
         written = db.write(conn, "record_review", payload, "source_review", insert)
     return {"review_id": written["record"]["review_id"], "trial_id": trial_id, "source_sha256": trial["source_sha256"],
             "image_digest": trial["image_digest"], "ledger_commit": written["commit"], "replayed": written["replayed"]}
+
+
+def reviewed_image(conn: db.LedgerConnection, reviews: Iterable) -> str | None:
+    """The image the prechecks of `reviews` (review_ids) ran on when they share one, a registration's default runtime
+    (ceremony audit B5); otherwise None, the main tag, which the registration then refuses as it would any other."""
+    ids = sorted({review for review in reviews if type(review) is int})
+    found = conn.rows("SELECT DISTINCT t.image_ref FROM source_review r JOIN trial t ON t.trial_id = r.trial_id "
+                      f"WHERE r.review_id IN ({', '.join(['%s'] * len(ids))})", tuple(ids)) if ids else []
+    return found[0][0] if len(found) == 1 else None

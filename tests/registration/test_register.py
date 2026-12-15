@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
-from registration import duties, precheck, register
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
+from registration import duties, precheck, register, seams
+from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
-from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
+from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_ARGV, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
 
 OTHER_DIGEST = "sha256:" + "c" * 64
@@ -84,6 +84,25 @@ class RegisterTests(unittest.TestCase):
         again = self.world.register(body)
         self.assertEqual((again["registration_id"], again["replayed"], again["ledger_commit"]),
                          (self.root, True, registered["ledger_commit"]))
+
+    def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
+        asked = []
+        body = self.derived(conditions="the full pool, registered without a runtime")
+        with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY)):
+            registered = self.world.register(body)
+            self.assertFalse(registered["replayed"], "a new registration, validated on the image it resolved")
+            register.register(self.world.profile, body, "ghcr.io/qoeop/trade-runtime:given", self.world.market,
+                              RUNNER_ARGV)
+        self.assertEqual(asked, [RUNTIME["image_ref"], "ghcr.io/qoeop/trade-runtime:given"], "a given runtime wins")
+        self.assertEqual(self.world.plan(registered["registration_id"])["execution"]["image_ref"], RUNTIME["image_ref"])
+        other = self.world.publish("other-image")
+        trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)
+        capture(self.world.conn, trial_id, other["source"])
+        elsewhere = precheck.record_review(self.world.profile, self.world.review_body(trial_id), "reviewer-b")
+        self.assertEqual(precheck.reviewed_image(self.world.conn, [self.root_review]), RUNTIME["image_ref"])
+        self.assertIsNone(precheck.reviewed_image(self.world.conn, [self.root_review, elsewhere["review_id"]]),
+                          "prechecks on two images name no default: the main tag, which the checks then judge")
+        self.assertIsNone(precheck.reviewed_image(self.world.conn, []))
 
     def test_a_registration_needs_the_fetched_main_with_no_uncommitted_tracked_change(self):
         body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
