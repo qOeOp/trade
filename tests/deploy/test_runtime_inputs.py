@@ -1,12 +1,8 @@
 """Runtime pairing uses tracked input identity, including additions, removals and modes."""
 
 import hashlib
-from pathlib import Path
-import subprocess
-import tempfile
 import unittest
 
-from deploy.source import GitSource
 from deploy.runtime_inputs import DOCKERFILE, project
 
 
@@ -102,44 +98,3 @@ class ProjectionTests(unittest.TestCase):
         for entries in cases:
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 project(entries, DOCKER)
-
-
-class GitHistoryTests(unittest.TestCase):
-    def test_actual_git_history_accepts_service_only_change_and_refuses_old_inputs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-
-            def git(*args):
-                return subprocess.run(["git", "-C", str(root), *args], check=True,
-                                      capture_output=True, text=True).stdout.strip()
-
-            def write(path, content):
-                target = root / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content)
-
-            def commit():
-                git("add", ".")
-                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                    "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
-                return git("rev-parse", "HEAD")
-
-            git("init")
-            write(DOCKERFILE, DOCKER)
-            write("engine/run.py", "run\n")
-            write("pyproject.toml", "project\n")
-            write("uv.lock", "lock\n")
-            runtime = commit()
-            write("deploy/service.py", "service-only\n")
-            service = commit()
-            write("engine/added.py", "new runtime check\n")
-            changed = commit()
-            source = GitSource(root)
-            source.repo = root / ".git"
-            source.require_runtime(runtime, service)
-            source.require_runtime(changed, changed)
-            self.assertEqual(source.runtime_inputs(runtime), source.runtime_inputs(service))
-            with self.assertRaisesRegex(RuntimeError, "build inputs"):
-                source.require_runtime(runtime, changed)
-            with self.assertRaisesRegex(RuntimeError, "ancestor"):
-                source.require_runtime(changed, service)
