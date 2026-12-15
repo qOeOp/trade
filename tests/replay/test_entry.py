@@ -18,7 +18,7 @@ import unittest
 import unittest.mock
 from unittest.mock import patch
 
-from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, trials
+from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, strategies, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
@@ -513,7 +513,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20), range(20, 21)):
+                     range(18, 19), range(19, 20), range(20, 21), range(21, 22)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -721,9 +721,9 @@ class SealedReplayTests(unittest.TestCase):
             file.write(b"\n")
         try:
             with db.connect(self.world.profile, "reader") as conn:
-                revision = __import__("ledger.strategies", fromlist=["x"]).read_candidate(conn, self.refs[3])
+                revision = strategies.read_candidate(conn, self.refs[20])
             stored = entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV,
-                                self.registration_of[self.refs[3]])
+                                self.registration_of[self.refs[20]])
         finally:
             registration_inputs.cleanup(exported)
         self.assertEqual(codes(stored["failure_reasons"]), ["INPUTS_CHANGED"])
