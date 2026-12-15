@@ -26,6 +26,16 @@ import { loader, namespace } from "./load.mjs";
     assert.equal(stats(), null);
     assert.equal(stats(-5), 0);
   });
+
+  test("as the report's trade_structure: a break-even trade is a loss, the hold is the closed trades' median", () => {
+    const held = (pnl, minutes) => ({ pnl, long: true, opened: 0, closed: minutes * 60_000, how: "other" });
+    const s = tradeStats({ start: null, end: 0, trades: [held(30, 1), held(0, 2), held(-10, 9), held(null, 100)] }, []);
+    assert.equal(s.avgLoss, -5);
+    assert.equal(s.streak, 2);
+    assert.equal(s.winRate, 1 / 3);
+    assert.equal(s.hold, 2 * 60_000);
+    assert.equal(tradeStats({ start: null, end: 0, trades: [] }, []).hold, null);
+  });
 }
 
 // The Market page's local marks (model/marketLocal.ts): the contracts `/api/market/local` says the market directory
