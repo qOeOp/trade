@@ -23,7 +23,7 @@ plans (ledger.lines.history_plan on the market's days, market_days: a segment wi
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
 segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading,
 nor is a veto year whose run the engine refused because no contract held the declared WARMUP in it (`untradable`,
-#5437): a history too short or with a hole in the market's klines, as a hole in another required table (#3759), and
+#5437): a history too short or with a hole in the market's klines, as a hole in another required table (#5423), and
 `line history` replays it once they are imported. A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
 either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
 control that does not reproduce the research run voids the row: it has no summary. Live takes
