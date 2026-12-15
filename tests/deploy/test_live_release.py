@@ -399,6 +399,7 @@ class LiveHostBoundaryTests(unittest.TestCase):
     def test_control_and_inspector_mount_scopes_and_immutable_image_pair(self):
         self.web.pull.assert_any_call(SERVICE, SERVICE_REF, B)
         self.web.pull.assert_any_call(RUNTIME, RUNTIME_REF)
+        self.source.ancestor.assert_any_call(A, B)  # the runtime's build commit is held to main
         with patch("deploy.live_host.DOCKER_SOCKET", self.root / "account.lock"), patch.object(self.live, "checked"):
             self.live.create(WEB + B, SERVICE)
             control = self.web.docker.call_args.args

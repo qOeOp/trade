@@ -20,8 +20,7 @@ revision 标签、Git tree 的 path/mode/blob 已经提供事实。输入投影�
 这修复发布信任边界，不接管 Nautilus 的订单、账户或执行状态。
 
 投影读取完整 Git tree，不使用可能截断的提交差异。CI 拒绝 truncated tree，并将读取的
-Dockerfile 原始内容重新计算 Git blob identity；主机通过 `git ls-tree -r -z` 和原始
-`git show` 读取相同事实。投影包括：
+Dockerfile 原始内容重新计算 Git blob identity。投影包括：
 
 - 固定路径 `engine/runtime/Dockerfile`；其中基础镜像必须引用 digest。
 - 每个本地 `COPY` 的全部 tracked 文件、文件模式和 blob identity，包括新增、删除、通配符
@@ -64,7 +63,7 @@ source 保存 tree 与延迟计算的投影，不缓存相对某个目标的“�
 
 ## 安装与验证
 
-共享 helper 随控制代码到达主机。原文要求已有主机“在下一 tick 前完成文件替换”，但 tag 推送后
+控制代码随服务镜像到达主机（2026-12-15 前其中包括主机端配对用的共享 helper）。原文要求已有主机“在下一 tick 前完成文件替换”，但 tag 推送后
 CI 移动 `deploy-ready`，下一 tick（≤2 分钟）就由旧控制代码开始发布，这个时机不存在（doctor
 20261114-16）。现在每个准入版本由自己服务镜像里的控制代码发布：结算后的 tick 先把该镜像的
 `deploy/*.py` 换成 `/var/lib/trade-release/control/current`，再由它发布
@@ -72,5 +71,6 @@ CI 移动 `deploy-ready`，下一 tick（≤2 分钟）就由旧控制代码开�
 
 独立审查发现并修复了两个输入遗漏：通配符命中目录、Docker parser directive 的合法空格和
 escape 变体。回归包括过时非空 runtime、增加/删除/模式变化、服务专属变更复用、取消/失败
-资格、分页、晚到 callback、CAS 重试，以及真实 Git 历史和部署前拒绝错误组合。
+资格、分页、晚到 callback、CAS 重试；原有的真实 Git 历史和部署前拒绝错误组合两项随 A3 于 2026-12-15 删去，
+部署前改为拒绝构建提交不在 `main` 上的 runtime。
 测试结果由对应 PR 记录；这份设计不把模拟或代码检查当成真实 Live 成交验收。

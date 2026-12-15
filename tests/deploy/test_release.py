@@ -238,17 +238,15 @@ class JointReleaseTests(unittest.TestCase):
         def low_memory():
             self.controller.memory_available = lambda: False
 
-        def refused_runtime_image():
-            def pull(*args):
-                raise RuntimeError("image source, platform or revision differs from admission")
-            self.controller.pull = pull
+        def runtime_built_off_main():
+            self.paper.source.ancestor.return_value = False
 
         def low_web_memory():
             self.host.memory_available = lambda: False
 
         summaries = {low_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits",
                      low_web_memory: f"host memory below the {RELEASE_MEMORY_MIB} MiB a handoff needs; the release waits"}
-        for refuse in (low_memory, refused_runtime_image, low_web_memory):
+        for refuse in (low_memory, runtime_built_off_main, low_web_memory):
             with self.subTest(refusal=refuse.__name__):
                 self.setUp()
                 refuse()
@@ -538,6 +536,13 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "not admitted"):
             self.release.install()
         self.assertEqual(self.host.calls, [])
+        self.paper.create_controller.assert_not_called()
+        self.live.prepare.assert_not_called()
+        self.github.approved.return_value = TARGET
+        self.github.ancestor.return_value = False  # the runtime was built from a commit that is not on main
+        with self.assertRaisesRegex(RuntimeError, "not built from main"):
+            self.release.install()
+        self.github.ancestor.assert_called_once_with(B, B)
         self.paper.create_controller.assert_not_called()
         self.live.prepare.assert_not_called()
 

@@ -55,12 +55,10 @@ class PaperReleaseTests(unittest.TestCase):
         self.assertIn(("switch", PAPER + A, "all"), self.host.calls)
         self.assertGreater(sum(c[0] == "held" for c in self.host.calls), 1)
 
-    def test_a_refused_runtime_image_stops_before_handoff_or_candidate_creation(self):
+    def test_a_runtime_built_off_main_stops_before_handoff_or_candidate_creation(self):
         before = self.host.protected()
-        def pull(*args):
-            raise RuntimeError("image source, platform or revision differs from admission")
-        self.host.pull = pull
-        with self.assertRaisesRegex(RuntimeError, "differs from admission"):
+        self.source.ancestor.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "not built from main"):
             self.apply()
         self.assertEqual(self.host.running, {PAPER + A: True})
         self.assertEqual(self.host.live, route_config(PAPER + A))
