@@ -61,7 +61,8 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "SQL_STATEMENT_FAILED": ("Fix the statement and rerun; list tables with `ledger sql \"SHOW TABLES\"` and columns "
                              "with `ledger sql \"DESCRIBE <table>\"`.",),
     # Paths
-    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory).",),
+    "NOT_TEMPORARY_PATH": ("Pass a new directory under /tmp (or the platform temporary directory), with no comma, "
+                           "double quote or line break in its path.",),
     "PATH_EXISTS": ("Pass a path that does not exist yet.",),
     # Evidence
     "INVALID_BUNDLE_NAME": ("Rename the bundle within the allowed characters and length.",),
@@ -309,13 +310,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                                "are never repaired.",),
     "CLOCK_MISMATCH": ("Compare runs of the same trading window; days are never filled or resampled.",),
     # Replay stage containers (replay/seams.py, runtime.container_command)
-    "MODULE_NOT_IN_LAYOUT": ("Run only the modules runtime.layout declares for the image's contract.",),
-    "MOUNT_HOST_PATH_INVALID": ("Mount only the replay's own working directory and exported inputs.",),
-    "MOUNT_TARGET_INVALID": ("Give each input its own absolute container path clear of /tmp and /opt/trade.",),
-    "MOUNT_WRITABLE_NOT_REPORTS": ("Mount every input read-only; only the stage's output directory is /reports.",),
-    "REPORTS_MOUNT_MISSING": ("Mount the stage's output directory writable at /reports.",),
-    "ARGV_INVALID": ("Pass the runner's arguments as strings and the container settings in the form the message "
-                     "names.",),
     "STAGE_MEMORY_LIMIT": ("Reduce what the run holds in memory (a shorter window, fewer contracts or orders), or "
                            "report the stage and its measured peak so the limit can be retuned.",),
     "REPLAY_TIMEOUT": ("Rerun with a longer --timeout-seconds or a shorter interval.",),

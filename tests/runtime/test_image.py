@@ -498,8 +498,9 @@ class ContainerTests(unittest.TestCase):
             # #4958 M1: Docker reads a zero limit as none, and a name may not be read as an option
             for memory in (0, -1, True):
                 with self.subTest(memory=memory):
-                    assert_refused(self, "ARGV_INVALID", container.container_command, IDENTITY, [(path, "/reports", False)],
-                                   "engine.audit", [], "replay-x", memory=memory)
+                    with self.assertRaisesRegex(ValueError, "memory limit"):
+                        container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit", [],
+                                                    "replay-x", memory=memory)
             for build in (lambda name: container.container_command(IDENTITY, [(path, "/reports", False)], "engine.audit",
                                                                    [], name),
                           lambda name: container.command(IDENTITY, [], "engine.run", [], name=name),
@@ -508,4 +509,5 @@ class ContainerTests(unittest.TestCase):
                           lambda name: container.execution_sources_command(IDENTITY, name=name)):
                 for name in ("--bad", "", "a b", None):
                     with self.subTest(name=name):
-                        assert_refused(self, "ARGV_INVALID", build, name)
+                        with self.assertRaisesRegex(ValueError, "container name"):
+                            build(name)
