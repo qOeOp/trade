@@ -136,7 +136,8 @@ The eve is validated for source continuity and the same complete-field/codec che
 Missing, duplicate or non-contiguous
 agg IDs, within a batch or across batches/days/eve, remain `SEQUENCE_GAP`, except that an ID Binance repeats
 for a distinct later trade (a later time and raw trade IDs after the previous row's) is imported as both
-rows, which the primary key already tells apart, and except a break Binance's raw trades archive of that day fills
+rows, which the primary key already tells apart, except that a row equal in every field to the row before it is
+dropped (Binance published ETHUSDT and SOLUSDT 2022-09-11 with every row twice), and except a break Binance's raw trades archive of that day fills
 (`market/gapfill.py`, `market/tradeimport.py`, below). The first published day may start without an eve only when no earlier stored
 complete trades exist. Current months stop at the last closed UTC day and cannot later be extended;
 any stored row in the contract month is `MONTH_EXISTS`.
@@ -146,17 +147,20 @@ ETHUSDT 2020-04, 2021-02, 2021-05, 2022-09; SOLUSDT the last three). At such a d
 `trades` archive (checksum-verified) and fills the break from it. The break's range is set by the data: from the
 break, the neighbouring aggregates whose trade-ID chain is broken (`first_trade_id` not the previous `last_trade_id`
 plus one), between the last trade ID of the intact aggregate before them and the first of the intact one after. The
-fill rows are the raw trades in that range no aggregate covers; no aggregate is made up (Binance aggregates by taker
+fill rows are the raw trades in that range no aggregate covers and, on such a day, those between any other two
+neighbouring aggregates whose trade IDs leave room (Binance also omits trades without breaking the aggregate ids:
+BTCUSDT 2021-02-24); a day without a break is not compared with the raw archive, so such omissions on it stay
+unseen. No aggregate is made up (Binance aggregates by taker
 order, which the raw trades do not carry). They are stored in `agg_trade_fill` (symbol, transact_time, trade_id,
 price, quantity, is_buyer_maker; one file per contract and month, placed before the month's `agg_trade` file), and
-`agg_trade` keeps the archive as it is. The fill is accepted only when both checks pass, else the month stays
+`agg_trade` keeps the archive's rows. The fill is accepted only when both checks pass, else the month stays
 `SEQUENCE_GAP` as before, the message naming the check: the longest run of consecutive trade IDs the raw archive
-lacks inside the fill is no longer than the longest it lacks elsewhere that day (none elsewhere admits none inside),
+lacks inside the breaks' ranges is no longer than the longest it lacks elsewhere that day (none elsewhere admits none inside),
 and the quotes inferred from the aggregates with the fill rows in their trade-ID place, less the single-trade
 aggregates whose trade the raw archive lacks, equal those inferred from the raw trades alone over the whole day,
 bid and ask change by change (the import result counts the timestamps that differ). A break against the day before,
 or a run of chain-broken aggregates reaching the day's first or last aggregate, is not filled. Every accepted break
-has fill rows between its two aggregates, and every fill row lies inside a break and inside no aggregate; a read
+has fill rows between its two aggregates, and every fill row lies between two aggregates, inside none, on a day with a break; a read
 refuses a day that breaks either. A filled month appears at every later market day, those of sealed runs included
 (a market day filters rows by time, not by when they were imported), and warms the next month's quote inference
 through its last day: a run whose window touches the filled month or the month after it may not reproduce.
