@@ -1,4 +1,5 @@
-"""Fixed source layouts are selected by trusted Git, including direct main checks."""
+"""Fixed source layouts are selected by trusted Git, in Live's main check (an execution image's code is its
+revision's bytes); a reproduction image is not hashed against its revision (ceremony audit A1)."""
 
 from copy import deepcopy
 import hashlib
@@ -35,7 +36,7 @@ class SourceIdentityTests(unittest.TestCase):
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
         cls.git("init", "--quiet", "--initial-branch", "main")
-        cls.builds = []
+        cls.builds, cls.engines = [], []
         for paths in (INCOMPLETE, CURRENT, EARLIER):
             files = {path: (path + "\n").encode() for path in (*paths, "engine/audit.py", "uv.lock")}
             files["engine/config.py"] = declaration(paths)
@@ -53,7 +54,10 @@ class SourceIdentityTests(unittest.TestCase):
             inspection = {"source_files_sha256": {path: hashlib.sha256(files[path]).hexdigest() for path in paths},
                           "audit_source_sha256": hashlib.sha256(files["engine/audit.py"]).hexdigest(),
                           "dependency_lock_sha256": config.dependency_lock_sha256(files["uv.lock"])}
+            engine = {path: hashlib.sha256(raw).hexdigest() for path, raw in files.items()
+                      if path.startswith("engine/") and path.endswith(".py")}
             cls.builds.append((identity, inspection))
+            cls.engines.append(engine)
         cls.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
     @classmethod
@@ -62,10 +66,15 @@ class SourceIdentityTests(unittest.TestCase):
                                "-c", "commit.gpgsign=false", *args], cwd=cls.root, capture_output=True,
                               text=True, check=True).stdout
 
+    def live(self, build, identity, inspection):
+        """Live's main check of `identity`, the image holding build `build`'s engine/*.py files."""
+        with patch.object(image, "CHECKOUT", self.root), \
+                patch.object(image, "_execution_sources", return_value=dict(self.engines[build])):
+            return image.require_main_build(identity, inspection, execution=True)
+
     def check(self, build, inspection=None):
         identity, original = self.builds[build]
-        with patch.object(image, "CHECKOUT", self.root):
-            return image.require_main_build(identity, original if inspection is None else inspection)
+        return self.live(build, identity, original if inspection is None else inspection)
 
     def refused(self, build, inspection):
         self.assertEqual(refused(self.check, build, inspection).code, "RUNTIME_NOT_MAIN")
@@ -103,11 +112,16 @@ class SourceIdentityTests(unittest.TestCase):
         candidate = deepcopy(self.builds[1][1])
         candidate["source_files_sha256"]["engine/extra.py"] = "0" * 64
         self.refused(1, candidate)
+        for field in ("audit_source_sha256", "dependency_lock_sha256"):  # Live still reads the auditor and lock
+            with self.subTest(field=field):
+                self.refused(1, {**deepcopy(self.builds[1][1]), field: "0" * 64})
+        identity, changed = self.builds[1][0], deepcopy(self.builds[1][1])
+        changed["source_files_sha256"]["engine/fill.py"] = "0" * 64
+        with patch.object(image, "CHECKOUT", self.root):  # ceremony audit A1: reproduction does not hash
+            self.assertEqual(image.require_main_build(identity, changed), identity["build_revision"])
         for malformed in (None, [], {}, {"source_files_sha256": None}):
             # Explicit None should exercise the direct entry, not check()'s convenience default.
-            identity = self.builds[1][0]
-            with patch.object(image, "CHECKOUT", self.root):
-                caught = refused(image.require_main_build, identity, malformed)
+            caught = refused(self.live, 1, self.builds[1][0], malformed)
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
 
     def test_probe_accepts_only_the_complete_declared_map(self):
@@ -153,6 +167,6 @@ class SourceIdentityTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 1, b"", b"missing")
             return original_git(*args, **kwargs)
 
-        with patch.object(image, "CHECKOUT", self.root), patch.object(image, "_git", side_effect=changed):
-            caught = refused(image.require_main_build, identity, inspection)
+        with patch.object(image, "_git", side_effect=changed):
+            caught = refused(self.live, 1, identity, inspection)
         self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")

@@ -410,8 +410,7 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                                            resolve_runtime=lambda ref: {**IDENTITY, "build_revision": side}):
                 for purpose, call in (("explore", self.explore), ("precheck", prechecked)):
                     cases = {"another-registry": registration_seams.use(resolve_runtime=lambda ref: dict(other)),
-                             "no-revision-label": registration_seams.use(resolve_runtime=lambda ref: dict(IDENTITY)),
-                             "changed-code": patch.dict(files, {"uv.lock": lock(pin="1.1")})}
+                             "no-revision-label": registration_seams.use(resolve_runtime=lambda ref: dict(IDENTITY))}
                     for case, change in cases.items():
                         with self.subTest(purpose=purpose, case=case):
                             trials_before, commands = self.count("trial"), len(self.world.commands)
@@ -423,6 +422,11 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                     with self.subTest(purpose=purpose, case="branch-build"):
                         found = call(f"ci-{purpose}-branch")
                         self.assertEqual(found["status"], "passed", "a CI build of a branch commit is accepted")
+                    with self.subTest(purpose=purpose, case="changed-code"), \
+                            patch.dict(files, {"uv.lock": lock(pin="1.1")}):
+                        # ceremony audit A1: the registry is the trust, the image's code is not hashed
+                        found = call(f"ci-{purpose}-changed")
+                        self.assertEqual(found["status"], "passed", "a CI image's code is not compared with its revision")
 
     def test_a_precheck_needs_the_candidate_contract(self):
         def precheck_call(**overrides):
