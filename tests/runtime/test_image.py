@@ -44,10 +44,10 @@ class ProbeTests(unittest.TestCase):
                  "effective_config_sha256": hashlib.sha256(b'{"fixture":true}').hexdigest()}
         return {**value, **changes}
 
-    def inspect(self, actual=None, probe=None, mounts=(), declared=SOURCE_PATHS):
+    def inspect(self, probe=None, mounts=(), declared=SOURCE_PATHS):
         """`declared`: the RUNTIME_SOURCE_PATHS the image's own engine.config holds."""
-        actual = actual or {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
-                            "Id": "sha256:" + "e" * 64}
+        actual = {"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "arm64",
+                  "Id": "sha256:" + "e" * 64}
         outputs = [subprocess.CompletedProcess([], 0, json.dumps([actual]), ""),
                    subprocess.CompletedProcess([], 0, json.dumps(probe or self.probe()), ""),
                    subprocess.CompletedProcess([], 0, json.dumps(declared), "")]
@@ -121,12 +121,7 @@ class ProbeTests(unittest.TestCase):
                                    check=True)
         self.assertEqual((json.loads(found.stdout), found.stderr), ({"15-MINUTE": 4, "1-HOUR": 0, "FUNDING": 2}, "loaded\n"))
 
-    def test_a_different_image_or_probe_is_refused(self):
-        for actual in ({"RepoDigests": [IDENTITY["image_ref"]], "Os": "linux", "Architecture": "amd64"},
-                       {"RepoDigests": ["another@sha256:" + "a" * 64], "Os": "linux", "Architecture": "arm64"}):
-            with self.subTest(actual=actual):
-                caught = refused(self.inspect, actual=actual)
-            self.assertEqual(caught.code, "RUNTIME_MISMATCH")
+    def test_a_disagreeing_probe_is_refused(self):
         for probe, code in ((self.probe(source_files_sha256={}), "RUNTIME_PROBE_INVALID"),
                             (self.probe(source_files_sha256={field: "x" * 64 for field in SOURCE_PATHS}),
                              "RUNTIME_PROBE_INVALID"),

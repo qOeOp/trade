@@ -163,22 +163,15 @@ def _probe_invalid(why: str):
 
 
 def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tuple[Path, str, bool]] = ()) -> dict:
-    """Check the local image against the identity and run the identity probe inside it.
+    """Run the identity probe inside the image of an identity runtime.resolve just read from it, which this does not
+    check again (ceremony audit A5).
 
     `mounts` are the read-only inputs the probe reads (the exported market, which it reads so an image that
     cannot read the export refuses before a trial, and the universe membership file, whose bytes enter the
     effective configuration); a writable mount is refused."""
-    identity = validate_identity(identity)
     if any(not readonly for _, _, readonly in mounts):
         raise _probe_invalid("may not have a writable mount")
     actual = _image(identity["image_ref"])
-    platform = f"{actual.get('Os')}/{actual.get('Architecture')}"
-    if identity["image_ref"] not in (actual.get("RepoDigests") or []):
-        raise refuse("RUNTIME_MISMATCH", "the local image does not carry the requested manifest digest",
-                     missing=(identity["image_ref"],))
-    if platform != identity["platform"]:
-        raise refuse("RUNTIME_MISMATCH", f"the local image is {platform}, the identity {identity['platform']}",
-                     expected=identity["platform"])
     name = f"runtime-probe-{os.getpid()}-{time.time_ns()}"
     value = _in_image(container.command(identity, list(mounts), LAYOUT["runner_module"], ["--describe", *runner_args],
                                         name=name), name, identity["image_ref"])
@@ -206,7 +199,7 @@ def inspect_runtime(identity: dict, runner_args: list[str], mounts: Sequence[tup
         raise refuse("RUNTIME_MISMATCH", "the probe's source paths are not the layout the image declares")
     if config_sha256(value["effective_config"]) != value["effective_config_sha256"]:
         raise refuse("RUNTIME_MISMATCH", "the probe's effective configuration does not hash to its recorded hash")
-    return {**value, "image_config_digest": actual.get("Id"), "platform": platform}
+    return {**value, "image_config_digest": actual.get("Id"), "platform": identity["platform"]}
 
 
 def declared_warmup(identity: dict, source: bytes, entry_class: str) -> dict[str, int]:

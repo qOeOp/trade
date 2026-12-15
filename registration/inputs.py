@@ -58,6 +58,12 @@ def export_fingerprint(inputs: Mapping, semantic: bool) -> dict:
     root, plus the membership file: with `semantic` what a replay reads (the input identity), without it every byte
     of every file (a check that nothing changed during a replay). A cached export root is shared with other
     selections, so other contracts' directories in it are not part of the identity."""
+    content, raw = _fingerprints(inputs, semantic)
+    return {"export_content_sha256": content if semantic else raw}
+
+
+def _fingerprints(inputs: Mapping, semantic: bool) -> tuple[str, str]:
+    """(export_fingerprint's semantic hash, or "" without `semantic`; its every-byte hash), read in one pass."""
     root, membership = Path(inputs["root"]), Path(inputs["membership_file"])
     if root.is_symlink() or not root.is_dir():
         raise _invalid(f"the export root {root} is a link or not a directory", str(root))
@@ -76,20 +82,22 @@ def export_fingerprint(inputs: Mapping, semantic: bool) -> dict:
             entries += [((Path(directory) / name).relative_to(root).as_posix(), Path(directory) / name)
                         for name in files if (Path(directory) / name).is_file()]
     entries.append((MEMBERSHIP, membership))
-    total = hashlib.sha256()
-    for name, path in sorted(entries, key=lambda item: item[0]):
-        if semantic and name.startswith(LIFECYCLE_EVIDENCE):
-            continue
-        if semantic and Path(name).name in (RECEIPT, MEMBERSHIP):
-            digest = hashlib.sha256(_read_facts(name, path.read_bytes())).digest()
-        else:
-            with path.open("rb") as file:
-                digest = hashlib.file_digest(file, "sha256").digest()
+    content, raw = hashlib.sha256(), hashlib.sha256()
+
+    def add(total, name: str, digest: bytes) -> None:
         encoded = name.encode("utf-8")
         total.update(len(encoded).to_bytes(8, "big"))
         total.update(encoded)
         total.update(digest)
-    return {"export_content_sha256": total.hexdigest()}
+    for name, path in sorted(entries, key=lambda item: item[0]):
+        with path.open("rb") as file:
+            digest = hashlib.file_digest(file, "sha256").digest()
+        add(raw, name, digest)
+        if semantic and Path(name).name in (RECEIPT, MEMBERSHIP) and not name.startswith(LIFECYCLE_EVIDENCE):
+            add(content, name, hashlib.sha256(_read_facts(name, path.read_bytes())).digest())
+        elif semantic and not name.startswith(LIFECYCLE_EVIDENCE):
+            add(content, name, digest)
+    return (content.hexdigest() if semantic else ""), raw.hexdigest()
 
 
 def record_lifecycle(profile, market, at: str | None, codes: list[str], check: bool = False,
@@ -196,7 +204,8 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
 
     `market` is the market profile (the seam turns it into an adapter); `window` holds start,
     trade_start and end in UTC nanoseconds; `selection` is {"universe": True} or {"symbols": [...]}.
-    Returns {identity, root, membership_file, symbols, fresh}; the membership path handed to the strategy is the
+    Returns {identity, root, membership_file, symbols, fresh, export_bytes_sha256} (the last, every byte as exported,
+    is no part of the identity); the membership path handed to the strategy is the
     membership file, cut to the input window, or from its start to `membership_end` when a comparison's replay
     gives the strategy the membership its Paper or Live run had (crosscheck.rerun.replay), whose contracts also
     stay whole across a halt, as the run traded them. The export receipts stay under root (<symbol>/RECEIPT).
@@ -243,14 +252,15 @@ def market_inputs(market, at: str | None, window: Mapping, selection: Mapping, l
         end =window["end"] if membership_end is None else max(membership_end, window["end"])
         membership_file.write_bytes(_encoded({"market_day": market_day, "universe_rule": rule, "membership": {
             symbol: _clipped(intervals, window["start"], end) for symbol, intervals in membership.items()}}))
-        fingerprint = export_fingerprint(inputs, semantic=True)
+        content, raw = _fingerprints(inputs, semantic=True)
     except BaseException:
         cleanup(inputs)
         raise
     inputs = {"root": inputs["root"], "membership_file": inputs["membership_file"]}
     chosen: dict[str, bool | list[str]] = {"universe": True} if universe else {"symbols": list(symbols)}
     identity = {"market_name": adapter.name, "market_day": market_day, "universe_rule": rule,
-                "selection": chosen, "symbols": list(symbols), **fingerprint}
+                "selection": chosen, "symbols": list(symbols), "export_content_sha256": content}
     if lifecycle_bundle is not None:
         identity["lifecycle_bundle"] = lifecycle_bundle
-    return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh}
+    # Every byte as exported: a sealed replay compares the export with it once its stages ran (replay.entry.seal).
+    return {"identity": identity, **inputs, "symbols": list(symbols), "fresh": fresh, "export_bytes_sha256": raw}

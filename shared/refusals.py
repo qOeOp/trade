@@ -178,7 +178,6 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
     "RUNTIME_CONTRACT_MISMATCH": ("Replay on a runtime image this release built; a contract change starts a new "
                                   "ledger.",),
     "REGISTRATION_REQUIRED": ("Pass the research registration with --registration <id>.",),
-    "EXPORT_CHANGED_BEFORE_EXECUTION": ("Export the inputs again (rerun the same command).",),
     "REPRODUCTION_IMAGE_DIFFERS": ("Reproduce it without --image, or precheck the source again on the new image.",),
     "REPRODUCTION_CONFIG_DIFFERS": ("The run cannot move to this image: keep it as history on the image it reached; "
                                     "a line that needs it there restarts under the new identity.",),

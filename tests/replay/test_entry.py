@@ -18,7 +18,7 @@ import unittest
 import unittest.mock
 from unittest.mock import patch
 
-from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, trials
+from ledger import db, evidence, execution, metrics, problems, sealed_runs, server, strategies, trials
 from shared.errors import Refusal
 from shared.refusals import refuse
 from registration import inputs as registration_inputs, precheck, register, seams as registration_seams
@@ -434,10 +434,10 @@ class ExploreAndPrecheckTests(unittest.TestCase):
                          "candidate": "rsi@1", "runtime": None, "runner_argv": WEEK,
                          "output": self.world.output("refused-precheck"), **overrides}
             return entry.precheck(**arguments)
-        other = {**IDENTITY, "runtime_contract": "r0-other"}
+        other = {**IDENTITY, "runtime_contract": "r0-other"}  # runtime.resolve refuses it RUNTIME_UNSUPPORTED first
         with registration_seams.use(resolve_runtime=lambda ref: dict(other)):
             caught = refused(precheck_call)
-        self.assertEqual(caught.code, "RUNTIME_CONTRACT_MISMATCH")
+        self.assertEqual(caught.code, "RUNTIME_CONTRACT_MISMATCH", "the ledger refuses it before any trial")
         self.assertEqual(refused(precheck_call, candidate="rsi@99").code, "UNKNOWN_CANDIDATE")
 
     def test_a_passed_precheck_hashes_cached_reports_and_a_review_of_it_admits_the_source(self):
@@ -517,7 +517,7 @@ class SealedReplayTests(unittest.TestCase):
         cls.addClassCleanup(world.close)
         cls.refs, cls.registration_of = [], {}
         for tags in (range(1, 6), range(6, 11), range(11, 14), range(14, 15), range(15, 16), range(16, 18),
-                     range(18, 19), range(19, 20), range(20, 21)):
+                     range(18, 19), range(19, 20), range(20, 21), range(21, 22)):
             registration_id, refs = registered_grid(world, [f"g{index}" for index in tags])
             cls.refs += refs
             cls.registration_of.update(dict.fromkeys(refs, registration_id))
@@ -717,16 +717,21 @@ class SealedReplayTests(unittest.TestCase):
         stored = self.run_ref(self.refs[2])
         self.assertEqual(codes(stored["failure_reasons"]), ["INPUTS_CHANGED"])
 
-    def test_inputs_changed_before_execution_refuse_without_a_trial(self):
+    def test_inputs_changed_after_their_export_make_the_seal_invalid(self):
+        """Ceremony audit A5: a seal does not hash its export again before it runs; one held a while (a history
+        test's shared export) is still compared with the bytes as exported."""
         exported = registration_inputs.market_inputs(self.world.market, MARKET_DAY, LINE_WINDOW, {"universe": True},
                                                      None, True)
-        exported["identity"] = {**exported["identity"], "export_content_sha256": "0" * 64}
-        before = self.rows("SELECT COUNT(*) FROM trial")
-        with db.connect(self.world.profile, "writer") as conn, self.assertRaises(Refusal) as caught:
-            revision = __import__("ledger.strategies", fromlist=["x"]).read_candidate(conn, self.refs[3])
-            entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV, self.registration_of[self.refs[3]])
-        self.assertEqual((caught.exception.code, self.rows("SELECT COUNT(*) FROM trial")),
-                         ("EXPORT_CHANGED_BEFORE_EXECUTION", before))
+        with Path(exported["membership_file"]).open("ab") as file:
+            file.write(b"\n")
+        try:
+            with db.connect(self.world.profile, "reader") as conn:
+                revision = strategies.read_candidate(conn, self.refs[20])
+            stored = entry.seal(self.world.profile, revision, None, exported, RUNNER_ARGV,
+                                self.registration_of[self.refs[20]])
+        finally:
+            registration_inputs.cleanup(exported)
+        self.assertEqual(codes(stored["failure_reasons"]), ["INPUTS_CHANGED"])
 
     def test_a_kept_directory_is_stored_only_as_it_was_sealed(self):
         with self.keeps_directory(), \
