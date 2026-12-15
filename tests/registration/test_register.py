@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from ledger import db, judgments, lines, strategies, trials
 from shared.errors import Refusal
-from registration import duties, precheck, register
-from tests.ledger.dolt import (MARKET_DAYS, BINARY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
+from registration import duties, precheck, register, seams
+from tests.ledger.dolt import (MARKET_DAYS, BINARY, IDENTITY, MARKET_DAY, RUNTIME, SKIP, coverage, market, product_bundle, reviewed,
                                pinned, sha, source)
 from tests.registration.world import ACCOUNT, DAY, DESIGN, JAN, LINE_WINDOW, RUNNER_WINDOW, World, capture, config
 from tests.helpers import refused
@@ -84,6 +84,21 @@ class RegisterTests(unittest.TestCase):
         again = self.world.register(body)
         self.assertEqual((again["registration_id"], again["replayed"], again["ledger_commit"]),
                          (self.root, True, registered["ledger_commit"]))
+
+    def test_without_a_runtime_a_registration_takes_the_image_its_cited_prechecks_ran_on(self):
+        asked = []
+        body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
+        with seams.use(resolve_runtime=lambda ref: asked.append(ref) or dict(IDENTITY)):
+            self.world.register(body)
+        self.assertEqual(asked, [RUNTIME["image_ref"]])
+        other = self.world.publish("other-image")
+        trial_id = self.world.open_precheck(other["source"], runtime=OTHER_RUNTIME)
+        capture(self.world.conn, trial_id, other["source"])
+        elsewhere = precheck.record_review(self.world.profile, self.world.review_body(trial_id), "reviewer-b")
+        self.assertEqual(precheck.reviewed_image(self.world.conn, [self.root_review]), RUNTIME["image_ref"])
+        self.assertIsNone(precheck.reviewed_image(self.world.conn, [self.root_review, elsewhere["review_id"]]),
+                          "prechecks on two images name no default: the main tag, which the checks then judge")
+        self.assertIsNone(precheck.reviewed_image(self.world.conn, []))
 
     def test_a_registration_needs_the_fetched_main_with_a_clean_work_tree(self):
         body = self.world.body(["rsi@1"], {"rsi@1": self.root_review}, comparison=None)
