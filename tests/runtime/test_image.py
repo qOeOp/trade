@@ -427,11 +427,14 @@ class MainBuildTests(unittest.TestCase):
             with self.subTest(options=options):
                 caught = refused(lambda: self.check(**options))
             self.assertEqual(caught.code, "RUNTIME_NOT_MAIN")
+
+    def test_a_research_main_build_is_not_hashed_against_its_revision(self):
+        """Ceremony audit A1: the product registry and a revision on main are the trust; only Live reads the
+        revision's files."""
         for path in ("engine/run.py", "engine/compare.py"):
-            other = self.inspection({**self.FILES, path: b"changed code"})
             with self.subTest(path=path):
-                caught = refused(self.check, inspection=other)
-            self.assertIn(path, caught.message)
+                self.assertEqual(self.check(inspection=self.inspection({**self.FILES, path: b"changed code"})),
+                                 self.REVISION)
 
 
 class CiBuildTests(unittest.TestCase):
@@ -442,7 +445,7 @@ class CiBuildTests(unittest.TestCase):
         return {"image_ref": f"{repository}@{self.DIGEST}", "image_digest": self.DIGEST, "platform": "linux/arm64",
                 "runtime_contract": CONTRACT, **({"build_revision": revision} if revision else {})}
 
-    def test_a_branch_build_passes_and_is_fetched_from_origin_but_stays_out_of_validation(self):
+    def test_a_branch_build_passes_but_stays_out_of_validation(self):
         with tempfile.TemporaryDirectory() as scratch:
             checkout, side = branch_build(Path(scratch))
             missing = subprocess.run(["git", "cat-file", "-e", f"{side}^{{commit}}"], cwd=checkout, check=False,
@@ -452,8 +455,8 @@ class CiBuildTests(unittest.TestCase):
                 self.assertEqual(image.require_ci_build(self.identity(side), build_inspection(FILES)), side)
                 assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, self.identity(side),
                                build_inspection(FILES))
-                assert_refused(self, "RUNTIME_NOT_CI_BUILT", image.require_ci_build, self.identity("e" * 40),
-                               build_inspection(FILES))
+                # the registry is the trust: a labelled revision is not looked up in origin's history
+                self.assertEqual(image.require_ci_build(self.identity("e" * 40), build_inspection(FILES)), "e" * 40)
             # A CI image ships a one-commit .git: main's history and the branch commit are read from origin.
             shallow, runtime = Path(scratch) / "shallow", _git("rev-parse", "main~1", cwd=Path(scratch) / "origin")
             _git("clone", "--quiet", "--depth", "1", f"file://{Path(scratch) / 'origin'}", str(shallow), cwd=scratch)
@@ -463,21 +466,20 @@ class CiBuildTests(unittest.TestCase):
                 assert_refused(self, "RUNTIME_NOT_MAIN", image.require_main_build, self.identity(side),
                                build_inspection(FILES))
 
-    def test_other_registries_unlabelled_images_and_changed_code_are_no_ci_build(self):
+    def test_other_registries_and_unlabelled_images_are_no_ci_build(self):
         with tempfile.TemporaryDirectory() as scratch:
             checkout, side = branch_build(Path(scratch))
             unlabelled = {"RepoDigests": [self.identity(None)["image_ref"]], "Config": {"Labels": {}}}
-            cases = {"another registry": (self.identity(side, "localhost:15000/trade-runtime"), FILES),
-                     "no revision label": (self.identity(None), FILES),
-                     "changed lock": (self.identity(side), {**FILES, LAYOUT["lock_path"]: lock(pin="1.1")}),
-                     "changed auditor": (self.identity(side), {**FILES, LAYOUT["audit_path"]: b"changed code"}),
-                     "changed runner": (self.identity(side),
-                                        {**FILES, "engine/run.py": b"changed code"})}
+            cases = {"another registry": self.identity(side, "localhost:15000/trade-runtime"),
+                     "no revision label": self.identity(None)}
             with patch("runtime.image.CHECKOUT", checkout), patch("runtime.image._image", return_value=unlabelled):
-                for case, (identity, files) in cases.items():
+                for case, identity in cases.items():
                     with self.subTest(case=case):
                         assert_refused(self, "RUNTIME_NOT_CI_BUILT", image.require_ci_build, identity,
-                                       build_inspection(files))
+                                       build_inspection(FILES))
+                # Ceremony audit A1: a CI build's code is not hashed against its revision's files
+                changed = {**FILES, "engine/run.py": b"changed code", LAYOUT["lock_path"]: lock(pin="1.1")}
+                self.assertEqual(image.require_ci_build(self.identity(side), build_inspection(changed)), side)
 
 
 class ContainerTests(unittest.TestCase):
