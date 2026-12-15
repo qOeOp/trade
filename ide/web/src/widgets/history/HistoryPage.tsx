@@ -50,7 +50,7 @@ function tip(cell: HistoryCell, row: HistoryRow, column: Column, shortDays: numb
       {m ? <>
         <p>Annual return {pct(m.annual_return)} · max drawdown {pct(m.mark_max_drawdown)} · Sharpe {ratio(m.sharpe_365)}</p>
         <p>{m.cycles == null ? "Trades unknown" : plural(m.cycles, "trade")} · win rate {pct(m.plan_win_rate)}</p>
-      </> : <p>{cell.status === "invalid" ? "The run is invalid: no readings" : "No run yet"}</p>}
+      </> : <p>{cell.untradable ? "No contract held the declared warm-up at any time in the segment: nothing to trade, counted in no summary" : cell.status === "invalid" ? "The run is invalid: no readings" : "No run yet"}</p>}
       {supersededWords(cell) && <p>{supersededWords(cell)}</p>}
       {cell.kind === "development" && row.control_reproduces !== null &&
         <p>{row.control_reproduces ? "Its replay at closing reproduced it exactly" : "Its replay at closing differs: the row has no verdict"}</p>}

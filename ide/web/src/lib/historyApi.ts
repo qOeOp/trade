@@ -10,7 +10,7 @@ type HistoryMeasures = {
  *  market's end, read in no summary. */
 export type HistoryCell = {
   trial_id: number; kind: "veto" | "control" | "holdout" | "forward" | "development"; label: string;
-  trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean; cut: boolean;
+  trade_start: string; trade_end: string; status: "passed" | "invalid" | null; whole_year: boolean; short: boolean; untradable: boolean; cut: boolean;
   measures?: HistoryMeasures;
   /** Whether the segment meets both of the line's targets on its own, set by report/history.py on the cells a verdict
    *  reads (a whole veto year of its full length, the countable holdout); null or absent on every other cell. */

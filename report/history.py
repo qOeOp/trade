@@ -2,13 +2,13 @@
 
 Every number comes from the sealed history runs (`line history`) and is derived on read; nothing is
 stored. A row is a participant of a line's test, a cell one of its history runs: a veto segment (a year of four
-quarters counted back from the development period's start, ledger.lines.history_segments), the period again (the control, which must reproduce the research run), the
-two-year holdout after it, or the forward segment after the holdout. Whether a candidate meets the user's two
+quarters counted back from the development period's start, ledger.lines.history_segments), the period again (the
+control, which must reproduce the research run), the two-year holdout after it, or the forward segment after the holdout. Whether a candidate meets the user's two
 targets is judged on the veto years and on the holdout apart, and it meets them when both pass
 (line-close-history-test-20261110.zh.md 3.7, user 2026-11-11): every whole veto year's mark drawdown at most the
-target and the median annual return of those with SHORT_DAYS or more at least the target (a whole year the warm-up
-leaves shorter is read on its drawdown alone, #3823); the holdout's drawdown at most the target and its annual return
-at least the target. A line whose test has no whole veto year is judged on the holdout alone. A part year (cut by the
+target and the median annual return of those with SHORT_DAYS or more at least the target (a whole year the warm-up,
+the window's or the source's declared WARMUP, leaves shorter is read on its drawdown alone, #3823, #5437); the
+holdout's drawdown at most the target and its annual return at least the target. A line whose test has no whole veto year is judged on the holdout alone. A part year (cut by the
 run's coverage start, _whole_year), another segment shorter than SHORT_DAYS and a cut holdout are shown but read in no
 summary: a holdout is cut (`cut`) when it ends before the planned holdout's end or, sooner, the day after
 the market's latest complete day (market_days; 20261122-20, user 2026-11-22: a `line history` run on an
@@ -21,8 +21,10 @@ invalid or missing, or lacks one of the two readings, a part veto year without a
 reading leaves the combined verdict undecided (None), and the summary's `missing` names each. A veto year the test
 plans (ledger.lines.history_plan on the market's days, market_days: a segment with something left to trade) but
 has not replayed yet is missing too (Gemini audit 2026-11-22: `line history --limit` or a failure leaves planned
-segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading. A
-whole year of the line (from its start's coverage) that a participant's data does not cover whole is no reading
+segments without a trial, and the years present alone decided); a segment with nothing to trade is no reading,
+nor is a veto year whose run the engine refused because no contract held the declared WARMUP in it (`untradable`,
+#5437): a history too short or with a hole in the market's klines, as a hole in another required table (#5423), and
+`line history` replays it once they are imported. A whole year of the line (from its start's coverage) that a participant's data does not cover whole, or an untradable one, is no reading
 either, but the veto part names it in `uncovered`, so a verdict on fewer years than the line has says so. A
 control that does not reproduce the research run voids the row: it has no summary. Live takes
 only a candidate whose verdict is decided and true (require_unfalsified, 20261120-05, user 2026-11-21).
@@ -52,7 +54,7 @@ import statistics
 
 from collections.abc import Callable, Iterable, Mapping
 
-from ledger import db, execution, lines, sealed_runs
+from ledger import db, execution, lines, problems, sealed_runs
 from ledger import targets as line_targets
 from registration import availability, precheck, reproduction, seams as registration_seams
 from report import candidates as report_candidates, measures, status
@@ -112,12 +114,12 @@ def _latest(rows: list[dict], kind) -> list[dict]:
 
 
 def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set[int]
-              ) -> tuple[dict[int, dict], dict[int, list[float]], dict[int, str | None]]:
+              ) -> tuple[dict[int, dict], dict[int, list[float]], dict[int, str | None], dict[int, datetime]]:
     """(MEASURES of each passed run, the trade-window daily returns of each of the `holdouts` among them, each run's
-    fingerprint hash), by trial. Every captured byte is read and hash checked; a run load_run refuses raises its
-    refusal."""
+    fingerprint hash, the start of its first instance, after the declared WARMUP), by trial. Every captured byte is
+    read and hash checked; a run load_run refuses raises its refusal."""
     ids = sorted(set(trial_ids))
-    read, returns, prints = {}, {}, {}
+    read, returns, prints, starts = {}, {}, {}, {}
     for at in range(0, len(ids), report_candidates.CAPTURES_CHUNK):
         for trial_id, loaded in sealed_runs.load_runs(conn, ids[at:at + report_candidates.CAPTURES_CHUNK]).items():
             if isinstance(loaded, Refusal):
@@ -126,10 +128,13 @@ def _readings(conn: db.LedgerConnection, trial_ids: Iterable[int], holdouts: set
             derived = measures.derive_measures(facts, wanted=MEASURES)
             read[trial_id] = {key: derived[key]["value"] for key in MEASURES}
             prints[trial_id] = reproduction.fingerprint_hash(facts["capture"])
+            summary = problems.json_object(problems.sealed(facts["capture"], problems.SUMMARY)) or {}
+            if instances := summary.get("trade_start_by_strategy"):
+                starts[trial_id] = datetime(1970, 1, 1) + timedelta(microseconds=min(instances.values()) // 1000)
             if trial_id in holdouts:
                 returns[trial_id] = [value for ts, value, _ in facts["returns"]
                                      if facts["trade_start_ns"] <= ts < facts["trade_end_ns"]]
-    return read, returns, prints
+    return read, returns, prints, starts
 
 
 def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, str | None]:
@@ -144,12 +149,16 @@ def _fingerprints(conn: db.LedgerConnection, trial_ids: list[int]) -> dict[int, 
     return prints
 
 
-def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: datetime | None = None) -> dict:
+def _cell(row: dict, kind: str, readings: Mapping[int, dict], holdout_until: datetime | None = None,
+          starts: Mapping[int, datetime] = {}) -> dict:
     """One history run's cell with its `readings` (_readings) when it passed. A holdout is `cut` when it ends before
-    `holdout_until` (the planned holdout's end, or the market's end when sooner)."""
+    `holdout_until` (the planned holdout's end, or the market's end when sooner). A veto year counts its days from its
+    run's first instance (`starts`, _readings), and is `untradable` when the engine refused it for want of warm-up."""
+    start = starts.get(row["trial_id"], row["trade_start"]) if kind == "veto" else row["trade_start"]
     cell = {"trial_id": row["trial_id"], "kind": kind, "label": _veto_year(row) if kind == "veto" else kind, "trade_start": row["trade_start"].isoformat(), "trade_end": row["trade_end"].isoformat(),
             "status": row["status"], "whole_year": kind == "veto" and _whole_year(row),
-            "short": (row["trade_end"] - row["trade_start"]).days < SHORT_DAYS,
+            "short": (row["trade_end"] - start).days < SHORT_DAYS,
+            "untradable": kind == "veto" and problems.warmup_never_held(db.json_column(row.get("failure_reasons"))),
             "cut": kind == "holdout" and holdout_until is not None and row["trade_end"] < holdout_until}
     if row["status"] == "passed":
         cell["measures"] = readings[row["trial_id"]]
@@ -195,7 +204,8 @@ def _read(measures: dict | None, short: bool = False) -> bool:
 
 
 def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tuple[dict, list[str]]:
-    """The whole veto years' counts, readings and verdict, and the years the verdict lacks (`veto YEAR`): the `planned`
+    """The whole veto years' counts, readings and verdict (an `untradable` one is none, _cell), and the years the
+    verdict lacks (`veto YEAR`): the `planned`
     years (history_plan's veto segments with something to trade) without a history trial, whole years without a passed
     run or without one of the two readings, and part years without a passed run (an audit failure such as
     UNPROTECTED_POSITION, 20261120-01), which block only a passing verdict (#4072). A passed part year is not a year;
@@ -205,6 +215,8 @@ def _veto(cells: list[dict], targets: dict | None, planned: Iterable[str]) -> tu
     years: dict[str, dict] = {}
     part: dict[str, bool] = {}
     for cell in cells:
+        if cell.get("untradable"):
+            continue
         if cell["kind"] == "veto" and cell["whole_year"] and years.get(cell["label"], {}).get("measures") is None:
             years[cell["label"]] = cell
         elif cell["kind"] == "veto" and not cell["whole_year"]:
@@ -260,10 +272,12 @@ def _summary(cells: list[dict], targets: dict | None, control: bool, planned: It
     judged_on that part: `veto`, `holdout` or both), since no missing reading can change that; but not without a
     control run, which may yet void the row (line_history); otherwise it is undecided (meets_targets and judged_on
     None). With nothing missing `judged_on` names what it read: both, or the
-    holdout alone when the test has no whole veto year. The veto part names its `uncovered` years
-    (history_plan): whole years of the line its participant's data did not cover, so read in no verdict of it."""
+    holdout alone when the test has no whole veto year. The veto part names its `uncovered` years:
+    whole years of the line its participant's data did not cover (history_plan) or left untradable, so read in no
+    verdict of it."""
     (veto, years), (holdout, held) = _veto(cells, targets, planned), _holdout(cells, targets)
-    veto["uncovered"] = sorted(uncovered)
+    veto["uncovered"] = sorted({*uncovered, *(
+        cell["label"] for cell in cells if cell.get("untradable") and cell["whole_year"])})
     missing = [*years, *([] if control else ["control"]), *held, *(["targets"] if targets is None else [])]
     short = [name for name, part in (("veto", veto), ("holdout", holdout)) if part["meets_targets"] is False]
     if missing and short and control:
@@ -371,14 +385,14 @@ def line_history(conn: db.LedgerConnection, line: str | int, counted: list[dict]
         "SELECT trial_id, trade_start, trade_end FROM trial WHERE trial_id IN ()",
         [participant["trial_id"] for participant in kept], dicts=True)}
     passed = [row for own in segments.values() for row in own if row["status"] == "passed"]
-    readings, returns, prints = _readings(conn, [*researched, *(row["trial_id"] for row in passed)],
-                                          {row["trial_id"] for row in passed if kind(row) == "holdout"})
+    readings, returns, prints, starts = _readings(conn, [*researched, *(row["trial_id"] for row in passed)],
+                                                  {row["trial_id"] for row in passed if kind(row) == "holdout"})
     prints.update(_fingerprints(conn, [control["trial_id"] for control in controls.values()
                                        if control is not None and control["status"] is not None
                                        and control["trial_id"] not in prints]))
     for participant in kept:
         own, control = segments[participant["source_sha256"]], controls[participant["source_sha256"]]
-        cells = [{**_cell(row, kind(row), readings, holdout_until), "superseded": row["superseded"]} for row in own]
+        cells = [{**_cell(row, kind(row), readings, holdout_until, starts), "superseded": row["superseded"]} for row in own]
         development = _cell(researched[participant["trial_id"]], "development", readings)
         reproduces = _control_reproduces(prints, control, participant["trial_id"])
         rows.append({"source_sha256": participant["source_sha256"], "candidate": participant["candidate"],
