@@ -648,14 +648,15 @@ class SealedReplayTests(unittest.TestCase):
                                  history=history)
             self.assertEqual(caught.code, "REGISTRATION_REQUIRED")
 
-    def test_a_research_replay_needs_the_fetched_main_with_a_clean_work_tree_before_any_export(self):
-        draft = self.world.checkout / "draft.py"
-        draft.write_text("x = 1\n")
+    def test_a_research_replay_needs_the_fetched_main_with_no_uncommitted_tracked_change_before_any_export(self):
+        product = self.world.checkout / "product.py"
+        committed = product.read_text()
+        product.write_text("PRODUCT = 2\n")
         before, exports = self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports
         try:
             caught = refused(self.run_ref, self.refs[4])
         finally:
-            draft.unlink()
+            product.write_text(committed)
         self.assertEqual((caught.code, self.rows("SELECT COUNT(*) FROM trial"), self.world.market.exports),
                          ("STALE_CHECKOUT", before, exports))
 

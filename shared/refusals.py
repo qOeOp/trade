@@ -268,7 +268,7 @@ CATALOGUE: dict[str, tuple[str, ...]] = {
                           "configuration and inputs fixed, cite new matching reviews and rebuild the equivalent "
                           "control first. A poor result is no reason to retry.",),
     "REGISTRATION_UNKNOWN": ("List registrations with `ledger sql` on the `research_registration` table.",),
-    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with a clean work tree, then rerun.",),
+    "STALE_CHECKOUT": ("Fetch, move the checkout to origin/main with no uncommitted change to a tracked file, then rerun.",),
     "RUNTIME_NOT_MAIN": ("Merge first, then rerun with the main runtime image.",),
     "RUNTIME_NOT_EXECUTION": ("Pass the execution image (`ghcr.io/qoeop/trade-runtime:exec-main` or one of its "
                               "digests); the replay image holds no Paper or Live code.",),

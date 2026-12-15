@@ -338,14 +338,15 @@ class World:
 
 
 def clean_checkout(root: Path) -> Path:
-    """A Git work tree with one commit, that commit as its fetched origin/main and nothing uncommitted: the
-    product checkout research registers and replays from."""
+    """A Git work tree with one commit of one tracked file (product.py), that commit as its fetched
+    origin/main and nothing uncommitted: the product checkout research registers and replays from."""
     root.mkdir()
+    (root / "product.py").write_text("PRODUCT = 1\n")
     env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_CONFIG_SYSTEM": "/dev/null",
            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}
-    for argv in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "product"],
+    for argv in (["init", "-q"], ["add", "product.py"], ["commit", "-q", "-m", "product"],
                  ["update-ref", "refs/remotes/origin/main", "HEAD"]):
         subprocess.run(["git", *argv], cwd=root, env=env, check=True, capture_output=True)
     return root
