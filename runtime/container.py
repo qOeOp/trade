@@ -17,8 +17,13 @@ from pathlib import Path
 import posixpath
 import re
 
-from shared.refusals import refuse
 from runtime.identity import LAYOUT, validate_identity
+
+
+def _invalid(why: str) -> ValueError:
+    """A container argument the product itself got wrong. Every mount, module, name, network and limit here
+    is a product constant or derived from one, so this is a program error, not a refusal an agent repairs."""
+    return ValueError(f"container arguments: {why}")
 
 
 PIDS_LIMIT = 256  # example value, not calibrated
@@ -96,41 +101,38 @@ def _check_mounts(mounts: list[tuple[Path, str, bool]], require_reports: bool) -
     targets, writable, normalized = [], [], []
     for host, target, readonly in mounts:
         if not Path(host).is_absolute() or not Path(host).exists():
-            raise refuse("MOUNT_HOST_PATH_INVALID", f"mount source {host} is not an existing absolute path",
-                         missing=(str(host),))
+            raise _invalid(f"mount source {host} is not an existing absolute path")
         normal, source = _normal(target), Path(host).resolve()  # the --mount value names the resolved source
         if (normal is None or not target.startswith("/") or normal in targets or normal == "/"
                 or any(mark in normal + str(source) for mark in MOUNT_SEPARATORS)
                 or any(_covers(normal, protected) for protected in PROTECTED_TARGETS)):
-            raise refuse("MOUNT_TARGET_INVALID", f"mount target {target!r} is not absolute, repeats, is the root, or "
-                                                 "lies over or under /tmp or the image's code", missing=(str(target),))
+            raise _invalid(f"mount target {target!r} is not absolute, repeats, is the root, or lies over or "
+                           "under /tmp or the image's code")
         targets.append(normal)
         if not readonly:
             writable.append(normal)
         normalized.append((source, normal, readonly))
     if any(target != REPORTS for target in writable) or len(writable) > 1:
-        raise refuse("MOUNT_WRITABLE_NOT_REPORTS", f"writable mounts {writable}: only /reports may be writable",
-                     missing=tuple(writable))
+        raise _invalid(f"writable mounts {writable}: only /reports may be writable")
     if require_reports and not writable:
-        raise refuse("REPORTS_MOUNT_MISSING", "the stage has no writable /reports mount", missing=(REPORTS,))
+        raise _invalid("the stage has no writable /reports mount")
     return normalized
 
 
 def _run(identity: dict, mounts: list[tuple[Path, str, bool]], module: str, argv: list[str], modules: set[str],
          require_reports: bool, run_options: list[str]) -> list[str]:
     if module not in modules:
-        raise refuse("MODULE_NOT_IN_LAYOUT", f"{module!r} is not a module the {identity['runtime_contract']} layout "
-                                             "declares", missing=(str(module),))
+        raise _invalid(f"{module!r} is not a module the {identity['runtime_contract']} layout declares")
     head = _docker_run(identity, mounts, require_reports, run_options)
     if any(not isinstance(value, str) for value in argv):
-        raise refuse("ARGV_INVALID", "every container argument must be a string")
+        raise _invalid("every container argument must be a string")
     return [*head, "-m", module, *argv]
 
 
 def _named(name: object) -> list[str]:
-    """`--name name`, for a name Docker accepts; ARGV_INVALID for any other (one starting with "-" among them)."""
+    """`--name name`, for a name Docker accepts; a program error for any other (one starting with "-" among them)."""
     if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise refuse("ARGV_INVALID", f"container name {name!r} is not a Docker container name")
+        raise _invalid(f"container name {name!r} is not a Docker container name")
     return ["--name", name]
 
 
@@ -189,7 +191,7 @@ def declared_warmup_command(identity: dict, source_dir: Path, entry_class: str, 
     as the probe is, its directory mounted read-only, removed on exit."""
     identity = validate_identity(identity)
     if any(not isinstance(value, str) for value in (entry_class, source_sha256)):
-        raise refuse("ARGV_INVALID", "every container argument must be a string")
+        raise _invalid("every container argument must be a string")
     return [*_docker_run(identity, [(source_dir, SOURCE_MOUNT, True)], False,
                          [*_named(name), "--rm", "--network", "none", "--memory", STAGE_MEMORY]),
             "-c", DECLARED_WARMUP, f"{SOURCE_MOUNT}/strategy.py", entry_class, source_sha256]
@@ -243,11 +245,11 @@ def size_bytes(text: str) -> int:
 
 def memory_size(limit: int | None) -> str:
     """Docker's --memory value of a stage limit in bytes (STAGE_MEMORY when None), in whole MiB rounded up; a limit
-    that is no positive whole number is refused ARGV_INVALID (Docker reads 0 as no limit)."""
+    that is no positive whole number is a program error (Docker reads 0 as no limit)."""
     if limit is None:
         return STAGE_MEMORY
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
-        raise refuse("ARGV_INVALID", f"memory limit {limit!r} is not a positive number of bytes")
+        raise _invalid(f"memory limit {limit!r} is not a positive number of bytes")
     return f"{-(-limit // 2**20)}m"
 
 
@@ -256,7 +258,7 @@ def _cpus(cpus: str | None) -> list[str]:
     if cpus is None:
         return []
     if not re.fullmatch(r"(0\.(0[1-9]|[1-9][0-9]?)|[1-9][0-9]?(\.[0-9]{1,2})?)", cpus):
-        raise refuse("ARGV_INVALID", f"cpu limit {cpus!r} is not a number of CPUs above 0, such as 0.5")
+        raise _invalid(f"cpu limit {cpus!r} is not a number of CPUs above 0, such as 0.5")
     return ["--cpus", cpus]
 
 
@@ -281,12 +283,12 @@ def _detached(identity: dict, mounts: list[tuple[Path, str, bool]], module: str,
     when given), `stop_seconds` to stop, string labels, and the stage checks of `container_command`. It is kept
     after it exits, so its exit code and log stay readable until the caller removes it."""
     if not NETWORK.fullmatch(network) or network in ("host", "bridge", "none", "default"):
-        raise refuse("ARGV_INVALID", f"network {network!r} is not a named Docker network")
+        raise _invalid(f"network {network!r} is not a named Docker network")
     if not re.fullmatch(r"[1-9][0-9]{0,5}[mg]", memory):
-        raise refuse("ARGV_INVALID", f"memory limit {memory!r} is not a size such as 4g")
+        raise _invalid(f"memory limit {memory!r} is not a size such as 4g")
     if not NETWORK.fullmatch(name) or any(not isinstance(key, str) or not isinstance(value, str) or "=" in key
                                           or "\n" in key + value for key, value in labels.items()):
-        raise refuse("ARGV_INVALID", "the container name or labels are malformed")
+        raise _invalid("the container name or labels are malformed")
     options = ["--detach", "--name", name, "--network", network, "--memory", memory, "--memory-swap", memory,
                "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
                "--stop-timeout", str(stop_seconds)]
@@ -319,8 +321,8 @@ def live_command(identity: dict, mounts: list[tuple[Path, str, bool]], module: s
     identity = validate_identity(identity)
     secrets = [(path, target, readonly) for path, target, readonly in mounts if _normal(target) == SECRET]
     if module == "engine.live" and (len(secrets) != 1 or not secrets[0][2] or not secrets[0][0].is_file()):
-        raise refuse("ARGV_INVALID", "Live requires one read-only Binance credential file mount")
+        raise _invalid("Live requires one read-only Binance credential file mount")
     if module == "engine.egress" and any(_covers(_normal(target) or "", SECRET) for _, target, _ in mounts):
-        raise refuse("ARGV_INVALID", "the Live egress proxy cannot mount exchange credentials")
+        raise _invalid("the Live egress proxy cannot mount exchange credentials")
     return _detached(identity, mounts, module, argv, ("live_module", "egress_module"), name=name, network=network,
                      memory=memory, labels=labels, stop_seconds=LIVE_STOP_SECONDS)
